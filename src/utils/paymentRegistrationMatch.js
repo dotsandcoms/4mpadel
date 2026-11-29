@@ -51,9 +51,36 @@ export function getPaymentMetadataLayers(metadata = {}) {
     return { top, inner };
 }
 
+const transferredEntry = Symbol('verified division transfer');
+
+function transferredEntryMatches(cover, reg) {
+    const transfer = cover[transferredEntry];
+    return reg.id === transfer.registration_id && String(reg.event_id) === String(transfer.event_id)
+        && norm(reg.email) === norm(cover.email)
+        && (transfer.division_id ? reg.division_id === transfer.division_id : reg.division === transfer.division);
+}
+
 export function paymentEntryCoversFor(metadata = {}) {
     const { top, inner } = getPaymentMetadataLayers(metadata);
-    return [...(top.covers || []), ...(inner.covers || [])];
+    const covers = top.covers || [];
+    const nested = inner.covers || [];
+    const transfers = top.verified_entry_transfers;
+    if (!Array.isArray(transfers) || !transfers.length) return [...covers, ...nested];
+
+    // The database projects verified allocations separately from the original
+    // checkout. Use the current entry for matching and the quoted cover for pricing.
+    let entryPosition = 0;
+    const projected = covers.map((cover) => {
+        if (cover.type !== 'entry') return cover;
+        const position = ++entryPosition;
+        const transfer = transfers.find((row) => row?.cover_position === position);
+        if (!transfer?.registration_id || !transfer.event_id || !transfer.division
+            || !norm(cover.email) || norm(cover.email) !== norm(transfer.email)) return cover;
+        return { ...cover, division: transfer.division, division_id: transfer.division_id,
+            [transferredEntry]: { ...transfer, originalDivision: cover.division } };
+    });
+    if (!projected.some((cover) => cover[transferredEntry])) return [...covers, ...nested];
+    return [...projected, ...nested.filter((cover) => cover.type !== 'entry')];
 }
 
 export function paymentEmailsFor(metadata = {}) {
@@ -99,6 +126,7 @@ const paymentRegistrationRows = (meta = {}) => {
  */
 export function entryCoverMatchesRegistration(cover, reg, meta = {}) {
     if (!cover || cover.type !== 'entry' || !reg) return false;
+    if (cover[transferredEntry]) return transferredEntryMatches(cover, reg);
     const email = norm(reg.email);
     const division = reg.division || reg.class_name;
     if (!email) return false;
@@ -173,6 +201,7 @@ export function paymentHasEntryCoverForRegistration(payment, reg, opts = {}) {
 
     return paymentEntryCoversFor(meta).some((cover) => {
         if (cover.type !== 'entry') return false;
+        if (cover[transferredEntry]) return transferredEntryMatches(cover, reg);
         if (requireDivision) {
             if (!division) return false;
             return entryCoverMatchesRegistration(cover, reg, meta) && cover.division === division;
@@ -217,10 +246,14 @@ export function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
     const division = reg.division || reg.class_name || '';
     const fullName = String(reg.full_name || '').trim().toLowerCase();
     const entryCovers = paymentEntryCoversFor(meta).filter((cover) => cover.type === 'entry');
+    const transfer = entryCovers.find((cover) => cover[transferredEntry] && transferredEntryMatches(cover, reg))?.[transferredEntry];
+    const quotedDivision = transfer?.originalDivision || division;
     const paymentAmount = Number(payment.amount || 0);
 
     if (Array.isArray(meta.line_items) && meta.line_items.length > 0) {
         const entryItems = meta.line_items.filter((item) => !isLicenseLineItem(item));
+        const transferredItem = transfer && entryItems[transfer.cover_position - 1];
+        if (transferredItem?.amount != null) return Number(transferredItem.amount) || 0;
         const nameMatch = entryItems.find((item) => {
             const label = String(item.label || '');
             const namePart = label.split('—')[0].split(' - ')[0].trim().toLowerCase();
@@ -228,7 +261,7 @@ export function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
             if (!(fullName === namePart || fullName.startsWith(namePart) || namePart.startsWith(fullName))) {
                 return false;
             }
-            return !division || label.includes(division);
+            return !quotedDivision || label.includes(quotedDivision);
         });
         if (nameMatch?.amount != null) return Number(nameMatch.amount) || 0;
 
@@ -242,7 +275,7 @@ export function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
 
         // Team checkout: match this player's share from entry line items by cover count
         if (entryItems.length > 1 && email) {
-            const coverIndex = entryCovers.findIndex((c) => norm(c.email) === email
+            const coverIndex = entryCovers.findIndex((c) => !c[transferredEntry] && norm(c.email) === email
                 && (!division || !c.division || c.division === division));
             if (coverIndex >= 0 && entryItems[coverIndex]?.amount != null) {
                 return Number(entryItems[coverIndex].amount) || 0;
@@ -250,8 +283,8 @@ export function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
         }
     }
 
-    if (division && meta.division_entry_fees) {
-        const snapped = meta.division_entry_fees[division];
+    if (quotedDivision && meta.division_entry_fees) {
+        const snapped = meta.division_entry_fees[quotedDivision];
         if (snapped != null && snapped !== '') return Number(snapped) || 0;
     }
 
