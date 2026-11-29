@@ -1,6 +1,6 @@
 import {
     findPaymentForRegistration, getRegistrationEntryFeePaid, isLicensePaymentRow,
-    isCompedEntryPayment, isEntryFeeRefund, normalizePaymentMetadata, paymentStrictlyCoversRegistration,
+    isCompedEntryPayment, isEntryFeeRefund, normalizePaymentMetadata, paymentMatchesRegistration, paymentStrictlyCoversRegistration,
 } from './paymentRegistrationMatch.js';
 import { fetchAllRows } from './fetchAllRows.js';
 
@@ -13,7 +13,7 @@ const fullyRefundedForAnotherRegistration = (payment, reg, refunds) => {
 };
 
 // Financial reports must not attach an old checkout to a replacement registration.
-export function findFinancePayment(payments, reg, refunds = []) {
+export function findFinancePayment(payments, reg, refunds = [], registrations = []) {
     if (reg.status === 'withdrawn') {
         const refund = refunds.find((r) => r.event_registration_id === reg.id && r.status !== 'failed'
             && normalizePaymentMetadata(r.metadata).cover_type !== 'license');
@@ -36,7 +36,18 @@ export function findFinancePayment(payments, reg, refunds = []) {
     if (strict) return strict;
     // An unpaid withdrawn row cannot borrow a different division's payment.
     if (reg.status === 'withdrawn' || reg.payment_status === 'pending') return null;
-    return findPaymentForRegistration(candidates, reg);
+    // Email-only fallback can carry a legacy receipt across a division move.
+    // With multiple active divisions, keep receipts that match the current entry.
+    const email = String(reg.email || '').trim().toLowerCase();
+    const division = reg.division || reg.class_name;
+    const hasOtherDivision = email && registrations.some((other) => other.id !== reg.id
+        && !['withdrawn', 'cancelled'].includes(other.status)
+        && (other.division || other.class_name) !== division
+        && String(other.email || '').trim().toLowerCase() === email);
+    const fallbackCandidates = hasOtherDivision
+        ? candidates.filter((payment) => paymentMatchesRegistration(payment, reg))
+        : candidates;
+    return findPaymentForRegistration(fallbackCandidates, reg);
 }
 
 export function buildFinanceAllocations(registrations, payments, refunds = []) {
@@ -46,7 +57,7 @@ export function buildFinanceAllocations(registrations, payments, refunds = []) {
             ? refunds.find((r) => r.event_registration_id === reg.id && r.status !== 'failed'
                 && normalizePaymentMetadata(r.metadata).cover_type !== 'license') : null;
         const payment = (historicalRefund && payments.find((p) => p.id === historicalRefund.payment_id))
-            || findFinancePayment(payments, reg, refunds);
+            || findFinancePayment(payments, reg, refunds, registrations);
         if (!payment || isLicensePaymentRow(payment) || isCompedEntryPayment(payment)) continue;
         const amount = getRegistrationEntryFeePaid(payment, reg, 0);
         if (amount <= 0) continue;

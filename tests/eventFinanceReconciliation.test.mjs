@@ -68,6 +68,41 @@ test('a partially refunded team checkout still allocates the other player entry'
  assert.equal(findFinancePayment([p],second,refunds),p);
  assert.deepEqual(buildFinanceAllocations([first,second],[p],refunds).map(row=>[row.registration?.id,row.amount]),[['first',550],['second',550]]);
 });
+test('a moved entry cannot borrow the receipt for a new entry in its original division', () => {
+ const moved = reg('moved', 'Advanced');
+ const current = { ...reg('current', 'Intermediate'), email: 'PLAYER@example.test ' };
+ const partner = { ...reg('partner', 'Intermediate'), email: 'partner@example.test', full_name: 'Partner' };
+ const older = {
+     ...pay('older-team', 1200, {
+         covers: [current, partner].map(row => ({ type: 'entry', email: row.email, division: row.division })),
+         division_entry_fees: { Intermediate: 600 },
+     }),
+     created_at: '2026-11-29T05:27:53Z',
+ };
+ const recent = {
+     ...pay('new-intermediate', 600, {
+         covers: [{ type: 'entry', email: moved.email, division: current.division }],
+     }),
+     created_at: '2026-11-29T13:32:54Z',
+ };
+
+ assert.deepEqual(
+     buildFinanceAllocations([moved, current, partner], [older, recent])
+         .map(row => [row.registration?.id ?? null, row.payment.id, row.amount]),
+     [['partner', older.id, 600], [null, older.id, 600], ['current', recent.id, 600]],
+ );
+});
+
+test('a single active entry can still match a receipt from before a division move', () => {
+ const moved = reg('moved', 'Advanced');
+ const withdrawn = reg('withdrawn', 'Intermediate', 'withdrawn', 'pending');
+ const payment = pay('older', 600, {
+     covers: [{ type: 'entry', email: moved.email, division: withdrawn.division }],
+ });
+
+ assert.equal(findFinancePayment([payment], moved, [], [moved, withdrawn]), payment);
+});
+
 test('unallocated receipts stay visible and allocations cannot exceed cash',()=>{
  const p=pay('p',600,{covers:[{type:'entry',email:'player@example.test',division:'Open'}]});
  assert.equal(buildFinanceAllocations([], [p])[0].amount,600);

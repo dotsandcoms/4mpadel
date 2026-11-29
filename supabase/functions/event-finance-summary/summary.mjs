@@ -327,7 +327,7 @@ var fullyRefundedForAnotherRegistration = (payment, reg, refunds) => {
   const refunded = entryRefunds.reduce((total2, refund) => total2 + Number(refund.amount || 0), 0);
   return Number(payment.amount) > 0 && refunded >= Number(payment.amount) - 0.01;
 };
-function findFinancePayment(payments, reg, refunds = []) {
+function findFinancePayment(payments, reg, refunds = [], registrations = []) {
   if (reg.status === "withdrawn") {
     const refund = refunds.find((r) => r.event_registration_id === reg.id && r.status !== "failed" && normalizePaymentMetadata(r.metadata).cover_type !== "license");
     const original = refund && payments.find((p) => p.id === refund.payment_id && p.status === "success" && !isLicensePaymentRow(p));
@@ -343,7 +343,11 @@ function findFinancePayment(payments, reg, refunds = []) {
   const strict = latest(candidates.filter((p) => paymentStrictlyCoversRegistration(p, reg)));
   if (strict) return strict;
   if (reg.status === "withdrawn" || reg.payment_status === "pending") return null;
-  return findPaymentForRegistration(candidates, reg);
+  const email = String(reg.email || "").trim().toLowerCase();
+  const division = reg.division || reg.class_name;
+  const hasOtherDivision = email && registrations.some((other) => other.id !== reg.id && !["withdrawn", "cancelled"].includes(other.status) && (other.division || other.class_name) !== division && String(other.email || "").trim().toLowerCase() === email);
+  const fallbackCandidates = hasOtherDivision ? candidates.filter((payment) => paymentMatchesRegistration(payment, reg)) : candidates;
+  return findPaymentForRegistration(fallbackCandidates, reg);
 }
 
 // src/utils/registrationFinance.js
@@ -547,7 +551,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   const active = activeSettlementRegistrations(registrations, divisions);
   const invoices = active.map((reg) => {
     const comped = registrationIsCompedEntry(reg, payments);
-    const payment = findFinancePayment(success, reg, refunds);
+    const payment = findFinancePayment(success, reg, refunds, active);
     const fallback = entryFeeForRegistration ? entryFeeForRegistration(reg) : resolveRegistrationDivision(reg, divisions)?.entry_fee ?? reg.tournament_divisions?.entry_fee ?? event.category_fees?.[reg.division] ?? event.entry_fee ?? 0;
     return { registration: reg, amount: comped ? 0 : positive(getRegistrationEntryFeePaid(payment, reg, fallback)), comped };
   });
