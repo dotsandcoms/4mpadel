@@ -8,7 +8,7 @@ class FourMLiveScoresModule : Module() {
     Name("FourMLiveScores")
     Events("onPinChange")
     AsyncFunction("availability") { LiveScoreNotifications.availability(requireNotNull(appContext.reactContext)) }
-    AsyncFunction("current") { LiveScoreNotifications.current(requireNotNull(appContext.reactContext)) }
+    AsyncFunction("activePins") { LiveScoreNotifications.activePins(requireNotNull(appContext.reactContext)) }
     AsyncFunction("start") { pin: String, match: Int, score: String, stopKey: String, endpoint: String ->
       LiveScoreNotifications.start(requireNotNull(appContext.reactContext), pin, match, score, stopKey, endpoint)
     }

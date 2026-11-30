@@ -62,11 +62,8 @@ final class ProLiveScoreActivityMonitor {
     Task { await flush() }
   }
 
-  func current() -> Pin? {
-    let active = Pin.activities.filter(isActive)
-    return active.first { $0.attributes.remote == nil }
-      ?? active.first { capability(for: $0) != nil && registeredTokens[$0.id] != nil }
-      ?? active.first { capability(for: $0) != nil }
+  func activePins() -> [Pin] {
+    Pin.activities.filter(isActive)
   }
 
   func configure(installation: String, endpoint: String) async {
@@ -83,7 +80,9 @@ final class ProLiveScoreActivityMonitor {
 
   func remember(_ activity: Pin, stopKey: String, endpoint: String) {
     guard let url = requestURL(endpoint) else { return }
-    write(Capability(pin: activity.attributes.pin, stopKey: stopKey, endpoint: url), key: manualKey)
+    var pins = manualCapabilities()
+    pins[activity.attributes.pin] = Capability(pin: activity.attributes.pin, stopKey: stopKey, endpoint: url)
+    write(pins, key: manualKey)
     observe(activity)
   }
 
@@ -95,26 +94,22 @@ final class ProLiveScoreActivityMonitor {
       }
       return
     }
-    if activity.attributes.remote != nil && Pin.activities.contains(where: {
-      $0.id != activity.id && $0.attributes.remote == nil && isActive($0)
-    }) {
-      Task {
-        await activity.end(nil, dismissalPolicy: .immediate)
-        await revoke(access)
-      }
-      return
-    }
     observations[activity.id] = Task {
       for await state in activity.activityStateUpdates where state == .dismissed || state == .ended {
         tokenUpdates.removeValue(forKey: activity.id)?.cancel()
         registeredTokens.removeValue(forKey: activity.id)
         observations.removeValue(forKey: activity.id)
         await revoke(access)
-        if activity.attributes.remote != nil { notify() }
+        notify()
         break
       }
     }
-    guard activity.attributes.remote != nil else { return }
+    if activity.attributes.remote == nil {
+      tokenUpdates[activity.id] = Task {
+        for await _ in activity.pushTokenUpdates { notify() }
+      }
+      return
+    }
     tokenUpdates[activity.id] = Task {
       if let token = activity.pushToken { await sendToken(token, for: activity, access: access) }
       for await token in activity.pushTokenUpdates {
@@ -142,9 +137,6 @@ final class ProLiveScoreActivityMonitor {
       if response?["active"] as? Bool == true {
         guard isActive(activity), activity.pushToken == token else { return }
         registeredTokens[activity.id] = token
-        for other in Pin.activities where other.id != activity.id && other.attributes.remote != nil && isActive(other) {
-          await other.end(nil, dismissalPolicy: .immediate)
-        }
         notify()
         return
       }
@@ -161,7 +153,8 @@ final class ProLiveScoreActivityMonitor {
     if !pending.contains(where: { $0.pin == access.pin }) {
       write(Array((pending + [access]).suffix(20)), key: pendingKey)
     }
-    if let manual: Capability = read(manualKey), manual.pin == access.pin { defaults.removeObject(forKey: manualKey) }
+    var pins = manualCapabilities()
+    if pins.removeValue(forKey: access.pin) != nil { write(pins, key: manualKey) }
     await flush()
   }
 
@@ -201,8 +194,13 @@ final class ProLiveScoreActivityMonitor {
             device.installation.lowercased() == remote.installation.lowercased() else { return nil }
       return Capability(pin: activity.attributes.pin, stopKey: remote.stopKey, endpoint: device.endpoint)
     }
-    let manual: Capability? = read(manualKey)
-    return manual?.pin == activity.attributes.pin ? manual : nil
+    return manualCapabilities()[activity.attributes.pin]
+  }
+
+  private func manualCapabilities() -> [String: Capability] {
+    if let pins: [String: Capability] = read(manualKey) { return pins }
+    guard let previous: Capability = read(manualKey) else { return [:] }
+    return [previous.pin: previous]
   }
 
   private func requestURL(_ value: String) -> URL? {

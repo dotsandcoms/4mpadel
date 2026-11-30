@@ -44,8 +44,6 @@ struct ProMatchScoreAttributes: ActivityAttributes {
 }
 
 public final class FourMLiveScoresModule: Module {
-  private var tokens: Task<Void, Never>?
-  private var states: Task<Void, Never>?
   private var startTokens: Task<Void, Never>?
   private var remoteUpdates: NSObjectProtocol?
 
@@ -54,8 +52,6 @@ public final class FourMLiveScoresModule: Module {
     Events("onPinChange")
     OnCreate { self.observeRemoteChanges() }
     OnDestroy {
-      self.tokens?.cancel()
-      self.states?.cancel()
       self.startTokens?.cancel()
       if let observer = self.remoteUpdates { NotificationCenter.default.removeObserver(observer) }
     }
@@ -73,17 +69,19 @@ public final class FourMLiveScoresModule: Module {
       if #available(iOS 17.0, *), ActivityAuthorizationInfo().areActivitiesEnabled { return "ready" }
       return "disabled"
     }.runOnQueue(.main)
-    AsyncFunction("current") { () -> [String: Any]? in
-      guard #available(iOS 17.0, *),
-            let activity = MainActor.assumeIsolated({ ProLiveScoreActivityMonitor.shared.current() }) else { return nil }
-      self.observe(activity)
-      var result: [String: Any] = ["pin": activity.attributes.pin, "match": activity.attributes.match]
-      if let remote = activity.attributes.remote {
-        result["remote"] = ["installation": remote.installation, "stopKey": remote.stopKey]
-      } else if let token = activity.pushToken {
-        result["token"] = Self.hex(token)
+    AsyncFunction("activePins") { () -> [[String: Any]] in
+      guard #available(iOS 17.0, *) else { return [] }
+      return MainActor.assumeIsolated {
+        ProLiveScoreActivityMonitor.shared.activePins().map { activity in
+          var result: [String: Any] = ["pin": activity.attributes.pin, "match": activity.attributes.match]
+          if let remote = activity.attributes.remote {
+            result["remote"] = ["installation": remote.installation, "stopKey": remote.stopKey]
+          } else if let token = activity.pushToken {
+            result["token"] = Self.hex(token)
+          }
+          return result
+        }
       }
-      return result
     }.runOnQueue(.main)
     AsyncFunction("start") { (pin: String, match: Int, score: String, stopKey: String, endpoint: String) async throws in
       guard #available(iOS 17.0, *), ActivityAuthorizationInfo().areActivitiesEnabled else {
@@ -111,16 +109,10 @@ public final class FourMLiveScoresModule: Module {
     players: [[ProMatchScoreAttributes.Player]]?, matchInfo: ProMatchScoreAttributes.MatchInfo?,
     stopKey: String, endpoint: String
   ) async throws {
-    let existing = Activity<ProMatchScoreAttributes>.activities
-    let current = existing.first {
-      $0.attributes.pin == pin && ($0.activityState == .active || $0.activityState == .stale)
-    }
-    for activity in existing where activity.id != current?.id {
-      await activity.end(nil, dismissalPolicy: .immediate)
-    }
-    if let current {
-      observe(current)
-      return
+    let active = ProLiveScoreActivityMonitor.shared.activePins()
+    if active.contains(where: { $0.attributes.pin == pin }) { return }
+    guard !active.contains(where: { $0.attributes.match == match }) else {
+      throw Self.pinError("This match already has a live scorecard.")
     }
     do {
       let activity = try Activity<ProMatchScoreAttributes>.request(
@@ -129,8 +121,7 @@ public final class FourMLiveScoresModule: Module {
         pushType: .token
       )
       ProLiveScoreActivityMonitor.shared.remember(activity, stopKey: stopKey, endpoint: endpoint)
-      observe(activity)
-    } catch ActivityAuthorizationError.targetMaximumExceeded {
+    } catch ActivityAuthorizationError.targetMaximumExceeded, ActivityAuthorizationError.globalMaximumExceeded {
       throw Self.pinError("Close an existing Live Activity on your Lock Screen, then try again.")
     }
   }
@@ -150,25 +141,6 @@ public final class FourMLiveScoresModule: Module {
 
   private static func pinError(_ message: String) -> NSError {
     NSError(domain: "4M Live Scores", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
-  }
-
-  @available(iOS 17.0, *)
-  private func observe(_ activity: Activity<ProMatchScoreAttributes>) {
-    tokens?.cancel()
-    states?.cancel()
-    if activity.attributes.remote == nil {
-      tokens = Task { [weak self] in
-        for await token in activity.pushTokenUpdates {
-          self?.sendEvent("onPinChange", ["pin": activity.attributes.pin, "token": Self.hex(token)])
-        }
-      }
-    }
-    states = Task { [weak self] in
-      for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
-        self?.sendEvent("onPinChange", ["pin": activity.attributes.pin, "ended": true])
-        break
-      }
-    }
   }
 
   static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }

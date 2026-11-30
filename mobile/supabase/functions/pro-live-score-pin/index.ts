@@ -52,14 +52,14 @@ Deno.serve(async request => {
       await command('disable', device, true);
       return Response.json({ enabled: false });
     }
-    if (body.action === 'enable_auto') {
+    if (body.action === 'enable_auto' || body.action === 'enable_auto_multi') {
       if (typeof body.token !== 'string' || !appleTokenPattern.test(body.token)
         || typeof body.inputPushToken !== 'boolean') return reply('Invalid push token.', 400);
       if (!credentialsAvailable('ios')) return reply('Automatic followed scores are temporarily unavailable.', 503);
       const claims = await client.auth.getClaims(auth.slice(7));
       const session = claims.data?.claims.session_id;
       if (typeof session !== 'string' || !uuid.test(session)) return reply('Sign in to enable automatic live scores.', 401);
-      const enabled = await command('enable', {
+      const enabled = await command(body.action === 'enable_auto_multi' ? 'enable_multi' : 'enable', {
         ...device, startToken: body.token, inputPushToken: body.inputPushToken, session,
       }, true);
       if (!enabled) return reply('Sign in to enable automatic live scores.', 401);
@@ -79,8 +79,9 @@ Deno.serve(async request => {
       return Response.json({ active });
     }
 
-    const automatic = body.action === 'start_opened';
-    if ((!automatic && body.action !== 'start') || !Number.isSafeInteger(body.match) || body.match <= 0 || body.match > 2147483647
+    const automatic = body.action === 'start_opened' || body.action === 'start_opened_multi';
+    const multiple = body.action === 'start_multi' || body.action === 'start_opened_multi';
+    if ((!automatic && !multiple && body.action !== 'start') || !Number.isSafeInteger(body.match) || body.match <= 0 || body.match > 2147483647
       || !['ios', 'android'].includes(body.platform) || typeof body.stopKey !== 'string' || !stopPattern.test(body.stopKey)) {
       return reply('Invalid live score request.', 400);
     }
@@ -91,12 +92,14 @@ Deno.serve(async request => {
     ]);
     if (!score || score.status !== 'live' || !teams) return reply('This match does not have a live score to pin.', 409);
     if (automatic && !score.games && !score.sets.length && !score.points) return Response.json({ skipped: 'score' });
-    const created = await command(automatic ? 'opened' : 'manual', {
+    const action = automatic ? 'opened' : 'manual';
+    const created = await command(multiple ? `${action}_multi` : action, {
       ...identity, match: body.match, platform: body.platform, teams, stopHash: await hashStop(body.stopKey),
     }, true);
     if (!created) {
       if (automatic) return Response.json({ skipped: 'unavailable' });
-      return reply('This device already has a score on another account.', 409);
+      return reply(multiple ? 'This match could not be pinned. It may already have a scorecard.'
+        : 'This device already has a score on another account.', 409);
     }
     return Response.json({ score: { ...score, teams } });
   } catch {

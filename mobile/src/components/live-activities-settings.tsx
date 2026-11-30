@@ -58,7 +58,7 @@ export function LiveActivitiesSettings() {
 
   return <SettingsGroup title={Platform.OS === 'ios' ? 'Live Activities' : 'Live Scores'}>
     <Text style={{ color: brand.muted, fontSize: 13, lineHeight: 18, padding: 14 }}>
-      {Platform.OS === 'ios' ? 'Show one live Pro Padel scorecard on this device’s Lock Screen.' : 'Keep one live Pro Padel score in your notifications.'}
+      {Platform.OS === 'ios' ? "Show live Pro Padel scorecard on this device's Lock Screen." : 'Show live Pro Padel scores in your notifications.'}
     </Text>
     {supportsFollowedScorePinning && toggle('followed', 'Followed players', 'Pin a match when a pro you follow starts playing.', 'people-outline')}
     {toggle('opened', 'Matches I open', 'Pin a live score when you open Match Centre.', 'pin-outline')}

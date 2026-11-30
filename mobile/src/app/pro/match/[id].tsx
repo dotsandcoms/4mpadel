@@ -254,12 +254,12 @@ export default function ProMatchScreen() {
   const live = match && ['live', 'ongoing'].includes(effectiveStatus || '');
   const focused = useIsFocused();
   const autoOpened = useAutoScoreSettings()?.opened;
-  const pinned = usePinnedScore();
+  const pinned = usePinnedScore(id);
   const presentationRef = useRef(pinPresentation);
   presentationRef.current = pinPresentation;
   const scoreToPin = currentScore ?? detail?.liveScore;
   const scoreAvailable = !!(scoreToPin?.points || scoreToPin?.sets.some(set => set.every(value => value != null)));
-  const shouldAutoPin = focused && match?.id === id && !!live && autoOpened === true && pinned == null && scoreAvailable
+  const shouldAutoPin = focused && match?.id === id && !!live && autoOpened === true && !pinned && scoreAvailable
     && !detail?.freshness?.stale;
   useEffect(() => {
     if (!shouldAutoPin) return;

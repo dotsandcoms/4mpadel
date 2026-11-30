@@ -45,10 +45,32 @@ internal object LiveScoreNotifications {
     } else "disabled"
   }
 
-  @Synchronized fun current(context: Context): Map<String, Any>? {
+  private fun savedPins(context: Context): JSONObject {
     val preferences = store(context)
-    val pin = preferences.getString("pin", null) ?: return null
-    return mapOf("pin" to pin, "match" to preferences.getInt("match", 0))
+    preferences.getString("pins", null)?.let { return JSONObject(it) }
+    // Adopt an active notification created by the previous one-pin build.
+    val pins = JSONObject()
+    val pin = preferences.getString("pin", null)
+    val stopKey = preferences.getString("stopKey", null)
+    val endpoint = preferences.getString("endpoint", null)
+    if (pin != null && stopKey != null && endpoint != null) {
+      pins.put(pin, JSONObject().put("match", preferences.getInt("match", 0))
+        .put("stopKey", stopKey).put("endpoint", endpoint)
+        .put("timestamp", preferences.getLong("timestamp", 0)).put("legacy", true))
+    }
+    preferences.edit().clear().putString("pins", pins.toString()).commit()
+    return pins
+  }
+
+  private fun savePins(context: Context, pins: JSONObject) {
+    store(context).edit().putString("pins", pins.toString()).commit()
+  }
+
+  @Synchronized fun activePins(context: Context): List<Map<String, Any>> {
+    val pins = savedPins(context)
+    return pins.keys().asSequence().map { pin ->
+      mapOf("pin" to pin, "match" to pins.getJSONObject(pin).getInt("match"))
+    }.toList()
   }
 
   @Synchronized fun start(context: Context, pin: String, match: Int, body: String, stopKey: String, endpoint: String) {
@@ -56,43 +78,47 @@ internal object LiveScoreNotifications {
     val score = JSONObject(body)
     val now = System.currentTimeMillis() / 1000
     check(score.optString("status") == "live" && score.optLong("freshUntil") > now) { "Live score is unavailable." }
-    store(context).edit().putString("pin", pin).putString("shown", pin).putInt("match", match)
-      .putString("stopKey", stopKey).putString("endpoint", endpoint).putLong("timestamp", score.optLong("timestamp")).commit()
-    post(context, pin, match, score)
+    val pins = savedPins(context)
+    if (pins.has(pin)) return
+    check(pins.keys().asSequence().none { pins.getJSONObject(it).getInt("match") == match }) {
+      "This match already has a live score notification."
+    }
+    pins.put(pin, JSONObject().put("match", match).put("stopKey", stopKey)
+      .put("endpoint", endpoint).put("timestamp", score.optLong("timestamp")))
+    savePins(context, pins)
+    post(context, pin, match, score, false)
   }
 
   @Synchronized fun receive(context: Context, pin: String, match: Int, body: String) {
-    val preferences = store(context)
-    if (pin != preferences.getString("pin", null) || match != preferences.getInt("match", 0) || body.length > 3000) return
+    val pins = savedPins(context)
+    val active = pins.optJSONObject(pin) ?: return
+    if (match != active.optInt("match") || body.length > 3000) return
     val score = runCatching { JSONObject(body) }.getOrNull() ?: return
     val status = score.optString("status")
     val timestamp = score.optLong("timestamp", -1)
     val now = System.currentTimeMillis() / 1000
-    if (timestamp < preferences.getLong("timestamp", 0) || timestamp > now + 60 || now - timestamp >= 300) return
+    if (timestamp < active.optLong("timestamp") || timestamp > now + 60 || now - timestamp >= 300) return
     if (status != "live" && status != "final" || status == "live" && score.optLong("freshUntil") <= now) return
-    preferences.edit().putLong("timestamp", timestamp).apply()
-    if (status == "final") preferences.edit().remove("pin").apply()
+    active.put("timestamp", timestamp)
+    if (status == "final") pins.remove(pin)
+    savePins(context, pins)
     if (availability(context) != "ready") return
-    runCatching { post(context, pin, match, score) }
+    runCatching { post(context, pin, match, score, active.optBoolean("legacy")) }
   }
 
   @Synchronized fun stop(context: Context, pin: String) {
-    val preferences = store(context)
-    if (preferences.getString("shown", null) != pin) return
-    preferences.edit().clear().commit()
-    manager(context).cancel(notificationId)
+    val pins = savedPins(context)
+    val removed = pins.remove(pin) as? JSONObject ?: return
+    savePins(context, pins)
+    manager(context).cancel(if (removed.optBoolean("legacy")) null else pin, notificationId)
   }
 
   @Synchronized fun unpin(context: Context, pin: String) {
-    val preferences = store(context)
-    if (preferences.getString("pin", null) != pin) return
-    val key = preferences.getString("stopKey", null)
-    val endpoint = preferences.getString("endpoint", null)
+    val active = savedPins(context).optJSONObject(pin) ?: return
     stop(context, pin)
-    if (key == null || endpoint == null) return
     val work = OneTimeWorkRequest.Builder(StopLiveScoreWorker::class.java)
       .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-      .setInputData(workDataOf("pin" to pin, "stopKey" to key, "endpoint" to endpoint)).build()
+      .setInputData(workDataOf("pin" to pin, "stopKey" to active.getString("stopKey"), "endpoint" to active.getString("endpoint"))).build()
     WorkManager.getInstance(context).enqueueUniqueWork("unpin-live-score-$pin", ExistingWorkPolicy.KEEP, work)
   }
 
@@ -103,7 +129,7 @@ internal object LiveScoreNotifications {
     return if (first in 0..99 && second in 0..99) "$first–$second" else null
   }
 
-  private fun post(context: Context, pin: String, match: Int, score: JSONObject) {
+  private fun post(context: Context, pin: String, match: Int, score: JSONObject, legacy: Boolean) {
     val final = score.optString("status") == "final"
     val games = pair(score.optJSONArray("games"))
     val sets = score.optJSONArray("sets") ?: JSONArray()
@@ -136,7 +162,7 @@ internal object LiveScoreNotifications {
         if (games != null) notification.setShortCriticalText(games)
       }
     }
-    manager(context).notify(notificationId, notification.build())
+    manager(context).notify(if (legacy) null else pin, notificationId, notification.build())
   }
 }
 
