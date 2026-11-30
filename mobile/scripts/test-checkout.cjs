@@ -467,3 +467,30 @@ for (const payForPartner of [true, false]) {
     assert.equal(metadata.registration_rows[0].payment_status, 'pending');
   });
 }
+
+test('linking two already-paid entries uses the team RPC without starting checkout', async () => {
+  const partner = { id: 4, name: 'Named partner', email: 'partner@example.com' };
+  const entries = [
+    { id: 'own-entry', email: 'player@example.com', division_id: 'division-1', division: 'Open',
+      full_name: 'Test player', payment_status: 'paid', status: 'registered' },
+    { id: 'partner-entry', email: partner.email, division_id: 'division-1', division: 'Open',
+      full_name: partner.name, payment_status: 'paid', status: 'registered' },
+  ];
+  const app = server({
+    tables: { event_registrations: entries },
+    rpc: name => name === 'find_registration_partner' ? [partner] : name === 'get_event_registrations_for_matching' ? entries : [],
+  });
+  const result = await app.call({
+    action: 'checkout', agreed: true, acceptedTotal: 0, attemptId: '11111111-1111-4111-8111-111111111111',
+    selections: [{ divisionId: 'division-1', partnerEmail: partner.email, payForPartner: true }],
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.registered, true);
+  assert.equal(result.body.paymentPending, false);
+  const link = app.rpcCalls.find(call => call.name === 'manage_registration_team');
+  assert.equal(link.args.p_action, 'link_paid');
+  assert.equal(link.args.p_registration_id, 'own-entry');
+  assert.equal(link.args.p_other_registration_id, 'partner-entry');
+  assert.equal(app.writes.length, 0);
+  assert.equal(app.gatewayCalls.length, 0);
+});

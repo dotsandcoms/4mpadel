@@ -53,6 +53,7 @@ import {
 import { addEventToSchedule } from '../utils/playerSchedule';
 import { countDivisionPlaces, divisionTeamLimit, reserveDivisionPlaces } from '../utils/divisionCapacity';
 import { registrationMatchesDivision } from '../utils/registrationDivision';
+import { manageRegistrationTeam } from '../utils/registrationTeams';
 
 const STEPS = [
     { id: 1, label: 'Profile' },
@@ -3137,9 +3138,19 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
 
             const weeksToSchedule = snapshotSelectedWeeksForSchedule();
             registrationStep = isReserve ? 'save_pay_later' : 'save_entries';
-            const savedRows = isReserve
-                ? await savePayLaterRegistrations(rows, soloLinks)
-                : await persistRegistrations(rows, soloLinks, covers);
+            const paidPartner = wizardMode === 'addPartner' && addPartnerTarget?.payment_status === 'paid' && total === 0
+                ? divisionRegs.find((reg) => reg.division_id === addPartnerTarget.division_id
+                    && normEmail(reg.email) === normEmail(selected[addPartnerTarget.division_id]?.partnerEmail)
+                    && reg.status === 'registered' && reg.payment_status === 'paid')
+                : null;
+            let savedRows = [];
+            if (paidPartner) {
+                await manageRegistrationTeam(supabase, 'link_paid', addPartnerTarget, paidPartner, divisions);
+            } else {
+                savedRows = isReserve
+                    ? await savePayLaterRegistrations(rows, soloLinks)
+                    : await persistRegistrations(rows, soloLinks, covers);
+            }
             entrySaved = true;
             registrationStep = 'send_confirmation';
             if (wizardMode === 'register') trackWebEvent('registration_complete', { payment_state: isReserve ? 'pending' : 'paid', item_count: rows.length });

@@ -19,13 +19,19 @@ $$;
 CREATE FUNCTION public.can_manage_event(event_id bigint) RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT auth.email() IN ('manager@example.com', 'inactive@example.com') AND event_id = 101;
 $$;
-CREATE TABLE public.calendar(id bigint PRIMARY KEY, event_status text DEFAULT 'active');
-CREATE TABLE public.tournament_divisions(id uuid PRIMARY KEY, event_id bigint, name text);
+CREATE SCHEMA private;
+CREATE FUNCTION private.permission_actor_active() RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT public.account_is_active() AND auth.email() <> 'revoked@example.com';
+$$;
+CREATE TABLE public.calendar(id bigint PRIMARY KEY, event_status text DEFAULT 'active',
+    is_manual boolean DEFAULT true, sanction_status text DEFAULT 'approved', registration_opens_at timestamptz, registration_closes_at timestamptz);
+CREATE TABLE public.tournament_divisions(id uuid PRIMARY KEY, event_id bigint, name text,
+    is_active boolean DEFAULT true, entries_close_at timestamptz, cancelled_at timestamptz);
 CREATE TABLE public.event_registrations(
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), event_id bigint, email text, full_name text, phone text,
     partner_name text, partner_email text, partner_payment_status text, division text, division_id uuid,
     status text DEFAULT 'registered', payment_status text DEFAULT 'paid', payment_method text DEFAULT 'paystack',
-    registered_by text, pay_token uuid DEFAULT gen_random_uuid(), tshirt_size text DEFAULT 'M', license_status text
+    registered_by text, pay_token uuid DEFAULT gen_random_uuid(), tshirt_size text DEFAULT 'M', license_status text, is_test boolean DEFAULT false
 );
 CREATE TABLE public.payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), amount numeric, metadata jsonb);
 CREATE TABLE public.payment_refunds(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), amount numeric);
@@ -38,6 +44,7 @@ GRANT USAGE ON SCHEMA public, auth TO authenticated;
 GRANT SELECT ON public.event_registrations, public.event_activity_log, public.payments TO authenticated;
 \ir ../supabase/migrations/20261017144329_manage_registration_teams.sql
 \ir ../supabase/migrations/20261017150227_complete_partial_registration_teams.sql
+\ir ../supabase/migrations/20261130062147_link_paid_registration_partners.sql
 
 CREATE FUNCTION pg_temp.expect(condition boolean, label text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF condition IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAIL: %', label; END IF; END $$;
@@ -155,5 +162,48 @@ SELECT pg_temp.must_fail('cancelled');
 SELECT pg_temp.expect(NOT has_function_privilege('anon','public.manage_registration_team(text,uuid,uuid,text)','execute'),'anonymous execution revoked');
 SELECT pg_temp.expect(NOT has_function_privilege('anon','private.manage_registration_team(text,uuid,uuid,text)','execute'),'private implementation also denies anonymous calls');
 SELECT pg_temp.expect(NOT has_function_privilege('authenticated','private.registration_team_division_key(public.event_registrations)','execute'),'internal roster helper is not exposed');
+-- The player flow links two paid solo entries without any payment write.
+UPDATE public.calendar SET event_status='active' WHERE id=101;
+UPDATE public.event_registrations SET payment_status='paid', partner_name=NULL, partner_email=NULL, partner_payment_status=NULL
+WHERE id IN ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002');
+CREATE TEMP TABLE before_player_link AS SELECT to_jsonb(r)-'partner_name'-'partner_email'-'partner_payment_status' AS value
+FROM public.event_registrations r WHERE r.id IN ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002');
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user('caterina@example.com');
+SELECT pg_temp.must_fail('your own active paid entry','link_paid');
+SELECT pg_temp.as_user('amira@example.com');
+SELECT pg_temp.must_fail('same event','link_paid','00000000-0000-0000-0000-000000000099');
+SELECT pg_temp.must_fail('same division','link_paid','00000000-0000-0000-0000-000000000002','id:stale');
+RESET ROLE;
+
+UPDATE public.event_registrations SET payment_status='pending' WHERE email='caterina@example.com';
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.must_fail('active paid entries','link_paid');
+RESET ROLE;
+UPDATE public.event_registrations SET payment_status='paid', partner_email='other@example.com' WHERE email='caterina@example.com';
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.must_fail('another partner','link_paid');
+RESET ROLE;
+UPDATE public.event_registrations SET partner_email=NULL WHERE email='caterina@example.com';
+UPDATE public.calendar SET registration_closes_at=clock_timestamp()-interval '1 minute' WHERE id=101;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.must_fail('outside the registration period','link_paid');
+RESET ROLE;
+UPDATE public.calendar SET registration_closes_at=clock_timestamp()+interval '1 hour' WHERE id=101;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.change_team('link_paid');
+SELECT pg_temp.change_team('link_paid');
+RESET ROLE;
+SELECT pg_temp.expect((SELECT count(*)=2 AND bool_and(partner_payment_status='paid') FROM public.event_registrations
+ WHERE (email,partner_email) IN (('amira@example.com','caterina@example.com'),('caterina@example.com','amira@example.com'))),
+ 'the no-charge action links both paid entries');
+SELECT pg_temp.expect(NOT EXISTS (SELECT value FROM before_player_link EXCEPT SELECT to_jsonb(r)-'partner_name'-'partner_email'-'partner_payment_status'
+ FROM public.event_registrations r), 'linking the pair preserves both registration and payment records');
+SELECT pg_temp.expect(NOT EXISTS (TABLE original_payments EXCEPT TABLE public.payments)
+ AND NOT EXISTS (TABLE public.payments EXCEPT TABLE original_payments), 'no charge or payment change');
+SELECT pg_temp.expect((SELECT count(*)=1 AND bool_and(actor_email='amira@example.com' AND actor_role='PLAYER') FROM public.event_activity_log
+ WHERE action='registration.paid_partners_linked'),'the player retry does not duplicate the audit log');
+
 ROLLBACK;
-\echo 'Registration merge/split checks passed'
+\echo 'Registration merge/split and player paid-partner checks passed'
