@@ -2444,7 +2444,10 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                             covers.push({ email: soloReg.email, division: d.name, type: 'entry' });
                         }
                     }
-                } else if (wizardMode !== 'payOnly') {
+                } else if (wizardMode !== 'payOnly' || (eventPaymentMethod === 'platform' && (
+                    partnerPays || (selfPays && !isClosed(d, event)
+                        && (!['code', 'protected'].includes(event.registration_access) || accessGrantId))
+                ))) {
                     const partnerEmailKey = String(sel.partnerEmail).toLowerCase();
                     rows.push({
                         event_id: event.id,
@@ -3024,9 +3027,15 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         let registrationStep = 'prepare_entry';
         let entrySaved = false;
         try {
-            if (!isWeeklyEvent && wizardMode !== 'payOnly') {
+            if (!isWeeklyEvent) {
                 for (const d of selectedDivisions) {
                     const sel = selected[d.id];
+                    if (wizardMode === 'payOnly' && !sel?.payForPartner
+                        && (eventPaymentMethod !== 'platform' || isClosed(d, event))) continue;
+                    if (sel?.payForPartner && sel.partnerName && !sel.partnerEmail) {
+                        toast.error('Select a player profile for your partner before paying for their entry.');
+                        return;
+                    }
                     if (!sel?.partnerEmail) continue;
                     const check = getPartnerAvailability(
                         divisionRegs,

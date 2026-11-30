@@ -306,4 +306,82 @@ select pg_temp.identity(1);
 select pg_temp.reject_message('select public.reserve_event_registration_places(pg_temp.link_cart())','Choose an available event and division.');
 reset role;
 select set_config('request.jwt.claims','{}',false);
+\ir ../../supabase/migrations/20261130053942_verified_checkout_partner_entries.sql
+
+insert into public.calendar(id,event_name,is_manual,is_visible,sanction_status,payment_method,allow_payments,start_date,registration_opens_at,registration_closes_at,entry_fee)
+select n,'Partner checkout '||n,true,true,'approved','platform',true,current_date+3,now()-interval '1 day',now()+interval '2 days',100
+from generate_series(209,214) n;
+insert into public.tournament_divisions(id,event_id,name,entry_fee,entry_limit,license_required)
+select ('60000000-0000-0000-0000-000000000'||n)::uuid,n,'Open',100,1,false from generate_series(209,214) n;
+update public.calendar set is_weekly=true where id=214;
+
+-- A retry of an existing one-sided booking can create and fully pay the partner.
+insert into public.event_registrations(event_id,division_id,division,email,full_name,registered_by,payment_status,partner_name,partner_email)
+values (209,'60000000-0000-0000-0000-000000000209','Open','actor1@example.test','One','actor1@example.test','pending','Three','actor3@example.test'),
+ (212,'60000000-0000-0000-0000-000000000212','Open','actor1@example.test','One','actor1@example.test','pending','Three','actor3@example.test');
+insert into public.event_registrations(id,event_id,division_id,division,email,full_name,registered_by,payment_status)
+values ('70000000-0000-0000-0000-000000000213',213,'60000000-0000-0000-0000-000000000213','Open','actor3@example.test','Three','actor3@example.test','pending');
+create function pg_temp.team_checkout(p_event bigint, p_pay_partner boolean, p_reciprocal boolean default true) returns jsonb language sql as $$
+ select jsonb_build_object('source','manual_event','registrant_email','actor1@example.test',
+  'covers',jsonb_build_array(jsonb_build_object('type','entry','division','Open','email','actor1@example.test'))
+   ||case when p_pay_partner then jsonb_build_array(jsonb_build_object('type','entry','division','Open','email','actor3@example.test')) else '[]'::jsonb end,
+  'registration_rows',jsonb_build_array(
+   jsonb_build_object('event_id',p_event,'division_id',d.id,'division','Open','email','actor1@example.test','full_name','One','registered_by','actor1@example.test',
+    'partner_name',case when p_reciprocal then 'Three' end,'partner_email',case when p_reciprocal then 'actor3@example.test' end),
+   jsonb_build_object('event_id',p_event,'division_id',d.id,'division','Open','email','actor3@example.test','full_name','Three','registered_by','actor1@example.test',
+    'partner_name','One','partner_email','actor1@example.test')))
+ from public.tournament_divisions d where d.event_id=p_event
+$$;
+set role authenticated;
+select pg_temp.identity(1);
+insert into public.payments(player_id,event_id,amount,status,payment_type,reference,metadata) values
+ (1,209,200,'processing','event_entry_fee','checkout-pay-both',pg_temp.team_checkout(209,true)),
+ (1,210,100,'processing','event_entry_fee','checkout-valid-pending',pg_temp.team_checkout(210,false)),
+ (1,211,100,'processing','event_entry_fee','checkout-unrelated-pending',pg_temp.team_checkout(211,false,false)),
+ (1,212,100,'processing','event_entry_fee','checkout-existing-payer-pending',pg_temp.team_checkout(212,false) #- '{registration_rows,0}'),
+ (1,214,100,'processing','event_entry_fee','checkout-weekly-pending',
+  pg_temp.team_checkout(214,false) #- '{registration_rows,0,division_id}' #- '{registration_rows,1,division_id}');
+insert into public.payments(player_id,event_id,amount,status,payment_type,reference,metadata)
+values (1,213,100,'processing','event_entry_fee','checkout-existing-solo-pending',
+ (pg_temp.team_checkout(213,false) #- '{registration_rows,1}')
+ || jsonb_build_object('solo_link_updates',jsonb_build_array(jsonb_build_object(
+ 'id','70000000-0000-0000-0000-000000000213','email','actor3@example.test','division','Open',
+ 'partner_email','actor1@example.test','partner_name','One'))));
+select pg_temp.expect(not exists(select 1 from public.event_registrations_public where event_id in (210,211)),'the cart stays private before successful payment');
+
+set role service_role;
+select set_config('request.jwt.claims','{"role":"service_role"}',false);
+update public.payments set status='success' where reference in ('checkout-pay-both','checkout-valid-pending','checkout-unrelated-pending','checkout-existing-payer-pending','checkout-existing-solo-pending','checkout-weekly-pending');
+select public.finalize_paid_event_checkout((select id from public.payments where reference='checkout-pay-both'));
+select pg_temp.expect((select count(*)=2 and bool_and(payment_status='paid' and partner_payment_status='paid') from public.event_registrations where event_id=209),'verified payment for both creates the missing partner and marks both paid');
+select pg_temp.expect((select count(*)=2 and bool_and(payment_status='paid') from public.event_registrations_public where event_id=209),'both paid players are visible on the public roster');
+select pg_temp.expect(
+ (select public.finalize_paid_event_checkout(id)->'savedRows' @> '[{"email":"actor3@example.test","payment_status":"pending"}]'::jsonb
+  from public.payments where reference='checkout-valid-pending'),
+ 'an uncovered valid partner is saved pending and returned for an invitation to pay');
+select pg_temp.expect(not (public.finalize_paid_event_checkout((select id from public.payments where reference='checkout-valid-pending'))->>'persisted')::boolean,'replaying the receipt does not create another entry');
+select public.finalize_paid_event_checkout((select id from public.payments where reference='checkout-unrelated-pending'));
+select pg_temp.expect((select count(*)=1 from public.event_registrations where event_id=211),'an unmatched unpaid cart row does not become a registration');
+select public.finalize_paid_event_checkout((select id from public.payments where reference='checkout-existing-payer-pending'));
+select pg_temp.expect((select count(*)=2 from public.event_registrations where event_id=212),'an existing reciprocal pointer can establish the pending pairing without resubmitting the payer row');
+select public.finalize_paid_event_checkout((select id from public.payments where reference='checkout-existing-solo-pending'));
+select pg_temp.expect((select payment_status='pending' and partner_payment_status='paid' and partner_email='actor1@example.test'
+ from public.event_registrations where event_id=213 and email='actor3@example.test'),'linking a saved solo partner retains their outstanding fee');
+
+select public.finalize_paid_event_checkout((select id from public.payments where reference='checkout-weekly-pending'));
+select pg_temp.expect((select count(*)=2 and count(*) filter (where payment_status='pending')=1
+ from public.event_registrations where event_id=214),'weekly checkout resolves a held division by name when the entry has no division ID');
+
+set role authenticated;
+select pg_temp.identity(3);
+select pg_temp.expect((select payment_status='pending' and partner_payment_status='paid' and partner_email='actor1@example.test'
+ from public.event_registrations where event_id=210 and email='actor3@example.test'),'the partner can see their own pending entry');
+select pg_temp.expect(exists(select 1 from public.event_registrations_public paid
+ join public.event_registrations_public pending on pending.event_id=paid.event_id and pending.division_id=paid.division_id
+  and pending.partner_email_hash=paid.email_hash and paid.partner_email_hash=pending.email_hash
+ where paid.event_id=210 and paid.payment_status='paid' and pending.payment_status='pending'),'public roster pairs the pending entry with the paid player');
+
+reset role;
+select set_config('request.jwt.claims','{}',false);
+select pg_temp.expect((select state='converted' from private.event_checkout_holds where event_id=210 and email='actor3@example.test'),'pending registration consumes the same team place as its held pairing');
 select 'Paid registration DB: '||count(*)||' assertions passed' from checks;
