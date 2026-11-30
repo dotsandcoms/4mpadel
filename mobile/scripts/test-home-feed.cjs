@@ -107,11 +107,11 @@ test('Home offers Following in the native picker while the event calendar keeps 
   const home = mod.exports.HomeSourcePicker({ following: true, value: 'following', onChange: value => selected.push(value) });
   assert.equal(home.type, 'NativeSegmentedControl');
   assert.equal(home.props.value, 'following');
-  assert.deepEqual(Array.from(home.props.options, option => option.label), ['4M', 'Premier & FIP', 'Following']);
+  assert.deepEqual(Array.from(home.props.options, option => option.label), ['4M', 'Following', 'Premier & FIP']);
   for (const option of home.props.options) home.props.onChange(option.value);
-  assert.deepEqual(selected, ['4m', 'international', 'following']);
+  assert.deepEqual(selected, ['4m', 'following', 'international']);
   const calendar = mod.exports.HomeSourcePicker({ value: '4m', onChange: value => selected.push(value) });
-  assert.equal(calendar.props.options.length, 2);
+  assert.deepEqual(Array.from(calendar.props.options, option => option.value), ['4m', 'international']);
   calendar.props.onChange('following');
   assert.equal(selected.length, 3);
 });
@@ -162,11 +162,14 @@ function homeScreenFixture(tab, player) {
   return { screen: mod.exports.default(), runtime, navigated, pushed };
 }
 
-test('Home opens Edit profile for missing player details on the default Following feed', () => {
+test('Home opens on 4M and offers Edit profile for missing player details', () => {
   const player = { id: 73, name: 'Example Player', region: null, nationality: null, gender: null, category: 'Open', home_club: 'Club', racket_brand: 'Brand' };
   const { screen, pushed } = homeScreenFixture(undefined, player);
-  const list = screen.props.children.find(child => child?.type === 'FollowingFeedList');
-  const reminder = list.props.header.props.children.find(child => child?.type === 'ProfileCompletionBanner');
+  const list = screen.props.children.find(child => child?.type === 'FlatList');
+  const header = list.props.ListHeaderComponent;
+  const picker = header.props.children.find(child => child?.props?.id === 'home.feed').props.children;
+  assert.equal(picker.props.value, '4m');
+  const reminder = header.props.children.find(child => child?.type === 'ProfileCompletionBanner');
   assert.deepEqual(Array.from(reminder.props.missing), ['Region', 'Nationality', 'Gender']);
   reminder.props.onEdit();
   assert.deepEqual(pushed, ['/edit-profile']);

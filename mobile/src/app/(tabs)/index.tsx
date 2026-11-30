@@ -39,7 +39,7 @@ export default function HomeScreen() {
     '(calendar)': { screen: 'calendar'; params: { circuit: string; timing: string } };
     rankings: { view: string; source: string; query: string; gender: string };
   }>>();
-  const [tab, setTab] = useState<HomeFeedTab>('following'), [refreshing, setRefreshing] = useState(false);
+  const [tab, setTab] = useState<HomeFeedTab>('4m'), [refreshing, setRefreshing] = useState(false);
   const banner = useHomeBannerDismissal();
   const tour = useGuidedTour(), revealFollowing = useRef<() => void>(() => {});
   const source: HomeSource = tab === 'international' ? 'international' : '4m';
