@@ -110,3 +110,35 @@ test('joining a paid partner creates only the missing pending entry and charges 
     assert.equal(soloLinks.length, 0);
     assert.equal(invitedPair.payment_status, 'paid');
 });
+
+test('paying an existing entry can include a named partner with no saved entry', () => {
+    const source = webSource.slice(webSource.indexOf('    const buildRegistrationRows ='),
+        webSource.indexOf('    const buildManualPaymentPayload ='));
+    const self = row(selfEmail, { full_name: 'Calvin', partner_name: player.name, partner_email: player.email });
+    for (const scenario of [
+        { payForPartner: true, closed: false, rows: 2, covers: 2 },
+        { payForPartner: false, closed: false, rows: 2, covers: 1 },
+        { payForPartner: false, closed: true, rows: 1, covers: 1 },
+    ]) {
+        const build = runInNewContext(`${source}\nbuildRegistrationRows;`, {
+            profile: { name: 'Calvin' }, userEmail: selfEmail, isWeeklyEvent: false, isPayLater: false,
+            selectedDivisions: [division], selected: { [division.id]: { partnerName: player.name,
+                partnerEmail: player.email, payForSelf: true, payForPartner: scenario.payForPartner } },
+            myRegs: [self], divisionRegs: [self], event: { id: 522 }, wizardMode: 'payOnly',
+            resolveDivisionEntryFee: d => d.entry_fee, isSelfPayingDivision: () => true,
+            isSelfDivisionPaid: () => false, isPartnerDivisionPaid: () => false, isClosed: () => scenario.closed,
+            normEmail: value => (value || '').trim().toLowerCase(), eventPaymentMethod: 'platform',
+            tshirtSize: '', partnerTshirtSizes: {}, allowTshirtSponsorName: false, allowTshirtLogoUpload: false,
+            buyLicenseSelf: false, partnerLicensePurchases: [], accessGrantId: null,
+        });
+        const { rows, covers } = build();
+        assert.equal(rows.length, scenario.rows);
+        assert.equal(covers.length, scenario.covers);
+        if (scenario.rows === 2) {
+            assert.equal(rows[1].email, player.email);
+            assert.equal(rows[1].partner_email, selfEmail);
+            assert.equal(rows[1].payment_status, 'pending');
+        }
+        assert.equal(covers.some(cover => cover.email === player.email), scenario.payForPartner);
+    }
+});

@@ -15,7 +15,6 @@ import {
 import {
     findAdminMarkedPayment,
     findParentEntryPayment,
-    findPaymentForRegistration,
     getRegistrationEntryFeePaid,
     hasBlockingProcessedRefund,
     isEntryFeeRefund,
@@ -222,7 +221,8 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const [addPlayerSelected, setAddPlayerSelected] = useState(null);
     const [addTeam, setAddTeam] = useState(false);
     const [addPartnerSelected, setAddPartnerSelected] = useState(null);
-    const [addPlayerDivision, setAddPlayerDivision] = useState('');
+    const [selectedAddPlayerDivision, setSelectedAddPlayerDivision] = useState('');
+    const addPlayerDivision = divisions.length === 1 ? divisions[0].name : selectedAddPlayerDivision;
     const [addPlayerNote, setAddPlayerNote] = useState('');
     const [addPlayerBusy, setAddPlayerBusy] = useState(false);
     const [removeTarget, setRemoveTarget] = useState(null);
@@ -769,7 +769,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         setAddPlayerSearch('');
         setAddPlayerResults([]);
         setAddPlayerSelected(null);
-        setAddPlayerDivision('');
+        setSelectedAddPlayerDivision('');
         setAddPlayerNote('');
         setAddPlayerBusy(false);
     };
@@ -780,7 +780,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         setAddPlayerSearch('');
         setAddPlayerResults([]);
         setAddPlayerSelected(null);
-        setAddPlayerDivision('');
+        setSelectedAddPlayerDivision('');
         setAddPlayerNote('');
         setAddPlayerBusy(false);
     };
@@ -905,7 +905,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
             setAddPlayerSearch('');
             setAddPlayerResults([]);
             setAddPlayerSelected(null);
-            setAddPlayerDivision('');
+            setSelectedAddPlayerDivision('');
             setAddPlayerNote('');
             load();
         } catch (err) {
@@ -1736,8 +1736,8 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     };
 
     const findPaymentForReg = useCallback(
-        (reg) => findFinancePayment(payments, reg, refunds),
-        [payments, refunds],
+        (reg) => findFinancePayment(payments, reg, refunds, registrations),
+        [payments, refunds, registrations],
     );
 
     const resolvePaymentPayer = useCallback((reg, payment) => {
@@ -2238,7 +2238,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         const details = getPaymentDetails(reg);
         const editableReceipt = details?.payment || payments.find(p => normalizePaymentMetadata(p.metadata).registration_id === reg.id
             && ['success', 'refunded'].includes(p.status) && p.payment_type === 'event_entry_fee' && !isCompedEntryPayment(p))
-            || findFinancePayment(payments, reg, refunds);
+            || findPaymentForReg(reg);
         const canEditRecipient = editableReceipt && (canCorrectManualPayment(editableReceipt, reg) || !isPaystackPaymentMethod(editableReceipt.payment_method))
             && !isLicensePaymentRow(editableReceipt) && !isCompedEntryPayment(editableReceipt);
         const channelLabel = details ? (
@@ -2310,7 +2310,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                 {canEditRecipient && <button type="button" onClick={() => openMarkPaidModal(reg, editableReceipt)} className="text-[9px] font-bold text-sky-400 px-2 py-0.5 border border-sky-500/25 rounded-md">Edit payment</button>}
             </div>
         );
-    }, [paymentBadge, canMarkRegistrationPaid, canUnmarkAdminPaid, markingId, getPaymentDetails, openPaymentNoteId, payments, refunds]);
+    }, [paymentBadge, canMarkRegistrationPaid, canUnmarkAdminPaid, markingId, getPaymentDetails, findPaymentForReg, openPaymentNoteId, payments]);
 
     const renderWhatsAppToggle = useCallback((reg) => (
         <button
@@ -2405,7 +2405,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                 // Comped entries are excluded from expected/collected
             } else if (paid) {
                 const actualPaid = getRegistrationEntryFeePaid(
-                    findPaymentForRegistration(successPaymentsOnly(payments), r),
+                    findPaymentForReg(r),
                     r,
                     divFee(r),
                 );
@@ -2443,7 +2443,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
             paidCount: stats.paid,
             totalEntries: stats.total,
         };
-    }, [activeRegistrations, divFee, playersByEmail, payments, event?.id, refundByReg, refunds, stats.paid, stats.total]);
+    }, [activeRegistrations, divFee, findPaymentForReg, playersByEmail, payments, event?.id, refundByReg, refunds, stats.paid, stats.total]);
 
     const financeReconciliation = useMemo(() => {
         try { return { allocations: buildFinanceAllocations(registrations, payments, refunds), error: null }; }
@@ -2461,7 +2461,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
             else if (license.includes('Temporary')) tempLicenses++;
             else noLicenses++;
         });
-        const successPays = successPaymentsOnly(payments);
         // Early bird vs normal sign-ups — prefer paid amount (survives after early bird ends),
         // then registration time vs deadline. Infer early-bird fee from payment tiers if unset.
         const earlyBirdEnds = parseEventDate(earlyBirdMeta?.early_bird_ends_at);
@@ -2470,7 +2469,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
             : null;
         const paidFeeAmounts = [];
         activeRegistrations.forEach((r) => {
-            const payment = findFinancePayment(successPays, r, refunds);
+            const payment = findPaymentForReg(r);
             if (!payment) return;
             const fee = getRegistrationEntryFeePaid(payment, r, 0);
             if (fee > 0) paidFeeAmounts.push(Math.round(Number(fee) * 100) / 100);
@@ -2485,7 +2484,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         let earlyBirdSignups = 0;
         let normalSignups = 0;
         activeRegistrations.forEach((r) => {
-            const payment = findFinancePayment(successPays, r, refunds);
+            const payment = findPaymentForReg(r);
             const paid = payment ? getRegistrationEntryFeePaid(payment, r, 0) : null;
 
             let isEarly = false;
@@ -2510,7 +2509,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
             earlyBirdSignups,
             normalSignups,
         };
-    }, [activeRegistrations, payments, divFee, formatLicenseForExport, refundByReg, refunds, interimPayments, earlyBirdMeta, registrations, divisions, event]);
+    }, [activeRegistrations, payments, divFee, findPaymentForReg, formatLicenseForExport, refundByReg, refunds, interimPayments, earlyBirdMeta, registrations, divisions, event]);
 
     const buildIncomeStatementRows = useCallback((reportStats) => {
         const rows = [];
@@ -2901,14 +2900,13 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                     else if (details.isManualChannel) channel = `Manual (${labelPaymentMethod(details.method) || 'Admin'})`;
                     else channel = labelPaymentMethod(details.method) || 'Paystack';
                 }
-                const paystackPay = findFinancePayment(successPaymentsOnly(payments), r, refunds);
-                const payment = paystackPay || findPaymentForReg(r);
+                const payment = findPaymentForReg(r);
                 const isComped = registrationIsCompedEntry(r, payments);
                 const paid = registrationCountsAsPaid(r, refundByReg, payments);
                 let entryAmount = 0;
                 if (isComped) entryAmount = 0;
-                else if (paystackPay) entryAmount = getRegistrationEntryFeePaid(paystackPay, r, 0);
-                else if (paid) entryAmount = getRegistrationEntryFeePaid(payment, r, divFee(r));
+                else if (payment) entryAmount = getRegistrationEntryFeePaid(payment, r, 0);
+                else if (paid) entryAmount = divFee(r);
                 else entryAmount = r.status === 'withdrawn' ? 0 : divFee(r);
 
                 return {
@@ -4540,7 +4538,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                         id="add-player-division"
                                         required
                                         value={addPlayerDivision}
-                                        onChange={(e) => setAddPlayerDivision(e.target.value)}
+                                        onChange={(e) => setSelectedAddPlayerDivision(e.target.value)}
                                         disabled={addPlayerBusy}
                                         className="w-full bg-black/30 border border-white/10 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-padel-green/50 mb-3"
                                     >

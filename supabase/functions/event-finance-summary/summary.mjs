@@ -42,9 +42,32 @@ function getPaymentMetadataLayers(metadata = {}) {
   const inner = normalizePaymentMetadata(top.original_trx?.metadata);
   return { top, inner };
 }
+var transferredEntry = /* @__PURE__ */ Symbol("verified division transfer");
+function transferredEntryMatches(cover, reg) {
+  const transfer = cover[transferredEntry];
+  return reg.id === transfer.registration_id && String(reg.event_id) === String(transfer.event_id) && norm(reg.email) === norm(cover.email) && (transfer.division_id ? reg.division_id === transfer.division_id : reg.division === transfer.division);
+}
 function paymentEntryCoversFor(metadata = {}) {
   const { top, inner } = getPaymentMetadataLayers(metadata);
-  return [...top.covers || [], ...inner.covers || []];
+  const covers = top.covers || [];
+  const nested = inner.covers || [];
+  const transfers = top.verified_entry_transfers;
+  if (!Array.isArray(transfers) || !transfers.length) return [...covers, ...nested];
+  let entryPosition = 0;
+  const projected = covers.map((cover) => {
+    if (cover.type !== "entry") return cover;
+    const position = ++entryPosition;
+    const transfer = transfers.find((row) => row?.cover_position === position);
+    if (!transfer?.registration_id || !transfer.event_id || !transfer.division || !norm(cover.email) || norm(cover.email) !== norm(transfer.email)) return cover;
+    return {
+      ...cover,
+      division: transfer.division,
+      division_id: transfer.division_id,
+      [transferredEntry]: { ...transfer, originalDivision: cover.division }
+    };
+  });
+  if (!projected.some((cover) => cover[transferredEntry])) return [...covers, ...nested];
+  return [...projected, ...nested.filter((cover) => cover.type !== "entry")];
 }
 function paymentEmailsFor(metadata = {}) {
   const { top, inner } = getPaymentMetadataLayers(metadata);
@@ -75,6 +98,7 @@ var paymentRegistrationRows = (meta = {}) => {
 };
 function entryCoverMatchesRegistration(cover, reg, meta = {}) {
   if (!cover || cover.type !== "entry" || !reg) return false;
+  if (cover[transferredEntry]) return transferredEntryMatches(cover, reg);
   const email = norm(reg.email);
   const division = reg.division || reg.class_name;
   if (!email) return false;
@@ -118,6 +142,7 @@ function paymentHasEntryCoverForRegistration(payment, reg, opts = {}) {
   if (meta.registration_id === reg.id) return true;
   return paymentEntryCoversFor(meta).some((cover) => {
     if (cover.type !== "entry") return false;
+    if (cover[transferredEntry]) return transferredEntryMatches(cover, reg);
     if (requireDivision) {
       if (!division) return false;
       return entryCoverMatchesRegistration(cover, reg, meta) && cover.division === division;
@@ -148,9 +173,13 @@ function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
   const division = reg.division || reg.class_name || "";
   const fullName = String(reg.full_name || "").trim().toLowerCase();
   const entryCovers = paymentEntryCoversFor(meta).filter((cover) => cover.type === "entry");
+  const transfer = entryCovers.find((cover) => cover[transferredEntry] && transferredEntryMatches(cover, reg))?.[transferredEntry];
+  const quotedDivision = transfer?.originalDivision || division;
   const paymentAmount = Number(payment.amount || 0);
   if (Array.isArray(meta.line_items) && meta.line_items.length > 0) {
     const entryItems = meta.line_items.filter((item) => !isLicenseLineItem(item));
+    const transferredItem = transfer && entryItems[transfer.cover_position - 1];
+    if (transferredItem?.amount != null) return Number(transferredItem.amount) || 0;
     const nameMatch = entryItems.find((item) => {
       const label = String(item.label || "");
       const namePart = label.split("\u2014")[0].split(" - ")[0].trim().toLowerCase();
@@ -158,7 +187,7 @@ function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
       if (!(fullName === namePart || fullName.startsWith(namePart) || namePart.startsWith(fullName))) {
         return false;
       }
-      return !division || label.includes(division);
+      return !quotedDivision || label.includes(quotedDivision);
     });
     if (nameMatch?.amount != null) return Number(nameMatch.amount) || 0;
     if (entryItems.length === 1 && entryItems[0].amount != null) {
@@ -168,14 +197,14 @@ function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
       }
     }
     if (entryItems.length > 1 && email) {
-      const coverIndex = entryCovers.findIndex((c) => norm(c.email) === email && (!division || !c.division || c.division === division));
+      const coverIndex = entryCovers.findIndex((c) => !c[transferredEntry] && norm(c.email) === email && (!division || !c.division || c.division === division));
       if (coverIndex >= 0 && entryItems[coverIndex]?.amount != null) {
         return Number(entryItems[coverIndex].amount) || 0;
       }
     }
   }
-  if (division && meta.division_entry_fees) {
-    const snapped = meta.division_entry_fees[division];
+  if (quotedDivision && meta.division_entry_fees) {
+    const snapped = meta.division_entry_fees[quotedDivision];
     if (snapped != null && snapped !== "") return Number(snapped) || 0;
   }
   if (paymentAmount > 0) {
@@ -327,7 +356,7 @@ var fullyRefundedForAnotherRegistration = (payment, reg, refunds) => {
   const refunded = entryRefunds.reduce((total2, refund) => total2 + Number(refund.amount || 0), 0);
   return Number(payment.amount) > 0 && refunded >= Number(payment.amount) - 0.01;
 };
-function findFinancePayment(payments, reg, refunds = []) {
+function findFinancePayment(payments, reg, refunds = [], registrations = []) {
   if (reg.status === "withdrawn") {
     const refund = refunds.find((r) => r.event_registration_id === reg.id && r.status !== "failed" && normalizePaymentMetadata(r.metadata).cover_type !== "license");
     const original = refund && payments.find((p) => p.id === refund.payment_id && p.status === "success" && !isLicensePaymentRow(p));
@@ -343,7 +372,11 @@ function findFinancePayment(payments, reg, refunds = []) {
   const strict = latest(candidates.filter((p) => paymentStrictlyCoversRegistration(p, reg)));
   if (strict) return strict;
   if (reg.status === "withdrawn" || reg.payment_status === "pending") return null;
-  return findPaymentForRegistration(candidates, reg);
+  const email = String(reg.email || "").trim().toLowerCase();
+  const division = reg.division || reg.class_name;
+  const hasOtherDivision = email && registrations.some((other) => other.id !== reg.id && !["withdrawn", "cancelled"].includes(other.status) && (other.division || other.class_name) !== division && String(other.email || "").trim().toLowerCase() === email);
+  const fallbackCandidates = hasOtherDivision ? candidates.filter((payment) => paymentMatchesRegistration(payment, reg)) : candidates;
+  return findPaymentForRegistration(fallbackCandidates, reg);
 }
 
 // src/utils/registrationFinance.js
@@ -547,7 +580,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   const active = activeSettlementRegistrations(registrations, divisions);
   const invoices = active.map((reg) => {
     const comped = registrationIsCompedEntry(reg, payments);
-    const payment = findFinancePayment(success, reg, refunds);
+    const payment = findFinancePayment(success, reg, refunds, active);
     const fallback = entryFeeForRegistration ? entryFeeForRegistration(reg) : resolveRegistrationDivision(reg, divisions)?.entry_fee ?? reg.tournament_divisions?.entry_fee ?? event.category_fees?.[reg.division] ?? event.entry_fee ?? 0;
     return { registration: reg, amount: comped ? 0 : positive(getRegistrationEntryFeePaid(payment, reg, fallback)), comped };
   });

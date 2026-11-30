@@ -166,25 +166,55 @@ Deno.serve(async req => {
         updateSponsor(selfReg, input);
         const sponsorPartner = linkedPartner(selfReg);
         if (sponsorPartner) updateSponsor(sponsorPartner, selection || { tshirtLogoUrl: input.partnerTshirtLogoUrl, tshirtSponsorName: input.partnerTshirtSponsorName });
-        if ((selection?.payForSelf ?? input.payForSelf) !== false && unpaid(selfReg.payment_status) && fee > 0) {
+        const paysOwnEntry = (selection?.payForSelf ?? input.payForSelf) !== false && unpaid(selfReg.payment_status) && fee > 0;
+        if (paysOwnEntry) {
           base += fee; covers.push({ type: 'entry', email, division: d.name, event_id: eventId });
           lineItems.push({ label: `${d.name} — ${selfReg.full_name || profile.name}`, amount: fee });
         }
-        const restoredPartner = linkedPartner(selfReg);
-        if (payPartner(selfReg) && (selfReg.partner_email || restoredPartner)) {
-          const otherEmail = norm(selfReg.partner_email || restoredPartner.email);
-          const other = restoredPartner || active.find((r: any) => r.division === d.name && norm(r.email) === otherEmail);
-          if (!other) fail(`${d.name}: your partner must have an existing entry before you can pay for them.`);
-          if (unpaid(other.payment_status) && fee > 0) {
+        const otherEmail = norm(selfReg.partner_email || sponsorPartner?.email);
+        const other = sponsorPartner || active.find((r: any) => otherEmail && r.division === d.name && norm(r.email) === otherEmail);
+        const paysPartnerEntry = !!otherEmail && payPartner(selfReg);
+        const registrationClosesAt = d.entries_close_at || event.registration_closes_at;
+        const savePendingPartner = !!otherEmail && !other && paysOwnEntry && method === 'platform'
+          && (!['code', 'protected'].includes(event.registration_access) || !!input.accessGrantId)
+          && (!event.registration_opens_at || new Date(event.registration_opens_at).getTime() <= Date.now())
+          && (!registrationClosesAt || new Date(registrationClosesAt).getTime() > Date.now())
+          && String(event.end_date || event.start_date || '9999').slice(0, 10) >= today;
+        if (paysPartnerEntry || savePendingPartner) {
+          if (otherEmail === email || (other?.partner_email && norm(other.partner_email) !== email)
+            || active.some((r: any) => r.division === d.name && norm(r.partner_email) === otherEmail && norm(r.email) !== email)) {
+            if (paysPartnerEntry) fail(`${d.name}: this partner pairing has changed. Refresh your entry.`);
+            continue;
+          }
+          if (!other && method !== 'platform') fail(`${d.name}: your partner must have an existing entry before you can pay for them.`);
+          if ((!other || unpaid(other.payment_status)) && fee > 0) {
             const partners = await checked(client.rpc('find_registration_partner', { p_email: otherEmail, p_event_id: eventId }));
             const partnerProfile = partners?.find((p: any) => norm(p.email) === otherEmail);
-            if (d.license_required) await requireLicence(otherEmail, partnerProfile?.name || other.full_name, !!((partnerProfile?.license_type === 'full' && partnerProfile.paid_registration) || partnerProfile?.has_temp_license_for_event), selection?.licenseChoice, partnerProfile?.id);
+            if (!other && !partnerProfile) {
+              if (paysPartnerEntry) fail(`${d.name}: choose a registered profile for your partner.`);
+              continue;
+            }
+            const name = other?.full_name || partnerProfile?.name || selfReg.partner_name;
+            if (paysPartnerEntry && d.license_required) await requireLicence(otherEmail, partnerProfile?.name || name, !!((partnerProfile?.license_type === 'full' && partnerProfile.paid_registration) || partnerProfile?.has_temp_license_for_event), selection?.licenseChoice, partnerProfile?.id);
+            if (!other) {
+              const tshirtSize = selection?.tshirtSize || input.partnerTshirtSize;
+              if (paysPartnerEntry && event.collect_tshirt_size && !sizes.includes(tshirtSize)) fail(`Select a T-shirt size for ${name}.`);
+              rows.push({
+                event_id: eventId, division_id: d.id, division: d.name, email: otherEmail,
+                full_name: name, partner_name: selfReg.full_name || profile.name, partner_email: email,
+                registered_by: email, status: 'registered', payment_status: 'pending', payment_method: 'platform',
+                tshirt_size: tshirtSize || null,
+                ...sponsorDetails(selection || { tshirtLogoUrl: input.partnerTshirtLogoUrl, tshirtSponsorName: input.partnerTshirtSponsorName }),
+                ...(input.accessGrantId ? { access_grant_id: input.accessGrantId } : {}),
+              });
+            }
+            if (!paysPartnerEntry) continue;
             base += fee; covers.push({ type: 'entry', email: otherEmail, division: d.name, event_id: eventId });
-            lineItems.push({ label: `${d.name} — ${other.full_name || selfReg.partner_name}`, amount: fee });
+            lineItems.push({ label: `${d.name} — ${name}`, amount: fee });
           }
         }
         // Sponsor edits are persisted by the shared finalizer only after payment.
-        // An unchanged payment-only retry still has no registration rows to write.
+        // Existing entries need no new rows unless their registration details changed.
         continue;
       }
       if (selfReg?.partner_email && norm(selfReg.partner_email) !== partnerEmail) {
@@ -268,6 +298,20 @@ Deno.serve(async req => {
       return json({ registered: true, paymentPending: total > 0, quote });
     }
     if (method !== 'platform' || total === 0) {
+      if (!payOnly && total === 0 && rows.length === 1 && soloLinks.length === 1) {
+        const [requested] = rows;
+        const existing = mine.find((r: any) => r.division_id === requested.division_id
+          && norm(r.email) === email && r.status === 'registered' && r.payment_status === 'paid');
+        const partner = active.find((r: any) => r.id === soloLinks[0].id && r.division_id === requested.division_id
+          && norm(r.email) === norm(requested.partner_email) && r.payment_status === 'paid');
+        if (existing && partner && requested.division_id) {
+          await checked(client.rpc('manage_registration_team', {
+            p_action: 'link_paid', p_registration_id: existing.id, p_other_registration_id: partner.id,
+            p_division_key: `id:${requested.division_id}`,
+          }));
+          return json({ registered: true, paymentPending: false, quote });
+        }
+      }
       // Use the authenticated client so the website's existing registration RLS applies.
       for (const link of soloLinks) await checked(client.from('event_registrations').update({ partner_name: link.partner_name, partner_email: link.partner_email }).eq('id', link.id));
       await checked(client.from('event_registrations').upsert(rows, { onConflict: 'event_id,email,division' }).select('id'));
