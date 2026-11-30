@@ -298,6 +298,20 @@ Deno.serve(async req => {
       return json({ registered: true, paymentPending: total > 0, quote });
     }
     if (method !== 'platform' || total === 0) {
+      if (!payOnly && total === 0 && rows.length === 1 && soloLinks.length === 1) {
+        const [requested] = rows;
+        const existing = mine.find((r: any) => r.division_id === requested.division_id
+          && norm(r.email) === email && r.status === 'registered' && r.payment_status === 'paid');
+        const partner = active.find((r: any) => r.id === soloLinks[0].id && r.division_id === requested.division_id
+          && norm(r.email) === norm(requested.partner_email) && r.payment_status === 'paid');
+        if (existing && partner && requested.division_id) {
+          await checked(client.rpc('manage_registration_team', {
+            p_action: 'link_paid', p_registration_id: existing.id, p_other_registration_id: partner.id,
+            p_division_key: `id:${requested.division_id}`,
+          }));
+          return json({ registered: true, paymentPending: false, quote });
+        }
+      }
       // Use the authenticated client so the website's existing registration RLS applies.
       for (const link of soloLinks) await checked(client.from('event_registrations').update({ partner_name: link.partner_name, partner_email: link.partner_email }).eq('id', link.id));
       await checked(client.from('event_registrations').upsert(rows, { onConflict: 'event_id,email,division' }).select('id'));
