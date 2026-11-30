@@ -19,6 +19,7 @@ type Pending = { key: string; body: string; reply?: ChatMessage; card?: ChatCard
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>(), router = useRouter(), safe = useSafeAreaInsets();
   const active = usePrivateMessagingScreen(), inbox = useMessagingInbox();
+  const needsSetup = inbox.status?.interactive === false;
   const [conversation, setConversation] = useState<Conversation | null>(null), [messages, setMessages] = useState<ChatMessage[]>([]), [next, setNext] = useState<number | null>(null);
   const [loading, setLoading] = useState(true), [older, setOlder] = useState(false), [error, setError] = useState(''), [loadError, setLoadError] = useState(''), [notice, setNotice] = useState('');
   const [body, setBody] = useState(''), [reply, setReply] = useState<ChatMessage | undefined>(), [card, setCard] = useState<ChatCard | undefined>();
@@ -135,7 +136,27 @@ export default function ConversationScreen() {
         ListFooterComponent={pending && <View style={{ alignSelf: 'flex-end', maxWidth: '88%', borderRadius: 16, backgroundColor: '#E3EDCB', padding: 13, gap: 8, opacity: 0.7 }}><Text style={{ color: b.premium, fontSize: 16, lineHeight: 23 }}>{pending.body || pending.card?.title}</Text><Text style={{ color: pending.failed ? b.danger : b.muted, fontSize: 11 }}>{pending.failed ? 'Not sent · tap Send to retry' : 'Sending…'}</Text></View>} />
       {!!loadError && !conversation && <View style={{ paddingHorizontal: 18, paddingVertical: 10 }}><ChatButton quiet onPress={() => void fetchPage()}>Try again</ChatButton></View>}
       {!!notice && <Text style={{ color: b.muted, paddingHorizontal: 18, fontSize: 12 }}>{notice}</Text>}
-      {conversation?.state === 'pending' && conversation.incoming ? <View style={{ padding: 18, paddingBottom: safe.bottom + 16, backgroundColor: b.elevated, gap: 12 }}><Text style={{ color: b.muted, lineHeight: 21 }}>{conversation.group ? 'Accept to join this group. Members can see your profile and messages from when you join.' : 'Accept this introduction to continue. Your contact details stay private.'}</Text><View style={{ flexDirection: 'row', gap: 10 }}><View style={{ flex: 1 }}><HomeAction label={conversation.group ? 'Join group' : 'Accept'} kind="primary" fullWidth accentColor={b.messagingAction} disabled={busy} onPress={() => void run('respond', { response: 'accept' })} /></View><View style={{ flex: 1 }}><HomeAction label="Decline" kind="outline" fullWidth accentColor={b.muted} disabled={busy} onPress={() => void run('respond', { response: 'decline' }, true)} /></View></View></View> : conversation?.canSend ? <View style={{ paddingHorizontal: 12, paddingTop: 9, paddingBottom: Math.max(safe.bottom, 10), borderTopWidth: 1, borderColor: b.edge, backgroundColor: b.elevated, gap: 7 }}>
+      {conversation?.state === 'pending' && conversation.incoming ? <View style={{ padding: 18, paddingBottom: safe.bottom + 16, backgroundColor: b.elevated, gap: 12 }}>
+        <Text style={{ color: b.muted, lineHeight: 21 }}>
+          {needsSetup ? 'Complete messaging setup to accept this request.' : conversation.group
+            ? 'Accept to join this group. Members can see your profile and messages from when you join.'
+            : 'Accept this introduction to continue. Your contact details stay private.'}
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <View style={{ flex: 1 }}>
+            <HomeAction label={needsSetup ? 'Messaging setup' : conversation.group ? 'Join group' : 'Accept'}
+              kind="primary" fullWidth accentColor={b.messagingAction} disabled={busy}
+              onPress={() => {
+                if (needsSetup) router.push('/settings/messaging');
+                else void run('respond', { response: 'accept' });
+              }} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <HomeAction label="Decline" kind="outline" fullWidth accentColor={b.muted}
+              disabled={busy} onPress={() => void run('respond', { response: 'decline' }, true)} />
+          </View>
+        </View>
+      </View> : conversation?.canSend ? <View style={{ paddingHorizontal: 12, paddingTop: 9, paddingBottom: Math.max(safe.bottom, 10), borderTopWidth: 1, borderColor: b.edge, backgroundColor: b.elevated, gap: 7 }}>
         {(reply || card) && <View style={{ padding: 10, backgroundColor: b.surface, borderRadius: 10, flexDirection: 'row', gap: 10 }}><View style={{ flex: 1 }}><Text style={{ color: b.accent, fontWeight: '600', fontSize: 12 }}>{reply ? `Replying to ${reply.mine ? 'yourself' : reply.sender.name}${conversation?.kind !== 'direct' ? ' · ' + eventRoleLabel(reply.sender.role) : ''}` : 'Share event'}</Text><Text numberOfLines={1} style={{ color: b.muted, fontSize: 13 }}>{reply?.body || card?.title}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Remove reply or card" onPress={() => { setReply(undefined); setCard(undefined); }} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close" size={20} color={b.muted} /></Pressable></View>}
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>{<Pressable accessibilityRole="button" accessibilityLabel="Share a 4M event" disabled={busy} onPress={() => setChoosingEvent(true)} style={{ minWidth: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="add" size={27} color={b.accent} /></Pressable>}<TextInput accessibilityLabel="Message" value={body} onChangeText={text => { textEdited.current = true; setBody(text); }} multiline maxLength={4000} editable={!busy} placeholder="Message…" placeholderTextColor={b.placeholder} style={{ flex: 1, maxHeight: 130, minHeight: 48, paddingVertical: 13, paddingHorizontal: 14, backgroundColor: b.page, borderRadius: 20, fontSize: 16, color: b.premium }} /><Pressable accessibilityRole="button" accessibilityLabel={pending?.failed ? 'Retry sending message' : 'Send message'} accessibilityState={{ disabled: busy || (!body.trim() && !card) }} disabled={busy || (!body.trim() && !card)} onPress={() => void send()} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: b.messagingAction, alignItems: 'center', justifyContent: 'center', opacity: busy || (!body.trim() && !card) ? 0.45 : 1 }}>{busy ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="arrow-up" size={24} color="#FFFFFF" />}</Pressable></View>
       </View> : conversation && <View style={{ padding: 18, paddingBottom: safe.bottom + 18, backgroundColor: b.elevated }}><Text style={{ color: b.muted, lineHeight: 21, textAlign: 'center' }}>{conversation.reason || 'This conversation is read-only.'}</Text></View>}

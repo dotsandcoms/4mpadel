@@ -84,6 +84,7 @@ alter table public.event_registrations add column full_name text,add column part
 \ir ../../supabase/migrations/20261120073514_scope_messaging_account_erasure_to_affected_groups.sql
 \ir ../supabase/migrations/20261127100450_coach_message_target.sql
 \ir ../supabase/migrations/20261127111100_pro_live_score_pins.sql
+\ir ../supabase/migrations/20261130105000_messages_open_by_default.sql
 
 create function pg_temp.expect(ok boolean,label text) returns void language plpgsql as $$begin if ok is distinct from true then raise exception 'FAIL: %',label; end if; end$$;
 create function pg_temp.reject(query text,pattern text) returns void language plpgsql as $$begin
@@ -120,7 +121,7 @@ select pg_temp.login(4);select public.messaging_api('accept_rules','{"version":"
 select pg_temp.login(5);select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
 select pg_temp.login(6);select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
 select pg_temp.login(1);
-select pg_temp.expect(public.coach_message_target('70000000-0000-0000-0000-000000000004')='{"unavailable":true}'::jsonb,'verified coach profile is found before the coach activates messaging');
+select pg_temp.expect(public.coach_message_target('70000000-0000-0000-0000-000000000004')='{"playerId":"7"}'::jsonb,'a verified adult coach can receive a request before opening Messages');
 select pg_temp.login(7);select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
 select pg_temp.login(8);select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
 select pg_temp.reject('select * from messaging.messages','permission denied');
@@ -409,5 +410,51 @@ select pg_temp.expect(not exists(select 1 from messaging.conversations where pai
 \ir messaging-capacity.sql
 select messaging.maintenance();
 \ir notification-retention.sql
+-- New verified adults receive introductions before opening the app or accepting rules.
+reset role;
+update messaging.configuration set enabled=true,sending_enabled=true,requests_enabled=true,groups_enabled=true,pilot_player_ids='{}';
+insert into auth.users(id,email) select ('00000000-0000-0000-0000-'||lpad(n::text,12,'0'))::uuid,
+  'incoming-'||n||'@test.test' from generate_series(20,25)n;
+update auth.users set email_confirmed_at=null where email='incoming-24@test.test';
+insert into auth.sessions(id,user_id) select ('10000000-0000-0000-0000-'||lpad(n::text,12,'0'))::uuid,
+  ('00000000-0000-0000-0000-'||lpad(n::text,12,'0'))::uuid from generate_series(20,25)n;
+insert into public.players(id,email,name)
+  select n,'incoming-'||n||'@test.test','Incoming Player '||n from generate_series(20,25)n;
+insert into public.players(id,email,name) values (26,' INCOMING-25@test.test ','Duplicate profile');
+insert into public.player_profile_details(player_id,date_of_birth) values
+  (20,date '1990-01-01'),(21,date '1990-01-01'),(23,(current_date-interval '15 years')::date),
+  (24,date '1990-01-01'),(25,date '1990-01-01');
+insert into public.coach_applications values ('70000000-0000-0000-0000-000000000020','incoming-20@test.test','approved');
+
+set local role authenticated;
+select pg_temp.login(4);
+select pg_temp.expect(public.coach_message_target('70000000-0000-0000-0000-000000000020')='{"playerId":"20"}'::jsonb,'an adult coach lookup does not require a messaging account');
+select pg_temp.expect(public.messaging_api('group_players','{"query":"Incoming Player 21"}')->0->>'id'='21','group lookup includes new adults');
+reset role;
+select pg_temp.expect(not exists(select 1 from messaging.accounts where player_id in (20,21)),'looking up a recipient does not create an account');
+set local role authenticated;
+select pg_temp.reject($q$select public.messaging_api('request',jsonb_build_object('playerId',22,'body','Unknown age','clientId',gen_random_uuid()))$q$,'Messaging is unavailable');
+select pg_temp.reject($q$select public.messaging_api('request',jsonb_build_object('playerId',23,'body','Junior','clientId',gen_random_uuid()))$q$,'Messaging is unavailable');
+select pg_temp.reject($q$select public.messaging_api('request',jsonb_build_object('playerId',24,'body','Unverified login','clientId',gen_random_uuid()))$q$,'Messaging is unavailable');
+select pg_temp.reject($q$select public.messaging_api('request',jsonb_build_object('playerId',25,'body','Duplicate profile','clientId',gen_random_uuid()))$q$,'Messaging is unavailable');
+select public.messaging_api('request',jsonb_build_object('playerId',20,'body','Coach introduction','clientId',gen_random_uuid()))->>'id' as incoming_dm
+\gset
+select public.messaging_api('group_create',jsonb_build_object('playerIds',jsonb_build_array(20,21),'title','Weekend game','body','Group introduction','clientId',gen_random_uuid()))->>'id' as incoming_group
+\gset
+select pg_temp.login(20);
+select pg_temp.expect((public.messaging_snapshot(false)->'status'->>'rulesAccepted')::boolean=false,'receiving messages never records rules acceptance');
+select pg_temp.expect(public.messaging_api('read',jsonb_build_object('conversationId',:'incoming_dm'))->'messages'->0->>'body'='Coach introduction','first coach request is readable immediately');
+select pg_temp.expect(public.messaging_api('read',jsonb_build_object('conversationId',:'incoming_group'))->'messages'->0->>'body'='Group introduction','group introduction is readable before setup');
+select pg_temp.reject(format('select public.messaging_api(''respond'',%L)',jsonb_build_object('conversationId',:'incoming_dm','response','accept')),'Complete messaging setup');
+select pg_temp.reject(format('select public.messaging_api(''respond'',%L)',jsonb_build_object('conversationId',:'incoming_group','response','accept','groupsVersion',1)),'Complete messaging setup');
+select public.messaging_api('respond',jsonb_build_object('conversationId',:'incoming_dm','response','decline'));
+select public.messaging_api('respond',jsonb_build_object('conversationId',:'incoming_group','response','decline'));
+select pg_temp.login(21);
+select pg_temp.expect(public.messaging_api('read',jsonb_build_object('conversationId',:'incoming_group'))->'messages'->0->>'body'='Group introduction','a group can provision a recipient with no messaging account');
+select public.messaging_api('preferences','{"allowRequests":false}');
+select pg_temp.login(4);
+select pg_temp.reject($q$select public.messaging_api('request',jsonb_build_object('playerId',21,'body','Opted out','clientId',gen_random_uuid()))$q$,'Messaging is unavailable');
+reset role;
 rollback;
+
 \echo 'Messaging DB: grants, account/session isolation, requests, retries, event history, withdrawal, consent, realtime boundaries and deletion passed.'
