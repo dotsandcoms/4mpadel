@@ -117,7 +117,7 @@ test('Home offers Following in the native picker while the event calendar keeps 
 });
 
 for (const [source, expected] of [
-  ['4m', ['/search?category=events', '/rankings?view=Discover&source=4m', '/rankings?view=Rankings&source=4m', '/license', '/clubs']],
+  ['4m', ['/search?category=events', '/coaches', '/rankings?view=Rankings&source=4m', '/license', '/clubs']],
   ['international', ['/calendar?circuit=pro', '/pro/live', '/rankings?view=Rankings&source=pro', '/rankings?view=Discover&source=pro', '/rankings?view=Following&source=pro']],
 ]) test(`${source} Home shortcut presses open the appropriate source and screen`, () => {
   const mod = { exports: {} }, opened = [];
