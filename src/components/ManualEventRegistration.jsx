@@ -451,7 +451,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     const [wizardStep, setWizardStep] = useState(1);
     const trackedWizard = useRef(null);
     const [processing, setProcessing] = useState(false);
-    const [partnerPaymentBusyId, setPartnerPaymentBusyId] = useState(null);
+    const [partnerPaymentEntryId, setPartnerPaymentEntryId] = useState(null);
     const partnerPaymentInProgress = useRef(false);
     const [withdrawTarget, setWithdrawTarget] = useState(null);
     const [withdrawing, setWithdrawing] = useState(false);
@@ -898,9 +898,13 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         [myRegs, divisions, divisionRegs, userEmail, event, isWeeklyEvent, replacements],
     );
 
-    const payForPartner = useCallback(async (registrationId) => {
-        if (processing || commerceLoading || partnerPaymentInProgress.current) return;
-        const entry = registrationEntries.find((item) => item.id === registrationId);
+    const isPartnerPayment = partnerPaymentEntryId !== null;
+    const partnerPaymentEntry = registrationEntries.find((entry) => entry.id === partnerPaymentEntryId);
+
+    const submitPartnerPayment = async () => {
+        if (processing || commerceLoading || partnerPaymentInProgress.current
+            || !agreeRules || !agreeComplete || (requiresSapaAgreement && !agreeSapa)) return;
+        const entry = partnerPaymentEntry;
         if (!entry?.partnerRegistrationId) {
             toast.error('This partner entry is no longer available for payment.');
             return;
@@ -930,7 +934,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                 email: entry.partnerEmail,
                 division: entry.partnerDivision,
                 registration_id: entry.partnerRegistrationId,
-                payer_registration_id: registrationId,
+                payer_registration_id: entry.id,
             }],
             division_names: entry.partnerDivision,
             primary_partner_name: entry.partnerName,
@@ -943,7 +947,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         };
 
         partnerPaymentInProgress.current = true;
-        setPartnerPaymentBusyId(registrationId);
+        setProcessing(true);
         let closing = false;
         const finish = async (action) => {
             if (closing) return;
@@ -954,7 +958,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                 toast.error(error.message || 'Could not confirm the partner payment. Check the entry before trying again.');
             } finally {
                 partnerPaymentInProgress.current = false;
-                setPartnerPaymentBusyId(null);
+                setProcessing(false);
             }
         };
         const cancel = async () => {
@@ -981,8 +985,11 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             });
             trackWebEvent('begin_checkout', { item_category: 'event_registration', currency: 'ZAR', value: amount });
             await openEventPayment(new PaystackPop(), checkout, options, {
-                onSuccess: (response) => finish(() => completePartnerPayment(
-                    resolvePaystackReference(response, reference), amount, entry.partnerName)),
+                onSuccess: (response) => finish(async () => {
+                    await completePartnerPayment(resolvePaystackReference(response, reference), amount, entry.partnerName);
+                    setConfirmedPaidTotal(amount);
+                    setWizardStep(5);
+                }),
                 onCancel: () => finish(async () => {
                     await cancel();
                     toast.info('Partner payment cancelled.');
@@ -999,8 +1006,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                 throw error;
             });
         }
-    }, [processing, commerceLoading, registrationEntries, event, profile?.name, profile?.id, displayProfile?.name,
-        commerce, userEmail, completePartnerPayment, refreshPartnerPaymentEntries]);
+    };
 
     const panelEntries = registrationEntries;
 
@@ -1308,6 +1314,16 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         setCheckoutPreparing(false);
         setWizardMode('register');
         setAddPartnerTarget(null);
+        setPartnerPaymentEntryId(null);
+    };
+
+    const openPartnerPayment = (registrationId) => {
+        if (processing || commerceLoading) return;
+        resetWizardState();
+        setPartnerPaymentEntryId(registrationId);
+        setWizardMode('payOnly');
+        setWizardStep(4);
+        setShowWizard(true);
     };
 
     const openWizard = () => {
@@ -1387,10 +1403,10 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     };
 
     const finishRegistrationWizard = () => {
-        const wasAddPartner = wizardMode === 'addPartner';
+        const stayOnEvent = wizardMode === 'addPartner' || isPartnerPayment;
         resetWizardState();
         setShowWizard(false);
-        if (!wasAddPartner) {
+        if (!stayOnEvent) {
             navigate('/profile?tab=events');
         }
     };
@@ -2243,6 +2259,24 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     ]);
 
     const reviewPaySummary = useMemo(() => {
+        if (isPartnerPayment) {
+            const quote = eventEntryQuote(partnerPaymentEntry?.partnerEntryFee ?? 0, commerce);
+            const entries = partnerPaymentEntry?.partnerRegistrationId ? [{
+                id: partnerPaymentEntry.id,
+                divisionName: partnerPaymentEntry.division,
+                selfName: partnerPaymentEntry.partnerName || 'Partner',
+                payTag: 'Partner entry',
+                entryTotal: quote.base,
+            }] : [];
+            return {
+                entries,
+                entryFeesTotal: quote.base,
+                entryManagementFee: quote.fee,
+                licenseLines: [],
+                totalPayable: quote.total,
+            };
+        }
+
         const selfName = displayProfile?.name || profile?.name || 'You';
 
         const licenseLines = [];
@@ -2365,6 +2399,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         isWeeklyEvent, selectedWeeks, weeklyEntryMode, selectedDivisions, selected, myRegs, divisionRegs,
         buyLicenseSelf, licenseSelfChoice, isPayLater, isPayLater, hasLicense, anySelectedRequiresLicense, partnerLicenseCache,
         partnerLicensePurchases, profile?.name, displayProfile?.name, profileImageUrl, event, commerce, licenseInfo,
+        isPartnerPayment, partnerPaymentEntry,
     ]);
 
     const lineItems = useMemo(() => {
@@ -2951,6 +2986,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     useEffect(() => {
         if (
             usesSubaccountCheckout
+            || isPartnerPayment
             || wizardStep !== 4
             || total <= 0
             || usesManualEntryPayment
@@ -3008,6 +3044,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         };
     }, [
         usesSubaccountCheckout,
+        isPartnerPayment,
         wizardStep,
         total,
         userEmail,
@@ -3701,7 +3738,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     };
 
     const goBack = () => {
-        if (wizardMode === 'addPartner' && wizardStep === 2) {
+        if (isPartnerPayment || (wizardMode === 'addPartner' && wizardStep === 2)) {
             closeWizard();
             return;
         }
@@ -4741,14 +4778,18 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                     <WizardStepWrap>
                         <WizardStepTitle
                             title={usesManualEntryPayment ? 'Review & payment instructions' : 'Review & Pay'}
-                            subtitle={isWeeklyEvent
-                                ? 'Review the weeks you selected. Each week is a separate booking.'
-                                : usesManualEntryPayment
-                                    ? `Submit your registration, then complete ${manualPaymentLabel}. Your entry remains pending until the organiser confirms payment.`
-                                    : 'Please review your entries and fees below. Registration is only confirmed once payment is completed successfully.'}
+                            subtitle={isPartnerPayment
+                                ? (partnerPaymentEntry?.partnerRegistrationId
+                                    ? 'Review your partner’s entry fee before paying.'
+                                    : 'This partner entry is no longer available for payment.')
+                                : isWeeklyEvent
+                                    ? 'Review the weeks you selected. Each week is a separate booking.'
+                                    : usesManualEntryPayment
+                                        ? `Submit your registration, then complete ${manualPaymentLabel}. Your entry remains pending until the organiser confirms payment.`
+                                        : 'Please review your entries and fees below. Registration is only confirmed once payment is completed successfully.'}
                         />
 
-                        {!isWeeklyEvent && (
+                        {!isWeeklyEvent && !isPartnerPayment && (
                         <div className={`rounded-2xl border px-4 py-3 flex items-center justify-between ${sapaHighlightClass}`}>
                             <span className="text-xs text-slate-700 font-normal">Your current SAPA Points</span>
                             <span className="text-sm font-bold text-slate-900 tabular-nums">
@@ -4758,7 +4799,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                         )}
 
                         <Card className={sapaHighlightClass}>
-                            <CardHeader title={isWeeklyEvent ? 'Selected weeks' : 'Entries'} soft />
+                            <CardHeader title={isPartnerPayment ? 'Partner entry' : isWeeklyEvent ? 'Selected weeks' : 'Entries'} soft />
                             <CardBody className="space-y-0">
                                 {reviewPaySummary.entries.map((entry) => (
                                     <div key={entry.id} className="py-3 border-b border-gray-100 last:border-b-0">
@@ -4766,9 +4807,9 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                             <div className="flex shrink-0 -space-x-2 pt-0.5">
                                                 <div
                                                     className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center ring-2 ring-white relative z-10"
-                                                    style={profileImageUrl ? undefined : { backgroundColor: accent }}
+                                                    style={profileImageUrl && !isPartnerPayment ? undefined : { backgroundColor: accent }}
                                                 >
-                                                    {profileImageUrl ? (
+                                                    {profileImageUrl && !isPartnerPayment ? (
                                                         <img src={profileImageUrl} alt="" className="w-full h-full object-cover" />
                                                     ) : (
                                                         <User className="w-4 h-4" style={{ color: btnTextColor }} />
@@ -5164,9 +5205,11 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                         'I agree to the tournament rules, code of conduct, and terms & conditions.'
                                     ),
                                 ],
-                                [agreeComplete, setAgreeComplete, requiresSapaAgreement
-                                    ? 'I confirm that my registration is only complete once all required license and payment obligations are met.'
-                                    : 'I confirm that my registration is only complete once payment obligations are met.'],
+                                [agreeComplete, setAgreeComplete, isPartnerPayment
+                                    ? 'I confirm that this payment covers my partner’s entry.'
+                                    : requiresSapaAgreement
+                                        ? 'I confirm that my registration is only complete once all required license and payment obligations are met.'
+                                        : 'I confirm that my registration is only complete once payment obligations are met.'],
                                 ...(requiresSapaAgreement
                                     ? [[agreeSapa, setAgreeSapa, 'This is a SAPA sanctioned event and I agree to all SAPA rules and regulations.']]
                                     : []),
@@ -5270,10 +5313,12 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                 {usesManualEntryPayment || isPayLater ? <AlertCircle size={32} className="text-white" strokeWidth={2.5} /> : <Check size={32} className="text-white" strokeWidth={2.5} />}
                             </div>
                             <h2 className="text-lg font-bold text-slate-900 tracking-normal">
-                                {isPayLater ? 'Entry saved — awaiting payment' : usesManualEntryPayment ? 'Registration received — payment pending' : wizardMode === 'addPartner' ? 'Partner Added!' : 'Registration Confirmed!'}
+                                {isPartnerPayment ? 'Partner entry paid' : isPayLater ? 'Entry saved — awaiting payment' : usesManualEntryPayment ? 'Registration received — payment pending' : wizardMode === 'addPartner' ? 'Partner Added!' : 'Registration Confirmed!'}
                             </h2>
                             <p className="text-xs text-slate-600 mt-1.5 font-normal leading-snug max-w-sm">
-                                {isPayLater
+                                {isPartnerPayment
+                                    ? `${partnerPaymentEntry?.partnerName || 'Your partner'}’s entry fee has been paid.`
+                                    : isPayLater
                                     ? 'Your unpaid entry is saved. Return to this entry to pay later.'
                                     : usesManualEntryPayment
                                     ? `Complete ${manualPaymentLabel}. The organiser will confirm your entry after verifying payment.`
@@ -5307,6 +5352,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                             </a>
                         )}
 
+                        {!isPartnerPayment && (
                         <Card allowOverflow>
                             <CardHeader title="Your entries" soft />
                             <CardBody className="space-y-0">
@@ -5362,6 +5408,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                 ))}
                             </CardBody>
                         </Card>
+                        )}
 
                         {hasPaid && (
                             <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex items-center gap-3">
@@ -5435,10 +5482,11 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     };
 
     const stepCtaLabel = () => {
-        if (wizardStep === 5) return wizardMode === 'addPartner' ? 'Done' : 'Back to My Events';
+        if (wizardStep === 5) return isPartnerPayment || wizardMode === 'addPartner' ? 'Done' : 'Back to My Events';
         if (wizardMode === 'addPartner' && wizardStep === 2) return 'Continue to Review';
         if (wizardStep === 4) {
             if (processing) return 'Processing...';
+            if (isPartnerPayment) return 'Pay with Paystack';
             if (checkoutPreparing && total > 0 && weeklyCheckoutIntent !== 'reserve') return 'Preparing payment...';
             if (usesManualEntryPayment && reviewPaySummary.entryFeesTotal > 0) return 'Register — payment pending';
             if (wizardMode === 'addPartner') {
@@ -5460,7 +5508,8 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             return;
         }
         if (wizardStep === 4) {
-            handleRegister();
+            if (isPartnerPayment) submitPartnerPayment();
+            else handleRegister();
             return;
         }
         if (wizardMode === 'addPartner' && wizardStep === 2) {
@@ -5560,10 +5609,8 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                             hideDivision={isWeeklyEvent}
                                             onAddPartner={() => openAddPartnerWizard(reg)}
                                             onPay={needsPay && !hasPendingPayment ? openPayWizard : undefined}
-                                            onPayForPartner={entry.partnerEntryFee === null ? undefined : () => payForPartner(entry.id)}
-                                            partnerPaymentAmount={entry.partnerEntryFee === null ? null : fmtR(eventEntryQuote(entry.partnerEntryFee, commerce).total)}
-                                            partnerPaymentBusy={partnerPaymentBusyId === entry.id}
-                                            partnerPaymentDisabled={partnerPaymentBusyId !== null || processing || commerceLoading}
+                                            onPayForPartner={entry.partnerEntryFee === null ? undefined : () => openPartnerPayment(entry.id)}
+                                            partnerPaymentDisabled={processing || commerceLoading}
                                             onWithdraw={reg && entry.canWithdraw ? () => { setWithdrawAll(false); setSwitchMode(false); setSwitchTargetDivId(''); setWithdrawTarget(reg); } : undefined}
                                             onSwitch={reg && entry.canWithdraw && !isWeeklyEvent ? () => { setWithdrawAll(false); setSwitchMode(true); setSwitchWholeTeam(false); setSwitchTargetDivId(''); setWithdrawTarget(reg); } : undefined}
                                             onRemovePartner={reg && entry.canWithdraw && entry.isBookingOwner ? () => setRemovePartnerTarget({ ...reg, partner_payment_status: entry.partnerPaid ? 'paid' : 'pending' }) : undefined}
@@ -5705,7 +5752,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                             {/* Wizard footer */}
                             <div className="sticky bottom-0 bg-white border-t border-gray-100 px-4 py-3">
                                 <div className="max-w-xl mx-auto flex flex-col gap-3">
-                                    {wizardStep === 4 && total > 0 && !usesManualEntryPayment && isInAppBrowser() && (
+                                    {wizardStep === 4 && (isPartnerPayment ? reviewPaySummary.totalPayable : total) > 0 && !usesManualEntryPayment && isInAppBrowser() && (
                                         <div className="bg-amber-50 border border-amber-200 p-3 rounded-xl text-amber-800 text-[11px] leading-snug">
                                             <span className="font-bold block mb-1">Apple Pay unavailable in this browser</span>
                                             Open this page in <span className="font-bold">Safari</span> (tap the menu and choose &quot;Open in Browser&quot;) to use Apple Pay.
@@ -5725,7 +5772,10 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                     <div className="flex-1">
                                         <PrimaryBtn
                                             onClick={wizardStep === 4 || wizardStep === 5 ? handleWizardPrimaryAction : (wizardMode === 'addPartner' && wizardStep === 2 ? goNext : goNext)}
-                                            disabled={processing || checkoutPreparing || (wizardStep === 1 && (!userEmail || (!isWeeklyEvent && hasRankedinAccount === null))) || (wizardStep === 4 && (!agreeRules || !agreeComplete || (requiresSapaAgreement && !agreeSapa)))}
+                                            disabled={processing || checkoutPreparing
+                                                || (wizardStep === 1 && (!userEmail || (!isWeeklyEvent && hasRankedinAccount === null)))
+                                                || (wizardStep === 4 && (!agreeRules || !agreeComplete || (requiresSapaAgreement && !agreeSapa)
+                                                    || (isPartnerPayment && (commerceLoading || !partnerPaymentEntry?.partnerRegistrationId))))}
                                         >
                                             {processing && wizardStep === 4 ? <Loader2 className="animate-spin w-5 h-5" /> : (
                                                 <>

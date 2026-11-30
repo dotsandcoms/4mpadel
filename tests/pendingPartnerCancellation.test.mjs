@@ -223,11 +223,35 @@ test('organiser-added teams can pay a pending partner in the selected division',
         await page.waitForFunction(() => document.querySelectorAll('button[aria-label^="Pay for partner"]:enabled').length === 2);
         const button = 'button[aria-label^="Pay for partner"]:enabled';
         const action = await page.$(button);
+        assert.equal(await action.evaluate(el => el.textContent.trim()), 'Pay for partner');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
         assert.equal(await action.evaluate(el => el.getBoundingClientRect().height >= 44), true);
 
         await action.focus();
         await page.keyboard.press('Enter');
+        await page.waitForFunction(() => [...document.querySelectorAll('h2')].some(h => h.textContent === 'Review & Pay'));
+        const review = await page.evaluate(() => {
+            const heading = [...document.querySelectorAll('h2')].find(h => h.textContent === 'Review & Pay');
+            const wizard = heading.closest('.fixed');
+            return {
+                text: wizard.textContent,
+                checkoutOpened: !!window.__checkout,
+                payments: window.__tables.payments.length,
+                payDisabled: [...wizard.querySelectorAll('button')].find(b => b.textContent.trim() === 'Pay with Paystack').disabled,
+            };
+        });
+        assert.match(review.text, /Men's Advanced/);
+        assert.match(review.text, /Finlay Ferguson/);
+        assert.match(review.text, /800,00/);
+        assert.doesNotMatch(review.text, /Men's Open|Zeke Roulstone/);
+        assert.equal(review.checkoutOpened, false);
+        assert.equal(review.payments, 0);
+        assert.equal(review.payDisabled, true);
+        await page.evaluate(() => {
+            const heading = [...document.querySelectorAll('h2')].find(h => h.textContent === 'Review & Pay');
+            heading.closest('.fixed').querySelectorAll('input[type="checkbox"]').forEach(input => input.click());
+        });
+        await clickText(page, 'Pay with Paystack');
         await page.waitForFunction(() => window.__checkout);
         assert.deepEqual(await page.evaluate(() => ({ amount: window.__checkout.amount, covers: window.__checkout.metadata.covers })), {
             amount: 80000,
@@ -235,14 +259,17 @@ test('organiser-added teams can pay a pending partner in the selected division',
                 registration_id: 'partner-advanced', payer_registration_id: 'owner-advanced' }],
         });
         assert.equal(await page.$(button), null, 'disable partner payments while checkout is open');
+        const cancelledReference = await page.evaluate(() => window.__checkout.reference);
         await page.evaluate(() => window.__checkout.onCancel());
-        await page.waitForFunction(() => document.querySelectorAll('button[aria-label^="Pay for partner"]:enabled').length === 2);
+        await page.waitForFunction(() => [...document.querySelectorAll('button:enabled')].some(b => b.textContent.trim() === 'Pay with Paystack'));
         assert.equal(await page.evaluate(() => window.__tables.payments[0].status), 'cancelled');
 
-        await page.click(button);
-        await page.waitForFunction(() => window.__tables.payments.length === 2);
+        await clickText(page, 'Pay with Paystack');
+        await page.waitForFunction(reference => window.__checkout.reference !== reference, {}, cancelledReference);
         await page.evaluate(() => window.__checkout.onSuccess({ reference: window.__checkout.reference }));
         await page.waitForFunction(() => window.__status.entries.find(entry => entry.id === 'owner-advanced')?.partnerPaid);
+        await page.waitForFunction(() => [...document.querySelectorAll('h2')].some(h => h.textContent === 'Partner entry paid'));
+        await clickText(page, 'Done');
         assert.equal(await page.$$('button[aria-label^="Pay for partner"]').then(buttons => buttons.length), 1);
         assert.equal(await page.evaluate(() => window.__tables.event_registrations.find(row => row.id === 'partner-open').payment_status), 'pending');
 
