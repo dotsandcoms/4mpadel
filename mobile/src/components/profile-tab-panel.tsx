@@ -95,7 +95,7 @@ export function ProfileTabPanel({ visible, onClose }: { visible: boolean; onClos
             style={[styles.row, { height: rowHeight }]} onPress={() => choose(id)} android_ripple={{ color: brand.panel }}>
             <View style={styles.icon} accessible={false}><Ionicons name={icon} color={brand.accent} size={20} /></View>
             <Text style={styles.label} numberOfLines={1} maxFontSizeMultiplier={1.8}>{label}</Text>
-            <Ionicons name={id === 'coaches' ? 'open-outline' : 'chevron-forward'} color={brand.muted} size={16} accessible={false} />
+            <Ionicons name="chevron-forward" color={brand.muted} size={16} accessible={false} />
           </Pressable>)}
         </Animated.View>
       </GestureDetector>

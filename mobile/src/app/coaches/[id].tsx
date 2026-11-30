@@ -84,9 +84,8 @@ export default function CoachProfileScreen() {
   const closePhoto = () => setShowPhoto(false);
   const openPhoto = () => { setPhotoFailed(false); setShowPhoto(true); };
   const contactActions: { label: string; icon: IconName; onPress: () => void; primary?: boolean }[] = [];
-  if (target) contactActions.push({ label: 'Message', icon: 'chatbubble-outline', primary: true, onPress: () => {
-    if ('unavailable' in target) Alert.alert('Messaging unavailable', 'This coach can’t receive in-app messages right now.');
-    else if (target.conversationId) router.push({ pathname: '/messages/[id]', params: { id: target.conversationId } });
+  if (target && !('unavailable' in target)) contactActions.push({ label: 'Message', icon: 'chatbubble-outline', primary: true, onPress: () => {
+    if (target.conversationId) router.push({ pathname: '/messages/[id]', params: { id: target.conversationId } });
     else router.push({ pathname: '/messages/new', params: { playerId: target.playerId } });
   } });
   if (email) contactActions.push({ label: 'Email', icon: 'mail-outline', onPress: () => openPublishedLink(email) });

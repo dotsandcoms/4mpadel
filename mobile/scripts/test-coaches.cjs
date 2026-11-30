@@ -74,14 +74,11 @@ test('coach messaging uses the approved listing ID and works with an earlier ser
   assert.equal(await fixture({ playerId: 'untrusted', conversationId: coachId }).api.fetchCoachMessageTarget(coachId, signal), null);
 });
 
-test('the coach contact row shows Message for a verified profile with messaging unavailable', async () => {
+test('the coach contact row offers Email and Call if in-app messaging is unavailable', async () => {
   const { api } = fixture({ unavailable: true });
-  const alerts = [];
-  const routes = [];
   const native = Object.fromEntries(['ActivityIndicator', 'Modal', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View'].map(name => [name, name]));
   native.StyleSheet = { create: styles => styles };
   native.useWindowDimensions = () => ({ width: 402, fontScale: 1 });
-  native.Alert = { alert: (...args) => alerts.push(args) };
   const modules = {
     react: React,
     'react/jsx-runtime': require('react/jsx-runtime'),
@@ -90,7 +87,7 @@ test('the coach contact row shows Message for a verified profile with messaging 
     'expo-router': {
       Stack: { Screen: 'Screen' },
       useLocalSearchParams: () => ({ id: coachId }),
-      useRouter: () => ({ push: route => routes.push(route) }),
+      useRouter: () => ({}),
       useFocusEffect: callback => React.useEffect(callback, [callback]),
     },
     'expo-image': { Image: 'Image' },
@@ -99,7 +96,9 @@ test('the coach contact row shows Message for a verified profile with messaging 
     '@/components/messaging/messaging-provider': { useMessagingInbox: () => ({ owner: 'viewer', status: { enabled: true } }) },
     '@/lib/coaches': {
       ...api,
-      fetchCoachProfile: async () => ({ id: coachId, full_name: 'Example Coach', email: 'coach@example.test' }),
+      fetchCoachProfile: async () => ({
+        id: coachId, full_name: 'Example Coach', email: 'coach@example.test', contact_number: '+27825550123',
+      }),
     },
     '@/lib/site': {},
     '@/theme/tokens': { lightBrand: {} },
@@ -112,11 +111,9 @@ test('the coach contact row shows Message for a verified profile with messaging 
   let tree;
   try {
     await act(async () => { tree = create(React.createElement(profile.default)); });
-    const message = tree.root.findByProps({ accessibilityLabel: 'Message Example Coach' });
-    assert.equal(message.findByType('Icon').props.name, 'chatbubble-outline');
-    message.props.onPress();
-    assert.equal(alerts[0][0], 'Messaging unavailable');
-    assert.deepEqual(routes, []);
+    assert.equal(tree.root.findAllByProps({ accessibilityLabel: 'Message Example Coach' }).length, 0);
+    assert.equal(tree.root.findByProps({ accessibilityLabel: 'Email Example Coach' }).findByType('Icon').props.name, 'mail-outline');
+    assert.equal(tree.root.findByProps({ accessibilityLabel: 'Call Example Coach' }).findByType('Icon').props.name, 'call-outline');
   } finally {
     if (tree) await act(async () => tree.unmount());
   }
