@@ -1,22 +1,27 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, Text, View } from 'react-native';
 
-import { pinLiveScore, supportsScorePinning, unpinLiveScore, usePinnedScore } from '@/lib/pro-live-score-pin';
+import { pinLiveScore, supportsScorePinning, unpinLiveScore, usePinnedScore, type LiveScorePresentation } from '@/lib/pro-live-score-pin';
 import { lightBrand as brand } from '@/theme/tokens';
 
-export function ProLiveScoreButton({ id, live }: { id: number; live: boolean }) {
+export function ProLiveScoreButton({ id, live, presentation }: {
+  id: number;
+  live: boolean;
+  presentation?: LiveScorePresentation;
+}) {
   const pinned = usePinnedScore();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (!supportsScorePinning || (!live && pinned !== id)) return null;
   const active = pinned === id;
-  const label = active ? 'Unpin live score' : 'Pin live score';
+  const pinLabel = Platform.OS === 'ios' ? 'Pin to Lock Screen' : 'Pin live score';
+  const label = active ? 'Unpin live score' : pinLabel;
 
   const toggle = async () => {
     setBusy(true);
     setError('');
-    try { await (active ? unpinLiveScore(id) : pinLiveScore(id)); }
+    try { await (active ? unpinLiveScore(id) : pinLiveScore(id, presentation)); }
     catch (issue) { setError(issue instanceof Error ? issue.message : 'Could not change this live score.'); }
     finally { setBusy(false); }
   };

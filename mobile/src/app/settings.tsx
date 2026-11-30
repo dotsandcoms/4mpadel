@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Alert, Text, View } from 'react-native';
 import { SettingsGroup, SettingsPage, SettingsRow, SETTINGS_BLUE } from '@/components/settings-ui';
+import { LiveActivitiesSettings } from '@/components/live-activities-settings';
 import { ContextualTip } from '@/components/guided-tour';
 import { AuthCancelled, isAppleAvailable, linkAppleToAccount, signOut, sendPasswordReset } from '@/lib/auth';
 import { openLegal } from '@/lib/legal';
@@ -78,6 +79,7 @@ export default function SettingsScreen() {
       {account && <View accessible accessibilityRole="progressbar" accessibilityLabel="Profile completeness" accessibilityValue={{ min: 0, max: 100, now: percent }} style={{ marginTop: 18 }}><View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}><Text style={{ color: brand.muted, fontSize: 12 }}>Profile completeness</Text><Text style={{ color: SETTINGS_BLUE, fontWeight: '700', fontSize: 12 }}>{percent}%</Text></View><View style={{ height: 5, backgroundColor: '#E5EAFE', borderRadius: 3 }}><View style={{ width: `${percent}%`, height: 5, borderRadius: 3, backgroundColor: SETTINGS_BLUE }} /></View></View>}
     </View>}
     <ContextualTip chapter="settings" ready={!loading && !!email} style={{ marginTop: 16 }} />
+    {email && <LiveActivitiesSettings />}
     <SettingsGroup title="Your account" tourId="settings.account">
       {email ? <><SettingsRow tourId="settings.profile" title="Edit profile" detail="Personal details, club and player information" icon="person-outline" onPress={() => router.push('/edit-profile')} /><SettingsRow tourId="settings.entries" title="My entries" detail="Upcoming events and previous tournaments" icon="tennisball-outline" onPress={() => router.push('/my-entries')} /><SettingsRow tourId="settings.payments" title="Payments & refunds" detail="View your transaction history" icon="wallet-outline" onPress={() => router.push('/payments')} /><SettingsRow tourId="settings.licence" title="SAPA licence" detail="View your licence and membership options" icon="ribbon-outline" onPress={() => router.push('/license')} /></> : <SettingsRow title="Sign in" icon="person-outline" onPress={() => router.push('/(auth)/sign-in')} />}
     </SettingsGroup>

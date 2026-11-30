@@ -6,13 +6,27 @@ import { AppState, Platform } from 'react-native';
 import { useSyncExternalStore } from 'react';
 
 import { easProjectId } from '@/lib/notifications';
+import { loadProPortraits } from '@/lib/pro-player-portraits';
 import { supabase } from '@/lib/supabase';
 
-type Pin = { pin: string; match: number; owner: string; installation: string; stopKey: string; token?: string };
-type PinEvent = { pin: string; token?: string; ended?: boolean };
+type Pin = { pin: string; match: number; owner: string; installation: string; stopKey: string; token?: string; remote?: boolean };
+type Installation = { owner: string; id: string; autoRegistrationRequested?: boolean };
+type AutoPreferences = { opened: boolean; followed: boolean };
+type Registration = 'waiting' | 'ready' | 'permission' | 'error';
+type AutoSettings = AutoPreferences & { registration: Registration };
+
+type LiveScorePlayer = { id: number; name: string; label: string; flag: string; photoUrl?: string | null };
+export type LiveScorePresentation = {
+  players: LiveScorePlayer[][];
+  matchInfo: { eventName: string; title: string; seeds: [string | null, string | null] };
+};
+type PinEvent = { pin: string; token?: string; ended?: boolean } | { refresh: true } | { startTokenChanged: true };
+type NativeActivity = { pin: string; match: number; token?: string; remote?: { installation: string; stopKey: string } };
 type NativePin = {
   availability(): Promise<'ready' | 'permission' | 'disabled'>;
-  current(): Promise<{ pin: string; match: number; token?: string } | null>;
+  current(): Promise<NativeActivity | null>;
+  configureAutoStart?(installation: string, endpoint: string): Promise<void>;
+  autoStartToken?(): Promise<{ token: string; inputPushToken: boolean } | null>;
   start(pin: string, match: number, score: string, stopKey: string, endpoint: string): Promise<void>;
   stop(pin: string): Promise<void>;
   addListener(name: 'onPinChange', callback: (event: PinEvent) => void): { remove(): void };
@@ -21,14 +35,21 @@ type NativePin = {
 const native = Platform.OS === 'ios' || Platform.OS === 'android'
   ? requireOptionalNativeModule<NativePin>('FourMLiveScores') : null;
 export const supportsScorePinning = native !== null;
+const iosVersion = String(Platform.Version).split('.').map(Number);
+export const supportsFollowedScorePinning = Platform.OS === 'ios' && !!native?.configureAutoStart && !!native.autoStartToken
+  && (iosVersion[0] > 17 || (iosVersion[0] === 17 && (iosVersion[1] ?? 0) >= 2));
 const name = 'pro-live-score-pin';
 const endpoint = `${process.env.EXPO_PUBLIC_SUPABASE_URL ?? ''}/functions/v1/${name}`;
 const pinKey = '4m.pro-live-score.pin.v1';
 const pendingKey = '4m.pro-live-score.pending.v1';
 const installationKey = '4m.pro-live-score.installation.v1';
+const autoKey = (owner: string) => `4m.pro-live-score.auto.${owner}`;
+const defaultAutoPreferences: AutoPreferences = { opened: true, followed: true };
 
 type Revocation = Pick<Pin, 'pin' | 'stopKey'>;
 let localPin: Pin | null = null;
+let settings: AutoSettings | null = null;
+let settingsOwner: string | null = null;
 let tail: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 
@@ -44,6 +65,13 @@ function publish(value: Pin | null) {
 }
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
 export const usePinnedScore = () => useSyncExternalStore(subscribe, () => localPin?.match ?? null, () => null);
+export const useAutoScoreSettings = () => useSyncExternalStore(subscribe, () => settings, () => null);
+
+function publishSettings(prefs: AutoPreferences | null, registration: Registration = 'waiting') {
+  if (prefs && settings?.opened === prefs.opened && settings.followed === prefs.followed && settings.registration === registration) return;
+  settings = prefs ? { ...prefs, registration } : null;
+  listeners.forEach(listener => listener());
+}
 
 async function read<T>(key: string): Promise<T | null> {
   const value = await SecureStore.getItemAsync(key);
@@ -51,8 +79,77 @@ async function read<T>(key: string): Promise<T | null> {
   try { return JSON.parse(value) as T; } catch { return null; }
 }
 
+async function ensureInstallation(owner: string): Promise<Installation> {
+  const saved = await read<Installation>(installationKey);
+  if (saved?.owner === owner) return saved;
+  const installation = { owner, id: Crypto.randomUUID() };
+  await SecureStore.setItemAsync(installationKey, JSON.stringify(installation));
+  return installation;
+}
+
+async function readAutoPreferences(owner: string): Promise<AutoPreferences> {
+  return { ...defaultAutoPreferences, ...await read<Partial<AutoPreferences>>(autoKey(owner)) };
+}
+
+export function setAutoScorePreference(key: keyof AutoPreferences, enabled: boolean) {
+  return serialize(async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    const owner = session?.user.id;
+    if (!owner || session.user.is_anonymous) throw new Error('Sign in to change Live Activities.');
+    const next = { ...await readAutoPreferences(owner), [key]: enabled };
+    await SecureStore.setItemAsync(autoKey(owner), JSON.stringify(next));
+    if (key === 'opened') {
+      publishSettings(next, settingsOwner === owner ? settings?.registration : 'waiting');
+      return;
+    }
+    await refreshAutoSettings(owner);
+    await reconcile(owner).catch(() => {});
+  });
+}
+
+async function syncFollowed(owner: string | null, prefs: AutoPreferences | null): Promise<Registration> {
+  if (!supportsFollowedScorePinning || !native) return 'waiting';
+  const wantsFollowedScores = !!prefs?.followed;
+  if (!owner || !wantsFollowedScores || await native.availability() !== 'ready') {
+    await native.configureAutoStart?.('', '');
+    if (owner) {
+      const installation = await read<Installation>(installationKey);
+      if (installation?.owner === owner && installation.autoRegistrationRequested) {
+        await invoke({ action: 'disable_auto', installation: installation.id });
+        await SecureStore.setItemAsync(installationKey, JSON.stringify({ owner, id: installation.id }));
+      }
+    }
+    return wantsFollowedScores ? 'permission' : 'waiting';
+  }
+
+  const installation = await ensureInstallation(owner);
+  await native.configureAutoStart?.(installation.id, endpoint);
+  const token = await native.autoStartToken?.();
+  if (!token) return 'waiting';
+  if (!installation.autoRegistrationRequested) {
+    // Record the request before sending it so an offline opt-out can retry after a restart.
+    await SecureStore.setItemAsync(installationKey, JSON.stringify({ ...installation, autoRegistrationRequested: true }));
+  }
+  await invoke({ action: 'enable_auto', installation: installation.id, ...token });
+  return 'ready';
+}
+
+async function refreshAutoSettings(owner: string | null) {
+  const prefs = owner ? await readAutoPreferences(owner) : null;
+  const registration = settingsOwner === owner && prefs?.followed === settings?.followed
+    ? settings?.registration
+    : 'waiting';
+  settingsOwner = owner;
+  publishSettings(prefs, registration);
+  try {
+    publishSettings(prefs, await syncFollowed(owner, prefs));
+  } catch {
+    publishSettings(prefs, 'error');
+  }
+}
+
 async function invoke<T>(body: Record<string, unknown>): Promise<T> {
-  const reply = await supabase.functions.invoke<T>(name, { body });
+  const reply = await supabase.functions.invoke<T>(name, { body, timeout: 12_000 });
   if (reply.error) {
     const response = (reply.error as { context?: Response }).context;
     const data = await response?.json?.().catch(() => null);
@@ -109,21 +206,27 @@ async function androidPushToken(devicePushToken?: Notifications.DevicePushToken)
 }
 
 async function reconcile(owner: string | null) {
-  const pin = await read<Pin>(pinKey);
-  if (!pin) {
-    const orphan = await native?.current();
-    if (orphan) await native?.stop(orphan.pin);
-    publish(null);
-  } else if (pin.owner !== owner) {
-    await clearPin(pin);
-  } else {
-    const active = await native?.current();
-    if (!active || active.pin !== pin.pin) await clearPin(pin, false);
-    else {
-      publish(pin);
-      const token = Platform.OS === 'android' ? await androidPushToken() : active.token;
-      if (token) await registerToken(pin, token);
+  let pin = await read<Pin>(pinKey);
+  const active = await native?.current();
+  if (pin && (pin.owner !== owner || pin.pin !== active?.pin)) {
+    await clearPin(pin, pin.owner !== owner);
+    pin = null;
+  }
+  if (!pin && active) {
+    if (owner && active.remote) {
+      const installation = await read<Installation>(installationKey);
+      const prefs = await readAutoPreferences(owner);
+      if (prefs.followed && installation?.owner === owner && installation.id.toLowerCase() === active.remote.installation.toLowerCase()) {
+        pin = { owner, pin: active.pin, match: active.match, installation: installation.id, stopKey: active.remote.stopKey, remote: true };
+        await SecureStore.setItemAsync(pinKey, JSON.stringify(pin));
+      }
     }
+    if (!pin) await native?.stop(active.pin);
+  }
+  publish(pin);
+  if (pin && !pin.remote) {
+    const token = Platform.OS === 'android' ? await androidPushToken() : active?.token;
+    if (token) await registerToken(pin, token);
   }
   await flushRevocations();
 }
@@ -133,19 +236,26 @@ export function watchLiveScorePins() {
   let open = true;
   const refresh = () => void serialize(async () => {
     if (!open) return;
-    const { data } = await supabase.auth.getSession();
-    await reconcile(data.session?.user.id ?? null);
+    const { data: { session } } = await supabase.auth.getSession();
+    const owner = session?.user.is_anonymous ? null : session?.user.id ?? null;
+    await reconcile(owner).catch(() => {});
+    await refreshAutoSettings(owner);
   }).catch(() => {});
   const wake = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
-  const auth = supabase.auth.onAuthStateChange((event, session) => {
+  const auth = supabase.auth.onAuthStateChange(event => {
     if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') return;
-    const owner = session?.user.id ?? null;
     // Supabase invokes this callback before releasing its auth lock.
-    setTimeout(() => {
-      if (open) void serialize(() => reconcile(owner)).catch(() => {});
-    }, 0);
+    setTimeout(() => { if (open) refresh(); }, 0);
   });
   const activity = native.addListener('onPinChange', event => {
+    if ('startTokenChanged' in event) { refresh(); return; }
+    if ('refresh' in event) {
+      void serialize(async () => {
+        const { data: { session } } = await supabase.auth.getSession();
+        await reconcile(session?.user.is_anonymous ? null : session?.user.id ?? null);
+      }).catch(() => {});
+      return;
+    }
     void serialize(async () => {
       const pin = await read<Pin>(pinKey);
       if (pin?.pin !== event.pin) return;
@@ -159,6 +269,7 @@ export function watchLiveScorePins() {
       if (pin && typeof value.data === 'string') await registerToken(pin, await androidPushToken(value));
     }).catch(() => {});
   }) : null;
+  refresh();
   return () => {
     open = false;
     wake.remove();
@@ -168,16 +279,43 @@ export function watchLiveScorePins() {
   };
 }
 
-export function pinLiveScore(match: number) {
+async function scorePinPlayers(players: LiveScorePlayer[][] | undefined) {
+  if (!players?.length) return players;
+  const missing = players.flat().filter(player => !player.photoUrl).map(player => player.id);
+  if (!missing.length) return players;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const portraits = await Promise.race([
+      loadProPortraits(missing).catch(() => []),
+      new Promise<[]>(resolve => { timer = setTimeout(() => resolve([]), 2500); }),
+    ]);
+    const photos = new Map(portraits.map(player => [player.id, player.photoUrl]));
+    return players.map(team => team.map(player => ({
+      ...player, photoUrl: player.photoUrl ?? photos.get(player.id),
+    })));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function pinLiveScore(match: number, presentation?: LiveScorePresentation, canAutoStart?: () => boolean) {
   return serialize(async () => {
     if (!native) throw new Error('Pinned scores are unavailable on this device.');
     const { data } = await supabase.auth.getSession();
     const owner = data.session?.user.id;
-    if (!owner) throw new Error('Sign in to pin a live score.');
+    if (!owner || data.session?.user.is_anonymous) throw new Error('Sign in to pin a live score.');
+    if (canAutoStart) {
+      if (!canAutoStart() || AppState.currentState !== 'active') return;
+      const prefs = await readAutoPreferences(owner);
+      if (!prefs.opened || await native.current()) return;
+    }
     const previous = await read<Pin>(pinKey);
+    if (canAutoStart && previous?.owner === owner) return;
     if (previous?.owner === owner && previous.match === match) return;
     if (previous && previous.owner !== owner) await clearPin(previous);
     let availability = await native.availability();
+    if (canAutoStart && availability !== 'ready') return;
     if (availability === 'permission') {
       await Notifications.requestPermissionsAsync();
       availability = await native.availability();
@@ -186,23 +324,30 @@ export function pinLiveScore(match: number) {
       throw new Error(Platform.OS === 'ios' ? 'Allow Live Activities for 4M Padel in Settings.' : 'Allow 4M Padel notifications in Settings.');
     }
     const androidToken = Platform.OS === 'android' ? await androidPushToken() : undefined;
-    let installation = await read<{ owner: string; id: string }>(installationKey);
-    if (installation?.owner !== owner) {
-      installation = { owner, id: Crypto.randomUUID() };
-      await SecureStore.setItemAsync(installationKey, JSON.stringify(installation));
-    }
+    const installation = await ensureInstallation(owner);
+    if (canAutoStart && (!canAutoStart() || AppState.currentState !== 'active')) return;
     const stopKey = Array.from(await Crypto.getRandomBytesAsync(32), value => value.toString(16).padStart(2, '0')).join('');
     const next = { owner, match, installation: installation.id, pin: Crypto.randomUUID(), stopKey };
-    const { score } = await invoke<{ score: unknown }>({
-      action: 'start', pin: next.pin, installation: next.installation, match, platform: Platform.OS, stopKey,
+    const { score, skipped } = await invoke<{ score?: Record<string, unknown>; skipped?: string }>({
+      action: canAutoStart ? 'start_opened' : 'start', pin: next.pin, installation: next.installation, match, platform: Platform.OS, stopKey,
     });
+    if (!score) return skipped === 'unavailable';
     try {
       if (previous?.owner === owner) await clearPin(previous);
       await SecureStore.setItemAsync(pinKey, JSON.stringify(next));
-      await native.start(next.pin, match, JSON.stringify(score), stopKey, endpoint);
+      const payload = Platform.OS === 'ios' && presentation
+        ? { ...score, ...presentation, players: await scorePinPlayers(presentation.players) }
+        : score;
+      if (canAutoStart && (!canAutoStart() || AppState.currentState !== 'active')) {
+        await clearPin(next, false);
+        await flushRevocations();
+        return;
+      }
+      await native.start(next.pin, match, JSON.stringify(payload), stopKey, endpoint);
       publish(next);
       const token = androidToken ?? (await native.current())?.token;
       if (token) await registerToken(next, token);
+      return true;
     } catch (error) {
       await clearPin(next);
       try { await flushRevocations(); } catch { /* Retry on the next foreground. */ }

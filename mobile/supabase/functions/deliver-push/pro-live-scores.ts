@@ -26,7 +26,7 @@ export async function refreshPinnedScores(client: Database, providerFetch: typeo
       for (let index = 0; index < group.length; index += 10) {
         await Promise.allSettled(group.slice(index, index + 10).map(async pin => {
           if (pin.lastScore && pin.lastScore.timestamp > score.timestamp) return;
-          const changed = hasScoreChanged(score, pin.lastScore);
+          const changed = hasScoreChanged(score, pin.lastScore, pin.platform === 'ios');
           if (!changed && (pin.lastScore?.timestamp === score.timestamp || Date.now() - Date.parse(pin.lastSentAt || '') < 110_000)) return;
           const lease = { pin: pin.pin, lease: pin.lease };
           if (!await command('current', lease)) return;
