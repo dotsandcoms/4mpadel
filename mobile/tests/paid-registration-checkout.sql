@@ -384,7 +384,7 @@ select pg_temp.expect(exists(select 1 from public.event_registrations_public pai
 reset role;
 select set_config('request.jwt.claims','{}',false);
 select pg_temp.expect((select state='converted' from private.event_checkout_holds where event_id=210 and email='actor3@example.test'),'pending registration consumes the same team place as its held pairing');
-\ir ../../supabase/migrations/20261130122637_pay_for_registered_partner.sql
+\ir ../../supabase/migrations/20261130130840_pay_for_registered_partner.sql
 
 update public.commerce_config set event_fee_percent=5;
 insert into public.calendar(id,event_name,is_manual,is_visible,sanction_status,payment_method,allow_payments,start_date,registration_opens_at,registration_closes_at,entry_fee)
