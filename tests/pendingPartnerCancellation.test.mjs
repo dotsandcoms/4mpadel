@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -46,7 +46,12 @@ const event = { id: 101, is_manual: true, event_name: 'Test tournament', start_d
     registration_closes_at: scenario.closed ? '2020-01-01' : '2099-10-31' };
 const registrations = ${JSON.stringify(rows)};
 if (scenario.paid) for (const row of registrations) row.payment_status = 'paid';
-const tables = { event_registrations: registrations, tournament_divisions: ${JSON.stringify(divisions)},
+if (scenario.organiserAdded) for (const row of registrations) row.registered_by = 'organiser@example.com';
+if (scenario.paymentsClosed) {
+    event.registration_closes_at = '2020-01-01';
+    event.allow_payments_after_close = false;
+}
+const tables = { event_registrations: registrations, payments: [], tournament_divisions: ${JSON.stringify(divisions)},
     players: [{ id: 1, email: viewerEmail, name: scenario.invitee ? 'Finlay Ferguson' : 'Zeke Roulstone' }] };
 window.__tables = tables;
 window.__calls = [];
@@ -72,6 +77,7 @@ export const supabase = {
             ilike(key, value) { filters.push(row => String(row[key] || '').toLowerCase() === String(value).toLowerCase()); return this; },
             in(key, values) { filters.push(row => values.includes(row[key])); return this; },
             update(values) { updates = values; return this; },
+            insert(payment) { tables[table].push(structuredClone(payment)); return Promise.resolve({ error: null }); },
             maybeSingle: async () => ({ ...result(), data: result().data[0] || null }),
             then(resolve, reject) { return Promise.resolve(result()).then(resolve, reject); },
         };
@@ -79,6 +85,14 @@ export const supabase = {
     },
     functions: { async invoke(name, { body }) {
         window.__calls.push({ name, body });
+        if (name === 'confirm-manual-payment') {
+            const payment = tables.payments.find(row => row.reference === body.reference);
+            const [cover] = payment.metadata.covers;
+            const partner = registrations.find(row => row.id === cover.registration_id);
+            partner.payment_status = 'paid';
+            registrations.find(row => row.id === cover.payer_registration_id).partner_payment_status = 'paid';
+            return { data: { processed: true } };
+        }
         if (window.__rejectRemoval) return { data: { processed: true, refunds: [{ status: 'skipped:closed' }] } };
         if (name !== 'paystack-refund' || body.action !== 'remove_partner') throw new Error('Unexpected operation');
         const owner = registrations.find(row => row.id === body.registration_id);
@@ -105,8 +119,9 @@ await build({
                 onStatusChange={status => { window.__status = status; }} />
         </MemoryRouter>);`, resolveDir: root, loader: 'jsx' },
     outfile: output, bundle: true, platform: 'browser', format: 'iife',
-    loader: { '.svg': 'dataurl' }, define: { 'process.env.NODE_ENV': '"test"', 'import.meta.env': '{}' },
+    loader: { '.svg': 'dataurl' }, define: { 'process.env.NODE_ENV': '"test"', 'import.meta.env': '{"VITE_PAYSTACK_PUBLIC_KEY_TEST":"pk_test_fixture"}' },
     plugins: [{ name: 'registration-fixture', setup(builder) {
+        builder.onResolve({ filter: /^@paystack\/inline-js$/ }, () => ({ path: 'paystack', namespace: 'mock' }));
         builder.onResolve({ filter: /supabaseClient$/ }, () => ({ path: 'supabase', namespace: 'mock' }));
         builder.onResolve({ filter: /\/utils\/licenses$/ }, () => ({ path: 'licenses', namespace: 'mock' }));
         builder.onResolve({ filter: /\/utils\/emails$/ }, () => ({ path: 'emails', namespace: 'mock' }));
@@ -114,6 +129,7 @@ await build({
             supabase: mockSupabase,
             licenses: 'export const eventLicense = async () => ({ active: true, label: "Active" });',
             emails: 'export const sendEmail = async () => {};',
+            paystack: 'export default class { checkout(options) { window.__checkout = options; } }',
         }[args.path], loader: 'js', resolveDir: root }));
     } }],
 });
@@ -123,6 +139,19 @@ const clickText = async (page, text, index = 0) => {
     await page.evaluate((text, index) => [...document.querySelectorAll('button')].filter(el => el.textContent.trim() === text)[index].click(), text, index);
 };
 
+const loadRegistration = async (page, scenario = {}) => {
+    await page.goto('about:blank');
+    await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
+    await page.evaluate(value => { window.__scenario = value; }, scenario);
+    const css = fs.readdirSync(path.join(root, 'dist/assets')).find(name => /^index-.*\.css$/.test(name));
+    if (css) await page.addStyleTag({ path: path.join(root, 'dist/assets', css) });
+    await page.addScriptTag({ path: output });
+    await page.waitForFunction(() => window.__status?.entries?.length === 2);
+    await page.evaluate(() => window.__actions.current.openManageEntry());
+};
+
+after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+
 test('pending partner cancellation keeps the paid entry and enables adding another partner', async () => {
     const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
     try {
@@ -130,18 +159,8 @@ test('pending partner cancellation keeps the paid entry and enables adding anoth
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         page.setDefaultTimeout(10000);
-        const load = async (scenario = {}) => {
-            await page.goto('about:blank');
-            await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
-            await page.evaluate(value => { window.__scenario = value; }, scenario);
-            const css = fs.readdirSync(path.join(root, 'dist/assets')).find(name => /^index-.*\.css$/.test(name));
-            if (css) await page.addStyleTag({ path: path.join(root, 'dist/assets', css) });
-            await page.addScriptTag({ path: output });
-            await page.waitForFunction(() => window.__status?.entries?.length === 2);
-            await page.evaluate(() => window.__actions.current.openManageEntry());
-        };
         await page.setViewport({ width: 1280, height: 960 });
-        await load();
+        await loadRegistration(page);
         await page.waitForFunction(() => [...document.querySelectorAll('button')].filter(b => b.textContent.trim() === 'Cancel pending entry').length === 2);
         await page.waitForFunction(() => [...document.querySelectorAll('.overflow-hidden')].every(el => !el.style.opacity || el.style.opacity === '1'));
         await page.screenshot({ path: '/tmp/4m-partner-entries-desktop.png' });
@@ -170,17 +189,17 @@ test('pending partner cancellation keeps the paid entry and enables adding anoth
         await clickText(page, 'Add Partner');
         await page.waitForFunction(() => document.body.textContent.includes('Continue to Review'));
 
-        await load({ invitee: true });
+        await loadRegistration(page, { invitee: true });
         assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Cancel pending entry'))), false);
         await page.evaluate(() => window.__actions.current.openRemovePartner('partner-advanced'));
         assert.equal(await page.evaluate(() => document.body.textContent.includes('Cancel pending partner entry?')), false);
-        await load({ closed: true });
+        await loadRegistration(page, { closed: true });
         assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Cancel pending entry'))), false);
-        await load({ paid: true });
+        await loadRegistration(page, { paid: true });
         await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Remove partner'));
         assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Cancel pending entry'))), false);
 
-        await load();
+        await loadRegistration(page);
         await page.evaluate(() => { window.__rejectRemoval = true; });
         await clickText(page, 'Cancel pending entry');
         await page.waitForFunction(() => document.body.textContent.includes('Your entry and payment stay active'));
@@ -190,6 +209,48 @@ test('pending partner cancellation keeps the paid entry and enables adding anoth
         assert.deepEqual(errors, []);
     } finally {
         await browser.close();
-        fs.rmSync(temporary, { recursive: true, force: true });
+    }
+});
+
+
+test('organiser-added teams can pay a pending partner in the selected division', async () => {
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    try {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(10000);
+        await page.setViewport({ width: 320, height: 844 });
+        await loadRegistration(page, { organiserAdded: true });
+        await page.waitForFunction(() => document.querySelectorAll('button[aria-label^="Pay for partner"]:enabled').length === 2);
+        const button = 'button[aria-label^="Pay for partner"]:enabled';
+        const action = await page.$(button);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+        assert.equal(await action.evaluate(el => el.getBoundingClientRect().height >= 44), true);
+
+        await action.focus();
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => window.__checkout);
+        assert.deepEqual(await page.evaluate(() => ({ amount: window.__checkout.amount, covers: window.__checkout.metadata.covers })), {
+            amount: 80000,
+            covers: [{ type: 'entry', email: partnerEmail, division: "Men's Advanced",
+                registration_id: 'partner-advanced', payer_registration_id: 'owner-advanced' }],
+        });
+        assert.equal(await page.$(button), null, 'disable partner payments while checkout is open');
+        await page.evaluate(() => window.__checkout.onCancel());
+        await page.waitForFunction(() => document.querySelectorAll('button[aria-label^="Pay for partner"]:enabled').length === 2);
+        assert.equal(await page.evaluate(() => window.__tables.payments[0].status), 'cancelled');
+
+        await page.click(button);
+        await page.waitForFunction(() => window.__tables.payments.length === 2);
+        await page.evaluate(() => window.__checkout.onSuccess({ reference: window.__checkout.reference }));
+        await page.waitForFunction(() => window.__status.entries.find(entry => entry.id === 'owner-advanced')?.partnerPaid);
+        assert.equal(await page.$$('button[aria-label^="Pay for partner"]').then(buttons => buttons.length), 1);
+        assert.equal(await page.evaluate(() => window.__tables.event_registrations.find(row => row.id === 'partner-open').payment_status), 'pending');
+
+        for (const scenario of [{ invitee: true }, { paid: true }, { paymentsClosed: true }]) {
+            await loadRegistration(page, scenario);
+            assert.equal(await page.$('button[aria-label^="Pay for partner"]'), null);
+        }
+    } finally {
+        await browser.close();
     }
 });
