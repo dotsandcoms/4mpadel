@@ -1,3 +1,6 @@
+import { resolveDivisionEntryFee } from './eventEntryFee.js';
+import { isRegistrationPaymentClosed } from './registrationClose.js';
+
 /**
  * Whether the partner on a registration has paid.
  *
@@ -16,6 +19,27 @@ export function resolvePartnerPaid(reg, partnerReg) {
         return partnerReg.payment_status === 'paid';
     }
     return reg?.partner_payment_status === 'paid';
+}
+
+export function pendingPartnerEntryFee(reg, partner, division, event) {
+    if (reg?.status !== 'registered' || reg.payment_status !== 'paid'
+        || partner?.status !== 'registered' || !partner.id || partner.id === reg.id
+        || !['pending', 'unpaid', 'failed'].includes(partner.payment_status)) return null;
+
+    const email = (value) => value?.trim().toLowerCase();
+    if (!email(reg.email) || !email(partner.email)
+        || email(reg.email) === email(partner.email)
+        || email(reg.partner_email) !== email(partner.email)
+        || email(partner.partner_email) !== email(reg.email)) return null;
+    if (reg.division_id && partner.division_id
+        ? reg.division_id !== partner.division_id
+        : reg.division !== partner.division) return null;
+
+    const method = event?.payment_method || (event?.allow_payments === false ? 'free' : 'platform');
+    if (method !== 'platform' || event?.allow_payments === false || event?.event_status === 'cancelled'
+        || (!division && !event?.is_weekly) || isRegistrationPaymentClosed(division, event)) return null;
+    const fee = resolveDivisionEntryFee(division, event);
+    return fee > 0 ? fee : null;
 }
 
 /** Booking attribution, rather than reciprocal partner links, identifies the inviter. */

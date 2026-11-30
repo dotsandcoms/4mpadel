@@ -38,7 +38,7 @@ import { usePaidPartnerReplacements } from '../hooks/usePaidPartnerReplacements'
 import { useMembersOnly } from '../context/MembersOnlyContext';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import { isRegistrationClosed, isRegistrationPaymentClosed } from '../utils/registrationClose';
-import { resolvePartnerPaid, isPartnerBookingOwner } from '../utils/partnerPaymentStatus';
+import { resolvePartnerPaid, isPartnerBookingOwner, pendingPartnerEntryFee } from '../utils/partnerPaymentStatus';
 import { isEarlyBirdActive, resolveDivisionEntryFee } from '../utils/eventEntryFee';
 import {
     WEEKLY_OPEN_DIVISION,
@@ -389,10 +389,56 @@ const ProgressBar = ({ step, theme, steps = STEPS }) => (
     </div>
 );
 
+const resolvePaystackReference = (response, fallbackRef) => {
+    if (typeof response === 'string' && response.trim()) return response.trim();
+    return response?.reference || response?.trxref || fallbackRef;
+};
+
+const confirmManualPayment = async (paidRef, attempts = 10) => {
+    for (let i = 0; i < attempts; i++) {
+        const { data, error } = await supabase.functions.invoke('confirm-manual-payment', {
+            body: { reference: paidRef },
+        });
+
+        let payload = data;
+        if (error) {
+            try {
+                if (error.context && typeof error.context.json === 'function') {
+                    payload = await error.context.json();
+                }
+            } catch {
+                // ignore parse errors
+            }
+            if (!payload) {
+                if (i < attempts - 1) {
+                    await new Promise((r) => setTimeout(r, 2500));
+                    continue;
+                }
+                throw error;
+            }
+        }
+
+        if (payload?.needsReview) throw Object.assign(new Error(payload.message || 'Payment received after checkout closed. Contact support before paying again.'), { code: 'PAYMENT_REVIEW' });
+        if (payload?.processed || payload?.alreadyProcessed) return payload;
+
+        if (payload?.retry || payload?.error === 'Payment not verified') {
+            if (i < attempts - 1) {
+                await new Promise((r) => setTimeout(r, 2500));
+                continue;
+            }
+            throw Object.assign(new Error('Awaiting payment. Your registration is not confirmed.'), { code: 'PAYMENT_NOT_CONFIRMED' });
+        }
+
+        if (payload?.error) throw new Error(payload.message || payload.error);
+        return payload;
+    }
+    return null;
+};
+
 const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null, fourMPlayers = {}, onStatusChange, onParticipantsChange, registrationActionsRef, highlightClassName = '', accessGrantId = null, onAccessRequired = null }) => {
     const navigate = useNavigate();
     const { promptMembersOnly } = useMembersOnly();
-    const { config: commerce } = useCommerceConfig(Number(String(event.start_date || '').slice(0, 4)) || 2026);
+    const { config: commerce, loading: commerceLoading } = useCommerceConfig(Number(String(event.start_date || '').slice(0, 4)) || 2026);
     const eventPaymentMethod = event?.payment_method || (event?.allow_payments === false ? 'free' : 'platform');
     const usesManualEntryPayment = eventPaymentMethod === 'eft' || eventPaymentMethod === 'external';
     const manualPaymentLabel = eventPaymentMethod === 'eft' ? 'EFT' : 'external payment';
@@ -405,6 +451,8 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     const [wizardStep, setWizardStep] = useState(1);
     const trackedWizard = useRef(null);
     const [processing, setProcessing] = useState(false);
+    const [partnerPaymentBusyId, setPartnerPaymentBusyId] = useState(null);
+    const partnerPaymentInProgress = useRef(false);
     const [withdrawTarget, setWithdrawTarget] = useState(null);
     const [withdrawing, setWithdrawing] = useState(false);
     const [withdrawAll, setWithdrawAll] = useState(false);
@@ -763,6 +811,21 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     });
     const hasAnyRegistration = myRegs.length > 0;
 
+    const refreshPartnerPaymentEntries = useCallback(async () => {
+        await Promise.all([loadMyRegs(), loadDivisionRegs()]);
+        onParticipantsChange?.();
+    }, [loadMyRegs, loadDivisionRegs, onParticipantsChange]);
+
+    const completePartnerPayment = useCallback(async (reference, amount, partnerName) => {
+        const result = await confirmManualPayment(reference);
+        if (!result?.processed && !result?.alreadyProcessed) {
+            throw new Error('Partner payment is awaiting confirmation. Check the entry status before trying again.');
+        }
+        if (!isPaystackTestMode) trackWebPaymentConfirmed(reference, amount);
+        await refreshPartnerPaymentEntries();
+        toast.success(`${partnerName || 'Your partner'}’s entry has been paid.`);
+    }, [refreshPartnerPaymentEntries]);
+
     const registrationEntries = useMemo(
         () => myRegs.map((reg) => {
             const div = divisions.find((d) => d.id === reg.division_id)
@@ -788,6 +851,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             const partnerPaid = hasPartner && (
                 resolvePartnerPaid(reg, partnerReg)
             );
+            const partnerEntryFee = pendingPartnerEntryFee(reg, partnerReg, div, event);
             const regClosed = isWeeklyEvent
                 ? isRegistrationClosed(null, event)
                 : (!div || isClosed(div, event));
@@ -806,7 +870,10 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                 id: reg.id,
                 division: div?.name || reg.division,
                 divisionId: reg.division_id,
-                partnerName: resolvedPartnerName,
+                partnerName: resolvedPartnerName || partnerReg?.full_name || null,
+                partnerEntryFee,
+                partnerRegistrationId: partnerEntryFee === null ? null : partnerReg.id,
+                partnerDivision: partnerEntryFee === null ? null : partnerReg.division,
                 partnerEmail: resolvedPartnerEmail,
                 hasPartner,
                 partnerPaid,
@@ -830,6 +897,110 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         }),
         [myRegs, divisions, divisionRegs, userEmail, event, isWeeklyEvent, replacements],
     );
+
+    const payForPartner = useCallback(async (registrationId) => {
+        if (processing || commerceLoading || partnerPaymentInProgress.current) return;
+        const entry = registrationEntries.find((item) => item.id === registrationId);
+        if (!entry?.partnerRegistrationId) {
+            toast.error('This partner entry is no longer available for payment.');
+            return;
+        }
+        if (!isPaystackConfigured()) {
+            toast.error('Online payments are temporarily unavailable.');
+            return;
+        }
+
+        const reference = eventPaymentReference(event);
+        const payerName = profile?.name || displayProfile?.name;
+        const quote = eventEntryQuote(entry.partnerEntryFee, commerce);
+        const amount = quote.total;
+        const description = `${entry.partnerName || 'Partner'} — ${entry.partnerDivision}`;
+        const paymentMetadata = {
+            source: 'manual_event',
+            event_id: event.id,
+            event_name: event.event_name,
+            event_url: `${window.location.origin}/calendar/${event.slug || event.id}`,
+            registrant_email: userEmail,
+            registrant_name: payerName,
+            email: userEmail,
+            reference,
+            is_test: isPaystackTestMode,
+            covers: [{
+                type: 'entry',
+                email: entry.partnerEmail,
+                division: entry.partnerDivision,
+                registration_id: entry.partnerRegistrationId,
+                payer_registration_id: registrationId,
+            }],
+            division_names: entry.partnerDivision,
+            primary_partner_name: entry.partnerName,
+            division_entry_fees: { [entry.partnerDivision]: entry.partnerEntryFee },
+            line_items: [
+                { label: description, amount: quote.base },
+                ...(quote.fee > 0 ? [{ label: quote.feeLabel, amount: quote.fee }] : []),
+            ],
+            commerce: commerceSnapshot(commerce),
+        };
+
+        partnerPaymentInProgress.current = true;
+        setPartnerPaymentBusyId(registrationId);
+        let closing = false;
+        const finish = async (action) => {
+            if (closing) return;
+            closing = true;
+            try {
+                await action();
+            } catch (error) {
+                toast.error(error.message || 'Could not confirm the partner payment. Check the entry before trying again.');
+            } finally {
+                partnerPaymentInProgress.current = false;
+                setPartnerPaymentBusyId(null);
+            }
+        };
+        const cancel = async () => {
+            const { error } = await supabase.from('payments').update({ status: 'cancelled' })
+                .eq('reference', reference).eq('status', 'processing');
+            if (error) throw error;
+        };
+
+        try {
+            const checkout = await prepareWebEventPayment({
+                player_id: profile?.id || null,
+                event_id: event.id,
+                amount,
+                currency: 'ZAR',
+                status: 'processing',
+                payment_type: 'event_entry_fee',
+                payment_method: 'paystack',
+                reference,
+                is_test: isPaystackTestMode,
+                metadata: paymentMetadata,
+            }, event.paystack_subaccount_checkout === true);
+            const options = buildPaystackCheckoutConfig({
+                reference, email: userEmail, amount, fullName: payerName, metadata: paymentMetadata,
+            });
+            trackWebEvent('begin_checkout', { item_category: 'event_registration', currency: 'ZAR', value: amount });
+            await openEventPayment(new PaystackPop(), checkout, options, {
+                onSuccess: (response) => finish(() => completePartnerPayment(
+                    resolvePaystackReference(response, reference), amount, entry.partnerName)),
+                onCancel: () => finish(async () => {
+                    await cancel();
+                    toast.info('Partner payment cancelled.');
+                }),
+                onError: () => finish(async () => {
+                    await cancel();
+                    toast.error('Could not open checkout. Try again.');
+                }),
+            });
+        } catch (error) {
+            await finish(async () => {
+                await cancel();
+                await refreshPartnerPaymentEntries();
+                throw error;
+            });
+        }
+    }, [processing, commerceLoading, registrationEntries, event, profile?.name, profile?.id, displayProfile?.name,
+        commerce, userEmail, completePartnerPayment, refreshPartnerPaymentEntries]);
 
     const panelEntries = registrationEntries;
 
@@ -2261,11 +2432,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         setIsCalendarMenuOpen(false);
     }, [event]);
 
-    const resolvePaystackReference = (response, fallbackRef) => {
-        if (typeof response === 'string' && response.trim()) return response.trim();
-        return response?.reference || response?.trxref || fallbackRef;
-    };
-
     const invokePaystackRefund = async (body) => {
         const { data, error } = await supabase.functions.invoke('paystack-refund', { body });
         if (error) {
@@ -2288,47 +2454,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             }
         }
         return data;
-    };
-
-    const confirmManualPayment = async (paidRef, attempts = 10) => {
-        for (let i = 0; i < attempts; i++) {
-            const { data, error } = await supabase.functions.invoke('confirm-manual-payment', {
-                body: { reference: paidRef },
-            });
-
-            let payload = data;
-            if (error) {
-                try {
-                    if (error.context && typeof error.context.json === 'function') {
-                        payload = await error.context.json();
-                    }
-                } catch {
-                    // ignore parse errors
-                }
-                if (!payload) {
-                    if (i < attempts - 1) {
-                        await new Promise((r) => setTimeout(r, 2500));
-                        continue;
-                    }
-                    throw error;
-                }
-            }
-
-            if (payload?.needsReview) throw Object.assign(new Error(payload.message || 'Payment received after checkout closed. Contact support before paying again.'), { code: 'PAYMENT_REVIEW' });
-            if (payload?.processed || payload?.alreadyProcessed) return payload;
-
-            if (payload?.retry || payload?.error === 'Payment not verified') {
-                if (i < attempts - 1) {
-                    await new Promise((r) => setTimeout(r, 2500));
-                    continue;
-                }
-                throw Object.assign(new Error('Awaiting payment. Your registration is not confirmed.'), { code: 'PAYMENT_NOT_CONFIRMED' });
-            }
-
-            if (payload?.error) throw new Error(payload.message || payload.error);
-            return payload;
-        }
-        return null;
     };
 
     const buildRegistrationRows = () => {
@@ -2919,7 +3044,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             toast.info('This payment has already been completed');
             return;
         }
-        if (payment.status === 'abandoned') {
+        if (['abandoned', 'cancelled'].includes(payment.status)) {
             toast.error('This payment link has expired. Please start registration again.');
             return;
         }
@@ -2930,19 +3055,24 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             toast.error('This payment link belongs to a different account');
             return;
         }
+        const partnerOnly = meta.source === 'manual_event' && !!meta.covers?.[0]?.payer_registration_id;
         setProcessing(true);
         try {
             // A return link can confirm an existing payment, but must never
             // resurrect an expired or cancelled cart and charge it again.
+            if (partnerOnly) {
+                await completePartnerPayment(reference, Number(payment.amount), meta.primary_partner_name);
+                return;
+            }
             await confirmManualPayment(reference, 1);
             await handlePaymentSuccess(reference, Number(payment.amount));
         } catch (err) {
-            if (err.code === 'PAYMENT_NOT_CONFIRMED') await cancelUnpaidCheckout(reference);
+            if (err.code === 'PAYMENT_NOT_CONFIRMED' && !partnerOnly) await cancelUnpaidCheckout(reference);
             else toast.error(err.message || 'Could not check your payment.');
         } finally {
             setProcessing(false);
         }
-    }, [userEmail, event.id, handlePaymentSuccess, cancelUnpaidCheckout]);
+    }, [userEmail, event.id, handlePaymentSuccess, cancelUnpaidCheckout, completePartnerPayment]);
 
     const pendingPayRefRef = useRef(null);
 
@@ -5403,7 +5533,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                 <div className="flex items-start gap-2.5 mb-4 p-3 rounded-xl bg-amber-50/80 border border-amber-100">
                                     <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                                     <p className="text-xs text-amber-900 leading-relaxed">
-                                        Your partner still needs to complete payment to confirm the team entry.
+                                        Your partner’s payment is still pending. The team entry is confirmed once both players have paid.
                                     </p>
                                 </div>
                             )}
@@ -5430,6 +5560,10 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                             hideDivision={isWeeklyEvent}
                                             onAddPartner={() => openAddPartnerWizard(reg)}
                                             onPay={needsPay && !hasPendingPayment ? openPayWizard : undefined}
+                                            onPayForPartner={entry.partnerEntryFee === null ? undefined : () => payForPartner(entry.id)}
+                                            partnerPaymentAmount={entry.partnerEntryFee === null ? null : fmtR(eventEntryQuote(entry.partnerEntryFee, commerce).total)}
+                                            partnerPaymentBusy={partnerPaymentBusyId === entry.id}
+                                            partnerPaymentDisabled={partnerPaymentBusyId !== null || processing || commerceLoading}
                                             onWithdraw={reg && entry.canWithdraw ? () => { setWithdrawAll(false); setSwitchMode(false); setSwitchTargetDivId(''); setWithdrawTarget(reg); } : undefined}
                                             onSwitch={reg && entry.canWithdraw && !isWeeklyEvent ? () => { setWithdrawAll(false); setSwitchMode(true); setSwitchWholeTeam(false); setSwitchTargetDivId(''); setWithdrawTarget(reg); } : undefined}
                                             onRemovePartner={reg && entry.canWithdraw && entry.isBookingOwner ? () => setRemovePartnerTarget({ ...reg, partner_payment_status: entry.partnerPaid ? 'paid' : 'pending' }) : undefined}

@@ -384,4 +384,68 @@ select pg_temp.expect(exists(select 1 from public.event_registrations_public pai
 reset role;
 select set_config('request.jwt.claims','{}',false);
 select pg_temp.expect((select state='converted' from private.event_checkout_holds where event_id=210 and email='actor3@example.test'),'pending registration consumes the same team place as its held pairing');
+\ir ../../supabase/migrations/20261130122637_pay_for_registered_partner.sql
+
+update public.commerce_config set event_fee_percent=5;
+insert into public.calendar(id,event_name,is_manual,is_visible,sanction_status,payment_method,allow_payments,start_date,registration_opens_at,registration_closes_at,entry_fee)
+ values(215,'Staff-added partner payment',true,true,'approved','platform',true,current_date+3,now()-interval '1 day',now()+interval '2 days',100);
+insert into public.tournament_divisions(id,event_id,name,entry_fee,entry_limit,license_required)
+ values('60000000-0000-0000-0000-000000000215',215,'Open',100,1,false),
+       ('60000000-0000-0000-0000-000000001215',215,'Other',100,1,false);
+insert into public.event_registrations(id,event_id,division_id,division,email,full_name,registered_by,partner_email,payment_status,payment_method)
+ values('80000000-0000-0000-0000-000000000215',215,'60000000-0000-0000-0000-000000000215','Open','actor1@example.test','Player One','staff@example.test','actor3@example.test','paid','cash'),
+       ('80000000-0000-0000-0000-000000001215',215,'60000000-0000-0000-0000-000000000215','Open','actor3@example.test','Player Three','staff@example.test','actor1@example.test','pending',null),
+       ('80000000-0000-0000-0000-000000002215',215,'60000000-0000-0000-0000-000000001215','Other','actor3@example.test','Player Three','staff@example.test',null,'pending',null);
+
+create function pg_temp.pay_partner(p_reference text,p_amount numeric default 105,
+    p_payer uuid default '80000000-0000-0000-0000-000000000215') returns void
+language sql as $$
+    insert into public.payments(player_id,event_id,amount,status,payment_type,reference,metadata)
+    values(1,215,p_amount,'processing','event_entry_fee',p_reference,jsonb_build_object(
+        'source','manual_event','registrant_email','actor1@example.test',
+        'covers',jsonb_build_array(jsonb_build_object('type','entry','email','actor3@example.test','division','Open',
+            'payer_registration_id',p_payer,'registration_id','80000000-0000-0000-0000-000000001215'))));
+$$;
+create function pg_temp.pay_own(p_reference text) returns void language sql as $$
+    insert into public.payments(player_id,event_id,amount,status,payment_type,reference,metadata)
+    values(3,215,105,'processing','event_entry_fee',p_reference,
+        '{"source":"manual_event","registrant_email":"actor3@example.test","covers":[{"type":"entry","email":"actor3@example.test","division":"Open"}]}');
+$$;
+
+set role authenticated;
+select pg_temp.identity(1);
+select pg_temp.reject($q$select pg_temp.pay_partner('partner-wrong-payer',105,'80000000-0000-0000-0000-000000002215')$q$,'an unrelated registration cannot authorise payment');
+select pg_temp.reject($q$select pg_temp.pay_partner('partner-overpay',205)$q$,'the exact server-calculated entry and fee are required');
+select pg_temp.reject($q$select public.finalize_paid_event_checkout(gen_random_uuid())$q$,'only the verified worker can finalise a partner payment');
+select pg_temp.identity(3);
+select pg_temp.pay_own('partner-original-own-checkout');
+select pg_temp.identity(1);
+select pg_temp.reject($q$select pg_temp.pay_partner('partner-concurrent-own')$q$,'partner cannot start a checkout while the entrant is paying');
+select pg_temp.identity(3);
+update public.payments set status='cancelled' where reference='partner-original-own-checkout';
+select pg_temp.identity(1);
+select pg_temp.pay_partner('partner-abandoned');
+update public.payments set status='cancelled' where reference='partner-abandoned';
+select pg_temp.pay_partner('partner-verified');
+select pg_temp.expect((select status='processing' and amount=105 from public.payments where reference='partner-verified'),'staff-added team can pay only the outstanding fee and retry a cancelled checkout');
+select pg_temp.expect((select payment_status='pending' from public.event_registrations where id='80000000-0000-0000-0000-000000001215'),'opening checkout leaves the partner pending');
+select pg_temp.identity(3);
+select pg_temp.reject($q$select pg_temp.pay_own('own-concurrent-partner')$q$,'entrant cannot start a checkout while their partner is paying');
+
+set role service_role;
+select set_config('request.jwt.claims','{"role":"service_role"}',false);
+update public.payments set status='success' where reference='partner-verified';
+select pg_temp.expect((public.finalize_paid_event_checkout((select id from public.payments where reference='partner-verified'))->>'persisted')::boolean,'verified payment confirms the saved partner entry');
+select pg_temp.expect((select payment_status='paid' and payment_method='paystack' and registered_by='staff@example.test' from public.event_registrations where id='80000000-0000-0000-0000-000000001215'),'payment preserves original registration attribution');
+select pg_temp.expect((select payment_status='paid' and payment_method='cash' and partner_payment_status='paid' from public.event_registrations where id='80000000-0000-0000-0000-000000000215'),'payer keeps the original payment and sees the partner as paid');
+select pg_temp.expect((select payment_status='pending' from public.event_registrations where id='80000000-0000-0000-0000-000000002215'),'payment does not affect the partner’s other division');
+select pg_temp.expect(not (public.finalize_paid_event_checkout((select id from public.payments where reference='partner-verified'))->>'persisted')::boolean,'callback retry is idempotent');
+update public.payments set status='success' where reference='partner-abandoned';
+select pg_temp.expect((public.finalize_paid_event_checkout((select id from public.payments where reference='partner-abandoned'))->>'needsReview')::boolean,'a second late provider receipt goes to review');
+
+set role authenticated;
+select pg_temp.identity(3);
+select pg_temp.reject($q$select pg_temp.pay_own('paid-stale-own-checkout')$q$,'an open event page cannot start an additional payment for the settled partner');
+reset role;
+select set_config('request.jwt.claims','{}',false);
 select 'Paid registration DB: '||count(*)||' assertions passed' from checks;
