@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRightLeft, Check, CreditCard, Loader2, User, UserPlus } from 'lucide-react';
+import { ArrowRightLeft, Check, CreditCard, User, UserPlus } from 'lucide-react';
 
 export const PaymentBadge = ({ paid, label, compact = false, className = '' }) => (
     <span
@@ -66,8 +66,6 @@ const ManualRegistrationEntryCard = ({
     onAddPartner,
     onPay,
     onPayForPartner,
-    partnerPaymentAmount,
-    partnerPaymentBusy = false,
     partnerPaymentDisabled = false,
     onWithdraw,
     onSwitch,
@@ -182,17 +180,11 @@ const ManualRegistrationEntryCard = ({
                     type="button"
                     onClick={onPayForPartner}
                     disabled={partnerPaymentDisabled}
-                    aria-busy={partnerPaymentBusy}
-                    aria-label={`Pay for partner, ${entry.partnerName || 'entry fee'}, ${partnerPaymentAmount}`}
-                    className="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-700 disabled:opacity-60"
+                    aria-label={entry.partnerName ? `Pay for partner, ${entry.partnerName}` : undefined}
+                    className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-700 disabled:opacity-60"
                 >
-                    <span className="flex items-center gap-2">
-                        {partnerPaymentBusy
-                            ? <Loader2 size={16} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-                            : <CreditCard size={16} className="shrink-0" aria-hidden="true" />}
-                        Pay for partner
-                    </span>
-                    <span className="shrink-0 tabular-nums">{partnerPaymentAmount}</span>
+                    <CreditCard size={16} className="shrink-0" aria-hidden="true" />
+                    Pay for partner
                 </button>
             )}
 
