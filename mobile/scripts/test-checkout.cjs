@@ -439,3 +439,31 @@ test('free deferred entries are paid only when there is no outstanding licence o
     assert.equal(app.gatewayCalls.length, 0); assert.equal(app.emails.length, 0);
   }
 });
+
+for (const payForPartner of [true, false]) {
+  test(`payment-only saves a named partner without an entry when the payer ${payForPartner ? 'covers both fees' : 'covers only their fee'}`, async () => {
+    const partner = { id: 4, name: 'Named partner', email: 'partner@example.com' };
+    const app = server({
+      tables: { event_registrations: [{
+        id: 'existing', email: 'player@example.com', division_id: 'division-1', division: 'Open',
+        full_name: 'Test player', partner_name: partner.name, partner_email: partner.email,
+        payment_status: 'pending', status: 'registered',
+      }] },
+      rpc: name => name === 'find_registration_partner' ? [partner] : [],
+      gateway: true,
+    });
+    const result = await app.call({
+      mode: 'pay', payForPartner, action: 'checkout', agreed: true, acceptedTotal: payForPartner ? 735 : 367.5,
+      attemptId: '11111111-1111-4111-8111-111111111111',
+    });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.quote.entries[0].playerCount, payForPartner ? 2 : 1);
+    assert.equal(app.gatewayCalls.length, 1);
+    const metadata = app.rpcCalls.find(call => call.name === 'prepare_native_checkout_payment').args.p_metadata;
+    assert.deepEqual(Array.from(metadata.covers, cover => cover.email), payForPartner ? ['player@example.com', partner.email] : ['player@example.com']);
+    assert.equal(metadata.registration_rows.length, 1);
+    assert.equal(metadata.registration_rows[0].email, partner.email);
+    assert.equal(metadata.registration_rows[0].partner_email, 'player@example.com');
+    assert.equal(metadata.registration_rows[0].payment_status, 'pending');
+  });
+}
