@@ -87,7 +87,7 @@ alter table public.event_registrations add column full_name text,add column part
 create table public.pro_player_follows(user_id uuid, player_id bigint, category text);
 \ir ../supabase/migrations/20261130094011_pro_live_score_auto_pins.sql
 \ir ../supabase/migrations/20261130105829_messages_open_by_default.sql
-\ir ../supabase/migrations/20261130111502_multiple_live_score_pins.sql
+\ir ../supabase/migrations/20261130112508_multiple_live_score_pins.sql
 
 create function pg_temp.expect(ok boolean,label text) returns void language plpgsql as $$begin if ok is distinct from true then raise exception 'FAIL: %',label; end if; end$$;
 create function pg_temp.reject(query text,pattern text) returns void language plpgsql as $$begin
