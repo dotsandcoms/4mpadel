@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRightLeft, Check, User, UserPlus } from 'lucide-react';
+import { ArrowRightLeft, Check, CreditCard, User, UserPlus } from 'lucide-react';
 
 export const PaymentBadge = ({ paid, label, compact = false, className = '' }) => (
     <span
@@ -65,6 +65,8 @@ const ManualRegistrationEntryCard = ({
     btnTextColor = '#0a0a0a',
     onAddPartner,
     onPay,
+    onPayForPartner,
+    partnerPaymentDisabled = false,
     onWithdraw,
     onSwitch,
     onRemovePartner,
@@ -172,6 +174,19 @@ const ManualRegistrationEntryCard = ({
                     </div>
                 ) : null}
             </div>
+
+            {showActions && onPayForPartner && (
+                <button
+                    type="button"
+                    onClick={onPayForPartner}
+                    disabled={partnerPaymentDisabled}
+                    aria-label={entry.partnerName ? `Pay for partner, ${entry.partnerName}` : undefined}
+                    className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-700 disabled:opacity-60"
+                >
+                    <CreditCard size={16} className="shrink-0" aria-hidden="true" />
+                    Pay for partner
+                </button>
+            )}
 
             {showActions && onPay && (
                 <>

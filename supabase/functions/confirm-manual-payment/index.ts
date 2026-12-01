@@ -48,7 +48,7 @@ async function finalizeManualEventPayment(
     if (meta.source !== 'manual_event') {
         return { processed: false, skipped: true, reason: 'not_manual_event' };
     }
-    if (meta.registration_review_required) return { processed: false, needsReview: true, message: 'Payment received after checkout closed. Contact support before paying again.' };
+    if (meta.registration_review_required) return { processed: false, needsReview: true, message: 'Payment received. Contact support to confirm the entry before paying again.' };
     const paymentId = payment.id as string;
     const reference = payment.reference as string;
     const amount = Number(payment.amount || 0);
@@ -77,6 +77,7 @@ async function finalizeManualEventPayment(
     }
     meta = parseMetadata(receipt.metadata);
     payment = receipt;
+    const partnerOnly = Array.isArray(meta.covers) && !!meta.covers[0]?.payer_registration_id;
     try {
     const { savedRows, persisted, needsReview } = await persistManualEventRegistrations(
         supabaseAdmin,
@@ -85,9 +86,9 @@ async function finalizeManualEventPayment(
         covers,
     );
 
-    if (needsReview) return { processed: false, needsReview: true, message: 'Payment received after checkout closed. Contact support before paying again.' };
+    if (needsReview) return { processed: false, needsReview: true, message: 'Payment received. Contact support to confirm the entry before paying again.' };
 
-    await markManualEventEntryCoversPaid(supabaseAdmin, payment, meta, covers);
+    if (!partnerOnly) await markManualEventEntryCoversPaid(supabaseAdmin, payment, meta, covers);
 
     // Annual and temporary licenses are finalized atomically by the verified payment ledger trigger.
 
@@ -107,7 +108,7 @@ async function finalizeManualEventPayment(
     const divisionEntryFees = (meta.division_entry_fees || {}) as Record<string, number>;
     const fmtRWhole = (n: number) => `R ${Number(n || 0).toLocaleString('en-ZA', { minimumFractionDigits: 0 })}`;
 
-    if (persisted && meta.registrant_email) {
+    if (!partnerOnly && meta.registrant_email) {
         await sendEmailViaEdge({
             to: meta.registrant_email as string,
             template: 'event_registration',
@@ -273,7 +274,7 @@ serve(traceEdgeRequest('confirm-manual-payment', async (req: Request) => {
             });
         }
 
-        if (paymentMeta.registration_review_required) return new Response(JSON.stringify({ processed: false, needsReview: true, message: 'Payment received after checkout closed. Contact support before paying again.' }), { status: 200, headers: corsHeaders });
+        if (paymentMeta.registration_review_required) return new Response(JSON.stringify({ processed: false, needsReview: true, message: 'Payment received. Contact support to confirm the entry before paying again.' }), { status: 200, headers: corsHeaders });
         if (payment.status === 'success') {
             const result = await finalizeManualEventPayment(supabaseAdmin, payment);
             return new Response(JSON.stringify(result), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
