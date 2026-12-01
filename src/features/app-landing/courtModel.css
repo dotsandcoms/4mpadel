@@ -1,0 +1,281 @@
+.fourm-court-model {
+  --court-ink: #354e43;
+  --court-outline: #d4d9cb;
+  width: 100%;
+  min-width: 0;
+}
+
+.fourm-court-model__stage {
+  --court-board-reveal: clamp(0, (var(--court-progress, 0) - .65) * 4.5, 1);
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  aspect-ratio: 640 / 510;
+  overflow: hidden;
+}
+
+.fourm-court-model[data-phase="court"] .fourm-court-model__stage[data-3d-ready="true"] {
+  cursor: grab;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+}
+
+.fourm-court-model__stage[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.fourm-court-model__diagram {
+  position: absolute;
+  inset: 7% 10% 4%;
+  border: 1px solid #d9ddd1;
+  border-radius: 50%;
+  opacity: calc(.66 * (1 - var(--court-dissolve, 0)));
+}
+
+.fourm-court-model__diagram::after {
+  position: absolute;
+  inset: 6%;
+  border: 1px dashed #dce0d5;
+  border-radius: inherit;
+  content: "";
+}
+
+.fourm-court-model__poster,
+.fourm-court-model__canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.fourm-court-model__illustration {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fourm-court-model__poster--initial {
+  opacity: calc((1 - var(--court-rise, 0)) * (1 - var(--court-dissolve, 0)));
+}
+
+.fourm-court-model__poster--overhead {
+  opacity: calc(var(--court-rise, 0) * (1 - var(--court-dissolve, 0)));
+}
+
+.fourm-court-model__stage[data-lighting="night"] .fourm-court-model__poster {
+  filter: brightness(.66) saturate(.75) hue-rotate(14deg);
+}
+
+.fourm-court-model__canvas {
+  opacity: 0;
+}
+
+.fourm-court-model__stage[data-3d-ready="true"] .fourm-court-model__poster {
+  opacity: 0;
+}
+
+.fourm-court-model__stage[data-3d-ready="true"] .fourm-court-model__canvas {
+  opacity: calc(1 - var(--court-dissolve, 0));
+}
+
+.fourm-court-model__canvas canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fourm-court-model__footer {
+  position: relative;
+}
+
+.fourm-court-model__controls {
+  opacity: clamp(0, (0.23 - var(--court-progress, 0)) * 8, 1);
+}
+
+.fourm-court-model__controls[inert] {
+  visibility: hidden;
+}
+
+.fourm-court-model__direct-schedule {
+  display: grid;
+  justify-items: center;
+  margin-top: .75rem;
+}
+
+.fourm-court-model__direct-schedule a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: .375rem .875rem;
+  border: 1px solid #a3b4a7;
+  border-radius: .4375rem;
+  background: #edf2ec;
+  font-size: .875rem;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.fourm-court-model__direct-schedule a:hover {
+  background: #e1ebe3;
+}
+
+.fourm-court-model__scroll-hint {
+  display: none;
+}
+
+.fourm-court-model__toolbar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: .375rem .5rem;
+  margin: -.32rem auto 0;
+}
+
+.fourm-court-model__views {
+  display: flex;
+  width: fit-content;
+  gap: .125rem;
+  padding: .22rem;
+  border: 1px solid var(--court-outline);
+  border-radius: .6rem;
+  background: #f9f9f4;
+}
+
+.fourm-court-model__views button,
+.fourm-court-model__navigation button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .42rem;
+  min-height: 2.75rem;
+  padding: .3rem .75rem;
+  border: 0;
+  border-radius: .39rem;
+  background: transparent;
+  color: var(--court-ink);
+  font: inherit;
+  font-size: .79rem;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.fourm-court-model__views button[aria-pressed="true"] {
+  background: #e6ece1;
+  color: #27473a;
+}
+
+.fourm-court-model__views button:hover {
+  background: #eef1e9;
+}
+
+.fourm-court-model__views button:focus-visible,
+.fourm-court-model__navigation button:focus-visible {
+  outline: 2px solid #466c57;
+  outline-offset: 2px;
+}
+
+.fourm-court-model__views button svg {
+  flex: none;
+}
+
+.fourm-court-model__navigation {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .125rem;
+  margin-top: .25rem;
+}
+
+.fourm-court-model__navigation button {
+  min-width: 2.75rem;
+  padding: 0;
+}
+
+.fourm-court-model__navigation button:not([aria-disabled="true"]):hover {
+  background: #e8ede3;
+}
+
+.fourm-court-model__navigation button[aria-disabled="true"] {
+  color: #6e7b72;
+  cursor: default;
+}
+
+.fourm-court-model__hint {
+  color: #50645a;
+  font-size: .75rem;
+  text-align: center;
+}
+
+.fourm-court-model__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.fourm-court-model__view-icon {
+  position: relative;
+  display: block;
+  width: .62rem;
+  height: .62rem;
+  border: 1px solid currentColor;
+  border-radius: .09rem;
+}
+
+.fourm-court-model__view-icon--court {
+  rotate: 45deg;
+  transform: skew(-8deg, -8deg);
+}
+
+.fourm-court-model__view-icon--overhead::after {
+  position: absolute;
+  inset: 45% 0 auto;
+  border-top: 1px solid currentColor;
+  content: "";
+}
+
+@media (max-width: 26rem) {
+  .fourm-court-model__views button {
+    gap: .32rem;
+    padding-inline: .5rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (min-height: 34rem) {
+  .fourm-court-runway::after {
+    display: block;
+    height: clamp(22rem, 55svh, 35rem);
+    content: '';
+  }
+
+  .fourm-court-model {
+    position: sticky;
+    top: 5.625rem;
+    max-width: min(100%, calc((100svh - 13rem) * 1.2549));
+    margin-inline: auto;
+  }
+
+  .fourm-court-model__scroll-hint {
+    display: inline;
+  }
+
+  .fourm-court-model__direct-schedule {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (min-height: 34rem) and (max-width: 38rem) {
+  .fourm-court-model {
+    top: 4.75rem;
+  }
+
+  .fourm-court-runway::after {
+    height: clamp(19rem, 52svh, 27rem);
+  }
+}

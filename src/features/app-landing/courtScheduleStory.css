@@ -1,0 +1,32 @@
+.fourm-court-schedule-story {
+  --schedule-ink: #f4eed8;
+  --schedule-stroke: 2.9;
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  opacity: calc(var(--court-dissolve, 0) * (1 - var(--court-board-reveal, 0)));
+  pointer-events: none;
+  font-family: inherit;
+}
+
+.fourm-court-schedule-story__sheet {
+  fill: var(--schedule-sheet, #fdfefa);
+  stroke: #d5dfd4;
+  stroke-width: 1.3;
+  stroke-opacity: var(--schedule-frame, 0);
+}
+
+.fourm-court-schedule-story__lines {
+  fill: none;
+  stroke: var(--schedule-ink);
+  stroke-width: var(--schedule-stroke);
+  stroke-linecap: round;
+}
+
+.fourm-court-schedule-story__lines [data-perimeter] {
+  opacity: var(--schedule-perimeter, 1);
+}
