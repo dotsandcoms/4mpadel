@@ -42,6 +42,11 @@ if (fb.mode==='payout-changed-account') {
 }
 if (fb.mode==='payout-use-max-unbanked') banking={saved:false};
 let requestCalls = 0;
+let subaccount = {code:'ACCT_fixture1',updated_at:'saved-version',last_four:'0177'};
+let routes = [
+    {id:14,name:'Upcoming fixture event',startDate:'2035-01-02',status:'off'},
+    ...(fb.mode==='paystack-subaccounts-live' ? [{id:16,name:'Already routed fixture event',startDate:'2035-01-03',status:'enabled'}] : []),
+];
 const platform = fb.permissions.role === 'super_admin';
 const ledgerScopeTest = fb.mode.startsWith('finance-ledger-');
 const gatewayMissing = fb.mode === 'gateway-missing';
@@ -199,6 +204,27 @@ export const supabase = {
     },
     functions:{async invoke(name,args){
         counters.push([name,args?.body]);
+        if(name==='paystack-organisation-settlement'){
+            const {action,organisationId,expectedVersion,eventId,code} = args.body;
+            const mode = fb.mode==='paystack-subaccounts-live' ? 'live' : 'test';
+            const canEnable = mode==='test';
+            if (!platform || fb.revokeSubaccounts) return {error:{context:new Response('{}',{status:403})}};
+            if (action==='list') return {data:{organisations:[{id:'our-org',name:'Our organisation'}],mode,canEnable}};
+            if (organisationId!=='our-org') return {error:{context:new Response('{}',{status:403})}};
+            if (action==='events') return {data:{account:subaccount,events:routes}};
+            if (action==='preview') return {data:{account:{code,domain:mode,accountHolder:'Synthetic Organisation',
+                bankName:'Fixture Paystack Bank',lastFour:'0277',verified:true}}};
+            if (action==='save') {
+                if (fb.staleSubaccount || expectedVersion!==subaccount.updated_at) return {data:{error:'The saved subaccount changed. Refresh and review it again.'}};
+                if (code!==subaccount.code && routes.some(event=>event.status==='enabled')) return {data:{error:'Pause all open tournaments before replacing this subaccount.'}};
+                subaccount={code,updated_at:'new-version',last_four:'0277'};
+                return {data:{account:subaccount}};
+            }
+            if (action==='enable' && !canEnable) return {data:{error:'Live routing is disabled until Paystack confirms organisation-funded refunds.'}};
+            const status=action==='pause'?'paused':'enabled';
+            routes=routes.map(event=>event.id===eventId?{...event,status}:event);
+            return {data:{status}};
+        }
         if(name.startsWith('paystack-transactions?'))return {data:{mode:'live',transactions:[
             {id:pay.reference,user:player.email,amount:'R 600.00',status:'Success',rawDate:pay.created_at,is_test:false},
             {id:'unmatched-reference',user:player.email,amount:'R 45.00',status:'Success',rawDate:pay.created_at,is_test:false},
@@ -290,7 +316,7 @@ async function withPage(mode, permissions, scopeId, run) {
     const page = await browser.newPage();
     page.setDefaultTimeout(7000);
     try {
-        if (mode === 'payout-saved-banking') {
+        if (mode === 'payout-saved-banking' || mode.startsWith('paystack-subaccounts')) {
             await page.setRequestInterception(true);
             page.on('request', request => request.abort());
         }
@@ -502,6 +528,58 @@ test('a changed payout account retains the selected request destination and show
         await includesText(page,'Payout status updated.');
         const actions = (await calls(page)).filter(([name,args])=>name==='organisation_banking'&&['reveal','resolve'].includes(args.p_action));
         assert.deepEqual(actions.map(([,args])=>[args.p_action,args.p_data.request_id]),[['reveal','existing-payout'],['resolve','existing-payout']]);
+    });
+});
+
+test('Paystack subaccounts reviews the exact code and saved version, then enables or pauses the reviewed tournament',async()=>{
+    const updates = async page => (await calls(page)).filter(([name,args])=>name==='paystack-organisation-settlement'
+        && ['save','enable','pause'].includes(args.action)).map(([,args])=>args);
+    await withPage('paystack-subaccounts',platform,'all',async page=>{
+        await click(page,'Paystack subaccounts');
+        await click(page,'Choose an organisation');
+        await click(page,'Our organisation','[role="option"]');
+        await includesText(page,'Test Paystack');
+        await input(page,'input[placeholder="ACCT_…"]','ACCT_fixture2');
+        await click(page,'Verify code');
+        await includesText(page,'Fixture Paystack Bank');
+        assert.deepEqual(await updates(page),[]);
+        await click(page,'Replace subaccount');
+        await includesText(page,'Paystack subaccount saved.');
+        await click(page,'Enable routing');
+        assert.equal((await updates(page)).length,1);
+        await click(page,'Confirm routing change');
+        await includesText(page,'Paystack routing enabled for this tournament.');
+        await page.$eval('button[aria-label="Pause checkout for Upcoming fixture event"]',button=>button.click());
+        await click(page,'Confirm routing change');
+        await includesText(page,'Online checkout paused for this tournament.');
+        assert.deepEqual(await updates(page),[
+            {action:'save',organisationId:'our-org',code:'ACCT_fixture2',accountHolder:'Synthetic Organisation',lastFour:'0277',expectedVersion:'saved-version'},
+            {action:'enable',organisationId:'our-org',eventId:14},
+            {action:'pause',organisationId:'our-org',eventId:14},
+        ]);
+    });
+});
+
+test('Paystack subaccount settings honour live routing, scoped access and stale review checks',async()=>{
+    await withPage('paystack-subaccounts-live',platform,'all',async page=>{
+        await click(page,'Paystack subaccounts');
+        await click(page,'Choose an organisation');
+        await click(page,'Our organisation','[role="option"]');
+        await includesText(page,'Live routing requires Paystack confirmation');
+        assert.equal(await page.$eval('button[aria-label="Enable routing for Upcoming fixture event"]',button=>button.disabled),true);
+        assert.equal(await page.$eval('button[aria-label="Pause checkout for Already routed fixture event"]',button=>button.disabled),false);
+        await input(page,'input[placeholder="ACCT_…"]','ACCT_fixture2');
+        await click(page,'Verify code');
+        await includesText(page,'Fixture Paystack Bank');
+        await page.evaluate(()=>{window.fixture.staleSubaccount=true;});
+        await click(page,'Replace subaccount');
+        await includesText(page,'The saved subaccount changed.');
+        assert.equal(await page.$('[aria-label="Review Paystack subaccount"]'),null);
+    });
+    await withPage('paystack-subaccounts',owner,'org:our-org',async page=>{
+        await includesText(page,'Our fixture event');
+        assert.equal((await page.evaluate(()=>document.body.innerText)).includes('Paystack subaccounts'),false);
+        assert.equal((await calls(page)).some(([name])=>name==='paystack-organisation-settlement'),false);
     });
 });
 

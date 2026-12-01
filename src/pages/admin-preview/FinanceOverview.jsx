@@ -17,6 +17,7 @@ import FinanceCollectionsWorkspace from './FinanceCollectionsWorkspace.jsx';
 import { financeDashboardScope } from './financeDashboardData.js';
 import FinancialSummaryWorkspace from './FinancialSummaryWorkspace.jsx';
 import { financialSummaryScope } from './financialSummaryData.js';
+import OrganisationPaystackWorkspace from './OrganisationPaystackWorkspace.jsx';
 
 const money = cents => new Intl.NumberFormat('en-ZA', {style:'currency',currency:'ZAR'}).format(cents / 100);
 function ReceiptOverview({session, permissions, scopeId, client = supabase, refreshRevision = 0}) {
@@ -116,6 +117,7 @@ export default function FinanceOverview(props) {
     ...(ledger ? [['users', 'User ledger']] : []),
     ...(platform ? [['collections', 'Collections']] : []),
     ...(summary ? [['summary', 'Summary report']] : []),
+    ...(platform ? [['subaccounts', 'Paystack subaccounts']] : []),
   ];
   const view = views.some(([id]) => id === selection) ? selection : views[0]?.[0];
 
@@ -125,6 +127,7 @@ export default function FinanceOverview(props) {
   if (view === 'dashboard') report = <FinanceCollectionsWorkspace {...workspaceProps} dashboardScope={dashboard} />;
   if (view === 'collections') report = <FinanceCollectionsWorkspace {...workspaceProps} />;
   if (view === 'summary') report = <FinancialSummaryWorkspace {...workspaceProps} />;
+  if (view === 'subaccounts') report = <OrganisationPaystackWorkspace {...workspaceProps} />;
 
   return <div className="fo-root">
     {views.length > 1 && <nav className="fo-report-actions" aria-label="Finance report views">

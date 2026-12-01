@@ -117,6 +117,11 @@ export default function EventIncomeStatement({
             <div className="ap-section-heading"><h2>Receipt reconciliation</h2></div>
             <dl className="ap-finance-breakdown">
                 <div><dt>Entry receipts across all registrations</dt><dd>{money(settlement.cashHistory.grossEntryFees)}</dd></div>
+                {settlement.subaccountPayouts?.length > 0 && <>
+                    <div><dt>Paystack subaccount receipts</dt><dd>{money(settlement.subaccountSummary.gross)}</dd></div>
+                    <div><dt>Subaccount processing fees</dt><dd>{money(settlement.subaccountSummary.fees)}</dd></div>
+                    <div><dt>Allocated subaccount payout</dt><dd>{money(settlement.subaccountSummary.net)}</dd></div>
+                </>}
                 {settlement.compedEntries > 0 && <div><dt>Complimentary entries</dt><dd>{settlement.compedEntries}</dd></div>}
                 <div><dt>Refunds pending</dt><dd>{money(settlement.refundReserve)}</dd></div>
                 <div><dt>Collection recipient unconfirmed</dt><dd>{money(settlement.unconfirmedCollected)}</dd></div>
