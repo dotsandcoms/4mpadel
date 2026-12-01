@@ -7,6 +7,7 @@ import { supabase } from '../supabaseClient';
 import PlayerModal from '../components/PlayerModal';
 import DrawActionDialog from '../components/admin/DrawActionDialog';
 import { EmptyView, GroupTables, MatchCard, OrderOfPlay, PublicBracket, PublicResults, PublicRoster, PublicRotation } from '../components/tournament/PublicTournamentViews';
+import { PublicEventPoints } from '../components/tournament/PublicEventPoints';
 import { bracketSections, drawKindLabel, finishedMatch, matchStatusLabel, playDayLabel, publicSchedule, publicRotations, publicTournamentTab, sastDay, sastTime, scoreColumns, tournamentDivisions, tournamentParams, tournamentTabs } from '../utils/publicTournament';
 import { publicNativeDrawPath } from '../utils/publicDrawRoute.js';
 import { divisionColorMap } from '../utils/divisionColors';
@@ -230,6 +231,7 @@ export default function NativeTournamentDraw({ event, preview = false, defaultTa
                 {tab === 'order-of-play' && <OrderOfPlay scheduled={scheduled} divisions={divisions.map(item => colors.get(item.id))} day={day} setDay={value => changeParams({ tab, day: value })} division={scheduleDivision} setDivision={value => changeParams({ tab, division: value === 'all' ? null : value })} card={card} />}
                 {tab === 'draws' && (rotation ? <PublicRotation key={selectedDrawId} state={rotation} /> : <><div className="pt-view-heading"><div><h2>{branch?.label || 'Group stage'}</h2><p>{division?.name} · {entries.length} teams · {selectedDraw?.format?.replaceAll('_', ' ')}</p></div></div>{groups.length > 0 && <><GroupTables groups={groups} standings={standings} entryById={entryById} /><details className="pt-result-matches"><summary>Group fixtures</summary><div className="pt-match-grid pt-results-body">{selectedMatches.filter(match => match.group_id).map(match => card(match))}</div></details></>}{branch ? <PublicBracket branch={branch} activeRoundIndex={activeRoundIndex} setActiveRoundIndex={setActiveRoundIndex} card={card} /> : !groups.length && <EmptyView title="The bracket will appear here once available." />}</>)}
                 {tab === 'results' && (rotation ? <PublicRotation key={selectedDrawId} state={rotation} results /> : <PublicResults key={selectedDrawId} draw={selectedDraw} entries={entries} matches={selectedMatches} groups={groups} standings={standings} entryById={entryById} renderPlayers={renderPlayers} card={card} />)}
+                {tab === 'results' && <PublicEventPoints event={event} preview={preview} draws={draws} refreshTick={refreshTick} />}
                 {tab === 'players' && <PublicRoster key={selectedDrawId} entries={entries} renderPlayers={renderPlayers} rotation={rotation} />}
             </>}
         </section>

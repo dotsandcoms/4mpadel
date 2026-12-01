@@ -733,6 +733,20 @@
     max-width:300px;
     margin-bottom:20px
 }
+.pt-awarded-points>summary:focus-visible {
+    outline:2px solid #c7f40a;
+    outline-offset:2px
+}
+.pt-awarded-points .pt-award-division th {
+    background:#172023;
+    text-align:left
+}
+.pt-awarded-points .pt-results-body>button {
+    margin-top:8px;
+    padding:6px 12px;
+    border:1px solid #536063;
+    border-radius:4px
+}
 .pt-group-tables {
     display:grid;
     gap:20px;
