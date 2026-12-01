@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, FileSpreadsheet } from 'lucide-react';
 import { loadEventIncomeStatement, prepareEventIncomeWorkbook } from './eventIncomeStatementData.js';
 import { buildEventIncomeLines } from '../../utils/eventIncomeStatement.js';
+import { ENTRY_COMMISSION_RATE } from '../../utils/registrationFinance.js';
 
 const money = value => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(value);
 const date = value => value ? new Intl.DateTimeFormat('en-ZA', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' }).format(new Date(value)) : '—';
 const pageSize = 25;
+const commissionRate = new Intl.NumberFormat('en-ZA', { style: 'percent' }).format(ENTRY_COMMISSION_RATE);
 const reportNames = { full: 'Full Event Report', organiser: 'Organisers Consolidated Event Report' };
 const downloadWorkbook = async (payload, options) => {
     const { downloadEventFinanceWorkbook } = await import('../../utils/eventFinanceExport.js');
@@ -79,7 +81,7 @@ export default function EventIncomeStatement({
     const cards = [
         ['Total billed', settlement.totalAmountBilled], ['Current entry fees collected', settlement.grossEntryFees],
         ['Net entry income', settlement.entryFeeBalance], ['Balance due from 4M', settlement.dueToOrg, 'is-accent'],
-        ['Entry fee refunds', settlement.entryFeesRefunded, 'is-refund'], ['Outstanding', settlement.pendingAmount, 'is-risk'],
+        ['Entry fee refunds', settlement.entryFeesRefunded, 'is-refund'], ['Outstanding entry fees (excluded)', settlement.pendingAmount, 'is-risk'],
         ['Manual / EFT collected by 4M', settlement.collectedManual, 'is-manual'], ['Paid directly to organiser', settlement.organiserRetained],
     ];
     return <div className="ap-statement-grid">
@@ -101,18 +103,26 @@ export default function EventIncomeStatement({
         <section className="ap-section ap-income-summary ap-income-summary--eight">{cards.map(([label, value, tone]) =>
             <div key={label} className={tone}><span>{label}</span><strong>{money(value)}</strong></div>)}</section>
         <section className="ap-section ap-settlement">
-            <div className="ap-section-heading"><div><h2>Settlement calculation</h2></div><strong>{money(settlement.dueToOrg)} due</strong></div>
+            <div className="ap-section-heading"><h2>Payout calculation</h2></div>
+            <dl className="ap-finance-breakdown" aria-label="Payout calculation">
+                <div><dt>Paid to 4M</dt><dd>{money(settlement.collected4M)}</dd></div>
+                <div><dt>4M fee ({commissionRate} of payments to 4M)</dt><dd>{money(0 - settlement.commission)}</dd></div>
+                {settlement.refundFundingAdjustment !== 0 && <div><dt>Refund funding adjustment</dt><dd>{money(settlement.refundFundingAdjustment)}</dd></div>}
+                {settlement.interimPaid > 0 && <div><dt>Already paid to organiser</dt><dd>{money(-settlement.interimPaid)}</dd></div>}
+                <div className="is-total"><dt>Balance due from 4M</dt><dd>{money(settlement.dueToOrg)}</dd></div>
+            </dl>
+            {openPayouts && <div className="ap-settlement-actions">{openPayouts}</div>}
+        </section>
+        <section className="ap-section ap-settlement">
+            <div className="ap-section-heading"><h2>Receipt reconciliation</h2></div>
             <dl className="ap-finance-breakdown">
                 <div><dt>Entry receipts across all registrations</dt><dd>{money(settlement.cashHistory.grossEntryFees)}</dd></div>
+                {settlement.compedEntries > 0 && <div><dt>Complimentary entries</dt><dd>{settlement.compedEntries}</dd></div>}
                 <div><dt>Refunds pending</dt><dd>{money(settlement.refundReserve)}</dd></div>
                 <div><dt>Collection recipient unconfirmed</dt><dd>{money(settlement.unconfirmedCollected)}</dd></div>
                 <div><dt>4M cash excluded from current entry allocations</dt><dd>{money(settlement.unallocatedCash4M)}</dd></div>
                 <div><dt>Unused credit held by 4M</dt><dd>{money(settlement.unallocatedCredit4M)}</dd></div>
-                <div><dt>Platform fees</dt><dd>{money(settlement.commission)}</dd></div>
-                <div><dt>Recorded payouts to organiser</dt><dd>{money(settlement.interimPaid)}</dd></div>
-                <div className="is-total"><dt>Balance due from 4M</dt><dd>{money(settlement.dueToOrg)}</dd></div>
             </dl>
-            {openPayouts && <div className="ap-settlement-actions">{openPayouts}</div>}
         </section>
         <section className="ap-section fo-breakdown">
             <div className="ap-section-heading"><h2>Payment ledger</h2><label className="ap-filter-search">

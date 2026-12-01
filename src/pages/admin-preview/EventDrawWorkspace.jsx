@@ -1,4 +1,5 @@
 import { ChevronRight, ExternalLink, RefreshCw, Trophy } from 'lucide-react';
+import { eventRankedinId } from './rankedinSync.js';
 import { publishedNativeDrawUrl } from './publicNativeDrawLink.js';
 
 export function currentDrawForDivision(draws, division) {
@@ -14,6 +15,9 @@ export default function EventDrawWorkspace({
   const findDraw = division => currentDrawForDivision(draws, division);
   const firstPending = divisions.find(division => division.is_active !== false && !findDraw(division));
   const publicDrawUrl = publishedNativeDrawUrl(event, draws);
+  const rankedinId = eventRankedinId(event);
+  const linkedRankedin = Boolean(rankedinId || event.rankedin_url);
+  const hasPublishedDraw = divisions.some(division => ['published', 'in_progress', 'completed'].includes(findDraw(division)?.status));
 
   return <>
     <div className="ap-tab-heading">
@@ -25,7 +29,6 @@ export default function EventDrawWorkspace({
         {onNativeOperations && <button className="ap-secondary" onClick={onNativeOperations}>Manage native draw</button>}
         {publicDrawUrl && <a className="ap-secondary" href={publicDrawUrl} target="_blank" rel="noreferrer">View public draw <ExternalLink size={15} /></a>}
         {onRehearsal && <button className="ap-secondary" onClick={onRehearsal}>Private rehearsal</button>}
-        {event.rankedin_url && <a className="ap-secondary" href={event.rankedin_url} target="_blank" rel="noreferrer">Open RankedIn <ExternalLink size={15} /></a>}
       </div>
     </div>
     <div className="ap-draw-layout">
@@ -50,10 +53,15 @@ export default function EventDrawWorkspace({
         {divisions.length === 0 && <p className="ap-empty-inline">Add a division in Tournament Manager before generating a draw.</p>}
       </section>
       <aside className="ap-section ap-draw-source">
-        <div className="ap-section-heading"><h2>Draw source</h2></div>
-        <dl className="ap-details-list"><div><dt>Provider</dt><dd>{event.rankedin_id ? 'RankedIn' : '4M native draws'}</dd></div>
-          <div><dt>Tournament ID</dt><dd>{event.rankedin_id || 'Not linked'}</dd></div><div><dt>Last sync</dt><dd>Available on request</dd></div></dl>
-        {onRankedinSync && <button className="ap-primary" onClick={onRankedinSync}><RefreshCw size={16} /> Sync to RankedIn</button>}
+        <div className="ap-section-heading"><h2>Competition records</h2></div>
+        <dl className="ap-details-list">
+          <div><dt>4M draws</dt><dd>{hasPublishedDraw ? 'Published' : divisions.some(findDraw) ? 'Private draft' : 'No draw saved'}</dd></div>
+          {linkedRankedin && <div><dt>Linked RankedIn tournament</dt><dd>{rankedinId ? `#${rankedinId}` : 'Linked'}</dd></div>}
+        </dl>
+        {linkedRankedin && <div className="ap-heading-actions">
+          {event.rankedin_url && <a className="ap-secondary" href={event.rankedin_url} target="_blank" rel="noreferrer">Open RankedIn <ExternalLink size={15} /></a>}
+          {onRankedinSync && <button className="ap-secondary" onClick={onRankedinSync}><RefreshCw size={16} /> Sync to RankedIn</button>}
+        </div>}
       </aside>
     </div>
   </>;

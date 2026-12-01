@@ -13,7 +13,7 @@ export default function TournamentAdminWorkspace({ client, session, scopeId, ref
   };
   return <>
     <TournamentWorkspace client={client} session={session} scopeId={scopeId} refreshRevision={`${refreshRevision}:${revision}`}
-      canBuildEvents={canBuildEvents} hostEvent={hostEvent} returnHref={returnHref}
+      canBuildEvents={canBuildEvents} canAwardRankingPoints={canBuildEvents} hostEvent={hostEvent} returnHref={returnHref}
       onCreateEvent={canBuildEvents ? () => setEditor({ mode: 'create' }) : undefined}
       onEditEvent={canBuildEvents ? event => setEditor({ mode: 'edit', event }) : undefined}/>
     {canBuildEvents && editor?.mode === 'create' && <CreateEventDialog client={client} session={session} scopeId={scopeId} onClose={close}/>}

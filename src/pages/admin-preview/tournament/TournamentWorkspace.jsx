@@ -35,9 +35,11 @@ export default function TournamentWorkspace(props) {
             return operation(...args);
         }]));
     }, [raw, userId, scopeId, hostEventId, hostOrganisationId, context]);
-    return <TournamentController key={context.generation} {...props} client={client} />;
+    const rankingAccess = props.canAwardRankingPoints && userId && scopeId === 'all' && !hostEventId && raw.from
+        ? { client: raw, session: props.session, scopeId } : undefined;
+    return <TournamentController key={context.generation} {...props} client={client} rankingAccess={rankingAccess} />;
 }
-function TournamentController({ client, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, hostEvent, returnHref }) {
+function TournamentController({ client, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, hostEvent, returnHref, rankingAccess }) {
     const [params, setParams] = useSearchParams();
     const eventId = hostEvent?.id || params.get('event');
     const alive = useRef(true);
@@ -100,13 +102,13 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
         if (division) next.set('division', division); else next.delete('division');
         return '?' + next.toString();
     };
-    const go = (workspace, division) => setParams(href(workspace, division).slice(1));
     const caps = data?.capabilities || [];
     const tabs = hostEvent ? visibleWorkspaces(caps).filter(([id]) => ['players', 'divisions', 'draws'].includes(id)) : visibleWorkspaces(caps);
     const fallback = hostEvent ? 'draws' : defaultWorkspace(caps);
     const requested = params.get('workspace') || fallback;
     const workspace = tabs.some(([id]) => id === requested) ? requested : fallback;
     const selectedDivision = data ? tournamentDivisionForLink(data.divisions, params.get('division')) : undefined;
+    const go = (workspace, division = selectedDivision) => setParams(href(workspace, division).slice(1));
     const workflow = data ? tournamentWorkflow(data) : null;
     useEffect(() => {
         if (workspace !== 'results' || busy || needsRefresh || !eventId) return;
@@ -140,17 +142,17 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                 <div className="tm-between tm-event-heading"><div className="tm-event-identity"><span className="tm-event-art">{data.event.custom_image_url ? <img src={data.event.custom_image_url} alt="" /> : <Trophy size={24} />}</span><div><h1>{data.event.event_name}</h1><div className="tm-meta"><span><CalendarDays size={13} style={{ display: 'inline' }} /> {data.event.start_date} — {data.event.end_date}</span><span><MapPin size={13} style={{ display: 'inline' }} /> {data.event.venue || 'Venue to be confirmed'}</span></div></div></div><button className="tm-button quiet" disabled={busy} onClick={refresh}><RefreshCw size={14} />Refresh</button></div>
                 {!hostEvent && <div className="tm-phases" aria-label="Tournament phase">{PHASES.map((phase, i) => <div key={phase} className={'tm-phase ' + (workflow.phase === phase ? 'current' : '')} aria-current={workflow.phase === phase ? 'step' : undefined}><span>{i + 1}</span>{phase}</div>)}</div>}
             </header>
-            <nav className="tm-tabs" aria-label="Tournament workspaces">{tabs.map(([id, label]) => <Link key={id} to={href(id)} aria-current={workspace === id ? 'page' : undefined}>{label}</Link>)}</nav>
+            <nav className="tm-tabs" aria-label="Tournament workspaces">{tabs.map(([id, label]) => <Link key={id} to={href(id, selectedDivision)} aria-current={workspace === id ? 'page' : undefined}>{label}</Link>)}</nav>
             <main className="tm-body tm-stack">
                 {error && <div role="alert" className="tm-notice">{error}</div>}
                 {message && <div role="status" className="tm-notice info">{message}</div>}
                 {loading ? <p role="status">Loading tournament…</p> : <>
-                    {workspace === 'overview' && <Overview data={data} workflow={workflow} go={go} />}
+                    {workspace === 'overview' && <Overview data={data} workflow={workflow} go={go} canAwardPoints={Boolean(rankingAccess)} />}
                     {workspace === 'details' && canBuildEvents && onEditEvent && <button className="tm-button" disabled={busy || needsRefresh} onClick={() => onEditEvent(data.event, load)}>Edit event, entry fees & ranking settings</button>}
                     {workspace === 'details' && <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />}
                     {['players', 'divisions', 'draws'].includes(workspace) && <Preparation key={`${workspace}:${selectedDivision || ''}`} workspace={workspace} selectedDivision={selectedDivision} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} go={go} />}
-                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} />}
-                    {workspace === 'results' && <Results data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
+                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} selectedDivision={selectedDivision} />}
+                    {workspace === 'results' && <Results rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
                     {workspace === 'access' && <Access data={data} client={client} act={act} busy={busy || needsRefresh} />}
                     {workspace === 'activity' && <Activity data={data} />}
                     {workspace === 'finances' && <Finances data={data} />}
@@ -159,15 +161,41 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
         </>}
     </div>;
 }
-function Overview({ data, workflow, go }) {
+function Overview({ data, workflow, go, canAwardPoints }) {
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
     const published = workflow.rows.filter(r => r.published).length;
-    const progress = ['Players', 'Seeds', 'Format', 'Draw', 'Results'];
-    const canPrepare = data.capabilities.some(c => ['players', 'seeds', 'draws'].includes(c));
+    const progress = ['Players', 'Format', 'Seeds', 'Draw', 'Results'];
+    const available = new Set(visibleWorkspaces(data.capabilities).map(([id]) => id));
+    const canPrepare = ['players', 'divisions', 'draws'].some(id => available.has(id));
+    const nextForDivision = row => {
+        const divisionId = row.division.id;
+        const rotation = row.main?.format === 'americano' || ['americano', 'team_americano'].includes(row.confirmation?.configuration?.format);
+        const steps = [
+            { workspace: 'players', action: 'Review players', done: row.players || row.published },
+            { workspace: 'divisions', action: rotation ? 'Review format' : 'Review format and seeds', done: (row.format && (rotation || row.seeds)) || row.published },
+            { workspace: 'draws', action: row.main ? 'Review saved draw' : 'Create draw', done: row.published },
+        ];
+        const step = steps.find(({ workspace, done }) => available.has(workspace) && !done);
+        return step && { ...step, divisionId, message: `${step.action} · ${row.division.name}` };
+    };
+    const resultsStep = { workspace: 'results', action: 'Open results', message: 'Enter scores and review standings' };
+    let next = workflow.rows.filter(row => !row.published).map(nextForDivision).find(Boolean);
+    if (workflow.phase === 'Complete') {
+        next = { ...resultsStep, message: canAwardPoints ? 'Review final results and ranking points' : 'Review final results' };
+    } else if (!workflow.rows.length && available.has('details')) {
+        next = { workspace: 'details', message: 'Add the first division', action: 'Set up event' };
+    } else if (workflow.ready && data.schedule?.status !== 'published' && available.has('schedule')) {
+        next = { workspace: 'schedule', action: 'Open schedule', message: 'Review and publish the tournament schedule' };
+    } else if (!next && available.has('results')) {
+        next = resultsStep;
+    }
     return <div className="tm-stack">
-        <section className="tm-panel tm-next tm-between"><div><p className="eyebrow">Next action · {workflow.blockers.length} divisions remaining</p><h3>{workflow.next.message}</h3><p className="muted">{workflow.ready ? 'The shared schedule is ready to prepare.' : 'Confirm every division’s draw to unlock the tournament schedule.'}</p></div>{visibleWorkspaces(data.capabilities).some(([id]) => id === workflow.next.workspace) && <button className="tm-button primary" onClick={() => go(workflow.next.workspace, workflow.next.divisionId)}>Continue <ArrowRight size={15} /></button>}</section>
+        {next && available.has(next.workspace) && <section className="tm-panel tm-next tm-between">
+            <div><p className="eyebrow">Next action</p><h3>{next.message}</h3></div>
+            <button className="tm-button primary" onClick={() => go(next.workspace, next.divisionId ?? null)}>{next.action} <ArrowRight size={15} /></button>
+        </section>}
         <div className="tm-stats">{[['Divisions', workflow.rows.length], ['Registered entries', canPrepare || data.capabilities.includes('finance') ? data.registrations.length : '—'], ['Draws published', published + ' / ' + workflow.rows.length], ['Matches resolved', workflow.rows.reduce((n, r) => n + r.resolved, 0)]].map(([label, value]) => <div key={label} className="tm-stat"><span>{label}</span><strong>{value}</strong></div>)}</div>
-        <section className="tm-panel"><div className="tm-panel-head"><h2>Division progress</h2><small>All divisions · one shared schedule</small></div><div className="tm-table-wrap"><table className="tm-progress-table"><thead><tr><th>Division</th><th>Entries</th>{progress.map(p => <th key={p}>{p}</th>)}<th><span className="tm-sr-only">Open division</span></th></tr></thead><tbody>{workflow.rows.map(row => <tr key={row.division.id}><td><span className="tm-dot" style={{ background: colours.get(row.division.id)?.color }} />{row.division.name}</td><td>{canPrepare ? data.registrations.filter(r => r.division_id === row.division.id && r.status !== 'withdrawn').length : '—'}</td>{[row.players, row.seeds, row.format, row.published, row.finalised].map((done, i) => <td key={i}><span className={'tm-progress-mark ' + (done ? 'done' : '')} title={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')} aria-label={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')}>{done ? <Check size={12} strokeWidth={3} /> : <Circle size={15} />}</span></td>)}<td>{canPrepare && <button className="tm-button tm-icon-button quiet" aria-label={'Open ' + row.division.name} onClick={() => go(data.capabilities.includes('players') ? 'players' : data.capabilities.includes('seeds') ? 'divisions' : 'draws', row.division.id)}><ChevronRight size={16} /></button>}</td></tr>)}</tbody></table></div></section>
+        <section className="tm-panel"><div className="tm-panel-head"><h2>Division progress</h2><small>All divisions · one shared schedule</small></div><div className="tm-table-wrap"><table className="tm-progress-table"><thead><tr><th>Division</th><th>Entries</th>{progress.map(p => <th key={p}>{p}</th>)}<th><span className="tm-sr-only">Open division</span></th></tr></thead><tbody>{workflow.rows.map(row => <tr key={row.division.id}><td><span className="tm-dot" style={{ background: colours.get(row.division.id)?.color }} />{row.division.name}</td><td>{canPrepare ? data.registrations.filter(r => r.division_id === row.division.id && r.status !== 'withdrawn').length : '—'}</td>{[row.players, row.format, row.seeds, row.published, row.finalised].map((done, i) => <td key={i}><span className={'tm-progress-mark ' + (done ? 'done' : '')} title={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')} aria-label={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')}>{done ? <Check size={12} strokeWidth={3} /> : <Circle size={15} />}</span></td>)}<td>{canPrepare && <button className="tm-button tm-icon-button quiet" aria-label={'Open ' + row.division.name} onClick={() => go(data.capabilities.includes('players') ? 'players' : data.capabilities.includes('seeds') ? 'divisions' : 'draws', row.division.id)}><ChevronRight size={16} /></button>}</td></tr>)}</tbody></table></div></section>
 
         <Activity data={data} compact />
     </div>;

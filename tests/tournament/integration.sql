@@ -1,9 +1,10 @@
 \set ON_ERROR_STOP on
 do $$ begin
   if current_database() <> 'fourm_tournament_integration_test'
+    or current_user <> 'postgres'
     or exists (select 1 from pg_namespace where nspname in ('auth','private'))
     or exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public') then
-    raise exception 'Use an empty disposable fourm_tournament_integration_test database';
+    raise exception 'Use postgres on an empty disposable fourm_tournament_integration_test database';
   end if;
 end $$;
 SET client_min_messages TO warning;
@@ -39,4 +40,7 @@ END $$;
 \ir host-ranked-qualification.sql
 \ir host-rotation-schedule.sql
 \ir host-private-rotation-schedule.sql
+\ir ../../supabase/migrations/20260819_native_ranking_foundation.sql
+\ir ../../supabase/migrations/20261201125348_skip_automatic_placement_court_slots.sql
+\ir nationals.generated.sql
 ROLLBACK;

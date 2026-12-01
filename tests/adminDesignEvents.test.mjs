@@ -54,6 +54,16 @@ test('Event Manager tier switch matches the published list and keeps unmanaged e
     assert.equal(eventManagerListed({ ...bronze, finance_managed: false }, true), false);
 });
 
+test('Event Manager includes finance-managed Quick Events without a SAPA tier', () => {
+    const quick = { finance_managed: true, is_quick_event: true };
+    assert.equal(eventManagerListed({ ...quick, sapa_status: 'None' }, false), true);
+    assert.equal(eventManagerListed({ ...quick, sapa_status: null }, false), true);
+    assert.equal(eventManagerListed({ ...quick, sapa_status: 'Bronze' }, false), false);
+    assert.equal(eventManagerListed({ ...quick, sapa_status: 'Bronze' }, true), true);
+    assert.equal(eventManagerListed({ ...quick, is_quick_event: false, sapa_status: 'None' }, true), false);
+    assert.equal(eventManagerListed({ ...quick, finance_managed: false, sapa_status: 'None' }, true), false);
+});
+
 test('staff checkout uses the saved pending-entry token and never builds an EFT or free payment URL', () => {
     const event = { id: 11, slug: 'own-event', payment_method: 'platform' };
     const url = new URL(registrationPaymentLink(event, { pay_token: 'test-token' }));

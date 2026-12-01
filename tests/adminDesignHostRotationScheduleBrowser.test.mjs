@@ -29,15 +29,18 @@ async function withRotationFixture(draft, assertions) {
                     ],
                 };
                 const draw = { id: 'rotation-a', draw_kind: 'main', division_id: 'division-a', format: 'americano',
-                    status: privateMode?'draft':'in_progress', updated_at: 'draw-v1', _review_token:'draft-v1', scoring_rules: { americano: rotation } };
+                    status: privateMode?'draft':'in_progress', updated_at: 'draw-v1', _review_token:'draft-v1',
+                    scoring_rules: { americano: rotation, preparation_revision: 1 } };
                 const rows = [
                     { id:'match-1',draw_id:draw.id,round_number:1,americano_fixture_key:'r1-m1',status:privateMode?'pending':'completed',updated_at:'match-v1',
                       court_name:'Court 1',scheduled_start:privateMode?null:'2035-06-08T06:00:00Z',scheduled_end:privateMode?null:'2035-06-08T06:15:00Z' },
                     { id:'match-2',draw_id:draw.id,round_number:2,americano_fixture_key:'r2-m1',status:'pending',updated_at:'match-v1' },
                 ];
+                const confirmation = { division_id:'division-a', revision:1, players_confirmed_at:'checked', players_valid:true,
+                    format_confirmed_at:'checked', configuration: { format:'americano' } };
                 const snapshot = { event, organisationId:'org-a',hostDrawPreparation:true,capabilities:['draws','host_players_review','seeds'],
                     draws:[draw], matches:rows, divisions:[{id:'division-a',name:'Americano',is_active:true}],
-                    confirmations:[], entries:[], registrations:[], standings:[], sets:[], players:[], finalisations:[], settings:{} };
+                    confirmations:[confirmation], entries:[], registrations:[], standings:[], sets:[], players:[], finalisations:[], settings:{} };
                 let savedPlan=[];
                 const client = {
                     auth:{ getUser:async()=>({ data:{ user } }) },

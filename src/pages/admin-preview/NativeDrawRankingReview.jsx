@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
-import { loadNativeDrawRanking } from './nativeDrawOperations.js';
+import { loadNativeDrawRanking, saveNativeDrawOperation } from './nativeDrawOperations.js';
 import { planNativeRankingAwards } from './nativeDrawRanking.js';
+import { useEventOperation } from './useEventOperation.js';
+import './EventPaymentDialog.css';
 
 export default function NativeDrawRankingReview({ client, event, draw, session, scopeId, overrides, setOverrides, onReview }) {
   const [snapshot, setSnapshot] = useState(null);
@@ -32,8 +34,11 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
     {plan.proposals.length > 0 && <ol className="ap-native-court-review">
       {plan.proposals.map(proposal => <li key={proposal.entry_id}>
         <strong>{proposal.entry.team_name}</strong>
-        <p>{proposal.placement} · {proposal.pointsRule ? proposal.pointsRule.points + ' points per player' : 'Needs review'}</p>
-        <p>{proposal.players.map(player => player.name + (player.awarded ? ' (awarded)' : '')).join(' · ')}</p>
+        <p>{proposal.placement} · {proposal.pointsRule ? proposal.pointsRule.points + ' proposed points per player' : 'Needs review'}</p>
+        <p>{proposal.players.map(player => {
+          if (!player.awarded) return player.name;
+          return player.name + ' (awarded)' + (player.awardedPoints == null ? '' : ' · ' + player.awardedPoints + ' recorded points');
+        }).join(' · ')}</p>
         {proposal.requiresManualPlacement && <label>Official placement for {proposal.entry.team_name}
           <SearchableDropdown value={overrides[proposal.entry_id] || ''} onChange={event => { const value = event.target.value; setOverrides(old => ({ ...old, [proposal.entry_id]: value })); }}>
             <option value="">Choose a points rule</option>
@@ -46,6 +51,43 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
       ? <button type="button" className="ap-secondary" onClick={review}>Review points to award</button>
       : <p>Points for these players are already recorded.</p>}
   </section>;
+}
+
+export function NativeDrawRankingDialog({ client, event, draw, division, session, scopeId, onClose }) {
+  const title = useId();
+  const [overrides, setOverrides] = useState({});
+  const [review, setReview] = useState(null);
+  const { bindDialog, close, run, busy, result, error } = useEventOperation({ client, event, session, scopeId, onClose });
+
+  const award = formEvent => {
+    formEvent.preventDefault();
+    if (!review) return;
+    run(checks => saveNativeDrawOperation({
+      client, event, draw, operation: review, expectedUserId: session?.user?.id, scopeId, ...checks,
+    }));
+  };
+
+  return <dialog ref={bindDialog} className="ap-payment-dialog" aria-labelledby={title}
+    onCancel={event => { event.preventDefault(); close(); }}>
+    <header>
+      <div><p>{event.event_name} · {division.name}</p><h2 id={title}>Ranking points</h2></div>
+      <button type="button" className="ap-icon-button" disabled={busy} aria-label="Close ranking points" onClick={close}>×</button>
+    </header>
+    <form onSubmit={award}>
+      {result ? <p role="status">{result}</p> : review ? <section className="ap-draw-announcements">
+        <h3>{review.heading}</h3>
+        <p>{review.summary}</p>
+        <NativeDrawAwardReceiptReview rows={review.rows} />
+        {error && <p role="alert">{error}</p>}
+      </section> : <NativeDrawRankingReview client={client} event={event} draw={draw} session={session} scopeId={scopeId}
+        overrides={overrides} setOverrides={setOverrides} onReview={setReview} />}
+      <footer>
+        {review && !result && <button type="button" className="ap-secondary" disabled={busy || Boolean(error)} onClick={() => setReview(null)}>Back</button>}
+        <button type="button" className="ap-secondary" onClick={close} disabled={busy}>{result ? 'Done' : 'Close'}</button>
+        {review && !result && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>{busy ? 'Saving…' : 'Award ranking points'}</button>}
+      </footer>
+    </form>
+  </dialog>;
 }
 
 export function NativeDrawAwardReceiptReview({ rows }) {

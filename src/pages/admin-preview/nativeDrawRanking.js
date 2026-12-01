@@ -26,7 +26,7 @@ export async function readNativeRankingReview({ client, event, draw, signal }) {
       .eq('tier_id', division.ranking_tier_id).eq('category', Number(division.ranking_category)).order('display_order'), signal),
     readAll(() => client.from('draw_entries').select('id,team_name,player_one_id,player_one_name,player_two_id,player_two_name').eq('draw_id', draw.id).order('id'), signal),
     readAll(() => client.from('draw_matches').select('id,stage,round_code,round_number,status,winner_entry_id,loser_entry_id').eq('draw_id', draw.id).order('id'), signal),
-    readAll(() => client.from('player_ranking_points').select('id,player_id').eq('event_id', event.id).eq('division_id', draw.division_id).order('id'), signal),
+    readAll(() => client.from('player_ranking_points').select('id,player_id,points').eq('event_id', event.id).eq('division_id', draw.division_id).order('id'), signal),
   ]);
   if (matches.some(match => !['completed', 'walkover', 'retired', 'cancelled'].includes(match.status))) return { issue: 'Resolve the remaining match results before awarding ranking points.' };
   if (!rules.length) return { issue: 'The selected ranking tier has no points rules for this category.' };
@@ -39,14 +39,17 @@ export async function readNativeRankingReview({ client, event, draw, signal }) {
 export function planNativeRankingAwards(snapshot, overrides, awardedAt) {
   if (snapshot.issue) return { issue: snapshot.issue, rows: [], proposals: [] };
   const rules = new Map(snapshot.rules.map(rule => [rule.round_code, rule]));
-  const awarded = new Set(snapshot.existing.map(row => String(row.player_id)));
+  const awarded = new Map(snapshot.existing.map(row => [String(row.player_id), row]));
   const selected = snapshot.proposals.map(proposal => {
     const override = proposal.requiresManualPlacement && overrides[proposal.entry_id];
     const current = override ? { ...proposal, selectedRoundCode: override, pointsRule: rules.get(override) } : proposal;
     const players = [
       { id: current.entry.player_one_id, name: current.entry.player_one_name },
       { id: current.entry.player_two_id, name: current.entry.player_two_name },
-    ].filter(player => player.name || player.id).map(player => ({ ...player, awarded: awarded.has(String(player.id)) }));
+    ].filter(player => player.name || player.id).map(player => {
+      const receipt = awarded.get(String(player.id));
+      return { ...player, awarded: Boolean(receipt), awardedPoints: receipt?.points };
+    });
     return { ...current, players };
   });
   const missing = selected.flatMap(item => item.players.filter(player => !player.id).map(player => player.name));

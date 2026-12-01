@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import { nationalsScaleSql } from './nationals-scale.mjs';
 import { rankGroupQualifiers } from '../../src/utils/drawQualification.js';
 import { generateRankedElimination } from '../../src/pages/admin-preview/tournament/utils/tournament/draws.js';
 import { sampleTournament } from '../../sandbox/tournament-manager/data.js';
@@ -125,3 +126,4 @@ for (const count of [2, 3, 4, 5, 8, 9, 16, 17, 32]) {
     }
 }
 writeFileSync('tests/tournament/fixtures.generated.sql',sql.join('\n')+'\n');
+writeFileSync('tests/tournament/nationals.generated.sql', nationalsScaleSql()+'\n');

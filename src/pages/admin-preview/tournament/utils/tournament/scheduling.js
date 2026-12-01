@@ -21,7 +21,7 @@ export function participantKeys(entry) {
 }
 
 /** One scheduling representation for fixed pairs, rotating pairs and future qualifiers. */
-export function tournamentFixtures({ draws = [], matches = [], entries = [], divisions, registrations = [] }) {
+export function tournamentFixtures({ draws = [], matches = [], entries = [], divisions, registrations = [], automaticPlacementRoutes = {} }) {
     if (divisions) draws = draws.filter(d => activeDivisions(divisions).some(v => v.id === d.division_id) && d.status !== 'archived');
     matches = matches.filter(m => draws.some(d => d.id === m.draw_id));
     const drawMap = new Map(draws.map(d => [d.id, d]));
@@ -29,6 +29,8 @@ export function tournamentFixtures({ draws = [], matches = [], entries = [], div
     let fixtures = planningMatches(matches).map(m => {
         const draw = drawMap.get(m.draw_id);
         return { ...m, division_id: draw?.division_id, format: draw?.format,
+            automatic_placement: Object.hasOwn(automaticPlacementRoutes, m.id),
+            dependency_ids: [...new Set(m.dependency_ids.flatMap(id => automaticPlacementRoutes[id] || [id]))],
             players: [...new Set((m.possible_entry_ids || []).flatMap(id => participantKeys(entryMap.get(id))))],
             label: [entryMap.get(m.entry_one_id)?.team_name, entryMap.get(m.entry_two_id)?.team_name].filter(Boolean).join(' vs ') || m.round_label,
             final: draw?.draw_kind === 'main' && m.stage === 'knockout' && !m.winner_to_match_id,
@@ -139,7 +141,7 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}) 
     const days = data.playDays.filter(d => d.is_active).sort((a, b) => a.play_date.localeCompare(b.play_date));
     if (!days.length) throw new Error('Add playing days and courts in Event details.');
     const fixtures = tournamentFixtures(data);
-    const required = fixtures.filter(m => !RESOLVED.includes(m.status));
+    const required = fixtures.filter(m => !RESOLVED.includes(m.status) && (!m.automatic_placement || pinned[m.id]));
     if (required.some(m => !m.can_plan)) throw new Error('Resolve incomplete teams or byes in Draws before scheduling.');
     const assignments = Object.fromEntries(Object.entries(pinned).filter(([id]) => fixtures.some(m => m.id === id && m.status !== 'bye')));
     for (const m of fixtures) if ((RESOLVED.includes(m.status) || m.status === 'in_progress') && m.scheduled_start) assignments[m.id] = { court_name: m.court_name, scheduled_start: m.scheduled_start, scheduled_end: m.scheduled_end, pinned: true };

@@ -1,4 +1,5 @@
 import { generateKnockoutDraft, generateGroupStageDraft } from '../../../../../utils/nativeDrawGenerator.js';
+import { swapDrawPreviewPositions } from '../../../../../utils/drawPreviewEditing.js';
 import { dedupePairRegistrations } from '../../../../../utils/drawPairing.js';
 import { generateAmericano, americanoPlayers } from '../americano.js';
 import { generateTeamAmericano, teamAmericanoPlayers } from '../teamAmericano.js';
@@ -52,6 +53,26 @@ export function generateDivisionDraw(data, divisionId, configuration, review, uu
         : generateGroupStageDraft(entries, { format, groupCount: Number(configuration.groups || 1), groupSeeding: configuration.group_seeding || 'snake', seedingMethod: 'manual', seededCount: configuration.seeded_team_count ?? Math.min(8, entries.length) });
     if (format === 'group_knockout' && (Number(configuration.advancers) < 1 || Number(configuration.advancers) > Math.floor(entries.length / Number(configuration.groups)))) throw new Error('The qualifier count must fit the smallest group.');
     return persistableDraft(draft, format, uuid);
+}
+
+export function swapDivisionPreviewPositions(preview, from, to) {
+    const entriesById = new Map(preview.entries.map(entry => [entry.id, entry]));
+    const hydrated = preview.matches.map(match => ({
+        ...match,
+        entry_one: entriesById.get(match.entry_one_id) || null,
+        entry_two: entriesById.get(match.entry_two_id) || null,
+    }));
+    const revised = swapDrawPreviewPositions({ ...preview, matches: hydrated }, from, to);
+    if (revised.matches.some(match => match.stage === 'knockout' && match.round_number === 1 && !match.entry_one_id && !match.entry_two_id)) {
+        throw new Error('Each opening match needs at least one team. Choose a different position.');
+    }
+    return { ...preview, matches: preview.matches.map((match, index) => {
+        const next = revised.matches[index];
+        const openingBye = next.stage === 'knockout' && next.round_number === 1 && next.result_type === 'walkover';
+        return { ...match, entry_one_id: next.entry_one_id, entry_two_id: next.entry_two_id,
+            winner_entry_id: openingBye ? next.winner_entry_id : null,
+            status: openingBye ? 'walkover' : 'pending', result_type: openingBye ? 'walkover' : null };
+    }) };
 }
 
 export function persistableDraft(draft, format, uuid = () => crypto.randomUUID()) {

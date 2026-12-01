@@ -27,6 +27,7 @@ before(async () => {
             import { LiveEventCommandCentre } from './src/pages/AdminPreview.jsx';
             import EventGroupDrawDialog from './src/pages/admin-preview/EventGroupDrawDialog.jsx';
             import TournamentWorkspace from './src/pages/admin-preview/tournament/TournamentWorkspace.jsx';
+            import TournamentAdminWorkspace from './src/pages/admin-preview/TournamentAdminWorkspace.jsx';
             import CalendarWorkspace from './src/pages/admin-preview/CalendarWorkspace.jsx';
             import EventBuilder from './src/components/admin/EventBuilder.jsx';
             import QuickEventBuilder from './src/components/admin/QuickEventBuilder.jsx';
@@ -58,7 +59,7 @@ before(async () => {
                 sourceFingerprint:'source-fingerprint', schedule:{revision:2, status:'draft', source_fingerprint:'source-fingerprint', assignments:{'match-tm-1':booking}} };
             const generatorEvent = { ...event, id:505, event_name:'Fixture Eastern Cape Open', slug:'fixture-eastern-cape' };
             const generatorDivision = { ...division, id:'fixture-open-division', name:'Men’s Open' };
-            const generatorSecond = { ...division, id:'fixture-advanced-division', name:'Men’s Advanced' };
+            const generatorSecond = { ...division, id:'fixture-advanced-division', name:'Men’s Challengers/Advanced(Indicative 2.0–5.0)' };
             const generator = { ...tournament, event:generatorEvent, divisions:[generatorDivision,generatorSecond],
                 draws:[], matches:[], entries:[], schedule:null, settings:{},
                 capabilities:['draws','players','seeds'],
@@ -90,6 +91,7 @@ before(async () => {
                 { ...tournament.entries[0], player_one_id:1, player_one_name:'Avery', player_two_id:2, player_two_name:'Morgan' },
                 { ...tournament.entries[1], player_one_id:3, player_one_name:'Jordan', player_two_id:4, player_two_name:'Riley' },
             ];
+            const rankingLedger = [{id:'already-recorded',event_id:11,division_id:51,player_id:1,points:90}];
             const courtMatches = [
                 { ...nativeMatch, id:'court-a', stage:'group', round_label:'Group 1', round_number:1, bracket_position:1, status:'pending',
                     court_name:'Court 4', scheduled_start:null, scheduled_end:null },
@@ -224,7 +226,8 @@ before(async () => {
                         }
                     }
                     if (name==='tm_snapshot') {
-                        if (args.p_event === '505') return { data: generator };
+                        if (args.p_event === '505') return { data: window.kind === 'draw-generator-stale-seeds'
+                            ? { ...generator, confirmations: generator.confirmations.map(confirmation => ({ ...confirmation, seeds_valid: false })) } : generator };
                         return args.p_event === '11' ? { data: tournament } : { error: { message:'No access to this tournament' } };
                     }
                     if (name==='tm_save_draw') {
@@ -235,6 +238,13 @@ before(async () => {
                     }
                     if (name==='tm_publish_schedule') { tournament.schedule.status = 'published'; return { data:true }; }
                     if (name==='tm_record_result') return { data:true };
+                    if (name==='tm_finalise' && window.kind==='tournament-ranking') {
+                        if (args.p_event!==event.id || args.p_division!==division.id) return {error:{message:'Wrong division'}};
+                        Object.assign(nativeDraw,{status:'completed',updated_at:'draw-finalised'});
+                        tournament.draws=[{...nativeDraw}];
+                        tournament.finalisations=[{division_id:division.id,valid:true}];
+                        return {data:true};
+                    }
                     if (name==='replace_registration_player') return { data:{ registration_id:'reg-1',new_email:'new@example.invalid',new_name:'New Player' } };
                     if (name==='private_draw_rehearsal_snapshot') return { data:{ version:1, owner_id:session.user.id, event } };
                     return { data:0 };
@@ -250,16 +260,16 @@ before(async () => {
                     if (table==='payments' && window.kind.startsWith('payment-')) rows=[window.kind==='payment-stale' ? {...receipt, payment_method:'cash'} : receipt];
                     if (table==='draw_matches') rows=window.kind.startsWith('court-bulk') ? courtMatches : [nativeMatch];
                     if (window.kind==='draw-ranking' && table==='draws') { nativeDraw.status='completed'; }
-                    if (['draw-ranking','draw-complete','host-draw-complete'].includes(window.kind) && table==='draw_matches') rows=[window.changeResultRevision ? { ...completedMatch, updated_at:'match-v2' } : completedMatch];
+                    if (['draw-ranking','draw-complete','host-draw-complete','tournament-ranking'].includes(window.kind) && table==='draw_matches') rows=[window.changeResultRevision ? { ...completedMatch, updated_at:'match-v2' } : completedMatch];
                     if (table==='tournament_divisions') rows=[{id:51,event_id:11,ranking_tier_id:'tier-a',ranking_category:1}];
                     if (table==='ranking_tiers') rows=[{id:'tier-a',code:'silver',name:'Silver'}];
                     if (table==='ranking_points_table') rows=[
                         {id:'rule-winner',tier_id:'tier-a',category:1,round_code:'winner',round_label:'Winner',points:window.changeRankingRule?120:100},
                         {id:'rule-finalist',tier_id:'tier-a',category:1,round_code:'finalist',round_label:'Finalist',points:65},
                     ];
-                    if (table==='player_ranking_points') rows=[{id:'already-recorded',event_id:11,division_id:51,player_id:1}];
+                    if (table==='player_ranking_points') rows=rankingLedger;
                     if (table==='event_play_days') rows=[{event_id:11,play_date:'2035-01-21',match_duration_minutes:45,is_active:true}];
-                    if (table==='draw_entries') rows=(window.kind==='draw-ranking'?rankingEntries:tournament.entries).map(row=>({...row,draw_id:draw.id}));
+                    if (table==='draw_entries') rows=(['draw-ranking','tournament-ranking'].includes(window.kind)?rankingEntries:tournament.entries).map(row=>({...row,draw_id:draw.id}));
                     if (window.kind.startsWith('special-') && table==='draws') {
                         if (window.kind==='special-days' || window.kind==='special-division' || window.kind==='special-remove') rows=[];
                         else {
@@ -330,7 +340,10 @@ before(async () => {
                         },maybeSingle(){return query.single();},
                         update(fields){write={kind:'update',fields};return query;},delete(){write={kind:'delete'};return query;},
                         insert(payload){window.calls.push(['insert',table,payload]);
-                            rows=table==='player_ranking_points' ? payload.map(row=>({id:'award-'+row.player_id,player_id:row.player_id})) : [{id:99}];
+                            if (table==='player_ranking_points') {
+                                rows=payload.map(row=>({ ...row, id:'award-'+row.player_id }));
+                                rankingLedger.push(...rows);
+                            } else rows=[{id:99}];
                             return query;},
                         upsert(payload){window.calls.push(['upsert',table,payload]);return Promise.resolve({data:[]});},
                         then(resolve){return Promise.resolve({data:bounds?rows.slice(bounds[0],bounds[1]+1):rows}).then(resolve);} };
@@ -379,7 +392,23 @@ before(async () => {
             }
             function Fixture({ kind }) {
                 const [added,setAdded]=useState(null);
+                if (kind === 'tournament-ranking' || kind === 'tournament-ranking-delegated') {
+                    const delegated = kind === 'tournament-ranking-delegated';
+                    if (delegated) {
+                        tournament.draws = [{ ...nativeDraw, status: 'completed' }];
+                        tournament.finalisations = [{ division_id: division.id, valid: true }];
+                    }
+                    tournament.matches = [completedMatch];
+                    tournament.capabilities = ['results', 'corrections'];
+                    return <MemoryRouter initialEntries={['/admin-preview/tournaments?event=11&workspace=results']}>
+                        <TournamentAdminWorkspace client={client} session={session} scopeId="all" canBuildEvents={!delegated} />
+                    </MemoryRouter>;
+                }
                 if (kind.startsWith('tournament-')) {
+                    if (kind === 'tournament-result' && tournament.matches.length === 1) tournament.matches.push({
+                        id:'awaiting-placement', draw_id:draw.id, stage:'placement', status:'pending', round_number:2,
+                        round_label:'Awaiting placement', entry_one_id:'tm-1',
+                    });
                     const route = { 'tournament-draw':'?event=11&workspace=draws&division=52', 'tournament-other':'?event=13&workspace=results',
                         'tournament-schedule':'?event=11&workspace=schedule', 'tournament-result':'?event=11&workspace=results' }[kind];
                     return <MemoryRouter initialEntries={['/admin-preview/tournaments'+route]}><TournamentWorkspace client={client} session={session} scopeId="all" /></MemoryRouter>;
@@ -459,8 +488,9 @@ before(async () => {
                     return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
                 }
                 if (kind==='host-tournament-generator') return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
-                if (kind==='draw-generator') return <MemoryRouter initialEntries={['/admin-preview/event?event=505']}><GeneratorFixture /></MemoryRouter>;
-                if (kind.startsWith('public-draw-')) return <EventDrawWorkspace event={event} divisions={[division]}
+                if (kind==='draw-generator' || kind==='draw-generator-stale-seeds') return <MemoryRouter initialEntries={['/admin-preview/event?event=505']}><GeneratorFixture /></MemoryRouter>;
+                if (kind.startsWith('public-draw-')) return <EventDrawWorkspace event={kind==='public-draw-linked'
+                    ? {...event, rankedin_id:'75314', rankedin_url:'https://www.rankedin.com/en/tournament/75314'} : event} divisions={[division]}
                     draws={[kind==='public-draw-live'?nativeDraw:{...nativeDraw,status:'draft'},otherNativeDraw]}
                     registrationCount={()=>4} onDrawDetails={()=>{}} />;
                 if (['host-plate-enable-route','host-plate-score-silver'].includes(kind) || kind.startsWith('host-main-result-')) return <LiveEventCommandCentre event={event} divisions={[division]}
@@ -478,7 +508,8 @@ before(async () => {
                 if (kind==='rehearsal') return <EventRehearsal client={client} session={session} event={event} onClose={()=>window.calls.push(['closed'])}/>;
                 if (kind==='full-builder') return <EventBuilder isOpen theme="preview" onClose={()=>{}} beforeSave={async context=>{window.calls.push([context.operation]);return false;}}/>;
                 if (kind==='quick-builder') return <QuickEventBuilder isOpen theme="preview" onClose={()=>{}} beforeSave={async context=>{window.calls.push([context.operation]);return false;}}/>;
-                return added ? <EventEntryPaymentLinks links={added.links} /> : <EventEntryForm event={event} divisions={[division]} search={search}
+                const secondDivision = { id: 52, name: 'Intermediate', entry_fee: 350, is_active: kind === 'entry-multiple' };
+                return added ? <EventEntryPaymentLinks links={added.links} /> : <EventEntryForm event={event} divisions={[division, secondDivision]} search={search}
                     save={async draft=>{window.calls.push(['entry',draft]);return{registrations:[{id:'reg-new',pay_token:'fake-token'}]};}} onReview={setAdded}/>;
             }
             const root=createRoot(document.getElementById('root'));
@@ -578,19 +609,37 @@ test('scoped Calendar opens its quick modal and consumes the create command', as
     } finally { await calendar.close(); }
 });
 
-test('staff entry review saves pending and returns the existing payment link', async () => {
+test('staff entry preselects the only active division, saves pending and returns the existing payment link', async () => {
     const entry = await open('entry');
     try {
+        await entry.waitForFunction(() => document.querySelector('select')?.value === '51');
         await entry.type('.ap-event-player-search input', 'New');
         await entry.waitForSelector('[aria-label="Matching players"] button');
         await entry.$eval('[aria-label="Matching players"] button', button => button.click());
-        await entry.$eval('.ap-select-trigger', button => button.click());
-        await clickText(entry, 'Open · R 500,00', '[role=option]');
         await clickText(entry, 'Review player (pending)');
         assert.equal(await entry.evaluate(() => window.calls.length), 0);
         await clickText(entry, 'Confirm and add pending');
         await entry.waitForSelector('a[href$="pay_token=fake-token"]');
         assert.equal(await entry.evaluate(() => window.calls.length), 1);
+        assert.equal(await entry.evaluate(() => window.calls[0][1].division.id), 51);
+    } finally { await entry.close(); }
+});
+
+test('staff entry requires a choice when more than one active division is available', async () => {
+    const entry = await open('entry-multiple');
+    try {
+        await entry.type('.ap-event-player-search input', 'New');
+        await entry.waitForSelector('[aria-label="Matching players"] button');
+        await entry.$eval('[aria-label="Matching players"] button', button => button.click());
+        assert.equal(await entry.$eval('select', select => select.value), '');
+        assert.equal(await entry.$eval('button[type="submit"]', submit => submit.disabled), true);
+        await entry.$eval('.ap-select-trigger', button => button.click());
+        await clickText(entry, 'Intermediate · R 350,00', '[role=option]');
+        await clickText(entry, 'Review player (pending)');
+        await clickText(entry, 'Confirm and add pending');
+        await entry.waitForSelector('a[href$="pay_token=fake-token"]');
+        assert.equal(await entry.evaluate(() => window.calls[0][1].division.id), 52);
+        assert.equal(await entry.evaluate(() => window.calls[0][1].amountDue), 350);
     } finally { await entry.close(); }
 });
 
@@ -661,6 +710,44 @@ test('verified Tournament deep link selects the requested division and denies an
     } finally { await unassigned.close(); }
 });
 
+test('Tournament Results finalises a division and lets a platform admin review and award its ranking points', async () => {
+    const page = await open('tournament-ranking');
+    try {
+        await clickText(page, 'Results & standings');
+        assert.equal(await page.evaluate(() => document.body.textContent.includes('Review ranking points')), false);
+        page.once('dialog', dialog => dialog.accept());
+        await clickText(page, 'Finalise division');
+        await clickText(page, 'Review ranking points');
+        assert.match(await page.$eval('dialog header', node => node.textContent), /Silver Open · Open/);
+        await page.waitForFunction(() => document.querySelector('dialog [aria-label="Final placements and points"]')
+            ?.textContent.includes('Avery (awarded) · 90 recorded points'), { polling: 50 });
+        await clickText(page, 'Review points to award', 'dialog button');
+        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'insert')), false);
+        await clickText(page, 'Award ranking points', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === '3 player awards recorded.', { polling: 50 });
+        const writes = await page.evaluate(() => window.calls.filter(call => ['tm_finalise','insert'].includes(call[0])));
+        assert.deepEqual(writes[0], ['tm_finalise', { p_event:11, p_division:51 }]);
+        assert.equal(writes.length, 2);
+        assert.equal(writes[1][1], 'player_ranking_points');
+        assert.deepEqual(writes[1][2].map(row => [row.player_id,row.event_id,row.division_id,row.points]), [
+            [2,11,51,100],[3,11,51,65],[4,11,51,65],
+        ]);
+        await clickText(page, 'Done', 'dialog button');
+        await page.waitForSelector('dialog[open]', { hidden: true });
+        await clickText(page, 'Review ranking points');
+        await page.waitForFunction(() => document.querySelector('dialog [aria-label="Final placements and points"]')
+            ?.textContent.includes('Points for these players are already recorded.'), { polling: 50 });
+        assert.equal(await page.evaluate(() => window.calls.filter(call => call[0] === 'insert').length), 1);
+    } finally { await page.close(); }
+
+    const delegated = await open('tournament-ranking-delegated');
+    try {
+        await clickText(delegated, 'Results & standings');
+        assert.match(await delegated.$eval('.tm-panel', node => node.textContent), /Finalised/);
+        assert.equal(await delegated.evaluate(() => document.body.textContent.includes('Review ranking points')), false);
+    } finally { await delegated.close(); }
+});
+
 test('the original Tournament schedule publishes only the reviewed revision for its event', async () => {
     const page = await open('tournament-schedule');
     try {
@@ -679,6 +766,8 @@ test('the original Tournament schedule publishes only the reviewed revision for 
 test('the original Tournament Results drawer saves an explicitly entered score to the scoped fixture', async () => {
     const page = await open('tournament-result');
     try {
+        await page.waitForSelector('.tm-live-card');
+        assert.doesNotMatch(await page.$eval('.tm-body', main => main.textContent), /Awaiting placement/);
         await clickText(page, 'Enter result');
         await page.waitForSelector('dialog[open]');
         await page.evaluate(() => [...document.querySelectorAll('dialog label')].find(label => label.textContent.startsWith('Winner')).querySelector('button').click());
@@ -735,12 +824,24 @@ test('view public draw points to the canonical host and remains absent for a dra
     try {
         const link = await live.waitForSelector('a[href="https://4mpadel.co.za/native-draws/silver-open"]');
         assert.match(await link.evaluate(node=>node.textContent), /View public draw/);
+        assert.match(await live.$eval('.ap-draw-source', panel => panel.textContent), /4M drawsPublished/);
+        assert.equal(await live.$('.ap-draw-source a'), null);
     } finally { await live.close(); }
     const draft = await open('public-draw-draft');
     try {
         await draft.waitForFunction(()=>document.querySelector('.ap-draw-list')?.textContent.includes('draft'));
         assert.equal(await draft.$('a[href*="/native-draws/"], a[href*="/draws-preview/"]'), null);
     } finally { await draft.close(); }
+});
+
+test('the linked provider record is distinct from a private 4M draft', async () => {
+    const page = await open('public-draw-linked');
+    try {
+        await page.waitForSelector('.ap-draw-source a');
+        assert.match(await page.$eval('.ap-draw-source', panel => panel.textContent), /4M drawsPrivate draftLinked RankedIn tournament#75314/);
+        assert.equal(await page.$eval('.ap-draw-source a', link => link.href), 'https://www.rankedin.com/en/tournament/75314');
+        assert.equal(await page.$('a[href*="/native-draws/"]'), null);
+    } finally { await page.close(); }
 });
 
 test('verified host reviews live and completion changes through exact organisation RPCs', async () => {
@@ -840,6 +941,20 @@ test('Event Manager Draw generator selects a division with no saved draw and sav
         await clickText(page, 'Generate draw preview');
         await page.waitForFunction(() => document.body.textContent.includes('One / Two') && document.body.textContent.includes('Three / Four'), { polling: 50 });
         assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'tm_save_draw')), false);
+        const before = await page.$$eval('.tm-panel [title]', nodes => nodes.map(node => node.title).filter(title => title.includes(' / ')));
+        await clickText(page, 'Edit opening positions', 'summary');
+        for (const [label, value] of [['First position', '1'], ['Second position', '2']]) {
+            await page.$eval('.tm-body', (body, { label, value }) => {
+                const input = [...body.querySelectorAll('details select')].find(node => node.closest('label').textContent.startsWith(label));
+                input.value = value;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            }, { label, value });
+        }
+        await clickText(page, 'Swap positions');
+        await page.waitForFunction(() => document.body.textContent.includes('Opening positions swapped in the preview.'));
+        const after = await page.$$eval('.tm-panel [title]', nodes => nodes.map(node => node.title).filter(title => title.includes(' / ')));
+        assert.deepEqual(after, [...before].reverse());
+        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'tm_save_draw')), false);
         await clickText(page, 'Save draft');
         await page.waitForFunction(() => document.body.textContent.includes('Private draw saved'), { polling: 50 });
         const mutation = await page.evaluate(() => window.calls.find(call => call[0] === 'tm_save_draw'));
@@ -849,7 +964,46 @@ test('Event Manager Draw generator selects a division with no saved draw and sav
         assert.equal(mutation[1].p_draw.format, 'knockout');
         assert.equal(mutation[1].p_draw.entries.length, 2);
         assert.equal(mutation[1].p_draw.matches.length, 1);
+        const saved = mutation[1].p_draw;
+        assert.equal(saved.entries.find(entry => entry.id === saved.matches[0].entry_one_id).team_name, after[0]);
         assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'tm_publish_draw')), false);
+    } finally { await page.close(); }
+});
+
+test('Draws keeps long division choices inside the rail and carries the selected division between tabs', async () => {
+    const page = await open('draw-generator');
+    try {
+        await page.setViewport({ width: 1280, height: 900 });
+        await clickText(page, 'Draw generator');
+        const activeChoice = '.tm-division-choice[aria-pressed=true]';
+        await page.waitForSelector(activeChoice);
+        await page.$$eval('.tm-division-choice', choices => choices[1].click());
+        await page.waitForSelector('[data-query="?event=505&workspace=draws&division=fixture-advanced-division"]');
+        const desktop = await page.$eval(activeChoice, choice => {
+            const rail = choice.parentElement.getBoundingClientRect();
+            return choice.getBoundingClientRect().right <= rail.right && choice.scrollWidth <= choice.clientWidth;
+        });
+        assert.equal(desktop, true);
+        await clickText(page, 'Players', '.tm-tabs a');
+        await page.waitForSelector('[data-query="?event=505&workspace=players&division=fixture-advanced-division"]');
+        await clickText(page, 'Divisions', '.tm-tabs a');
+        await page.waitForSelector('.tm-division-card.selected');
+        assert.match(await page.$eval('.tm-division-card.selected', card => card.textContent), /Challengers/);
+        await clickText(page, 'Draws', '.tm-tabs a');
+        await page.setViewport({ width: 390, height: 844 });
+        assert.match(await page.$eval(activeChoice, choice => choice.textContent), /Challengers/);
+        assert.equal(await page.$eval(activeChoice, choice => choice.scrollWidth <= choice.clientWidth), true);
+    } finally { await page.close(); }
+});
+
+test('Draws requires stale seeds to be confirmed again before creating a new preview', async () => {
+    const page = await open('draw-generator-stale-seeds');
+    try {
+        await clickText(page, 'Draw generator');
+        await page.waitForSelector('.tm-draw-summary');
+        assert.match(await page.$eval('.tm-draw-summary', node => node.textContent), /Seeding.*Needs confirmation/);
+        assert.equal(await page.$$eval('button', buttons => buttons.find(button => button.textContent === 'Generate draw preview').disabled), true);
+        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'tm_save_draw')), false);
     } finally { await page.close(); }
 });
 

@@ -61,14 +61,23 @@ test('the receipts sheet shows the held unallocated credit separately from retai
     assert.equal(sheet.getCell('Q3').value.result, 800);
 });
 
-test('the short summary includes outstanding amounts and prior payouts when needed', () => {
-    const wb = buildEventFinanceWorkbook({ ...payload, interimPaid: 100, refundFundingAdjustment: -20,
-        registrations: [{ ...payload.registrations[0], entryAmount: 900, paidTo4M: 600, recipientUnconfirmed: 200, outstanding: 100 }],
+test('the short summary identifies excluded outstanding amounts and complimentary current entries', () => {
+    const wb = buildEventFinanceWorkbook({ ...payload, reportType: 'full', activeRegistrationIds: ['active', 'complimentary'],
+        interimPaid: 100, refundFundingAdjustment: -20,
+        registrations: [
+            { ...payload.registrations[0], entryAmount: 900, paidTo4M: 600, recipientUnconfirmed: 200, outstanding: 100 },
+            { registrationId: 'complimentary', comped: true },
+            { registrationId: 'withdrawn', registrationStatus: 'withdrawn', comped: true },
+        ],
     });
     const rows = new Map();
     wb.getWorksheet('Summary').eachRow(row => rows.set(row.getCell(1).value, row));
     assert.equal(rows.get('Recipient unconfirmed').getCell(3).result, 200);
-    assert.equal(rows.get('Outstanding entry fees').getCell(3).result, 100);
+    assert.equal(rows.get('Outstanding entry fees (excluded)').getCell(3).result, 100);
+    assert.deepEqual(rows.get('Complimentary entries').getCell(2).value, {
+        formula: 'COUNTIFS(\'Registrations\'!W2:W4,"Yes",\'Registrations\'!N2:N4,"Yes")', result: 1,
+    });
+    assert.equal(rows.get('Complimentary entries').getCell(3).value, 0);
     assert.equal(rows.get('Already paid to organiser').getCell(3).value, -100);
     assert.equal(rows.get('Refund funding adjustment').getCell(3).value, -20);
     assert.equal(rows.get('Amount due to organiser').getCell(3).result, 450);

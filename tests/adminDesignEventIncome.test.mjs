@@ -7,13 +7,28 @@ import { buildEventFinanceWorkbook } from '../src/utils/eventFinanceExport.js';
 const fixtures = `
 const {mode,calls}=window.fixture;
 const actor={id:'fixture',email:'operator@example.invalid'};
+const payout=mode==='payout';
 const event={id:73,event_name:'Synthetic tournament',is_manual:true,organisation_id:'fixture-org',club_id:null,
-  start_date:'2026-08-01',end_date:'2026-08-01',organiser_name:'Fixture organiser',entry_fee:600,organiser_interim_payments:[]};
+  start_date:'2026-08-01',end_date:'2026-08-01',organiser_name:'Fixture organiser',entry_fee:600,
+  organiser_interim_payments:payout?[{id:'interim-1',amount:100,status:'completed'}]:[]};
 const entry={id:'reg-1',event_id:73,full_name:'Fixture player',email:'player@example.invalid',division:'Open',division_id:'open',
   status:'registered',payment_status:mode==='missing-refund'?'refunded':'paid',created_at:'2026-07-30T00:00:00Z'};
 const payment={id:'pay-1',event_id:73,reference:'MANUAL-ADMIN-reg-1',status:'success',payment_method:'eft',
-  payment_type:'event_entry_fee',is_test:false,amount:600,created_at:'2026-07-30T00:00:00Z',metadata:{registration_id:entry.id,source:'manual_event_admin'}};
+  payment_type:'event_entry_fee',is_test:false,amount:600,created_at:'2026-07-30T00:00:00Z',
+  metadata:{registration_id:entry.id,source:'manual_event_admin',...(payout?{collection_recipient:'4m'}:{})}};
+const extraEntry=(id, fields)=>({...entry,id,full_name:id,email:id+'@example.invalid',...fields});
+const extraPayment=(id, fields)=>({...payment,id:'pay-'+id,reference:'MANUAL-ADMIN-'+id,
+  metadata:{...payment.metadata,registration_id:id,...fields}});
 const data={events:[event],registrations:[entry],payments:[payment],divisions:[{id:'open',event_id:73,name:'Open',entry_fee:600}],licenses:[]};
+const refunds=[];
+if(payout){
+  data.registrations.push(extraEntry('pending',{payment_status:'pending'}),extraEntry('complimentary'),
+    extraEntry('direct'),extraEntry('withdrawn',{status:'withdrawn'}));
+  data.payments.push({...extraPayment('complimentary',{comp_entry:true}),amount:0},
+    extraPayment('direct',{collection_recipient:'organiser'}),extraPayment('withdrawn',{collection_recipient:'organiser'}));
+  refunds.push({id:'refund-1',event_registration_id:'withdrawn',payment_id:'pay-withdrawn',amount:100,status:'processed',
+    metadata:{cover_type:'entry',refund_funded_by:'4m'}});
+}
 const matches=(row,filters)=>filters.every(([key,values])=>values.includes(row[key]));
 export const client={
  auth:{async getUser(){return {data:{user:actor}}}},
@@ -22,7 +37,7 @@ export const client={
    return {select(){return this},eq(key,value){filters.push([key,[value]]);return this},in(key,values){filters.push([key,values]);return this},
      order(){return this},abortSignal(){return this},range(){return this},
      async single(){calls.push(['record',name,filters]);return {data:name==='calendar'&&matches(event,filters)?event:null}},
-     then(resolve,reject){calls.push(['table',name,filters]);return Promise.resolve({data:[]}).then(resolve,reject)},
+     then(resolve,reject){calls.push(['table',name,filters]);return Promise.resolve({data:name==='payment_refunds'?refunds.filter(row=>matches(row,filters)):[]}).then(resolve,reject)},
    };
  },
  rpc(name,args){
@@ -118,6 +133,35 @@ test('organisation owners get only their own consolidated event report', async (
     await withPage('foreign', async page => {
         await text(page,'Income statement unavailable');
         assert.equal((await desk(page)).calls.some(([name])=>name==='event_finance_overview_source'),false);
+    });
+});
+test('the payout calculation excludes outstanding and complimentary entries and agrees with both workbooks', async () => {
+    await withPage('payout', async page => {
+        await text(page, 'Outstanding entry fees (excluded)');
+        const currency = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
+        const payoutRows = await page.$$eval('dl[aria-label="Payout calculation"] > div', rows => rows.map(row =>
+            [row.querySelector('dt').textContent, row.querySelector('dd').textContent]));
+        assert.deepEqual(payoutRows, [
+            ['Paid to 4M', currency.format(600)], ['4M fee (5% of payments to 4M)', currency.format(-30)],
+            ['Refund funding adjustment', currency.format(-100)], ['Already paid to organiser', currency.format(-100)],
+            ['Balance due from 4M', currency.format(370)],
+        ]);
+        const complimentary = await page.$$eval('dt', rows => rows.find(row => row.textContent === 'Complimentary entries')?.nextElementSibling.textContent);
+        assert.equal(complimentary, '1');
+        for (const label of ['Full Event Report', 'Organisers Consolidated Event Report']) {
+            await click(page, 'Export Excel');
+            await click(page, label);
+            await text(page, label + ' downloaded.');
+        }
+        const { downloads } = await desk(page);
+        for (const payload of downloads) {
+            const rows = new Map();
+            buildEventFinanceWorkbook(payload).getWorksheet('Summary').eachRow(row => rows.set(row.getCell(1).value, row));
+            assert.equal(rows.get('Outstanding entry fees (excluded)').getCell(3).result, 600);
+            assert.equal(rows.get('Complimentary entries').getCell(2).result, 1);
+            assert.equal(rows.get('Paid direct to organiser').getCell(3).result, 600);
+            assert.equal(rows.get('Amount due to organiser').getCell(3).result, 370);
+        }
     });
 });
 test('missing refunds and incomplete gateway checks cannot produce a workbook', async () => {

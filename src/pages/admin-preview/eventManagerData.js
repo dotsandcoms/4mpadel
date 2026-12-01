@@ -4,7 +4,9 @@ const MANAGED_TIERS = new Set(['silver', 'gold', 'super gold', 's gold', 'major'
 export function eventManagerListed(event, showBronze) {
   if (event.finance_managed !== true) return false;
   const tier = String(event.sapa_status || '').trim().toLowerCase();
-  return MANAGED_TIERS.has(tier) || (showBronze && tier === 'bronze');
+  return MANAGED_TIERS.has(tier)
+    || (showBronze && tier === 'bronze')
+    || (event.is_quick_event === true && (tier === '' || tier === 'none'));
 }
 
 export function compareEventDates(a, b) {

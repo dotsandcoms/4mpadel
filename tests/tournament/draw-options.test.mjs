@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateDivisionDraw } from '../../src/utils/tournament/draws.js';
+import { generateDivisionDraw as generateAdminDraw, swapDivisionPreviewPositions } from '../../src/pages/admin-preview/tournament/utils/tournament/draws.js';
 const data = { players: [], registrations: Array.from({ length: 16 }, (_, i) => ({ id: `r${i}`, division_id: 'd', full_name: `Player ${i}`, partner_name: `Partner ${i}`, email: `p${i}@test.local`, partner_email: `q${i}@test.local` })) };
 const review = { excluded: [], seeds: data.registrations.map(r => r.id) };
 test('tournament generation honours protected seed count and manual priority', () => {
@@ -29,4 +30,27 @@ test('PDF exports contain the full list, wrap long names and paginate', async ()
     assert.ok(seeds.output().includes('Seed 4'));
     assert.ok(seeds.output().includes('Unseeded'));
     assert.ok(seeds.output().includes('Working copy - not confirmed'));
+});
+
+
+test('moving a team to another opening bye recalculates who advances and preserves the draw routes', () => {
+    const field = { ...data, registrations: data.registrations.slice(0, 9) };
+    const preview = generateAdminDraw(field, 'd', { format: 'knockout', plate_mode: 'double' }, review);
+    const openingMatches = preview.matches.filter(match => match.stage === 'knockout' && match.round_number === 1);
+    const source = openingMatches.find(match => match.entry_one_id && match.entry_two_id);
+    const bye = openingMatches.find(match => Boolean(match.entry_one_id) !== Boolean(match.entry_two_id));
+    const moved = swapDivisionPreviewPositions(preview,
+        { matchKey: source.key, slotIndex: 0 }, { matchKey: bye.key, slotIndex: bye.entry_one_id ? 1 : 0 });
+    const changedSource = moved.matches.find(match => match.id === source.id);
+    const changedBye = moved.matches.find(match => match.id === bye.id);
+    assert.equal(changedSource.status, 'walkover');
+    assert.equal(changedSource.winner_entry_id, source.entry_two_id);
+    assert.equal(changedBye.winner_entry_id, null);
+    assert.ok([changedBye.entry_one_id, changedBye.entry_two_id].includes(source.entry_one_id));
+    assert.equal(moved.matches.find(match => match.id === source.winner_to_match_id)[source.winner_to_slot === 1 ? 'entry_one_id' : 'entry_two_id'], source.entry_two_id);
+    assert.deepEqual(moved.matches.map(match => [match.id, match.winner_to_match_id, match.loser_to_match_id]),
+        preview.matches.map(match => [match.id, match.winner_to_match_id, match.loser_to_match_id]));
+    const otherBye = openingMatches.find(match => match.id !== bye.id && Boolean(match.entry_one_id) !== Boolean(match.entry_two_id));
+    assert.throws(() => swapDivisionPreviewPositions(preview, { matchKey: otherBye.key, slotIndex: otherBye.entry_one_id ? 0 : 1 },
+        { matchKey: bye.key, slotIndex: bye.entry_one_id ? 1 : 0 }), /Each opening match needs at least one team/);
 });

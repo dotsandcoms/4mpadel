@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import { canReviewNativeRanking, planNativeRankingAwards } from '../../src/pages/admin-preview/nativeDrawRanking.js';
+import { divisionEntries, generateDivisionDraw } from '../../src/pages/admin-preview/tournament/utils/tournament/draws.js';
+import { generateTournamentSchedule } from '../../src/pages/admin-preview/tournament/utils/tournament/scheduling.js';
+import { resolveDrawRoutes } from '../../src/utils/drawBackplates.js';
+import { pricePlacement } from '../../src/utils/matchResult.js';
+import { deriveKnockoutPlacementProposals } from '../../src/utils/nativeDrawPlacements.js';
+
+const divisionsAtNationals = [
+    ["Men's Elite (indicative 5+)", 38], ['Ladies Elite (indicative 4+)', 20],
+    ["Men's Advanced (indicative 3 - 5.2)", 94], ['Ladies Advanced (indicative 2 - 4)', 49],
+];
+const majorPoints = [
+    ['winner', 2600], ['finalist', 1560], ['semifinal', 936], ['quarterfinal_5_8', 468],
+    ['r16_9', 410], ['r16_10', 351], ['r16_11_12', 293], ['r16_13_16', 234], ['r32_17', 211],
+];
+const admin = '00000000-0000-4000-8000-000000000001';
+const resultsOnly = '00000000-0000-4000-8000-000000000002';
+const eventId = 9981;
+const uuid = n => '98100000-0000-4000-8000-' + String(n).padStart(12, '0');
+const date = '2035-09-07';
+const awardedAt = '2035-09-11T19:00:00.000Z';
+const literal = value => "'" + String(typeof value === 'object' ? JSON.stringify(value) : value).replaceAll("'", "''") + "'";
+
+function rehearseResults(draft) {
+    let expected = resolveDrawRoutes(draft.matches);
+    const scores = {};
+    for (const fixture of [...draft.matches].sort((a, b) => a.round_number - b.round_number || a.bracket_position - b.bracket_position)) {
+        const match = expected.find(row => row.id === fixture.id);
+        if (match.status !== 'pending') continue;
+        assert.ok(match.entry_one_id && match.entry_two_id, `Unresolved fixture ${match.key}`);
+        const oneWins = Object.keys(scores).length % 2 === 0;
+        const outcome = { kind: 'played', winner: oneWins ? match.entry_one_id : match.entry_two_id, sets: oneWins ? [[6, 3], [6, 4]] : [[3, 6], [4, 6]] };
+        Object.assign(match, { status: 'completed', winner_entry_id: outcome.winner, loser_entry_id: oneWins ? match.entry_two_id : match.entry_one_id });
+        scores[match.id] = outcome;
+        expected = resolveDrawRoutes(expected);
+    }
+    return { expected, scores };
+}
+
+export function nationalsScaleSql() {
+    const event = { id: eventId, event_name: 'Nationals-scale synthetic test', start_date: date, end_date: '2035-09-10', is_manual: true };
+    const data = { event, divisions: [], draws: [], registrations: [], players: [], entries: [], matches: [], playDays: [] };
+    for (const day of ['07', '08', '09', '10']) data.playDays.push({
+        play_date: '2035-09-' + day, start_time: '07:00', end_time: '22:00', courts_count: 8,
+        is_active: true, minimum_break_minutes: 20, match_duration_minutes: 45,
+    });
+    let nextId = 100;
+    const fixtures = [];
+    for (const [name, count] of divisionsAtNationals) {
+        const division = { id: uuid(nextId++), event_id: eventId, name };
+        data.divisions.push(division);
+        for (let i = 0; i < Math.ceil(count / 2); i++) {
+            const pair = [0, 1].map(side => {
+                const reused = count === 94 && i < 3 ? data.players[i * 2 + side] : null;
+                if (reused) return reused;
+                const id = 98000 + data.players.length;
+                const player = { id, name: 'Synthetic player ' + id, email: `${id}@example.test`, license_type: 'full', points: 1500 - id + 98000 };
+                data.players.push(player);
+                return player;
+            });
+            for (let side = 0; side < 2 && i * 2 + side < count; side++) {
+                data.registrations.push({
+                    id: uuid(nextId++), event_id: eventId, division_id: division.id,
+                    full_name: pair[side].name, email: pair[side].email, partner_name: pair[1 - side].name,
+                    partner_email: pair[1 - side].email, payment_status: 'paid', status: 'registered',
+                });
+            }
+        }
+        const configuration = { format: 'knockout', seeded_team_count: 8, sets_to_win: 2, plate_mode: 'none', playoff_mode: 'top4' };
+        if (count === 38) configuration.plate_mode = 'double';
+        if (count === 94) configuration.plate_mode = ['places_9_16', 'places_13_16'];
+        const review = { excluded: [], exceptions: {}, seeds: divisionEntries(data, division.id).map(row => row.source_registration_id) };
+        const draft = generateDivisionDraw(data, division.id, configuration, review, () => uuid(nextId++));
+        assert.equal(draft.entries.length, Math.ceil(count / 2));
+        const draw = { id: uuid(nextId++), event_id: eventId, division_id: division.id, draw_kind: 'main', format: 'knockout', status: 'published' };
+        data.draws.push(draw);
+        data.entries.push(...draft.entries.map(entry => ({ ...entry, draw_id: draw.id })));
+        data.matches.push(...draft.matches.map(match => ({ ...match, draw_id: draw.id })));
+        fixtures.push({ division, draw, configuration, review, draft, count, ...rehearseResults(draft) });
+    }
+    assert.equal(data.registrations.length, 201);
+    assert.equal(data.entries.length, 101);
+    assert.equal(data.players.length, 196);
+    const timings = { duration: 45, rest: 20 };
+    const legacySchedule = generateTournamentSchedule(data, timings);
+    assert.equal(Object.keys(legacySchedule.assignments).length, 126);
+    const automaticMatches = new Set(fixtures.flatMap(({ expected }) => expected.filter(match =>
+        match.stage === 'placement' && (match.status === 'walkover' || match.status === 'cancelled')).map(match => match.id)));
+    const dependencies = id => automaticMatches.has(id)
+        ? data.matches.filter(match => match.winner_to_match_id === id || match.loser_to_match_id === id).flatMap(match => dependencies(match.id))
+        : [id];
+    data.automaticPlacementRoutes = Object.fromEntries([...automaticMatches].map(id => [id, [...new Set(dependencies(id))].sort()]));
+    assert.equal(automaticMatches.size, 13);
+    const schedule = generateTournamentSchedule(data, timings);
+    assert.equal(Object.keys(schedule.assignments).length, 113);
+    assert.ok([...automaticMatches].every(id => !schedule.assignments[id]));
+    const sql = [];
+    const insert = (table, rows, fields) => {
+        const values = rows.map(row => '(' + fields.map(field => literal(row[field])).join(',') + ')').join(',\n');
+        sql.push(`INSERT INTO ${table}(${fields.join(',')}) VALUES\n${values};`);
+    };
+    insert('calendar', [event], ['id', 'event_name', 'start_date', 'end_date', 'is_manual']);
+    insert('tournament_divisions', data.divisions, ['id', 'event_id', 'name']);
+    insert('players', data.players, ['id', 'name', 'email', 'license_type', 'points']);
+    insert('event_registrations', data.registrations, ['id', 'event_id', 'division_id', 'full_name', 'email', 'partner_name', 'partner_email', 'payment_status', 'status']);
+    insert('annual_licenses', data.players.map(player => ({ player_id: player.id, season_year: 2035, valid_from: '2035-01-01' })), ['player_id', 'season_year', 'valid_from']);
+    insert('event_play_days', data.playDays.map(day => ({ ...day, event_id: eventId })), ['event_id', 'play_date', 'start_time', 'end_time', 'courts_count', 'minimum_break_minutes', 'match_duration_minutes', 'is_active']);
+    insert('draws', data.draws.map(draw => ({ ...draw, status: 'draft' })), ['id', 'event_id', 'division_id', 'draw_kind', 'format', 'status']);
+    const ranked = fixtures.find(row => row.count === 94);
+    sql.push(`SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub', '${admin}', false);
+UPDATE tournament_divisions SET ranking_tier_id=(SELECT id FROM ranking_tiers WHERE code='major'), ranking_category=1 WHERE id='${ranked.division.id}';
+SELECT tm_set_access(${eventId}, 'results@example.test', ARRAY['results']);`);
+    for (const { division, draw, configuration, review, draft } of fixtures) {
+        sql.push(`SELECT tm_confirm(${eventId}, '${division.id}', 'players', '{"excluded":[],"exceptions":{}}', 0);
+SELECT tm_confirm(${eventId}, '${division.id}', 'format', ${literal(configuration)}, 1);
+SELECT tm_confirm(${eventId}, '${division.id}', 'seeds', ${literal({ seeds: review.seeds })}, 2);
+SELECT tm_save_draw(${eventId}, '${division.id}', 3, ${literal(draft)});
+SELECT tm_publish_draw(${eventId}, '${draw.id}', (SELECT updated_at FROM draws WHERE id='${draw.id}'));`);
+    }
+    const { assignments, settings } = schedule;
+    // Every fixture here is materialised. Provisional group reservations are covered separately.
+    const firstBooked = Object.keys(assignments)[0];
+    const oldAssignments = legacySchedule.assignments;
+    const firstAutomatic = [...automaticMatches][0];
+    const firstFeeder = data.matches.find(match => match.loser_to_match_id === firstAutomatic || match.winner_to_match_id === firstAutomatic);
+    const route = firstFeeder.loser_to_match_id === firstAutomatic ? 'loser' : 'winner';
+    sql.push(`DO $$ BEGIN
+  IF (tm_snapshot(${eventId})->'automaticPlacementRoutes') IS DISTINCT FROM ${literal(data.automaticPlacementRoutes)}::jsonb THEN
+    RAISE EXCEPTION 'Court-free placement routes did not match the known draw outcomes';
+  END IF;
+  UPDATE draw_matches SET scheduled_start='2035-09-07T05:30:00Z', scheduled_end='2035-09-07T06:15:00Z', court_name='Court 8'
+  WHERE id='${firstAutomatic}';
+  IF tm_snapshot(${eventId})->'automaticPlacementRoutes' ? '${firstAutomatic}' THEN
+    RAISE EXCEPTION 'A placement with an existing booking was marked court-free';
+  END IF;
+  UPDATE draw_matches SET scheduled_start=NULL, scheduled_end=NULL, court_name=NULL WHERE id='${firstAutomatic}';
+  UPDATE draw_matches SET ${route}_to_match_id=NULL, ${route}_to_slot=NULL WHERE id='${firstFeeder.id}';
+  IF tm_snapshot(${eventId})->'automaticPlacementRoutes' ? '${firstAutomatic}' THEN
+    RAISE EXCEPTION 'An incomplete placement route was marked court-free';
+  END IF;
+  UPDATE draw_matches SET ${route}_to_match_id='${firstAutomatic}', ${route}_to_slot=${firstFeeder[route + '_to_slot']} WHERE id='${firstFeeder.id}';
+END $$;
+SELECT pg_temp.host_expect_error($invalid$SELECT tm_save_schedule(${eventId}, 0,
+  (tm_snapshot(${eventId})->>'sourceFingerprint'), ${literal(assignments)}::jsonb-'${firstBooked}', '[]', ${literal(settings)})$invalid$,
+  'Every active match needs a court and time');
+SAVEPOINT previous_client;
+SELECT tm_save_schedule(${eventId},0,(tm_snapshot(${eventId})->>'sourceFingerprint'),${literal(oldAssignments)},'[]',${literal(settings)});
+SELECT tm_publish_schedule(${eventId},1);
+DO $$ BEGIN
+  IF (SELECT count(*) FROM draw_matches m JOIN draws d ON d.id=m.draw_id WHERE d.event_id=${eventId} AND m.scheduled_start IS NOT NULL) <> ${Object.keys(oldAssignments).length} THEN
+    RAISE EXCEPTION 'An existing schedule with automatic placement bookings could not be published';
+  END IF;
+END $$;
+ROLLBACK TO SAVEPOINT previous_client;
+SELECT tm_save_schedule(${eventId}, 0, (tm_snapshot(${eventId})->>'sourceFingerprint'), ${literal(assignments)}, '[]', ${literal(settings)})->>'revision';
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM draw_matches m JOIN draws d ON d.id=m.draw_id WHERE d.event_id=${eventId} AND m.scheduled_start IS NOT NULL) THEN
+    RAISE EXCEPTION 'Nationals rehearsal leaked an unpublished schedule';
+  END IF;
+END $$;
+SELECT tm_publish_schedule(${eventId}, 1);
+DO $$ BEGIN
+  IF (SELECT count(*) FROM draw_matches m JOIN draws d ON d.id=m.draw_id WHERE d.event_id=${eventId} AND m.scheduled_start IS NOT NULL) <> ${Object.keys(assignments).length} THEN
+    RAISE EXCEPTION 'Nationals rehearsal lost a published court booking';
+  END IF;
+END $$;`);
+
+    let rankedMatches;
+    let matchesScored = 0;
+    for (const { draw, draft, division, expected, scores } of fixtures) {
+        for (const [id, result] of Object.entries(scores)) {
+            assert.ok(assignments[id], `The playable fixture ${id} was not scheduled`);
+            const recordResult = payload => `SELECT tm_record_result(${eventId}, '${id}', (SELECT updated_at FROM draw_matches WHERE id='${id}'), ${literal(payload)});`;
+            if (matchesScored === 0) sql.push(`SELECT set_config('request.jwt.claim.sub', '${resultsOnly}', false);`, recordResult({ kind: 'live' }));
+            sql.push(recordResult(result));
+            if (matchesScored === 0) sql.push(`SELECT set_config('request.jwt.claim.sub', '${admin}', false);`);
+            matchesScored++;
+        }
+        const outcomes = expected.map(({ id, status, winner_entry_id, loser_entry_id }) => ({ id, status, winner_entry_id: winner_entry_id ?? null, loser_entry_id: loser_entry_id ?? null }));
+        sql.push(`DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM jsonb_to_recordset(${literal(outcomes)}) AS e(id uuid, status text, winner_entry_id uuid, loser_entry_id uuid)
+    LEFT JOIN draw_matches m USING (id) WHERE (m.status,m.winner_entry_id,m.loser_entry_id) IS DISTINCT FROM (e.status,e.winner_entry_id,e.loser_entry_id)) THEN
+    RAISE EXCEPTION 'Nationals rehearsal stored a different winner or loser route';
+  END IF;
+END $$;
+SELECT tm_finalise(${eventId}, '${division.id}');`);
+        if (draw.id === ranked.draw.id) rankedMatches = expected;
+        if (draft.entries.length === 19) {
+            assert.equal(draft.matches.filter(match => match.stage === 'knockout').length, 31);
+            assert.equal(expected.filter(match => match.round_code.startsWith('places_17_32_') && match.status === 'completed').length, 2);
+        }
+    }
+
+    const tier = { id: null, code: 'major', name: 'Major' };
+    const rules = majorPoints.map(([round_code, points]) => ({ round_code, round_label: round_code, points }));
+    const proposals = deriveKnockoutPlacementProposals({ entries: ranked.draft.entries, matches: rankedMatches, tierCode: tier.code })
+        .map(proposal => pricePlacement(proposal, rules));
+    const completedDraw = { ...ranked.draw, status: 'completed' };
+    assert.equal(canReviewNativeRanking(ranked.draw), false);
+    assert.equal(canReviewNativeRanking(completedDraw), true);
+    const snapshot = { event, draw: completedDraw, division: { ...ranked.division, ranking_category: 1 }, tier, rules, proposals, existing: [] };
+    const unreviewed = planNativeRankingAwards(snapshot, {}, awardedAt);
+    assert.match(unreviewed.issue, /points rule for every placement/);
+    assert.equal(unreviewed.rows.length, 0);
+    const manual = proposals.filter(proposal => proposal.requiresManualPlacement);
+    // The synthetic director explicitly selects the fixture's "17th+" rule for
+    // the first-round exits. The live event's treatment of R64 is not assumed.
+    assert.equal(manual.length, 15);
+    const overrides = Object.fromEntries(manual.map(proposal => [proposal.entry_id, 'r32_17']));
+    const award = planNativeRankingAwards(snapshot, overrides, awardedAt);
+    assert.equal(award.issue, undefined);
+    assert.equal(award.rows.length, 94);
+    assert.equal(award.rows.filter(row => row.points === 2600).length, 2);
+    assert.deepEqual(new Set(award.rows.map(row => row.round_code)), new Set(majorPoints.map(([code]) => code)));
+    assert.equal(planNativeRankingAwards({ ...snapshot, existing: award.rows }, overrides, awardedAt).rows.length, 0);
+    sql.push(`SELECT set_config('request.jwt.claim.sub', '${resultsOnly}', false);
+DO $$ BEGIN
+  IF tm_snapshot(${eventId}) ? 'automaticPlacementRoutes' THEN
+    RAISE EXCEPTION 'A results-only operator received schedule planning metadata';
+  END IF;
+END $$;
+SELECT pg_temp.expect_denied($$INSERT INTO player_ranking_points(player_id,event_id,division_id,round_code,points)
+  VALUES(${award.rows[0].player_id},${eventId},'${ranked.division.id}','winner',2600)$$);
+SELECT set_config('request.jwt.claim.sub', '${admin}', false);
+INSERT INTO player_ranking_points(player_id,event_id,division_id,points_table_id,round_code,points,event_date,date_awarded,config_snapshot)
+SELECT a.player_id,a.event_id,a.division_id,r.id,a.round_code,a.points,a.event_date,a.date_awarded,
+  jsonb_set(jsonb_set(a.config_snapshot,'{ranking_tier,id}',to_jsonb(v.ranking_tier_id)), '{points_rule,id}', to_jsonb(r.id))
+FROM jsonb_to_recordset(${literal(award.rows)}) AS a(player_id bigint,event_id bigint,division_id uuid,round_code text,points integer,event_date date,date_awarded date,config_snapshot jsonb)
+JOIN tournament_divisions v ON v.id=a.division_id AND v.event_id=a.event_id
+JOIN ranking_points_table r ON r.tier_id=v.ranking_tier_id AND r.category=v.ranking_category AND r.round_code=a.round_code AND r.points=a.points;
+DO $$ BEGIN
+  IF jsonb_array_length(tm_snapshot(${eventId})->'finalisations') <> ${divisionsAtNationals.length}
+    OR (SELECT count(*) FROM player_ranking_points WHERE event_id=${eventId}) <> ${award.rows.length}
+    OR (SELECT count(*) FROM player_ranking_points WHERE event_id=${eventId} AND points=2600) <> 2
+    OR EXISTS (SELECT 1 FROM player_ranking_points WHERE event_id<>${eventId}) THEN
+    RAISE EXCEPTION 'Nationals rehearsal finalisation or Major points did not match the reviewed ledger';
+  END IF;
+  BEGIN
+    INSERT INTO player_ranking_points(player_id,event_id,division_id,round_code,points)
+      VALUES(${award.rows[0].player_id},${eventId},'${ranked.division.id}','winner',9999);
+    RAISE EXCEPTION 'A reviewed award could be reapplied to the same player';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+SELECT 'Nationals-scale rehearsal passed: 201 registrations, 101 pairs, 4 finalised divisions, ${Object.keys(assignments).length} bookings, ${matchesScored} scored matches and 94 Major awards' AS result;`);
+    return sql.join('\n');
+}

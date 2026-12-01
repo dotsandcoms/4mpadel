@@ -27,7 +27,8 @@ export default function EventEntryForm({ event, divisions, onReview, search, sav
   const [team, setTeam] = useState(false), [player, setPlayer] = useState(null), [partner, setPartner] = useState(null);
   const [divisionId, setDivisionId] = useState(''), [note, setNote] = useState('');
   const openDivisions = divisions.filter(row => row.is_active !== false);
-  const division = openDivisions.find(row => String(row.id) === divisionId);
+  const division = openDivisions.find(row => String(row.id) === divisionId)
+    || (openDivisions.length === 1 ? openDivisions[0] : null);
   const fee = division?.entry_fee == null ? null : Number(division.entry_fee);
   const validFee = fee !== null && Number.isFinite(fee) && fee >= 0;
   const duplicate = Boolean(team && player && partner && (String(player.id) === String(partner.id) || player.email.trim().toLowerCase() === partner.email.trim().toLowerCase()));
@@ -59,7 +60,7 @@ export default function EventEntryForm({ event, divisions, onReview, search, sav
     <div role="group" aria-label="First player"><EventPlayerSearch selected={player} onSelect={setPlayer} search={search}/></div>
     {team && <div role="group" aria-label="Second player"><h3>Partner</h3><EventPlayerSearch selected={partner} onSelect={setPartner} search={search}/></div>}
     {duplicate && <p role="alert">Choose two different players for the team.</p>}
-    <label>Division<SearchableDropdown required value={divisionId} onChange={event => setDivisionId(event.target.value)}><option value="">Select a division</option>{openDivisions.map(row => <option key={row.id} value={row.id}>{row.name || row.division_name} · {row.entry_fee == null ? 'Fee unavailable' : money(Number(row.entry_fee))}</option>)}</SearchableDropdown></label>
+    <label>Division<SearchableDropdown required value={division ? String(division.id) : ''} onChange={event => setDivisionId(event.target.value)}>{openDivisions.length !== 1 && <option value="">Select a division</option>}{openDivisions.map(row => <option key={row.id} value={row.id}>{row.name || row.division_name} · {row.entry_fee == null ? 'Fee unavailable' : money(Number(row.entry_fee))}</option>)}</SearchableDropdown></label>
     <section className="ap-entry-payment-summary" role="status" aria-label="Entry payment status">
       <span className="ap-entry-payment-label">Entry status</span>
       <strong>Pending payment{validFee ? ` · ${money(fee * (team ? 2 : 1))} due` : ''}</strong>

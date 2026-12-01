@@ -69,3 +69,23 @@ The reviewed baseline is `999fb2f9`. The current main revision is `f17c90b6`. Th
 - The Event Overview division dialog opens the generator or saved draw on the exact selected division when the account has that tournament grant. Its read-only message identifies the required permission. Event options opens the event on `4mpadel.co.za`.
 
 The Organisations profile opens the host workspace for current owners and admins. It uses the original light full and quick builders, verifies the approved organisation and permitted venue or exact event before saving, and supports the existing event cover. The follow-up attachment service handles poster images and PDFs, organiser kits, sponsor logos and gallery images. The builder saves removals as event updates so other events that share those URLs can still open them. Chrome exercised uploads and draft saves in both builders. A disposable storage fixture confirmed that the attachment bucket cannot be listed, written or deleted through the client storage API.
+
+## Standalone tournament workflow
+
+The 1 December 2026 read-only comparison opened Growthpoint SA Nationals 2026 - Open in Current Admin, New Admin and RankedIn. The 4M event has four divisions and 239 registration rows loaded by Tournament Manager. The listed non-withdrawn counts were 38, 20, 94 and 49. The 4M record has a Men's Elite draft. RankedIn tournament 75314 shows 19 Men's Elite teams, a 32-slot Double Plate draw and a separately published timetable. Its organiser sequence connects class draw settings, play days and courts, scheduling, results and standings. [RankedIn Draws](https://www.rankedin.com/en/tournament/drawssettings/75314) · [RankedIn help](https://rankedin.ladesk.com/507420-2-Tournaments)
+
+Padelution uses a venue or organiser page to connect events, leagues and rankings. Its completed public events hold participants, draws, timetable and results under one event. The supplied account could open the organiser onboarding entry screen and public event pages. [Padelution organiser onboarding](https://www.padelution.com/admin/onboarding) · [Example tournament](https://www.padelution.com/events/yhden-paivan-kansalliset-kilpailut-at-house-of-games-7564)
+
+The New Admin work keeps an exact division selected across the tournament workspaces. The preparation summary gives the relevant next action, and invalidated player or seed confirmations block draft creation and publication until reviewed. Staff can swap opening positions in a private knockout preview. Schedule leads to court availability and then to Results. Results gives verified platform admins a direct path from finalisation to reviewed awards. The Event Manager shows the state of its 4M draw alongside any linked RankedIn record.
+
+The disposable PostgreSQL rehearsal uses 201 synthetic registrations and 101 teams across the four Nationals-sized fields, including the 19-team Double Plate and a 47-team knockout. It covers draw preparation and publication, shared-player rest, timetable publication, delegated scoring, standings and finalisation. The 47-team field verifies that Round-of-64 finishes pause the Major award review until a placement rule is selected. The first Double Plate rehearsal booked 13 automatic placement slots. The revised scheduler booked exactly the 113 playable matches and verified the court and rest checks on that timetable. The rehearsal uses synthetic identities and a rolled-back ranking ledger. No event, payment, provider or player records were changed on either hosted system.
+
+### Open work before cutover
+
+| Area | Remaining work |
+| --- | --- |
+| Draws and timetable | Match the legacy flow for moving a whole opening pairing and editing saved private drafts. Verify private pre-publication scheduling for each format. Verify organiser scoring, group progression and plate controls against their exact deployed RPC versions. |
+| Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placement and ranking records by provider ID and verify the public points sheet across web and mobile. |
+| Finance and registrations | Forward-port and verify organisation Paystack subaccounts, saved banking review, exact receipt transfers and partner payment workflows from current main. |
+| Other admin modules | Reconcile the preserved New Admin work with current main. Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
+| Provider migration | Rehearse a complete native event with web and app participants. Match imported records to native identities and verify historical results before turning off RankedIn dependencies. |
