@@ -236,6 +236,17 @@ before(async () => {
                         generator.matches=args.p_draw.matches.map(match=>({...match,draw_id:'saved-test-draw'}));
                         return {data:'saved-test-draw'};
                     }
+                    if (name==='tm_save_schedule' && window.kind.startsWith('tournament-private-')) {
+                        tournament.schedule={revision:args.p_expected+1, status:'draft', source_fingerprint:args.p_source,
+                            assignments:args.p_assignments, settings:args.p_settings};
+                        return {data:tournament.schedule};
+                    }
+                    if (name==='tm_publish_draw' && window.kind.startsWith('tournament-private-')) {
+                        tournamentDraw.status='published';
+                        tournament.sourceFingerprint='draw-now-public';
+                        if (tournament.schedule) tournament.schedule.source_fingerprint=tournament.sourceFingerprint;
+                        return {data:true};
+                    }
                     if (name==='tm_publish_schedule') { tournament.schedule.status = 'published'; return { data:true }; }
                     if (name==='tm_record_result') return { data:true };
                     if (name==='tm_finalise' && window.kind==='tournament-ranking') {
@@ -405,12 +416,22 @@ before(async () => {
                     </MemoryRouter>;
                 }
                 if (kind.startsWith('tournament-')) {
+                    if (kind.startsWith('tournament-private-') && !tournament.privateSchedulePlanning) {
+                        Object.assign(tournamentDraw,{status:'draft',scoring_rules:{preparation_revision:1}});
+                        Object.assign(tournamentMatch,{status:'pending',court_name:null,scheduled_start:null,scheduled_end:null,bracket_position:1});
+                        tournament.privateSchedulePlanning=true;
+                        tournament.privateScheduleBlockers=kind==='tournament-private-blocked' ? [{divisionId:51,reason:'refresh-draft'}] : [];
+                        tournament.confirmations=[{division_id:51,revision:1,players_confirmed_at:'checked',format_confirmed_at:'checked',seeds_confirmed_at:'checked'}];
+                        tournament.schedule=kind==='tournament-private-stale' ? {revision:2,status:'draft',source_fingerprint:'stale',assignments:{'match-tm-1':{...booking,pinned:true}}} : null;
+                    }
                     if (kind === 'tournament-result' && tournament.matches.length === 1) tournament.matches.push({
                         id:'awaiting-placement', draw_id:draw.id, stage:'placement', status:'pending', round_number:2,
                         round_label:'Awaiting placement', entry_one_id:'tm-1',
                     });
                     const route = { 'tournament-draw':'?event=11&workspace=draws&division=52', 'tournament-other':'?event=13&workspace=results',
-                        'tournament-schedule':'?event=11&workspace=schedule', 'tournament-result':'?event=11&workspace=results' }[kind];
+                        'tournament-schedule':'?event=11&workspace=schedule', 'tournament-result':'?event=11&workspace=results',
+                        'tournament-private-schedule':'?event=11&workspace=overview',
+                        'tournament-private-stale':'?event=11&workspace=schedule', 'tournament-private-blocked':'?event=11&workspace=schedule' }[kind];
                     return <MemoryRouter initialEntries={['/admin-preview/tournaments'+route]}><TournamentWorkspace client={client} session={session} scopeId="all" /></MemoryRouter>;
                 }
                 if (kind.startsWith('payment-')) return <EventPaymentDialog action={{ type:'correct', registration:{...paid, _editablePayment:receipt} }} client={client} session={session}
@@ -488,6 +509,15 @@ before(async () => {
                     return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
                 }
                 if (kind==='host-tournament-generator') return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
+                if (kind==='draw-move-preview') {
+                    if (generator.registrations.length === 2) {
+                        generator.registrations.push(...[3,4,5,6].map(n=>({id:'pair-'+n,division_id:generatorDivision.id,
+                            full_name:'Player '+n,email:'player-'+n+'@example.invalid',partner_name:'Partner '+n,
+                            partner_email:'partner-'+n+'@example.invalid',payment_status:'paid',status:'registered'})));
+                        generator.confirmations[0].review.seeds=generator.registrations.map(row=>row.id);
+                    }
+                    return <MemoryRouter initialEntries={['/admin-preview/event?event=505']}><GeneratorFixture /></MemoryRouter>;
+                }
                 if (kind==='draw-generator' || kind==='draw-generator-stale-seeds') return <MemoryRouter initialEntries={['/admin-preview/event?event=505']}><GeneratorFixture /></MemoryRouter>;
                 if (kind.startsWith('public-draw-')) return <EventDrawWorkspace event={kind==='public-draw-linked'
                     ? {...event, rankedin_id:'75314', rankedin_url:'https://www.rankedin.com/en/tournament/75314'} : event} divisions={[division]}
@@ -763,6 +793,61 @@ test('the original Tournament schedule publishes only the reviewed revision for 
     } finally { await page.close(); }
 });
 
+test('staff can plan private courts before the draw goes public, then publish the same reviewed schedule', async () => {
+    const page = await open('tournament-private-schedule');
+    const rpc = names => page.evaluate(names => window.calls.filter(([name]) => names.includes(name)), names);
+    try {
+        await clickText(page, 'Plan courts');
+        await clickText(page, 'Generate private schedule');
+        await page.waitForSelector('.tm-match-card');
+        assert.match(await page.$eval('[aria-label="Draw publication"]', section => section.textContent), /unlock schedule publication/);
+        assert.equal(await page.$$eval('.tm-actions button', buttons => buttons.find(button => button.textContent.trim() === 'Publish schedule').disabled), true);
+        const [[, firstSave]] = await rpc(['tm_save_schedule']);
+        assert.equal(firstSave.p_event, 11);
+        assert.equal(firstSave.p_expected, 0);
+        assert.deepEqual(Object.keys(firstSave.p_assignments), ['match-tm-1']);
+        assert.deepEqual(await rpc(['tm_publish_draw', 'tm_publish_schedule', 'tm_record_result']), []);
+
+        await clickText(page, 'Results', '.tm-tabs a');
+        await page.waitForFunction(() => document.querySelector('.tm-body')?.textContent.includes('No matches are ready to start.'));
+        assert.equal(await page.$('.tm-live-card'), null);
+        await clickText(page, 'Schedule', '.tm-tabs a');
+        await clickText(page, 'Review draws', 'a');
+        await page.waitForSelector('.tm-panel label.tm-check input');
+        await page.$eval('.tm-panel label.tm-check input', checkbox => checkbox.click());
+        await clickText(page, 'Publish draw');
+        await clickText(page, 'Open schedule');
+        await page.waitForSelector('.tm-match-card');
+        assert.match(await page.$eval('.tm-match-card', card => card.getAttribute('aria-label')), /17:00/);
+        assert.deepEqual(await rpc(['tm_publish_schedule']), []);
+
+        page.once('dialog', dialog => dialog.accept());
+        await clickText(page, 'Publish schedule');
+        await page.waitForFunction(() => document.body.textContent.includes('Schedule published to the public court calendar'));
+        assert.equal((await rpc(['tm_save_schedule'])).length, 1);
+        assert.deepEqual(await rpc(['tm_publish_schedule']), [['tm_publish_schedule', { p_event:11, p_expected:1 }]]);
+    } finally { await page.close(); }
+});
+
+test('the Schedule workspace explains preparation blockers and can rebuild a stale draft with its pinned booking', async () => {
+    const blocked = await open('tournament-private-blocked');
+    try {
+        await blocked.waitForFunction(() => document.body.textContent.includes('Open: confirm preparation and save a fresh draw'));
+        assert.equal(await blocked.evaluate(() => window.calls.some(([name]) => name === 'tm_save_schedule')), false);
+    } finally { await blocked.close(); }
+
+    const stale = await open('tournament-private-stale');
+    try {
+        stale.once('dialog', dialog => dialog.accept());
+        await clickText(stale, 'Rebuild schedule draft');
+        await stale.waitForFunction(() => document.body.textContent.includes('Private schedule rebuilt for review.'));
+        const [, save] = await stale.evaluate(() => window.calls.find(([name]) => name === 'tm_save_schedule'));
+        assert.deepEqual(save.p_assignments['match-tm-1'], { court_name:'Court 1', scheduled_start:'2035-01-21T12:00:00Z', scheduled_end:'2035-01-21T13:00:00Z', pinned:true });
+        assert.equal(save.p_expected, 2);
+        assert.equal(save.p_source, 'source-fingerprint');
+    } finally { await stale.close(); }
+});
+
 test('the original Tournament Results drawer saves an explicitly entered score to the scoped fixture', async () => {
     const page = await open('tournament-result');
     try {
@@ -966,6 +1051,38 @@ test('Event Manager Draw generator selects a division with no saved draw and sav
         assert.equal(mutation[1].p_draw.matches.length, 1);
         const saved = mutation[1].p_draw;
         assert.equal(saved.entries.find(entry => entry.id === saved.matches[0].entry_one_id).team_name, after[0]);
+        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'tm_publish_draw')), false);
+    } finally { await page.close(); }
+});
+
+test('a whole opening pairing moves with the intervening pairings and saves only as a private draft', async () => {
+    const page = await open('draw-move-preview');
+    try {
+        await clickText(page, 'Draw generator');
+        await clickText(page, 'Generate draw preview');
+        await clickText(page, 'Edit opening positions', 'summary');
+        await page.$eval('[aria-label="Opening-round edit"] label:nth-child(2) input', radio => radio.click());
+        const before = await page.$eval('details[open] select', select => [...select.options].slice(1)
+            .map(option => [option.value, option.textContent.split(' · ')[1]]));
+        assert.equal(before.length, 4);
+        const [first, , , last] = before;
+        await page.$$eval('details[open] select', (selects, [from, to]) => {
+            for (const [select, value] of [[selects[0], from], [selects[1], to]]) {
+                select.value = value;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }, [last[0], first[0]]);
+        await clickText(page, 'Move pairing');
+        await page.waitForFunction(() => document.body.textContent.includes('Opening pairing moved in the preview.'));
+        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'tm_save_draw')), false);
+        await clickText(page, 'Save draft');
+        await page.waitForFunction(() => document.body.textContent.includes('Private draw saved'), { polling: 50 });
+        const [, { p_draw: saved }] = await page.evaluate(() => window.calls.find(call => call[0] === 'tm_save_draw'));
+        const names = new Map(saved.entries.map(entry => [entry.id, entry.team_name]));
+        const opening = saved.matches.filter(match => match.stage === 'knockout' && match.round_number === 1)
+            .sort((a, b) => a.bracket_position - b.bracket_position);
+        assert.deepEqual(opening.map(match => [match.entry_one_id, match.entry_two_id].map(id => names.get(id) || 'Bye').join(' vs ')),
+            [last, ...before.slice(0, -1)].map(([, matchup]) => matchup));
         assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'tm_publish_draw')), false);
     } finally { await page.close(); }
 });

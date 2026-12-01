@@ -1,5 +1,5 @@
 import { generateKnockoutDraft, generateGroupStageDraft } from '../../../../../utils/nativeDrawGenerator.js';
-import { swapDrawPreviewPositions } from '../../../../../utils/drawPreviewEditing.js';
+import { moveDrawPreviewMatch, swapDrawPreviewPositions } from '../../../../../utils/drawPreviewEditing.js';
 import { dedupePairRegistrations } from '../../../../../utils/drawPairing.js';
 import { generateAmericano, americanoPlayers } from '../americano.js';
 import { generateTeamAmericano, teamAmericanoPlayers } from '../teamAmericano.js';
@@ -56,13 +56,23 @@ export function generateDivisionDraw(data, divisionId, configuration, review, uu
 }
 
 export function swapDivisionPreviewPositions(preview, from, to) {
+    return editDivisionPreview(preview, draft => swapDrawPreviewPositions(draft, from, to));
+}
+
+export function moveDivisionPreviewMatch(preview, fromKey, toKey) {
+    return editDivisionPreview(preview, draft => moveDrawPreviewMatch(draft, fromKey, toKey));
+}
+
+function editDivisionPreview(preview, edit) {
     const entriesById = new Map(preview.entries.map(entry => [entry.id, entry]));
     const hydrated = preview.matches.map(match => ({
         ...match,
         entry_one: entriesById.get(match.entry_one_id) || null,
         entry_two: entriesById.get(match.entry_two_id) || null,
     }));
-    const revised = swapDrawPreviewPositions({ ...preview, matches: hydrated }, from, to);
+    const draft = { ...preview, matches: hydrated };
+    const revised = edit(draft);
+    if (revised === draft) return preview;
     if (revised.matches.some(match => match.stage === 'knockout' && match.round_number === 1 && !match.entry_one_id && !match.entry_two_id)) {
         throw new Error('Each opening match needs at least one team. Choose a different position.');
     }

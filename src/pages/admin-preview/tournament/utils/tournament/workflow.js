@@ -2,7 +2,14 @@ export const RESOLVED = ['completed', 'walkover', 'retired', 'cancelled', 'bye']
 export const PUBLISHED = ['published', 'in_progress', 'completed'];
 export const FORMATS = { knockout: 'Knockout', group_only: 'Round robin', group_knockout: 'Groups + knockout', americano: 'Americano', team_americano: 'Team Americano' };
 export const activeDivisions = divisions => divisions.filter(d => d.is_active !== false && !['cancelled', 'archived'].includes(d.status));
-export function tournamentWorkflow({ divisions = [], draws = [], matches = [], confirmations = [], schedule = null, finalisations = [] }) {
+const PRIVATE_SCHEDULE_ACTIONS = {
+    'missing-draw': 'create and save a draw',
+    'refresh-draft': 'confirm preparation and save a fresh draw',
+    'publish-other-draw': 'publish the remaining linked draw',
+    'review-rotation-courts': 'review the private rotation court plan',
+};
+
+export function tournamentWorkflow({ divisions = [], draws = [], matches = [], confirmations = [], schedule = null, finalisations = [], privateSchedulePlanning, privateScheduleBlockers }) {
     const rows = activeDivisions(divisions).map(division => {
         const own = draws.filter(d => d.division_id === division.id && d.status !== 'archived');
         const main = own.find(d => d.draw_kind === 'main');
@@ -20,10 +27,17 @@ export function tournamentWorkflow({ divisions = [], draws = [], matches = [], c
     });
     const blockers = rows.filter(r => !r.published).map(r => ({ divisionId: r.division.id, workspace: 'draws', message: `${r.division.name}: ${r.main ? 'publish the draw' : 'create and publish a draw'}` }));
     const ready = rows.length > 0 && blockers.length === 0;
+    const privatePlanning = privateSchedulePlanning === true && Array.isArray(privateScheduleBlockers);
+    const planningBlockers = privatePlanning ? privateScheduleBlockers.map(({ divisionId, reason }) => {
+        const name = rows.find(row => String(row.division.id) === String(divisionId))?.division.name || 'Division';
+        return { divisionId, workspace: 'draws', message: `${name}: ${PRIVATE_SCHEDULE_ACTIONS[reason] || 'review the saved draw'}` };
+    }) : blockers;
+    const canPlanSchedule = rows.length > 0 && (ready || (privatePlanning && !planningBlockers.length));
     const live = matches.some(m => m.status === 'in_progress' || (m.entry_one_id && m.entry_two_id && ['completed', 'walkover', 'retired'].includes(m.status)));
-    const phase = rows.length && rows.every(r => r.finalised) ? 'Complete' : live ? 'Live' : ready ? 'Schedule' : rows.length ? 'Prepare' : 'Setup';
-    const next = blockers[0] || (ready && schedule?.status !== 'published' ? { workspace: 'schedule', message: 'Review and publish the tournament schedule' } : { workspace: 'results', message: 'Open tournament live & results' });
-    return { rows, blockers, ready, phase, next };
+    const phase = rows.length && rows.every(r => r.finalised) ? 'Complete' : live ? 'Live' : canPlanSchedule ? 'Schedule' : rows.length ? 'Prepare' : 'Setup';
+    const next = canPlanSchedule && !schedule ? { workspace: 'schedule', message: 'Plan the tournament schedule' }
+        : blockers[0] || (ready && schedule?.status !== 'published' ? { workspace: 'schedule', message: 'Review and publish the tournament schedule' } : { workspace: 'results', message: 'Open tournament live & results' });
+    return { rows, blockers, planningBlockers, ready, privatePlanning, canPlanSchedule, phase, next };
 }
 
 export function inferFinalRole(division) {

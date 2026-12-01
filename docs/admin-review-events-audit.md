@@ -80,12 +80,16 @@ The New Admin work keeps an exact division selected across the tournament worksp
 
 The disposable PostgreSQL rehearsal uses 201 synthetic registrations and 101 teams across the four Nationals-sized fields, including the 19-team Double Plate and a 47-team knockout. It covers draw preparation and publication, shared-player rest, timetable publication, delegated scoring, standings and finalisation. The 47-team field verifies that Round-of-64 finishes pause the Major award review until a placement rule is selected. The first Double Plate rehearsal booked 13 automatic placement slots. The revised scheduler booked exactly the 113 playable matches and verified the court and rest checks on that timetable. The rehearsal uses synthetic identities and a rolled-back ranking ledger. No event, payment, provider or player records were changed on either hosted system.
 
+Operators with both Draws and Schedule access can plan the event timetable from reviewed, saved private drafts and already-published divisions. The timetable has its own publication step after every division draw is public. Publishing a draw alone carries forward a reviewed timetable when its scheduling inputs stay the same. Changes to the fixture graph or court inputs require a rebuild, which retains valid pinned bookings. Whole opening pairings can move in a private knockout preview, including pairings that have a bye. The Results workspace only shows fixtures from published draws.
+
+New Admin reads both versions of the verified receipt-transfer records. Registration and finance views show the moved player’s original allocated share, the full checkout total where relevant, and any separate checkout in the original division. Local browser fixtures cover the moved player, their teammate and the separate checkout in one event.
+
 ### Open work before cutover
 
 | Area | Remaining work |
 | --- | --- |
-| Draws and timetable | Match the legacy flow for moving a whole opening pairing and editing saved private drafts. Verify private pre-publication scheduling for each format. Verify organiser scoring, group progression and plate controls against their exact deployed RPC versions. |
+| Draws and timetable | Add versioned editing of already-saved private brackets with timetable revalidation. Extend organisation-scoped fixed-pair organisers’ access to the full event timetable where their role authorises it. Verify scheduling across formats and organiser scoring, group progression and plate controls against their exact deployed RPC versions. |
 | Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placement and ranking records by provider ID and verify the public points sheet across web and mobile. |
-| Finance and registrations | Forward-port and verify organisation Paystack subaccounts, saved banking review, exact receipt transfers and partner payment workflows from current main. |
+| Finance and registrations | Forward-port and verify organisation Paystack subaccounts, saved banking review and partner payment workflows from current main. Verify transferred receipt attribution against the deployed finance services before release. |
 | Other admin modules | Reconcile the preserved New Admin work with current main. Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
 | Provider migration | Rehearse a complete native event with web and app participants. Match imported records to native identities and verify historical results before turning off RankedIn dependencies. |

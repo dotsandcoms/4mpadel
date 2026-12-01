@@ -138,7 +138,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
             </main>
         </> : <>
             <header className="tm-header">
-                <div className="tm-header-top"><Link className="tm-back" to={hostEvent ? returnHref : href(null, null, null)}><ArrowLeft size={13} style={{ display: 'inline', marginRight: 5 }} />{hostEvent ? 'Back to event draws' : 'All tournaments'}</Link><span className={'tm-status ' + (workflow.ready ? 'done' : '')}>{workflow.phase}</span></div>
+                <div className="tm-header-top"><Link className="tm-back" to={hostEvent ? returnHref : href(null, null, null)}><ArrowLeft size={13} style={{ display: 'inline', marginRight: 5 }} />{hostEvent ? 'Back to event draws' : 'All tournaments'}</Link><span className={'tm-status ' + (workflow.canPlanSchedule ? 'done' : '')}>{workflow.phase}</span></div>
                 <div className="tm-between tm-event-heading"><div className="tm-event-identity"><span className="tm-event-art">{data.event.custom_image_url ? <img src={data.event.custom_image_url} alt="" /> : <Trophy size={24} />}</span><div><h1>{data.event.event_name}</h1><div className="tm-meta"><span><CalendarDays size={13} style={{ display: 'inline' }} /> {data.event.start_date} — {data.event.end_date}</span><span><MapPin size={13} style={{ display: 'inline' }} /> {data.event.venue || 'Venue to be confirmed'}</span></div></div></div><button className="tm-button quiet" disabled={busy} onClick={refresh}><RefreshCw size={14} />Refresh</button></div>
                 {!hostEvent && <div className="tm-phases" aria-label="Tournament phase">{PHASES.map((phase, i) => <div key={phase} className={'tm-phase ' + (workflow.phase === phase ? 'current' : '')} aria-current={workflow.phase === phase ? 'step' : undefined}><span>{i + 1}</span>{phase}</div>)}</div>}
             </header>
@@ -151,7 +151,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                     {workspace === 'details' && canBuildEvents && onEditEvent && <button className="tm-button" disabled={busy || needsRefresh} onClick={() => onEditEvent(data.event, load)}>Edit event, entry fees & ranking settings</button>}
                     {workspace === 'details' && <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />}
                     {['players', 'divisions', 'draws'].includes(workspace) && <Preparation key={`${workspace}:${selectedDivision || ''}`} workspace={workspace} selectedDivision={selectedDivision} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} go={go} />}
-                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} selectedDivision={selectedDivision} />}
+                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} selectedDivision={selectedDivision} />}
                     {workspace === 'results' && <Results rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
                     {workspace === 'access' && <Access data={data} client={client} act={act} busy={busy || needsRefresh} />}
                     {workspace === 'activity' && <Activity data={data} />}
@@ -184,6 +184,8 @@ function Overview({ data, workflow, go, canAwardPoints }) {
         next = { ...resultsStep, message: canAwardPoints ? 'Review final results and ranking points' : 'Review final results' };
     } else if (!workflow.rows.length && available.has('details')) {
         next = { workspace: 'details', message: 'Add the first division', action: 'Set up event' };
+    } else if (workflow.canPlanSchedule && !data.schedule && available.has('schedule')) {
+        next = { workspace: 'schedule', action: 'Plan courts', message: 'Generate a private tournament schedule' };
     } else if (workflow.ready && data.schedule?.status !== 'published' && available.has('schedule')) {
         next = { workspace: 'schedule', action: 'Open schedule', message: 'Review and publish the tournament schedule' };
     } else if (!next && available.has('results')) {

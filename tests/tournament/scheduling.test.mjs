@@ -4,10 +4,35 @@ import { sampleTournament } from '../../sandbox/tournament-manager/data.js';
 import { generateTournamentSchedule, tournamentFixtures, localTime, localDay, scheduleIssues } from '../../src/utils/tournament/scheduling.js';
 import { generateDivisionDraw } from '../../src/utils/tournament/draws.js';
 import { tournamentWorkflow } from '../../src/utils/tournament/workflow.js';
+import { generateTournamentSchedule as generateAdminSchedule } from '../../src/pages/admin-preview/tournament/utils/tournament/scheduling.js';
+import { tournamentWorkflow as adminTournamentWorkflow } from '../../src/pages/admin-preview/tournament/utils/tournament/workflow.js';
 
 test('all divisions must be published before auto scheduling', () => {
  const d=sampleTournament(); d.draws[1].status='draft';
  assert.throws(()=>generateTournamentSchedule(d,d.settings),/publish/);
+});
+
+test('New Admin plans courts from reviewed private draws only with the server contract', () => {
+    const data = sampleTournament();
+    data.draws[1].status = 'draft';
+    assert.equal(adminTournamentWorkflow(data).canPlanSchedule, false);
+    assert.throws(() => generateAdminSchedule(data, data.settings), /publish/);
+
+    data.privateSchedulePlanning = true;
+    assert.equal(adminTournamentWorkflow(data).canPlanSchedule, false);
+
+    data.privateScheduleBlockers = [{ divisionId: data.draws[1].division_id, reason: 'refresh-draft' }];
+    assert.equal(adminTournamentWorkflow(data).canPlanSchedule, false);
+    assert.throws(() => generateAdminSchedule(data, data.settings), /save a fresh draw/);
+
+    data.privateScheduleBlockers = [];
+    const workflow = adminTournamentWorkflow(data);
+    assert.equal(workflow.canPlanSchedule, true);
+    assert.equal(workflow.ready, false);
+    assert.equal(workflow.next.workspace, 'schedule');
+    assert.equal(Object.keys(generateAdminSchedule(data, data.settings).assignments).length, 21);
+    assert.equal(data.draws[1].status, 'draft');
+    assert.equal(adminTournamentWorkflow({ ...data, divisions: [] }).canPlanSchedule, false);
 });
 test('whole tournament fits, with requested final programme and no conflicts', () => {
  const d=sampleTournament(), p=generateTournamentSchedule(d,d.settings);

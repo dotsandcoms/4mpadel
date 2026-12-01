@@ -59,8 +59,40 @@ set role authenticated;
 select set_config('request.jwt.claim.sub',pg_temp.host_id(4)::text,false);
 select pg_temp.create_private_rotation(9910,411,false);
 select pg_temp.create_private_rotation(9911,412,true);
+savepoint team_tournament_schedule;
+insert into host_review values('team-tournament-courts',pg_temp.private_plan_action('preview_rotation_schedule',9911,412)->'bookings');
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+select public.tm_save_schedule(9911,0,public.tm_snapshot(9911)->>'sourceFingerprint',
+    (select jsonb_object_agg(b."matchId",jsonb_build_object('court_name',b.court,'scheduled_start',b.starts,'scheduled_end',b.finishes))
+     from host_review r cross join lateral jsonb_to_recordset(r.payload) b("matchId" text,court text,starts text,finishes text)
+     where r.fixture='team-tournament-courts'),'[]','{"rest":5}')->>'revision';
+select set_config('request.jwt.claim.sub',pg_temp.host_id(4)::text,false);
+select pg_temp.host_expect_error($$select pg_temp.private_plan_action('preview_rotation_schedule',9911,412)$$,'belongs to the Tournament Manager schedule');
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+select public.tm_publish_draw(9911,d.id,d.updated_at) from public.draws d where d.event_id=9911;
+do $$ begin
+    if exists(select 1 from public.draw_matches m join public.draws d on d.id=m.draw_id where d.event_id=9911 and m.scheduled_start is not null) then
+        raise exception 'Publishing a rotation leaked the private tournament court times';
+    end if;
+end $$;
+select public.tm_publish_schedule(9911,1);
+do $$ begin
+    if exists(select 1 from public.draw_matches m join public.draws d on d.id=m.draw_id where d.event_id=9911 and m.scheduled_start is null) then
+        raise exception 'Publishing the reviewed tournament schedule lost rotation bookings';
+    end if;
+end $$;
+rollback to savepoint team_tournament_schedule;
 select pg_temp.private_plan_action('apply_rotation_schedule',9910,411,pg_temp.private_plan_action('preview_rotation_schedule',9910,411)->>'review');
 select pg_temp.private_plan_action('apply_rotation_schedule',9911,412,pg_temp.private_plan_action('preview_rotation_schedule',9911,412)->>'review');
+savepoint separate_rotation_plan;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+do $$ begin
+    if public.tm_snapshot(9911)->'privateScheduleBlockers' is distinct from jsonb_build_array(
+        jsonb_build_object('divisionId',pg_temp.host_id(412),'reason','review-rotation-courts')) then
+        raise exception 'A separate private rotation plan did not block private tournament scheduling';
+    end if;
+end $$;
+rollback to savepoint separate_rotation_plan;
 insert into host_review values('private-first-times',pg_temp.private_plan_action('read_draft_rotation_schedule',9910,411)->'bookings');
 select pg_temp.host_expect_error($$select pg_temp.publish_private_rotation(9910,411)$$,'make the event public');
 select pg_temp.expect_denied($$select pg_temp.private_plan_action('read_draft_rotation_schedule',9910,412)$$);

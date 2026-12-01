@@ -132,7 +132,7 @@ export function scheduleIssues({ fixtures, assignments, playDays, settings }) {
 /** Deterministic placement around reserved finals and manually pinned bookings. */
 export function generateTournamentSchedule(data, suppliedSettings, pinned = {}) {
     const workflow = tournamentWorkflow(data);
-    if (!workflow.ready) throw new Error(workflow.blockers.map(b => b.message).join('; ') || 'Add divisions first.');
+    if (!workflow.canPlanSchedule) throw new Error(workflow.planningBlockers.map(b => b.message).join('; ') || 'Add divisions first.');
     const settings = { ...defaultSettings(data.divisions), ...suppliedSettings };
     if (!Number.isInteger(Number(settings.duration)) || settings.duration < 1 || !Number.isInteger(Number(settings.rest)) || settings.rest < 0) throw new Error('Match duration must be positive and rest cannot be negative.');
     if (!/^\d{2}:\d{2}$/.test(settings.finalsTime) || !Number.isFinite(localStamp('2026-01-01', settings.finalsTime))) throw new Error('Choose a valid finals start time.');

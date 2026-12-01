@@ -55,8 +55,8 @@ Object.assign(draw,{format:'group_knockout',group_count:2,advancers_per_group:2,
 gd.divisions=gd.divisions.map(x=>({...x,is_active:x.id===v.id}));
 gd.draws=[draw];gd.matches=groupDraft.matches.map(m=>({...m,draw_id:draw.id}));gd.entries=groupDraft.entries.map(e=>({...e,draw_id:draw.id}));
 const groupPlan=generateTournamentSchedule(gd,gd.settings);
-sql.push(`UPDATE draws SET status='draft' WHERE id=${q(draw.id)}; SELECT tm_confirm(${d.event.id},${q(v.id)},'format',${q(config)},3); SELECT tm_confirm(${d.event.id},${q(v.id)},'seeds',${q({seeds:c.review.seeds})},4); SELECT tm_save_draw(${d.event.id},${q(v.id)},5,${q(groupDraft)}); SELECT tm_publish_draw(${d.event.id},${q(draw.id)},(SELECT updated_at FROM draws WHERE id=${q(draw.id)}));`);
-sql.push(`UPDATE tournament_divisions SET is_active=(id=${q(v.id)}); DELETE FROM tournament_schedules; SELECT tm_save_schedule(${d.event.id},0,tm_source_fingerprint(${d.event.id}),${q(groupPlan.assignments)},${q(groupPlan.fixtures)},${q(groupPlan.settings)}); SELECT tm_publish_schedule(${d.event.id},1);`);
+sql.push(`UPDATE draws SET status='draft' WHERE id=${q(draw.id)}; SELECT tm_confirm(${d.event.id},${q(v.id)},'format',${q(config)},3); SELECT tm_confirm(${d.event.id},${q(v.id)},'seeds',${q({seeds:c.review.seeds})},4); SELECT tm_save_draw(${d.event.id},${q(v.id)},5,${q(groupDraft)});`);
+sql.push(`UPDATE tournament_divisions SET is_active=(id=${q(v.id)}); DELETE FROM tournament_schedules; SELECT tm_save_schedule(${d.event.id},0,tm_source_fingerprint(${d.event.id}),${q(groupPlan.assignments)},${q(groupPlan.fixtures)},${q(groupPlan.settings)})->>'revision'; SELECT tm_publish_draw(${d.event.id},${q(draw.id)},(SELECT updated_at FROM draws WHERE id=${q(draw.id)})); SELECT tm_publish_schedule(${d.event.id},1);`);
 for(const m of gd.matches) {
  const one=gd.entries.find(e=>e.id===m.entry_one_id),two=gd.entries.find(e=>e.id===m.entry_two_id),winner=one.seed_number<two.seed_number?one:two;
  m.status='completed';m.winner_entry_id=winner.id;

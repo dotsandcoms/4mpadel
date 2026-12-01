@@ -1,11 +1,12 @@
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CalendarDays, LockKeyhole, Send } from 'lucide-react';
 import { generateTournamentSchedule, tournamentFixtures, scheduleIssues, localDay, localTime, localStamp } from './utils/tournament/scheduling';
 import { tournamentWorkflow } from './utils/tournament/workflow';
 import { tournamentDivisionColors as divisionColorMap, divisionTextColor } from './utils/tournament/colors';
 
-export default function Schedule({ data, client, act, busy, go, selectedDivision }) {
+export default function Schedule({ data, client, act, busy, go, href, selectedDivision }) {
     const [assignments, setAssignments] = useState(data.schedule?.assignments || {});
     const [settings, setSettings] = useState(data.schedule?.settings || data.settings);
     const [date, setDate] = useState(data.playDays.find(d => d.is_active)?.play_date || '');
@@ -13,21 +14,27 @@ export default function Schedule({ data, client, act, busy, go, selectedDivision
     const [dirty, setDirty] = useState(false);
     const [notice, setNotice] = useState('');
     const [advanced, setAdvanced] = useState(false);
-    const ready = tournamentWorkflow(data).ready;
-    const fixtures = tournamentFixtures(data);
+    const workflow = tournamentWorkflow(data);
+    const fixtures = workflow.canPlanSchedule ? tournamentFixtures(data) : [];
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
     const days = data.playDays.filter(d => d.is_active);
     const day = days.find(d => d.play_date === date) || days[0];
     const selectedMatch = fixtures.find(f => f.id === selected);
     const issues = scheduleIssues({ fixtures, assignments, playDays: days, settings });
-    const stale = data.schedule && data.schedule.source_fingerprint !== data.sourceFingerprint;
+    const stale = Boolean(data.schedule && data.schedule.source_fingerprint !== data.sourceFingerprint);
+    const canPublish = workflow.ready && !busy && !dirty && !stale && !issues.length && data.schedule?.status === 'draft';
     const generateInitial = () => {
-        if (!ready || data.schedule || !days.length || busy) return;
+        if (!workflow.canPlanSchedule || data.schedule || !days.length || busy) return;
         return act(async () => {
             const baseline = Object.fromEntries(fixtures.filter(f => f.scheduled_start && f.scheduled_end).map(f => [f.id, { court_name: f.court_name, scheduled_start: f.scheduled_start, scheduled_end: f.scheduled_end, pinned: true }]));
             const plan = generateTournamentSchedule(data, data.settings, baseline);
             await client.saveSchedule(data, plan);
-        }, 'Your tournament schedule is ready to review. Nothing has been published.');
+        }, 'Private schedule saved for review.');
+    };
+    const pinnedBookings = () => Object.fromEntries(Object.entries(assignments).filter(([, booking]) => booking.pinned));
+    const rebuild = () => {
+        if (!window.confirm('Rebuild the private draft around its existing pinned bookings?')) return;
+        act(() => client.saveSchedule(data, generateTournamentSchedule(data, data.settings, pinnedBookings())), 'Private schedule rebuilt for review.');
     };
     useEffect(() => {
         if (!dirty) return;
@@ -38,7 +45,7 @@ export default function Schedule({ data, client, act, busy, go, selectedDivision
     }, [dirty]);
     const move = (id, court, time) => {
         const match = fixtures.find(f => f.id === id);
-        if (!match || !['pending', 'scheduled'].includes(match.status) || busy) return;
+        if (!match || !['pending', 'scheduled'].includes(match.status) || busy || stale) return;
         const existing = assignments[id];
         const minutes = existing ? (Date.parse(existing.scheduled_end) - Date.parse(existing.scheduled_start)) / 60000 : Number(match.match_duration_minutes || settings.divisionDurations?.[match.division_id] || settings.duration);
         const start = localStamp(day.play_date, time);
@@ -51,7 +58,7 @@ export default function Schedule({ data, client, act, busy, go, selectedDivision
         if (data.schedule && !window.confirm('Rebuild unpinned bookings around the finals programme? Manually pinned and started matches will stay in place.')) return;
         return act(async () => {
         const updatedDays = data.playDays.map(d => ({ ...d, match_duration_minutes: Number(settings.duration), minimum_break_minutes: Number(settings.rest) }));
-        const pins = Object.fromEntries(Object.entries(assignments).filter(([, a]) => a.pinned));
+        const pins = pinnedBookings();
         generateTournamentSchedule({ ...data, playDays: updatedDays }, settings, pins);
         await client.saveSettings(data, { ...settings, divisionColors: data.settings.divisionColors }, updatedDays);
         try {
@@ -60,7 +67,15 @@ export default function Schedule({ data, client, act, busy, go, selectedDivision
         } catch (error) { throw new Error('Availability settings were saved, but the schedule was not regenerated. Refresh and review before retrying. ' + error.message); }
     }, 'Schedule regenerated. Review the private draft before publishing.');
     };
-    if (!ready) return <section className="tm-panel tm-stack"><h2>Waiting for all division draws</h2><p className="muted">Generate a private schedule after every active division has published its draw. Opening this page does not save or publish anything.</p>{tournamentWorkflow(data).blockers.map(b => <div className="tm-list-item" key={b.divisionId}><span>{b.message}</span>{data.capabilities.includes('draws') && <button className="tm-button" onClick={() => go('draws', b.divisionId)}>Open draw</button>}</div>)}</section>;
+    if (!workflow.canPlanSchedule) return <section className="tm-panel tm-stack">
+        <h2>Waiting for division draws</h2>
+        <p className="muted">{workflow.privatePlanning ? 'Prepare and save a draw for every active division to plan courts.' : 'Publish every active division draw before generating the court schedule.'}</p>
+        {workflow.planningBlockers.map(blocker => <div className="tm-list-item" key={blocker.divisionId}>
+            <span>{blocker.message}</span>
+            {data.capabilities.includes('draws') && <button className="tm-button" onClick={() => go('draws', blocker.divisionId)}>Open draw</button>}
+        </div>)}
+        {!workflow.rows.length && data.capabilities.includes('settings') && <div><button className="tm-button primary" onClick={() => go('details')}>Add a division</button></div>}
+    </section>;
     if (!day) return <section className="tm-panel tm-stack">
         <h2>Set playing days and courts</h2>
         <p className="muted">Add court hours before generating the tournament schedule.</p>
@@ -74,8 +89,25 @@ export default function Schedule({ data, client, act, busy, go, selectedDivision
         const m = firstMinute + i * 30; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
     });
     return <div className="tm-stack">
-        <div className="tm-between"><div><h2>Tournament schedule</h2><p className="muted">{settings.duration} min matches · {settings.rest} min rest · SAST · all divisions included</p></div><div className="tm-actions"><span className={'tm-status ' + (data.schedule?.status === 'published' && !dirty ? 'done' : '')}>{dirty ? 'Unsaved moves' : data.schedule?.status === 'published' ? 'Published' : 'Private draft'}</span>{data.schedule?.status === 'published' && !dirty && data.capabilities.some(c => ['results', 'corrections'].includes(c)) && <button className="tm-button primary" onClick={() => go('results')}>Open results</button>}{dirty && <button className="tm-button" disabled={busy || issues.length > 0} onClick={() => act(() => client.saveSchedule(data, { assignments, fixtures, settings }), 'Private changes saved')}>Save draft</button>}<button className="tm-button" disabled={busy || dirty || stale || !data.schedule || issues.length > 0 || data.schedule.status === 'published'} onClick={() => { if (window.confirm('Publish this reviewed schedule to the public court calendar?')) act(() => client.publishSchedule(data), 'Schedule published to the public court calendar'); }}><Send size={14} />Publish schedule</button></div></div>
-        {stale && <div className="tm-notice">Draws, results or court availability changed after this draft was saved. Review and regenerate before publishing. Existing public bookings remain unchanged.</div>}
+        <div className="tm-between">
+            <div><h2>Tournament schedule</h2><p className="muted">{settings.duration} min matches · {settings.rest} min rest · SAST · all divisions included</p></div>
+            <div className="tm-actions">
+                {data.schedule && <span className={'tm-status ' + (data.schedule.status === 'published' && !dirty ? 'done' : '')}>{dirty ? 'Unsaved moves' : data.schedule.status === 'published' ? 'Published' : 'Private draft'}</span>}
+                {data.schedule?.status === 'published' && !dirty && data.capabilities.some(c => ['results', 'corrections'].includes(c)) && <button className="tm-button primary" onClick={() => go('results')}>Open results</button>}
+                {dirty && <button className="tm-button" disabled={busy || stale || issues.length > 0} onClick={() => act(() => client.saveSchedule(data, { assignments, fixtures, settings }), 'Private changes saved')}>Save draft</button>}
+                {data.schedule?.status === 'draft' && <button className="tm-button primary" disabled={!canPublish} onClick={() => {
+                    if (window.confirm('Publish this reviewed schedule to the public court calendar?')) act(() => client.publishSchedule(data), 'Schedule published to the public court calendar');
+                }}><Send size={14} />Publish schedule</button>}
+            </div>
+        </div>
+        {!workflow.ready && <section className="tm-notice info tm-stack" aria-label="Draw publication">
+            <p>{data.schedule ? 'Publish the remaining division draws to unlock schedule publication.' : 'Plan courts privately while the division draws are in draft.'}</p>
+            {data.capabilities.includes('draws') && <div><Link className="tm-button quiet" to={href('draws', workflow.blockers[0].divisionId)}>Review draws</Link></div>}
+        </section>}
+        {stale && <div className="tm-notice tm-stack" role="status">
+            <p>Draws, results or court availability changed. Rebuild the draft before publishing.</p>
+            <div><button className="tm-button" disabled={busy} onClick={rebuild}>Rebuild schedule draft</button></div>
+        </div>}
         {notice && <div className="tm-notice info" role="status">{notice}</div>}
         {issues.length > 0 && <div className="tm-notice" role="alert">{issues[0]}</div>}
         <div className="tm-between"><div className="tm-actions">{days.map(d => <button key={d.play_date} className={'tm-button ' + (d.play_date === day.play_date ? 'primary' : 'quiet')} onClick={() => setDate(d.play_date)}><CalendarDays size={13} />{new Date(d.play_date + 'T12:00:00').toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' })}</button>)}</div><label className="tm-field">Show division<SearchableDropdown className="tm-input" value={selectedDivision == null ? 'all' : String(selectedDivision)} onChange={e => go('schedule', e.target.value === 'all' ? null : e.target.value)}><option value="all">All divisions</option>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label></div>
@@ -87,7 +119,7 @@ export default function Schedule({ data, client, act, busy, go, selectedDivision
                 {fixtures.filter(f => assignments[f.id]?.court_name === 'Court ' + (c + 1) && localDay(assignments[f.id].scheduled_start) === day.play_date && (selectedDivision == null || String(f.division_id) === String(selectedDivision))).map(f => {
                     const booking = assignments[f.id]; const top = (Date.parse(booking.scheduled_start) - localStamp(day.play_date, day.start_time)) / 60000 * 4 / 3;
                     const duration = (Date.parse(booking.scheduled_end) - Date.parse(booking.scheduled_start)) / 60000 * 4 / 3;
-                    return <button key={f.id} className={'tm-match-card ' + (selected === f.id ? 'selected' : '')} draggable={!busy && ['pending', 'scheduled'].includes(f.status)} onDragStart={e => { e.dataTransfer.setData('text/plain', f.id); setSelected(f.id); }} onClick={() => setSelected(f.id)} style={{ top: top + 2, height: Math.max(24, duration - 4), '--division-color': colours.get(f.division_id)?.color, '--division-ink': divisionTextColor(colours.get(f.division_id)?.color) }} aria-label={f.label + ' at ' + localTime(booking.scheduled_start)}><strong>{data.divisions.find(d => d.id === f.division_id)?.name} · {f.round_label}</strong><span>{f.label}</span><br /><small>{localTime(booking.scheduled_start)}–{localTime(booking.scheduled_end)} {booking.pinned ? '· Pinned' : ''}</small></button>;
+                    return <button key={f.id} className={'tm-match-card ' + (selected === f.id ? 'selected' : '')} draggable={!busy && !stale && ['pending', 'scheduled'].includes(f.status)} onDragStart={e => { e.dataTransfer.setData('text/plain', f.id); setSelected(f.id); }} onClick={() => setSelected(f.id)} style={{ top: top + 2, height: Math.max(24, duration - 4), '--division-color': colours.get(f.division_id)?.color, '--division-ink': divisionTextColor(colours.get(f.division_id)?.color) }} aria-label={f.label + ' at ' + localTime(booking.scheduled_start)}><strong>{data.divisions.find(d => d.id === f.division_id)?.name} · {f.round_label}</strong><span>{f.label}</span><br /><small>{localTime(booking.scheduled_start)}–{localTime(booking.scheduled_end)} {booking.pinned ? '· Pinned' : ''}</small></button>;
                 })}
             </div>)}
         </div></div>

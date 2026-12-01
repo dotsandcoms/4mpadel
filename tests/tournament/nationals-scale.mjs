@@ -111,13 +111,17 @@ export function nationalsScaleSql() {
     sql.push(`SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub', '${admin}', false);
 UPDATE tournament_divisions SET ranking_tier_id=(SELECT id FROM ranking_tiers WHERE code='major'), ranking_category=1 WHERE id='${ranked.division.id}';
 SELECT tm_set_access(${eventId}, 'results@example.test', ARRAY['results']);`);
-    for (const { division, draw, configuration, review, draft } of fixtures) {
+    for (const { division, configuration, review, draft } of fixtures) {
         sql.push(`SELECT tm_confirm(${eventId}, '${division.id}', 'players', '{"excluded":[],"exceptions":{}}', 0);
 SELECT tm_confirm(${eventId}, '${division.id}', 'format', ${literal(configuration)}, 1);
 SELECT tm_confirm(${eventId}, '${division.id}', 'seeds', ${literal({ seeds: review.seeds })}, 2);
-SELECT tm_save_draw(${eventId}, '${division.id}', 3, ${literal(draft)});
-SELECT tm_publish_draw(${eventId}, '${draw.id}', (SELECT updated_at FROM draws WHERE id='${draw.id}'));`);
+SELECT tm_save_draw(${eventId}, '${division.id}', 3, ${literal(draft)});`);
     }
+    const publishDraw = ({ draw }) => `SELECT tm_publish_draw(${eventId}, '${draw.id}', (SELECT updated_at FROM draws WHERE id='${draw.id}'));`;
+    sql.push(publishDraw(fixtures[0]));
+    const privateDivision = fixtures[1];
+    const privateMatch = Object.keys(privateDivision.scores)[0];
+    const opening = fixtures.slice(0, 2).map(({ draft }) => draft.matches.find(match => match.round_number === 1 && match.entry_one_id && match.entry_two_id));
     const { assignments, settings } = schedule;
     // Every fixture here is materialised. Provisional group reservations are covered separately.
     const firstBooked = Object.keys(assignments)[0];
@@ -125,7 +129,22 @@ SELECT tm_publish_draw(${eventId}, '${draw.id}', (SELECT updated_at FROM draws W
     const firstAutomatic = [...automaticMatches][0];
     const firstFeeder = data.matches.find(match => match.loser_to_match_id === firstAutomatic || match.winner_to_match_id === firstAutomatic);
     const route = firstFeeder.loser_to_match_id === firstAutomatic ? 'loser' : 'winner';
-    sql.push(`DO $$ BEGIN
+    sql.push(`SAVEPOINT awaiting_confirmation;
+UPDATE event_registrations SET full_name='Changed synthetic entrant' WHERE id='${privateDivision.draft.entries[0].source_registration_id}';
+DO $$ BEGIN
+  IF tm_snapshot(${eventId})->'privateScheduleBlockers' IS DISTINCT FROM
+    '[{"divisionId":"${privateDivision.division.id}","reason":"refresh-draft"}]'::jsonb THEN
+    RAISE EXCEPTION 'A changed draft roster was not marked for review';
+  END IF;
+END $$;
+SELECT pg_temp.host_expect_error($unready$SELECT tm_save_schedule(${eventId},0,(tm_snapshot(${eventId})->>'sourceFingerprint'),
+  ${literal(assignments)},'[]',${literal(settings)})$unready$,'Save a current draw');
+ROLLBACK TO SAVEPOINT awaiting_confirmation;
+DO $$ BEGIN
+  IF (tm_snapshot(${eventId})->>'privateSchedulePlanning') IS DISTINCT FROM 'true'
+    OR (tm_snapshot(${eventId})->'privateScheduleBlockers') IS DISTINCT FROM '[]'::jsonb THEN
+    RAISE EXCEPTION 'The ready private draws were not made available for planning';
+  END IF;
   IF (tm_snapshot(${eventId})->'automaticPlacementRoutes') IS DISTINCT FROM ${literal(data.automaticPlacementRoutes)}::jsonb THEN
     RAISE EXCEPTION 'Court-free placement routes did not match the known draw outcomes';
   END IF;
@@ -144,21 +163,80 @@ END $$;
 SELECT pg_temp.host_expect_error($invalid$SELECT tm_save_schedule(${eventId}, 0,
   (tm_snapshot(${eventId})->>'sourceFingerprint'), ${literal(assignments)}::jsonb-'${firstBooked}', '[]', ${literal(settings)})$invalid$,
   'Every active match needs a court and time');
+SELECT pg_temp.host_expect_error($conflicted$SELECT tm_save_schedule(${eventId},0,
+  (tm_snapshot(${eventId})->>'sourceFingerprint'), ${literal({ ...assignments, [opening[1].id]: assignments[opening[0].id] })}, '[]',
+  ${literal(settings)})$conflicted$,'Court overlap');
+SELECT tm_save_schedule(${eventId},0,(tm_snapshot(${eventId})->>'sourceFingerprint'),${literal(assignments)},'[]',${literal(settings)})->>'revision';
+SELECT pg_temp.host_expect_error($premature$SELECT tm_publish_schedule(${eventId},1)$premature$,'Publish every active division draw');
+SELECT pg_temp.host_expect_error($draftscore$SELECT tm_record_result(${eventId},'${privateMatch}',
+  (SELECT updated_at FROM draw_matches WHERE id='${privateMatch}'),' {"kind":"live"}')$draftscore$,'Match changed or is locked');
+SELECT pg_temp.host_expect_error($nativescore$SELECT native_record_draw_result('${privateMatch}',
+  (SELECT updated_at FROM draw_matches WHERE id='${privateMatch}'),' {"kind":"live","sets":[]}')$nativescore$,'Match changed or is locked');
+SELECT pg_temp.expect_denied($reviewedscore$SELECT native_record_reviewed_main_result(NULL,${eventId},'${privateDivision.draw.id}',
+  (SELECT updated_at FROM draws WHERE id='${privateDivision.draw.id}'),'${privateMatch}',
+  (SELECT updated_at FROM draw_matches WHERE id='${privateMatch}'),' {"kind":"live","sets":[]}')$reviewedscore$);
+SELECT tm_set_access(${eventId},'results@example.test',ARRAY['schedule','results']);
+SELECT set_config('request.jwt.claim.sub','${resultsOnly}',false);
+DO $$ DECLARE readback jsonb:=tm_snapshot(${eventId}); BEGIN
+  IF readback ? 'privateSchedulePlanning' OR readback ? 'privateScheduleBlockers' OR readback ? 'automaticPlacementRoutes'
+    OR readback->'schedule' IS DISTINCT FROM 'null'::jsonb
+    OR EXISTS (SELECT 1 FROM jsonb_array_elements(readback->'draws') d WHERE d->>'status'='draft') THEN
+    RAISE EXCEPTION 'Schedule-only delegation exposed private draw planning data';
+  END IF;
+END $$;
+SELECT pg_temp.host_expect_error($retry$SELECT tm_save_schedule(${eventId},0,(tm_snapshot(${eventId})->>'sourceFingerprint'),'{}','[]','{}')$retry$,
+  'Publish every active division draw');
+SELECT set_config('request.jwt.claim.sub','${admin}',false);
+SELECT tm_set_access(${eventId},'results@example.test',ARRAY['results']);
+SELECT set_config('request.jwt.claim.sub','',false);
+SET ROLE anon;
+SELECT pg_temp.expect_denied('SELECT * FROM public.tournament_schedules');
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM draw_matches m JOIN draws d ON d.id=m.draw_id WHERE d.event_id=${eventId} AND m.scheduled_start IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM draws WHERE id='${privateDivision.draw.id}') THEN
+    RAISE EXCEPTION 'A private court plan or private draw became public';
+  END IF;
+END $$;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','${admin}',false);
+SAVEPOINT changed_during_publication;
+RESET ROLE;
+CREATE FUNCTION pg_temp.nationals_publication_changes_courts() RETURNS trigger LANGUAGE plpgsql AS $trigger$
+BEGIN
+  UPDATE public.draw_matches SET scheduled_start='2035-09-07T05:30:00Z',scheduled_end='2035-09-07T06:15:00Z',court_name='Court 8'
+   WHERE id='${privateMatch}';
+  RETURN NEW;
+END $trigger$;
+CREATE TRIGGER nationals_publication_changes_courts AFTER UPDATE OF status ON draws FOR EACH ROW
+WHEN (OLD.id='${privateDivision.draw.id}' AND OLD.status='draft' AND NEW.status='published')
+EXECUTE FUNCTION pg_temp.nationals_publication_changes_courts();
+SET ROLE authenticated;
+${publishDraw(privateDivision)}
+DO $$ DECLARE readback jsonb:=tm_snapshot(${eventId}); BEGIN
+  IF (readback->'schedule'->>'source_fingerprint') IS NOT DISTINCT FROM (readback->>'sourceFingerprint') THEN
+    RAISE EXCEPTION 'A court change at draw publication silently accepted an outdated schedule';
+  END IF;
+END $$;
+ROLLBACK TO SAVEPOINT changed_during_publication;
+${fixtures.slice(1).map(publishDraw).join('\n')}
+DO $$ DECLARE readback jsonb:=tm_snapshot(${eventId}); BEGIN
+  IF (readback->'schedule'->>'source_fingerprint') IS DISTINCT FROM (readback->>'sourceFingerprint')
+    OR (readback->'schedule'->'assignments') IS DISTINCT FROM ${literal(assignments)}::jsonb
+    OR (readback->'schedule'->>'revision') IS DISTINCT FROM '1'
+    OR (readback->'schedule'->>'status') IS DISTINCT FROM 'draft'
+    OR EXISTS (SELECT 1 FROM draw_matches m JOIN draws d ON d.id=m.draw_id WHERE d.event_id=${eventId} AND m.scheduled_start IS NOT NULL) THEN
+    RAISE EXCEPTION 'Publishing draws changed or prematurely published the reviewed schedule';
+  END IF;
+END $$;
 SAVEPOINT previous_client;
-SELECT tm_save_schedule(${eventId},0,(tm_snapshot(${eventId})->>'sourceFingerprint'),${literal(oldAssignments)},'[]',${literal(settings)});
-SELECT tm_publish_schedule(${eventId},1);
+SELECT tm_save_schedule(${eventId},1,(tm_snapshot(${eventId})->>'sourceFingerprint'),${literal(oldAssignments)},'[]',${literal(settings)})->>'revision';
+SELECT tm_publish_schedule(${eventId},2);
 DO $$ BEGIN
   IF (SELECT count(*) FROM draw_matches m JOIN draws d ON d.id=m.draw_id WHERE d.event_id=${eventId} AND m.scheduled_start IS NOT NULL) <> ${Object.keys(oldAssignments).length} THEN
     RAISE EXCEPTION 'An existing schedule with automatic placement bookings could not be published';
   END IF;
 END $$;
 ROLLBACK TO SAVEPOINT previous_client;
-SELECT tm_save_schedule(${eventId}, 0, (tm_snapshot(${eventId})->>'sourceFingerprint'), ${literal(assignments)}, '[]', ${literal(settings)})->>'revision';
-DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM draw_matches m JOIN draws d ON d.id=m.draw_id WHERE d.event_id=${eventId} AND m.scheduled_start IS NOT NULL) THEN
-    RAISE EXCEPTION 'Nationals rehearsal leaked an unpublished schedule';
-  END IF;
-END $$;
 SELECT tm_publish_schedule(${eventId}, 1);
 DO $$ BEGIN
   IF (SELECT count(*) FROM draw_matches m JOIN draws d ON d.id=m.draw_id WHERE d.event_id=${eventId} AND m.scheduled_start IS NOT NULL) <> ${Object.keys(assignments).length} THEN
