@@ -88,6 +88,8 @@ The organisation host workspace exposes **Playing days & courts** and **Schedule
 
 From **Results & standings**, organisation owners and admins can enable Silver, review the opening-round losers and their results, and publish each linked Silver or Bronze draw. The same workspace scores and completes the linked draw. A court-schedule link keeps the division selected. The browser rehearsal exercised cancellation, completion, a stale review, a changed account and the transition to Schedule.
 
+Organisers can feature or unfeature a match and clear an incorrect Live status from Results. Clearing Live restores the fixture's saved booking state and keeps its score. The browser covered the feature limit, changed match versions, changed accounts and the public feature state.
+
 The public web Calendar event page, featured Calendar cards, Draws and Results routes use a published 4M draw even if the event has a historical RankedIn ID. An imported event or a linked event with only a private 4M draft uses an exact archived publication when available. A completed event can be captured with `RANKEDIN_HISTORY_PILOT_TARGETS=publication:75314 node scripts/syncRankedinHistory.mjs`. This pilot defaults to a read-only run. The service-only write path leases only the selected publication jobs. Consumers receive only published classes, brackets, match results, confirmed division winners and verified SAPA award rows. The new route matches the 4M event ID and its RankedIn link, checks visibility and keeps any published native draw first. Older app requests can still use the same draw endpoint contract.
 
 The read-only Nationals pilot verified four published divisions, 206 match rows, 41 bracket sections, four official division winners and 99 SAPA award rows covering 198 player entries. Two awards were zero. A disposable PostgreSQL transaction saved that exact publication through the worker lease, read matching counts through the public API and left zero archived rows after rollback. Offline web fixtures exercise results and placement selection, and the app fixtures exercise exact archived brackets and points. The web leaderboard can reuse a verified SAPA aggregate written to the shared 4M cache under both the app and web keys. The event archive stores the public tournament data needed to reproduce those results. The leaderboard cache retains the corresponding provider payload.
@@ -95,6 +97,8 @@ The read-only Nationals pilot verified four published divisions, 206 match rows,
 A verified publication also includes the public entry lists for its published classes. The Nationals roster capture verified 99 pairs and 198 player entries, with 184 exact public RankedIn IDs and 14 display-only names. The roster reader exposes published team order and display identities, and hides a stale roster when a new capture cannot prove completeness. The web Players tab, the app Players tab and the app's player-list PDF use verified archives for imported events. First-party 4M registrations continue to drive native entry lists.
 
 Event Details uses the seed number and points frozen at 4M draw publication. Before publication it can show a preview from the configured ranking source. Linked historical events preserve recorded seeds and ranks and can use saved SAPA Main rankings for exact provider IDs. The archived Nationals roster has no original seeding records, so it cannot prove the original seeds.
+
+The website Home movement badge reads the saved SAPA Main leaderboard edition. The badge appears only when the profile and saved edition agree on identity, category, date, rank and points. A recorded zero remains a valid movement.
 
 The app uses published 4M data for event Draws, Results, Activity and the official points sheet. Web Results shows recorded awards across divisions from the same public 4M points sheet. Both clients wait for official awards to be published. The app winners sheet uses completed main knockout finals for current native events. New Admin separates the recorded draw finish from the points rule approved for it. A verified native award retains its original rule label and amount in New Admin and both public clients when a later ranking policy changes. The public sheet still supports older awards through their ranking rule or stored round code.
 
@@ -104,6 +108,14 @@ Web and mobile now prefer saved completed-match history when the archive verifie
 
 New Admin reads both versions of the verified receipt-transfer records. Registration and finance views show the moved player’s original allocated share, the full checkout total where relevant, and any separate checkout in the original division. Local browser fixtures cover the moved player, their teammate and the separate checkout in one event. Platform super admins can also review an organisation’s saved banking details in Payouts with fresh authenticator verification and an exact saved-account version, including when the organisation has zero payout requests. The Finance reports workspace uses the current-main Paystack service for masked subaccount review and tournament routing. Routed receipts appear in reconciliation as organiser-held funds and are excluded from the manual 4M payout calculation.
 
+## Historical team leagues
+
+The public KitKat league page can serve the full 2026 season from 4M, including its rosters, standings, fixture aggregates and individual set scores. The pilot checks the released league and pool, all seven rounds, exact team identities, every fixture and all released games. The read-only source run produced eight teams and standings, 99 roster entries, 28 fixtures and 112 games. A disposable PostgreSQL transaction saved and read that exact edition through the worker lease and public API, then rolled it back. Chromium exercised both the saved route without provider calls and the fallback before an edition exists. Native league creation, team and captain management, line-ups, schedule publication, score entry and league awards remain open. [RankedIn team league workflow](https://rankedin.ladesk.com/640247-6-Team-League-)
+
+```sh
+RANKEDIN_HISTORY_DRY_RUN=true RANKEDIN_HISTORY_PILOT_TARGETS=team-league-publication:940:12616 node scripts/syncRankedinHistory.mjs
+```
+
 ## Push broadcast delivery
 
 On 1 December 2026, read-only production telemetry showed that the minute scheduler was active and recorded 180 successful dispatches over three hours. Existing history recorded two broadcast recipients as sent over 30 days. Dispatch results and history are separate from a handset receipt check.
@@ -112,7 +124,7 @@ The local worker continues to process queued broadcasts after a tournament refre
 
 The hosted worker and the three additive push migrations need a coordinated release and an authorised device check. No test broadcast went to a real account.
 
-Local verification passed 1,334 web tests, 904 mobile tests and the iOS and Android bundle exports. The dedicated Admin Vite entry built locally. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, the exact player archive, data API grants, broadcast audience selection and concurrent receipts. The browser run used Chromium Headless Shell with a test-only Web Crypto setup on synthetic fixture origins.
+The latest local run passed 1,353 web tests and 904 mobile tests. The dedicated Admin Vite entry built locally. iOS and Android bundle exports passed on the preceding revision of the unchanged mobile source. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, player and team league archives, data API grants, broadcast audience selection and concurrent receipts. The browser run used Chromium Headless Shell with a test-only Web Crypto setup on synthetic fixture origins.
 
 ## Open work before cutover
 
@@ -122,4 +134,4 @@ Local verification passed 1,334 web tests, 904 mobile tests and the iOS and Andr
 | Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placement and ranking records by provider ID and verify the public points sheet across web and mobile. |
 | Finance and registrations | Verify transferred receipt attribution, the current-main partner checkout, saved-banking review and subaccount routing against approved test services before release. |
 | Other admin modules | Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
-| Provider migration | Populate and reconcile verified publications and entry lists event by event in an approved environment. Rehearse a complete native event with web and app participants. Reconcile player-history coverage against the original source. Continue migrating leagues, upcoming player activity and ranking data that still use RankedIn. |
+| Provider migration | Populate and reconcile verified publications and entry lists event by event in an approved environment. Rehearse a complete native event with web and app participants. Reconcile player-history coverage against the original source. Archive Club League separately, bring future team league operations into 4M, and continue migrating upcoming player activity and live ranking feeds. |
