@@ -1,6 +1,6 @@
 # Calendar, Event Manager, registrations and draw parity audit
 
-The original comparison covers 103 main-only commits between `999fb2f9` and `f17c90b6`, using each first-parent path diff and the shared web, mobile and Supabase paths. The tournament worktree extends the preserved New Admin branch. The latest release comparison checked `origin/main` at `03d0d1f3`. Hosted contract evidence for AAA Eastern Cape Open, the draw RPC and native public draw operations came from read-only inspection.
+The original comparison covers 103 main-only commits between `999fb2f9` and `f17c90b6`, using each first-parent path diff and the shared web, mobile and Supabase paths. The tournament worktree extends the preserved New Admin branch and incorporates `origin/main` at `b8d77930`. Hosted contract evidence for AAA Eastern Cape Open, the draw RPC and native public draw operations came from read-only inspection.
 
 ## Commit-by-commit findings
 
@@ -84,16 +84,24 @@ Operators with both Draws and Schedule access can plan the event timetable from 
 
 The organisation host workspace exposes **Playing days & courts** and **Schedule** after verifying the signed-in owner or admin and the exact event. Hosts can set hours, review a private timetable and publish it once the event and its draws are public. The local migration and browser fixtures cover stale reviews, cross-organisation denial, existing public slot protection and the older draw-only connection. Platform Tournament Manager keeps its existing access contract.
 
-The public web Calendar event page, Draws and Results routes use a published 4M draw even if the event has a historical RankedIn ID. An imported event or a linked event with only a private 4M draft still opens its legacy provider results. Native Results links open the Results tab directly. The app also uses published 4M data for event Draws, Results and Activity. The winners sheet uses completed main knockout finals for current native events and keeps historical links usable.
+The public web Calendar event page, featured Calendar cards, Draws and Results routes use a published 4M draw even if the event has a historical RankedIn ID. An imported event or a linked event with only a private 4M draft still opens its legacy provider results. The app uses published 4M data for event Draws, Results, Activity and the official points sheet. Web Results shows recorded awards across divisions from the same public 4M points sheet. Both clients wait for official awards to be published. The app winners sheet uses completed main knockout finals for current native events and keeps historical links usable.
 
 New Admin reads both versions of the verified receipt-transfer records. Registration and finance views show the moved player’s original allocated share, the full checkout total where relevant, and any separate checkout in the original division. Local browser fixtures cover the moved player, their teammate and the separate checkout in one event. Platform super admins can also review an organisation’s saved banking details in Payouts with fresh authenticator verification and an exact saved-account version, including when the organisation has zero payout requests. The Finance reports workspace uses the current-main Paystack service for masked subaccount review and tournament routing. Routed receipts appear in reconciliation as organiser-held funds and are excluded from the manual 4M payout calculation.
 
-### Open work before cutover
+## Push broadcast delivery
+
+On 1 December 2026, read-only production telemetry showed that the minute scheduler was active and recorded 180 successful dispatches over three hours. Existing history recorded two broadcast recipients as sent over 30 days. Dispatch results and history are separate from a handset receipt check.
+
+The local worker continues to process queued broadcasts after a tournament refresh error and retains the reviewed event destination in the provider payload. The database now matches recipient addresses during queue expansion the same way it does in audience review. It serialises terminal receipts for the same notification so the Admin history updates once all relevant devices finish. Fresh broadcasts about completed events appear unread in current and legacy inboxes and count toward the app badge under the existing 14-day announcement policy. Synthetic browser, worker, app and PostgreSQL checks cover the workflow through the provider receipt and opening the reviewed destination.
+
+The hosted worker and the three additive push migrations need a coordinated release and an authorised device check. No test broadcast went to a real account.
+
+## Open work before cutover
 
 | Area | Remaining work |
 | --- | --- |
 | Draws and timetable | Add versioned editing of already-saved private brackets with timetable revalidation. Verify organisation timetable scheduling across formats and organiser scoring, group progression and plate controls against their exact deployed RPC versions. |
 | Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placement and ranking records by provider ID and verify the public points sheet across web and mobile. |
-| Finance and registrations | Reconcile the current-main partner payment changes and Paystack backend with the preview branch. Verify transfer attribution, saved-banking review and subaccount routing against the approved test services before release. |
-| Other admin modules | Reconcile the preserved New Admin work with current main. Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
+| Finance and registrations | Verify transferred receipt attribution, the current-main partner checkout, saved-banking review and subaccount routing against approved test services before release. |
+| Other admin modules | Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
 | Provider migration | Rehearse a complete native event with web and app participants. Match imported records to native identities and verify historical results before turning off RankedIn dependencies. |
