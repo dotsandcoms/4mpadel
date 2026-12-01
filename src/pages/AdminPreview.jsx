@@ -1002,7 +1002,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'event' && queryParams.get('action') === 'host-draw') content = canPrepareHostDraw
     ? <TournamentAdminWorkspace client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} returnHref={hostDrawReturn}
       hostEvent={{ id: activeEvent.id, organisationId: activeEvent.organisation_id }} />
-    : <section className="ap-section"><ShieldCheck size={28} /><h2>Host draw preparation is unavailable</h2>
+    : <section className="ap-section"><ShieldCheck size={28} /><h2>Host tournament access is required</h2>
       <p>Open a 4M event owned by your selected organisation.</p><Link className="ap-secondary" to={hostDrawReturn}>Back to Event Manager</Link></section>;
   else if (page === 'event' && focusEventId && !activeEvent.is_manual) content = <EventParticipantsWorkspace
     key={`${activeEvent.id}-${session?.user?.id}-${scope.id}`} event={activeEvent} go={go} session={session} scopeId={scope.id}
@@ -1016,7 +1016,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     onOpenHelp={canOpen('help') ? () => go('help', { event: activeEvent }) : undefined}
     onOpenPayouts={canOpen('payouts') && activeEvent.organisation_id ? () => go('payouts', { event: activeEvent }) : undefined}
     onOpenFinance={canOpen('reports') ? () => go('reports') : undefined}
-    tournamentWorkspaces={canPrepareHostDraw ? ['draws'] : session && !localFixture ? eventTournamentWorkspaces(permissions, scope.id, activeEvent) : []}
+    tournamentWorkspaces={canPrepareHostDraw ? ['draws', 'schedule'] : session && !localFixture ? eventTournamentWorkspaces(permissions, scope.id, activeEvent) : []}
     onOpenTournament={canPrepareHostDraw ? (division, workspace) => go('event', { event: activeEvent, division: division?.id, workspace, hostDraw: true })
       : canOpen('tournaments') ? (division, workspace) => go('tournaments', { event: activeEvent, division: division?.id, workspace }) : undefined}
     onRefresh={data.reload} />;

@@ -92,6 +92,10 @@ do $$ begin
         raise exception 'A separate private rotation plan did not block private tournament scheduling';
     end if;
 end $$;
+select set_config('request.jwt.claim.sub',pg_temp.host_id(4)::text,false);
+select pg_temp.host_expect_error($$select public.tm_host_schedule(pg_temp.host_id(10),9911,'save_schedule',jsonb_build_object(
+    'p_expected',0,'p_source',public.tm_host_schedule(pg_temp.host_id(10),9911,'snapshot')->>'sourceFingerprint',
+    'p_assignments','{}'::jsonb,'p_fixtures','[]'::jsonb,'p_settings','{}'::jsonb))$$,'Save a current draw');
 rollback to savepoint separate_rotation_plan;
 insert into host_review values('private-first-times',pg_temp.private_plan_action('read_draft_rotation_schedule',9910,411)->'bookings');
 select pg_temp.host_expect_error($$select pg_temp.publish_private_rotation(9910,411)$$,'make the event public');

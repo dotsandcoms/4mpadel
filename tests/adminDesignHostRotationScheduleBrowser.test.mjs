@@ -46,6 +46,7 @@ async function withRotationFixture(draft, assertions) {
                     auth:{ getUser:async()=>({ data:{ user } }) },
                     async rpc(method, args) {
                         window.calls.push([method,args]);
+                        if (method==='tm_host_schedule' && args.p_action==='snapshot') return {error:{code:'PGRST202',message:'Host schedule is not installed'}};
                         if (method==='tm_host_draw_preparation' && args.p_action==='snapshot')
                             return { data:structuredClone(snapshot) };
                         if (args.p_organisation!=='org-a' || String(args.p_event)!=='505'

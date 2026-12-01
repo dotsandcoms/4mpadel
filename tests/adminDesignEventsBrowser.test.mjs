@@ -152,6 +152,32 @@ before(async () => {
                     if (name==='tm_host_rotation_schedule' && args.p_action==='read_draft_rotation_schedule') {
                         return {data:{organisationId:'org-a',eventId:505,drawId:args.p_payload.p_draw,action:args.p_action,bookings:[],review:''}};
                     }
+                    if (name==='tm_host_schedule') {
+                        if (!hostTournament.hostSchedule) return {error:{code:'PGRST202',message:'Host schedule is not installed'}};
+                        if (args.p_organisation!=='org-a' || String(args.p_event)!=='505' || window.hostScheduleRevoked)
+                            return {error:{code:'42501',message:'Current owner or admin access is required'}};
+                        const fields=args.p_payload;
+                        const receipt={organisationId:'org-a',eventId:505,action:args.p_action};
+                        if (args.p_action==='snapshot') return {data:structuredClone(hostTournament)};
+                        if (fields.p_source!==hostTournament.sourceFingerprint) return {error:{message:'Tournament source changed'}};
+                        if (args.p_action==='save_availability') {
+                            hostTournament.playDays=fields.p_days;
+                            hostTournament.settings={...hostTournament.settings,...fields.p_settings};
+                            hostTournament.settingsRevision+=1;
+                            hostTournament.sourceFingerprint='host-court-hours-saved';
+                            return {data:{...receipt,revision:hostTournament.settingsRevision,status:'saved'}};
+                        }
+                        if (args.p_action==='save_schedule') {
+                            const revision=fields.p_expected+1;
+                            hostTournament.schedule={revision,status:'draft',source_fingerprint:fields.p_source,
+                                assignments:fields.p_assignments,settings:fields.p_settings};
+                            return {data:{...receipt,revision,status:'draft'}};
+                        }
+                        if (args.p_action==='publish_schedule') {
+                            hostTournament.schedule.status='published';
+                            return {data:{...receipt,revision:hostTournament.schedule.revision,status:'published'}};
+                        }
+                    }
                     if (['tm_host_draw_preparation','tm_host_rotation_preparation','tm_host_group_qualification','tm_host_rotation_result'].includes(name)) {
                         if (args.p_organisation!=='org-a' || String(args.p_event)!=='505') {
                             return {error:{message:'No access to this host event'}};
@@ -222,6 +248,10 @@ before(async () => {
                                 return {error:{message:'The saved draw changed. Reload and review the draft again'}};
                             }
                             hostTournament.draws[0].status='published';
+                            if (hostTournament.hostSchedule) {
+                                hostTournament.sourceFingerprint='host-draw-public';
+                                if (hostTournament.schedule) hostTournament.schedule.source_fingerprint=hostTournament.sourceFingerprint;
+                            }
                             return {data:{...receipt,drawId:'saved-host-draft'}};
                         }
                     }
@@ -399,7 +429,8 @@ before(async () => {
                         hostEvent={{id:505,organisationId:'org-a'}} /> :
                     <EventDrawWorkspace event={generatorEvent} divisions={generator.divisions} draws={hostTournament.draws}
                         registrationCount={d=>hostTournament.registrations.filter(r=>r.division_id===d.id).length}
-                        tournamentWorkspaces={['draws']} onOpenTournament={open} onDrawDetails={()=>{}} />}</>;
+                        tournamentWorkspaces={window.kind.startsWith('host-schedule-') ? ['draws','schedule'] : ['draws']}
+                        onOpenTournament={open} onDrawDetails={()=>{}} />}</>;
             }
             function Fixture({ kind }) {
                 const [added,setAdded]=useState(null);
@@ -508,7 +539,28 @@ before(async () => {
                     }
                     return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
                 }
-                if (kind==='host-tournament-generator') return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
+                if (kind==='host-tournament-generator' || kind.startsWith('host-schedule-')) {
+                    if (kind.startsWith('host-schedule-') && kind!=='host-schedule-legacy' && !hostTournament.hostSchedule) {
+                        const isHidden=kind==='host-schedule-hidden';
+                        Object.assign(hostTournament,{hostSchedule:true,privateSchedulePlanning:true,privateScheduleBlockers:[],
+                            capabilities:[...hostTournament.capabilities,'schedule','host_schedule_settings'],
+                            divisions:[generatorDivision], settingsRevision:0,
+                            event:{...generatorEvent,is_visible:!isHidden,end_date:generatorEvent.start_date},
+                            settings:{divisionColors:{[generatorDivision.id]:'#64d7fb'},
+                                divisionFinalTimes:{[generatorDivision.id]:''},divisionDurations:{[generatorDivision.id]:null}},
+                            sourceFingerprint:'host-private-draw-source',playDays:isHidden?tournament.playDays:[],
+                            schedule:isHidden?{revision:1,status:'draft',source_fingerprint:'host-private-draw-source',assignments:{'host-finals-match':booking}}:null,
+                            confirmations:structuredClone(generator.confirmations),
+                            entries:tournament.entries.map(entry=>({...entry,draw_id:'saved-host-draft'})),
+                            matches:[{...tournamentMatch,id:'host-finals-match',draw_id:'saved-host-draft',status:'pending',
+                                bracket_position:1,court_name:null,scheduled_start:null,scheduled_end:null}],
+                            draws:[{id:'saved-host-draft',event_id:505,division_id:generatorDivision.id,status:isHidden?'published':'draft',
+                                format:'knockout',draw_kind:'main',updated_at:'host-draw-v1',_review_token:'host-review-v1',
+                                scoring_rules:{preparation_revision:7}}],
+                        });
+                    }
+                    return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
+                }
                 if (kind==='draw-move-preview') {
                     if (generator.registrations.length === 2) {
                         generator.registrations.push(...[3,4,5,6].map(n=>({id:'pair-'+n,division_id:generatorDivision.id,
@@ -1651,7 +1703,8 @@ test('the organisation Draw generator reviews eligibility and seeds, saves priva
         await clickText(page, 'Publish draw');
         await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent === 'Draw published');
         const calls = await page.evaluate(() => window.calls);
-        assert.ok(calls.every(([method, args]) => method === 'tm_host_draw_preparation' && args.p_organisation === 'org-a' && String(args.p_event) === '505'));
+        assert.ok(calls.every(([method, args]) => (method === 'tm_host_draw_preparation' || method === 'tm_host_schedule' && args.p_action === 'snapshot')
+            && args.p_organisation === 'org-a' && String(args.p_event) === '505'));
         const actions = calls.map(([, args]) => args);
         assert.deepEqual(actions.filter(args => args.p_action === 'confirm').map(args => [args.p_payload.p_kind, args.p_payload.p_expected]),
             [['players', 0], ['format_and_seeds', 1]]);
@@ -1661,6 +1714,83 @@ test('the organisation Draw generator reviews eligibility and seeds, saves priva
         await page.waitForSelector('.ap-primary');
         assert.match(await page.$eval('output', output => output.getAttribute('data-query')), /event=505&tab=draws$/);
     } finally { await page.close(); }
+});
+
+test('an organisation host sets court hours, keeps the timetable private and publishes the reviewed revision separately', async () => {
+    const page = await open('host-schedule-workflow');
+    const writes = () => page.evaluate(() => window.calls.filter(([, args]) => args.p_action !== 'snapshot'));
+    try {
+        await clickText(page, 'Open court schedule');
+        await clickText(page, 'Set court availability');
+        await page.waitForSelector('.tm-body input[type=number]');
+        assert.equal(await page.$('input[placeholder="e.g. Mixed Open"]'), null);
+        const tabs = await page.$$eval('.tm-tabs a', links => links.map(link => link.textContent));
+        assert.deepEqual(tabs, ['Playing days & courts', 'Players', 'Divisions', 'Draws', 'Schedule']);
+        await page.$eval('.tm-body input[type=number]', input => { input.focus(); input.select(); });
+        await page.keyboard.type('2');
+        await clickText(page, 'Save availability');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('court availability saved'));
+        await clickText(page, 'Open court schedule');
+        await clickText(page, 'Generate private schedule');
+        await page.waitForSelector('.tm-match-card');
+        assert.equal(await page.$$eval('.tm-actions button', buttons => buttons.find(button => button.textContent.trim() === 'Publish schedule').disabled), true);
+        const [availability, privateSave] = await writes();
+        assert.equal(availability[0], 'tm_host_schedule');
+        assert.equal(availability[1].p_payload.p_expected, 0);
+        assert.equal(availability[1].p_payload.p_days[0].courts_count, 2);
+        assert.equal(availability[1].p_payload.p_settings.divisionColors, undefined);
+        assert.deepEqual(availability[1].p_payload.p_settings.divisionFinalTimes, {});
+        assert.deepEqual(availability[1].p_payload.p_settings.divisionDurations, {});
+        assert.equal(privateSave[1].p_payload.p_source, 'host-court-hours-saved');
+        assert.equal(privateSave[1].p_payload.p_settings.divisionColors, undefined);
+        assert.ok(privateSave[1].p_payload.p_assignments['host-finals-match']);
+
+        await clickText(page, 'Review draws', 'a');
+        await page.waitForSelector('.tm-body input[type=checkbox]');
+        await page.$eval('.tm-body input[type=checkbox]', checkbox => checkbox.click());
+        await clickText(page, 'Publish draw');
+        await clickText(page, 'Open schedule');
+        const beforeSchedulePublish = await writes();
+        assert.deepEqual(beforeSchedulePublish.map(([name, args]) => [name,args.p_action]), [
+            ['tm_host_schedule','save_availability'], ['tm_host_schedule','save_schedule'], ['tm_host_draw_preparation','publish_draw'],
+        ]);
+        page.once('dialog', dialog => dialog.accept());
+        await clickText(page, 'Publish schedule');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Schedule published'));
+        const finalWrites = await writes();
+        assert.ok(finalWrites.every(([, args]) => args.p_organisation === 'org-a' && String(args.p_event) === '505'));
+        assert.deepEqual(finalWrites.at(-1), ['tm_host_schedule',{p_organisation:'org-a',p_event:505,p_action:'publish_schedule',
+            p_payload:{p_expected:1,p_source:'host-draw-public'}}]);
+    } finally { await page.close(); }
+});
+
+test('an organisation host can review the saved timetable while the event is hidden', async () => {
+    const page = await open('host-schedule-hidden');
+    try {
+        await clickText(page, 'Open court schedule');
+        await page.waitForSelector('.tm-match-card');
+        assert.match(await page.$eval('.tm-body', main => main.textContent), /Make the event public before publishing its schedule/);
+        assert.equal(await page.$$eval('.tm-actions button', buttons => buttons.find(button => button.textContent.trim() === 'Publish schedule').disabled), true);
+        assert.equal(await page.evaluate(() => window.calls.some(([, args]) => args.p_action === 'publish_schedule')), false);
+    } finally { await page.close(); }
+});
+
+test('host scheduling preserves the older draw workspace and never falls back after a scope denial', async () => {
+    const older = await open('host-schedule-legacy');
+    try {
+        await clickText(older, 'Open court schedule');
+        await older.waitForFunction(() => document.querySelector('.tm-body')?.textContent.includes('requires the tournament scheduling update'));
+        assert.deepEqual(await older.$$eval('.tm-tabs a', links => links.map(link => link.textContent)), ['Players','Divisions','Draws']);
+        assert.deepEqual(await older.evaluate(() => window.calls.map(([name]) => name)), ['tm_host_schedule','tm_host_draw_preparation']);
+    } finally { await older.close(); }
+
+    const revoked = await open('host-schedule-revoked');
+    try {
+        await revoked.evaluate(() => { window.hostScheduleRevoked=true; });
+        await clickText(revoked, 'Open court schedule');
+        await revoked.waitForFunction(() => document.querySelector('.tm-body [role=alert]')?.textContent.includes('Current owner or admin access is required'));
+        assert.deepEqual(await revoked.evaluate(() => window.calls.map(([name]) => name)), ['tm_host_schedule']);
+    } finally { await revoked.close(); }
 });
 
 test('organisation hosts review and publish both Americano rotation variants inside the Draw generator', async () => {

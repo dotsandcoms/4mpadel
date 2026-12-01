@@ -2,9 +2,20 @@
 const HOST_ROTATION_RESULTS = ['record_rotation_score', 'complete_rotation'];
 const HOST_ROTATION_SCHEDULE = ['preview_rotation_schedule', 'apply_rotation_schedule',
     'read_draft_rotation_schedule', 'discard_draft_rotation_schedule'];
-const HOST_ACTIONS = new Set(['snapshot', 'confirm', 'save_draw', 'publish_draw', 'qualify', ...HOST_ROTATION_RESULTS, ...HOST_ROTATION_SCHEDULE]);
+const HOST_EVENT_SCHEDULE = ['snapshot', 'save_availability', 'save_schedule', 'publish_schedule'];
+const HOST_ACTIONS = new Set(['confirm', 'save_draw', 'publish_draw', 'qualify', ...HOST_ROTATION_RESULTS, ...HOST_ROTATION_SCHEDULE, ...HOST_EVENT_SCHEDULE]);
+const scheduleSettings = new Set(['centreCourt', 'duration', 'rest', 'finalsTime', 'divisionDays', 'divisionRoles', 'divisionDurations', 'divisionFinalTimes']);
+const missingRpc = error => ['PGRST202', '42883'].includes(error?.code);
 const isRotation = format => ['americano', 'team_americano'].includes(format);
 const CONTEXT_CHANGED = 'Tournament context changed. No further changes were sent.';
+
+function hostScheduleSettings(settings) {
+    const allowed = Object.fromEntries(Object.entries(settings).filter(([key]) => scheduleSettings.has(key)));
+    for (const key of ['divisionDurations', 'divisionFinalTimes']) {
+        if (allowed[key]) allowed[key] = Object.fromEntries(Object.entries(allowed[key]).filter(([, value]) => value != null && value !== ''));
+    }
+    return allowed;
+}
 
 export function createTournamentClient(supabase, { userId, scopeId = 'all', hostEvent, isCurrent = () => true } = {}) {
 async function verifyActor() {
@@ -29,6 +40,7 @@ async function tournamentRpc(name, args = {}) {
         if (name === 'qualify') operation = 'tm_host_group_qualification';
         else if (HOST_ROTATION_RESULTS.includes(name)) operation = 'tm_host_rotation_result';
         else if (HOST_ROTATION_SCHEDULE.includes(name)) operation = 'tm_host_rotation_schedule';
+        else if (HOST_EVENT_SCHEDULE.includes(name)) operation = 'tm_host_schedule';
         else operation = preparingRotation ? 'tm_host_rotation_preparation' : 'tm_host_draw_preparation';
         payload = { p_organisation: hostEvent.organisationId, p_event, p_action: name, p_payload: fields };
     } else if (!['list_events', 'snapshot'].includes(name)) {
@@ -36,9 +48,13 @@ async function tournamentRpc(name, args = {}) {
         if (!userId || scopeId !== 'all') throw new Error('Open Tournament Manager in the all-workspaces scope with your signed-in account before saving.');
         await verifyActor();
     }
-    const { data, error } = await supabase.rpc(operation, payload);
+    let { data, error } = await supabase.rpc(operation, payload);
+    if (hostEvent && name === 'snapshot' && missingRpc(error)) {
+        await verifyActor();
+        ({ data, error } = await supabase.rpc('tm_host_draw_preparation', payload));
+    }
     if (error) {
-        if (error.code === 'PGRST202' || error.code === '42883' || error.code === '42P01') throw new Error('Tournament Manager is unavailable on this connection. Ask an administrator to check the installed tm_* backend.');
+        if (missingRpc(error) || error.code === '42P01') throw new Error('Tournament Manager is unavailable on this connection. Ask an administrator to check the installed tm_* backend.');
         throw new Error(error.message);
     }
     if (data?.error) throw new Error(typeof data.error === 'string' ? data.error : data.error.message || 'Tournament request failed.');
@@ -46,14 +62,16 @@ async function tournamentRpc(name, args = {}) {
         if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
         const receivedEvent = name === 'snapshot' ? data?.event?.id : data?.eventId;
         const matchesAction = name === 'snapshot' ? data?.hostDrawPreparation === true : data?.action === name;
+        const scheduleStatus = { save_availability: 'saved', save_schedule: 'draft', publish_schedule: 'published' }[name];
         if (data?.organisationId !== hostEvent.organisationId || String(receivedEvent) !== String(hostEvent.id) || !matchesAction
             || (args.p_division && args.p_division !== data?.divisionId)
             || (['publish_draw', 'qualify', ...HOST_ROTATION_RESULTS, ...HOST_ROTATION_SCHEDULE].includes(name) && args.p_draw !== data?.drawId)
             || (HOST_ROTATION_SCHEDULE.includes(name) && (!Array.isArray(data?.bookings) || typeof data?.review !== 'string'))
             || (name === 'record_rotation_score' && (args.p_match !== data?.matchId || data?.status !== 'in_progress'))
             || (name === 'complete_rotation' && data?.status !== 'completed')
+            || (scheduleStatus && (data?.status !== scheduleStatus || data?.revision !== args.p_expected + (name === 'publish_schedule' ? 0 : 1)))
             || (name === 'save_draw' && !data?.drawId)) {
-            throw new Error('The host tournament response did not match the reviewed event and draw.');
+            throw new Error('The host tournament response did not match the reviewed event and action.');
         }
     }
     return data;
@@ -88,7 +106,11 @@ return {
     },
     list: () => tournamentRpc('list_events'),
     load: eventId => tournamentRpc('snapshot', { p_event: eventId }),
-    saveSettings: (data, settings, days) => tournamentRpc('save_settings', { p_event: data.event.id, p_expected: data.settingsRevision, p_settings: settings, p_days: days }),
+    saveSettings: (data, settings, days) => tournamentRpc(hostEvent ? 'save_availability' : 'save_settings', {
+        p_event: data.event.id, p_expected: data.settingsRevision, p_days: days,
+        p_settings: hostEvent ? hostScheduleSettings(settings) : settings,
+        ...(hostEvent ? { p_source: data.sourceFingerprint } : {}),
+    }),
     confirm: (data, division, kind, payload) => tournamentRpc('confirm', { p_event: data.event.id, p_division: division, p_kind: kind, p_payload: payload, p_expected: data.confirmations.find(c => c.division_id === division)?.revision || 0 }),
     ...(hostEvent ? {
         readDraftRotationSchedule: (data, draw) => rotationSchedule('read_draft_rotation_schedule', data, draw),
@@ -116,8 +138,15 @@ return {
         p_event: data.event.id, p_draw: draw.id, p_expected: draw.updated_at,
         ...(hostEvent ? { p_draw_token: draw._review_token, rotation: isRotation(draw.format) } : {}),
     }),
-    saveSchedule: (data, plan) => tournamentRpc('save_schedule', { p_event: data.event.id, p_expected: data.schedule?.revision || 0, p_source: data.sourceFingerprint, p_assignments: plan.assignments, p_fixtures: plan.fixtures, p_settings: plan.settings }),
-    publishSchedule: data => tournamentRpc('publish_schedule', { p_event: data.event.id, p_expected: data.schedule.revision }),
+    saveSchedule: (data, plan) => tournamentRpc('save_schedule', {
+        p_event: data.event.id, p_expected: data.schedule?.revision || 0, p_source: data.sourceFingerprint,
+        p_assignments: plan.assignments, p_fixtures: plan.fixtures,
+        p_settings: hostEvent ? hostScheduleSettings(plan.settings) : plan.settings,
+    }),
+    publishSchedule: data => tournamentRpc('publish_schedule', {
+        p_event: data.event.id, p_expected: data.schedule.revision,
+        ...(hostEvent ? { p_source: data.sourceFingerprint } : {}),
+    }),
     result: (data, match, result) => tournamentRpc('record_result', { p_event: data.event.id, p_match: match.id, p_expected: match.updated_at, p_result: result }),
     finalise: (data, division) => tournamentRpc('finalise', { p_event: data.event.id, p_division: division }),
     access: (data, email, capabilities) => tournamentRpc('set_access', { p_event: data.event.id, p_email: email, p_capabilities: capabilities }),

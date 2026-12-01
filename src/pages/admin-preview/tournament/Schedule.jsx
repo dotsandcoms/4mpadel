@@ -5,10 +5,11 @@ import { CalendarDays, LockKeyhole, Send } from 'lucide-react';
 import { generateTournamentSchedule, tournamentFixtures, scheduleIssues, localDay, localTime, localStamp } from './utils/tournament/scheduling';
 import { tournamentWorkflow } from './utils/tournament/workflow';
 import { tournamentDivisionColors as divisionColorMap, divisionTextColor } from './utils/tournament/colors';
+import { canEditCourtAvailability } from './utils/tournament/permissions';
 
 export default function Schedule({ data, client, act, busy, go, href, selectedDivision }) {
     const [assignments, setAssignments] = useState(data.schedule?.assignments || {});
-    const [settings, setSettings] = useState(data.schedule?.settings || data.settings);
+    const [settings, setSettings] = useState({ ...data.settings, ...data.schedule?.settings });
     const [date, setDate] = useState(data.playDays.find(d => d.is_active)?.play_date || '');
     const [selected, setSelected] = useState('');
     const [dirty, setDirty] = useState(false);
@@ -22,7 +23,9 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const selectedMatch = fixtures.find(f => f.id === selected);
     const issues = scheduleIssues({ fixtures, assignments, playDays: days, settings });
     const stale = Boolean(data.schedule && data.schedule.source_fingerprint !== data.sourceFingerprint);
-    const canPublish = workflow.ready && !busy && !dirty && !stale && !issues.length && data.schedule?.status === 'draft';
+    const hasPublicEvent = !data.hostSchedule || data.event.is_visible === true;
+    const canPublish = workflow.ready && hasPublicEvent && !busy && !dirty && !stale && !issues.length && data.schedule?.status === 'draft';
+    const canEditAvailability = canEditCourtAvailability(data.capabilities);
     const generateInitial = () => {
         if (!workflow.canPlanSchedule || data.schedule || !days.length || busy) return;
         return act(async () => {
@@ -75,11 +78,12 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
             {data.capabilities.includes('draws') && <button className="tm-button" onClick={() => go('draws', blocker.divisionId)}>Open draw</button>}
         </div>)}
         {!workflow.rows.length && data.capabilities.includes('settings') && <div><button className="tm-button primary" onClick={() => go('details')}>Add a division</button></div>}
+        {canEditAvailability && !days.length && <div><button className="tm-button" onClick={() => go('details')}>Set court availability</button></div>}
     </section>;
     if (!day) return <section className="tm-panel tm-stack">
         <h2>Set playing days and courts</h2>
         <p className="muted">Add court hours before generating the tournament schedule.</p>
-        {data.capabilities.includes('settings') && <div><button className="tm-button primary" onClick={() => go('details')}>Set court availability</button></div>}
+        {canEditAvailability && <div><button className="tm-button primary" onClick={() => go('details')}>Set court availability</button></div>}
     </section>;
     const startHour = Number(day.start_time.slice(0, 2));
     const firstMinute = startHour * 60 + Number(day.start_time.slice(3, 5));
@@ -104,6 +108,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
             <p>{data.schedule ? 'Publish the remaining division draws to unlock schedule publication.' : 'Plan courts privately while the division draws are in draft.'}</p>
             {data.capabilities.includes('draws') && <div><Link className="tm-button quiet" to={href('draws', workflow.blockers[0].divisionId)}>Review draws</Link></div>}
         </section>}
+        {workflow.ready && !hasPublicEvent && <p className="tm-notice">Make the event public before publishing its schedule.</p>}
         {stale && <div className="tm-notice tm-stack" role="status">
             <p>Draws, results or court availability changed. Rebuild the draft before publishing.</p>
             <div><button className="tm-button" disabled={busy} onClick={rebuild}>Rebuild schedule draft</button></div>
@@ -133,7 +138,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         <div className="tm-field-row">{data.divisions.map(d => <label key={d.id} className="tm-field">{d.name} · final time override<input className="tm-input" type="time" value={settings.divisionFinalTimes?.[d.id] || ''} onChange={e => setSettings(s => ({ ...s, divisionFinalTimes: { ...s.divisionFinalTimes, [d.id]: e.target.value } }))} /><small>Leave blank to use the finals programme. Use separate times when divisions share players.</small></label>)}</div>
         <div className="tm-field-row">{data.divisions.map(d => <label key={d.id} className="tm-field">{d.name} · finals role<SearchableDropdown className="tm-input" value={settings.divisionRoles[d.id] || 'other'} onChange={e => setSettings(s => ({ ...s, divisionRoles: { ...s.divisionRoles, [d.id]: e.target.value } }))}><option value="other">Other division</option><option value="ladies_open">Ladies Open</option><option value="mens_open">Men’s Open</option><option value="mens_advanced">Men’s Advanced</option></SearchableDropdown></label>)}</div>
         <div className="tm-grid">{data.divisions.map(d => <fieldset key={d.id} className="tm-panel"><legend>{d.name} · playing days</legend><p className="muted">No selection allows every playing day.</p>{days.map(day => <label className="tm-check" key={day.play_date}><input type="checkbox" checked={settings.divisionDays?.[d.id]?.includes(day.play_date) || false} onChange={e => setSettings(s => ({ ...s, divisionDays: { ...s.divisionDays, [d.id]: e.target.checked ? [...(s.divisionDays?.[d.id] || []), day.play_date] : (s.divisionDays?.[d.id] || []).filter(date => date !== day.play_date) } }))} />{day.play_date}</label>)}</fieldset>)}</div>
-        <div className="tm-actions"><button className="tm-button primary" disabled={busy || !data.capabilities.includes('settings')} onClick={regenerate}>Apply & regenerate unpinned matches</button>{data.capabilities.includes('settings') && <button className="tm-button" onClick={() => go('details')}>Edit courts & playing hours</button>}</div>
+        <div className="tm-actions"><button className="tm-button primary" disabled={busy || !canEditAvailability} onClick={regenerate}>Apply & regenerate unpinned matches</button>{canEditAvailability && <button className="tm-button" onClick={() => go('details')}>Edit courts & playing hours</button>}</div>
         </div></details>
     </div>;
 }

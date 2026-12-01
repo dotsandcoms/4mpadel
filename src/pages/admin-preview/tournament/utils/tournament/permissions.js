@@ -17,8 +17,10 @@ export const WORKSPACES = [
     ['activity', 'Activity log', null], ['access', 'Access', 'access'],
 ];
 export const can = (capabilities, capability) => capabilities?.includes(capability) || false;
+export const canEditCourtAvailability = capabilities => can(capabilities, 'settings') || can(capabilities, 'host_schedule_settings');
 export const visibleWorkspaces = capabilities => WORKSPACES.filter(([id, , capability]) =>
-    !capability || can(capabilities, capability) || (id === 'results' && can(capabilities, 'corrections')) || (id === 'players' && can(capabilities, 'host_players_review')));
+    !capability || can(capabilities, capability) || (id === 'results' && can(capabilities, 'corrections')) || (id === 'players' && can(capabilities, 'host_players_review'))
+    || (id === 'details' && canEditCourtAvailability(capabilities)));
 export const defaultWorkspace = capabilities => capabilities.length === 1 && capabilities[0] === 'results' ? 'results' : 'overview';
 
 export function eventTournamentWorkspaces(permissions, scopeId, event) {
