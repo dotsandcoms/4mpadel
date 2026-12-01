@@ -10,7 +10,7 @@ import { loadManagedEventCompletions, managedEventStage } from "./admin-preview/
 import { verifyEventOperationAccess } from "./admin-preview/eventOperationAccess.js";
 import EventRankedinDialog from "./admin-preview/EventRankedinDialog.jsx";
 import NativeDrawOperationsDialog from './admin-preview/NativeDrawOperationsDialog.jsx';
-import { canReadPublishedNativeDraw } from './admin-preview/nativeDrawOperations.js';
+import { canReadPublishedNativeDraw, canScoreNativeDraw } from './admin-preview/nativeDrawOperations.js';
 import EventDrawWorkspace, { currentDrawForDivision } from './admin-preview/EventDrawWorkspace.jsx';
 import { isAvailableSolo } from "../utils/pairEventEntries.js";
 import EventRemovalDialog from "./admin-preview/EventRemovalDialog.jsx";
@@ -1016,7 +1016,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     onOpenHelp={canOpen('help') ? () => go('help', { event: activeEvent }) : undefined}
     onOpenPayouts={canOpen('payouts') && activeEvent.organisation_id ? () => go('payouts', { event: activeEvent }) : undefined}
     onOpenFinance={canOpen('reports') ? () => go('reports') : undefined}
-    tournamentWorkspaces={canPrepareHostDraw ? ['draws', 'schedule'] : session && !localFixture ? eventTournamentWorkspaces(permissions, scope.id, activeEvent) : []}
+    tournamentWorkspaces={canPrepareHostDraw ? ['draws', 'schedule', ...(data.draws.some(canScoreNativeDraw) ? ['results'] : [])] : session && !localFixture ? eventTournamentWorkspaces(permissions, scope.id, activeEvent) : []}
     onOpenTournament={canPrepareHostDraw ? (division, workspace) => go('event', { event: activeEvent, division: division?.id, workspace, hostDraw: true })
       : canOpen('tournaments') ? (division, workspace) => go('tournaments', { event: activeEvent, division: division?.id, workspace }) : undefined}
     onRefresh={data.reload} />;

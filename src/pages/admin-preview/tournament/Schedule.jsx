@@ -7,7 +7,7 @@ import { tournamentWorkflow } from './utils/tournament/workflow';
 import { tournamentDivisionColors as divisionColorMap, divisionTextColor } from './utils/tournament/colors';
 import { canEditCourtAvailability } from './utils/tournament/permissions';
 
-export default function Schedule({ data, client, act, busy, go, href, selectedDivision }) {
+export default function Schedule({ data, client, act, busy, go, href, selectedDivision, hostResults }) {
     const [assignments, setAssignments] = useState(data.schedule?.assignments || {});
     const [settings, setSettings] = useState({ ...data.settings, ...data.schedule?.settings });
     const [date, setDate] = useState(data.playDays.find(d => d.is_active)?.play_date || '');
@@ -107,7 +107,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
             <div><h2>Tournament schedule</h2><p className="muted">{settings.duration} min matches · {settings.rest} min rest · SAST · all divisions included</p></div>
             <div className="tm-actions">
                 {data.schedule && <span className={'tm-status ' + (data.schedule.status === 'published' && !dirty ? 'done' : '')}>{dirty ? 'Unsaved moves' : data.schedule.status === 'published' ? 'Published' : 'Private draft'}</span>}
-                {data.schedule?.status === 'published' && !dirty && data.capabilities.some(c => ['results', 'corrections'].includes(c)) && <button className="tm-button primary" onClick={() => go('results')}>Open results</button>}
+                {data.schedule?.status === 'published' && !dirty && (hostResults || data.capabilities.some(c => ['results', 'corrections'].includes(c))) && <button className="tm-button primary" onClick={() => go('results')}>Open results</button>}
                 {dirty && <button className="tm-button" disabled={busy || stale || issues.length > 0} onClick={() => act(() => client.saveSchedule(data, { assignments, fixtures, settings }), 'Private changes saved')}>Save draft</button>}
                 {data.schedule?.status === 'draft' && <button className="tm-button primary" disabled={!canPublish} onClick={() => {
                     if (window.confirm('Publish this reviewed schedule to the public court calendar?')) act(() => client.publishSchedule(data), 'Schedule published to the public court calendar');

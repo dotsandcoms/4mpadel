@@ -342,13 +342,13 @@ export async function saveNativeDrawOperation({ client, event, draw, operation, 
 
 export const validNativeLiveMatch = match => Boolean(match?.entry_one_id && match.entry_two_id && liveStatuses.includes(match.status));
 
-async function saveNativeMatchResult({ client, event, draw, operation, onAttempt, scopeId, isCurrent }) {
+export async function saveNativeMatchResult({ client, event, draw, operation, onAttempt, scopeId, isCurrent }) {
   const { match, score } = operation;
   if (!isCurrent() || !canScoreNativeMatch(draw, match)) throw new Error('Choose a match in this published draw.');
   const organisationId = organisationDrawScope(scopeId);
   const main = draw.draw_kind === 'main';
   const action = main ? 'native_record_reviewed_main_result' : 'native_record_reviewed_plate_result';
-  onAttempt();
+  onAttempt?.();
   const { data, error } = await client.rpc(action, {
     p_organisation_id: organisationId, p_event_id: event.id, p_draw_id: draw.id, p_expected_draw: draw.updated_at,
     p_match_id: match.id, p_expected_match: match.updated_at, p_result: score,

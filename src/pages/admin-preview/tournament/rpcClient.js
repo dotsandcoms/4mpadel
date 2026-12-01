@@ -1,3 +1,7 @@
+import { canScoreNativeMatch, saveNativeMatchResult } from '../nativeDrawOperations.js';
+import { saveOrganisationDrawOperation } from '../nativeOrganisationDraw.js';
+import { canCompleteNativeDraw, nativeCompletionReview } from '../nativeDrawLifecycle.js';
+
 // Exact current MAIN tm_* contracts, isolated from the legacy admin.
 const HOST_ROTATION_RESULTS = ['record_rotation_score', 'complete_rotation'];
 const HOST_ROTATION_SCHEDULE = ['preview_rotation_schedule', 'apply_rotation_schedule',
@@ -74,6 +78,29 @@ async function openingPairing(snapshot, draw, action, payload = {}) {
         throw new Error('The saved draw version could not be confirmed. Refresh the tournament.');
     }
     return receipt;
+}
+
+async function hostDrawOperation(snapshot, draw, operation) {
+    const { event, matches } = snapshot;
+    if (!hostEvent || !userId || scopeId !== `org:${hostEvent.organisationId}`
+        || String(event.id) !== String(hostEvent.id) || String(draw.event_id) !== String(event.id)
+        || event.is_visible !== true || snapshot.hostDrawPreparation !== true || snapshot.organisationId !== hostEvent.organisationId
+        || !snapshot.divisions.some(division => division.id === draw.division_id && division.is_active !== false)
+        || !snapshot.draws.some(current => current.id === draw.id && current.updated_at === draw.updated_at && current.status === draw.status)) {
+        throw new Error('Open this published draw in its authorised organisation workspace.');
+    }
+    if (operation.match && (!canScoreNativeMatch(draw, operation.match) || !matches.some(match =>
+        match.id === operation.match.id && match.draw_id === draw.id && match.updated_at === operation.match.updated_at))) {
+        throw new Error('The reviewed match changed. Refresh the tournament and review it again.');
+    }
+    await verifyActor();
+    const context = { client: supabase, event, draw, operation, scopeId, isCurrent };
+    try {
+        return await (operation.type === 'match-result' ? saveNativeMatchResult(context) : saveOrganisationDrawOperation(context));
+    } catch (error) {
+        if (missingRpc(error)) throw new Error('Organiser results editing is unavailable on this connection.');
+        throw error;
+    }
 }
 
 async function tournamentRpc(name, args = {}) {
@@ -164,6 +191,18 @@ return {
     }),
     confirm: (data, division, kind, payload) => tournamentRpc('confirm', { p_event: data.event.id, p_division: division, p_kind: kind, p_payload: payload, p_expected: data.confirmations.find(c => c.division_id === division)?.revision || 0 }),
     ...(hostEvent ? {
+        saveHostScore: (data, draw, match, score) => hostDrawOperation(data, draw, { type: 'match-result', match, score }),
+        startHostMatch: (data, draw, match) => {
+            if (!['scheduled', 'pending'].includes(match.status)) throw new Error('Choose a match that is ready to start.');
+            return hostDrawOperation(data, draw, { type: 'live', match });
+        },
+        completeHostDraw: (data, draw) => {
+            const matches = data.matches.filter(match => match.draw_id === draw.id);
+            if (draw.draw_kind !== 'main' || !canCompleteNativeDraw(draw, matches)) {
+                throw new Error('Resolve every match and review the draw before completing it.');
+            }
+            return hostDrawOperation(data, draw, { type: 'complete', matches: nativeCompletionReview(matches) });
+        },
         readDraftRotationSchedule: (data, draw) => rotationSchedule('read_draft_rotation_schedule', data, draw),
         discardDraftRotationSchedule: (data, draw) => rotationSchedule('discard_draft_rotation_schedule', data, draw),
         previewRotationSchedule: (data, draw, minutes, rest) => rotationSchedule('preview_rotation_schedule', data, draw, minutes, rest),

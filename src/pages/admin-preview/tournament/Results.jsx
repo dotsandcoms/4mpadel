@@ -9,14 +9,24 @@ import { generateElimination } from './utils/tournament/draws';
 import { teamAmericanoStandings } from './utils/teamAmericano';
 import { canReviewNativeRanking } from '../nativeDrawRanking.js';
 import { NativeDrawRankingDialog } from '../NativeDrawRankingReview.jsx';
+import { canScoreNativeMatch, hasNativeMatchResult } from '../nativeDrawOperations.js';
+import { canCompleteNativeDraw } from '../nativeDrawLifecycle.js';
+import NativeMatchResult, { NativeMatchResultReview } from '../NativeMatchResult.jsx';
+import { matchScoreText } from '../../../utils/matchResult.js';
+import '../EventPaymentDialog.css';
 
-export default function Results({ data, client, act, busy, saving, error, rankingAccess, selectedDivision, go }) {
+export default function Results({ data, client, act, busy, saving, error, rankingAccess, selectedDivision, go, host = false }) {
     const includesDivision = id => selectedDivision == null || String(id) === String(selectedDivision);
     const workflow = tournamentWorkflow(data);
-    const [mode, setMode] = useState(() => workflow.phase === 'Complete' ? 'results' : 'live');
+    const hostCompleted = host && workflow.rows.length > 0 && workflow.rows.every(({ main }) => main?.status === 'completed');
+    const [mode, setMode] = useState(() => workflow.phase === 'Complete' || hostCompleted ? 'results' : 'live');
     const [selected, setSelected] = useState(null);
     const [ranking, setRanking] = useState(null);
-    const publicDraws = data.draws.filter(draw => PUBLISHED.includes(draw.status));
+    const activeDivisions = new Set(workflow.rows.map(({ division }) => division.id));
+    const publicDraws = data.draws.filter(draw => PUBLISHED.includes(draw.status) && (!host || activeDivisions.has(draw.division_id)));
+    const hostEditable = host && data.event.is_visible === true;
+    const drawById = new Map(publicDraws.map(draw => [draw.id, draw]));
+    const groupQualificationStarted = new Set(data.matches.filter(match => match.stage === 'knockout').map(match => match.draw_id));
     const fixtures = tournamentFixtures({ ...data, draws: publicDraws }).filter(f => !f.virtual && includesDivision(f.division_id));
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
     const canEnter = data.capabilities.includes('results');
@@ -24,18 +34,34 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     const hasPlayers = fixture => Boolean(fixture.americano_fixture_key || (fixture.entry_one_id && fixture.entry_two_id));
     const upcoming = fixtures.filter(f => hasPlayers(f) && ['pending', 'scheduled'].includes(f.status))
         .sort((a, b) => String(a.scheduled_start || 'z').localeCompare(String(b.scheduled_start || 'z'))).slice(0, 12);
-    const row = f => <article key={f.id} className="tm-live-card" style={{ '--division-color': colours.get(f.division_id)?.color }}>
-        <div className="tm-between"><strong>{f.court_name || 'Court TBC'}</strong><span className={'tm-status ' + (f.status === 'in_progress' ? 'done' : '')}>{f.status === 'in_progress' ? 'Live' : f.status.replaceAll('_', ' ')}</span></div>
-        <div><small>{data.divisions.find(d => d.id === f.division_id)?.name} · {f.round_label}</small><h3 style={{ marginTop: 6 }}>{f.label}</h3></div>
-        {RESOLVED.includes(f.status) && <strong>{data.sets.filter(s => s.match_id === f.id).sort((a, b) => a.set_number - b.set_number).map(s => `${s.entry_one_games}–${s.entry_two_games}`).join('  ·  ') || data.draws.find(d => d.id === f.draw_id)?.scoring_rules?.americano?.fixtures.find(m => m.id === f.americano_fixture_key)?.score?.join('–') || f.result_type}</strong>}
-        <div className="tm-between"><small>{f.scheduled_start ? localTime(f.scheduled_start) + ' SAST' : 'Time TBC'}</small><div className="tm-actions">
-            {canEnter && ['pending', 'scheduled'].includes(f.status) && hasPlayers(f) && <button className="tm-button quiet" disabled={busy} onClick={() => act(() => client.result(data, f, { kind: 'live' }), 'Match started')}><Play size={12} />Start</button>}
-            {(canEnter || corrections) && hasPlayers(f) && (RESOLVED.includes(f.status) ? corrections : canEnter) && <button className="tm-button" disabled={busy} onClick={() => setSelected(f)}><Plus size={13} />{RESOLVED.includes(f.status) ? 'Correct result' : 'Enter result'}</button>}
-        </div></div>
-    </article>;
+    const row = f => {
+        const draw = drawById.get(f.draw_id);
+        const correct = RESOLVED.includes(f.status);
+        const lockedGroup = host && f.stage === 'group' && hasNativeMatchResult(f) && groupQualificationStarted.has(f.draw_id);
+        const hostCanScore = hostEditable && canScoreNativeMatch(draw, f) && !lockedGroup;
+        const canStart = (host ? hostCanScore : canEnter && hasPlayers(f)) && ['pending', 'scheduled'].includes(f.status);
+        const canScore = host ? hostCanScore : hasPlayers(f) && (correct ? corrections : canEnter);
+        return <article key={f.id} className="tm-live-card" style={{ '--division-color': colours.get(f.division_id)?.color }}>
+            <div className="tm-between"><strong>{f.court_name || 'Court TBC'}</strong><span className={'tm-status ' + (f.status === 'in_progress' ? 'done' : '')}>{f.status === 'in_progress' ? 'Live' : f.status.replaceAll('_', ' ')}</span></div>
+            <div><small>{data.divisions.find(d => d.id === f.division_id)?.name} · {f.round_label}</small><h3 style={{ marginTop: 6 }}>{f.label}</h3></div>
+            {host && !f.americano_fixture_key
+                ? <strong>{matchScoreText(f, data.sets)}</strong>
+                : correct && <strong>{data.sets.filter(s => s.match_id === f.id).sort((a, b) => a.set_number - b.set_number).map(s => `${s.entry_one_games}–${s.entry_two_games}`).join('  ·  ') || draw?.scoring_rules?.americano?.fixtures.find(m => m.id === f.americano_fixture_key)?.score?.join('–') || f.result_type}</strong>}
+            {lockedGroup && <small>Group result locked after elimination qualification.</small>}
+            <div className="tm-between"><small>{f.scheduled_start ? localTime(f.scheduled_start) + ' SAST' : 'Time TBC'}</small><div className="tm-actions">
+                {canStart && <button className="tm-button quiet" disabled={busy} onClick={() => act(() => host
+                    ? client.startHostMatch(data, draw, f) : client.result(data, f, { kind: 'live' }), 'Match started')}><Play size={12} />Start</button>}
+                {canScore && <button className="tm-button" disabled={busy} onClick={() => setSelected({ draw, match: f })}><Plus size={13} />{correct ? 'Correct result' : 'Enter result'}</button>}
+                {hostEditable && f.americano_fixture_key && <button className="tm-button quiet" onClick={() => go('draws', f.division_id)}>Open rotation scores</button>}
+            </div></div>
+        </article>;
+    };
     return <div className="tm-stack">
         <div className="tm-between"><div><h2>Tournament live & results</h2><p className="muted">Enter a result once. Brackets and standings update together. Refreshes every 15 seconds.</p></div><div className="tm-actions"><button className={'tm-button ' + (mode === 'live' ? 'primary' : '')} onClick={() => setMode('live')}>Live courts</button><button className={'tm-button ' + (mode === 'results' ? 'primary' : '')} onClick={() => setMode('results')}>Results & standings</button><SearchableDropdown className="tm-input" aria-label="Filter results by division" value={selectedDivision ?? 'all'} onChange={e => go('results', e.target.value === 'all' ? null : e.target.value)}><option value="all">All divisions</option>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></div></div>
-        {mode === 'results' && corrections && <section className="tm-panel">
+        {host && !hostEditable && <p className="tm-notice" role="status">Make the event public to record results.</p>}
+        {host && mode === 'results' && <HostDrawCompletion data={data} draws={publicDraws.filter(draw => includesDivision(draw.division_id) && draw.draw_kind === 'main')}
+            editable={hostEditable} busy={busy} onComplete={draw => act(() => client.completeHostDraw(data, draw), 'Draw marked complete')} />}
+        {!host && mode === 'results' && corrections && <section className="tm-panel">
             <h3>Review & finalise divisions</h3>
             {workflow.rows.filter(row => row.published && includesDivision(row.division.id)).map(row => {
                 const { division, main, games, resolved, complete, finalised } = row;
@@ -62,12 +88,78 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 const standings = rotation ? (rotation.variant === 'team' ? teamAmericanoStandings(rotation) : americanoStandings(rotation)) : data.standings.filter(s => s.draw_id === draw.id);
                 return standings.length > 0 && <section key={draw.id} className="tm-panel"><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3><div className="tm-table-wrap"><table><thead><tr><th>Position</th><th>Player / team</th><th>Played</th><th>Points</th></tr></thead><tbody>{standings.map(s => <tr key={s.id || s.entry_id}><td>{s.position}{s.requires_manual_resolution ? ' · Review tie' : ''}</td><td>{s.name || data.entries.find(e => e.id === s.entry_id)?.team_name}</td><td>{s.played}</td><td>{s.points ?? s.standings_points}</td></tr>)}</tbody></table></div></section>;
             })}
-            {data.capabilities.includes('draws') && publicDraws.filter(d => includesDivision(d.division_id) && d.format === 'group_knockout' && !data.matches.some(m => m.draw_id === d.id && m.stage === 'knockout')).map(draw => <section className="tm-panel tm-stack" key={draw.id}><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Elimination phase</h3><p className="muted">When all group matches are resolved, create the elimination bracket from the final standings. Reserved court times carry over.</p><button className="tm-button primary" disabled={busy || !data.matches.filter(m => m.draw_id === draw.id).every(m => RESOLVED.includes(m.status))} onClick={() => act(() => client.qualify(data, draw, generateElimination(data, draw)), 'Elimination matches created from group standings')}>Create elimination phase</button></section>)}
+            {data.capabilities.includes('draws') && publicDraws.filter(d => includesDivision(d.division_id) && d.format === 'group_knockout' && !data.matches.some(m => m.draw_id === d.id && m.stage === 'knockout')).map(draw => <section className="tm-panel tm-stack" key={draw.id}><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Elimination phase</h3><p className="muted">When all group matches are resolved, create the elimination bracket from the final standings. Reserved court times carry over.</p><button className="tm-button primary" disabled={busy || !data.matches.filter(m => m.draw_id === draw.id).every(m => RESOLVED.includes(m.status))}
+                onClick={() => host ? go('draws', draw.division_id) : act(() => client.qualify(data, draw, generateElimination(data, draw)), 'Elimination matches created from group standings')}>
+                {host ? 'Review elimination qualification' : 'Create elimination phase'}</button></section>)}
         </>}
         {rankingAccess && ranking && <NativeDrawRankingDialog {...rankingAccess} {...ranking} onClose={() => setRanking(null)} />}
-        {selected && <ResultDialog error={error} data={data} match={selected} busy={busy} saving={saving} onClose={() => setSelected(null)} onSubmit={async result => { if (await act(() => client.result(data, selected, result), 'Result saved')) setSelected(null); }} />}
+        {selected && (host
+            ? <HostResultDialog data={data} {...selected} busy={busy} saving={saving} error={error} onClose={() => setSelected(null)}
+                onConfirm={async score => {
+                    const message = score.kind === 'live' ? 'Live score saved' : hasNativeMatchResult(selected.match) ? 'Result corrected' : 'Result saved';
+                    const saved = await act(() => client.saveHostScore(data, selected.draw, selected.match, score), message);
+                    if (saved) setSelected(null);
+                    return saved;
+                }} />
+            : <ResultDialog error={error} data={data} match={selected.match} busy={busy} saving={saving} onClose={() => setSelected(null)}
+                onSubmit={async result => { if (await act(() => client.result(data, selected.match, result), 'Result saved')) setSelected(null); }} />)}
     </div>;
 }
+
+function HostDrawCompletion({ data, draws, editable, busy, onComplete }) {
+    const fixedDraws = draws.filter(draw => ['knockout', 'group_only', 'group_knockout'].includes(draw.format));
+    if (!fixedDraws.length) return null;
+    return <section className="tm-panel"><h3>Review draw completion</h3>
+        {fixedDraws.map(draw => {
+            const division = data.divisions.find(row => row.id === draw.division_id);
+            const matches = data.matches.filter(match => match.draw_id === draw.id);
+            const resolved = matches.filter(match => RESOLVED.includes(match.status)).length;
+            return <div className="tm-list-item" key={draw.id}>
+                <div><strong>{division.name}</strong><p className="muted">{resolved} / {matches.length} matches resolved</p></div>
+                {draw.status === 'completed' ? <span className="tm-status done">Draw complete</span>
+                    : editable && <button className="tm-button" disabled={busy || !canCompleteNativeDraw(draw, matches)} onClick={() => {
+                        if (window.confirm(`Mark the ${division.name} draw complete after reviewing all results?`)) onComplete(draw);
+                    }}><Trophy size={13} />Mark draw complete</button>}
+            </div>;
+        })}
+    </section>;
+}
+
+function HostResultDialog({ data, draw, match, busy, saving, error, onClose, onConfirm }) {
+    const dialog = useRef(null);
+    const [review, setReview] = useState(null);
+    const [draft, setDraft] = useState(null);
+    const [failed, setFailed] = useState(false);
+    const savedSets = data.sets.filter(set => set.match_id === match.id);
+    useEffect(() => {
+        const node = dialog.current;
+        const trigger = document.activeElement;
+        node.showModal();
+        return () => { node.close(); trigger?.focus(); };
+    }, []);
+    return <dialog className="ap-payment-dialog" ref={dialog} aria-labelledby="host-result-title"
+        onCancel={event => { if (saving) event.preventDefault(); else onClose(); }}>
+        <header><div><h2 id="host-result-title">{review?.heading || match.label}</h2>{review && <p>{match.label}</p>}</div>
+            <button type="button" className="tm-button quiet" disabled={saving} onClick={onClose}>Close</button></header>
+        <form onSubmit={async event => {
+            event.preventDefault();
+            if (review && !busy) setFailed(!await onConfirm(review.score));
+        }}>
+            {review ? <>
+                <NativeMatchResultReview action={review} entries={data.entries} />
+                {failed && <p role="alert">{error}</p>}
+                <footer>
+                    <button type="button" className="tm-button quiet" disabled={saving} onClick={() => {
+                        setDraft(review.draft); setReview(null); setFailed(false);
+                    }}>Edit score</button>
+                    <button className="tm-button primary" type="submit" disabled={busy}>{saving ? 'Saving…' : 'Save reviewed score'}</button>
+                </footer>
+            </> : <NativeMatchResult draw={draw} match={{ ...match, score_sets: savedSets }} entries={data.entries} previous={draft}
+                onCancel={onClose} onReview={setReview} />}
+        </form>
+    </dialog>;
+}
+
 function ResultDialog({ data, match, busy, saving, error, onClose, onSubmit }) {
     const ref = useRef(null);
     const draw = data.draws.find(d => d.id === match.draw_id);

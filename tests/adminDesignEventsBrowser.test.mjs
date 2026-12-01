@@ -105,7 +105,7 @@ before(async () => {
             window.calls = [];
             const verifyAccess = async () => ({ event });
             const client = {
-                auth:{ getUser: async () => ({ data:{ user:session.user } }) },
+                auth:{ getUser: async () => ({ data:{ user:window.hostResultSignedOut ? null : session.user } }) },
                 rpc(name,args) {
                     window.calls.push([name,args]);
                     const request = (async()=>{
@@ -117,13 +117,42 @@ before(async () => {
                         return {error:{message:'Current owner or admin access to the host organisation is required.'}};
                     }
                     if (name==='native_manage_organisation_draw') {
+                        if (window.kind.startsWith('host-results-')) {
+                            const draw=hostTournament.draws.find(row=>row.id===args.p_draw_id && row.status!=='draft');
+                            const match=hostTournament.matches.find(row=>row.id===args.p_match_id && row.draw_id===draw?.id);
+                            if (!draw || draw.updated_at!==args.p_expected_draw || args.p_organisation_id!=='org-a' ||
+                                Number(args.p_event_id)!==505) return {error:{message:'Draw changed'}};
+                            if (args.p_action==='live' && match?.updated_at===args.p_expected_match) {
+                                match.status='in_progress';
+                                match.updated_at='host-match-live';
+                            } else if (args.p_action==='complete' && draw.status!=='completed' &&
+                                args.p_matches['host-results-match']?.[1]===hostTournament.matches[0].updated_at) {
+                                draw.status='completed';
+                                draw.updated_at='host-draw-complete';
+                            } else return {error:{message:'The match review changed'}};
+                        }
                         return {data:{organisation_id:args.p_organisation_id,event_id:args.p_event_id,draw_id:args.p_draw_id,
                             match_id:args.p_match_id,action:args.p_action,status:args.p_action==='complete'?'completed':'in_progress',featured:true}};
                     }
                     if (['native_record_reviewed_plate_result','native_record_reviewed_main_result'].includes(name)) {
                         const status = { live:'in_progress', played:'completed', walkover:'walkover', withdrawal:'walkover', retirement:'retired' }[args.p_result.kind];
+                        let updated='match-v2';
+                        if (window.kind.startsWith('host-results-')) {
+                            const draw=hostTournament.draws.find(row=>row.id===args.p_draw_id && row.status!=='draft');
+                            const match=hostTournament.matches.find(row=>row.id===args.p_match_id && row.draw_id===draw?.id);
+                            if (window.hostResultStale && match) {
+                                window.hostResultStale=false;
+                                match.updated_at='host-match-external';
+                            }
+                            if (!draw || draw.updated_at!==args.p_expected_draw || !match || match.updated_at!==args.p_expected_match
+                                || args.p_organisation_id!=='org-a' || Number(args.p_event_id)!==505) {
+                                return {error:{message:'The reviewed match changed'}};
+                            }
+                            updated='host-score-'+window.calls.length;
+                            Object.assign(match,{status,updated_at:updated,winner_entry_id:args.p_result.winner,result_summary:args.p_result.summary});
+                        }
                         return {data:{organisation_id:args.p_organisation_id,event_id:args.p_event_id,draw_id:args.p_draw_id,
-                            match_id:args.p_match_id,status,winner_entry_id:args.p_result.winner,updated_at:'match-v2'}};
+                            match_id:args.p_match_id,status,winner_entry_id:args.p_result.winner,updated_at:updated}};
                     }
                     if (name==='native_manage_organisation_draw_plate') {
                         const scope={organisation_id:args.p_organisation_id,event_id:args.p_event_id,
@@ -451,7 +480,8 @@ before(async () => {
                         hostEvent={{id:505,organisationId:'org-a'}} /> :
                     <EventDrawWorkspace event={generatorEvent} divisions={generator.divisions} draws={hostTournament.draws}
                         registrationCount={d=>hostTournament.registrations.filter(r=>r.division_id===d.id).length}
-                        tournamentWorkspaces={window.kind.startsWith('host-schedule-') ? ['draws','schedule'] : ['draws']}
+                        tournamentWorkspaces={window.kind.startsWith('host-results-') ? ['draws','schedule','results']
+                            : window.kind.startsWith('host-schedule-') ? ['draws','schedule'] : ['draws']}
                         onOpenTournament={open} onDrawDetails={()=>{}} />}</>;
             }
             function Fixture({ kind }) {
@@ -560,6 +590,24 @@ before(async () => {
                         hostTournament.registrations.push(...[5,6].map(n=>({id:'solo-'+n,division_id:generatorDivision.id,
                             full_name:'Individual '+n,email:'solo-'+n+'@example.invalid',payment_status:'paid',status:'registered'})));
                         hostTournament.players.push(...hostTournament.registrations.slice(2).map(row=>({email:row.email,license_type:'full'})));
+                    }
+                    return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
+                }
+                if (kind.startsWith('host-results-')) {
+                    if (!hostTournament.hostSchedule) {
+                        const stored={id:'host-results-draw',event_id:505,division_id:generatorDivision.id,
+                            status:'published',format:'knockout',draw_kind:'main',updated_at:'host-results-draw-v1',
+                            scoring_rules:{sets_to_win:2}};
+                        Object.assign(hostTournament,{hostSchedule:true,privateSchedulePlanning:true,privateScheduleBlockers:[],
+                            capabilities:[...hostTournament.capabilities,'schedule','host_schedule_settings'],
+                            event:{...generatorEvent,is_visible:kind!=='host-results-hidden',end_date:generatorEvent.start_date},
+                            sourceFingerprint:'host-results-source',playDays:tournament.playDays,
+                            schedule:{revision:1,status:'published',source_fingerprint:'host-results-source',assignments:{'host-results-match':booking}},
+                            draws:[stored,{...stored,id:'host-results-draft',division_id:generatorSecond.id,status:'draft'}],
+                            entries:tournament.entries.map(row=>({...row,draw_id:stored.id})),
+                            matches:[{...tournamentMatch,id:'host-results-match',draw_id:stored.id,status:'scheduled',updated_at:'host-match-v1'},
+                                {...tournamentMatch,id:'host-private-other-match',draw_id:'host-results-draft',round_label:'Private fixture'}],
+                        });
                     }
                     return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
                 }
@@ -1584,7 +1632,7 @@ test('host enters group and knockout results from Event Manager and cannot corre
             assert.match(await page.$eval('dialog', node => node.textContent), /Winner · First Pair/);
             assert.deepEqual(await writes(page), []);
             await clickText(page, 'Confirm draw action');
-            await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent.includes('Match result saved'));
+            await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent.includes('Match result saved'), { polling: 50 });
             assert.deepEqual(await writes(page), [['native_record_reviewed_main_result', {
                 p_organisation_id:'org-a',p_event_id:11,p_draw_id:'draw-a',p_expected_draw:'draw-v1',
                 p_match_id:match,p_expected_match:'match-v1',p_result:{ kind:'played',winner:'tm-1',summary:[2,1],sets:[] },
@@ -1784,7 +1832,7 @@ test('an organisation host sets court hours, keeps the timetable private and pub
         await page.$eval('.tm-body input[type=number]', input => { input.focus(); input.select(); });
         await page.keyboard.type('2');
         await clickText(page, 'Save availability');
-        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('court availability saved'));
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('court availability saved'), { polling: 50 });
         await clickText(page, 'Open court schedule');
         await clickText(page, 'Generate private schedule');
         await page.waitForSelector('.tm-match-card');
@@ -1816,6 +1864,91 @@ test('an organisation host sets court hours, keeps the timetable private and pub
         assert.ok(finalWrites.every(([, args]) => args.p_organisation === 'org-a' && String(args.p_event) === '505'));
         assert.deepEqual(finalWrites.at(-1), ['tm_host_schedule',{p_organisation:'org-a',p_event:505,p_action:'publish_schedule',
             p_payload:{p_expected:1,p_source:'host-draw-public'}}]);
+    } finally { await page.close(); }
+});
+
+test('an organiser goes from a published court schedule through reviewed scoring and draw completion', async () => {
+    const page = await open('host-results-workflow');
+    try {
+        await clickText(page, 'Open court schedule');
+        await clickText(page, 'Open results');
+        await page.waitForSelector('.tm-live-card');
+        assert.doesNotMatch(await page.$eval('.tm-body', main => main.textContent), /Private fixture/);
+        await clickText(page, 'Start');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Match started'), { polling: 50 });
+        await clickText(page, 'Enter result');
+        await page.select('section[aria-label="Enter match result"] label:nth-of-type(2) select', 'sets');
+        const fields = await page.$$('section[aria-label="Enter match result"] input');
+        await fields[0].type('2');
+        await fields[1].type('1');
+        await clickText(page, 'Review result');
+        assert.match(await page.$eval('dialog', dialog => dialog.textContent), /Winner · First Pair/);
+        assert.equal(await page.evaluate(() => window.calls.some(([name]) => name === 'native_record_reviewed_main_result')), false);
+        await clickText(page, 'Save reviewed score');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Result saved'), { polling: 50 });
+        await clickText(page, 'Results & standings');
+        assert.match(await page.$eval('.tm-live-card', card => card.textContent), /2–1 sets/);
+        await clickText(page, 'Correct result');
+        await clickText(page, 'Review correction');
+        assert.match(await page.$eval('dialog [role=alert]', alert => alert.textContent), /Enter a correction reason/);
+        await page.type('dialog textarea', 'Checked against the court sheet');
+        await clickText(page, 'Review correction');
+        await clickText(page, 'Save reviewed score');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Result corrected'), { polling: 50 });
+        assert.equal(await page.$$eval('button', buttons => buttons.some(button => /Award ranking|Finalise division/.test(button.textContent))), false);
+        page.once('dialog', dialog => dialog.accept());
+        await clickText(page, 'Mark draw complete');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Draw marked complete'), { polling: 50 });
+        const writes = await page.evaluate(() => window.calls.filter(([name]) => name.startsWith('native_')));
+        assert.deepEqual(writes.map(([name]) => name), [
+            'native_manage_organisation_draw','native_record_reviewed_main_result','native_record_reviewed_main_result','native_manage_organisation_draw',
+        ]);
+        assert.deepEqual(writes[1][1], {
+            p_organisation_id:'org-a',p_event_id:505,p_draw_id:'host-results-draw',p_expected_draw:'host-results-draw-v1',
+            p_match_id:'host-results-match',p_expected_match:'host-match-live',
+            p_result:{kind:'played',winner:'tm-1',summary:[2,1],sets:[]},
+        });
+        assert.equal(writes[2][1].p_result.reason, 'Checked against the court sheet');
+        assert.match(writes[3][1].p_matches['host-results-match'][1], /^host-score-/);
+        assert.equal(writes[3][1].p_matches['host-private-other-match'], undefined);
+        assert.equal(writes[3][1].p_action, 'complete');
+    } finally { await page.close(); }
+});
+
+test('host Results requires a fresh match review and blocks a changed signed-in actor', async () => {
+    const page = await open('host-results-stale');
+    const scoreWrites = () => page.evaluate(() => window.calls.filter(([name]) => name === 'native_record_reviewed_main_result'));
+    const reviewWalkover = async () => {
+        await clickText(page, 'Enter result');
+        await page.select('section[aria-label="Enter match result"] label select', 'walkover');
+        await page.select('section[aria-label="Enter match result"] label:nth-of-type(2) select', '1');
+        await clickText(page, 'Review result');
+    };
+    try {
+        await clickText(page, 'Open results');
+        await reviewWalkover();
+        await page.evaluate(() => { window.hostResultStale=true; });
+        await clickText(page, 'Save reviewed score');
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('The reviewed match changed'));
+        assert.equal((await scoreWrites()).length,1);
+        await clickText(page, 'Close');
+        await clickText(page, 'Refresh');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Tournament refreshed'));
+        await reviewWalkover();
+        await page.evaluate(() => { window.hostResultSignedOut=true; });
+        await clickText(page, 'Save reviewed score');
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('signed-in account changed'));
+        assert.equal((await scoreWrites()).length,1);
+    } finally { await page.close(); }
+});
+
+test('host Results displays a hidden event without offering scoring writes', async () => {
+    const page = await open('host-results-hidden');
+    try {
+        await clickText(page, 'Open results');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Make the event public'), { polling: 50 });
+        assert.equal(await page.$$eval('button', buttons => buttons.some(button => /^(Enter result|Start)$/.test(button.textContent))), false);
+        assert.equal(await page.evaluate(() => window.calls.some(([name]) => name.startsWith('native_'))), false);
     } finally { await page.close(); }
 });
 

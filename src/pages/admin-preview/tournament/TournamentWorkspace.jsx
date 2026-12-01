@@ -10,6 +10,7 @@ import { tournamentDivisionColors as divisionColorMap } from './utils/tournament
 import Preparation from './Preparation';
 import Schedule from './Schedule';
 import Results from './Results';
+import { canScoreNativeDraw } from '../nativeDrawOperations.js';
 import './TournamentWorkspace.css';
 
 const PHASES = ['Setup', 'Prepare', 'Schedule', 'Live', 'Complete'];
@@ -103,8 +104,12 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
         return '?' + next.toString();
     };
     const caps = data?.capabilities || [];
-    const hostTabs = data?.hostSchedule === true ? ['players', 'divisions', 'draws', 'schedule', 'details'] : ['players', 'divisions', 'draws'];
-    const tabs = hostEvent ? visibleWorkspaces(caps).filter(([id]) => hostTabs.includes(id)) : visibleWorkspaces(caps);
+    const hostResults = Boolean(hostEvent && data?.hostDrawPreparation === true && data.draws.some(draw =>
+        canScoreNativeDraw(draw) && data.divisions.some(division => division.id === draw.division_id && division.is_active !== false)));
+    const hostTabs = ['players', 'divisions', 'draws', ...(data?.hostSchedule ? ['schedule', 'details'] : []), ...(hostResults ? ['results'] : [])];
+    const tabs = hostEvent
+        ? visibleWorkspaces(hostResults ? [...caps, 'results'] : caps).filter(([id]) => hostTabs.includes(id))
+        : visibleWorkspaces(caps);
     const fallback = hostEvent ? 'draws' : defaultWorkspace(caps);
     const requested = params.get('workspace') || fallback;
     const workspace = tabs.some(([id]) => id === requested) ? requested : fallback;
@@ -148,6 +153,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                 {error && <div role="alert" className="tm-notice">{error}</div>}
                 {message && <div role="status" className="tm-notice info">{message}</div>}
                 {hostEvent && !data.hostSchedule && ['schedule', 'details'].includes(requested) && <p className="tm-notice" role="status">Court scheduling for this organisation requires the tournament scheduling update.</p>}
+                {hostEvent && requested === 'results' && !hostResults && <p className="tm-notice" role="status">Publish a draw before entering results.</p>}
                 {loading ? <p role="status">Loading tournament…</p> : <>
                     {workspace === 'overview' && <Overview data={data} workflow={workflow} go={go} canAwardPoints={Boolean(rankingAccess)} />}
                     {workspace === 'details' && canBuildEvents && onEditEvent && <button className="tm-button" disabled={busy || needsRefresh} onClick={() => onEditEvent(data.event, load)}>Edit event, entry fees & ranking settings</button>}
@@ -155,8 +161,8 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                         ? <CourtAvailability key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} onSchedule={() => go('schedule')} />
                         : <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />)}
                     {['players', 'divisions', 'draws'].includes(workspace) && <Preparation key={`${workspace}:${selectedDivision || ''}`} workspace={workspace} selectedDivision={selectedDivision} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} go={go} />}
-                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} selectedDivision={selectedDivision} />}
-                    {workspace === 'results' && <Results rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
+                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} selectedDivision={selectedDivision} hostResults={hostResults} />}
+                    {workspace === 'results' && <Results host={hostResults} rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
                     {workspace === 'access' && <Access data={data} client={client} act={act} busy={busy || needsRefresh} />}
                     {workspace === 'activity' && <Activity data={data} />}
                     {workspace === 'finances' && <Finances data={data} />}

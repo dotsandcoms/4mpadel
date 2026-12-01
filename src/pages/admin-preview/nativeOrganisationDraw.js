@@ -17,7 +17,7 @@ export async function saveOrganisationDrawOperation({ client, event, draw, opera
   if (['live', 'feature'].includes(operation.type) && (!match || match.draw_id !== draw.id)) throw new Error('Choose a match in this draw.');
   const versions = operation.type === 'complete'
     ? Object.fromEntries(operation.matches.map(([id, status, updatedAt]) => [id, [status, updatedAt]])) : undefined;
-  onAttempt();
+  onAttempt?.();
   const { data, error } = await client.rpc('native_manage_organisation_draw', {
     p_organisation_id: organisationId, p_event_id: event.id, p_draw_id: draw.id, p_expected_draw: draw.updated_at,
     p_action: operation.type,
