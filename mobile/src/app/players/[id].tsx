@@ -10,6 +10,7 @@ import { fetchPublicPlayer, publicRank, playerPoints, pointsGain, instagramUrl, 
 import { fetchPlayerRankingSnapshot, trophySeason } from '@/lib/player-results';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { fetchPlayerMatches, matchKey, type MatchLists } from '@/lib/matches';
+import { fetchPublicPlayerNativeMatches, type NativePlayerMatch } from '@/lib/player-native-matches';
 import { siteUrl } from '@/lib/site';
 import { LocalFollowButton } from '@/components/players/local-follow-button';
 import { PlayerFollowerCount } from '@/components/players/player-follower-count';
@@ -115,12 +116,40 @@ export default function PlayerProfile() {
         {tab === 'Form' && <PlayerForm player={player} />}
         {tab === 'Results' && displayedPlayer && <PlayerTournamentResults key={player.id} player={displayedPlayer} trophies={trophies} />}
         {tab === 'Rankings' && <>{!player.rankings.length && <Empty>No published rankings for this player yet.</Empty>}{(displayedPlayer || player).rankings.map((r, index) => <View key={index} style={card}><Pressable accessibilityRole="button" accessibilityState={{ expanded: ranking === index }} onPress={() => setRanking(ranking === index ? null : index)} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center' }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.accent, fontWeight: '700' }}>{r.org || 'Ranking'}</Text><Text style={{ color: b.premium }}>{[r.age_group || r.division, r.match_type].filter(Boolean).join(' · ')}</Text></View><View style={{ alignItems: 'flex-end', gap: 5 }}><Text style={{ color: b.premium, fontWeight: '700' }}>{publicRank(r.rank)}</Text><Text style={{ color: b.muted }}>{playerPoints(r.points)} pts</Text></View><Ionicons name={ranking === index ? 'chevron-up' : 'chevron-down'} size={18} color={b.muted} /></Pressable>{ranking === index && <><Text style={{ color: b.muted, fontSize: 12 }}>TOURNAMENT RESULTS</Text>{r.details?.length ? r.details.map((result, i) => <View key={i} style={{ paddingVertical: 12, borderTopWidth: 1, borderColor: b.edge, flexDirection: 'row', gap: 12 }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.premium, fontWeight: '600' }}>{result.name || 'Tournament'}</Text><Text style={{ color: b.muted, fontSize: 12 }}>{[result.date, result.class, result.place ? `Place ${result.place}` : ''].filter(Boolean).join(' · ')}</Text></View><Text style={{ color: b.accent }}>{pointsGain(result.points)}</Text></View>) : <Text style={{ color: b.muted }}>No points breakdown published.</Text>}</>}</View>)}</>}
-        {tab === 'Matches' && <>{!player.rankedin_id ? <Empty>No linked match history is available.</Empty> : matchError ? <Empty>{matchError}</Empty> : !matches ? <ActivityIndicator color={loadingBlue} /> : <>{[['Upcoming', matches.upcoming], ['Recent results', matches.past]].map(([label, rows]) => <View key={String(label)} style={{ gap: 12 }}><Heading>{String(label)}</Heading>{typeof rows !== 'string' && (rows.length ? rows.map((match, index) => <PlayerMatchCard key={matchKey(match, index)} match={match} upcoming={label === 'Upcoming'} />) : <Text style={{ color: b.muted }}>No published matches.</Text>)}</View>)}</>}</>}
+        {tab === 'Matches' && <>
+          <RecentNativeMatches key={player.id} playerId={player.id} hasLinkedHistory={Boolean(player.rankedin_id)} />
+          {player.rankedin_id && (matchError ? <Empty>{matchError}</Empty> : !matches ? <ActivityIndicator color={loadingBlue} /> : <>{[['Upcoming', matches.upcoming], ['Recent results', matches.past]].map(([label, rows]) => <View key={String(label)} style={{ gap: 12 }}><Heading>{String(label)}</Heading>{typeof rows !== 'string' && (rows.length ? rows.map((match, index) => <PlayerMatchCard key={matchKey(match, index)} match={match} upcoming={label === 'Upcoming'} />) : <Text style={{ color: b.muted }}>No published matches.</Text>)}</View>)}</>)}
+        </>}
         {tab === 'Gallery' && <>{!gallery.length ? <Empty>No photos added yet.</Empty> : <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>{gallery.map((uri, index) => <Pressable key={uri} accessibilityRole="button" accessibilityLabel={`Open photo ${index + 1}`} onPress={() => setPhoto(uri)} style={{ width: '47%', aspectRatio: 1, borderRadius: 16, overflow: 'hidden', backgroundColor: b.surface }}><Image source={{ uri }} style={{ width: '100%', height: '100%' }} contentFit="cover" /></Pressable>)}</View>}</>}
       </>}
     </ScrollView>
     <Modal visible={!!photo} animationType="fade" onRequestClose={() => setPhoto(null)}><View style={{ flex: 1, backgroundColor: b.page, paddingTop: safe.top, paddingBottom: safe.bottom }}><Pressable accessibilityRole="button" accessibilityLabel="Close photo" onPress={() => setPhoto(null)} style={{ alignSelf: 'flex-end', minHeight: 48, minWidth: 64, justifyContent: 'center' }}><Text style={{ color: b.accent }}>Done</Text></Pressable>{photo && <Image source={{ uri: photo }} style={{ flex: 1 }} contentFit="contain" />}</View></Modal>
   </View>;
 }
+
+function RecentNativeMatches({ playerId, hasLinkedHistory }: { playerId: string; hasLinkedHistory: boolean }) {
+  const [results, setResults] = useState<NativePlayerMatch[] | null>();
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    fetchPublicPlayerNativeMatches(playerId)
+      .then(rows => { if (active) setResults(rows); })
+      .catch(() => { if (active) setError(true); });
+    return () => { active = false; };
+  }, [playerId]);
+
+  if (error) return <Empty>4M match results could not be loaded. Pull down to retry.</Empty>;
+  if (results === undefined) return <ActivityIndicator accessibilityLabel="Loading 4M match results" color={loadingBlue} />;
+  if (results === null) return hasLinkedHistory ? null : <Empty>4M match history is unavailable.</Empty>;
+  if (!results.length) return hasLinkedHistory ? null : <Empty>No published matches.</Empty>;
+  return <View style={{ gap: 12 }}>
+    <Heading>Recent 4M results</Heading>
+    {results.map(({ id, match, retired }) => <View key={id} style={{ gap: 4 }}>
+      {retired && <Text style={{ color: b.muted }}>Retirement</Text>}
+      <PlayerMatchCard match={match} />
+    </View>)}
+  </View>;
+}
+
 function Heading({ children }: { children: React.ReactNode }) { return <Text accessibilityRole="header" style={{ color: b.premium, fontSize: 16, fontWeight: '700' }}>{children}</Text>; }
 function Empty({ children }: { children: React.ReactNode }) { return <View style={card}><Text style={{ color: b.muted, lineHeight: 23 }}>{children}</Text></View>; }

@@ -9,6 +9,50 @@ function load(file, modules) {
 }
 const players = load('src/lib/players.ts', { '@/lib/supabase': { supabase: {} } });
 const preferences = load('src/lib/player-preferences.ts', {});
+
+function nativeMatchHistory(response) {
+ const calls = [];
+ const api = load('src/lib/player-native-matches.ts', { './supabase': { supabase: {
+  rpc: async (name, args) => { calls.push([name, args.p_player_id]); return response; },
+ } } });
+ return { ...api, calls };
+}
+
+test('public player profiles load 4M matches by their exact local ID with or without linked history', async () => {
+ const row = { match_id: 'match-a', event_name: '4M Open', division_name: 'Doubles', round_label: 'Final',
+  match_date: '2026-11-07T22:30:00Z', team_one: ['First', 'Partner'], team_two: ['Second'], winner_slot: 2,
+  retired: false, sets: [[6, 7], [0, 6]], result_summary: [0, 2] };
+ const h = nativeMatchHistory({ data: [row, { ...row, match_id: 'match-b', sets: [], retired: true }], error: null });
+ for (const profile of [{ id: '101' }, { id: '102', rankedin_id: 'R000000102' }]) {
+  const [played, retired] = await h.fetchPublicPlayerNativeMatches(profile.id);
+  assert.equal(played.match.Info.EventName, '4M Open · Doubles · Final');
+  assert.match(played.match.Info.Date, /08|\b8\b/);
+  assert.equal(played.match.Info.Challenger1.Name, 'Partner');
+  assert.equal(played.match.Info.Challenged.IsWinner, true);
+  assert.equal(played.match.Info.Challenger.IsWinner, false);
+  assert.equal(played.match.Score.IsSummary, false);
+  assert.deepEqual(Array.from(played.match.Score.Score, set => [set.Score1, set.Score2]), [[6, 7], [0, 6]]);
+  assert.equal(retired.retired, true);
+  assert.equal(retired.match.Score.IsSummary, true);
+  assert.deepEqual(Array.from(retired.match.Score.Score, set => [set.Score1, set.Score2]), [[0, 2]]);
+ }
+ assert.deepEqual(h.calls, [['get_public_player_native_matches', '101'], ['get_public_player_native_matches', '102']]);
+ const screen = fs.readFileSync('src/app/players/[id].tsx','utf8');
+ assert.match(screen, /tab === 'Matches' && <>\s*<RecentNativeMatches key=\{player\.id\} playerId=\{player\.id\}/);
+ assert.match(screen, /if \(next\.rankedin_id\) void fetchPlayerMatches\(next\.rankedin_id\)/);
+});
+
+test('native history handles older APIs separately from empty results or a failed request', async () => {
+ const old = nativeMatchHistory({ error: { code: 'PGRST202' } });
+ assert.equal(await old.fetchPublicPlayerNativeMatches('101'), null);
+ const empty = nativeMatchHistory({ data: [] });
+ assert.equal((await empty.fetchPublicPlayerNativeMatches('101')).length, 0);
+ await assert.rejects(empty.fetchPublicPlayerNativeMatches('R000000102'), /Player not found/);
+ assert.equal(empty.calls.length, 1);
+ const failed = nativeMatchHistory({ error: { code: '42501' } });
+ await assert.rejects(failed.fetchPublicPlayerNativeMatches('101'), /could not be loaded/);
+});
+
 test('court side and playing hand labels match the profile selections', () => {
  assert.equal(preferences.courtSideLabel('either'), 'Either');
  assert.equal(preferences.courtSideLabel('left'), 'Left');
