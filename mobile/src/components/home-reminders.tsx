@@ -1,6 +1,28 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { PressableScale } from '@/components/pressable-scale';
 import type { PendingAction } from '@/lib/home';
+import { lightBrand as brand } from '@/theme/tokens';
+
+export function ProfileCompletionPrompt({ onEdit }: { onEdit: () => void }) {
+  return <Modal transparent visible onRequestClose={() => {}}>
+    <View style={s.scrim}>
+      <View accessibilityViewIsModal style={s.prompt}>
+        <View style={s.promptHeading}>
+          <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={s.promptIcon}>
+            <Ionicons name="person-outline" size={22} color={brand.messagingAction} />
+          </View>
+          <Text accessibilityRole="header" style={s.promptTitle}>Complete your profile</Text>
+        </View>
+        <Text style={s.promptBody}>Tell us about yourself and how you play.</Text>
+        <PressableScale accessibilityRole="button" accessibilityLabel="Complete profile" onPress={onEdit} style={s.promptPrimary}>
+          <Text style={s.promptPrimaryText}>Complete profile</Text>
+          <Ionicons name="arrow-forward" size={18} color="#FFFFFF" accessible={false} />
+        </PressableScale>
+      </View>
+    </View>
+  </Modal>;
+}
 
 export function ProfileCompletionBanner({ missing, onEdit }: { missing: string[]; onEdit: () => void }) {
   if (!missing.length) return null;
@@ -20,6 +42,22 @@ export function HomeActionBanner({ actions, onReview, onDismiss }: { actions: Pe
   </View>;
 }
 const s = StyleSheet.create({
+  scrim: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: 'rgba(13,26,33,0.52)' },
+  prompt: {
+    width: '100%', maxWidth: 380, backgroundColor: brand.elevated, borderRadius: 24,
+    padding: 24, gap: 16,
+    boxShadow: '0 8px 28px rgba(13,26,33,0.18)',
+  },
+  promptHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  promptIcon: { width: 42, height: 42, borderRadius: 13, backgroundColor: '#EAF1F8', alignItems: 'center', justifyContent: 'center' },
+  promptTitle: { flexShrink: 1, color: brand.premium, fontSize: 21, fontWeight: '800' },
+  promptBody: { color: brand.muted, fontSize: 15, lineHeight: 22 },
+  promptPrimary: {
+    minHeight: 52, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 14,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    backgroundColor: brand.messagingAction,
+  },
+  promptPrimaryText: { flexShrink: 1, color: '#FFFFFF', fontSize: 15, fontWeight: '700', textAlign: 'center' },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, marginBottom: 16, backgroundColor: '#FFF5DD', borderRadius: 12 },
   profile: { backgroundColor: '#EAF1F8', borderWidth: 1, borderColor: '#CFDDEB' },
   review: { flex: 1, minHeight: 52, justifyContent: 'center' }, copy: { flex: 1, gap: 6 },

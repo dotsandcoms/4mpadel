@@ -79,7 +79,12 @@ export function parseFeedPage(value: unknown): FeedPage {
 export async function fetchFollowingFeed(filter: FeedFilter, limit = 20, cursor: FeedCursor | null = null): Promise<FeedPage> {
   const { data, error } = await supabase.rpc('get_following_feed', { p_filter: filter, p_limit: limit, p_before: cursor?.at ?? null, p_before_id: cursor?.id ?? null });
   if (error) throw new Error('Following could not be loaded. Please retry.');
-  return parseFeedPage(data);
+  const page = parseFeedPage(data);
+  return {
+    ...page,
+    items: page.items.filter(item => !(item.kind === 'match_schedule'
+      && (item.payload.schedule_update === 'time' || item.payload.schedule_update === 'time_and_court'))),
+  };
 }
 /** Refresh the visible window so returning from details preserves loaded pages. */
 export async function fetchFollowingWindow(filter: FeedFilter, target: number, current: () => boolean = () => true, cursor: FeedCursor | null = null): Promise<FeedPage> {

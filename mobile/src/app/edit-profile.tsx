@@ -1,10 +1,11 @@
 import { ProfileEmailChange } from '@/components/profile-email-change';
 import { homeFeedCache } from '@/lib/home-feed-cache';
-import { normalizeProfileSelection } from '@/lib/profile-completion';
+import { missingProfileFields, normalizeProfileSelection } from '@/lib/profile-completion';
+import { playerCountryFlag } from '@/lib/player-hub';
 import { SponsorField } from '@/components/sponsor-field';
 import { parseSponsors, serializeSponsors } from '@/lib/sponsors';
 import { Image } from 'expo-image';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -26,10 +27,13 @@ import { SelectField } from '@/components/select-field';
 import { Toast, type ToastKind } from '@/components/toast';
 import {
   clubIdOf,
+  clearProfileDraft,
   fetchClubs,
   fetchProfileBundle,
+  loadProfileDraft,
   updatePlayerDetails,
   type ClubRow,
+  type PlayerDraft,
   type PlayerRow,
 } from '@/lib/profile';
 import {
@@ -116,6 +120,52 @@ function formFromPlayer(player: PlayerRow, clubs: ClubRow[]): Form {
   };
 }
 
+function restoreDeferredDetails(form: Form, draft: Partial<PlayerDraft> | null): Form {
+  if (!draft) return form;
+  const restorePlaytomic = !form.playtomicLevel && !form.playtomicProofPath && !form.playtomicNoProfile;
+  const restoreClub = !form.clubId && !!draft.clubId;
+  const restoreRacket = !form.racketBrand && !!draft.racketBrand;
+  return {
+    ...form,
+    gender: form.gender || normalizeProfileSelection(draft.gender),
+    nationality: form.nationality || normalizeProfileSelection(draft.nationality),
+    region: form.region || normalizeProfileSelection(draft.region),
+    idNumber: form.idNumber || draft.idNumber || '',
+    category: (!form.category || form.category === 'Unranked') && draft.category ? draft.category : form.category,
+    courtSide: form.courtSide || (courtSideLabel(draft.courtSide) ? draft.courtSide! : ''),
+    playingHand: form.playingHand || (playingHandLabel(draft.playingHand) ? draft.playingHand! : ''),
+    clubId: restoreClub ? draft.clubId! : form.clubId,
+    customClub: restoreClub ? draft.customClub || '' : form.customClub,
+    bio: form.bio || draft.bio || '',
+    instagramLink: form.instagramLink || draft.instagramLink || '',
+    sponsors: form.sponsors || draft.sponsors || '',
+    racketBrand: restoreRacket ? draft.racketBrand! : form.racketBrand,
+    customRacketBrand: restoreRacket ? draft.customRacketBrand || '' : form.customRacketBrand,
+    playtomicLevel: restorePlaytomic ? draft.playtomicLevel || '' : form.playtomicLevel,
+    playtomicProofPath: restorePlaytomic ? draft.playtomicProofPath || '' : form.playtomicProofPath,
+    playtomicNoProfile: restorePlaytomic ? draft.playtomicNoProfile === true : form.playtomicNoProfile,
+    playtomicExtraction: restorePlaytomic ? draft.playtomicExtraction ?? null : form.playtomicExtraction,
+  };
+}
+
+function completionGaps(form: Form): string[] {
+  return missingProfileFields({
+    name: form.name, contact_number: form.contactNumber, gender: form.gender, nationality: form.nationality,
+    region: form.region, category: form.category, court_side: form.courtSide, playing_hand: form.playingHand,
+    home_club: form.clubId === 'Other' ? form.customClub : form.clubId,
+    bio: form.bio, racket_brand: form.racketBrand === 'Other' ? form.customRacketBrand : form.racketBrand,
+  }, {
+    birthDate: !birthDateError(form.dateOfBirth),
+    identity: !!form.idNumber.trim(),
+    playtomic: !playtomicDetailsError(form.playtomicLevel, form.playtomicProofPath, form.playtomicNoProfile),
+  });
+}
+
+function missingDetailsSection(missing: string[]): Section {
+  if (missing.some(field => !['About your game', 'Racket brand', 'Playtomic details'].includes(field))) return 'essentials';
+  return missing.some(field => field !== 'Playtomic details') ? 'about' : 'playtomic';
+}
+
 /**
  * Native edit screen. Pushed over Profile so the form is a page, not an
  * inline expand on the same scroll.
@@ -123,6 +173,7 @@ function formFromPlayer(player: PlayerRow, clubs: ClubRow[]): Form {
 export default function EditProfileScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const completing = useLocalSearchParams<{ complete?: string }>().complete === '1';
   const [player, setPlayer] = useState<PlayerRow | null>(null);
   const [clubs, setClubs] = useState<ClubRow[]>([]);
   const [sponsorInput, setSponsorInput] = useState('');
@@ -161,12 +212,21 @@ export default function EditProfileScreen() {
       const next = await fetchProfileBundle(email);
       setPlayer(next.player);
       if (next.player) {
-        const [details, identity] = await Promise.all([fetchProfileDetails(next.player.id), supabase.rpc('own_player_identity')]);
+        const [details, identity, deferred] = await Promise.all([
+          fetchProfileDetails(next.player.id),
+          supabase.rpc('own_player_identity'),
+          loadProfileDraft(email ?? undefined).catch(() => null),
+        ]);
         if (identity.error) throw new Error('Your private identity details could not be loaded. Please try again.');
         const loadedForm = { ...formFromPlayer(next.player, clubRows), idNumber: identity.data?.idNumber || '', dateOfBirth: details?.date_of_birth || '', playtomicLevel: details?.playtomic_level == null ? '' : String(details.playtomic_level), playtomicProofPath: details?.playtomic_proof_path || '', playtomicNoProfile: details?.playtomic_no_profile === true, playtomicExtraction: profileExtraction(details) };
         setDetailsReady(true);
-        setForm(loadedForm);
+        const restored = restoreDeferredDetails(loadedForm, deferred);
+        setForm(restored);
         setInitialForm(loadedForm);
+        if (completing) {
+          const missing = completionGaps(restored);
+          if (missing.length) setExpanded(missingDetailsSection(missing));
+        }
       }
     } catch (err) {
       console.warn('[edit-profile]', err);
@@ -174,7 +234,7 @@ export default function EditProfileScreen() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [completing]);
 
   useFocusEffect(
     useCallback(() => {
@@ -198,6 +258,8 @@ export default function EditProfileScreen() {
     !!form.racketBrand && (form.racketBrand !== 'Other' || filled(form.customRacketBrand));
   const dirty = !!sponsorInput.trim() || (Object.keys(form) as (keyof Form)[]).some(key => form[key] !== initialForm[key]);
   const age = ageFromBirthDate(form.dateOfBirth);
+  const missing = completing ? completionGaps(form) : [];
+  const saveLabel = completing ? 'Complete profile' : 'Save changes';
   const clubName = form.clubId === 'Other'
     ? form.customClub
     : clubs.find(club => club.id === form.clubId)?.name || player?.home_club || '';
@@ -243,6 +305,12 @@ export default function EditProfileScreen() {
       flash(Object.values(next)[0] ?? 'Check the highlighted fields.');
       return;
     }
+    if (missing.length) {
+      setExpanded(missingDetailsSection(missing));
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      flash('Fill in the remaining details listed above to complete your profile.');
+      return;
+    }
     setSaving(true);
     try {
       const homeClub =
@@ -268,6 +336,8 @@ export default function EditProfileScreen() {
         playing_hand: form.playingHand || null,
       });
       homeFeedCache.invalidate(['profile:', 'profile-completion:']);
+      await clearProfileDraft(login.email).catch(() => {});
+      if (completionGaps(initialForm).length && !completionGaps(form).length) void trackEvent('profile_completed');
       void trackEvent('profile_updated', { photo_changed: false });
       goBack();
     } catch (err) {
@@ -363,7 +433,10 @@ export default function EditProfileScreen() {
               </View>
             </Pressable>
 
-            <Text style={{ color: brand.muted, fontSize: 13, lineHeight: 19, marginBottom: 16 }}>Choose a section to update. Your current details stay easy to scan.</Text>
+            {completing && missing.length > 0 ? <View style={{ gap: 4, marginBottom: 16 }}>
+              <Text accessibilityRole="header" style={{ color: brand.premium, fontSize: 16, fontWeight: '700' }}>Complete your profile</Text>
+              <Text style={{ color: brand.muted, fontSize: 13, lineHeight: 19 }}>{missing.join(' · ')}</Text>
+            </View> : <Text style={{ color: brand.muted, fontSize: 13, lineHeight: 19, marginBottom: 16 }}>Choose a section to update.</Text>}
 
             <ProfileSection
               title="Player details"
@@ -374,18 +447,18 @@ export default function EditProfileScreen() {
               onPress={() => setExpanded(expanded === 'essentials' ? null : 'essentials')}>
               <ProfileEmailChange key={login.id} email={login.email} userId={login.id} pendingEmail={login.pendingEmail} disabled={saving || photoSaving || proofSaving} onBusyChange={setEmailBusy} onVerified={load} />
               <LiquidField label="Name" value={form.name} error={errors.name} onChangeText={value => patch('name', value)} autoComplete="name" autoCapitalize="words" maxLength={100} />
-              <SelectField label="Gender" value={form.gender} placeholder="Select gender" options={GENDERS.map(value => ({ label: value, value }))} onChange={value => patch('gender', value)} />
-              <SelectField label="Nationality" value={form.nationality} placeholder="Select nationality" options={NATIONALITIES.map(value => ({ label: value.label, value: value.value, badge: value.badge }))} onChange={value => patch('nationality', value)} searchable />
+              <SelectField presentation="dialog" label="Gender" value={form.gender} placeholder="Select gender" options={GENDERS.map(value => ({ label: value, value, icon: value === 'Male' ? 'male' : 'female' }))} onChange={value => patch('gender', value)} />
+              <SelectField presentation="dialog" label="Nationality" value={form.nationality} placeholder="Select nationality" options={NATIONALITIES.map(({ label, value, badge }) => ({ label, value, flag: playerCountryFlag(badge) }))} onChange={value => patch('nationality', value)} searchable />
               <LiquidField label="ID / passport number" value={form.idNumber} hint="Only you and authorised staff can access this private detail." onChangeText={value => patch('idNumber', value)} maxLength={50} autoCapitalize="characters" />
               <LiquidField label="Date of birth (YYYY-MM-DD)" value={form.dateOfBirth} placeholder="YYYY-MM-DD" error={errors.dateOfBirth} invalid={!!errors.dateOfBirth} onChangeText={value => patch('dateOfBirth', formatBirthDateInput(value))} autoComplete="birthdate-full" keyboardType="number-pad" />
               <LiquidField label="Age (calculated)" value={age == null ? '' : String(age)} editable={false} placeholder="Enter your date of birth" hint="Calculated from your date of birth." />
               <Text style={{ color: brand.muted, fontSize: 12 }}>Your date of birth stays private. Your profile shows your age.</Text>
               <LiquidField label="Mobile number" icon="phone.fill" value={form.contactNumber} error={errors.contactNumber} invalid={!!errors.contactNumber} valid={filled(form.contactNumber) && !errors.contactNumber} onChangeText={(value) => patch('contactNumber', value)} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" />
-              <SelectField label="Region" value={form.region} placeholder="Select region" error={errors.region} valid={!!form.region && !errors.region} badge={regionBadge} options={SA_REGIONS.map((region) => ({ label: region, value: region }))} onChange={(value) => patch('region', value)} />
-              <SelectField label="Category" value={form.category} error={errors.category} valid={!!form.category && !errors.category} options={categoryOptions} onChange={(value) => patch('category', value)} />
-              <SelectField label="Court side" value={form.courtSide} valid={!!form.courtSide} options={COURT_SIDE_OPTIONS} onChange={(value) => patch('courtSide', value)} />
-              <SelectField label="Playing hand" value={form.playingHand} valid={!!form.playingHand} options={PLAYING_HAND_OPTIONS} onChange={(value) => patch('playingHand', value)} />
-              <SelectField label="Home club" value={form.clubId} error={errors.clubId} valid={clubReady && !errors.clubId} options={clubOptions} searchable emptyLabel="No clubs match that search." onChange={(value) => patch('clubId', value)} />
+              <SelectField presentation="dialog" label="Region" value={form.region} placeholder="Select region" error={errors.region} valid={!!form.region && !errors.region} badge={regionBadge} options={SA_REGIONS.map((region) => ({ label: region, value: region }))} onChange={(value) => patch('region', value)} />
+              <SelectField presentation="dialog" label="Category" value={form.category} error={errors.category} valid={!!form.category && !errors.category} options={categoryOptions} onChange={(value) => patch('category', value)} />
+              <SelectField presentation="dialog" label="Court side" value={form.courtSide} valid={!!form.courtSide} options={COURT_SIDE_OPTIONS} onChange={(value) => patch('courtSide', value)} />
+              <SelectField presentation="dialog" label="Playing hand" value={form.playingHand} valid={!!form.playingHand} options={PLAYING_HAND_OPTIONS} onChange={(value) => patch('playingHand', value)} />
+              <SelectField presentation="dialog" label="Home club" value={form.clubId} error={errors.clubId} valid={clubReady && !errors.clubId} options={clubOptions} searchable emptyLabel="No clubs match that search." onChange={(value) => patch('clubId', value)} />
               {form.clubId === 'Other' && <LiquidField label="Club name" value={form.customClub} error={errors.customClub} invalid={!!errors.customClub} valid={filled(form.customClub) && !errors.customClub} onChangeText={(value) => patch('customClub', value)} autoCapitalize="words" />}
             </ProfileSection>
 
@@ -399,7 +472,7 @@ export default function EditProfileScreen() {
               <LiquidField label="About your game" value={form.bio} error={errors.bio} invalid={!!errors.bio} valid={filled(form.bio) && !errors.bio} onChangeText={(value) => patch('bio', value)} multiline autoCapitalize="sentences" autoCorrect />
               <SponsorField label="Sponsors" value={form.sponsors} input={sponsorInput} onInputChange={setSponsorInput} onChange={value => patch('sponsors', value)} />
               <LiquidField label="Instagram" value={form.instagramLink} valid={filled(form.instagramLink)} onChangeText={(value) => patch('instagramLink', value)} autoCapitalize="none" keyboardType="url" />
-              <SelectField label="Racket brand" value={form.racketBrand} error={errors.racketBrand} valid={racketReady && !errors.racketBrand} options={RACKET_BRANDS.map((name) => ({ label: name, value: name }))} onChange={(value) => patch('racketBrand', value)} />
+              <SelectField presentation="dialog" label="Racket brand" value={form.racketBrand} error={errors.racketBrand} valid={racketReady && !errors.racketBrand} options={RACKET_BRANDS.map((name) => ({ label: name, value: name }))} onChange={(value) => patch('racketBrand', value)} />
               {form.racketBrand === 'Other' && <LiquidField label="Racket brand" value={form.customRacketBrand} error={errors.customRacketBrand} invalid={!!errors.customRacketBrand} valid={filled(form.customRacketBrand) && !errors.customRacketBrand} onChangeText={(value) => patch('customRacketBrand', value)} autoCapitalize="words" />}
             </ProfileSection>
 
@@ -422,11 +495,11 @@ export default function EditProfileScreen() {
               disabled={saving || emailBusy || photoSaving || proofSaving || !detailsReady}
               accessibilityRole="button"
               accessibilityState={{ busy: saving, disabled: saving || emailBusy || photoSaving || proofSaving || !detailsReady }}
-              accessibilityLabel="Save changes"
+              accessibilityLabel={saveLabel}
               className="h-[52px] flex-row items-center justify-center rounded-[14px] bg-court-action">
               {saving ? <ActivityIndicator color="#FFFFFF" style={{ marginRight: 8 }} /> : null}
               <Text className="text-[13px] font-black uppercase tracking-widest text-white">
-                {saving ? 'Saving…' : 'Save changes'}
+                {saving ? 'Saving…' : saveLabel}
               </Text>
             </PressableScale>
           </View>}

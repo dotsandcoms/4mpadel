@@ -16,12 +16,9 @@ const registration = load('src/lib/registration.ts');
 const profileCompletion = load('src/lib/profile-completion.ts');
 const preferences = load('src/lib/player-preferences.ts');
 const sponsors = load('src/lib/sponsors.ts');
-const optionalFields = ['ID / passport', 'Mobile number', 'Gender', 'Nationality', 'Region'];
-const optionalKeys = ['p_id_number', 'p_contact', 'p_gender', 'p_nationality', 'p_region'];
-
 // Exercise the screen's actual controls and profile payload without creating live accounts.
-async function screen({ os = 'ios', saved = null, edit = false, playerOverrides = {}, birthDate = '2000-02-29', email = 'player@example.com', profileSaveError = null } = {}) {
-  const hooks = [], effects = [], paths = [], requests = [], updates = [], drafts = [], authActions = [];
+async function screen({ os = 'ios', saved = null, edit = false, playerOverrides = {}, birthDate = '2000-02-29', email = 'player@example.com', profileSaveError = null, params = {}, metadata = {} } = {}) {
+  const hooks = [], effects = [], paths = [], requests = [], updates = [], drafts = [], authActions = [], cleared = [];
   let cursor = 0;
   const react = {
     useState(initial) {
@@ -40,10 +37,10 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
     },
   };
   const supabase = {
-    auth: { getUser: async () => ({ data: { user: { id: 'onboarding-account', email, user_metadata: {} } } }) },
+    auth: { getUser: async () => ({ data: { user: { id: 'onboarding-account', email, user_metadata: metadata } } }) },
     rpc: async (name, payload) => {
       requests.push([name, payload]);
-      if (name === 'create_player_profile_with_details_v3' && profileSaveError) return { error: profileSaveError };
+      if (name === 'create_player_profile_with_details' && profileSaveError) return { error: profileSaveError };
       return { error: null, data: name === 'get_player_profile_details' ? (birthDate ? { date_of_birth: birthDate, playtomic_level: 3.25,playtomic_proof_path:'1/a.jpg' } : null) : ['save_player_profile_details_v3', 'save_player_profile_details_v4'].includes(name) ? payload.p_details : 42 };
     },
   };
@@ -64,10 +61,11 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
   const modules = {
     react,
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    'react-native': { Platform: { OS: os } },
+    'react-native': { Platform: { OS: os }, useWindowDimensions: () => ({ width: 400, fontScale: 1 }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     'expo-router': {
       useRouter: () => ({ push: path => paths.push(path), replace: path => paths.push(path), canGoBack: () => true, back: () => paths.push('back') }),
+      useLocalSearchParams: () => params,
       useFocusEffect: fn => react.useEffect(fn),
     },
     '@/components/field-colors': { FieldColors: { Provider: 'Provider' }, profileColors: {} },
@@ -75,6 +73,7 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
     '@/hooks/use-reduced-motion': { useReducedMotion: () => true },
     '@/lib/registration': registration,
     '@/lib/profile-completion': profileCompletion,
+    '@/lib/player-hub': load('src/lib/player-hub.ts'),
     '@/lib/player-preferences': preferences,
     '@/lib/sponsors': sponsors,
     '@/lib/supabase': { supabase },
@@ -87,7 +86,7 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
       fetchClubs: async () => [{ id: 'club-1', name: 'Test Club' }],
       loadProfileDraft: async () => saved,
       saveProfileDraft: async draft => drafts.push(draft),
-      clearProfileDraft: async () => {},
+      clearProfileDraft: async email => cleared.push(email),
       fetchProfileBundle: async () => ({ player }),
       updatePlayerDetails: async (id, data) => updates.push({ id, ...data }),
     },
@@ -119,46 +118,43 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
     assert.ok(node, `Missing control: ${label}`);
     assert.ok(!node.props.disabled, `Disabled control: ${label}`);
     await node.props.onPress();
+    await new Promise(resolve => setImmediate(resolve));
   }
   render();
   effects.splice(0).forEach(fn => fn());
   await new Promise(resolve => setImmediate(resolve));
-  return { render, find, field, change, press, paths, requests, updates, drafts, authActions };
+  return { render, find, field, change, press, paths, requests, updates, drafts, authActions, cleared };
 }
 
 for (const os of ['ios', 'android']) {
-  test(`${os}: registration saves with all five personal fields blank`, async () => {
+  test(`${os}: signup saves only the basic details and opens Home in one step`, async () => {
     const h = await screen({ os });
-    for (const label of optionalFields) {
-      const field = h.field(`${label} (optional)`);
-      assert.equal(field.value, '');
-      if (field.options) assert.ok(field.options.every(option => option.value !== '' && option.label !== 'Prefer not to say'));
+    for (const label of ['ID / passport', 'Gender', 'Nationality', 'Region', 'Category', 'Home club', 'Playtomic Level (required)']) {
+      assert.equal(h.find(h.render(), props => props.label?.startsWith(label)), null, label);
     }
-    h.change('First name', 'Test');
-    h.change('Surname', 'Player');
-    h.change('Date of birth (required, YYYY-MM-DD)', '20000229');
-    await h.press('Continue to padel profile');
-    h.change('Playtomic Level (required)', '3.25');
-    h.find(h.render(), props => typeof props.onLevelDetected === 'function').props.onChange('signup/fixture/a.jpg');
-    h.change('Category', "Men's Intermediate");
-    h.change('Home club', 'club-1');
-    h.change('About your game', 'I enjoy padel.');
-    h.change('Racket brand', 'Adidas');
+    assert.equal(h.find(h.render(), props => typeof props.label === 'string' && props.label.includes('(optional)')), null);
+    h.change('First name', 'éloïse');
+    h.change('Surname', "d'Arcy");
+    h.change('Date of birth', '20000229');
+    h.change('Mobile number', ' 0123456789 ');
+    assert.equal(h.field('First name').value, 'Éloïse');
+    assert.equal(h.field('Surname').value, "D'Arcy");
+    assert.equal(h.field('Age').editable, false);
+    assert.ok(Number(h.field('Age').value) > 0);
     await h.press('I agree to the Terms and Privacy Policy');
-    assert.ok(h.find(h.render(), props => Array.isArray(props.children) && props.children.join('') === 'Setup 100% complete'));
-    await h.press('Save profile');
+    await h.press('Continue');
     assert.deepEqual(h.paths, ['/(tabs)']);
     const [name, payload] = h.requests[0];
-    assert.equal(name, 'create_player_profile_with_details_v3');
-    assert.equal(payload.p_details.date_of_birth, '2000-02-29');
-    for (const key of optionalKeys) assert.equal(payload.p_profile[key], null, key);
-    assert.equal(payload.p_profile.p_name, 'Test Player');
-    assert.equal(payload.p_profile.p_email, 'player@example.com');
+    assert.equal(name, 'create_player_profile_with_details');
+    assert.equal(payload.p_date_of_birth, '2000-02-29');
+    assert.deepEqual({ ...payload.p_profile }, {
+      p_name: "Éloïse D'Arcy", p_email: 'player@example.com', p_contact: '0123456789',
+    });
   });
 }
 
 test('birth date formats during entry, backspace and draft restore', async () => {
-  const label = 'Date of birth (required, YYYY-MM-DD)';
+  const label = 'Date of birth';
   const h = await screen({ saved: { dateOfBirth: '200002' } });
   assert.equal(h.field(label).keyboardType, 'number-pad');
   assert.equal(h.field(label).value, '2000-02');
@@ -179,13 +175,12 @@ test('a relay profile conflict offers recovery without creating another profile'
   const h = await screen({
     email: 'example@privaterelay.appleid.com',
     saved: {
-      firstName: 'Test', lastName: 'Player', dateOfBirth: '2000-02-29', playtomicNoProfile: true,
+      firstName: 'Test', lastName: 'Player', dateOfBirth: '2000-02-29', contactNumber: '+27 82 000 0000', playtomicNoProfile: true,
       category: "Men's Intermediate", clubId: 'club-1', bio: 'I enjoy padel.', racketBrand: 'Adidas', accepted: true,
     },
     profileSaveError: { code: 'P0001', message: 'Use your existing 4M Padel sign-in or contact support for help setting up your profile.' },
   });
-  await h.press('Continue to padel profile');
-  await h.press('Save profile');
+  await h.press('Continue');
   assert.equal(h.requests.length, 1);
   assert.deepEqual(h.paths, []);
   await h.press('Remove this unfinished Apple sign-in so you can link Apple to an existing profile');
@@ -199,70 +194,56 @@ test('a relay profile conflict offers recovery without creating another profile'
   assert.equal(h.drafts.at(-1).bio, 'I enjoy padel.');
 });
 
-test('first name and surname still validate before advancing', async () => {
+test('required basics and terms validate before any signup write', async () => {
   const h = await screen();
   await h.press('Continue');
   assert.equal(h.field('First name').error, 'Enter your first name.');
   assert.equal(h.field('Surname').error, 'Enter your surname.');
-  for (const label of optionalFields) assert.equal(h.field(`${label} (optional)`).error, undefined);
-  assert.equal(h.drafts.length, 0);
+  assert.equal(h.field('Mobile number').error, 'Enter your mobile number.');
+  assert.ok(h.find(h.render(), props => props.children === 'Accept the Terms and Privacy Policy to continue.'));
+  assert.deepEqual(h.requests, []);
 });
 
-test('restored choices are preserved and optional contact details can be cleared', async () => {
-  const h = await screen({ saved: {
-    firstName: 'Test', lastName: 'Player', dateOfBirth: '2000-02-29', playtomicLevel: '3.25', playtomicProofPath:'1/a.jpg', idNumber: 'ID123', contactNumber: '0123456789',
-    gender: 'Female', nationality: 'South Africa', region: 'Gauteng',
-  } });
-  for (const label of ['ID / passport', 'Mobile number']) {
-    const name = `${label} (optional)`;
-    assert.ok(h.field(name).value);
-    h.change(name, '');
-  }
-  await h.press('Continue to padel profile');
-  for (const key of ['idNumber', 'contactNumber']) {
-    assert.equal(h.drafts[0][key], '');
-  }
-  assert.equal(h.drafts[0].gender, 'Female');
-  assert.equal(h.drafts[0].nationality, 'South Africa');
-  assert.equal(h.drafts[0].region, 'Gauteng');
+test('Apple and Google names prefill the basic form opened from the Home prompt', async () => {
+  const h = await screen({ params: { after: 'profile' }, metadata: { given_name: 'alex', family_name: 'player' } });
+  assert.equal(h.field('First name').value, 'Alex');
+  assert.equal(h.field('Surname').value, 'Player');
+  h.change('Date of birth', '2000-01-01');
+  h.change('Mobile number', '+27 82 000 0000');
+  await h.press('I agree to the Terms and Privacy Policy');
+  await h.press('Continue');
+  assert.equal(h.paths[0].pathname, '/edit-profile');
+  assert.equal(h.paths[0].params.complete, '1');
 });
 
-test('old placeholder values load as blank in signup and Edit profile', async () => {
-  const placeholder = { gender: 'Prefer not to say', nationality: ' prefer  not to say ', region: ' PREFER NOT TO SAY' };
-  const setup = await screen({ saved: placeholder });
-  const edit = await screen({ edit: true, playerOverrides: placeholder });
-  for (const label of ['Gender', 'Nationality', 'Region']) {
-    for (const field of [setup.field(`${label} (optional)`), edit.field(label)]) {
-      assert.equal(field.value, '');
-      assert.equal(field.placeholder, `Select ${label.toLowerCase()}`);
-      assert.ok(field.options.every(option => option.value !== '' && option.label !== 'Prefer not to say'));
-    }
-  }
-  edit.change('Gender', 'Female');
-  edit.change('Nationality', 'South Africa');
-  edit.change('Region', 'Gauteng');
+test('registering from an older draft leaves deferred details for Edit profile', async () => {
+  const saved = {
+    firstName: 'Test', lastName: 'Player', dateOfBirth: '2000-02-29', contactNumber: '+27 82 000 0000', accepted: true,
+    idNumber: 'ID123', gender: 'Female', nationality: 'South Africa', region: 'Gauteng', courtSide: 'left', playingHand: 'right',
+  };
+  const h = await screen({ saved });
+  await h.press('Continue');
+  assert.deepEqual(h.cleared, []);
+  assert.deepEqual(Object.keys(h.requests[0][1].p_profile).sort(), ['p_contact', 'p_email', 'p_name']);
+  const edit = await screen({ edit: true, saved });
+  assert.equal(edit.field('ID / passport number').value, 'ID123');
+  assert.equal(edit.field('Gender').value, 'Female');
+  assert.equal(edit.field('Nationality').value, 'South Africa');
+  assert.equal(edit.field('Region').value, 'Gauteng');
+  assert.equal(edit.field('Court side').value, 'left');
+  assert.equal(edit.field('Playing hand').value, 'right');
   await edit.press('Save changes');
-  const [saved] = edit.updates;
-  assert.deepEqual([saved.gender, saved.nationality, saved.region], ['Female', 'South Africa', 'Gauteng']);
+  assert.ok(edit.requests.some(([name]) => name === 'update_own_player_id_number'));
+  assert.deepEqual(edit.cleared, ['player@example.com']);
 });
 
-test('profile payload preserves supplied values and normalises whitespace-only details to null', async () => {
-  for (const value of ['  ', ' Supplied value ']) {
-    const h = await screen();
-    h.change('First name', 'Test');
-    h.change('Surname', 'Player');
-    h.change('Date of birth (required, YYYY-MM-DD)', '2000-02-29');
-    for (const label of optionalFields) h.change(`${label} (optional)`, value);
-    await h.press('Continue to padel profile');
-    h.change('Playtomic Level (required)', '3.25');
-    h.find(h.render(), props => typeof props.onLevelDetected === 'function').props.onChange('signup/fixture/a.jpg');
-    h.change('Category', "Men's Intermediate");
-    h.change('Home club', 'club-1');
-    h.change('About your game', 'I enjoy padel.');
-    h.change('Racket brand', 'Adidas');
-    await h.press('I agree to the Terms and Privacy Policy');
-    await h.press('Save profile');
-    for (const key of optionalKeys) assert.equal(h.requests[0][1].p_profile[key], value.trim() || null);
+test('Edit profile normalises legacy placeholder values to blank choices', async () => {
+  const placeholder = { gender: 'Prefer not to say', nationality: ' prefer  not to say ', region: ' PREFER NOT TO SAY' };
+  const h = await screen({ edit: true, playerOverrides: placeholder });
+  for (const label of ['Gender', 'Nationality', 'Region']) {
+    const field = h.field(label);
+    assert.equal(field.value, '');
+    assert.ok(field.options.every(option => option.value !== '' && option.label !== 'Prefer not to say'));
   }
 });
 
@@ -277,16 +258,32 @@ test('editing another profile detail does not require a mobile number or region'
   assert.deepEqual(h.paths, ['back']);
 });
 
+test('required profile completion saves only once the remaining fields are filled', async () => {
+  const h = await screen({ edit: true, params: { complete: '1' }, playerOverrides: {
+    gender: 'Male', nationality: 'South Africa', contact_number: '071 234 5678',
+    court_side: 'left', playing_hand: 'right',
+  } });
+  h.change('ID / passport number', 'TEST-PASSPORT');
+  await h.press('Complete profile');
+  assert.equal(h.updates.length, 0);
+  assert.equal(h.requests.some(([name]) => name === 'update_own_player_id_number'), false);
+  assert.deepEqual(h.paths, []);
+  h.change('Region', 'Gauteng');
+  await h.press('Complete profile');
+  assert.equal(h.updates[0].region, 'Gauteng');
+  assert.deepEqual(h.paths, ['back']);
+});
+
 
 test('date of birth is required at signup and future dates cannot advance', async () => {
   const h = await screen();
   h.change('First name', 'Test');
   h.change('Surname', 'Player');
-  await h.press('Continue to padel profile');
-  assert.equal(h.field('Date of birth (required, YYYY-MM-DD)').error, 'Enter your date of birth.');
-  h.change('Date of birth (required, YYYY-MM-DD)', '2999-01-01');
-  await h.press('Continue to padel profile');
-  assert.match(h.field('Date of birth (required, YYYY-MM-DD)').error, /in the past/);
+  await h.press('Continue');
+  assert.equal(h.field('Date of birth').error, 'Enter your date of birth.');
+  h.change('Date of birth', '2999-01-01');
+  await h.press('Continue');
+  assert.match(h.field('Date of birth').error, /in the past/);
   assert.equal(h.drafts.length, 0);
 });
 
@@ -330,17 +327,6 @@ test('existing players must enter a Playtomic level before saving', async () => 
   assert.equal(h.updates.length, 0);
 });
 
-test('signup requires a Playtomic level before creating the profile', async () => {
-  const h = await screen();
-  h.change('First name', 'Test'); h.change('Surname', 'Player');
-  h.change('Date of birth (required, YYYY-MM-DD)', '2000-02-29');
-  await h.press('Continue to padel profile');
-  await h.press('I agree to the Terms and Privacy Policy');
-  await h.press('Save profile');
-  assert.equal(h.field('Playtomic Level (required)').error, 'Enter your Playtomic level.');
-  assert.equal(h.requests.length, 0);
-});
-
 test('no-profile confirmation allows saving unknown level without screenshot',async()=>{
  const h=await screen({edit:true});
  h.find(h.render(),p=>typeof p.onNoProfileChange==='function').props.onNoProfileChange(true);
@@ -353,16 +339,4 @@ test('removing required screenshot prevents saving until no-profile confirmation
  h.find(h.render(),p=>typeof p.onLevelDetected==='function').props.onChange('');
  await h.press('Save changes');assert.equal(h.updates.length,0);
  assert.match(h.field('Playtomic Level (required)').error,/Upload a screenshot/);
-});
-
-test('signup restores no-profile confirmation and creates a profile with an unknown level',async()=>{
- const h=await screen({saved:{firstName:'Test',lastName:'Player',dateOfBirth:'2000-02-29',playtomicLevel:'',playtomicNoProfile:true}});
- await h.press('Continue to padel profile');
- assert.equal(h.drafts[0].playtomicNoProfile,true);
- assert.equal(h.find(h.render(),p=>p.label==='Playtomic Level (required)'),null);
- h.change('Category',"Men's Intermediate");h.change('Home club','club-1');h.change('About your game','I enjoy padel.');h.change('Racket brand','Adidas');
- await h.press('I agree to the Terms and Privacy Policy');await h.press('Save profile');
- assert.deepEqual(h.paths,['/(tabs)']);
- const details=h.requests[0][1].p_details;
- assert.equal(details.playtomic_no_profile,true);assert.equal(details.playtomic_level,null);assert.equal(details.playtomic_proof_path,null);
 });

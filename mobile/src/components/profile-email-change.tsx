@@ -58,7 +58,7 @@ export function ProfileEmailChange({ email, userId, pendingEmail = '', disabled 
     <LiquidField label="Sign-in email address" icon="envelope.fill" value={value} onChangeText={text => { setValue(text); setError(''); }} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" editable={!busy && !disabled} maxLength={254}
       hint="Changing this address also changes how you sign in. Your entries, messages and permissions stay with your account." />
     {!!factors.length && <View style={{ gap: 8 }}>
-      <SelectField label="Authenticator" value={factor} options={factors.map(item => ({ value: item.id, label: item.friendly_name || 'Connected authenticator' }))} onChange={setFactor} />
+      <SelectField presentation="dialog" label="Authenticator" value={factor} options={factors.map(item => ({ value: item.id, label: item.friendly_name || 'Connected authenticator' }))} onChange={setFactor} />
       <LiquidField label="6-digit authenticator code" value={code} onChangeText={text => setCode(text.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" autoComplete="one-time-code" maxLength={6} editable={!busy && !disabled} />
     </View>}
     {changed && <Pressable accessibilityRole="button" disabled={busy || disabled} onPress={() => void request()} style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: 10, backgroundColor: b.elevated, opacity: busy || disabled ? .5 : 1 }}><Text style={{ color: b.accent, fontWeight: '600' }}>{busy ? 'Checking…' : factors.length ? 'Verify & request email change' : 'Verify new email address'}</Text></Pressable>}

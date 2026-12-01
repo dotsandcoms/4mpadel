@@ -13,6 +13,7 @@ export const homeIcons = {
   scheduleAdd: { ios: 'plus', android: 'add', web: 'add' },
   scheduleCheck: { ios: 'checkmark', android: 'check', web: 'check' },
   menu: { ios: 'line.3.horizontal', android: 'menu', web: 'menu' },
+  coaches: { ios: 'graduationcap', android: 'school', web: 'school' },
   clubs: { ios: 'mappin.and.ellipse', android: 'location_on', web: 'location_on' },
   live: { ios: 'play.circle', android: 'play_circle', web: 'play_circle' },
   following: { ios: 'heart', android: 'favorite_border', web: 'favorite_border' },

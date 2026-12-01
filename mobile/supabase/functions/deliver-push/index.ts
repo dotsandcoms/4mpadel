@@ -2,7 +2,9 @@ import { deliverMessagingPush } from './messaging.ts';
 import { cachedAppBadge, appBadgeForToken } from '../_shared/app-badge.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { deliveryDecision, retryDelay } from './policy.ts';
-import { refreshProMatchAlerts } from './pro-match-alerts.ts';
+import { getLiveMatchIds, refreshProMatchAlerts } from './pro-match-alerts.ts';
+import { refreshAutoScorePins } from './pro-live-score-auto.ts';
+import { refreshPinnedScores } from './pro-live-scores.ts';
 import { refreshFollowingActivity } from './following-activity.ts';
 import { createPadelFetch } from '../_shared/padel-api.ts';
 
@@ -32,8 +34,11 @@ Deno.serve(async request => {
   try {
     await deliverMessagingPush(client, expo, token => appBadgeForToken(client, token)).catch(() => console.warn('Messaging delivery batch unavailable'));
     const providerFetch = createPadelFetch(client);
+    const providerToken = Deno.env.get('PADEL_API_TOKEN');
+    let liveMatches: Promise<number[]> | undefined;
+    const loadLiveMatches = () => liveMatches ??= getLiveMatchIds(providerToken, providerFetch);
     // A provider outage must not block the existing tournament notification queue.
-    await refreshProMatchAlerts(client, Deno.env.get('PADEL_API_TOKEN'), providerFetch).catch(() => console.warn('Pro match alert refresh failed'));
+    await refreshProMatchAlerts(client, providerToken, providerFetch, loadLiveMatches).catch(() => console.warn('Pro match alert refresh failed'));
     await checked(client.rpc('refresh_tournament_notifications'));
     const jobs = await checked(client.rpc('claim_push_deliveries', { p_recipient_emails: null }));
     let processed = 0;
@@ -93,6 +98,15 @@ Deno.serve(async request => {
       await Promise.all(jobs!.slice(i, i + 5).map(processJob));
     }
     await refreshFollowingActivity(client, Deno.env.get('PADEL_API_TOKEN'), providerFetch).catch(() => console.warn('Following activity refresh failed'));
+    const liveScores = Promise.all([
+      refreshPinnedScores(client, providerFetch, providerToken, expo)
+        .catch(() => console.warn('Pinned Pro Padel scores could not refresh')),
+      refreshAutoScorePins(client, providerFetch, providerToken, loadLiveMatches)
+        .catch(() => console.warn('Automatic Pro Padel scores could not refresh')),
+    ]);
+    const runtime = (globalThis as typeof globalThis & { EdgeRuntime?: { waitUntil(promise: Promise<unknown>): void } }).EdgeRuntime;
+    if (runtime) runtime.waitUntil(liveScores);
+    else await liveScores;
     return Response.json({ processed });
   } catch {
     return Response.json({ error: 'Push worker failed; inspect delivery state before retrying.' }, { status: 500 });
