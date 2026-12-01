@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { LIVE_AFTER_MS } from '@/lib/when';
+import { readArchivedPlayerHistory } from './player-match-archive';
 
 const RANKEDIN_PROFILE =
   'https://api.rankedin.com/v1/player/playerprofileinfoasync';
@@ -40,6 +41,7 @@ export type MatchLists = {
   upcoming: PlayerMatch[];
   past: PlayerMatch[];
   career?: { played: number; wins: number; losses: number };
+  historyArchived?: boolean;
 };
 
 const EMPTY: MatchLists = { upcoming: [], past: [] };
@@ -47,9 +49,17 @@ type LoadedMatches = { matches: MatchLists; upcomingAvailable: boolean; historyC
 const requests = new Map<string, Promise<LoadedMatches>>();
 const results = new Map<string, { value: LoadedMatches; fetchedAt: number }>();
 
-export async function fetchPlayerMatches(rankedinId?: string | null, options?: { requireUpcoming?: boolean; includeHistory?: boolean }): Promise<MatchLists> {
+type MatchOptions = { requireUpcoming?: boolean; includeHistory?: boolean; localPlayerId?: string | number | null };
+export async function fetchPlayerMatches(rankedinId?: string | null, options?: MatchOptions): Promise<MatchLists> {
   if (!rankedinId) return EMPTY;
   const includeHistory = options?.includeHistory !== false;
+  if (includeHistory && options?.localPlayerId != null) {
+    const history = await readArchivedPlayerHistory(supabase, options.localPlayerId, rankedinId);
+    if (history) {
+      const schedule = await fetchPlayerMatches(rankedinId, { includeHistory: false, requireUpcoming: options.requireUpcoming });
+      return { upcoming: schedule.upcoming, past: history.matches, career: history.career, historyArchived: true };
+    }
+  }
   const requestKey = `${rankedinId}:${includeHistory ? 'all' : 'upcoming'}`;
   const saved = results.get(requestKey);
   let result = saved && Date.now() - saved.fetchedAt < CACHE_MS ? saved.value : undefined;

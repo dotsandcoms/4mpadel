@@ -39,7 +39,10 @@ test('public player profiles load 4M matches by their exact local ID with or wit
  assert.deepEqual(h.calls, [['get_public_player_native_matches', '101'], ['get_public_player_native_matches', '102']]);
  const screen = fs.readFileSync('src/app/players/[id].tsx','utf8');
  assert.match(screen, /tab === 'Matches' && <>\s*<RecentNativeMatches key=\{player\.id\} playerId=\{player\.id\}/);
- assert.match(screen, /if \(next\.rankedin_id\) void fetchPlayerMatches\(next\.rankedin_id\)/);
+ assert.match(screen, /if \(tab !== 'Matches' \|\| !linkedPlayerId \|\| !publicPlayerId\) return/);
+ assert.match(screen, /readArchivedPlayerHistory\(supabase, publicPlayerId, linkedPlayerId, controller\.signal\)/);
+ assert.match(screen, /if \(!history\) return fetchPlayerMatches\(linkedPlayerId\)/);
+ assert.match(screen, /fetchPlayerMatches\(linkedPlayerId, \{ includeHistory: false \}\)/);
 });
 
 test('native history handles older APIs separately from empty results or a failed request', async () => {

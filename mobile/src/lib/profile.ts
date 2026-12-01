@@ -393,18 +393,20 @@ async function fetchPlayerRow(email: string): Promise<PlayerRow | null> {
 
 async function fetchProfileStats(player: PlayerRow): Promise<ProfileStats> {
   const rankedinId = player.rankedin_id ? String(player.rankedin_id) : null;
-  const matches = await fetchPlayerMatches(rankedinId);
+  const matches = await fetchPlayerMatches(rankedinId, { localPlayerId: player.id });
   const past = matches.past ?? [];
-  const wins = matches.career?.wins ?? past.filter((match) => isMatchWinner(match)).length;
+  const decided = matches.historyArchived ? past.filter(match => typeof match.Info?.IsWinner === 'boolean') : past;
+  const wins = matches.career?.wins ?? decided.filter((match) => isMatchWinner(match)).length;
   const played = matches.career?.played ?? past.length;
+  const losses = matches.career?.losses ?? Math.max(0, decided.length - wins);
 
   return {
     matchCount: played,
     played,
     wins,
-    losses: matches.career?.losses ?? Math.max(0, played - wins),
-    lastFive: lastFiveOf(player.match_form, past),
-    winRatio: played > 0 ? Math.round((wins / played) * 1000) / 10 : 0,
+    losses,
+    lastFive: lastFiveOf(player.match_form, decided),
+    winRatio: wins + losses > 0 ? Math.round((wins / (wins + losses)) * 1000) / 10 : 0,
   };
 }
 

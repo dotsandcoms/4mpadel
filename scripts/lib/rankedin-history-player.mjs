@@ -2,6 +2,7 @@ import {
     done, eventReference, fingerprint, job, label, numericId, pageParameters, pageResult,
     playerId, record, rows, SourceIssue,
 } from './rankedin-history-source.mjs';
+import { addPlayerMatchPublication } from './rankedin-history-player-publication.mjs';
 
 export const publicPlayer = (id, name, url, internalId) => ({
     id: playerId(id) ?? playerId(label(url)?.match(/\/player\/(R[0-9]{9})(?:[/?#]|$)/i)?.[1]),
@@ -132,7 +133,8 @@ async function playerMatches(task, source) {
     if (items.length && !valid.length) return done([], [], 7, 'player_match_feed_placeholder');
     const records = valid.map(item => directMatch(item, owner)).filter(Boolean);
     const issue = records.length !== items.length ? 'player_match_id_unavailable' : undefined;
-    return pageResult(task, response, items, records.map(r => r.key), done(records, [], 7, issue), take);
+    const result = pageResult(task, response, items, records.map(r => r.key), done(records, [], 7, issue), take);
+    return addPlayerMatchPublication(task, source, response, items, result);
 }
 
 async function playerRankings(task, source) {

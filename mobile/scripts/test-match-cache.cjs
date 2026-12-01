@@ -4,16 +4,22 @@ const ts = require('typescript');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = ts.transpileModule(fs.readFileSync('src/lib/matches.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const archiveModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/player-match-archive.ts', 'utf8'), {
+ compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { module: archiveModule, exports: archiveModule.exports });
 const old = { Info: { EventName: 'Pretoria Major', Date: '14/08/2026', Challenger: { Name: 'A' }, Challenged: { Name: 'B' } }, Score: { Score: [{ Score1: 2, Score2: 1 }], IsSummary: true } };
 function setup(row, live = {}) {
- const module = { exports: {} }; const calls = [];
+ const module = { exports: {} }; const calls = [], archiveCalls = [];
  const query = { select(){return this}, eq(){return this}, async maybeSingle(){return {data:row}} };
- vm.runInNewContext(source, { module, exports: module.exports, require: name => name.includes('supabase') ? {supabase:{from:()=>query}} : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
+ vm.runInNewContext(source, { module, exports: module.exports, require: name => name.includes('supabase') ? {supabase:{from:()=>query,
+  rpc:async (name, args) => { archiveCalls.push([name, args]); return {data:live.archive}; }} }
+  : name === './player-match-archive' ? archiveModule.exports : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
  fetch: async (url, options) => { calls.push(url); if(live.fail)throw Error('offline');
  let data = url.includes('playerprofileinfo') ? (live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
  if(url.includes('GetPlayerMatches'))assert.equal(options.headers['x-anonymous-token'], 'test-token');
  return {ok:true,json:async()=>data}; } });
- return {api:module.exports,calls};
+ return {api:module.exports,calls,archiveCalls};
 }
 function cache(age, overrides={}) {const stamp=new Date(Date.now()-age).toISOString();return {past_matches:[old], upcoming_matches:[], past_matches_updated_at:stamp,upcoming_matches_updated_at:stamp,...overrides};}
 test('fresh complete cache verifies career totals without requesting matches',async()=>{const h=setup(cache(0));const result=await h.api.fetchPlayerMatches('R1');assert.equal(result.past.length,1);assert.equal(result.career.played,1);assert.equal(h.calls.length,1);});
@@ -22,6 +28,20 @@ test('offline and placeholder responses retain repaired saved results',async()=>
 test('fresh upcoming cache cannot hide expired history',async()=>{const h=setup(cache(0,{past_matches_updated_at:'2020-01-01'}),{past:{Payload:[old]}});await h.api.fetchPlayerMatches('R1');assert(h.calls.some(u=>u.includes('takehistory=true')));assert(!h.calls.some(u=>u.includes('takehistory=false')));});
 test('missing or invalid timestamps require live refresh',async()=>{for(const stamp of [null,'bad']){const h=setup(cache(0,{past_matches_updated_at:stamp,updated_at:null}),{past:{Payload:[old]}});await h.api.fetchPlayerMatches('R1');assert(h.calls.some(u=>u.includes('takehistory=true')));}});
 test('incomplete live fixture cannot discard published score',async()=>{const h=setup(cache(360000),{past:{Payload:[{...old,Score:{Score:[]}}]},upcoming:{Payload:[]}});assert.equal((await h.api.fetchPlayerMatches('R1')).past[0].Score.Score[0].Score1,2);});
+
+test('native profile statistics and saved past matches can load from an exact archive while RankedIn is offline', async () => {
+ const playerId = 12, rankedinId = 'R000000012';
+ const archiveMatch = { ...old, ChallengeId: 41, Info: { ...old.Info, EventName: 'Verified historical result', IsWinner: true } };
+ const h = setup(cache(360000), {fail:true,archive:{source:'archive',coverage:'complete-provider-feed',playerId,rankedinId,
+  snapshotId:'00000000-0000-4000-8000-000000000001',updatedAt:'2026-12-01T12:00:00Z',total:1,
+  career:{played:1,wins:1,losses:0},matches:[archiveMatch]}});
+ const result = await h.api.fetchPlayerMatches(rankedinId,{localPlayerId:playerId});
+ assert.deepEqual(JSON.parse(JSON.stringify(result.past)),[archiveMatch]);
+ assert.equal(result.career.wins,1);
+ assert.deepEqual(JSON.parse(JSON.stringify(h.archiveCalls)),[['get_public_player_rankedin_match_history',
+  {p_player_id:playerId,p_rankedin_id:rankedinId,p_offset:0,p_limit:100}]]);
+ assert(!h.calls.some(url=>url.includes('takehistory=true')||url.includes('ParticipatedEvents')));
+});
 
 test('all history pages load even when a fresh shared cache contains only 15 matches', async () => {
  const history=Array.from({length:56},(_,index)=>({...old,ChallengeId:index+1,Info:{...old.Info,EventName:`Tournament ${index}`,Date:`${String(index%28+1).padStart(2,'0')}/01/2026`}}));

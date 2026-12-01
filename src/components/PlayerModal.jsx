@@ -1,5 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { useRankedin } from '../hooks/useRankedin';
+import { supabase } from '../supabaseClient';
+import { loadProfileMatchSources } from '../utils/playerProfileMatchSources.js';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trophy, MapPin, Instagram, Download, Share2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -22,7 +24,10 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
     const { getPlayerMatches, getPlayerEventsAsync } = useRankedin();
 
     useEffect(() => {
-        if (player?.rankedin_id && activeTab === 'matches' && matchHistory.upcoming.length === 0 && matchHistory.history.length === 0 && !loadingMatches) {
+        if (activeTab !== 'matches') return;
+        const controller = new AbortController();
+        setMatchHistory({ upcoming: [], history: [] });
+        if (player?.rankedin_id) {
             const fetchMatches = async () => {
                 setLoadingMatches(true);
                 try {
@@ -34,11 +39,12 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                         return new Date(`${year}-${month}-${day}T${timePart || '00:00'}:00`);
                     };
 
-                    const [upcoming, history, events] = await Promise.all([
-                        getPlayerMatches(player.rankedin_id, false),
-                        getPlayerMatches(player.rankedin_id, true),
-                        getPlayerEventsAsync ? getPlayerEventsAsync(player.rankedin_id) : Promise.resolve([])
-                    ]);
+                    const { upcoming, history, events } = await loadProfileMatchSources({
+                        client: supabase, playerId: player.id, rankedinId: player.rankedin_id,
+                        getPlayerMatches, getPlayerEvents: getPlayerEventsAsync, signal: controller.signal,
+                        onArchive: matches => { setMatchHistory({ upcoming: [], history: matches }); setLoadingMatches(false); },
+                    });
+                    if (controller.signal.aborted) return;
 
                     const filterValid = (matches) => (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
                     
@@ -82,14 +88,15 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
 
                     setMatchHistory({ upcoming: validUpcoming, history: validHistory });
                 } catch (err) {
-                    console.error("Match fetch error:", err);
+                    if (!controller.signal.aborted) console.error('Match fetch error:', err);
                 } finally {
-                    setLoadingMatches(false);
+                    if (!controller.signal.aborted) setLoadingMatches(false);
                 }
             };
             fetchMatches();
-        }
-    }, [player?.rankedin_id, activeTab, getPlayerMatches]);
+        } else setLoadingMatches(false);
+        return () => controller.abort();
+    }, [player?.id, player?.rankedin_id, activeTab, getPlayerMatches, getPlayerEventsAsync]);
 
     const tabs = [
         { id: 'info', label: 'Info' },

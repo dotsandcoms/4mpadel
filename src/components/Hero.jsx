@@ -7,6 +7,7 @@ import { supabase } from '../supabaseClient';
 import { PlayCircle, Calendar, ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, ExternalLink, Trophy, MapPin, Swords, Star, BarChart2, CreditCard, User } from 'lucide-react';
 import VideoModal from './VideoModal';
 import { useRankedin } from '../hooks/useRankedin';
+import { loadProfilePastMatches, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
 import { usePendingPayments } from '../hooks/usePendingPayments';
 import HappeningNowWidget from './HappeningNowWidget';
 import {
@@ -115,6 +116,7 @@ const Hero = () => {
     const [nextMatch, setNextMatch] = useState(null);
     const [upcomingMatchesList, setUpcomingMatchesList] = useState([]);
     const [pastMatchesList, setPastMatchesList] = useState([]);
+    const [pastMatchesArchived, setPastMatchesArchived] = useState(false);
     const [matchesCount, setMatchesCount] = useState(0);
     const [winLossStats, setWinLossStats] = useState(null);
     const [eventsLoading, setEventsLoading] = useState(false);
@@ -200,6 +202,7 @@ const Hero = () => {
             setNextMatch(null);
             setUpcomingMatchesList([]);
             setPastMatchesList([]);
+            setPastMatchesArchived(false);
             setMatchesCount(0);
             setEventsLoading(false);
             return;
@@ -255,16 +258,17 @@ const Hero = () => {
                 if (signal.aborted) return;
 
                 // Fetch events and matches in parallel using the signal
-                const [rawEvents, rawMatches, rawPastMatches, profileData, scheduleRows] = await Promise.all([
+                const [rawEvents, rawMatches, past, profileData, scheduleRows] = await Promise.all([
                     playerData.rankedin_id ? getPlayerEventsAsync(playerData.rankedin_id, signal) : Promise.resolve([]),
                     playerData.rankedin_id ? getPlayerMatches(playerData.rankedin_id, false, 20, signal) : Promise.resolve([]),
-                    playerData.rankedin_id ? getPlayerMatches(playerData.rankedin_id, true, 200, signal) : Promise.resolve([]),
+                    loadProfilePastMatches({ client: supabase, playerId: playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 200 }),
                     playerData.rankedin_id ? getPlayerProfile(playerData.rankedin_id, signal) : Promise.resolve(null),
                     fetchScheduledEventsWithCalendar(playerData.email).catch((err) => {
                         console.warn('Hero schedule fetch failed:', err);
                         return [];
                     }),
                 ]);
+                const rawPastMatches = past.matches;
 
                 if (signal.aborted) return;
 
@@ -487,7 +491,7 @@ const Hero = () => {
                     .filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName')
                     .sort((a, b) => parseMatchDate(b.Info?.Date) - parseMatchDate(a.Info?.Date));
 
-                const passedFromUpcoming = validMatches.filter((m) => parseMatchDate(m.Info?.Date) < now);
+                const passedFromUpcoming = past.archived ? [] : validMatches.filter((m) => parseMatchDate(m.Info?.Date) < now);
                 const pastKeys = new Set(validPastMatches.map(getMatchDedupeKey));
                 passedFromUpcoming.forEach((match) => {
                     const key = getMatchDedupeKey(match);
@@ -507,6 +511,7 @@ const Hero = () => {
                 setNextMatch(firstNextMatch);
                 setUpcomingMatchesList(upcomingMatchesOnly);
                 setPastMatchesList(validPastMatches);
+                setPastMatchesArchived(past.archived);
                 setMatchesCount(upcomingMatchesOnly.length);
                 let winLossStr = null;
                 if (profileData?.Statistics?.WinLossDoublesCurrentYear) {
@@ -516,12 +521,9 @@ const Hero = () => {
                     let losses = 0;
                     if (rawPastMatches && rawPastMatches.length > 0) {
                         rawPastMatches.forEach((match) => {
-                            const info = match.Info || {};
-                            const isWinner = info.IsWinner !== undefined
-                                ? info.IsWinner
-                                : info.Challenger?.IsWinner;
+                            const isWinner = profileMatchOutcome(match, past.archived);
                             if (isWinner) wins++;
-                            else losses++;
+                            else if (!past.archived || isWinner === false) losses++;
                         });
                     }
                     winLossStr = `${wins}-${losses}`;
@@ -540,7 +542,7 @@ const Hero = () => {
                     localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), events: upcomingFiltered }));
                     localStorage.setItem(PAST_EVENTS_CACHE_KEY, JSON.stringify({ ts: Date.now(), events: pastFiltered }));
                     localStorage.setItem(MATCH_CACHE_KEY, JSON.stringify({ ts: Date.now(), match: firstNextMatch, count: upcomingMatchesOnly.length, winLoss: winLossStr }));
-                    localStorage.setItem(PAST_MATCHES_CACHE_KEY, JSON.stringify({ ts: Date.now(), matches: validPastMatches }));
+                    localStorage.setItem(PAST_MATCHES_CACHE_KEY, JSON.stringify({ ts: Date.now(), matches: validPastMatches, archived: past.archived }));
                 } catch (_) { }
             } catch (err) {
                 if (err.name === 'AbortError') return;
@@ -568,9 +570,10 @@ const Hero = () => {
         try {
             const cachedPastMatches = localStorage.getItem(PAST_MATCHES_CACHE_KEY);
             if (cachedPastMatches) {
-                const { matches } = JSON.parse(cachedPastMatches);
+                const { matches, archived } = JSON.parse(cachedPastMatches);
                 if (matches && Array.isArray(matches)) {
                     setPastMatchesList(matches);
+                    setPastMatchesArchived(archived === true);
                     hasCachedData = true;
                 }
             }
@@ -1041,7 +1044,7 @@ const Hero = () => {
         const day = matchDate.getDate() || '—';
         const month = Number.isNaN(matchDate.getTime()) ? '' : matchDate.toLocaleDateString('en-GB', { month: 'short' }).toUpperCase();
         const weekday = Number.isNaN(matchDate.getTime()) ? '' : matchDate.toLocaleDateString('en-GB', { weekday: 'short' }).toUpperCase();
-        const isWinner = info.IsWinner !== undefined ? info.IsWinner : info.Challenger?.IsWinner;
+        const isWinner = profileMatchOutcome(match, scheduleTimeFilter === 'past' && pastMatchesArchived);
         const hasResult = match.Score?.Score && match.Score.Score.length > 0;
         const showPastResult = scheduleTimeFilter === 'past' && (hasResult || isWinner !== undefined);
 

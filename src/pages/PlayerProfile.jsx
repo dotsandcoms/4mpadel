@@ -15,6 +15,7 @@ import CoachProfileModal from '../components/CoachProfileModal';
 import OrgHostBanner from '../components/OrgHostBanner';
 import heroBg from '../assets/hero_bg.png';
 import { useRankedin } from '../hooks/useRankedin';
+import { loadProfileMatchSources, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { resultRankingKey } from '../utils/rankedinResults';
 import { usePendingPayments } from '../hooks/usePendingPayments';
@@ -210,7 +211,6 @@ const PlayerProfile = () => {
     const [matchViewTab, setMatchViewTab] = useState('upcoming'); // 'upcoming' | 'past'
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
-    const [hasFetchedMatches, setHasFetchedMatches] = useState(false);
     const { getPlayerEventsAsync, getPlayerMatches, loading: loadingEvents } = useRankedin();
     const { pendingPayments } = usePendingPayments(player?.email);
     const { clubs } = useClubs();
@@ -1103,15 +1103,18 @@ const PlayerProfile = () => {
     }, [player, player?.rankedin_id, player?.email, getPlayerEventsAsync]);
 
     useEffect(() => {
-        if (player?.rankedin_id && !hasFetchedMatches && !loadingMatches) {
+        const controller = new AbortController();
+        setMatchHistory({ upcoming: [], history: [] });
+        if (player?.rankedin_id) {
             const fetchMatches = async () => {
                 setLoadingMatches(true);
                 try {
-                    const [upcoming, history, events] = await Promise.all([
-                        getPlayerMatches(player.rankedin_id, false),
-                        getPlayerMatches(player.rankedin_id, true),
-                        getPlayerEventsAsync(player.rankedin_id),
-                    ]);
+                    const { upcoming, history, events, archived } = await loadProfileMatchSources({
+                        client: supabase, playerId: player.id, rankedinId: player.rankedin_id,
+                        getPlayerMatches, getPlayerEvents: getPlayerEventsAsync, signal: controller.signal,
+                        onArchive: matches => { setMatchHistory({ upcoming: [], history: matches, archived: true }); setLoadingMatches(false); },
+                    });
+                    if (controller.signal.aborted) return;
 
                     const filterValid = (matches) => {
                         return (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
@@ -1135,7 +1138,7 @@ const PlayerProfile = () => {
                     const enrichedHistory = filterValid(history).map(enrichWithEventDate);
 
                     const futureUpcoming = enrichedUpcoming.filter(isFutureProfileMatch);
-                    const passedFromUpcoming = enrichedUpcoming.filter((match) => !isFutureProfileMatch(match));
+                    const passedFromUpcoming = archived ? [] : enrichedUpcoming.filter((match) => !isFutureProfileMatch(match));
 
                     const historyKeys = new Set(enrichedHistory.map(getProfileMatchDedupeKey));
                     const mergedHistory = [...enrichedHistory];
@@ -1150,17 +1153,17 @@ const PlayerProfile = () => {
                     futureUpcoming.sort((a, b) => getProfileMatchSortTime(a) - getProfileMatchSortTime(b));
                     mergedHistory.sort((a, b) => getProfileMatchSortTime(b) - getProfileMatchSortTime(a));
 
-                    setMatchHistory({ upcoming: futureUpcoming, history: mergedHistory });
+                    setMatchHistory({ upcoming: futureUpcoming, history: mergedHistory, archived });
                 } catch (err) {
-                    console.error("Match fetch error:", err);
+                    if (!controller.signal.aborted) console.error('Match fetch error:', err);
                 } finally {
-                    setLoadingMatches(false);
-                    setHasFetchedMatches(true);
+                    if (!controller.signal.aborted) setLoadingMatches(false);
                 }
             };
             fetchMatches();
-        }
-    }, [player?.rankedin_id, getPlayerMatches, getPlayerEventsAsync, hasFetchedMatches, loadingMatches]);
+        } else setLoadingMatches(false);
+        return () => controller.abort();
+    }, [player?.id, player?.rankedin_id, getPlayerMatches, getPlayerEventsAsync]);
 
     const handleInitiatePasswordReset = async () => {
         if (!player?.email) return;
@@ -1715,21 +1718,14 @@ const PlayerProfile = () => {
         return null;
     }
 
-    // Dynamic Performance Statistics Calculations from RankedIn matches history
     const completedMatches = matchHistory.history || [];
     const totalPlayedMatches = completedMatches.length;
-    let winsCount = 0;
-    completedMatches.forEach((match) => {
-        const info = match.Info || {};
-        const isWinner = info.IsWinner !== undefined
-            ? info.IsWinner
-            : info.Challenger?.IsWinner;
-        if (isWinner) {
-            winsCount++;
-        }
-    });
-    const lossesCount = totalPlayedMatches - winsCount;
-    const winRatio = totalPlayedMatches > 0 ? ((winsCount / totalPlayedMatches) * 100).toFixed(1) : "0.0";
+    const decidedMatches = completedMatches
+        .map(match => profileMatchOutcome(match, matchHistory.archived))
+        .filter(outcome => !matchHistory.archived || typeof outcome === 'boolean');
+    const winsCount = decidedMatches.filter(Boolean).length;
+    const lossesCount = decidedMatches.length - winsCount;
+    const winRatio = decidedMatches.length > 0 ? ((winsCount / decidedMatches.length) * 100).toFixed(1) : "0.0";
     
     // Extract the Last 5 Matches form
     let lastFiveForm = [];
@@ -1738,14 +1734,7 @@ const PlayerProfile = () => {
         lastFiveForm = player.match_form.split(/[\s/]+/).filter(f => f === 'W' || f === 'L');
     } else {
         // Fallback to dynamic calculation
-        const recentCompleted = completedMatches.slice(0, 5).reverse();
-        lastFiveForm = recentCompleted.map((match) => {
-            const info = match.Info || {};
-            const isWinner = info.IsWinner !== undefined
-                ? info.IsWinner
-                : info.Challenger?.IsWinner;
-            return isWinner ? 'W' : 'L';
-        });
+        lastFiveForm = decidedMatches.slice(0, 5).reverse().map(isWinner => isWinner ? 'W' : 'L');
     }
 
     if (!player) {
@@ -2322,7 +2311,8 @@ const PlayerProfile = () => {
                                             {(matchViewTab === 'upcoming' ? currentMatchesUpcomingList : currentMatchesHistoryList).map((match, idx) => {
                                                 const info = match.Info || {};
                                                 const date = info.Date;
-                                                const isWinner = info.IsWinner !== undefined ? info.IsWinner : info.Challenger?.IsWinner;
+                                                const isArchivedPast = matchViewTab === 'past' && matchHistory.archived;
+                                                const isWinner = profileMatchOutcome(match, isArchivedPast);
                                                 const hasResult = match.Score?.Score && match.Score.Score.length > 0;
                                                 
                                                 const team1Won = info.Challenger?.IsWinner !== undefined ? info.Challenger?.IsWinner : (hasResult && (match.Score.Score.filter(s => s.Score1 > s.Score2).length > match.Score.Score.filter(s => s.Score2 > s.Score1).length));
@@ -2394,7 +2384,7 @@ const PlayerProfile = () => {
 
                                                             {/* Right Side Column: Scores & Badge */}
                                                             <div className="shrink-0 flex flex-col items-end justify-center min-w-[70px] border-l border-white/5 pl-4 gap-2">
-                                                                {hasResult ? (
+                                                                {hasResult || isArchivedPast ? (
                                                                     <>
                                                                         {/* Set Scores */}
                                                                         <div className="flex items-center gap-1.5">
@@ -2408,12 +2398,12 @@ const PlayerProfile = () => {
                                                                         </div>
 
                                                                         {/* Status Badge */}
-                                                                        <span className={`px-2.5 py-0.5 rounded-full text-[7.5px] font-black uppercase tracking-widest shadow-md ${isWinner
+                                                                        {(!isArchivedPast || typeof isWinner === 'boolean') && <span className={`px-2.5 py-0.5 rounded-full text-[7.5px] font-black uppercase tracking-widest shadow-md ${isWinner
                                                                             ? 'bg-padel-green text-black'
                                                                             : 'bg-red-500/10 text-red-500 border border-red-500/20'
                                                                             }`}>
                                                                             {isWinner ? 'Victory' : 'Defeat'}
-                                                                        </span>
+                                                                        </span>}
                                                                     </>
                                                                 ) : (
                                                                     <span className="px-2.5 py-1 rounded-full text-[8px] font-black uppercase tracking-widest bg-orange-500/10 text-orange-500 border border-orange-500/25">

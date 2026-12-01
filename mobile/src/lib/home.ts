@@ -185,7 +185,7 @@ export async function fetchHomePlayerExtras(player: HomePlayer) {
   };
   const [winLoss, matches, rankingChange] = await Promise.all([
     fetchWinLoss(player.rankedin_id),
-    fetchPlayerMatches(player.rankedin_id),
+    fetchPlayerMatches(player.rankedin_id, { localPlayerId: player.id }),
     fetchHomeRankingChange(player),
   ]);
   return {

@@ -11,6 +11,8 @@ import { fetchPlayerRankingSnapshot, trophySeason } from '@/lib/player-results';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { fetchPlayerMatches, matchKey, type MatchLists } from '@/lib/matches';
 import { fetchPublicPlayerNativeMatches, type NativePlayerMatch } from '@/lib/player-native-matches';
+import { readArchivedPlayerHistory } from '@/lib/player-match-archive';
+import { supabase } from '@/lib/supabase';
 import { siteUrl } from '@/lib/site';
 import { LocalFollowButton } from '@/components/players/local-follow-button';
 import { PlayerFollowerCount } from '@/components/players/player-follower-count';
@@ -50,11 +52,28 @@ export default function PlayerProfile() {
           .then(profile => { if (current === request.current) setOfficialFip(profile); })
           .catch(() => {});
       }).catch(() => {});
-      if (next.rankedin_id) void fetchPlayerMatches(next.rankedin_id).then(rows => { if (current === request.current) setMatches(rows); }).catch(() => { if (current === request.current) setMatchError('Published matches could not be loaded. Pull down to retry.'); });
     } catch (e) { if (current === request.current) setError(e instanceof Error ? e.message : 'Player could not be loaded.'); }
     finally { if (current === request.current) setLoading(false); }
   }, [id]);
   useEffect(() => { setTab('Overview'); setRanking(null); void load(); return () => { request.current++; }; }, [load]);
+  const linkedPlayerId = player?.rankedin_id;
+  const publicPlayerId = player?.id;
+  useEffect(() => {
+    if (tab !== 'Matches' || !linkedPlayerId || !publicPlayerId) return;
+    const controller = new AbortController();
+    setMatchError('');
+    const matchesForPlayer = async (): Promise<MatchLists> => {
+      const history = await readArchivedPlayerHistory(supabase, publicPlayerId, linkedPlayerId, controller.signal);
+      if (controller.signal.aborted) return { upcoming: [], past: [] };
+      if (!history) return fetchPlayerMatches(linkedPlayerId);
+      setMatches({ upcoming: [], past: history.matches, career: history.career });
+      const schedule = await fetchPlayerMatches(linkedPlayerId, { includeHistory: false }).catch(() => null);
+      return { upcoming: schedule?.upcoming || [], past: history.matches, career: history.career };
+    };
+    void matchesForPlayer().then(rows => { if (!controller.signal.aborted) setMatches(rows); })
+      .catch(() => { if (!controller.signal.aborted) setMatchError('Published matches could not be loaded. Pull down to retry.'); });
+    return () => controller.abort();
+  }, [tab, publicPlayerId, linkedPlayerId]);
   const gallery = [...new Set([player?.image_url, ...(player?.additional_images || [])].filter((url): url is string => !!url))];
   const savedSapaRanking = player ? sapaMainRanking(player) : null;
   useEffect(() => {
