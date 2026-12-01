@@ -87,7 +87,7 @@ function PushController({client,session,scopeId='all',refreshRevision=0}) {
     finally{if(!abort.signal.aborted)setBusy(false);pending.current=null;}
   };
   return <div className="ap-push-workspace">
-    <header><div><h1>Push broadcasts</h1><p>Target app notifications to event entrants and individual players.</p></div><button className="ap-secondary" onClick={()=>setRevision(v=>v+1)}>Refresh</button></header>
+    <header><div><h1>Push broadcasts</h1><p>Send app notifications to event entrants, published league rosters and individual players.</p></div><button className="ap-secondary" onClick={()=>setRevision(v=>v+1)}>Refresh</button></header>
     <fieldset className="ap-push-columns" disabled={busy}><div>
       <section><h2>Choose recipients</h2><p>Combine lists without duplicate messages. Audience membership and availability are resolved by the server.</p>
         <label>Find individual players<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search name or email…" autoComplete="off"/></label>
@@ -99,7 +99,7 @@ function PushController({client,session,scopeId='all',refreshRevision=0}) {
         {catalog.loading&&<p role="status">Loading events…</p>}{catalog.error&&<p role="alert">{catalog.error}</p>}
         <ul className="ap-push-selected">{eventIds.map(id=><li key={id}>{events.find(e=>Number(e.id)===id)?.event_name||`Event ${id}`}<button aria-label={`Remove event ${id}`} onClick={()=>setEventIds(old=>old.filter(value=>value!==id))}>×</button></li>)}</ul>
         <div className="ap-push-fields"><label>Payment status<SearchableDropdown value={payment} onChange={e=>setPayment(e.target.value)}><option value="all">All payments</option><option value="paid">Paid</option><option value="pending">Pending / unpaid</option></SearchableDropdown></label><label>Partner status<SearchableDropdown value={partner} onChange={e=>setPartner(e.target.value)}><option value="all">All entries</option><option value="has_partner">Has a partner</option><option value="solo">Solo / no partner</option></SearchableDropdown></label></div>
-        {(payment!=='all'||partner!=='all')&&<p>Filters apply to site registrations. RankedIn lists are excluded while filtering; individually selected players remain included.</p>}
+        {(payment!=='all'||partner!=='all')&&<p>Payment and partner filters cover site registrations. For league rosters and RankedIn lists, select All payments and All entries. Individual selections are always included.</p>}
       </section>
       <section><h2>Notification message</h2><label>Title<input value={title} maxLength={80} onChange={e=>{setTitle(e.target.value);setReview(null);}}/></label><label>Message<textarea rows={4} value={body} maxLength={500} onChange={e=>{setBody(e.target.value);setReview(null);}}/></label><small>{title.length}/80 title · {body.length}/500 message</small>
         <label>Open when tapped<SearchableDropdown value={path} onChange={e=>{setPath(e.target.value);setReview(null);}}>{PUSH_DESTINATIONS.map(([value,label])=><option key={value} value={value}>{label}</option>)}<optgroup label="Event destination">{events.map(event=><option key={event.id} value={`/events/${event.id}`}>{event.event_name}</option>)}</optgroup></SearchableDropdown></label><p>Event destinations must be published and viewable in the app; the server checks this when sending.</p>
