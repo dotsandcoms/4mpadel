@@ -17,6 +17,7 @@ create table public.calendar (
 create table public.draws (event_id bigint, status text);
 \ir ../supabase/migrations/20261123114507_rankedin_history_archive.sql
 \ir ../supabase/migrations/20261201143509_serve_verified_historical_tournament_publications.sql
+\ir ../supabase/migrations/20261201150504_serve_verified_historical_tournament_rosters.sql
 
 insert into public.calendar select n, '75314',null,true,false,false,'completed','public','approved',current_date-10,current_date-9
 from generate_series(10,20) n;
@@ -50,6 +51,10 @@ do $$declare job jsonb; saved boolean; begin
       "draws":[{"classId":"123","stage":0,"strength":1,"payload":[{"BaseType":"Elimination"}]}],
       "winners":[{"className":"Open","Winner":{"Name":"Public fixture"}}],
       "pointsStatus":"verified","points":{"rankingId":15809,"divisions":[{"name":"Open","rows":[{"points":0}]}]},
+      "rosterStatus":"verified","roster":[{"classId":"123","name":"Open","teams":[
+        {"entryId":"999","position":1,"withdrawn":false,"players":[{"name":"Solo Fixture","rankedinId":"R999999990","email":"keep-private@example.test","country":"ZA"}]},
+        {"entryId":"1000","position":2,"paymentStatus":"keep-private","players":[{"name":"Public Match","rankedinId":"wrong-id","country":"private"},{"name":"Partner Fixture"}]}
+      ]}],
       "internal":"Archive-only metadata"
     }}]');
   if saved is distinct from true then raise exception 'The worker could not save a whole publication'; end if;
@@ -83,6 +88,31 @@ do $$declare snapshot jsonb; event_id integer; begin
     or public.get_rankedin_event_publication(20,'75314','classes') is null
     or public.get_rankedin_event_publication(10,'75315','classes') is not null then
     raise exception 'Exact historical links must retain the publication'; end if;
+  snapshot:=public.get_rankedin_event_roster(10,'75314');
+  if snapshot->>'section' is distinct from 'roster'
+    or snapshot#>'{payload,0,teams}' is distinct from '[
+      {"entryId":"999","position":1,"players":[{"name":"Solo Fixture","rankedinId":"R999999990","country":"ZA"}]},
+      {"entryId":"1000","position":2,"players":[{"name":"Public Match"},{"name":"Partner Fixture"}]}
+    ]'::jsonb then raise exception 'Only ordered public roster fields may appear'; end if;
+  foreach event_id in array array[11,12,13,14,15,16,18,19] loop
+    if public.get_rankedin_event_roster(event_id,'75314') is not null then
+      raise exception 'The archived roster crossed scope for event %', event_id; end if;
+  end loop;
+end $$;
+reset role;
+savepoint before_malformed_roster;
+update private.rankedin_history_records set data=jsonb_set(data,'{roster,0,teams,0,players}','{}') where kind='event';
+set local role anon;
+do $$begin
+  if public.get_rankedin_event_roster(10,'75314') is not null then raise exception 'A malformed roster was exposed'; end if;
+end $$;
+rollback to savepoint before_malformed_roster;
+update private.rankedin_history_records set data=jsonb_set(data,'{rosterStatus}','"unavailable"') where kind='event';
+set local role authenticated;
+do $$begin
+  if public.get_rankedin_event_roster(10,'75314') is not null
+    or public.get_rankedin_event_publication(10,'75314','summary') is null then
+    raise exception 'Failed roster verification must hide the roster while preserving the draw'; end if;
 end $$;
 reset role;
 update private.rankedin_history_records set data=jsonb_set(data,'{pointsStatus}','"no-sapa"') where kind='event';

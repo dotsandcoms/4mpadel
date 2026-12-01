@@ -33,6 +33,17 @@ const matches = { TournamentId: 75314, AreMatchesPublished: true, Matches: [
     { Id: 116, TournamentClassId: 21, Cancellation: { Reason: privateValue }, MatchResult: { IsFirstParticipantWinner: true } },
 ] };
 
+const rosterPayload = {
+    Participants: [
+        { Participant: { TournamentPlayerId: 171, FirstPlayer: { ...player, CountryShort: 'za' }, SecondPlayer: { Name: 'Pair Partner' },
+            DoublesPaidSum: 999, SignInDate: privateValue } },
+        { Participant: { TournamentPlayerId: 172, FirstPlayer: { Name: 'Archived Solo', RankedinId: 'R000000124' },
+            SecondPlayer: null, ParticipantsCount: 1 } },
+        { Participant: { TournamentPlayerId: 173, HasCancelation: true, FirstPlayer: { Name: privateValue } } },
+    ],
+    Teams: [],
+};
+
 function fixture(change = (route, args, payload) => payload) {
     const calls = [];
     const source = { async get(route, args) {
@@ -50,6 +61,10 @@ function fixture(change = (route, args, payload) => payload) {
                 { EventParticipantId: 10, Standing: 1, Player1Name: 'Winner ' + args.classId, Player2Name: 'Partner', Email: privateValue },
                 { EventParticipantId: 11, Standing: 2, Player1Name: 'Runner-up' },
             ] };
+        } else if (route.endsWith('/GetPlayersTabAsync')) payload = classes.map(item => ({ Id: item.Id, Name: 'Roster ' + item.Name }));
+        else if (route.endsWith('/GetPlayersForClassAsync')) {
+            assert.notEqual(args.tournamentClassId, '23');
+            payload = { ...rosterPayload, TournamentId: 75314, TournamentClassId: Number(args.tournamentClassId) };
         } else assert.fail('Unexpected source route ' + route);
         return change(route, args, structuredClone(payload), calls);
     } };
@@ -91,6 +106,83 @@ test('the publication pilot writes one exact provider snapshot and all public br
     assert.equal(capturedCells[2].MatchCell.Court, undefined);
     assert.doesNotMatch(JSON.stringify(data), /private-data-do-not-publish|ShowDraws|PlayerUrl/);
 });
+
+test('archives ordered class rosters with pairs and evidenced solo entries using exact public IDs', async () => {
+    const { source, calls } = fixture();
+    const [{ data }] = (await fetchArchivePage(task, source)).records;
+    assert.equal(data.rosterStatus, 'verified');
+    const teams = [
+        { entryId: '171', position: 1, players: [{ name: 'Fixture Player', rankedinId: 'R000000123', country: 'ZA' }, { name: 'Pair Partner' }] },
+        { entryId: '172', position: 2, players: [{ name: 'Archived Solo', rankedinId: 'R000000124' }] },
+    ];
+    assert.deepEqual(data.roster, [
+        { classId: '21', name: 'Open', teams },
+        { classId: '22', name: 'Ladies', teams },
+    ]);
+    assert.deepEqual(calls.filter(([route]) => route.endsWith('/GetPlayersForClassAsync')).map(([, args]) => args), [
+        { tournamentId: '75314', tournamentClassId: '21', language: 'en' },
+        { tournamentId: '75314', tournamentClassId: '22', language: 'en' },
+    ]);
+    assert.doesNotMatch(JSON.stringify(data.roster), /private-data-do-not-publish|Cancelation|PlayerUrl|PaidSum|SignInDate/);
+});
+
+test('accepts the direct Teams feed and stores an explicitly complete empty class', async () => {
+    const { source } = fixture((route, args, payload) => {
+        if (!route.endsWith('/GetPlayersForClassAsync')) return payload;
+        return args.tournamentClassId === '21' ? {
+            Teams: [{ TeamId: 174, Players: [{ Name: 'Same Display Name' }, { Name: 'Same Display Name', RankedinId: 'R000000125' }] }],
+        } : { Participants: [], Teams: [], TotalCount: 0 };
+    });
+    const [{ data }] = (await fetchArchivePage(task, source)).records;
+    assert.deepEqual(data.roster, [
+        { classId: '21', name: 'Open', teams: [{ entryId: '174', position: 1,
+            players: [{ name: 'Same Display Name' }, { name: 'Same Display Name', rankedinId: 'R000000125' }] }] },
+        { classId: '22', name: 'Ladies', teams: [] },
+    ]);
+});
+
+test('accepts an empty active list when each returned team is explicitly withdrawn', async () => {
+    const { source } = fixture((route, _args, payload) => route.endsWith('/GetPlayersForClassAsync')
+        ? { Teams: [{ HasCancelation: true }] } : payload);
+    const [{ data }] = (await fetchArchivePage(task, source)).records;
+    assert.equal(data.rosterStatus, 'verified');
+    assert.deepEqual(data.roster.map(item => item.teams), [[], []]);
+});
+
+const rosterFailures = [
+    ['missing exact published class', 'GetPlayersTabAsync', response => response.filter(item => item.Id !== 22)],
+    ['repeated class identity', 'GetPlayersTabAsync', response => [...response, response[0]]],
+    ['undocumented empty feed', 'GetPlayersForClassAsync', () => ({ Participants: [], Teams: [] })],
+    ['partially paged class', 'GetPlayersForClassAsync', response => ({ ...response, TotalCount: 10 })],
+    ['wrong class scope', 'GetPlayersForClassAsync', response => ({ ...response, TournamentClassId: 110 })],
+    ['provider withholds roster', 'GetPlayersForClassAsync', response => ({ ...response, AreParticipantsPublished: false })],
+    ['unverified missing partner', 'GetPlayersForClassAsync', () => ({
+        Teams: [{ TeamId: 1, FirstPlayer: { Name: 'Incomplete doubles' }, ParticipantsCount: 2 }],
+    })],
+    ['no evidence for an empty partner field', 'GetPlayersForClassAsync', () => ({
+        Teams: [{ TeamId: 1, FirstPlayer: { Name: 'Incomplete team' }, SecondPlayer: {} }],
+    })],
+    ['a second player misplaced in a solo record', 'GetPlayersForClassAsync', () => ({
+        Teams: [{ TeamId: 1, FirstPlayer: { Name: 'First' }, SecondPlayer: { Name: 'Second' }, ParticipantsCount: 1 }],
+    })],
+    ['two conflicting roster feeds', 'GetPlayersForClassAsync', response => ({ ...response, Teams: [
+        { TeamId: 1, FirstPlayer: { Name: 'Other division' }, SecondPlayer: null },
+    ] })],
+    ['an entry appears twice', 'GetPlayersForClassAsync', response => ({
+        ...response, Participants: [...response.Participants, response.Participants[0]],
+    })],
+];
+
+for (const [scenario, suffix, mutate] of rosterFailures) {
+    test('keeps the historical draw available for ' + scenario, async () => {
+        const { source } = fixture((route, _args, payload) => route.endsWith(suffix) ? mutate(payload) : payload);
+        const [{ data }] = (await fetchArchivePage(task, source)).records;
+        assert.equal(data.rosterStatus, 'unavailable');
+        assert.equal(Object.hasOwn(data, 'roster'), false);
+        assert.equal(data.draws.length, 2);
+        assert.equal(data.matches.length, 3);
+    });
+}
 
 test('a publication dry run visits the source while the archive remains write-free', async () => {
     const { source } = fixture();

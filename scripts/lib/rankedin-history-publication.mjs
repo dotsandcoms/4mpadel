@@ -1,5 +1,6 @@
 import { rankedinWinnersFromStandings } from '../../src/utils/rankedinTournamentResults.js';
 import { done, fingerprint, label, numericId, playerId, record, SourceIssue } from './rankedin-history-source.mjs';
+import { captureTournamentRoster } from './rankedin-history-roster.mjs';
 
 const incomplete = () => new SourceIssue('historical_publication_incomplete');
 const unpublished = () => new SourceIssue('historical_publication_unavailable', { permanent: true });
@@ -273,8 +274,9 @@ export async function captureTournamentPublication(task, source) {
     const matches = publicationMatches(await source.get('tournament/GetMatchesSectionAsync', {
         Id: providerId, LanguageCode: 'en', IsReadonly: true,
     }), allClasses, providerId);
+    const roster = await captureTournamentRoster(source, providerId, classes);
     if (fingerprint(await readClasses()) !== fingerprint(allClasses)) throw incomplete();
     return done([record('event', `published-tournament:${providerId}`, {
-        version: 1, providerId, capturedAt: new Date().toISOString(), classes, matches, draws, ...classResults,
+        version: 1, providerId, capturedAt: new Date().toISOString(), classes, matches, draws, ...classResults, ...roster,
     }, eventKey)], [], 30);
 }
