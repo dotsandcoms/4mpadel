@@ -200,6 +200,10 @@ jobs:
           PGPORT: '55444'
           PGUSER: fixture_owner
         run: psql -X -q -d fourm_permission_boundary_test -f tests/adminPaystackBackfill.sql
+      - name: Verify organisation Paystack settlement and refunds
+        run: |
+          createdb fourm_paystack_routing_test
+          psql -X -q -d fourm_paystack_routing_test -f tests/paystackSubaccounts.sql
 
   gate:
     name: Repository checks

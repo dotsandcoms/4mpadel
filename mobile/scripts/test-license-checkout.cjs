@@ -106,10 +106,14 @@ function licenseBenefitsFixture(copy = async () => true) {
     'react/jsx-runtime': require('react/jsx-runtime'),
     'react-native': {
       AccessibilityInfo: { announceForAccessibility: message => calls.push(['announce', message]) },
+      Linking: { openURL: async url => { calls.push(['open', url]); } },
       Image: 'Image', Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: value => value },
     },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' },
     'expo-router': { Link: 'RouterLink' },
     '@/assets/images/court-sport.png': 1,
+    '@/assets/images/samir-salie-sports-performance.jpeg': 2,
+    '@/assets/images/little-tuscany-boutique-hotel.jpeg': 3,
     'expo-clipboard': { setStringAsync: number => { calls.push(['copy', number]); return copy(number); } },
     '@/components/home-action': { HomeAction: 'HomeAction' },
     '@/theme/tokens': { lightBrand: {} },
@@ -129,7 +133,7 @@ test('Benefits shows the assigned licence number and copies only that number', a
   let screen;
   try {
     await act(async () => { screen = create(React.createElement(Benefit, { bundle: benefitBundle('SAPA00017') })); });
-    assert.equal(screen.root.findByType('Image').props.accessibilityLabel, 'Court Sport logo');
+    assert.equal(screen.root.findByProps({ accessibilityLabel: 'Court Sport logo' }).props.source, 1);
     assert.equal(screen.root.findByType('RouterLink').props.href, 'https://www.courtsport.co.za/');
     assert.equal(screen.root.findByProps({ selectable: true }).props.children, 'SAPA00017');
     const copy = screen.root.findByType('HomeAction');
@@ -177,6 +181,41 @@ test('Benefits only reveals redemption controls for an active full licence', asy
       assert.doesNotMatch(JSON.stringify(screen.toJSON()), /SAPA00017|at checkout/);
     }
     assert.deepEqual(calls, []);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+  }
+});
+
+test('SAPA Benefits can collapse and reopen with each sponsor logo and contact action', async () => {
+  const { Benefit, React, act, create, calls } = licenseBenefitsFixture();
+  let screen;
+  try {
+    await act(async () => { screen = create(React.createElement(Benefit, { bundle: benefitBundle(null) })); });
+    const rendered = JSON.stringify(screen.toJSON());
+    for (const text of ['Samir Salie Sports Performance', 'Special discounted pricing', 'Little Tuscany Boutique Hotel', '30% off', 'Brandon Weir-Smith']) {
+      assert.ok(rendered.includes(text), text);
+    }
+    assert.doesNotMatch(rendered, /directly/);
+    const disclosure = screen.root.findByProps({ accessibilityLabel: 'Benefits' });
+    assert.equal(disclosure.props.accessibilityState.expanded, true);
+    await act(async () => disclosure.props.onPress());
+    assert.equal(disclosure.props.accessibilityState.expanded, false);
+    assert.equal(screen.root.findAllByType('Image').length, 0);
+    assert.equal(screen.root.findAllByProps({ accessibilityRole: 'link' }).length, 0);
+    await act(async () => disclosure.props.onPress());
+    assert.deepEqual(screen.root.findAllByType('Image').map(node => node.props.source), [1, 2, 3]);
+    const links = screen.root.findAllByType('Pressable').filter(node => node.props.accessibilityRole === 'link');
+    assert.equal(links.length, 4);
+    assert.deepEqual(links.map(link => link.findAllByType('Ionicons').map(icon => icon.props.name)), [[], ['logo-instagram'], [], ['mail-outline']]);
+    assert.equal(links[1].props.accessibilityLabel, 'Samir on Instagram');
+    assert.equal(links[3].props.accessibilityLabel, 'marketing@littletuscany.co.za');
+    await act(async () => { for (const link of links) link.props.onPress(); });
+    assert.deepEqual(calls, [
+      ['open', 'tel:+27679943823'],
+      ['open', 'https://www.instagram.com/samirsaliesportsperformance/'],
+      ['open', 'tel:+27844449111'],
+      ['open', 'mailto:marketing@littletuscany.co.za'],
+    ]);
   } finally {
     if (screen) await act(async () => screen.unmount());
   }

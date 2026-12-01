@@ -11,7 +11,7 @@ for (const path of ['supabase/functions/paystack-webhook/index.ts', 'supabase/fu
   const finalisations = [];
   const splits = [];
   vm.runInNewContext(code, { module: mod, exports: mod.exports, require: () => ({
-    serve() {}, parseMetadata: value => value,
+    serve() {}, traceEdgeRequest: (_route, handler) => handler, parseMetadata: value => value,
     async persistManualEventRegistrations(_client, receipt) { finalisations.push(receipt.id); return { savedRows: [], persisted: false }; },
     async markManualEventEntryCoversPaid() { throw new Error('Replayed a covered player against the current roster'); },
     async recordLicensePaymentSplit(_client, receipt) { splits.push(receipt.id); },

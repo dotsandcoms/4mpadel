@@ -38,6 +38,7 @@ scratch/missing-rankedin*
 exports/
 *.png
 !src/assets/**/*.png
+!/src/features/app-landing/assets/*.png
 !public/**/*.png
 !mobile/assets/**/*.png
 *.jpg

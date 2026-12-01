@@ -15,15 +15,17 @@ function server(overrides = {}) {
     tournament_divisions: [{ id: 'division-1', name: 'Open', entry_fee: 350 }],
     event_registrations: [], commerce_config: { event_fee_percent: 5, fee_label: 'Booking fee' }, ...overrides.tables,
   };
+  if (overrides.split) tables.calendar = { ...tables.calendar, paystack_subaccount_checkout: true };
   const client = {
     auth: { getUser: async () => ({ data: { user: overrides.user === null ? null : { id: '12345678-0000-4000-8000-000000000000', email: 'player@example.com', ...overrides.user } } }) },
     rpc: (name, args) => {
       rpcCalls.push({ name, args });
       if (name === 'prepare_native_checkout_payment') {
-        return Promise.resolve({ data: tables.payments ?? { player_id: args.p_player_id, event_id: args.p_event_id,
+        return Promise.resolve({ data: tables.payments ?? { id: 'saved-payment', player_id: args.p_player_id, event_id: args.p_event_id,
           amount: args.p_amount, is_test: args.p_is_test, status: 'processing', reference: args.p_gateway_reference,
           metadata: { ...args.p_metadata, reference: args.p_gateway_reference } } });
       }
+      if (name === 'prepare_paystack_split') throw new Error('Native checkout must only call the settlement endpoint for the marked tournament');
       if (name === 'save_native_checkout_url') return Promise.resolve({ data: args.p_url });
       return Promise.resolve({ data: overrides.rpc ? overrides.rpc(name, args) : [], error: name === 'reserve_event_registration_places' ? overrides.capacityError || null : null });
     },
@@ -42,6 +44,13 @@ function server(overrides = {}) {
         const payment = JSON.parse(options.body);
         gatewayCalls.push(payment);
         return Response.json({ status: true, data: { authorization_url: 'https://checkout.paystack.com/test', reference: payment.reference } });
+      }
+      if (url.endsWith('/functions/v1/paystack-organisation-settlement') && overrides.split) {
+        const payment = JSON.parse(options.body);
+        gatewayCalls.push(payment);
+        assert.equal(options.headers.Authorization, 'Bearer test');
+        return Response.json(overrides.splitError || { authorizationUrl: 'https://checkout.paystack.com/test-split' },
+          { status: overrides.splitError ? 409 : 200 });
       }
       if (!url.endsWith('/functions/v1/send-email')) throw new Error('Tests must not contact a payment gateway');
       emails.push(JSON.parse(options.body));
@@ -292,10 +301,26 @@ test('new native checkout gives Paystack the app return endpoint', async () => {
  const app=server({gateway:true});
  const result=await app.call({action:'checkout',agreed:true,acceptedTotal:367.5,attemptId:'11111111-1111-1111-1111-111111111111'});
  assert.equal(result.status,200);assert.equal(app.gatewayCalls.length,1);
+ assert.equal(app.rpcCalls.some(call => call.name === 'prepare_paystack_split'), false);
+ assert.equal(app.gatewayCalls[0].subaccount, undefined);
  assert.equal(app.gatewayCalls[0].callback_url,'test/functions/v1/native-event-checkout/return?event_id=1');
  assert.match(app.gatewayCalls[0].reference, /^MOBILE-TEST-EVENT-\d{23}$/);
  assert.equal(result.body.reference,'MOBILE-12345678-11111111-1111-1111-1111-111111111111');
  assert.equal(result.body.authorizationUrl,'https://checkout.paystack.com/test');
+});
+
+test('an opted-in tournament uses the settlement service and never falls back to the primary account', async () => {
+  const attempt = { action: 'checkout', agreed: true, acceptedTotal: 367.5, attemptId: '11111111-1111-1111-1111-111111111111' };
+  const app = server({ split: { code: 'ACCT_fixture' } });
+  const result = await app.call(attempt);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.authorizationUrl, 'https://checkout.paystack.com/test-split');
+  assert.deepEqual(app.gatewayCalls, [{ action: 'native_checkout', paymentId: 'saved-payment', mode: 'register' }]);
+  const paused = server({ split: { code: 'ACCT_fixture' }, splitError: { error: 'Online payments are paused.' } });
+  const blocked = await paused.call(attempt);
+  assert.equal(blocked.status, 400);
+  assert.match(blocked.body.error, /paused/);
+  assert.deepEqual(paused.gatewayCalls, [{ action: 'native_checkout', paymentId: 'saved-payment', mode: 'register' }]);
 });
 
 test('adding a partner to a paid solo entry charges only the new partner', async () => {
@@ -413,4 +438,59 @@ test('free deferred entries are paid only when there is no outstanding licence o
     assert.equal(app.rpcCalls.find(call => call.name === 'register_event_pay_later').args.p_rows[0].payment_status, licenseRequired ? 'pending' : 'paid');
     assert.equal(app.gatewayCalls.length, 0); assert.equal(app.emails.length, 0);
   }
+});
+
+for (const payForPartner of [true, false]) {
+  test(`payment-only saves a named partner without an entry when the payer ${payForPartner ? 'covers both fees' : 'covers only their fee'}`, async () => {
+    const partner = { id: 4, name: 'Named partner', email: 'partner@example.com' };
+    const app = server({
+      tables: { event_registrations: [{
+        id: 'existing', email: 'player@example.com', division_id: 'division-1', division: 'Open',
+        full_name: 'Test player', partner_name: partner.name, partner_email: partner.email,
+        payment_status: 'pending', status: 'registered',
+      }] },
+      rpc: name => name === 'find_registration_partner' ? [partner] : [],
+      gateway: true,
+    });
+    const result = await app.call({
+      mode: 'pay', payForPartner, action: 'checkout', agreed: true, acceptedTotal: payForPartner ? 735 : 367.5,
+      attemptId: '11111111-1111-4111-8111-111111111111',
+    });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.quote.entries[0].playerCount, payForPartner ? 2 : 1);
+    assert.equal(app.gatewayCalls.length, 1);
+    const metadata = app.rpcCalls.find(call => call.name === 'prepare_native_checkout_payment').args.p_metadata;
+    assert.deepEqual(Array.from(metadata.covers, cover => cover.email), payForPartner ? ['player@example.com', partner.email] : ['player@example.com']);
+    assert.equal(metadata.registration_rows.length, 1);
+    assert.equal(metadata.registration_rows[0].email, partner.email);
+    assert.equal(metadata.registration_rows[0].partner_email, 'player@example.com');
+    assert.equal(metadata.registration_rows[0].payment_status, 'pending');
+  });
+}
+
+test('linking two already-paid entries uses the team RPC without starting checkout', async () => {
+  const partner = { id: 4, name: 'Named partner', email: 'partner@example.com' };
+  const entries = [
+    { id: 'own-entry', email: 'player@example.com', division_id: 'division-1', division: 'Open',
+      full_name: 'Test player', payment_status: 'paid', status: 'registered' },
+    { id: 'partner-entry', email: partner.email, division_id: 'division-1', division: 'Open',
+      full_name: partner.name, payment_status: 'paid', status: 'registered' },
+  ];
+  const app = server({
+    tables: { event_registrations: entries },
+    rpc: name => name === 'find_registration_partner' ? [partner] : name === 'get_event_registrations_for_matching' ? entries : [],
+  });
+  const result = await app.call({
+    action: 'checkout', agreed: true, acceptedTotal: 0, attemptId: '11111111-1111-4111-8111-111111111111',
+    selections: [{ divisionId: 'division-1', partnerEmail: partner.email, payForPartner: true }],
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.registered, true);
+  assert.equal(result.body.paymentPending, false);
+  const link = app.rpcCalls.find(call => call.name === 'manage_registration_team');
+  assert.equal(link.args.p_action, 'link_paid');
+  assert.equal(link.args.p_registration_id, 'own-entry');
+  assert.equal(link.args.p_other_registration_id, 'partner-entry');
+  assert.equal(app.writes.length, 0);
+  assert.equal(app.gatewayCalls.length, 0);
 });

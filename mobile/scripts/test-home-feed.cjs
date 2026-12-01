@@ -107,17 +107,17 @@ test('Home offers Following in the native picker while the event calendar keeps 
   const home = mod.exports.HomeSourcePicker({ following: true, value: 'following', onChange: value => selected.push(value) });
   assert.equal(home.type, 'NativeSegmentedControl');
   assert.equal(home.props.value, 'following');
-  assert.deepEqual(Array.from(home.props.options, option => option.label), ['4M', 'Premier & FIP', 'Following']);
+  assert.deepEqual(Array.from(home.props.options, option => option.label), ['4M', 'Following', 'Premier & FIP']);
   for (const option of home.props.options) home.props.onChange(option.value);
-  assert.deepEqual(selected, ['4m', 'international', 'following']);
+  assert.deepEqual(selected, ['4m', 'following', 'international']);
   const calendar = mod.exports.HomeSourcePicker({ value: '4m', onChange: value => selected.push(value) });
-  assert.equal(calendar.props.options.length, 2);
+  assert.deepEqual(Array.from(calendar.props.options, option => option.value), ['4m', 'international']);
   calendar.props.onChange('following');
   assert.equal(selected.length, 3);
 });
 
 for (const [source, expected] of [
-  ['4m', ['/search?category=events', '/rankings?view=Discover&source=4m', '/rankings?view=Rankings&source=4m', '/license', '/clubs']],
+  ['4m', ['/search?category=events', '/coaches', '/rankings?view=Rankings&source=4m', '/license', '/clubs']],
   ['international', ['/calendar?circuit=pro', '/pro/live', '/rankings?view=Rankings&source=pro', '/rankings?view=Discover&source=pro', '/rankings?view=Following&source=pro']],
 ]) test(`${source} Home shortcut presses open the appropriate source and screen`, () => {
   const mod = { exports: {} }, opened = [];
@@ -129,7 +129,7 @@ for (const [source, expected] of [
   assert.deepEqual(opened, expected);
 });
 
-function homeScreenFixture(tab, player) {
+function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } = {}) {
   const mod = { exports: {} }, navigated = [], pushed = [];
   const empty = { data: null, loading: false, error: false };
   const feed = Object.fromEntries(['profile', 'following', 'payments', 'schedule', 'matches', 'spotlight', 'happening', 'results', 'media', 'tour', 'fixtures', 'live', 'fip'].map(name => [name, empty]));
@@ -144,10 +144,10 @@ function homeScreenFixture(tab, player) {
     'expo-router': { useRouter: () => ({ push: path => pushed.push(path) }), useNavigation: () => ({ navigate: (name, params) => navigated.push({ name, params }) }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0 }) },
     '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
-    '@/hooks/use-home-feed': { useHomeFeed: () => ({ ...feed, signedIn: !!player, completion: empty, clubArea: empty }) },
+    '@/hooks/use-home-feed': { useHomeFeed: (_source, enabled) => ({ ...feed, signedIn, active: enabled, screenActive: true, completion: empty, clubArea: empty }) },
     '@/hooks/use-home-conditions': { useHomeConditions: () => ({ location: null, weather: null }) },
     '@/hooks/use-foreground-clock': { useForegroundClock: () => Date.now() },
-    '@/hooks/use-home-banner-dismissal': { useHomeBannerDismissal: () => ({ ready: true, hidden: false, dismiss() {} }) },
+    '@/hooks/use-home-banner-dismissal': { useHomeBannerDismissal: () => ({ ready: true, hidden, dismiss() {} }) },
     '@/components/guided-tour': { useGuidedTour: () => null, TourTarget: 'TourTarget', ContextualTip: 'ContextualTip' },
     '@/lib/profile-completion': load('src/lib/profile-completion.ts'),
     '@/lib/home': { profileGaps: () => [] },
@@ -162,14 +162,32 @@ function homeScreenFixture(tab, player) {
   return { screen: mod.exports.default(), runtime, navigated, pushed };
 }
 
-test('Home opens Edit profile for missing player details on the default Following feed', () => {
-  const player = { id: 73, name: 'Example Player', region: null, nationality: null, gender: null, category: 'Open', home_club: 'Club', racket_brand: 'Brand' };
+test('Home requires missing player details across feed tabs and return visits', () => {
+  const player = { id: 73, name: 'Example Player', region: null, nationality: null, gender: null, category: 'Open', home_club: 'Club', racket_brand: 'Brand', contact_number: '0123456789', court_side: 'either', playing_hand: 'right', bio: 'Player' };
   const { screen, pushed } = homeScreenFixture(undefined, player);
-  const list = screen.props.children.find(child => child?.type === 'FollowingFeedList');
-  const reminder = list.props.header.props.children.find(child => child?.type === 'ProfileCompletionBanner');
+  const list = screen.props.children.find(child => child?.type === 'FlatList');
+  const header = list.props.ListHeaderComponent;
+  const picker = header.props.children.find(child => child?.props?.id === 'home.feed').props.children;
+  assert.equal(picker.props.value, '4m');
+  const reminder = header.props.children.find(child => child?.type === 'ProfileCompletionBanner');
   assert.deepEqual(Array.from(reminder.props.missing), ['Region', 'Nationality', 'Gender']);
-  reminder.props.onEdit();
-  assert.deepEqual(pushed, ['/edit-profile']);
+  const modal = screen.props.children.find(child => child?.type === 'ProfileCompletionPrompt');
+  assert.equal(modal.props.onDismiss, undefined);
+  modal.props.onEdit();
+  assert.equal(pushed[0].pathname, '/edit-profile');
+  assert.equal(pushed[0].params.complete, '1');
+  const returning = homeScreenFixture('following', player, { hidden: true });
+  assert.ok(returning.screen.props.children.some(child => child?.type === 'ProfileCompletionPrompt'));
+  const completed = homeScreenFixture(undefined, { ...player, region: 'Gauteng', nationality: 'South Africa', gender: 'Male' });
+  assert.equal(completed.screen.props.children.some(child => child?.type === 'ProfileCompletionPrompt'), false);
+});
+
+test('the Home prompt sends a signed-in account without a player to Your details first', () => {
+  const { screen, pushed } = homeScreenFixture(undefined, null, { signedIn: true });
+  const modal = screen.props.children.find(child => child?.type === 'ProfileCompletionPrompt');
+  modal.props.onEdit();
+  assert.equal(pushed[0].pathname, '/(auth)/complete-profile');
+  assert.equal(pushed[0].params.after, 'profile');
 });
 
 test('FIP Home shortcuts and news open their destinations inside the app', () => {

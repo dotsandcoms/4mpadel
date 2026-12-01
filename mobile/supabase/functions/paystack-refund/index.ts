@@ -1,3 +1,4 @@
+import { refundOrganisationPayment } from './organisation-refund.ts';
 import { canReviewEventRefund, handleReviewedRefundRetry } from './reviewed-refund-retry.ts';
 import { completeVerifiedEntrySwitch, dispatchVerifiedSwitchRefund, reviewVerifiedEntrySwitch } from './verified-entry-switch.ts';
 import { belongsToDivision, cancellationRefundStatus } from './division-cancellation.js';
@@ -8,6 +9,8 @@ import {
     resolvePaystackVerifySecrets,
     verifyPaystackReference,
     assertPaystackPayment,
+    requiresOrganisationPaystack,
+    verifyOrganisationPayment,
 } from './paystack.ts';
 import {
     applyRegistrationWithdrawal,
@@ -206,6 +209,10 @@ async function resolvePaystackRefundTarget(
         };
     }
 
+    if (requiresOrganisationPaystack(payment.metadata)) {
+        return { ok: false, payment_id: item.payment_id, reference: gatewayRef,
+            message: 'The original subaccount payment needs Paystack review.' };
+    }
     const paystackStatus = String(primary.status || '').toLowerCase();
     if (item.cover_type === 'entry' && (paymentUsesVerifiedEntryTransfer(payment, reg) || verifiedDivisionSwitchAmount(payment, reg) > 0)) {
         return { ok: false, payment_id: item.payment_id, reference: gatewayRef,
@@ -261,6 +268,7 @@ async function resolvePaystackRefundTarget(
         });
 
     for (const candidate of candidates) {
+        if (requiresOrganisationPaystack(candidate.metadata)) continue;
         const { secrets: candSecrets } = resolvePaystackVerifySecrets(candidate as unknown as Record<string, unknown>);
         if (candSecrets.length === 0) continue;
         const candGateway = resolvePaystackGatewayReference(candidate);
@@ -339,7 +347,7 @@ async function processRegistration(
         let payment = ctx.paymentById.get(item.payment_id);
         const method = String((payment as unknown as Record<string, unknown>)?.payment_method || 'paystack');
         const isCash = method === 'cash' || method === 'manual';
-        const useCash = ctx.skipPaystack || isCash;
+        const useCash = !requiresOrganisationPaystack(payment?.metadata) && (ctx.skipPaystack || isCash);
         if (ctx.reason === 'division_cancelled' && useCash) {
             aggregateStatus = 'needs_attention';
             continue;
@@ -427,21 +435,27 @@ async function processRegistration(
 
         // 2. Call Paystack against the verified gateway reference (never LIC-*).
         const secret = getPaystackSecretForPayment((payment ?? {}) as Record<string, unknown>);
-        const result = await paystackRefund(secret, refundReference, toPaystackCents(item.refund_amount_rands));
+        const subaccount = requiresOrganisationPaystack(payment?.metadata);
+        const amountCents = toPaystackCents(item.refund_amount_rands);
+        const result = subaccount
+            ? await refundOrganisationPayment(secret, refundReference, amountCents, supabaseAdmin, refundRow?.id)
+            : await paystackRefund(secret, refundReference, amountCents);
 
         const update: Record<string, unknown> = {
             paystack_refund_id: result.refundId,
-            status: result.ok ? 'processing' : 'failed',
+            status: subaccount ? result.status : result.ok ? 'processing' : 'failed',
             metadata: {
                 cover_type: item.cover_type,
                 is_test: item.is_test,
                 method,
                 ledger_reference: payment?.reference || item.reference,
+                ...('fundedBy' in result && result.fundedBy ? { refund_funded_by: result.fundedBy } : {}),
                 ...verifyMeta,
                 ...(result.ok ? {} : { paystack_error: result.message }),
             },
         };
-        await supabaseAdmin.from('payment_refunds').update(update).eq('id', refundRow?.id);
+        const saveRefund = supabaseAdmin.from('payment_refunds').update(update).eq('id', refundRow?.id);
+        await (subaccount ? saveRefund.neq('status', 'processed') : saveRefund);
 
         if (result.ok) {
             anyPaystack = true;
@@ -460,7 +474,7 @@ async function processRegistration(
     //    For cash refunds the money is settled, so mark refunded now. For
     //    Paystack the webhook flips payment_status='refunded' on refund.processed;
     //    here we only record refund_amount and withdraw the row.
-    const markRefundedNow = ctx.skipPaystack && refundedTotal > 0;
+    const markRefundedNow = ctx.skipPaystack && refundedTotal > 0 && !anyPaystack;
     await applyRegistrationWithdrawal(supabaseAdmin, reg, {
         markRefunded: markRefundedNow,
         refundAmountRands: refundedTotal > 0 ? refundedTotal : undefined,
@@ -767,7 +781,12 @@ async function handleSwitchDivision(
             const verification = await verifyPaystackReference(topUpReference, secrets);
             if (!verification.ok) return json(200, { switched: false, retry: true, error: 'Top-up not verified', status: verification.status });
             assertPaystackPayment(topPay, verification.data);
-            await supabaseAdmin.from('payments').update({ status: 'success' }).eq('id', topPay.id).eq('event_id', eventId);
+            const subaccount = requiresOrganisationPaystack(topPay.metadata);
+            if (subaccount && !await verifyOrganisationPayment(supabaseAdmin, topUpReference, verification.data)) {
+                return json(409, { error: 'Payment received. 4M must verify the settlement before you pay again.' });
+            }
+            const { error } = await supabaseAdmin.from('payments').update({ status: 'success' }).eq('id', topPay.id).eq('event_id', eventId);
+            if (subaccount && error) throw error;
         }
         if (Number(topPay.amount) + 0.01 < delta) return json(400, { error: 'Top-up amount is less than the fee difference' });
         chargedRands = Number(topPay.amount);
@@ -803,10 +822,15 @@ async function handleSwitchDivision(
 
             if (!isCash) {
                 const secret = getPaystackSecretForPayment(coveringPayment as unknown as Record<string, unknown>);
-                const r = await paystackRefund(secret, gatewayRef, toPaystackCents(refundAmount));
-                await supabaseAdmin.from('payment_refunds')
-                    .update({ paystack_refund_id: r.refundId, status: r.ok ? 'processing' : 'failed' })
+                const subaccount = requiresOrganisationPaystack(coveringPayment.metadata);
+                const amountCents = toPaystackCents(refundAmount);
+                const r = subaccount
+                    ? await refundOrganisationPayment(secret, gatewayRef, amountCents, supabaseAdmin, refundRow?.id)
+                    : await paystackRefund(secret, gatewayRef, amountCents);
+                const saveRefund = supabaseAdmin.from('payment_refunds')
+                    .update({ paystack_refund_id: r.refundId, status: subaccount ? r.status : r.ok ? 'processing' : 'failed' })
                     .eq('id', refundRow?.id);
+                await (subaccount ? saveRefund.neq('status', 'processed') : saveRefund);
                 if (r.ok) refundedRands = refundAmount;
             } else {
                 refundedRands = refundAmount;
@@ -923,11 +947,22 @@ serve(async (req: Request) => {
         const requestedEventId = refundEventId(event_id);
         if (event_id != null && requestedEventId === null) return json(400, { error: 'Choose a valid event.' });
 
+        const loadEvent = (id: number) => supabaseAdmin.from('calendar').select('*').eq('id', id).maybeSingle();
+        let eventContext: Awaited<ReturnType<typeof loadEvent>> | undefined;
+        const canManageThisEvent = async (id: number) => {
+            if (!await canManageRefundEvent(supabaseUser, actor, id)) return false;
+            eventContext ??= await loadEvent(id);
+            if (eventContext.error) throw eventContext.error;
+            if (eventContext.data?.paystack_subaccount_checkout !== true) return true;
+            const permission = await supabaseAdmin.rpc('paystack_split_staff_permission', { p_event_id: id, p_email: callerEmail });
+            if (permission.error) throw permission.error;
+            return permission.data === true;
+        };
         let cancelledDivision: { id: string; name: string } | null = null;
         if (action === 'cancel_event' || action === 'cancel_division') {
             if (requestedEventId === null) return json(400, { error: 'event_id required for cancellation' });
             eventId = requestedEventId;
-            isAdmin = await canManageRefundEvent(supabaseUser, actor, eventId);
+            isAdmin = await canManageThisEvent(eventId);
             if (!isAdmin) return json(403, { error: 'Current event management access is required.' });
             if (action === 'cancel_division') {
                 if (!division_id) return json(400, { error: 'division_id required' });
@@ -959,7 +994,7 @@ serve(async (req: Request) => {
         } else if (action === 'withdraw_all') {
             if (requestedEventId === null) return json(400, { error: 'event_id required for withdraw_all' });
             eventId = requestedEventId;
-            isAdmin = await canManageRefundEvent(supabaseUser, actor, eventId);
+            isAdmin = await canManageThisEvent(eventId);
             const { data, error } = await supabaseAdmin.from('event_registrations')
                 .select('*').eq('event_id', eventId).neq('status', 'withdrawn');
             if (error) throw error;
@@ -976,7 +1011,7 @@ serve(async (req: Request) => {
             }
             eventId = storedEventId;
             targetRegistration = reg;
-            isAdmin = await canManageRefundEvent(supabaseUser, actor, eventId);
+            isAdmin = await canManageThisEvent(eventId);
             if (action === 'remove_partner') {
                 if (!isAdmin && normEmail(reg.registered_by) !== actor.email) {
                     return json(403, { error: 'Only the booking owner or event manager can remove a partner' });
@@ -1016,11 +1051,7 @@ serve(async (req: Request) => {
         }
 
         // ----- Shared context: event, divisions, payments, existing refunds -----
-        const { data: event, error: eventReadError } = await supabaseAdmin
-            .from('calendar')
-            .select('id, event_name, event_dates, slug, is_manual, registration_closes_at')
-            .eq('id', eventId)
-            .maybeSingle();
+        const { data: event, error: eventReadError } = eventContext ?? await loadEvent(eventId);
         if (eventReadError) throw eventReadError;
         if (!event) throw new Error('Event not found');
         const { data: divisions, error: divisionsReadError } = await supabaseAdmin

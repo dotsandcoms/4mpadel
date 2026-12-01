@@ -44,9 +44,11 @@ test('the privacy exception does not open member pages or paths with a similar p
 test('the public route renders the policy with contact and external deletion instructions', () => {
   assert.match(app, /<Route path="\/privacy-policy" element=\{<PrivacyPolicy \/>\} \/>/);
   const page = fs.readFileSync(path.join(root, 'src/pages/PrivacyPolicy.jsx'), 'utf8');
+  const policy = page + fs.readFileSync(path.join(root, 'src/components/PrivacyPolicyContent.jsx'), 'utf8');
+  assert.match(page, /<PrivacyPolicyContent\b/);
   for (const content of ['Privacy Policy', '4M Padel', 'Information we collect', 'Storage, security and retention', 'id="account-deletion"', 'Request account deletion by email', 'mailto:info@4mpadel.co.za']) {
-    assert.ok(page.includes(content), content);
+    assert.ok(policy.includes(content), content);
   }
-  assert.doesNotMatch(page, /MembersOnlyModal|AuthModal|supabase\.auth|useSession/);
+  assert.doesNotMatch(policy, /MembersOnlyModal|AuthModal|supabase\.auth|useSession/);
   assert.match(fs.readFileSync(path.join(root, 'src/components/SiteFooter.jsx'), 'utf8'), /to="\/privacy-policy"/);
 });

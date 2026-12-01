@@ -129,8 +129,11 @@ function refundEntryCover(payment: PaymentRow, registration: RegistrationRow): {
         if (cover.type !== 'entry') continue;
         const alias = byPosition.get(++position);
         if (alias) {
-            const sourceDivision = alias.original_division ?? alias.division;
-            const sourceDivisionId = alias.original_division !== undefined ? alias.original_division_id : alias.division_id;
+            const hasOriginalDivision = alias.original_division !== undefined || alias.original_division_id !== undefined;
+            const legacySamePlayer = !hasOriginalDivision && normEmail(alias.email) && normEmail(alias.email) === normEmail(cover.email);
+            const sourceDivision = legacySamePlayer ? cover.division : alias.original_division ?? alias.division;
+            const sourceDivisionId = legacySamePlayer ? cover.division_id
+                : hasOriginalDivision ? alias.original_division_id : alias.division_id;
             if (alias.cover_position === position && String(alias.event_id) === String(registration.event_id)
                 && alias.registration_id === registration.id && normEmail(registration.email)
                 && (alias.email === undefined || normEmail(alias.email) === normEmail(registration.email))

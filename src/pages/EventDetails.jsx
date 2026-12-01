@@ -1,3 +1,4 @@
+import { trackWebEvent, trackWebPaymentConfirmed } from '../lib/web-analytics.js';
 import LicensePaymentModal from '../components/LicensePaymentModal';
 import { legacyEventCheckout } from '../utils/legacyEventCheckout';
 import { eventPaymentReference } from '../utils/eventPaymentReference';
@@ -39,6 +40,7 @@ import {
 } from '../utils/playerSchedule';
 
 import { PAYSTACK_PUBLIC_KEY, isPaystackTestMode as isTestMode } from '../utils/paystackConfig';
+import { openEventPayment, prepareWebEventPayment } from '../utils/organisationPaystack';
 
 const tournamentHero = 'https://images.unsplash.com/photo-1554068865-24cecd4e34b8?auto=format&fit=crop&q=80';
 import logo4m from '../assets/logo_4m_lowercase.png';
@@ -663,6 +665,15 @@ const EventDetails = () => {
     const location = useLocation();
     const [licensePurchase, setLicensePurchase] = useState(() => new URLSearchParams(window.location.search).has('license_payment') ? {} : null);
     const [event, setEvent] = useState(null);
+    const trackedEvent = useRef(null);
+    useEffect(() => {
+        if (!event?.id || trackedEvent.current === event.id) return;
+        trackedEvent.current = event.id;
+        const contentId = String(event.id);
+        trackWebEvent('content_view', { content_type: 'events',
+            ...(/^[1-9]\d{0,11}$/.test(contentId) ? { content_id: 'event:' + contentId } : {}),
+        });
+    }, [event?.id]);
     const { config: commerce } = useCommerceConfig(Number(String(event?.start_date || '').slice(0, 4)) || 2026);
     const isCancelled = event?.event_status === 'cancelled';
     const [loading, setLoading] = useState(true);
@@ -3071,6 +3082,9 @@ const EventDetails = () => {
 
             setRegStep(2);
             setIsRegistered(true);
+            if (event.is_manual && !isTestMode) {
+                trackWebEvent('registration_complete', { payment_state: 'pending', item_count: selectedDivisions.length });
+            }
             toast.success("Registration Successful!");
         } catch (err) {
             console.error("Registration Error:", err);
@@ -3120,19 +3134,23 @@ const EventDetails = () => {
         }
         const reference = paymentReference || eventPaymentReference(event);
         let pending;
+        let checkout;
         try {
             pending = legacyEventCheckout({ event, profile: playerProfileData, email: payer.email,
                 name: formData.full_name, phone: formData.phone, divisions: selectedDivisions,
                 partners: divisionPartners, feeFor: division => entryCharge(getEntryFeeForCategory(division)),
                 reference, isTest: isTestMode, commerce });
-            const { error } = await supabase.from('payments').insert(pending);
-            if (error) throw error;
-        } catch {
-            toast.error('Your checkout could not be saved. Refresh this page and try again.');return;
+            checkout = await prepareWebEventPayment(pending, event.paystack_subaccount_checkout === true);
+        } catch (error) {
+            toast.error(error.message || 'Your checkout could not be saved.');
+            return;
         }
         const paystackPop = new PaystackPop();
+        if (event.is_manual && !isTestMode) {
+            trackWebEvent('begin_checkout', { item_category: 'event_registration', currency: 'ZAR', value: pending.amount });
+        }
 
-        await paystackPop.checkout({
+        await openEventPayment(paystackPop, checkout, {
             key: PAYSTACK_PUBLIC_KEY,
             reference,
             email: formData.email,
@@ -3141,6 +3159,8 @@ const EventDetails = () => {
             amount: toPaystackAmount(pending.amount),
             currency: 'ZAR',
             metadata: pending.metadata,
+        }, {
+            onError: () => toast.error('Could not load checkout. Please try again.'),
             onSuccess: (ref) => handlePaymentSuccess(ref),
             onCancel: () => {
                 console.log("Paystack payment cancelled.");
@@ -3268,6 +3288,7 @@ const EventDetails = () => {
             if (error || data?.error || (!data?.processed && !data?.alreadyProcessed)) {
                 toast.info('Payment is still being verified. If you have paid, check your entry again shortly.');return;
             }
+            if (event.is_manual && !isTestMode) trackWebPaymentConfirmed(paidRef);
             setRegStep(2);setIsPaid(true);setIsRegistered(true);refreshParticipants();
             toast.success('Payment verified and registration saved.');
         } catch {
@@ -4202,7 +4223,10 @@ const EventDetails = () => {
                             return (
                                 <button
                                     key={id}
-                                    onClick={() => setActiveTab(id)}
+                                    onClick={() => {
+                                        if (id !== activeTab) trackWebEvent('feature_interaction', { feature: 'event_details', action: 'tab', selection: id });
+                                        setActiveTab(id);
+                                    }}
                                     className={`flex-1 py-4 text-sm font-semibold border-b-2 transition-all whitespace-nowrap text-center ${active
                                         ? 'text-[#0a0a0a] border-[#0a0a0a]'
                                         : 'border-transparent text-gray-400 hover:text-gray-700 hover:border-gray-300'
@@ -4980,6 +5004,7 @@ const EventDetails = () => {
                                                                                 {players.map((player, idx) => {
                                                                                     const pName = (player.Name || '').split(' ')[0];
                                                                                     const avatarUrl = getProfileImage(player);
+                                                                                    const paymentLabel = publicPlayerPaymentLabel(player.PaymentStatus, event.id);
                                                                                     return (
                                                                                         <button
                                                                                             key={idx}
@@ -4999,8 +5024,8 @@ const EventDetails = () => {
                                                                                             <span className="text-sm font-bold text-slate-800 mt-1.5 text-center max-w-[96px] truncate group-hover:underline underline-offset-2">
                                                                                                 {pName}
                                                                                             </span>
-                                                                                            {publicPlayerPaymentLabel(player.PaymentStatus) && (
-                                                                                                <PaymentBadge paid={player.PaymentStatus === 'paid'} label={publicPlayerPaymentLabel(player.PaymentStatus)} compact className="mt-1.5" />
+                                                                                            {paymentLabel && (
+                                                                                                <PaymentBadge paid={player.PaymentStatus === 'paid'} label={paymentLabel} compact className="mt-1.5" />
                                                                                             )}
                                                                                         </button>
                                                                                     );
@@ -5130,6 +5155,7 @@ const EventDetails = () => {
                                                                                                     const hasPts = pts > 0;
                                                                                                     const pName = (player.Name || '').split(' ')[0];
                                                                                                     const avatarUrl = getProfileImage(player);
+                                                                                                    const paymentLabel = publicPlayerPaymentLabel(player.PaymentStatus, event.id);
                                                                                                     return (
                                                                                                         <button
                                                                                                             key={idx}
@@ -5154,8 +5180,8 @@ const EventDetails = () => {
                                                                                                                     {pts.toLocaleString()}
                                                                                                                 </span>
                                                                                                             )}
-                                                                                                            {publicPlayerPaymentLabel(player.PaymentStatus) && (
-                                                                                                                <PaymentBadge paid={player.PaymentStatus === 'paid'} label={publicPlayerPaymentLabel(player.PaymentStatus)} compact className="mt-1.5" />
+                                                                                                            {paymentLabel && (
+                                                                                                                <PaymentBadge paid={player.PaymentStatus === 'paid'} label={paymentLabel} compact className="mt-1.5" />
                                                                                                             )}
                                                                                                         </button>
                                                                                                     );

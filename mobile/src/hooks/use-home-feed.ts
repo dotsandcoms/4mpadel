@@ -74,8 +74,16 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
   const completionPlayerId = profile.data?.id;
   const completion = useHomeResource(owner, screenActive, `profile-completion:${completionPlayerId ?? ''}`, 30000, async () => {
     if (!completionPlayerId) throw new Error('Profile is not ready.');
-    const details = await fetchProfileDetails(completionPlayerId);
-    return { birthDate: !!details?.date_of_birth, playtomic: details?.playtomic_no_profile === true || details?.playtomic_level != null && !!details?.playtomic_proof_path };
+    const [details, identity] = await Promise.all([
+      fetchProfileDetails(completionPlayerId),
+      supabase.rpc('own_player_identity'),
+    ]);
+    if (identity.error) throw identity.error;
+    return {
+      birthDate: !!details?.date_of_birth,
+      identity: Boolean(identity.data?.idNumber?.trim()),
+      playtomic: details?.playtomic_no_profile === true || details?.playtomic_level != null && !!details?.playtomic_proof_path,
+    };
   }, signedIn && !!completionPlayerId);
   const schedule = useHomeResource(owner, active, 'schedule', 60000, () => fetchSchedule(email, true), signedIn);
   const payments = useHomeResource(owner, active, 'payments', 60000, () => fetchPendingPayments(email, true), signedIn);
@@ -104,5 +112,5 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
     await Promise.allSettled([profile, clubArea, completion, schedule, payments, following, matches,
       ...(local ? [spotlight, happening, results, media] : [tour, fixtures, live, fip, news])].map(resource => resource.refresh(true)));
   };
-  return { completion, owner, active, signedIn, profile, clubArea, schedule, payments, following, matches, spotlight, happening, results, media, news, tour, fixtures, live, fip, tourPresentation, refresh };
+  return { completion, owner, active, screenActive, signedIn, profile, clubArea, schedule, payments, following, matches, spotlight, happening, results, media, news, tour, fixtures, live, fip, tourPresentation, refresh };
 }

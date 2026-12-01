@@ -14,7 +14,8 @@ export function HomeSourcePicker(props: Props) {
     if (next === '4m' || next === 'international') props.onChange(next);
     else if (next === 'following' && props.following) props.onChange(next);
   }} options={[
-    { value: '4m', label: '4M' }, { value: 'international', label: compact ? 'Premier & FIP' : 'Premier Padel & FIP' },
+    { value: '4m', label: '4M' },
     ...(props.following ? [{ value: 'following', label: 'Following' }] : []),
+    { value: 'international', label: compact ? 'Premier & FIP' : 'Premier Padel & FIP' },
   ]} />;
 }

@@ -2,7 +2,11 @@ const norm = (v: unknown) => String(v || '').trim().toLowerCase();
 const cents = (v: unknown) => Math.round(Number(v) * 100);
 
 type EntryCover = { type?: string; email?: string; division?: string; event_id?: number | string; registration_id?: string; division_id?: string };
-type EntryTransfer = { cover_position: number; event_id: number | string; registration_id: string; email?: string; division?: string; division_id?: string | null };
+type EntryTransfer = {
+  cover_position: number; event_id: number | string; registration_id: string;
+  email?: string; division?: string; division_id?: string | null;
+  original_division?: string; original_division_id?: string | null;
+};
 type BalanceRegistration = { id: string; email: string; event_id?: number | string; division: string; division_id?: string | null; payment_status?: string | null };
 type PaymentMetadata = {
   covers?: EntryCover[];
@@ -40,7 +44,12 @@ function findEntryCover(metadata: PaymentMetadata, reg: BalanceRegistration, eve
     const transfer = byPosition.get(++position);
     if (String(cover.event_id ?? paymentEventId ?? eventId) !== String(eventId)) continue;
     if (transfer) {
-      if (transfer.cover_position === position && reg.id && transfer.registration_id === reg.id
+      const hasOriginalDivision = transfer.original_division !== undefined || transfer.original_division_id !== undefined;
+      const legacySamePlayer = !hasOriginalDivision && norm(transfer.email) && norm(transfer.email) === norm(cover.email);
+      const sourceMatches = legacySamePlayer || (cover.division_id
+        ? cover.division_id === (hasOriginalDivision ? transfer.original_division_id : transfer.division_id)
+        : cover.division === (transfer.original_division ?? transfer.division));
+      if (sourceMatches && transfer.cover_position === position && reg.id && transfer.registration_id === reg.id
         && eventId != null && String(transfer.event_id) === String(eventId)
         && norm(reg.email) && (transfer.email === undefined || norm(transfer.email) === norm(reg.email))
         && (transfer.division_id ? transfer.division_id === reg.division_id : transfer.division === reg.division)) return cover;

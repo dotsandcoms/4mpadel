@@ -355,6 +355,7 @@ export function buildEventIncomeWorkbookPayload({
         lineItems: buildEventIncomeLines({ event, registrations, payments, refunds, reportStats }),
         registrations: registrationRows,
         activeRegistrationIds: reportStats.allocations.map(a => a.registration.id),
+        subaccountPayouts: reportStats.subaccountPayouts,
         receiptReport: buildEventReceiptReport({ registrations, divisions, refunds, settlement: reportStats }),
         payments: normalizedReportType === 'full'
             ? (payments || []).map((p) => ({

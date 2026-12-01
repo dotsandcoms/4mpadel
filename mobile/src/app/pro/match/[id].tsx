@@ -5,12 +5,15 @@ import { useProLiveFeed } from '@/hooks/use-pro-live-feed';
 import { trackEvent } from '@/lib/analytics';
 import { fetchHeadToHead, fetchMatchDetails, fetchMatchPrediction, fetchMatchStats, fetchPlayerStats, fetchPointFeed, liveScoreFromPointFeed, type HeadToHead, type MatchDetails, type MatchPrediction, type MatchStats, type PlayerStats, type PointFeed } from '@/lib/pro-padel-live';
 import { ProMatchStar } from '@/components/pro-match-star';
+import { pinLiveScore, useAutoScoreSettings, usePinnedScore } from '@/lib/pro-live-score-pin';
+import { ProLiveScoreButton } from '@/components/pro-live-score-button';
 import { ProLiveFeed } from '@/components/pro-live-feed';
 import { NativeSegmentedControl } from '@/components/native-segmented-control';
 import { ErrorBanner } from '@/components/error-banner';
 import { ProMatchJourney } from '@/components/pro-match-journey';
 import { fetchProSnapshot, proDate, proRound, type ProPerson, type ProPlayer } from '@/lib/pro-padel';
 import { playerCountryFlag, searchProPlayers } from '@/lib/player-hub';
+import { proShortName } from '@/lib/pro-player-display';
 import { tournamentRoundLabel } from '@/lib/pro-tournament';
 import { siteUrl } from '@/lib/site';
 import { startForegroundTask } from '@/lib/foreground-task';
@@ -18,9 +21,9 @@ import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Share, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, ScrollView, Share, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const terminal = new Set(['finished', 'retired', 'walkover', 'bye', 'not_played']);
@@ -233,8 +236,48 @@ export default function ProMatchScreen() {
   const displayFeed = points ? { ...points, status: effectiveStatus || points.status } : null;
   const publicPhotos = useProPlayerPortraits(match?.teams.flat().map(player => player.id) || []);
   const matchPhotos = { ...publicPhotos, ...photos };
+  const pinPresentation = detail ? {
+    players: detail.match.teams.map(team => team.map(player => ({
+      id: player.id,
+      name: player.name,
+      label: proShortName(player),
+      flag: playerCountryFlag(player.nationality),
+      photoUrl: matchPhotos[player.id],
+    }))),
+    matchInfo: {
+      eventName: detail.match.tournamentName,
+      title: [tournamentRoundLabel(detail), detail.match.court].filter(Boolean).join(' · '),
+      seeds: detail.seeds,
+    },
+  } : undefined;
   const currentScore = liveScoreFromPointFeed(displayFeed);
   const live = match && ['live', 'ongoing'].includes(effectiveStatus || '');
+  const focused = useIsFocused();
+  const autoOpened = useAutoScoreSettings()?.opened;
+  const pinned = usePinnedScore(id);
+  const presentationRef = useRef(pinPresentation);
+  presentationRef.current = pinPresentation;
+  const scoreToPin = currentScore ?? detail?.liveScore;
+  const scoreAvailable = !!(scoreToPin?.points || scoreToPin?.sets.some(set => set.every(value => value != null)));
+  const shouldAutoPin = focused && match?.id === id && !!live && autoOpened === true && !pinned && scoreAvailable
+    && !detail?.freshness?.stale;
+  useEffect(() => {
+    if (!shouldAutoPin) return;
+    let active = true;
+    let lastAttempt = -Infinity;
+    let done = false;
+    const start = () => {
+      if (done || AppState.currentState !== 'active' || Date.now() - lastAttempt < 30_000) return;
+      lastAttempt = Date.now();
+      void pinLiveScore(id, presentationRef.current, () => active)
+        .then(result => { done = result === true; })
+        .catch(() => {});
+    };
+    start();
+    const resume = AppState.addEventListener('change', state => { if (state === 'active') start(); });
+    const retry = setInterval(start, 30_000);
+    return () => { active = false; resume.remove(); clearInterval(retry); };
+  }, [id, shouldAutoPin]);
   return <SafeAreaView style={{ flex: 1, backgroundColor: b.page }} edges={['top']}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: b.edge }}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={goBack} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: b.elevated, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="arrow-back" size={22} color={b.premium} /></Pressable>
@@ -252,6 +295,7 @@ export default function ProMatchScreen() {
         <View style={{ flex: 1 }}><Text style={{ color: b.premium, fontSize: 18, fontWeight: '600' }}>{playerCountryFlag(detail?.tournament?.country)}{detail?.tournament?.country ? ' ' : ''}{match.tournamentName}</Text></View><Ionicons name="chevron-forward" size={20} color={b.accent} />
       </Pressable>
       <ProMatchScoreboard row={{ ...detail!, match: { ...match, status: effectiveStatus || match.status }, liveScore: currentScore }} round={tournamentRoundLabel(detail!)} hero photos={matchPhotos} onPlayers={() => setTab('players')} />
+      <ProLiveScoreButton id={match.id} live={!!live} presentation={pinPresentation} />
       {live && <Text accessibilityLiveRegion="polite" style={{ color: b.muted, fontSize: 12 }}>{stream.state === 'connected' && points?.channel ? '● Live connection · updates as points arrive' : points?.channel ? 'Reconnecting · saved scores refresh automatically' : 'Scores refresh automatically when available'}</Text>}
       {match.status === 'scheduled' && <StartTime value={match.scheduledAt} scheduleLabel={match.scheduleLabel} />}
       <NativeSegmentedControl label="Match view" value={tab} onChange={value => setTab(value as typeof tab)} options={[{ value: 'points', label: 'Live feed' }, { value: 'summary', label: 'Stats' }, { value: 'players', label: 'Players' }, { value: 'h2h', label: 'H2H' }]} />

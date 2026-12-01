@@ -4,10 +4,13 @@ import {
     parseMetadata,
     resolvePaystackVerifySecrets,
     verifyPaystackReference,
+    verifyOrganisationPayment,
+    requiresOrganisationPaystack,
     assertPaystackPayment,
 } from './paystack.ts';
 import { persistManualEventRegistrations, recordLicensePaymentSplit } from './manual-event-payment.ts';
 import { canConfirmEventCheckout } from './checkout-access.ts';
+import { traceEdgeRequest } from '../_shared/sentry-performance.ts';
 
 const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
@@ -45,7 +48,7 @@ async function finalizeManualEventPayment(
     if (meta.source !== 'manual_event') {
         return { processed: false, skipped: true, reason: 'not_manual_event' };
     }
-    if (meta.registration_review_required) return { processed: false, needsReview: true, message: 'Payment received after checkout closed. Contact support before paying again.' };
+    if (meta.registration_review_required) return { processed: false, needsReview: true, message: 'Payment received. Contact support to confirm the entry before paying again.' };
     const paymentId = payment.id as string;
     const reference = payment.reference as string;
     const amount = Number(payment.amount || 0);
@@ -69,6 +72,7 @@ async function finalizeManualEventPayment(
     }
     meta = parseMetadata(receipt.metadata);
     payment = receipt;
+    const partnerOnly = Array.isArray(meta.covers) && !!meta.covers[0]?.payer_registration_id;
     try {
     // The checkout transaction owns roster writes and partner status. A replay
     // can retry the licence split without reapplying the original entry covers.
@@ -77,7 +81,7 @@ async function finalizeManualEventPayment(
         payment,
     );
 
-    if (needsReview) return { processed: false, needsReview: true, message: 'Payment received after checkout closed. Contact support before paying again.' };
+    if (needsReview) return { processed: false, needsReview: true, message: 'Payment received. Contact support to confirm the entry before paying again.' };
 
     // Annual and temporary licenses are finalized atomically by the verified payment ledger trigger.
 
@@ -97,7 +101,7 @@ async function finalizeManualEventPayment(
     const divisionEntryFees = (meta.division_entry_fees || {}) as Record<string, number>;
     const fmtRWhole = (n: number) => `R ${Number(n || 0).toLocaleString('en-ZA', { minimumFractionDigits: 0 })}`;
 
-    if (persisted && meta.registrant_email) {
+    if (!partnerOnly && meta.registrant_email) {
         await sendEmailViaEdge({
             to: meta.registrant_email as string,
             template: 'event_registration',
@@ -198,7 +202,7 @@ async function finalizeManualEventPayment(
     }
 }
 
-serve(async (req: Request) => {
+serve(traceEdgeRequest('confirm-manual-payment', async (req: Request) => {
     if (req.method === 'OPTIONS') {
         return new Response('ok', { headers: corsHeaders });
     }
@@ -263,7 +267,7 @@ serve(async (req: Request) => {
             });
         }
 
-        if (paymentMeta.registration_review_required) return new Response(JSON.stringify({ processed: false, needsReview: true, message: 'Payment received after checkout closed. Contact support before paying again.' }), { status: 200, headers: corsHeaders });
+        if (paymentMeta.registration_review_required) return new Response(JSON.stringify({ processed: false, needsReview: true, message: 'Payment received. Contact support to confirm the entry before paying again.' }), { status: 200, headers: corsHeaders });
         if (payment.status === 'success') {
             const result = await finalizeManualEventPayment(supabaseAdmin, payment);
             return new Response(JSON.stringify(result), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
@@ -295,6 +299,11 @@ serve(async (req: Request) => {
         const { data: binding, error: bindingError } = await supabaseAdmin.rpc('payment_verification_context', { p_reference: payment.reference });
         if (bindingError || !binding) throw new Error('The saved checkout could not be verified. Please try again.');
         assertPaystackPayment(binding, verification.data);
+        if (requiresOrganisationPaystack(payment.metadata) && !await verifyOrganisationPayment(supabaseAdmin, reference, verification.data)) {
+            return new Response(JSON.stringify({ needsReview: true, message: 'Payment received. 4M must verify the settlement before you pay again.' }), {
+                status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+        }
         const result = await finalizeManualEventPayment(supabaseAdmin, payment);
 
         return new Response(JSON.stringify({ ...result, paystackMode }), {
@@ -308,4 +317,4 @@ serve(async (req: Request) => {
             headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
     }
-});
+}));

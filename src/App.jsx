@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Route } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import Navbar from './components/Navbar';
-import Home from './pages/Home';
+const AppLanding = React.lazy(() => import('./features/app-landing/AppLanding.jsx'));
 import Reports from './pages/Reports';
 const Admin = React.lazy(() => import('./pages/Admin'));
 import Players from './pages/Players';
@@ -46,6 +46,8 @@ import { SpeedInsights } from "@vercel/speed-insights/react";
 import { SEOAdminPanel, GoogleAnalytics } from '@burkcorp/reactmath';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from './supabaseClient';
+import { useWebAnalytics } from './lib/use-web-analytics';
+import { MonitoredRoutes } from './lib/web-monitoring';
 import { SearchProvider } from './context/SearchContext';
 import SearchPalette from './components/SearchPalette';
 
@@ -65,6 +67,7 @@ function AppContent() {
   const [session, setSession] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
   const [membersOnlyPrompt, setMembersOnlyPrompt] = React.useState(false);
+  useWebAnalytics(location.pathname, session?.user?.id, loading);
 
   useEffect(() => {
     // INITIAL_SESSION also supplies the saved session without a separate lock request.
@@ -100,7 +103,8 @@ function AppContent() {
     };
   }, [navigate]);
 
-  const isHeroRoute = location.pathname === '/' || location.pathname === '/calendar' || location.pathname.startsWith('/calendar/') || location.pathname === '/players' || location.pathname === '/rankings' || location.pathname === '/federations' || location.pathname.startsWith('/federations/') || location.pathname === '/clubs' || location.pathname.startsWith('/clubs/') || location.pathname === '/groups' || location.pathname.startsWith('/groups/');
+  const isAppLanding = location.pathname === '/';
+  const isHeroRoute = isAppLanding || location.pathname === '/calendar' || location.pathname.startsWith('/calendar/') || location.pathname === '/players' || location.pathname === '/rankings' || location.pathname === '/federations' || location.pathname.startsWith('/federations/') || location.pathname === '/clubs' || location.pathname.startsWith('/clubs/') || location.pathname === '/groups' || location.pathname.startsWith('/groups/');
   const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/reports');
   const routeRequiresAuth = requiresAuth(location.pathname);
   const showMembersOnly =
@@ -118,21 +122,24 @@ function AppContent() {
     setMembersOnlyPrompt(true);
   };
   
-  // Scroll to top on route change
   useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [location.pathname]);
+    if (!isAppLanding) window.scrollTo(0, 0);
+  }, [isAppLanding, location.pathname]);
 
   return (
     <MembersOnlyProvider promptMembersOnly={() => setMembersOnlyPrompt(true)}>
-    <div className="bg-[#0a0a0a] min-h-screen text-white font-sans overflow-x-hidden">
+    <div className={isAppLanding ? "min-h-screen" : "bg-[#0a0a0a] min-h-screen text-white font-sans overflow-x-hidden"}>
       <GoogleAnalytics />
       <Analytics />
       <SpeedInsights />
-      {!isAdminRoute && <Navbar isDark={location.pathname === '/tournaments/broll'} />}
+      {!isAppLanding && !isAdminRoute && <Navbar isDark={location.pathname === '/tournaments/broll'} />}
       <div id="site-content" className={`${isHeroRoute ? '' : 'max-md:pt-20'}`}>
-        <Routes>
-          <Route path="/" element={<Home />} />
+        <MonitoredRoutes>
+          <Route path="/" element={(
+            <React.Suspense fallback={<div className="min-h-screen bg-[#f8f9f5]" />}>
+              <AppLanding />
+            </React.Suspense>
+          )} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/admin" element={<React.Suspense fallback={<div role="status" className="min-h-screen p-8 text-gray-400">Loading admin…</div>}><Admin /></React.Suspense>} />
           {import.meta.env.DEV && <Route path="/admin/draw-lab" element={<React.Suspense fallback={<div className="min-h-screen bg-black p-8 text-white">Loading Draw Lab…</div>}><DrawLab /></React.Suspense>} />}
@@ -176,9 +183,9 @@ function AppContent() {
           <Route path="/academy/videos" element={<CoachingVideos />} />
           <Route path="/academy/register" element={<CoachRegistration />} />
           <Route path="*" element={<NotFound />} />
-        </Routes>
+        </MonitoredRoutes>
       </div>
-      {!isAdminRoute && <SiteFooter />}
+      {!isAppLanding && !isAdminRoute && <SiteFooter />}
       <SEOAdminPanel />
       <Toaster
         position="top-right"
@@ -186,15 +193,19 @@ function AppContent() {
           style: { background: '#CCFF00', color: 'black', border: 'none', fontWeight: 'bold' }
         }}
       />
-      <MembersOnlyModal
-        isOpen={showMembersOnly}
-        onClose={() => setMembersOnlyPrompt(false)}
-      />
-      <MobileBottomNav
-        session={session}
-        authLoading={loading}
-        onRestrictedNav={handleRestrictedNav}
-      />
+      {!isAppLanding && (
+        <>
+          <MembersOnlyModal
+            isOpen={showMembersOnly}
+            onClose={() => setMembersOnlyPrompt(false)}
+          />
+          <MobileBottomNav
+            session={session}
+            authLoading={loading}
+            onRestrictedNav={handleRestrictedNav}
+          />
+        </>
+      )}
 
     </div>
     </MembersOnlyProvider>
@@ -202,10 +213,12 @@ function AppContent() {
 }
 
 function App() {
+  const { pathname } = useLocation();
+
   return (
     <SearchProvider>
       <AppContent />
-      <SearchPalette />
+      {pathname !== '/' && <SearchPalette />}
     </SearchProvider>
   );
 }

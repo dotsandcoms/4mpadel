@@ -91,7 +91,7 @@ export default function NotificationSettings() {
         {toggle('chat_announcements', 'Event announcements', 'Official organiser updates, including announcements for your divisions.')}
         <View pointerEvents={disabled ? 'none' : 'auto'} style={{ padding: 16, opacity: disabled ? 0.5 : 1, borderBottomWidth: 0.5, borderColor: brand.edge }}><SelectField label="Event discussions" disabled={disabled} value={mode} options={Object.entries(discussionLabels).map(([value, label]) => ({ value, label }))} onChange={value => void saveDiscussion(value as DiscussionNotifications)} /><Text style={{ color: brand.muted, fontSize: 13, lineHeight: 20, marginTop: 9 }}>Replies means a player uses Reply on one of your messages. Other discussion posts stay silent.</Text></View>
         {toggle('chat_private', 'Private & group messages', 'New messages in private and group chats you have accepted.')}
-        {toggle('chat_requests', 'New chat requests', 'Notify when a player sends you an introduction. Who can send requests is controlled in Messaging settings.')}
+        {toggle('chat_requests', 'New chat requests', 'Notify when you receive a group or organiser invitation.')}
       </NotificationSection>
       <NotificationSection key={`${scope}:timing`} title="Timing & quiet hours" summary={`Quiet hours ${prefs.quiet_hours_enabled ? 'on' : 'off'} · Match reminders ${prefs.reminder_minutes ?? 30} minutes before`}>
         {toggle('quiet_hours_enabled', 'Quiet hours', 'Hold push updates and silence messaging banners during these hours. Expired reminders stay in your inbox.')}

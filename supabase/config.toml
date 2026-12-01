@@ -33,7 +33,7 @@ entrypoint = "./functions/confirm-manual-payment/index.ts"
 
 [functions.paystack-refund]
 enabled = true
-# Match the hosted gateway and verify current account and event access in the handler.
+# The handler validates credentials and verifies current refund access.
 verify_jwt = false
 entrypoint = "./functions/paystack-refund/index.ts"
 
@@ -74,3 +74,9 @@ enabled = true
 # The handler verifies the caller with Auth before running the scoped host check.
 verify_jwt = false
 entrypoint = "./functions/organisation-event-attachments/index.ts"
+
+[functions.paystack-organisation-settlement]
+enabled = true
+# Verify users through Auth so the endpoint accepts the project's signed-in sessions.
+verify_jwt = false
+entrypoint = "./functions/paystack-organisation-settlement/index.ts"

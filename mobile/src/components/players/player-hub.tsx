@@ -159,7 +159,7 @@ export default function PlayerHub() {
           {source !== 'pro' && localDiscovery.length > 0 && rail(gender === 'women' ? 'SAPA Women-Main' : 'SAPA Men-Main', localDiscovery, true, gender === 'all' ? 'men' : gender)}
           {source !== 'pro' && gender === 'all' && localWomen.length > 0 && rail('SAPA Women-Main', localWomen, true, 'women')}
           {source !== '4m' && rail('On the FIP tour', proDiscovery, false)}
-          <View style={{ gap: 8 }}><Text style={{ color: b.muted, fontSize: 13, lineHeight: 19 }}>Looking for a partner? Open a 4M player’s profile to send a message request.</Text><HomeAction label="Browse all players" onPress={() => setBrowse(true)} /></View>
+          <View style={{ gap: 8 }}><Text style={{ color: b.muted, fontSize: 13, lineHeight: 19 }}>Looking for a partner? Open a 4M player’s profile to send a message.</Text><HomeAction label="Browse all players" onPress={() => setBrowse(true)} /></View>
         </>}
         {view === 'Following' && <Text style={{ color: b.premium, fontSize: 18, fontWeight: '600' }}>My following</Text>}
         {searchingDirectory && source !== '4m' && remoteTotal !== null && <Text style={{ color: b.muted, fontSize: 12 }}>{query.trim() ? `${remoteTotal.toLocaleString('en-ZA')} FIP directory matches` : `${remoteTotal.toLocaleString('en-ZA')} FIP players available`}{more ? ' · Load more below' : ''}</Text>}

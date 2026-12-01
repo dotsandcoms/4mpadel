@@ -3,9 +3,10 @@ import { AppIconBadge } from '@/components/app-icon-badge';
 import { IncomingMessageBanner } from '@/components/messaging/incoming-banner';
 import { GuidedTourProvider } from '@/components/guided-tour';
 import { watchWelcomeEmailRetries } from '@/lib/welcome-email';
+import { watchLiveScorePins } from '@/lib/pro-live-score-pin';
 import 'react-native-gesture-handler';
 import type { Session } from '@supabase/supabase-js';
-import { DefaultTheme, Stack, ThemeProvider, usePathname, useRouter, useSegments } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider, useNavigationContainerRef, usePathname, useRouter, useSegments } from 'expo-router';
 import { Observe, ObserveRoot } from 'expo-observe';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -32,8 +33,11 @@ import { watchAuthRefresh } from '@/lib/foreground-task';
 import { migrateLegacyDrafts } from '@/lib/profile-draft-storage';
 import { withStartupDeadline } from '@/lib/startup';
 import { consumeSharedLink } from '@/lib/shared-links';
-import { initializeAnalytics, setAnalyticsUser, trackScreen } from '@/lib/analytics';
+import { initializeAnalytics, setAnalyticsUser } from '@/lib/analytics';
+import { useScreenAnalytics } from '@/hooks/use-screen-analytics';
+import { initializeSentry, registerSentryNavigation, reportNativeError, SentryBoundary, wrapSentryRoot } from '@/lib/sentry-monitoring';
 
+initializeSentry();
 SplashScreen.preventAutoHideAsync();
 Observe.configure({
   integrations: {
@@ -80,11 +84,10 @@ function RootLayout() {
   const [pendingPushPath, setPendingPushPath] = useState<string | null>(null);
 
   useEffect(() => { void initializeAnalytics().catch(() => {}); }, []);
-  useEffect(() => {
-    if (revealed) void trackScreen(segments.join('/'));
-  }, [pathname, revealed]);
+  useScreenAnalytics(pathname, segments.join('/'), revealed);
 
   useEffect(() => watchWelcomeEmailRetries(), []);
+  useEffect(watchLiveScorePins, []);
   useEffect(() => Platform.OS === 'web' ? undefined : watchAuthRefresh(supabase.auth), []);
   useEffect(() => {
     // Draft upgrades are independent of sign-in. A failed upgrade retains the old draft.
@@ -132,7 +135,9 @@ function RootLayout() {
       }
       } catch {
         if (!cancelled) {
-          Observe.reportError(new Error('Startup session restoration failed'));
+          const error = new Error('Startup session restoration failed');
+          Observe.reportError(error);
+          reportNativeError(error, 'startup');
           setBootError(true);
         }
       }
@@ -319,8 +324,15 @@ function ObserveFailure({ onRetry }: { onRetry: () => void }) {
   </View>;
 }
 
-export default function ObservedRootLayout() {
+function ObservedRootLayout() {
+  const navigationRef = useNavigationContainerRef();
+  useEffect(() => registerSentryNavigation(navigationRef), [navigationRef]);
+
   return <ObserveRoot errorBoundaryFallback={({ resetError }) => <ObserveFailure onRetry={resetError} />}>
-    <MessagingProvider><AppIconBadge /><RootLayout /><IncomingMessageBanner /></MessagingProvider>
+    <SentryBoundary fallback={({ resetError }) => <ObserveFailure onRetry={resetError} />}>
+      <MessagingProvider><AppIconBadge /><RootLayout /><IncomingMessageBanner /></MessagingProvider>
+    </SentryBoundary>
   </ObserveRoot>;
 }
+
+export default wrapSentryRoot(ObservedRootLayout);

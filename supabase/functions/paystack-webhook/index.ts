@@ -1,7 +1,8 @@
 import { matchReviewedRefund, reviewedRefundClaim, REVIEWED_REFUND_PREFIX } from '../paystack-refund/reviewed-refund-retry.ts';
+import { traceEdgeRequest } from '../_shared/sentry-performance.ts';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { assertPaystackPayment, parseMetadata, verifyPaystackWebhookSignature } from './paystack.ts';
+import { assertPaystackPayment, parseMetadata, requiresOrganisationPaystack, resolvePaystackVerifySecrets, verifyOrganisationPayment, verifyPaystackReference, verifyPaystackWebhookSignature } from './paystack.ts';
 import { persistManualEventRegistrations, recordLicensePaymentSplit } from './manual-event-payment.ts';
 import { fetchCommerceConfig, matchLicenseTypeByAmount } from './commerce.ts';
 
@@ -34,7 +35,7 @@ async function finalizeManualEventPayment(
     if (meta.source !== 'manual_event') {
         return { processed: false, skipped: true, reason: 'not_manual_event' };
     }
-    if (meta.registration_review_required) return { processed: false, needsReview: true, message: 'Payment received after checkout closed. Contact support before paying again.' };
+    if (meta.registration_review_required) return { processed: false, needsReview: true, message: 'Payment received. Contact support to confirm the entry before paying again.' };
     const paymentId = payment.id as string;
     const reference = payment.reference as string;
     const amount = Number(payment.amount || 0);
@@ -58,6 +59,7 @@ async function finalizeManualEventPayment(
     }
     meta = parseMetadata(receipt.metadata);
     payment = receipt;
+    const partnerOnly = Array.isArray(meta.covers) && !!meta.covers[0]?.payer_registration_id;
     try {
     // The checkout transaction owns roster writes and partner status. A replay
     // can retry the licence split without reapplying the original entry covers.
@@ -66,7 +68,7 @@ async function finalizeManualEventPayment(
         payment,
     );
 
-    if (needsReview) return { processed: false, needsReview: true, message: 'Payment received after checkout closed. Contact support before paying again.' };
+    if (needsReview) return { processed: false, needsReview: true, message: 'Payment received. Contact support to confirm the entry before paying again.' };
 
     // Annual and temporary licenses are finalized atomically by the verified payment ledger trigger.
 
@@ -86,7 +88,7 @@ async function finalizeManualEventPayment(
     const divisionEntryFees = (meta.division_entry_fees || {}) as Record<string, number>;
     const fmtRWhole = (n: number) => `R ${Number(n || 0).toLocaleString('en-ZA', { minimumFractionDigits: 0 })}`;
 
-    if (persisted && meta.registrant_email) {
+    if (!partnerOnly && meta.registrant_email) {
         await sendEmailViaEdge({
             to: meta.registrant_email as string,
             template: 'event_registration',
@@ -301,6 +303,16 @@ async function handleRefundEvent(
     const newStatus = REFUND_STATUS_BY_EVENT[event];
     if (!newStatus) return { updated: false, reason: 'unknown_refund_event' };
 
+    const organisationReference = [data.refund_reference, data.reference].find(value =>
+        typeof value === 'string' && /^ORGREF-[0-9a-f-]{36}$/i.test(value)) as string | undefined;
+    if (organisationReference) {
+        const { data: updated, error } = await supabaseAdmin.rpc('apply_paystack_split_refund', {
+            p_refund_id: organisationReference.slice(7), p_gateway: data, p_status: newStatus,
+        });
+        if (error) throw error;
+        return { updated: !!updated };
+    }
+
     const refundId = data.id != null ? String(data.id) : null;
     const transaction = data.transaction as Record<string, unknown> | string | undefined;
     const reference = String(
@@ -330,6 +342,9 @@ async function handleRefundEvent(
         row = byId || null;
     }
 
+    if (row && parseMetadata(row.metadata).organisation_paystack_refund === true) {
+        return { updated: false, reason: 'organisation_refund_requires_exact_reference' };
+    }
     if (row && reviewedRefundClaim(row.metadata).reference) {
         const claim = reviewedRefundClaim(row.metadata);
         // Old webhook formats may omit the refund reference. In that case require
@@ -363,6 +378,9 @@ async function handleRefundEvent(
             .in('status', ['pending', 'processing', 'needs_attention', 'processed', 'failed']);
         const matchingAmount = (candidate: { amount: number }) => amountRands == null || Math.abs(Number(candidate.amount) - amountRands) < 0.01;
         const related = candidates || [];
+        if (related.some(candidate => parseMetadata(candidate.metadata).organisation_paystack_refund === true)) {
+            return { updated: false, reason: 'organisation_refund_requires_exact_reference' };
+        }
         // A callback without an exact refund reference or ID might be for the
         // reviewed attempt. It must never be applied to a neighbouring refund.
         if (related.some(candidate => reviewedRefundClaim(candidate.metadata).reference && matchingAmount(candidate))) {
@@ -412,7 +430,7 @@ async function handleRefundEvent(
     return { updated: true };
 }
 
-serve(async (req: Request) => {
+serve(traceEdgeRequest('paystack-webhook', async (req: Request) => {
     if (req.method === 'OPTIONS') {
         return new Response('ok', { headers: corsHeaders });
     }
@@ -467,6 +485,19 @@ serve(async (req: Request) => {
             .select('*')
             .eq('reference', reference)
             .maybeSingle();
+
+        if (payment && requiresOrganisationPaystack(payment.metadata)) {
+            const { secrets } = resolvePaystackVerifySecrets(payment);
+            const verified = await verifyPaystackReference(reference, secrets);
+            if (!verified.ok) throw new Error('Could not verify the Paystack split.');
+            if (!await verifyOrganisationPayment(supabaseAdmin, reference, verified.data)) {
+                return new Response(JSON.stringify({ received: true, needsReview: true }), { status: 200, headers: corsHeaders });
+            }
+            if (parseMetadata(payment.metadata).source === 'division_switch') {
+                // The switch handler binds the original registration and target division.
+                return new Response(JSON.stringify({ received: true }), { status: 200, headers: corsHeaders });
+            }
+        }
 
         const localIsManual = !!payment && parseMetadata(payment.metadata).source === 'manual_event';
 
@@ -543,4 +574,4 @@ serve(async (req: Request) => {
         console.error('paystack-webhook error:', error);
         return new Response(JSON.stringify({ error: (error as Error).message }), { status: 500, headers: corsHeaders });
     }
-});
+}));

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { assertPaystackPayment, parseMetadata, resolvePaystackVerifySecrets, verifyPaystackReference } from './paystack.ts';
+import { assertPaystackPayment, parseMetadata, requiresOrganisationPaystack, resolvePaystackVerifySecrets, verifyOrganisationPayment, verifyPaystackReference } from './paystack.ts';
 import { handleReviewedRefundRetry } from './reviewed-refund-retry.ts';
 import { toPaystackCents } from './refund-engine.ts';
 
@@ -91,6 +91,9 @@ export async function completeVerifiedEntrySwitch(service: SupabaseClient, input
         if (!/^[1-9][0-9]*$/.test(id) || (typeof verified.id === 'number' && !Number.isSafeInteger(verified.id))
             || payer !== savedPayer) {
             return json(409, { error: 'The verified top-up does not match the saved payer. Contact the organiser with your payment reference.' });
+        }
+        if (requiresOrganisationPaystack(payment.metadata) && !await verifyOrganisationPayment(service, reference, verified)) {
+            return json(409, { error: 'Payment received. 4M must verify the settlement before you pay again.' });
         }
         gateway = { reference, amount: deltaCents, currency: 'ZAR', domain: verified.domain, customer_email: payer, id };
     }

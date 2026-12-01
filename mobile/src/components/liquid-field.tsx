@@ -10,6 +10,7 @@ import Animated, {
 
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { motion } from '@/theme/tokens';
+import { ExpandReveal } from '@/components/expand-reveal';
 
 export type FieldIcon =
   | 'envelope.fill'
@@ -70,17 +71,12 @@ export const LiquidField = forwardRef<TextInput, Props>(function LiquidField(
   const errorId = `${uid}-error`;
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(!!secureTextEntry);
-  const [heldError, setHeldError] = useState(error);
 
   const ms = reduced ? 1 : motion.duration.base;
   const focusT = useSharedValue(0);
   const errorT = useSharedValue(0);
   const limeT = useSharedValue(0);
   const checkT = useSharedValue(0);
-
-  useEffect(() => {
-    if (error) setHeldError(error);
-  }, [error]);
 
   useEffect(() => {
     focusT.value = withTiming(focused ? 1 : 0, { duration: ms });
@@ -118,16 +114,6 @@ export const LiquidField = forwardRef<TextInput, Props>(function LiquidField(
     transform: [{ scale: 0.25 + checkT.value * 0.75 }],
     filter: [{ blur: 4 * (1 - checkT.value) }],
   }));
-  const errorStyle = useAnimatedStyle(() => ({
-    opacity: errorT.value,
-    maxHeight: errorT.value * 32,
-    marginTop: errorT.value * 8,
-  }));
-
-  const describedBy = [invalid && heldError ? errorId : null, !invalid && hint ? hintId : null]
-    .filter(Boolean)
-    .join(' ');
-
   function focusInput() {
     if (ref && typeof ref !== 'function') ref.current?.focus();
   }
@@ -193,7 +179,7 @@ export const LiquidField = forwardRef<TextInput, Props>(function LiquidField(
           accessibilityLabel={label}
           accessibilityLabelledBy={labelId}
           aria-invalid={!!invalid}
-          accessibilityHint={error || hint || undefined}
+          accessibilityHint={error || hint || props.accessibilityHint}
           onFocus={(e) => {
             setFocused(true);
             onFocus?.(e);
@@ -250,15 +236,14 @@ export const LiquidField = forwardRef<TextInput, Props>(function LiquidField(
         ) : null}
       </Animated.View>
 
-      <Animated.View style={[errorStyle, { pointerEvents: 'none' }]}>
+      <ExpandReveal open={!!invalid && !!error}>
         <Text
-          nativeID={invalid ? errorId : undefined}
+          nativeID={errorId}
           accessibilityLiveRegion="polite"
-          accessibilityElementsHidden={!invalid}
-          className="px-1 text-[13px] leading-5 text-court-danger">
-          {heldError}
+          className="mt-2 px-1 text-[13px] leading-5 text-court-danger">
+          {error}
         </Text>
-      </Animated.View>
+      </ExpandReveal>
       {!invalid && hint ? (
         <Text nativeID={hintId} className="mt-2 px-1 text-[13px] leading-5" style={{ color: brand.label }}>
           {hint}

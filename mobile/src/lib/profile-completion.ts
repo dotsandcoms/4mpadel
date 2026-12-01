@@ -4,14 +4,13 @@ export type CompletionProfile = {
   home_club?: string | null; racket_brand?: string | null; bio?: string | null;
   court_side?: string | null; playing_hand?: string | null;
 };
-export type PrivateProfileCompletion = { birthDate: boolean; playtomic: boolean };
+export type PrivateProfileCompletion = { birthDate: boolean; playtomic: boolean; identity?: boolean };
 
 export function normalizeProfileSelection(value?: string | null): string {
   const selection = value?.trim() ?? '';
   return selection.toLowerCase().replace(/\s+/g, ' ') === 'prefer not to say' ? '' : selection;
 }
 
-/** Reminders only: these do not gate login, signup, browsing or profile saves. */
 export function missingProfileFields(profile: CompletionProfile | null | undefined, details?: PrivateProfileCompletion): string[] {
   if (!profile) return [];
   const missing: string[] = [];
@@ -19,10 +18,13 @@ export function missingProfileFields(profile: CompletionProfile | null | undefin
     ['region', 'Region'], ['nationality', 'Nationality'], ['gender', 'Gender'],
   ] as const) if (!normalizeProfileSelection(profile[key])) missing.push(label);
   for (const [key, label] of [
-    ['name', 'Name'], ['category', 'Category'],
-    ['home_club', 'Home club'], ['racket_brand', 'Racket brand'],
+    ['name', 'Name'], ['contact_number', 'Mobile number'], ['home_club', 'Home club'],
+    ['court_side', 'Court side'], ['playing_hand', 'Playing hand'],
+    ['bio', 'About your game'], ['racket_brand', 'Racket brand'],
   ] as const) if (!profile[key]?.trim()) missing.push(label);
+  if (!profile.category?.trim() || profile.category.trim().toLowerCase() === 'unranked') missing.push('Category');
   if (details && !details.birthDate) missing.push('Date of birth');
+  if (details?.identity === false) missing.push('ID or passport number');
   if (details && !details.playtomic) missing.push('Playtomic details');
   return missing;
 }
