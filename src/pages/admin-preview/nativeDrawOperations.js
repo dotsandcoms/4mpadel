@@ -213,12 +213,12 @@ export async function loadNativeDrawRanking({ client, event, draw, ...access }) 
   return readNativeRankingReview({ client, event, draw: current, signal: access.signal });
 }
 
-async function saveReviewedPlate({ client, event, draw, operation, onAttempt, scopeId, isCurrent }) {
+export async function saveReviewedPlate({ client, event, draw, operation, onAttempt, scopeId, isCurrent }) {
   const organisationId = organisationDrawScope(scopeId);
   const enable = operation.type === 'enable-silver';
   const expected = draw.updated_at;
   let request;
-  onAttempt();
+  onAttempt?.();
   if (organisationId) {
     request = client.rpc('native_manage_organisation_draw_plate', {
       p_organisation_id: organisationId, p_event_id: event.id, p_draw_id: draw.id, p_expected_draw: expected,

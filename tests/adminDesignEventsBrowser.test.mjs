@@ -125,8 +125,12 @@ before(async () => {
                             if (args.p_action==='live' && match?.updated_at===args.p_expected_match) {
                                 match.status='in_progress';
                                 match.updated_at='host-match-live';
-                            } else if (args.p_action==='complete' && draw.status!=='completed' &&
-                                args.p_matches['host-results-match']?.[1]===hostTournament.matches[0].updated_at) {
+                            } else if (args.p_action==='complete' && draw.status!=='completed') {
+                                const current=hostTournament.matches.filter(row=>row.draw_id===draw.id);
+                                if (Object.keys(args.p_matches).length!==current.length || current.some(m=>
+                                    args.p_matches[m.id]?.[0]!==m.status || args.p_matches[m.id]?.[1]!==m.updated_at)) {
+                                    return {error:{message:'The match review changed'}};
+                                }
                                 draw.status='completed';
                                 draw.updated_at='host-draw-complete';
                             } else return {error:{message:'The match review changed'}};
@@ -157,6 +161,38 @@ before(async () => {
                     if (name==='native_manage_organisation_draw_plate') {
                         const scope={organisation_id:args.p_organisation_id,event_id:args.p_event_id,
                             source_draw_id:args.p_draw_id,action:args.p_action};
+                        if (window.kind.startsWith('host-results-plates-')) {
+                            const parent=hostTournament.draws.find(row=>row.id===args.p_draw_id && row.event_id===505);
+                            if (!parent || args.p_event_id!==505 || args.p_organisation_id!=='org-a' ||
+                                args.p_expected_draw!==parent.updated_at) return {error:{message:'Choose the reviewed source draw'}};
+                            if (args.p_action==='enable-silver') {
+                                parent.scoring_rules.plate_mode='double';
+                                parent.updated_at='host-silver-enabled';
+                                return {data:{...scope,id:parent.id,division_id:parent.division_id,plate_mode:'double',updated_at:parent.updated_at}};
+                            }
+                            const opening=hostTournament.matches.filter(row=>row.draw_id===parent.id && row.round_number===1 && row.stage==='knockout');
+                            if (window.hostPlateResultsChanged) {
+                                window.hostPlateResultsChanged=false;
+                                opening[0].updated_at='revised-opening-result';
+                            }
+                            if (Object.keys(args.p_expected_matches).length!==opening.length ||
+                                opening.some(match=>args.p_expected_matches[match.id]!==match.updated_at)) {
+                                return {error:{message:'The opening matches changed or still need results'}};
+                            }
+                            const kind=parent.draw_kind==='main'?'silver':'bronze';
+                            const id='published-from-results-'+kind;
+                            hostTournament.draws.push({...parent,id,draw_kind:kind,status:'published',updated_at:id+'-version'});
+                            const savedEntries=opening.map((match,index)=>{
+                                const entry=hostTournament.entries.find(row=>row.id===match.loser_entry_id);
+                                return {...entry,id:id+'-entry-'+index,draw_id:id};
+                            });
+                            hostTournament.entries.push(...savedEntries);
+                            hostTournament.matches.push({...tournamentMatch,id:id+'-match',draw_id:id,
+                                entry_one_id:savedEntries[0].id,entry_two_id:savedEntries[1].id,
+                                status:'pending',scheduled_start:null,scheduled_end:null,court_name:null,updated_at:id+'-match-version'});
+                            hostTournament.sourceFingerprint='published-plate-needs-courts';
+                            return {data:{...scope,id,kind,created:true}};
+                        }
                         if (args.p_action==='enable-silver') {
                             window.silverEnabled=true;
                             nativeDraw.updated_at='draw-v2';
@@ -608,6 +644,32 @@ before(async () => {
                             matches:[{...tournamentMatch,id:'host-results-match',draw_id:stored.id,status:'scheduled',updated_at:'host-match-v1'},
                                 {...tournamentMatch,id:'host-private-other-match',draw_id:'host-results-draft',round_label:'Private fixture'}],
                         });
+                        if (kind.startsWith('host-results-plates-')) {
+                            const bronze=kind==='host-results-plates-bronze';
+                            const inline=kind==='host-results-plates-inline';
+                            hostTournament.divisions=[generatorDivision];
+                            Object.assign(stored,{scoring_rules:{sets_to_win:2,plate_mode:bronze || inline?'triple':'none'}});
+                            hostTournament.draws=[stored];
+                            hostTournament.matches=[];
+                            hostTournament.entries=[];
+                            for (const [draw, label] of [[stored,'Main'], ...bronze ? [[{...stored,id:'host-silver-source',draw_kind:'silver',updated_at:'host-silver-version'},'Silver']] : []]) {
+                                if (draw!==stored) hostTournament.draws.push(draw);
+                                for (let n=1;n<=2;n++) {
+                                    const id=draw.id+'-opening-'+n;
+                                    hostTournament.entries.push({id:id+'-winner',draw_id:draw.id,team_name:label+' winning pair '+n},
+                                        {id:id+'-loser',draw_id:draw.id,team_name:label+' losing pair '+n});
+                                    hostTournament.matches.push({...tournamentMatch,id,draw_id:draw.id,round_number:1,bracket_position:n,
+                                        round_label:'Semifinal',status:'completed',round_code:'r2',
+                                        entry_one_id:id+'-winner',entry_two_id:id+'-loser',winner_entry_id:id+'-winner',
+                                        loser_entry_id:id+'-loser',updated_at:id+'-version'});
+                                }
+                            }
+                            if (inline) hostTournament.matches.push({...tournamentMatch,id:'inline-placement',draw_id:stored.id,
+                                stage:'placement',round_code:'places_3_4_r1',round_label:'Places 3–4',round_number:3});
+                            const foreign={...stored,id:'foreign-plate-source',event_id:606,scoring_rules:{plate_mode:'none'}};
+                            hostTournament.draws.push(foreign);
+                            hostTournament.matches.push({...tournamentMatch,id:'foreign-plate-fixture',draw_id:foreign.id,round_label:'Foreign plate fixture'});
+                        }
                         if (kind==='host-results-finder') {
                             const inactiveDivision={...generatorSecond,id:'inactive-division',name:'Excluded inactive division',is_active:false};
                             hostTournament.divisions.push(inactiveDivision);
@@ -2008,6 +2070,109 @@ test('host match finder reaches the late fixtures and scopes linked plate score 
         assert.match(await page.$eval(panel + ' [role=status]', status => status.textContent), /No matches found/);
         assert.equal(await page.$$eval(cards, rows => rows.length), 0);
         assert.equal((await writes()).length, 2);
+    } finally { await page.close(); }
+});
+
+test('organiser Results enables and publishes a linked Silver plate before handing it to Schedule', async () => {
+    const page = await open('host-results-plates-silver');
+    const writes = () => page.evaluate(() => window.calls.filter(([name]) => name.startsWith('native_')));
+    try {
+        await clickText(page, 'Open results');
+        await clickText(page, 'Results & standings');
+        await clickText(page, 'Enable Silver plate');
+        assert.match(await page.$eval('dialog', dialog => dialog.textContent), /Publishing that draw requires a separate review/);
+        assert.deepEqual(await writes(), []);
+        await clickText(page, 'Cancel', 'dialog button');
+        assert.deepEqual(await writes(), []);
+        await clickText(page, 'Enable Silver plate');
+        await clickText(page, 'Confirm Silver setting', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Silver plate enabled'), { polling:50 });
+        assert.deepEqual(await writes(), [['native_manage_organisation_draw_plate', {
+            p_organisation_id:'org-a',p_event_id:505,p_draw_id:'host-results-draw',p_expected_draw:'host-results-draw-v1',p_action:'enable-silver',
+        }]]);
+        assert.doesNotMatch(await page.$eval('.tm-body', main => main.textContent), /Foreign plate fixture/);
+        await clickText(page, 'Review Silver plate');
+        assert.deepEqual(await page.$$eval('dialog li', rows => rows.map(row => row.textContent)), ['Main losing pair 1','Main losing pair 2']);
+        assert.match(await page.$eval('dialog', dialog => dialog.textContent), /Confirm to publish a new draw/);
+        assert.equal((await writes()).length,1);
+        await clickText(page, 'Publish Silver plate', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Silver plate available'), { polling:50 });
+        assert.deepEqual((await writes())[1], ['native_manage_organisation_draw_plate', {
+            p_organisation_id:'org-a',p_event_id:505,p_draw_id:'host-results-draw',p_expected_draw:'host-silver-enabled',p_action:'create-plate',
+            p_expected_matches:{'host-results-draw-opening-1':'host-results-draw-opening-1-version',
+                'host-results-draw-opening-2':'host-results-draw-opening-2-version'},
+        }]);
+        assert.equal(await page.$$eval('button', buttons => buttons.some(button => button.textContent === 'Review Silver plate')), false);
+        await clickText(page, 'Review court schedule');
+        await page.waitForFunction(() => document.querySelector('output')?.getAttribute('data-query').includes('workspace=schedule'), { polling:50 });
+        assert.match(await page.$eval('output', output => output.getAttribute('data-query')), /division=fixture-open-division/);
+        assert.match(await page.$eval('.tm-body', main => main.textContent), /Draws, results or court availability changed/);
+        await clickText(page, 'Results', '.tm-tabs a');
+        await clickText(page, 'Find match');
+        await page.waitForSelector('section[aria-label="Find match"] input[type=search]');
+        await page.type('section[aria-label="Find match"] input[type=search]', 'Silver plate');
+        await clickText(page, 'Enter result');
+        await page.select('section[aria-label="Enter plate result"] label select', 'walkover');
+        await page.select('section[aria-label="Enter plate result"] label:nth-of-type(2) select', '1');
+        await clickText(page, 'Review result');
+        await clickText(page, 'Save reviewed score', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Result saved')
+            && !document.querySelector('dialog[open]'), { polling:50 });
+        await clickText(page, 'Results & standings');
+        page.once('dialog', dialog => dialog.accept());
+        await clickText(page, 'Mark Silver plate complete');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Draw marked complete'), { polling:50 });
+        assert.equal((await writes())[2][0], 'native_record_reviewed_plate_result');
+        const completion=(await writes())[3];
+        assert.equal(completion[0], 'native_manage_organisation_draw');
+        assert.equal(completion[1].p_draw_id, 'published-from-results-silver');
+        assert.equal(completion[1].p_expected_draw, 'published-from-results-silver-version');
+        assert.match(completion[1].p_matches['published-from-results-silver-match'][1], /^host-score-/);
+    } finally { await page.close(); }
+});
+
+test('organiser linked Bronze review rejects revoked identity and stale opening results before publishing', async () => {
+    const page = await open('host-results-plates-bronze');
+    const writes = () => page.evaluate(() => window.calls.filter(([name]) => name === 'native_manage_organisation_draw_plate'));
+    const recover = async () => {
+        await clickText(page, 'Cancel', 'dialog button');
+        await clickText(page, 'Refresh');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Tournament refreshed'), { polling:50 });
+        await clickText(page, 'Review Bronze plate');
+    };
+    try {
+        await clickText(page, 'Open results');
+        await clickText(page, 'Results & standings');
+        await clickText(page, 'Review Bronze plate');
+        assert.deepEqual(await page.$$eval('dialog li', rows => rows.map(row => row.textContent)), ['Silver losing pair 1','Silver losing pair 2']);
+        await page.evaluate(() => { window.hostResultSignedOut=true; });
+        await clickText(page, 'Publish Bronze plate', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('signed-in account changed'), { polling:50 });
+        assert.deepEqual(await writes(), []);
+        await page.evaluate(() => { window.hostResultSignedOut=false; });
+        await recover();
+        await page.evaluate(() => { window.hostPlateResultsChanged=true; });
+        await clickText(page, 'Publish Bronze plate', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('The opening matches changed'), { polling:50 });
+        assert.equal((await writes()).length,1);
+        await recover();
+        await clickText(page, 'Publish Bronze plate', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Bronze plate available'), { polling:50 });
+        assert.deepEqual((await writes())[1], ['native_manage_organisation_draw_plate', {
+            p_organisation_id:'org-a',p_event_id:505,p_draw_id:'host-silver-source',p_expected_draw:'host-silver-version',p_action:'create-plate',
+            p_expected_matches:{'host-silver-source-opening-1':'revised-opening-result',
+                'host-silver-source-opening-2':'host-silver-source-opening-2-version'},
+        }]);
+    } finally { await page.close(); }
+});
+
+test('organiser linked plate creation leaves inline placement brackets alone', async () => {
+    const page = await open('host-results-plates-inline');
+    try {
+        await clickText(page, 'Open results');
+        await clickText(page, 'Results & standings');
+        assert.equal(await page.$('section[aria-label="Linked plates"]'), null);
+        assert.equal(await page.evaluate(() => window.calls.some(([method]) => method === 'native_manage_organisation_draw_plate')), false);
     } finally { await page.close(); }
 });
 

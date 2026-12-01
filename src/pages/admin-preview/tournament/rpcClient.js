@@ -1,6 +1,7 @@
-import { canScoreNativeMatch, saveNativeMatchResult } from '../nativeDrawOperations.js';
+import { canScoreNativeDraw, canScoreNativeMatch, saveNativeMatchResult, saveReviewedPlate } from '../nativeDrawOperations.js';
 import { saveOrganisationDrawOperation } from '../nativeOrganisationDraw.js';
 import { canCompleteNativeDraw, nativeCompletionReview } from '../nativeDrawLifecycle.js';
+import { canEnableSilverPlate, prepareLinkedPlate } from '../nativeLinkedPlate.js';
 
 // Exact current MAIN tm_* contracts, isolated from the legacy admin.
 const HOST_ROTATION_RESULTS = ['record_rotation_score', 'complete_rotation'];
@@ -96,11 +97,31 @@ async function hostDrawOperation(snapshot, draw, operation) {
     await verifyActor();
     const context = { client: supabase, event, draw, operation, scopeId, isCurrent };
     try {
-        return await (operation.type === 'match-result' ? saveNativeMatchResult(context) : saveOrganisationDrawOperation(context));
+        switch (operation.type) {
+            case 'match-result': return await saveNativeMatchResult(context);
+            case 'enable-silver':
+            case 'plate': return await saveReviewedPlate(context);
+            default: return await saveOrganisationDrawOperation(context);
+        }
     } catch (error) {
         if (missingRpc(error)) throw new Error('Organiser results editing is unavailable on this connection.');
         throw error;
     }
+}
+
+function saveHostPlate(snapshot, draw, review) {
+    const drawMatches = snapshot.matches.filter(match => match.draw_id === draw.id);
+    const eventDraws = snapshot.draws.filter(item => String(item.event_id) === String(snapshot.event.id));
+    if (review.type === 'enable-silver') {
+        if (!canEnableSilverPlate(draw, drawMatches, eventDraws)) throw new Error('Review the current Silver plate setting again.');
+        return hostDrawOperation(snapshot, draw, { type: 'enable-silver' });
+    }
+    const current = prepareLinkedPlate(draw, drawMatches, snapshot.entries.filter(entry => entry.draw_id === draw.id));
+    if (review.type !== 'plate' || !current?.versions || JSON.stringify(current) !== JSON.stringify(review.plate)
+        || eventDraws.some(item => item.division_id === draw.division_id && item.draw_kind === current.kind)) {
+        throw new Error('The linked plate or opening results changed. Refresh and review the draw again.');
+    }
+    return hostDrawOperation(snapshot, draw, { type: 'plate', plate: current });
 }
 
 async function tournamentRpc(name, args = {}) {
@@ -196,9 +217,10 @@ return {
             if (!['scheduled', 'pending'].includes(match.status)) throw new Error('Choose a match that is ready to start.');
             return hostDrawOperation(data, draw, { type: 'live', match });
         },
+        saveHostPlate,
         completeHostDraw: (data, draw) => {
             const matches = data.matches.filter(match => match.draw_id === draw.id);
-            if (draw.draw_kind !== 'main' || !canCompleteNativeDraw(draw, matches)) {
+            if (!canScoreNativeDraw(draw) || !canCompleteNativeDraw(draw, matches)) {
                 throw new Error('Resolve every match and review the draw before completing it.');
             }
             return hostDrawOperation(data, draw, { type: 'complete', matches: nativeCompletionReview(matches) });
