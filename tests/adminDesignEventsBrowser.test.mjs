@@ -447,6 +447,7 @@ before(async () => {
                     </MemoryRouter>;
                 }
                 if (kind.startsWith('tournament-')) {
+                    if (kind === 'tournament-draw-layout') tournament.divisions[1].name = 'Ladies Challengers/Advanced(Indicative 2.0–3.5)';
                     if (kind.startsWith('tournament-private-') && !tournament.privateSchedulePlanning) {
                         Object.assign(tournamentDraw,{status:'draft',scoring_rules:{preparation_revision:1}});
                         Object.assign(tournamentMatch,{status:'pending',court_name:null,scheduled_start:null,scheduled_end:null,bracket_position:1});
@@ -460,6 +461,7 @@ before(async () => {
                         round_label:'Awaiting placement', entry_one_id:'tm-1',
                     });
                     const route = { 'tournament-draw':'?event=11&workspace=draws&division=52', 'tournament-other':'?event=13&workspace=results',
+                        'tournament-draw-layout':'?event=11&workspace=draws&division=52',
                         'tournament-schedule':'?event=11&workspace=schedule', 'tournament-result':'?event=11&workspace=results',
                         'tournament-private-schedule':'?event=11&workspace=overview',
                         'tournament-private-stale':'?event=11&workspace=schedule', 'tournament-private-blocked':'?event=11&workspace=schedule' }[kind];
@@ -790,6 +792,27 @@ test('verified Tournament deep link selects the requested division and denies an
         assert.equal(await unassigned.$('.tm-tabs'), null);
         assert.deepEqual(await unassigned.evaluate(() => window.calls), [['tm_snapshot', { p_event: '13' }]]);
     } finally { await unassigned.close(); }
+});
+
+test('the long division name stays inside the Draws selector at desktop and phone widths', async () => {
+    const page = await open('tournament-draw-layout');
+    try {
+        await page.waitForSelector('.tm-division-choice[aria-pressed=true]');
+        for (const width of [1366, 390]) {
+            await page.setViewport({ width, height: 900 });
+            const layout = await page.$eval('.tm-draw-layout', node => {
+                const [rail, draw] = node.children;
+                const choice = rail.querySelector('button[aria-pressed=true]');
+                const railBox = rail.getBoundingClientRect();
+                const drawBox = draw.getBoundingClientRect();
+                return { label: choice.querySelector('strong').textContent, wraps: choice.scrollWidth <= choice.clientWidth,
+                    separated: railBox.right <= drawBox.left || railBox.bottom <= drawBox.top,
+                    fits: Math.max(railBox.right, drawBox.right) <= document.documentElement.clientWidth };
+            });
+            assert.match(layout.label, /Ladies Challengers\/Advanced/);
+            assert.ok(layout.wraps && layout.separated && layout.fits, `Draws layout overflowed at ${width}px`);
+        }
+    } finally { await page.close(); }
 });
 
 test('Tournament Results finalises a division and lets a platform admin review and award its ranking points', async () => {
