@@ -1,4 +1,5 @@
 import { extractRankedinId } from './rankedinLink.js';
+import { readArchivedRankedinPublication } from './rankedinEventPublication.js';
 
 const published = ['published', 'in_progress', 'completed'];
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -28,6 +29,11 @@ export async function loadFeaturedEventDrawLink(client, event, getTournamentClas
 
     const rankedinId = extractRankedinId(event.rankedin_id) || extractRankedinId(event.eventId) || extractRankedinId(event.rankedin_url);
     if (!rankedinId) return null;
+    const archive = await readArchivedRankedinPublication(client, event, rankedinId, 'summary');
+    if (archive) {
+        const reference = encodeURIComponent(event.slug || rankedinId);
+        return { label: archive.payload.hasResults ? 'Results' : 'Draws', href: `/${archive.payload.hasResults ? 'results' : 'draws'}/${reference}` };
+    }
     const classes = await getTournamentClasses(rankedinId);
     const publishedClasses = Array.isArray(classes) ? classes.filter(division => division?.IsPublished === true) : [];
     const hasResults = publishedClasses.some(division => division.HasResults === true);

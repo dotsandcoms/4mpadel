@@ -9,13 +9,16 @@ const sapa = load('src/lib/sapa-main-ranking.ts');
 const now = new Date('2026-11-16T08:00:00Z');
 const event = { id: 1, event_name: 'SAPA Cup', is_manual: true, sapa_status: 'Gold', start_date: '2026-11-13', end_date: '2026-11-15', registration_closes_at: '2026-11-16T07:00:00Z' };
 const ranking = (rank, points) => [{ ranking_id: 15809, age_group_id: 82, age_group: 'Men-Main', ranking_type: 3, match_type: 'Men-Doubles', rank, points }];
-function setup({ row = event, profiles = [], divisions = [], entries = [], provider = {}, rpcData = null, rpcError = null, nativeDraws = [], drawError = null } = {}) {
-  const calls = [];
+function setup({ row = event, profiles = [], divisions = [], entries = [], provider = {}, rpcData = null, rpcError = null, archiveData = null, nativeDraws = [], drawError = null } = {}) {
+  const calls = [], archiveCalls = [];
   const draws = load('src/lib/event-draws.ts');
   const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {} });
   const api = load('src/lib/event-documents.ts', {
     './supabase': { supabase: {
-      rpc: async (name, args) => { calls.push([name, args]); return { data: rpcData, error: rpcError }; },
+      rpc: async (name, args) => {
+        if (name === 'get_rankedin_event_publication') { archiveCalls.push(args); return { data: archiveData }; }
+        calls.push([name, args]); return { data: rpcData, error: rpcError };
+      },
       from(table) {
         assert.equal(table, 'draws');
         let eventId;
@@ -30,7 +33,7 @@ function setup({ row = event, profiles = [], divisions = [], entries = [], provi
     './events': { fetchEvent: async () => row, fetchEventPlayerRankings: async () => { calls.push('profiles'); return profiles; }, fetchDivisions: async () => divisions, fetchPublicEntries: async () => entries },
     './event-teams': teams, './event-draws': draws, './sapa-main-ranking': sapa,
   }, { fetch: async url => { calls.push(url); const match = Object.entries(provider).find(([key]) => url.includes(key)); if (!match) throw Error('Unexpected URL: ' + url); return { ok: true, json: async () => match[1] }; } });
-  return { ...api, calls, setNativeDraws: rows => { nativeDraws = rows; } };
+  return { ...api, calls, archiveCalls, setNativeDraws: rows => { nativeDraws = rows; } };
 }
 test('player-list availability requires a SAPA tier, a verified elapsed deadline and a non-cancelled event', () => {
   const api = setup();
@@ -84,6 +87,20 @@ test('native points use the public final-awards projection and reject failed loa
   assert.equal((await api.fetchEventPointsSheet(event)).divisions[0].rows[0].points, 1000);
   assert.equal(api.calls[0][0], 'get_event_points_sheet');
   await assert.rejects(setup({ rpcError: Error('Unavailable') }).fetchEventPointsSheet(event), /could not load/);
+});
+test('archived event points keep published zero awards and do not use live RankedIn', async () => {
+  const rankedinEvent = { ...event, is_manual: false, rankedin_id: '75314' };
+  const receipt = { source: 'archive', eventId: rankedinEvent.id, providerId: '75314', section: 'points', updatedAt: now.toISOString() };
+  const api = setup({ archiveData: { ...receipt, payload: { rankingId: 15809,
+    divisions: [{ name: 'Open', rows: [{ position: '9-16', players: ['Fixture player'], points: 0 }] }] } } });
+  const saved = await api.fetchEventPointsSheet(rankedinEvent);
+  assert.equal(saved.divisions[0].rows[0].points, 0);
+  assert.equal(saved.updatedAt, receipt.updatedAt);
+  assert.equal(api.archiveCalls[0].p_section, 'points');
+  assert.deepEqual(api.calls, []);
+  const noRanking = setup({ archiveData: { ...receipt, payload: null } });
+  assert.equal(await noRanking.fetchEventPointsSheet(rankedinEvent), null);
+  assert.deepEqual(noRanking.calls, []);
 });
 test('a linked 4M event changes from its historical points to the native projection once its draw publishes', async () => {
   const linked = { ...event, rankedin_id: '76235' };

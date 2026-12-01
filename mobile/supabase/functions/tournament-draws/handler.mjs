@@ -41,17 +41,29 @@ export async function handleDraws(request, { client, authenticate, fetchImpl = f
   try { body = await request.json(); } catch { return reply(400, { error: 'Invalid draw request' }); }
   if (!Number.isSafeInteger(body.eventId) || body.eventId <= 0) return reply(400, { error: 'Invalid event' });
   try {
-    const event = await client.from('calendar').select('rankedin_id,rankedin_url,is_visible,sanction_status').eq('id', body.eventId).maybeSingle();
+    const event = await client.from('calendar').select('rankedin_id,rankedin_url,is_visible,sanction_status,event_status,registration_access').eq('id', body.eventId).maybeSingle();
     if (event.error) throw new Error('Event unavailable');
     const e = event.data;
-    if (!e || e.is_visible === false || e.sanction_status && e.sanction_status !== 'approved') return reply(404, { error: 'Event unavailable' });
+    if (!e || e.is_visible === false || e.event_status === 'cancelled' || e.registration_access && e.registration_access !== 'public'
+      || e.sanction_status && e.sanction_status !== 'approved') return reply(404, { error: 'Event unavailable' });
     const id = /^[1-9]\d*$/.test(String(e.rankedin_id || '').trim()) ? String(e.rankedin_id).trim()
       : e.rankedin_url?.match(/^https?:\/\/(?:www\.)?rankedin\.com\/(?:[a-z-]+\/)?tournament\/([1-9]\d*)(?:[/?#]|$)/i)?.[1];
     if (!id) return reply(404, { error: 'No published draw for this event' });
+    const section = body.classId == null ? 'classes' : 'draw';
+    if (section === 'draw' && (!/^[1-9]\d*$/.test(String(body.classId)) || !Number.isSafeInteger(body.stage) || body.stage < 0
+      || !Number.isSafeInteger(body.strength) || body.strength < 0)) return reply(400, { error: 'Invalid division' });
+    const { data: archive } = await client.rpc('get_rankedin_event_publication', {
+      p_event: body.eventId, p_rankedin_id: id, p_section: section,
+      ...(section === 'draw' && { p_class_id: String(body.classId), p_stage: body.stage, p_strength: body.strength }),
+    });
+    if (archive?.source === 'archive' && archive.section === section && archive.providerId === id
+      && String(archive.eventId) === String(body.eventId) && typeof archive.updatedAt === 'string') {
+      if (!Array.isArray(archive.payload)) return reply(404, { error: 'This division draw has not been published.' });
+      return reply(200, { payload: archive.payload, updatedAt: archive.updatedAt, stale: false });
+    }
     const classes = await sharedDrawCache(client, classesUrl(id), fetchImpl);
     if (body.classId == null) return reply(200, classes);
-    if (!/^[1-9]\d*$/.test(String(body.classId)) || !Number.isSafeInteger(body.stage) || body.stage < 0 || !Number.isSafeInteger(body.strength) || body.strength < 0) return reply(400, { error: 'Invalid division' });
-    const division = classes.payload.find(c => String(c.Id) === String(body.classId) && (c.IsPublished || c.ShowDraws));
+    const division = classes.payload.find(c => String(c.Id) === String(body.classId) && (id === '75314' ? c.IsPublished === true : c.IsPublished || c.ShowDraws));
     if (!division?.TournamentDraws?.some(d => Number(d.Stage || 0) === body.stage && Number(d.Strength || 0) === body.strength)) return reply(404, { error: 'This division draw has not been published.' });
     return reply(200, await sharedDrawCache(client, drawUrl(body.classId, body.stage, body.strength), fetchImpl));
   } catch { return reply(503, { error: 'Draws could not refresh. Please try again shortly.' }); }

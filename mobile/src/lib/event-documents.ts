@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 import { fetchDivisions, fetchEvent, fetchEventPlayerRankings, fetchPublicEntries, type EventDetail } from './events';
 import { buildEventTeams, type RankedPlayer } from './event-teams';
-import { loadPublishedNativeDraws, rankedinEventId } from './event-draws';
+import { loadPublishedNativeDraws, rankedinEventId, readRankedinDrawArchive } from './event-draws';
 import { resolveSapaMainRanking } from './sapa-main-ranking';
 
 export type SheetPlayer = { name: string; country: string | null; rank: number | null; points: number | null };
@@ -112,6 +112,13 @@ export async function fetchEventPointsSheet(event: EventDetail, fresh = false): 
   if (!fresh && saved && saved.expires > Date.now()) return saved.request;
   const request = (async (): Promise<PointsSheet | null> => {
     if (!useNative) {
+      const archive = await readRankedinDrawArchive(supabase, event.id, id, 'points');
+      if (archive) {
+        const points = archive.payload;
+        return points && 'divisions' in points && points.divisions.length
+          ? { eventName: event.event_name || 'SAPA event', updatedAt: event.rankings_updated_at || archive.updatedAt, divisions: points.divisions }
+          : null;
+      }
       const publication = record(await publishedRankedin(`GetStandingsAsync?id=${id}`));
       if (publication.IsFinished !== true || !Array.isArray(publication.Classes) || !Array.isArray(publication.Rankings)
         || !publication.Rankings.some((ranking: Record<string, any>) => Number(ranking.Id) === 15809)) return null;

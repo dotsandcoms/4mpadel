@@ -24,6 +24,26 @@ test('fresh canonical snapshots cause zero provider requests', async () => {
   const data = await handler.sharedDrawCache(stub.client, handler.classesUrl(75153), () => assert.fail());
   assert.equal(data.stale, false); assert.equal(stub.counts().claims, 0);
 });
+test('existing app requests use the archived exact bracket without cache or provider calls', async () => {
+  const argsLog = [];
+  const client = {
+    from(table) {
+      assert.equal(table, 'calendar');
+      return { select() { return this; }, eq() { return this; }, async maybeSingle() { return { data: { rankedin_id: '75314', is_visible: true } }; } };
+    },
+    async rpc(name, args) {
+      argsLog.push([name, args]);
+      return { data: { source: 'archive', eventId: 470, providerId: '75314', section: 'draw', updatedAt: '2026-11-25T00:00:00Z',
+        payload: args.p_class_id === '178290' ? [{ BaseType: 'Elimination' }] : null } };
+    },
+  };
+  const local = { client, authenticate: async () => true, fetchImpl: () => assert.fail('Live provider contacted') };
+  const archived = await handler.handleDraws(request({ eventId: 470, classId: '178290', stage: 0, strength: 0 }), local);
+  assert.equal(archived.status, 200);
+  assert.deepEqual(await archived.json(), { payload: [{ BaseType: 'Elimination' }], updatedAt: '2026-11-25T00:00:00Z', stale: false });
+  assert.deepEqual(argsLog[0], ['get_rankedin_event_publication', { p_event: 470, p_rankedin_id: '75314', p_section: 'draw', p_class_id: '178290', p_stage: 0, p_strength: 0 }]);
+  assert.equal((await handler.handleDraws(request({ eventId: 470, classId: '178291', stage: 0, strength: 0 }), local)).status, 404);
+});
 test('2,000 simultaneous draw opens produce one shared provider refresh', async () => {
   const stub = clientFor({ payload: ['old'], updated_at: '2026-10-01T00:00:00Z' }); let provider = 0;
   const snapshots = await Promise.all(Array.from({ length: 2000 }, () => handler.sharedDrawCache(stub.client, handler.drawUrl(177841, 0, 0), async () => { provider++; return Response.json(['new']); })));

@@ -13,6 +13,7 @@ import { fetchAllRows } from '../utils/fetchAllRows';
 import { useRankedin } from '../hooks/useRankedin';
 import { publicRankedinResultsCache, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { loadPublicNativeDrawStatus, publicNativeDrawPath } from '../utils/publicDrawRoute.js';
+import { readArchivedRankedinPublication } from '../utils/rankedinEventPublication.js';
 import { areRankedinResultsPublished, hasVerifiedRankedinWinners } from '../utils/rankedinTournamentResults';
 import { Calendar as CalendarIcon, MapPin, Loader, Phone, Mail, Globe, Share2, ArrowLeft, ArrowRight, X, CheckCircle, CreditCard, Cloud, CloudRain, CloudLightning, CloudSnow, GitBranch, PlayCircle, Play, ImageIcon, ChevronDown, ChevronUp, FileText, User, Users, UserPlus, Trophy, AlertCircle, Heart, ChevronRight, Gift, Award, Layout, Circle, Check, Clock, Crown, Coins, Grid2x2, Plus, LockKeyhole } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
@@ -2133,6 +2134,16 @@ const EventDetails = () => {
                     return;
                 }
                 if (rId) {
+                    const archive = await readArchivedRankedinPublication(supabase, event, rId, 'summary');
+                    if (!active) return;
+                    if (archive) {
+                        setHasDraw(archive.payload.classes.some(classHasPublishedDraw));
+                        setTournamentClasses(archive.payload.classes);
+                        setHasResults(archive.payload.hasResults);
+                        setWinners(archive.payload.winners);
+                        setIsRankedinRegistrationClosed(true);
+                        return;
+                    }
                     // Check publication before displaying any cached champions.
                     const [cacheResponse, standings] = await Promise.all([
                         supabase.from('rankedin_results_cache').select('*').eq('event_id', event.id).maybeSingle(),

@@ -116,6 +116,19 @@ test('featured Calendar retains published historical actions when the 4M draft i
         () => [{ IsPublished: false, ShowDraws: true, TournamentDraws: [{}] }]), null);
 });
 
+test('featured Calendar links to the exact archived results without calling RankedIn', async () => {
+    const { client } = fixture({ draws: [{ ...nativeDraw, status: 'draft' }] });
+    client.rpc = async (name, args) => {
+        assert.equal(name, 'get_rankedin_event_publication');
+        assert.deepEqual(args, { p_event: linkedEvent.id, p_rankedin_id: linkedEvent.rankedin_id, p_section: 'summary' });
+        return { data: { source: 'archive', section: 'summary', providerId: linkedEvent.rankedin_id, eventId: linkedEvent.id,
+            payload: { classes: [{ IsPublished: true, TournamentDraws: [{}] }], winners: [], hasResults: true } } };
+    };
+    assert.deepEqual(await loadFeaturedEventDrawLink(client, linkedEvent, () => assert.fail('RankedIn called for an archived event')), {
+        label: 'Results', href: '/results/fixture-cup',
+    });
+});
+
 test('featured Calendar skips hidden, protected, unapproved, and cancelled events before any read', async () => {
     const { client, calls } = fixture();
     for (const fields of [{ is_visible: false }, { registration_access: 'code' }, { sanction_status: 'pending' }, { event_status: 'cancelled' }]) {

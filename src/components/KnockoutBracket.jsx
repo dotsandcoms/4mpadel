@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronRight, ChevronLeft, MoveHorizontal } from 'lucide-react';
+import { rankedinBracketOutcome, rankedinEliminationCells } from '../utils/rankedinBracket.js';
 
 const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
     const scrollContainerRef = useRef(null);
@@ -96,7 +97,7 @@ const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
         }
     };
 
-    let eliminationCount = 0;
+    const matchesById = new Map((allMatches || []).map(match => [String(match.Id), match]));
 
     return (
         <div className="flex flex-col gap-8 md:gap-12">
@@ -174,25 +175,18 @@ const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
                 }
 
                 if (bracket.BaseType === 'Elimination') {
-                    eliminationCount++;
-                    if (eliminationCount > 1) return null;
-
-                    const drawData = bracket.Elimination?.DrawData || [];
-                    if (drawData.length === 0) return null;
+                    const cells = rankedinEliminationCells(bracket.Elimination);
+                    if (cells.length === 0) return null;
 
                     const roundsMap = {};
-                    drawData.forEach(row => {
-                        row.forEach(cell => {
-                            if (!cell || (!cell.MatchCell && !cell.MatchViewModel)) return;
-                            const m = cell.MatchCell || cell;
-                            const round = m.Round;
-                            if (typeof round === 'undefined') return;
-                            if (!roundsMap[round]) roundsMap[round] = [];
-                            const matchId = m.MatchId;
-                            if (!roundsMap[round].some(existing => (existing.MatchCell || existing).MatchId === matchId)) {
-                                roundsMap[round].push(cell);
-                            }
-                        });
+                    cells.forEach(cell => {
+                        const m = cell?.MatchCell || cell;
+                        if (!m?.MatchId || m.Round == null) return;
+                        const round = m.Round;
+                        if (!roundsMap[round]) roundsMap[round] = [];
+                        if (!roundsMap[round].some(existing => (existing.MatchCell || existing).MatchId === m.MatchId)) {
+                            roundsMap[round].push(cell);
+                        }
                     });
 
                     const sortedRounds = Object.keys(roundsMap).map(Number).sort((a, b) => a - b).map(roundKey => {
@@ -290,63 +284,11 @@ const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
                                             <div className={`${viewMode === 'bracket' ? 'flex flex-col justify-around h-full gap-6' : 'grid gap-4 md:grid-cols-1'}`}>
                                                 {roundMatches.map((cell, cellIndex) => {
                                                     const m = cell.MatchCell || cell;
-                                                    let scoreObj = m.MatchResults?.Score || m.MatchViewModel?.Score || m.Score;
-                                                    let hasScore = m.MatchResults?.HasScore || m.MatchViewModel?.HasScore || m.HasScore || (scoreObj && scoreObj.FirstParticipantScore !== null);
-                                                    const winnerId = m.MatchResults?.WinnerParticipantId || m.MatchViewModel?.WinnerParticipantId || m.WinnerParticipantId;
-
+                                                    const { played: hasScore, firstWon } = rankedinBracketOutcome(cell, matchesById);
                                                     const team1Players = getTeamPlayers(cell.ChallengerParticipant || m.ChallengerParticipant);
                                                     const team2Players = getTeamPlayers(cell.ChallengedParticipant || m.ChallengedParticipant);
-
-                                                    // Merge missing scores from allMatches if available
-                                                    if (!hasScore && typeof allMatches !== 'undefined' && allMatches && allMatches.length > 0) {
-                                                        const t1Names = team1Players.map(p => p.name).filter(n => n && n !== 'Bye' && n !== 'TBD');
-                                                        const t2Names = team2Players.map(p => p.name).filter(n => n && n !== 'Bye' && n !== 'TBD');
-                                                        
-                                                        if (t1Names.length > 0 && t2Names.length > 0) {
-                                                            const foundMatchInfo = allMatches.reduce((found, am) => {
-                                                                if (found) return found;
-                                                                if (!am.Challenger?.Name || !am.Challenged?.Name) return null;
-                                                                
-                                                                const amT1 = [am.Challenger.Name, am.Challenger.Player2Name].filter(Boolean).map(cleanPlayerName);
-                                                                const amT2 = [am.Challenged.Name, am.Challenged.Player2Name].filter(Boolean).map(cleanPlayerName);
-                                                                
-                                                                const isNormal = t1Names.every(n => amT1.includes(n)) && t2Names.every(n => amT2.includes(n));
-                                                                const isReversed = t1Names.every(n => amT2.includes(n)) && t2Names.every(n => amT1.includes(n));
-                                                                
-                                                                if (isNormal) return { am, reversed: false };
-                                                                if (isReversed) return { am, reversed: true };
-                                                                return null;
-                                                            }, null);
-
-                                                            if (foundMatchInfo && foundMatchInfo.am.MatchResult?.HasScore) {
-                                                                hasScore = true;
-                                                                scoreObj = foundMatchInfo.am.MatchResult.Score;
-                                                                if (foundMatchInfo.reversed) {
-                                                                    scoreObj = {
-                                                                        ...scoreObj,
-                                                                        IsFirstParticipantWinner: !scoreObj.IsFirstParticipantWinner
-                                                                    };
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-
-                                                    let isFirstWinner = false;
-                                                    let isSecondWinner = false;
-
-                                                    if (hasScore) {
-                                                        if (winnerId) {
-                                                            isFirstWinner = (cell.ChallengerParticipant?.Id == winnerId || cell.ChallengerParticipant?.EventParticipantId == winnerId || m.ChallengerParticipant?.Id == winnerId || m.ChallengerParticipant?.EventParticipantId == winnerId);
-                                                            isSecondWinner = (cell.ChallengedParticipant?.Id == winnerId || cell.ChallengedParticipant?.EventParticipantId == winnerId || m.ChallengedParticipant?.Id == winnerId || m.ChallengedParticipant?.EventParticipantId == winnerId);
-                                                        }
-
-                                                        if (!isFirstWinner && !isSecondWinner) {
-                                                            isFirstWinner = scoreObj?.IsFirstParticipantWinner || m.MatchViewModel?.IsFirstParticipantWinner || false;
-                                                            isSecondWinner = !isFirstWinner;
-                                                        }
-                                                    }
-
-
+                                                    const isFirstWinner = firstWon === true;
+                                                    const isSecondWinner = firstWon === false;
 
                                                     return (
                                                         <motion.div
@@ -408,63 +350,9 @@ const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
 
                                     if (finalMatchCell) {
                                         const fm = finalMatchCell.MatchCell || finalMatchCell;
-                                        let scoreObj = fm.MatchResults?.Score || fm.MatchViewModel?.Score || fm.Score;
-                                        let hasScore = fm.MatchResults?.HasScore || fm.MatchViewModel?.HasScore || fm.HasScore || (scoreObj && scoreObj.FirstParticipantScore !== null);
-                                        const winnerId = fm.MatchResults?.WinnerParticipantId || fm.MatchViewModel?.WinnerParticipantId || fm.WinnerParticipantId;
-
-                                        const fTeam1Players = getTeamPlayers(finalMatchCell.ChallengerParticipant || fm.ChallengerParticipant);
-                                        const fTeam2Players = getTeamPlayers(finalMatchCell.ChallengedParticipant || fm.ChallengedParticipant);
-
-                                        if (!hasScore && typeof allMatches !== 'undefined' && allMatches && allMatches.length > 0) {
-                                            const t1Names = fTeam1Players.map(p => p.name).filter(n => n && n !== 'Bye' && n !== 'TBD');
-                                            const t2Names = fTeam2Players.map(p => p.name).filter(n => n && n !== 'Bye' && n !== 'TBD');
-                                            
-                                            if (t1Names.length > 0 && t2Names.length > 0) {
-                                                const foundMatchInfo = allMatches.reduce((found, am) => {
-                                                    if (found) return found;
-                                                    if (!am.Challenger?.Name || !am.Challenged?.Name) return null;
-                                                    
-                                                    const amT1 = [am.Challenger.Name, am.Challenger.Player2Name].filter(Boolean).map(cleanPlayerName);
-                                                    const amT2 = [am.Challenged.Name, am.Challenged.Player2Name].filter(Boolean).map(cleanPlayerName);
-                                                    
-                                                    const isNormal = t1Names.every(n => amT1.includes(n)) && t2Names.every(n => amT2.includes(n));
-                                                    const isReversed = t1Names.every(n => amT2.includes(n)) && t2Names.every(n => amT1.includes(n));
-                                                    
-                                                    if (isNormal) return { am, reversed: false };
-                                                    if (isReversed) return { am, reversed: true };
-                                                    return null;
-                                                }, null);
-
-                                                if (foundMatchInfo && foundMatchInfo.am.MatchResult?.HasScore) {
-                                                    hasScore = true;
-                                                    scoreObj = foundMatchInfo.am.MatchResult.Score;
-                                                    if (foundMatchInfo.reversed) {
-                                                        scoreObj = {
-                                                            ...scoreObj,
-                                                            IsFirstParticipantWinner: !scoreObj.IsFirstParticipantWinner
-                                                        };
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        if (hasScore) {
-                                            let isFirstWinner = false;
-                                            let isSecondWinner = false;
-
-                                            if (winnerId) {
-                                                isFirstWinner = (finalMatchCell.ChallengerParticipant?.Id == winnerId || finalMatchCell.ChallengerParticipant?.EventParticipantId == winnerId || fm.ChallengerParticipant?.Id == winnerId || fm.ChallengerParticipant?.EventParticipantId == winnerId);
-                                                isSecondWinner = (finalMatchCell.ChallengedParticipant?.Id == winnerId || finalMatchCell.ChallengedParticipant?.EventParticipantId == winnerId || fm.ChallengedParticipant?.Id == winnerId || fm.ChallengedParticipant?.EventParticipantId == winnerId);
-                                            }
-
-                                            if (!isFirstWinner && !isSecondWinner) {
-                                                isFirstWinner = scoreObj?.IsFirstParticipantWinner || fm.MatchViewModel?.IsFirstParticipantWinner || false;
-                                                isSecondWinner = !isFirstWinner;
-                                            }
-
-                                            if (isFirstWinner) finalWinnerPlayers = fTeam1Players;
-                                            else if (isSecondWinner) finalWinnerPlayers = fTeam2Players;
-                                        }
+                                        const { firstWon } = rankedinBracketOutcome(finalMatchCell, matchesById);
+                                        if (firstWon === true) finalWinnerPlayers = getTeamPlayers(finalMatchCell.ChallengerParticipant || fm.ChallengerParticipant);
+                                        if (firstWon === false) finalWinnerPlayers = getTeamPlayers(finalMatchCell.ChallengedParticipant || fm.ChallengedParticipant);
                                     }
 
                                     return (

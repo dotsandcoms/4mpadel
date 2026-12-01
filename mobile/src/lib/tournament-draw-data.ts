@@ -1,12 +1,17 @@
 import { supabase } from './supabase';
-import { PUBLIC_NATIVE_DRAW_STATUSES, rankedinEventId, type EventDrawStatus } from './event-draws';
+import { PUBLIC_NATIVE_DRAW_STATUSES, rankedinEventId, readRankedinDrawArchive, type EventDrawStatus } from './event-draws';
 import { nativeDrawSections, publishedDrawChoices, rankedinDrawSections, type DrawChoice } from './tournament-draw';
 import type { EventDetail } from './events';
 import type { RankedPlayer } from './event-teams';
 
 type Snapshot = { payload: unknown; updatedAt: string | null; stale: boolean };
 const API = 'https://api.rankedin.com/v1/tournament';
-async function sharedRankedin(eventId: number, url: string, choice?: DrawChoice): Promise<Snapshot> {
+async function sharedRankedin(eventId: number, providerId: string, url: string, choice?: DrawChoice): Promise<Snapshot> {
+  const archive = await readRankedinDrawArchive(supabase, eventId, providerId, choice ? 'draw' : 'classes', choice);
+  if (archive) {
+    if (!Array.isArray(archive.payload)) throw new Error('This division draw is unavailable.');
+    return archive;
+  }
   const cached = await supabase.from('rankedin_cache').select('payload,updated_at').eq('url', url).maybeSingle();
   const row = cached.error ? null : cached.data;
   if (Array.isArray(row?.payload) && Date.now() - Date.parse(row.updated_at) < 120000) return { payload: row.payload, updatedAt: row.updated_at, stale: false };
@@ -22,7 +27,7 @@ export async function fetchTournamentDrawChoices(event: EventDetail, source: Eve
   if (source === 'rankedin') {
     const id = rankedinEventId(event);
     if (!id) return [];
-    return publishedDrawChoices((await sharedRankedin(event.id, `${API}/GetClassesAndDrawNamesAsync/?tournamentId=${id}`)).payload);
+    return publishedDrawChoices((await sharedRankedin(event.id, id, `${API}/GetClassesAndDrawNamesAsync/?tournamentId=${id}`)).payload);
   }
   if (source !== 'native') return [];
   const { data, error } = await supabase.from('draws').select('id,division_id,draw_kind,tournament_divisions(name)')
@@ -49,7 +54,9 @@ async function allRows(query: (start: number, end: number) => PromiseLike<{ data
 }
 export async function fetchTournamentDraw(event: EventDetail, source: EventDrawStatus['source'], choice: DrawChoice, directory: RankedPlayer[]) {
   if (source === 'rankedin') {
-    const snapshot = await sharedRankedin(event.id, `${API}/GetDrawsForStageAndStrengthAsync?tournamentClassId=${choice.classId}&drawStrength=${choice.strength}&drawStage=${choice.stage}&isReadonly=true&language=en`, choice);
+    const id = rankedinEventId(event);
+    if (!id) throw new Error('This tournament draw is unavailable.');
+    const snapshot = await sharedRankedin(event.id, id, `${API}/GetDrawsForStageAndStrengthAsync?tournamentClassId=${choice.classId}&drawStrength=${choice.strength}&drawStage=${choice.stage}&isReadonly=true&language=en`, choice);
     return { sections: rankedinDrawSections(snapshot.payload, directory), updatedAt: snapshot.updatedAt, stale: snapshot.stale };
   }
   // Published-only table policies are the same ones used by the website's native draw.

@@ -8,6 +8,35 @@ export type EventDrawStatus = {
 };
 export const PUBLIC_NATIVE_DRAW_STATUSES = ['published', 'in_progress', 'completed'];
 
+type ArchiveSummary = { classes: unknown[]; winners: unknown[]; hasResults: boolean };
+type ArchivePoints = { rankingId: 15809; divisions: { name: string; rows: { position: string; players: string[]; points: number }[] }[] };
+type ArchiveSection = { payload: unknown[] | ArchiveSummary | ArchivePoints | null; updatedAt: string; stale: false };
+
+export async function readRankedinDrawArchive(
+  client: Partial<Pick<SupabaseClient, 'rpc'>>, eventId: number, providerId: string,
+  section: 'summary' | 'classes' | 'draw' | 'points', choice?: { classId: string; stage: number; strength: number },
+): Promise<ArchiveSection | null> {
+  if (!client.rpc) return null;
+  try {
+    const { data, error } = await client.rpc('get_rankedin_event_publication', {
+      p_event: eventId, p_rankedin_id: providerId, p_section: section,
+      ...(choice && { p_class_id: String(choice.classId), p_stage: choice.stage, p_strength: choice.strength }),
+    });
+    const payload = data?.payload;
+    let valid;
+    if (section === 'summary') valid = Array.isArray(payload?.classes) && Array.isArray(payload.winners) && typeof payload.hasResults === 'boolean';
+    else if (section === 'points') valid = payload === null || payload?.rankingId === 15809 && Array.isArray(payload.divisions);
+    else valid = Array.isArray(payload) || section === 'draw' && payload === null;
+    if (!error && data?.source === 'archive' && data.section === section && String(data.eventId) === String(eventId)
+      && data.providerId === providerId && typeof data.updatedAt === 'string' && valid) {
+      return { payload, updatedAt: data.updatedAt, stale: false };
+    }
+  } catch {
+    // The same caller continues to the legacy draw cache on older deployments.
+  }
+  return null;
+}
+
 /** Registration in 4M does not determine where the tournament's draw lives. */
 export function rankedinEventId(event: DrawEvent): string | null {
   const id = String(event.rankedin_id ?? '').trim();
@@ -32,7 +61,7 @@ export async function loadPublishedNativeDraws(client: Pick<SupabaseClient, 'fro
 }
 
 /** Both clients consume the shared cache; no per-device provider requests. */
-export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'>, event: DrawEvent, requestedSource?: EventDrawSource): Promise<EventDrawStatus> {
+export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'> & Partial<Pick<SupabaseClient, 'rpc'>>, event: DrawEvent, requestedSource?: EventDrawSource): Promise<EventDrawStatus> {
   const source = eventDrawSource(event);
   const empty = { source, hasDraw: false, hasResults: false, isFinished: false, isLive: false };
   if (source === 'none') return empty;
@@ -45,6 +74,10 @@ export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'>, 
     }
   }
   const id = rankedinEventId(event)!;
+  const archive = await readRankedinDrawArchive(client, event.id, id, 'summary');
+  if (archive?.payload && 'classes' in archive.payload) {
+    return { ...empty, hasDraw: hasPublishedRankedinDraw(archive.payload.classes), hasResults: archive.payload.hasResults, isFinished: true };
+  }
   const [summary, classes] = await Promise.all([
     client.from('rankedin_results_cache').select('has_draw, has_results, classes, last_synced_at').eq('event_id', event.id).maybeSingle(),
     client.from('rankedin_cache').select('payload, updated_at').eq('url', `https://api.rankedin.com/v1/tournament/GetClassesAndDrawNamesAsync/?tournamentId=${id}`).maybeSingle(),

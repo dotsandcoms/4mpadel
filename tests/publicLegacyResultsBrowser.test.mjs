@@ -22,15 +22,19 @@ test('legacy Results use exact Calendar and shared cache data before requesting 
             import { MemoryRouter, Route, Routes } from 'react-router-dom';
             import TournamentDraw from './src/pages/TournamentDraw.jsx';
 
-            const { event, cache = {}, provider = {}, path = '/results/history-fixture', draws = [] } = window.scenario;
+            const { event, cache = {}, provider = {}, archive = {}, path = '/results/history-fixture', draws = [] } = window.scenario;
             window.providerCalls = [];
+            window.archiveCalls = [];
             window.fetch = async input => {
                 const url = String(input);
                 window.providerCalls.push(url);
                 if (!(url in provider)) throw new Error('Unexpected provider request ' + url);
                 return { ok: true, json: async () => provider[url] };
             };
-            window.fixtureClient = { from(table) {
+            window.fixtureClient = { async rpc(name, args) {
+                window.archiveCalls.push([name, args]);
+                return { data: archive[args.p_section] || null };
+            }, from(table) {
                 let rows = {
                     calendar: event ? [event] : [],
                     federations: [{ slug: 'sapa', rankedin_events_org_id: 287 }],
@@ -135,6 +139,30 @@ test('legacy Results use exact Calendar and shared cache data before requesting 
         await textPresent(page, 'Sam Fixture');
         assert.deepEqual(await requests(page), []);
     }));
+
+    await t.test('serves archived Nationals results and each bracket section while the provider is offline', () => {
+        const section = (name, payload) => ({ source: 'archive', providerId: '75314', eventId: 121, section: name, payload });
+        return withPage({ event: { ...event, rankedin_id: '75314' }, archive: {
+            classes: section('classes', classes), matches: section('matches', matches.Matches),
+            draw: section('draw', [
+                { name: 'Main bracket', BaseType: 'Elimination', Elimination: { PlacesStartPos: 1, PlacesEndPos: 4 } },
+                { name: 'Placement bracket', BaseType: 'Elimination', Elimination: { PlacesStartPos: 5, PlacesEndPos: 8 } },
+            ]),
+        } }, async page => {
+            await textPresent(page, 'Sam Fixture');
+            await (await page.waitForFunction(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Bracket'))).evaluate(button => button.click());
+            await textPresent(page, 'Main bracket: 1 match rows');
+            const menu = await page.waitForFunction(() => [...document.querySelectorAll('select')].find(select => select.options[1]?.textContent === 'Places 5–8'));
+            await menu.evaluate(select => { select.value = '1'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+            await textPresent(page, 'Placement bracket: 1 match rows');
+            assert.deepEqual(await requests(page), []);
+            assert.deepEqual(await page.evaluate(() => window.archiveCalls), [
+                ['get_rankedin_event_publication', { p_event: 121, p_rankedin_id: '75314', p_section: 'classes' }],
+                ['get_rankedin_event_publication', { p_event: 121, p_rankedin_id: '75314', p_section: 'matches' }],
+                ['get_rankedin_event_publication', { p_event: 121, p_rankedin_id: '75314', p_section: 'draw', p_class_id: '21', p_stage: 1, p_strength: 0 }],
+            ]);
+        });
+    });
 
     await t.test('preserves the provider title fallback for a numeric legacy link without a Calendar record', () => {
         const catalogue = 'https://api.rankedin.com/v1/Organization/GetOrganisationEventsAsync?organisationId=287&IsFinished=true&Language=en&skip=0&take=100';

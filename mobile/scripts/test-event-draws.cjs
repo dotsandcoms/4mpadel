@@ -13,6 +13,23 @@ const { rankedinEventId, eventDrawSource, loadEventDrawStatus, eventDrawPath } =
 const hybrid = { id: 470, slug: 'sa-nationals-2026-age-groups', is_manual: true, rankedin_id: '75153' };
 const published = [{ Id: 177841, IsPublished: true, ShowDraws: true, TournamentDraws: [{ Id: 644956 }] }];
 const unpublished = [{ Id: 177841, IsPublished: false, ShowDraws: false, TournamentDraws: [] }];
+test('an exact archived summary enables draws and results with no legacy cache reads', async () => {
+  const event = { ...hybrid, is_manual: false };
+  const client = { from() { assert.fail('Legacy cache queried'); }, async rpc(name, args) {
+    assert.equal(name, 'get_rankedin_event_publication');
+    assert.equal(args.p_event, event.id);
+    assert.equal(args.p_rankedin_id, event.rankedin_id);
+    assert.equal(args.p_section, 'summary');
+    return { data: { source: 'archive', eventId: event.id, providerId: event.rankedin_id, section: 'summary',
+      updatedAt: '2026-11-18T10:20:00Z', payload: { classes: published, winners: [], hasResults: true } } };
+  } };
+  const status = await loadEventDrawStatus(client, event);
+  assert.equal(status.source, 'rankedin');
+  assert.equal(status.isFinished, true);
+  assert.equal(status.hasDraw, true);
+  assert.equal(status.hasResults, true);
+});
+
 function clientFor(rows) {
   const calls = [], filters = [];
   const client = { from(table) {

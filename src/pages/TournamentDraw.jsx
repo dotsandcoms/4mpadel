@@ -10,6 +10,8 @@ import { getEventImage } from '../utils/imageUtils';
 import NativeTournamentDraw from './NativeTournamentDraw';
 import { requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { resolvePublicDrawRoute } from '../utils/publicDrawRoute.js';
+import { readArchivedRankedinPublication } from '../utils/rankedinEventPublication.js';
+import { rankedinBracketName } from '../utils/rankedinBracket.js';
 
 function TournamentDraw() {
     const { id: idOrSlug } = useParams();
@@ -53,6 +55,7 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
     const [selectedClassId, setSelectedClassId] = useState('');
     const [selectedDrawId, setSelectedDrawId] = useState('');
     const [drawData, setDrawData] = useState(null);
+    const [sectionIndex, setSectionIndex] = useState(0);
     const [tournamentDetails, setTournamentDetails] = useState(null);
 
     // New State for Results & Matches
@@ -91,14 +94,16 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
         if (!resolvedId || !needsClasses || drawClasses) return;
         let active = true;
         const fetchClasses = async () => {
-            const data = await getTournamentClasses(resolvedId);
+            const archive = await readArchivedRankedinPublication(supabase, dbEvent, resolvedId, 'classes');
+            if (!active) return;
+            const data = archive ? archive.payload : await getTournamentClasses(resolvedId);
             if (!active) return;
             setDrawClasses(data || []);
             if (data?.length) setSelectedClassId(data[0].Id);
         };
         fetchClasses();
         return () => { active = false; };
-    }, [resolvedId, needsClasses, drawClasses, getTournamentClasses]);
+    }, [dbEvent, resolvedId, needsClasses, drawClasses, getTournamentClasses]);
 
     // When class changes, default to the last draw (Knockout if available)
     useEffect(() => {
@@ -117,12 +122,14 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
         if (!resolvedId || awaitingPublication) return;
         let active = true;
         const fetchMatches = async () => {
-            const data = await getTournamentMatches({ tournamentId: resolvedId });
+            const archive = await readArchivedRankedinPublication(supabase, dbEvent, resolvedId, 'matches');
+            if (!active) return;
+            const data = archive ? archive.payload : await getTournamentMatches({ tournamentId: resolvedId });
             if (active) setMatches(data || []);
         };
         fetchMatches();
         return () => { active = false; };
-    }, [resolvedId, awaitingPublication, getTournamentMatches]);
+    }, [dbEvent, resolvedId, awaitingPublication, getTournamentMatches]);
 
     // Bracket and per-draw match list data load when either draw tab is opened.
     useEffect(() => {
@@ -131,13 +138,19 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
         const activeDraw = activeClass?.TournamentDraws?.find(d => d.Id.toString() === selectedDrawId.toString());
         if (!activeDraw) return;
         let active = true;
+        setDrawData(null);
+        setSectionIndex(0);
         const fetchDraw = async () => {
-            const data = await getDrawsForClass(selectedClassId, activeDraw.Stage ?? 0, activeDraw.Strength ?? 0);
+            const stage = Number(activeDraw.Stage ?? 0);
+            const strength = Number(activeDraw.Strength ?? 0);
+            const archive = await readArchivedRankedinPublication(supabase, dbEvent, resolvedId, 'draw', { classId: selectedClassId, stage, strength });
+            if (!active) return;
+            const data = archive ? archive.payload : await getDrawsForClass(selectedClassId, stage, strength);
             if (active) setDrawData(data);
         };
         fetchDraw();
         return () => { active = false; };
-    }, [showDraw, selectedClassId, selectedDrawId, drawClasses, getDrawsForClass]);
+    }, [dbEvent, resolvedId, showDraw, selectedClassId, selectedDrawId, drawClasses, getDrawsForClass]);
 
     // Derived State for filtering (Matches tab)
     const uniqueDivisions = useMemo(() => {
@@ -587,11 +600,19 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                                     )}
 
                                     {!loading && !error && drawData && (
-                                        <KnockoutBracket 
-                                            matches={drawData} 
-                                            forcedViewMode={activeTab === 'match-list' ? 'list' : 'bracket'}
-                                            allMatches={matches}
-                                        />
+                                        <>
+                                            {drawData.length > 1 && <label className="mb-5 flex flex-wrap items-center gap-3 text-sm text-white">Draw section
+                                                <select value={sectionIndex} onChange={e => setSectionIndex(Number(e.target.value))}
+                                                    className="rounded-lg border border-white/15 bg-[#131C2F] px-3 py-2">
+                                                    {drawData.map((section, index) => <option key={index} value={index}>{rankedinBracketName(section, index)}</option>)}
+                                                </select>
+                                            </label>}
+                                            <KnockoutBracket key={`${selectedClassId}:${selectedDrawId}:${sectionIndex}`}
+                                                matches={drawData[sectionIndex] ? [drawData[sectionIndex]] : []}
+                                                forcedViewMode={activeTab === 'match-list' ? 'list' : 'bracket'}
+                                                allMatches={matches}
+                                            />
+                                        </>
                                     )}
                                 </div>
                             </motion.div>
