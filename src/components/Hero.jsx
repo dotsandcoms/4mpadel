@@ -8,6 +8,7 @@ import { PlayCircle, Calendar, ChevronLeft, ChevronRight, ChevronDown, CheckCirc
 import VideoModal from './VideoModal';
 import { useRankedin } from '../hooks/useRankedin';
 import { loadProfilePastMatches, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
+import { readSavedSapaMovement } from '../utils/savedSapaMovement.js';
 import { usePendingPayments } from '../hooks/usePendingPayments';
 import HappeningNowWidget from './HappeningNowWidget';
 import {
@@ -126,7 +127,7 @@ const Hero = () => {
     const [scheduleOpen, setScheduleOpen] = useState(false);
     const [pendingActionsOpen, setPendingActionsOpen] = useState(false);
     const [player, setPlayer] = useState(null);
-    const { getPlayerEventsAsync, getPlayerMatches, getPlayerProfile, getOrganisationRankings } = useRankedin();
+    const { getPlayerEventsAsync, getPlayerMatches, getPlayerProfile } = useRankedin();
 
     const scheduleEmail = session?.user
         ? (sessionStorage.getItem('admin_test_login_email') || session.user.email)
@@ -676,52 +677,26 @@ const Hero = () => {
 
         try {
             const cached = localStorage.getItem(CACHE_KEY);
-            if (cached) setPlayer(JSON.parse(cached));
+            if (cached) setPlayer({ ...JSON.parse(cached), rankingChange: null });
         } catch (_) { }
-
-        const resolveRankingChange = async (playerData) => {
-            if (!playerData?.rankedin_id) return null;
-            if (!playerData.rank_label || playerData.rank_label === 'Unranked') return null;
-
-            const isWoman = /women|ladies|female/i.test(playerData.category || '');
-            const lists = isWoman
-                ? [{ rankingType: 4, ageGroup: 83 }, { rankingType: 3, ageGroup: 82 }]
-                : [{ rankingType: 3, ageGroup: 82 }, { rankingType: 4, ageGroup: 83 }];
-            const rankNum = parseInt(playerData.rank_label, 10);
-            const take = Number.isFinite(rankNum) ? Math.min(1000, Math.max(50, rankNum + 25)) : 200;
-            const rid = String(playerData.rankedin_id);
-            const nameKey = (playerData.name || '').trim().toLowerCase();
-
-            for (const list of lists) {
-                try {
-                    const rows = await getOrganisationRankings(list.rankingType, list.ageGroup, take);
-                    const hit = (rows || []).find((r) => String(r.RankedinId) === rid)
-                        || (rows || []).find((r) => (r.Name || '').trim().toLowerCase() === nameKey);
-                    if (hit && hit.StandingDiff !== undefined && hit.StandingDiff !== null) {
-                        return Number(hit.StandingDiff) || 0;
-                    }
-                } catch (_) { /* try next list */ }
-            }
-            return null;
-        };
 
         // Same core fields as PlayerProfile so the hero card stays in sync.
         supabase
             .from('players')
-            .select('id, name, rank_label, points, region, rankedin_id, category, image_url, license_type, paid_registration')
+            .select('id, name, rank_label, points, region, rankedin_id, category, image_url, license_type, paid_registration, rankings, gender, preferred_ranking, active_ranking_label')
             .ilike('email', email)
             .maybeSingle()
             .then(async ({ data, error }) => {
                 if (!data || error || cancelled) return;
-                const rankingChange = await resolveRankingChange(data);
-                if (cancelled) return;
-                const next = { ...data, rankingChange };
-                setPlayer(next);
-                try { localStorage.setItem(CACHE_KEY, JSON.stringify(next)); } catch (_) { }
+                const { rankings, gender, preferred_ranking, active_ranking_label, ...card } = data;
+                setPlayer({ ...card, rankingChange: null });
+                try { localStorage.setItem(CACHE_KEY, JSON.stringify(card)); } catch (_) { }
+                const rankingChange = await readSavedSapaMovement(supabase, { ...card, rankings, gender, preferred_ranking, active_ranking_label });
+                if (!cancelled) setPlayer({ ...card, rankingChange });
             });
 
         return () => { cancelled = true; };
-    }, [session, getOrganisationRankings]);
+    }, [session]);
 
     useEffect(() => {
         setPastMatchSlide(0);
