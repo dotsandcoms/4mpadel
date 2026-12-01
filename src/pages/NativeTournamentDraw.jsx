@@ -8,6 +8,7 @@ import PlayerModal from '../components/PlayerModal';
 import DrawActionDialog from '../components/admin/DrawActionDialog';
 import { EmptyView, GroupTables, MatchCard, OrderOfPlay, PublicBracket, PublicResults, PublicRoster, PublicRotation } from '../components/tournament/PublicTournamentViews';
 import { bracketSections, drawKindLabel, finishedMatch, matchStatusLabel, playDayLabel, publicSchedule, publicRotations, publicTournamentTab, sastDay, sastTime, scoreColumns, tournamentDivisions, tournamentParams, tournamentTabs } from '../utils/publicTournament';
+import { publicNativeDrawPath } from '../utils/publicDrawRoute.js';
 import { divisionColorMap } from '../utils/divisionColors';
 import { planningSlotLabel } from '../utils/drawPlanning';
 import '../components/tournament/public-tournament.css';
@@ -24,7 +25,7 @@ async function publicRows(table, column, ids) {
     }
 }
 
-export default function NativeTournamentDraw({ event, preview = false }) {
+export default function NativeTournamentDraw({ event, preview = false, defaultTab }) {
     const [searchParams, setSearchParams] = useSearchParams();
     const [draws, setDraws] = useState([]);
     const [data, setData] = useState(emptyData);
@@ -38,7 +39,7 @@ export default function NativeTournamentDraw({ event, preview = false }) {
     const [openingPlayerKey, setOpeningPlayerKey] = useState('');
     const [activeRoundIndex, setActiveRoundIndex] = useState(0);
     const realtimeRefreshRef = useRef(null);
-    const tab = publicTournamentTab(searchParams);
+    const tab = publicTournamentTab(searchParams, defaultTab);
     const drawIds = draws.map(draw => draw.id).sort().join(',');
     const divisions = useMemo(() => tournamentDivisions(draws), [draws]);
     const colors = useMemo(() => divisionColorMap(divisions), [divisions]);
@@ -197,7 +198,8 @@ export default function NativeTournamentDraw({ event, preview = false }) {
     };
     const share = async () => {
         const query = tournamentParams(searchParams, { tab, draw: tab === 'order-of-play' && !selectedMatch ? null : selectedDrawId });
-        const url = `${window.location.origin}/${preview ? 'draws-preview' : 'native-draws'}/${event.slug}?${query}`;
+        const path = preview ? `/draws-preview/${encodeURIComponent(event.slug || event.id)}` : publicNativeDrawPath(event);
+        const url = `${window.location.origin}${path}?${query}`;
         try {
             if (navigator.share) await navigator.share({ title, url });
             else { await navigator.clipboard.writeText(url); toast.success('Link copied'); }
@@ -218,7 +220,7 @@ export default function NativeTournamentDraw({ event, preview = false }) {
     };
 
     return <main className="pt-page"><div className="pt-shell">
-        <div className="pt-breadcrumb"><Link to={`/events/${event.slug}`}><ArrowLeft size={15} />Event details</Link><button type="button" onClick={share}><Share2 size={15} />Share</button></div>
+        <div className="pt-breadcrumb"><Link to={`/calendar/${encodeURIComponent(event.slug || event.id)}`}><ArrowLeft size={15} />Event details</Link><button type="button" onClick={share}><Share2 size={15} />Share</button></div>
         <header className="pt-event-header"><div><p className="pt-eyebrow">4M PADEL · TOURNAMENT CENTRE</p><h1>{title}</h1><div className="pt-event-meta">{event.start_date && <span><CalendarDays size={15} />{dateLabel(event.start_date)}{event.end_date && event.end_date !== event.start_date && ` – ${dateLabel(event.end_date)}`}</span>}{(event.location || event.venue_name || event.city) && <span><MapPin size={15} />{event.location || event.venue_name || event.city}</span>}</div></div><span className={`pt-event-status ${preview ? 'pt-preview-status' : ''}`}>{preview ? 'Draft preview' : loading ? 'Loading' : !draws.length ? 'Draws pending' : completed ? <><Check size={14} />Completed</> : draws.some(draw => draw.status === 'in_progress') ? 'In progress' : 'Published draws'}</span></header>
         <nav className="pt-tabs" role="tablist" aria-label="Tournament views" onKeyDown={tabKeys}>{tournamentTabs.map(item => <button type="button" role="tab" id={`tournament-tab-${item.id}`} key={item.id} aria-selected={tab === item.id} aria-controls={`tournament-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} onClick={() => switchTab(item.id)}>{item.label}</button>)}</nav>
         <section className="pt-panel" role="tabpanel" id={`tournament-panel-${tab}`} aria-labelledby={`tournament-tab-${tab}`} tabIndex="0">

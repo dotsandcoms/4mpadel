@@ -10,6 +10,8 @@ test('public tabs support FIP-style names and existing draw and match links', ()
     assert.equal(publicTournamentTab(new URLSearchParams('draw=one')), 'draws');
     assert.equal(publicTournamentTab(new URLSearchParams('match=one')), 'draws');
     assert.equal(publicTournamentTab(new URLSearchParams('tab=unknown')), 'order-of-play');
+    assert.equal(publicTournamentTab(new URLSearchParams(), 'results'), 'results');
+    assert.equal(publicTournamentTab(new URLSearchParams('tab=players'), 'results'), 'players');
 });
 test('changing views preserves division, day and draw; closing a match removes only its deep link', () => {
     const current = new URLSearchParams('tab=draws&draw=one&division=men&day=2026-10-11&match=final');

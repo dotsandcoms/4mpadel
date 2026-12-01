@@ -11,6 +11,7 @@ import { fetchPublishedClubs } from '../utils/club';
 import { fetchAllRows } from '../utils/fetchAllRows';
 import { useRankedin } from '../hooks/useRankedin';
 import { publicRankedinResultsCache, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
+import { loadPublicNativeDrawStatus, publicNativeDrawPath } from '../utils/publicDrawRoute.js';
 import { areRankedinResultsPublished, hasVerifiedRankedinWinners } from '../utils/rankedinTournamentResults';
 import { Calendar as CalendarIcon, MapPin, Loader, Phone, Mail, Globe, Share2, ArrowLeft, ArrowRight, X, CheckCircle, CreditCard, Cloud, CloudRain, CloudLightning, CloudSnow, GitBranch, PlayCircle, Play, ImageIcon, ChevronDown, ChevronUp, FileText, User, Users, UserPlus, Trophy, AlertCircle, Heart, ChevronRight, Gift, Award, Layout, Circle, Check, Clock, Crown, Coins, Grid2x2, Plus, LockKeyhole } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
@@ -709,6 +710,8 @@ const EventDetails = () => {
 
     const [hasDraw, setHasDraw] = useState(false);
     const [hasResults, setHasResults] = useState(false);
+    const [nativeDrawEventId, setNativeDrawEventId] = useState(null);
+    const hasNativeDraw = nativeDrawEventId != null && nativeDrawEventId === event?.id;
     const [winners, setWinners] = useState([]);
     const [expandedResults, setExpandedResults] = useState({ 0: true });
 
@@ -2090,6 +2093,7 @@ const EventDetails = () => {
     }, [slug, manualUserEmail]);
 
     useEffect(() => {
+        let active = true;
         const classHasPublishedDraw = (c) =>
             Boolean(
                 (c?.IsPublished || c?.ShowDraws) &&
@@ -2097,20 +2101,33 @@ const EventDetails = () => {
                 c.TournamentDraws.length > 0
             );
 
-        const checkRankedinStatus = async () => {
+        const checkDrawStatus = async () => {
             if (!event) return;
+            setNativeDrawEventId(null);
+            setHasDraw(false);
             setWinners([]);
             setHasResults(false);
+            setTournamentClasses([]);
+            setUpcomingMatches([]);
             const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
 
-            if (rId) {
-                setFetchingRankedinData(true);
-                try {
+            setFetchingRankedinData(true);
+            try {
+                const native = await loadPublicNativeDrawStatus(supabase, event);
+                if (!active) return;
+                if (native) {
+                    setNativeDrawEventId(event.id);
+                    setHasDraw(true);
+                    setHasResults(native.hasResults);
+                    return;
+                }
+                if (rId) {
                     // Check publication before displaying any cached champions.
                     const [cacheResponse, standings] = await Promise.all([
                         supabase.from('rankedin_results_cache').select('*').eq('event_id', event.id).maybeSingle(),
                         getTournamentStandings(rId),
                     ]);
+                    if (!active) return;
                     const rawCacheRow = cacheResponse.data;
                     const resultsPublished = areRankedinResultsPublished(standings);
                     const publicCache = publicRankedinResultsCache(rId, rawCacheRow);
@@ -2141,6 +2158,7 @@ const EventDetails = () => {
                     } else {
                         try {
                             const info = await getTournamentInfo(rId);
+                            if (!active) return;
                             if (info?.TournamentSidebarModel?.ClosingDate) {
                                 const closingDate = new Date(info.TournamentSidebarModel.ClosingDate);
                                 setIsRankedinRegistrationClosed(closingDate < new Date());
@@ -2149,6 +2167,7 @@ const EventDetails = () => {
                             console.warn('Rankedin registration info unavailable:', infoErr);
                         }
                     }
+                    if (!active) return;
 
                     const isPassed = new Date(event.end_date || event.start_date) < new Date();
                     const MIN_SYNC_DATE = new Date('2026-04-02T08:50:00Z');
@@ -2199,6 +2218,7 @@ const EventDetails = () => {
                     } else {
                         // 2. Fetch from Live API
                         const classes = await getTournamentClasses(rId);
+                        if (!active) return;
                         const classesList = Array.isArray(classes) ? classes : [];
                         let drawAvailable = classesList.some(classHasPublishedDraw);
                         let apiWinners = [];
@@ -2220,6 +2240,7 @@ const EventDetails = () => {
                         }
 
                         const tournamentWinners = resultsPublished ? await getTournamentWinners(rId, standings) : [];
+                        if (!active) return;
                         if (tournamentWinners && tournamentWinners.length > 0) {
                             apiWinners = tournamentWinners;
                             setWinners(tournamentWinners);
@@ -2232,6 +2253,7 @@ const EventDetails = () => {
 
                         if (!isPassed) {
                             const matchesPreview = await getTournamentMatches({ tournamentId: rId, isFinished: false });
+                            if (!active) return;
                             if (matchesPreview && matchesPreview.length > 0) {
                                 apiUpcomingMatches = matchesPreview.slice(0, 15);
                                 setUpcomingMatches(apiUpcomingMatches);
@@ -2263,26 +2285,15 @@ const EventDetails = () => {
                             }, { onConflict: 'event_id' })
                             .select();
                     }
-                } catch (err) {
-                    console.error("Error fetching rankedin detailed data:", err);
-                } finally {
-                    setFetchingRankedinData(false);
                 }
-            } else if (event.is_manual) {
-                const { data: nativeDraws } = await supabase
-                    .from('draws')
-                    .select('status')
-                    .eq('event_id', event.id)
-                    .in('status', ['published', 'in_progress', 'completed']);
-                const hasNativeDraw = (nativeDraws || []).length > 0;
-                setHasDraw(hasNativeDraw);
-                setHasResults((nativeDraws || []).some((draw) => draw.status === 'completed'));
-            } else if (event.slug) {
-                setHasDraw(false);
-                setHasResults(false);
+            } catch (err) {
+                if (active) console.error('Error checking tournament publication:', err);
+            } finally {
+                if (active) setFetchingRankedinData(false);
             }
         };
-        checkRankedinStatus();
+        checkDrawStatus();
+        return () => { active = false; };
     }, [event, getTournamentClasses, getTournamentWinners, getTournamentMatches, getTournamentInfo, getTournamentStandings, isEventPassed]);
 
     useEffect(() => {
@@ -5212,7 +5223,7 @@ const EventDetails = () => {
                                         </div>
                                     ) : hasDraw || hasResults ? (
                                         <Link
-                                            to={`/draws/${event.slug || event.rankedin_id || extractRankedinId(event.rankedin_url)}`}
+                                            to={hasNativeDraw ? publicNativeDrawPath(event) : `/draws/${event.slug || event.rankedin_id || extractRankedinId(event.rankedin_url)}`}
                                             className="flex items-center justify-between p-6 bg-[#0a0a0a] rounded-2xl shadow-lg hover:bg-[#0a0a0a]/90 transition-all group"
                                         >
                                             <div className="flex items-center gap-4">
@@ -5239,7 +5250,13 @@ const EventDetails = () => {
                             {/* ══ RESULTS TAB ══ */}
                             {activeTab === 'results' && (
                                 <div className="space-y-6">
-                                    {isEventPassed || hasResults ? (
+                                    {hasNativeDraw ? (
+                                        <Link to={`${publicNativeDrawPath(event)}?tab=results`}
+                                            className="flex items-center justify-between gap-3 rounded-2xl border border-gray-100 bg-white px-6 py-5 text-sm font-semibold text-slate-900">
+                                            <span className="flex items-center gap-3"><Trophy className="w-5 h-5" /> View match results</span>
+                                            <ArrowRight className="w-5 h-5" />
+                                        </Link>
+                                    ) : isEventPassed || hasResults ? (
                                         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
                                             <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100">
                                                 <div className="w-8 h-8 rounded-lg bg-[#CCFF00]/20 flex items-center justify-center">
@@ -5452,7 +5469,7 @@ const EventDetails = () => {
                             const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
                             return (
                                 <Link
-                                    to={`/draws/${event.slug || rId}`}
+                                    to={hasNativeDraw ? publicNativeDrawPath(event) : `/draws/${event.slug || rId}`}
                                     className="flex items-center justify-center gap-2 w-full py-3.5 rounded-xl font-semibold text-xs tracking-normal transition-all hover:brightness-110"
                                     style={registeredStatusStyle}
                                 >

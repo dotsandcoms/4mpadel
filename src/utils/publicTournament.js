@@ -7,10 +7,10 @@ export const tournamentTabs = [
     { id: 'players', label: 'Player List' },
 ];
 export const finishedMatch = match => ['completed', 'walkover', 'retired'].includes(match.status);
-export function publicTournamentTab(params) {
+export function publicTournamentTab(params, defaultTab = 'order-of-play') {
     const value = (params.get('tab') || '').toLowerCase().replace(/\s+/g, '-');
     if (value === 'player-list') return 'players';
-    return tournamentTabs.some(tab => tab.id === value) ? value : params.has('draw') || params.has('match') ? 'draws' : 'order-of-play';
+    return tournamentTabs.some(tab => tab.id === value) ? value : params.has('draw') || params.has('match') ? 'draws' : defaultTab;
 }
 export function tournamentParams(current, changes) {
     const next = new URLSearchParams(current);

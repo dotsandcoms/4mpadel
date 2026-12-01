@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loadPublicNativeDrawStatus, publicNativeDrawPath, resolvePublicDrawRoute } from '../src/utils/publicDrawRoute.js';
+
+const linkedEvent = { id: 123, slug: 'fixture-cup', is_manual: true, rankedin_id: '75314' };
+const nativeDraw = { id: 'fixture-draw', event_id: 123, status: 'completed' };
+
+function fixture({ events = [linkedEvent], draws = [nativeDraw], drawError } = {}) {
+    const calls = [];
+    const client = { from(table) {
+        let rows = table === 'calendar' ? events : draws;
+        const query = {
+            select() { return this; },
+            eq(column, value) {
+                calls.push([table, column, value]);
+                rows = rows.filter(row => String(row[column]) === String(value));
+                return this;
+            },
+            in(column, values) { rows = rows.filter(row => values.includes(row[column])); return this; },
+            ilike(column, value) {
+                rows = rows.filter(row => row[column]?.includes(value.replaceAll('%', '')));
+                return this;
+            },
+            async maybeSingle() { return { data: rows[0] }; },
+            then(accept) { accept({ data: rows, error: drawError }); },
+        };
+        return query;
+    } };
+    return { client, calls };
+}
+
+test('linked 4M events prefer their own published draw on slug and legacy provider-ID links', async () => {
+    const { client, calls } = fixture();
+    for (const reference of [linkedEvent.slug, linkedEvent.rankedin_id]) {
+        assert.deepEqual(await resolvePublicDrawRoute(client, reference, false), { source: 'native', event: linkedEvent });
+    }
+    assert.deepEqual(calls, [
+        ['calendar', 'slug', linkedEvent.slug], ['draws', 'event_id', linkedEvent.id],
+        ['calendar', 'rankedin_id', linkedEvent.rankedin_id], ['draws', 'event_id', linkedEvent.id],
+    ]);
+});
+
+test('linked 4M events keep their historical RankedIn draw while the native draft is private', async () => {
+    const { client } = fixture({ draws: [{ ...nativeDraw, status: 'draft' }, { ...nativeDraw, event_id: 999 }] });
+    assert.deepEqual(await resolvePublicDrawRoute(client, linkedEvent.slug, false), {
+        source: 'rankedin', event: linkedEvent, rankedinId: linkedEvent.rankedin_id,
+    });
+});
+
+test('imported calendars and unlinked provider IDs keep their RankedIn route', async () => {
+    const historical = { ...linkedEvent, is_manual: false };
+    const { client, calls } = fixture({ events: [historical] });
+    assert.deepEqual(await resolvePublicDrawRoute(client, historical.slug, false), {
+        source: 'rankedin', event: historical, rankedinId: historical.rankedin_id,
+    });
+    assert.deepEqual(await resolvePublicDrawRoute(client, '75001', false), {
+        source: 'rankedin', event: null, rankedinId: '75001',
+    });
+    assert.equal(calls.some(([table]) => table === 'draws'), false);
+});
+
+test('numeric explicit native and preview links use 4M IDs and never choose the old provider', async () => {
+    const eventWithUuid = { ...linkedEvent, id: '8739dbb8-80ea-46fd-87bd-0717804a10fd', slug: null };
+    const { client, calls } = fixture({ events: [linkedEvent, eventWithUuid], draws: [] });
+    assert.deepEqual(await resolvePublicDrawRoute(client, '123', true), { source: 'native', event: linkedEvent });
+    assert.equal(await resolvePublicDrawRoute(client, linkedEvent.rankedin_id, true), null);
+    assert.deepEqual(await resolvePublicDrawRoute(client, eventWithUuid.id, true), { source: 'native', event: eventWithUuid });
+    assert.equal(publicNativeDrawPath(eventWithUuid), `/native-draws/${eventWithUuid.id}`);
+    assert.deepEqual(calls, [['calendar', 'id', '123'], ['calendar', 'id', linkedEvent.rankedin_id], ['calendar', 'id', eventWithUuid.id]]);
+});
+
+test('event teasers distinguish native publication from completed results and ignore private or unrelated draws', async () => {
+    const unrelated = { ...nativeDraw, event_id: 999 };
+    const { client } = fixture({ draws: [unrelated, { ...nativeDraw, status: 'in_progress' }] });
+    assert.deepEqual(await loadPublicNativeDrawStatus(client, linkedEvent), { hasResults: false });
+    assert.equal(await loadPublicNativeDrawStatus(client, { ...linkedEvent, is_manual: false }), null);
+    const privateOnly = fixture({ draws: [unrelated, { ...nativeDraw, status: 'draft' }] });
+    assert.equal(await loadPublicNativeDrawStatus(privateOnly.client, linkedEvent), null);
+    assert.deepEqual(await loadPublicNativeDrawStatus(fixture().client, linkedEvent), { hasResults: true });
+});
+
+test('legacy URL-only references require the complete matching provider ID', async () => {
+    const historical = { ...linkedEvent, rankedin_id: null, rankedin_url: 'https://www.rankedin.com/en/tournament/75314/archive' };
+    const { client } = fixture({ events: [historical] });
+    assert.deepEqual(await resolvePublicDrawRoute(client, '75314', false), { source: 'native', event: historical });
+    assert.deepEqual(await resolvePublicDrawRoute(client, '7531', false), { source: 'rankedin', event: null, rankedinId: '7531' });
+});
+
+test('a failed lookup of 4M publication reports the error before choosing RankedIn', async () => {
+    const error = new Error('Could not fetch published draws');
+    const { client } = fixture({ drawError: error });
+    await assert.rejects(resolvePublicDrawRoute(client, linkedEvent.slug, false), error);
+});

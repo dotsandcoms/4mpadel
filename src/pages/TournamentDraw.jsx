@@ -10,86 +10,60 @@ import KnockoutBracket from '../components/KnockoutBracket';
 import { getEventImage } from '../utils/imageUtils';
 import NativeTournamentDraw from './NativeTournamentDraw';
 import { requiresRankedinPublication } from '../utils/rankedinDrawPublication';
+import { resolvePublicDrawRoute } from '../utils/publicDrawRoute.js';
 
-const TournamentDraw = () => {
+function TournamentDraw() {
     const { id: idOrSlug } = useParams();
+    const { pathname } = useLocation();
+    const isPreview = pathname.startsWith('/draws-preview/');
+    const isNativeRoute = isPreview || pathname.startsWith('/native-draws/');
+    const isResults = pathname.startsWith('/results/');
+    const key = `${idOrSlug}:${isPreview ? 'preview' : isNativeRoute ? 'native' : 'auto'}`;
+    const [lookup, setLookup] = useState(null);
+    const current = lookup?.key === key ? lookup : null;
+
+    useEffect(() => {
+        let active = true;
+        resolvePublicDrawRoute(supabase, idOrSlug, isNativeRoute)
+            .then(route => { if (active) setLookup({ key, route }); })
+            .catch(() => { if (active) setLookup({ key, failed: true }); });
+        return () => { active = false; };
+    }, [idOrSlug, isNativeRoute, key]);
+
+    if (!current?.route) {
+        return <main className="pt-page"><div className="pt-shell"><div className="pt-loading" role="status">
+            {!current ? <><Loader2 size={22} className="animate-spin" />Loading tournament…</> : <>
+                <p>{current.failed ? 'Could not load this tournament.' : 'This tournament could not be found.'}</p>
+                <Link to="/calendar">Back to events</Link>
+            </>}
+        </div></div></main>;
+    }
+
+    const { source, event, rankedinId } = current.route;
+    return source === 'native' ? <NativeTournamentDraw key={key} event={event} preview={isPreview}
+        defaultTab={isResults ? 'results' : undefined} />
+        : <RankedinTournamentDraw key={`${key}:${isResults}`} resolvedId={rankedinId} dbEvent={event} isResults={isResults} />;
+}
+
+function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
     const navigate = useNavigate();
-    const location = useLocation();
     const { getTournamentClasses, getDrawsForClass, getTournamentDetails, getTournamentMatches, loading: apiLoading, error } = useRankedin();
 
-    const [resolvedId, setResolvedId] = useState(null);
-    const [lookupLoading, setLookupLoading] = useState(true);
     const [classes, setClasses] = useState([]);
     const [selectedClassId, setSelectedClassId] = useState('');
     const [selectedDrawId, setSelectedDrawId] = useState('');
     const [drawData, setDrawData] = useState(null);
     const [tournamentDetails, setTournamentDetails] = useState(null);
-    const [dbEvent, setDbEvent] = useState(null);
 
     // New State for Results & Matches
     const isMobile = typeof window !== 'undefined' ? window.innerWidth < 1024 : false;
-    const initialTab = location.pathname.includes('/results') ? 'matches' : (isMobile ? 'match-list' : 'brackets');
+    const initialTab = isResults ? 'matches' : (isMobile ? 'match-list' : 'brackets');
     const [activeTab, setActiveTab] = useState(initialTab);
     const [searchTerm, setSearchTerm] = useState('');
     const [matches, setMatches] = useState([]);
     const [divisionFilter, setDivisionFilter] = useState('All');
 
-    // Resolve slug to RankedIn ID if necessary
-    useEffect(() => {
-        const resolveId = async () => {
-            let rId = null;
-            let calendarData = null;
-
-            if (/^\d+$/.test(idOrSlug)) {
-                rId = idOrSlug;
-                try {
-                    const { data } = await supabase
-                        .from('calendar')
-                        .select('*')
-                        .ilike('rankedin_url', `%tournament/${idOrSlug}%`)
-                        .maybeSingle();
-                    if (data) calendarData = data;
-                } catch (e) {
-                    console.error('Error fetching calendar for rankedin ID:', e);
-                }
-            } else {
-                try {
-                    const { data, error: sbError } = await supabase
-                        .from('calendar')
-                        .select('*')
-                        .eq('slug', idOrSlug)
-                        .single();
-
-                    if (!sbError && data) {
-                        calendarData = data;
-                        if (data.rankedin_id) {
-                            rId = String(data.rankedin_id);
-                        } else if (data.rankedin_url) {
-                            const match = data.rankedin_url.match(/tournament\/(\d+)/i);
-                            if (match) rId = match[1];
-                        }
-                    }
-                } catch (err) {
-                    console.error('Error resolving slug:', err);
-                }
-            }
-
-            if (calendarData) {
-                setDbEvent(calendarData);
-            }
-
-            if (rId) {
-                setResolvedId(rId);
-            } else {
-                console.error('Could not find RankedIn ID for slug:', idOrSlug);
-            }
-            
-            setLookupLoading(false);
-        };
-        resolveId();
-    }, [idOrSlug]);
-
-    const loading = lookupLoading || apiLoading;
+    const loading = apiLoading;
 
     // Initial fetch for tournament details
     useEffect(() => {
@@ -260,18 +234,6 @@ const TournamentDraw = () => {
     const availableDraws = activeClass?.TournamentDraws || [];
     const publicationRequired = requiresRankedinPublication(resolvedId);
     const awaitingPublication = publicationRequired && !classes.some(c => c.IsPublished === true && c.TournamentDraws?.length > 0);
-
-    const isNativePreview = location.pathname.startsWith('/draws-preview/');
-    const isNativePublic = location.pathname.startsWith('/native-draws/');
-    // The native routes are an explicit choice, regardless of whether the
-    // event also has an imported RankedIn draw. The legacy routes remain
-    // available at /draws and /results.
-    if ((isNativePreview || isNativePublic) && !dbEvent) {
-        return <main className="pt-page"><div className="pt-shell"><div className="pt-loading" role="status">{lookupLoading ? <><Loader2 size={22} className="animate-spin" />Loading tournament…</> : <><p>This tournament could not be found.</p><Link to="/calendar">Back to events</Link></>}</div></div></main>;
-    }
-    if (dbEvent && (isNativePreview || isNativePublic || (dbEvent.is_manual && !resolvedId))) {
-        return <NativeTournamentDraw key={dbEvent.id} event={dbEvent} preview={isNativePreview} />;
-    }
 
     return (
         <>
