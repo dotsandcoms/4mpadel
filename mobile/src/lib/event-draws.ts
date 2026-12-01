@@ -25,15 +25,19 @@ export function hasPublishedRankedinDraw(classes: unknown): boolean {
     && Array.isArray(row.TournamentDraws) && row.TournamentDraws.length > 0);
 }
 
+export async function loadPublishedNativeDraws(client: Pick<SupabaseClient, 'from'>, eventId: number) {
+  const { data, error } = await client.from('draws').select('id, status').eq('event_id', eventId).in('status', PUBLIC_NATIVE_DRAW_STATUSES);
+  if (error) throw error;
+  return data ?? [];
+}
+
 /** Both clients consume the shared cache; no per-device provider requests. */
 export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'>, event: DrawEvent, requestedSource?: EventDrawSource): Promise<EventDrawStatus> {
   const source = eventDrawSource(event);
   const empty = { source, hasDraw: false, hasResults: false, isFinished: false, isLive: false };
   if (source === 'none') return empty;
   if (event.is_manual && (source === 'native' || requestedSource !== 'rankedin')) {
-    const { data, error } = await client.from('draws').select('id, status').eq('event_id', event.id).in('status', PUBLIC_NATIVE_DRAW_STATUSES);
-    if (error) throw error;
-    const draws = data ?? [];
+    const draws = await loadPublishedNativeDraws(client, event.id);
     if (draws.length || source === 'native' || requestedSource === 'native') {
       const started = draws.length ? await client.from('draw_matches').select('id', { count: 'exact', head: true }).in('draw_id', draws.map(row => row.id)).in('status', ['in_progress', 'completed', 'walkover', 'retired']) : { count: 0, error: null };
       if (started.error) throw started.error;

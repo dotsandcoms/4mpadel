@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPublicNativeDrawStatus, publicNativeDrawPath, resolvePublicDrawRoute } from '../src/utils/publicDrawRoute.js';
+import { loadFeaturedEventDrawLink, loadPublicNativeDrawStatus, publicNativeDrawPath, resolvePublicDrawRoute } from '../src/utils/publicDrawRoute.js';
 
 const linkedEvent = { id: 123, slug: 'fixture-cup', is_manual: true, rankedin_id: '75314' };
 const nativeDraw = { id: 'fixture-draw', event_id: 123, status: 'completed' };
@@ -90,4 +90,36 @@ test('a failed lookup of 4M publication reports the error before choosing Ranked
     const error = new Error('Could not fetch published draws');
     const { client } = fixture({ drawError: error });
     await assert.rejects(resolvePublicDrawRoute(client, linkedEvent.slug, false), error);
+});
+
+test('featured Calendar draws and results go to the published 4M event without reading RankedIn', async () => {
+    const unavailable = () => { throw new Error('RankedIn must not be read'); };
+    const { client, calls } = fixture({ draws: [{ ...nativeDraw, status: 'published' }] });
+    assert.deepEqual(await loadFeaturedEventDrawLink(client, linkedEvent, unavailable), {
+        label: 'Draws', href: '/native-draws/fixture-cup?tab=draws',
+    });
+    assert.deepEqual(calls, [['draws', 'event_id', linkedEvent.id]]);
+    assert.deepEqual(await loadFeaturedEventDrawLink(fixture().client, linkedEvent, unavailable), {
+        label: 'Results', href: '/native-draws/fixture-cup?tab=results',
+    });
+});
+
+test('featured Calendar retains published historical actions when the 4M draft is private', async () => {
+    const { client } = fixture({ draws: [{ ...nativeDraw, status: 'draft' }, { ...nativeDraw, event_id: 999 }] });
+    const queries = [];
+    const published = id => { queries.push(id); return [{ IsPublished: true, HasResults: true }]; };
+    assert.deepEqual(await loadFeaturedEventDrawLink(client, linkedEvent, published), {
+        label: 'Results', href: '/results/fixture-cup',
+    });
+    assert.deepEqual(queries, [linkedEvent.rankedin_id]);
+    assert.equal(await loadFeaturedEventDrawLink(client, linkedEvent,
+        () => [{ IsPublished: false, ShowDraws: true, TournamentDraws: [{}] }]), null);
+});
+
+test('featured Calendar skips hidden, protected, unapproved, and cancelled events before any read', async () => {
+    const { client, calls } = fixture();
+    for (const fields of [{ is_visible: false }, { registration_access: 'code' }, { sanction_status: 'pending' }, { event_status: 'cancelled' }]) {
+        assert.equal(await loadFeaturedEventDrawLink(client, { ...linkedEvent, ...fields }, () => assert.fail('unexpected RankedIn read')), null);
+    }
+    assert.equal(calls.length, 0);
 });

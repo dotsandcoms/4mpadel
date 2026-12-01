@@ -9,6 +9,7 @@ import { useRankedin } from '../hooks/useRankedin';
 import { useMembersOnly } from '../context/MembersOnlyContext';
 import { toast } from 'sonner';
 import { fetchEventEntryCounts, matchesCalendarStatus } from '../utils/calendarEvents';
+import { loadFeaturedEventDrawLink } from '../utils/publicDrawRoute.js';
 import {
     fetchScheduledEventIds,
     toggleEventOnSchedule,
@@ -18,12 +19,6 @@ import {
 import { GitBranch, Map } from 'lucide-react';
 import featuredBg from '../assets/featuredbg.jpeg';
 import calBg from '../assets/calbg-hero.png';
-
-const extractRankedinId = (url) => {
-    if (!url) return null;
-    const match = url.match(/\/(?:tournament|clubleague|draws|results)\/(\d+)/) || url.match(/\/(\d+)(?:\/|$)/);
-    return match ? match[1] : null;
-};
 
 // Same status → color mapping used across the home page's Featured Tournaments cards,
 // kept local here so this page's cards line up visually with the home page.
@@ -122,29 +117,15 @@ const FeaturedTournamentSpotlight = ({ event }) => {
 
 const FeaturedEventCard = ({ event, index }) => {
     const { getTournamentClasses } = useRankedin();
-    const [hasDraw, setHasDraw] = useState(false);
-    const [hasResults, setHasResults] = useState(false);
+    const [drawLink, setDrawLink] = useState(null);
+    const action = drawLink?.event === event ? drawLink.action : null;
 
     useEffect(() => {
-        const checkStatus = async () => {
-            const rId = event.rankedin_id || event.eventId || extractRankedinId(event.rankedin_url);
-            if (rId) {
-                const classes = await getTournamentClasses(rId);
-                const drawAvailable = classes && classes.some(c =>
-                    c.IsPublished &&
-                    Array.isArray(c.TournamentDraws) &&
-                    c.TournamentDraws.length > 0
-                );
-                setHasDraw(drawAvailable);
-
-                const resultsAvailable = classes && classes.some(c =>
-                    c.IsPublished &&
-                    c.HasResults === true
-                );
-                setHasResults(resultsAvailable);
-            }
-        };
-        checkStatus();
+        let active = true;
+        loadFeaturedEventDrawLink(supabase, event, getTournamentClasses)
+            .then(action => { if (active) setDrawLink({ event, action }); })
+            .catch(() => { if (active) setDrawLink(null); });
+        return () => { active = false; };
     }, [event, getTournamentClasses]);
 
     let tierColor = 'border-white/10';
@@ -218,7 +199,7 @@ const FeaturedEventCard = ({ event, index }) => {
                         )}
                     </div>
 
-                    <div>
+                    <div className="flex flex-wrap items-center gap-2">
                         <Link
                             to={detailsPath}
                             target={event.slug ? "_self" : (event.eventId ? "_blank" : "_self")}
@@ -227,6 +208,13 @@ const FeaturedEventCard = ({ event, index }) => {
                             <span className="text-[#000000]">View Event</span>
                             <ChevronRight className="w-3 h-3 sm:w-4 sm:h-4 text-[#000000]" />
                         </Link>
+                        {action && <Link
+                            to={action.href}
+                            aria-label={`View ${action.label.toLowerCase()} for ${event.event_name || event.eventName}`}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-white/20 px-3 py-1.5 text-[9px] font-bold text-white transition-colors hover:bg-white/10 sm:text-xs"
+                        >
+                            <GitBranch className="w-3 h-3 shrink-0" />{action.label}
+                        </Link>}
                     </div>
                 </div>
 

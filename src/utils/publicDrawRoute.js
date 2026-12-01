@@ -15,6 +15,28 @@ export function publicNativeDrawPath(event) {
     return `/native-draws/${encodeURIComponent(event.slug || event.id)}`;
 }
 
+export async function loadFeaturedEventDrawLink(client, event, getTournamentClasses) {
+    if (event.is_visible === false || event.event_status === 'cancelled'
+        || (event.sanction_status && event.sanction_status !== 'approved')
+        || (event.registration_access && event.registration_access !== 'public')) return null;
+
+    const native = await loadPublicNativeDrawStatus(client, event);
+    if (native) {
+        const tab = native.hasResults ? 'results' : 'draws';
+        return { label: native.hasResults ? 'Results' : 'Draws', href: `${publicNativeDrawPath(event)}?tab=${tab}` };
+    }
+
+    const rankedinId = extractRankedinId(event.rankedin_id) || extractRankedinId(event.eventId) || extractRankedinId(event.rankedin_url);
+    if (!rankedinId) return null;
+    const classes = await getTournamentClasses(rankedinId);
+    const publishedClasses = Array.isArray(classes) ? classes.filter(division => division?.IsPublished === true) : [];
+    const hasResults = publishedClasses.some(division => division.HasResults === true);
+    const hasDraw = publishedClasses.some(division => Array.isArray(division.TournamentDraws) && division.TournamentDraws.length > 0);
+    if (!hasResults && !hasDraw) return null;
+    const reference = encodeURIComponent(event.slug || rankedinId);
+    return { label: hasResults ? 'Results' : 'Draws', href: `/${hasResults ? 'results' : 'draws'}/${reference}` };
+}
+
 export async function resolvePublicDrawRoute(client, reference, nativeRoute) {
     const numeric = /^\d+$/.test(reference);
     const providerReference = numeric && !nativeRoute;
