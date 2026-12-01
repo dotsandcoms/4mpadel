@@ -11,10 +11,11 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role; END IF;
 END $$;
-CREATE SCHEMA auth;
+COMMIT;
+\ir fixtures/push-delivery-schema.sql
+
+BEGIN;
 CREATE SCHEMA private;
-CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $$;
-CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT (auth.jwt()->>'sub')::uuid $$;
 CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,deleted_at timestamptz,banned_until timestamptz,is_anonymous boolean);
 CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid,not_after timestamptz);
 -- Mirror the installed session helper used by the wider legacy policy migration.
@@ -31,21 +32,18 @@ CREATE FUNCTION private.permission_actor_active() RETURNS boolean LANGUAGE sql S
 $$;
 CREATE TABLE public.admin_sidebar_permissions(email text, role text, allowed_tabs text[]);
 CREATE FUNCTION public.is_super_admin(text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT $1 = 'admin@example.test' $$;
-CREATE TABLE public.players(id bigint PRIMARY KEY, name text, email text, notification_prefs jsonb DEFAULT '{}');
 CREATE TABLE public.organisation_members(user_email text);
 CREATE TABLE public.club_members(user_email text);
 CREATE TABLE public.federation_members(user_email text);
 CREATE TABLE public.organisations(created_by bigint,status text);
-CREATE TABLE public.calendar(id bigint PRIMARY KEY, event_name text, start_date timestamptz, is_visible boolean DEFAULT true, sanction_status text);
-CREATE TABLE public.event_registrations(id uuid DEFAULT gen_random_uuid(), event_id bigint, division_id uuid, email text, partner_email text, partner_name text, payment_status text, status text DEFAULT 'registered');
 CREATE TABLE public.tournament_participants(event_id bigint, email text);
-CREATE TABLE public.player_push_tokens(email text, token text, token_kind text DEFAULT 'expo');
-CREATE TABLE public.push_outbox(id uuid DEFAULT gen_random_uuid(), email text, type text CONSTRAINT push_outbox_type_check CHECK(type = 'event_registration'), title text, body text, path text, data jsonb, status text, error text);
 -- The migration has its own transaction.
 COMMIT;
+\ir ../mobile/supabase/migrations/20260928100000_scoped_push_testing.sql
 \ir ../supabase/migrations/20261021101301_admin_push_broadcasts.sql
 \ir ../mobile/supabase/migrations/20261110091239_push_broadcast_home_and_paginated_history.sql
 \ir ../supabase/migrations/20261120065830_align_admin_push_broadcast_authority.sql
+\ir ../mobile/supabase/migrations/20261201140301_align_push_delivery_recipient_matching.sql
 
 BEGIN;
 CREATE FUNCTION pg_temp.expect(condition boolean, message text) RETURNS void LANGUAGE plpgsql AS $$
@@ -75,15 +73,22 @@ BEGIN
   PERFORM pg_temp.rejects('SELECT public.send_push_broadcast(null,null,null,null,null)',reason);
 END $$;
 
+-- Only broadcast enqueues contribute to this fixture's history assertions.
+ALTER TABLE public.players DISABLE TRIGGER notify_player_created;
+ALTER TABLE public.event_registrations DISABLE TRIGGER notify_registration_change;
+ALTER TABLE public.event_registrations DISABLE TRIGGER notify_single_row_partner;
 INSERT INTO public.calendar VALUES (101,'Spring open','2026-11-01',true,'approved'),(102,'Summer open','2026-12-01',true,'approved'),(103,'Private draft',null,false,null);
 INSERT INTO public.players(id,name,email,notification_prefs) VALUES
  (1,'Alice',' Alice@example.test ','{}'), (2,'Bob','bob@example.test','{}'),
  (3,'Charlie','charlie@example.test','{"admin_broadcast":false}'), (4,'Dana','dana@example.test','{}'),
  (5,'Erin','erin@example.test','{"push_enabled":false}'), (6,'Solo','solo@example.test','{}'),
  (7,'Withdrawn','withdrawn@example.test','{}'), (8,'Synced','synced@example.test','{}');
-INSERT INTO public.player_push_tokens(email,token)
- SELECT trim(lower(email)),'ExponentPushToken[' || id || ']' FROM public.players WHERE id <> 4;
-INSERT INTO public.player_push_tokens VALUES('alice@example.test','ExponentPushToken[second]','expo');
+INSERT INTO public.player_push_tokens(email,token,platform)
+ SELECT CASE WHEN id=2 THEN ' BOB@EXAMPLE.TEST ' ELSE trim(lower(email)) END,
+  'ExponentPushToken[' || id || ']', 'ios' FROM public.players WHERE id <> 4;
+INSERT INTO public.player_push_tokens(email,token,platform,token_kind) VALUES
+ ('alice@example.test','ExponentPushToken[second]','android','expo'),
+ ('bob@example.test','Direct APNs token','ios','apns');
 INSERT INTO public.event_registrations(event_id,email,partner_email,partner_name,payment_status,status) VALUES
  (101,' ALICE@EXAMPLE.TEST ','bob@example.test','Bob','paid','registered'),
  (101,'charlie@example.test',null,null,'pending','registered'),
@@ -179,5 +184,34 @@ DO $$ DECLARE audience jsonb; result jsonb; campaign constant uuid := '10000000-
  PERFORM pg_temp.rejects('SELECT public.send_push_broadcast('''||campaign||''',''Changed'',''Message'',''/calendar'',null)','already used');
  PERFORM pg_temp.expect((public.list_push_broadcasts()->0->>'pending')::int = 4,'history reflects live outbox status');
 END $$;
+SELECT pg_temp.expect(
+  NOT has_function_privilege('anon','public.claim_push_deliveries(text[])','EXECUTE')
+  AND NOT has_function_privilege('authenticated','public.claim_push_deliveries(text[])','EXECUTE')
+  AND NOT has_function_privilege('anon','public.claim_push_deliveries()','EXECUTE')
+  AND NOT has_function_privilege('authenticated','public.claim_push_deliveries()','EXECUTE')
+  AND has_function_privilege('service_role','public.claim_push_deliveries(text[])','EXECUTE')
+  AND has_function_privilege('service_role','public.claim_push_deliveries()','EXECUTE'),
+  'both claims remain service-role only'
+);
+SELECT pg_temp.expect(
+  (SELECT count(*)=1 AND count(*) FILTER (
+    WHERE d.status='processing' AND d.attempts=1 AND d.lease_id IS NOT NULL
+      AND t.token='ExponentPushToken[2]'
+  )=1 FROM public.claim_push_deliveries(ARRAY['bob@example.test']) d
+  JOIN public.player_push_tokens t ON t.id=d.token_id),
+  'a ready historical device is claimed with a lease and non-Expo tokens are excluded'
+);
+SELECT pg_temp.expect(
+  (SELECT count(*)=0 FROM public.claim_push_deliveries(ARRAY['bob@example.test'])),
+  'an active lease prevents duplicate delivery'
+);
+SELECT pg_temp.expect(
+  (SELECT count(*)=1 FROM public.push_outbox WHERE expanded_at IS NOT NULL),
+  'a scoped claim leaves other recipients untouched'
+);
+SELECT pg_temp.expect(
+  (SELECT count(*)=2 FROM public.claim_push_deliveries()),
+  'the existing unscoped claim still delivers other available jobs'
+);
 SELECT 'Push broadcast integration checks passed' AS result;
 ROLLBACK;
