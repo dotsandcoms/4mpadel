@@ -282,7 +282,7 @@ SELECT tm_finalise(${eventId}, '${division.id}');`);
     const completedDraw = { ...ranked.draw, status: 'completed' };
     assert.equal(canReviewNativeRanking(ranked.draw), false);
     assert.equal(canReviewNativeRanking(completedDraw), true);
-    const snapshot = { event, draw: completedDraw, division: { ...ranked.division, ranking_category: 1 }, tier, rules, proposals, existing: [] };
+    const snapshot = { event, draw: completedDraw, division: { ...ranked.division, ranking_category: 1 }, tier, rules, proposals, entries: ranked.draft.entries, existing: [] };
     const unreviewed = planNativeRankingAwards(snapshot, {}, awardedAt);
     assert.match(unreviewed.issue, /points rule for every placement/);
     assert.equal(unreviewed.rows.length, 0);

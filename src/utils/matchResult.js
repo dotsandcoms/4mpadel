@@ -73,7 +73,8 @@ export function buildRankingAwardRows({ playerRows, event, divisionId, draw, tie
             ranking_tier: { id: tier.id, code: tier.code, name: tier.name }, ranking_category: Number(category),
             points_rule: { id: proposal.pointsRule.id || null, round_code: proposal.pointsRule.round_code,
                 round_label: proposal.pointsRule.round_label, points: proposal.pointsRule.points,
-                source: proposal.pointsRule.source || 'ranking_points_table', basis: proposal.pointsRule.basis || null },
+                source: proposal.pointsRule.source || 'ranking_points_table', basis: proposal.pointsRule.basis || null,
+                ...(proposal.reviewedPlacementRule ? { selection: 'manual' } : {}) },
             awarded_at: awardedAt,
         },
     }));

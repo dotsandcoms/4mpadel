@@ -4,6 +4,7 @@ import { prepareMatchResult, matchScoreText, pricePlacement } from '../src/utils
 import { generateKnockoutDraft } from '../src/utils/nativeDrawGenerator.js';
 import { resolveDrawRoutes, routeIds } from '../src/utils/drawBackplates.js';
 import { deriveKnockoutPlacementProposals } from '../src/utils/nativeDrawPlacements.js';
+import { planNativeRankingAwards, readNativeRankingReview } from '../src/pages/admin-preview/nativeDrawRanking.js';
 
 const set = (a, b, tiebreak = null, duration = '') => ({ games: [a, b], tiebreak, duration });
 test('game scores choose the second team automatically and preserve bracket order', () => {
@@ -72,4 +73,83 @@ test('all 14 finishing positions derive from main, Silver and Bronze regardless 
     assert.equal(proposals[8].roundCode, 'r16_9');
     assert.equal(proposals[10].roundCode, 'r16_11_12');
     assert.equal(proposals[13].roundCode, 'r16_13_16');
+});
+
+test('native awards keep the bracket placement and manually reviewed points rule as separate evidence', () => {
+    const entry = {
+        id: 'entry-a', team_name: 'Avery / Morgan',
+        player_one_id: 201, player_one_name: 'Avery',
+        player_two_id: 202, player_two_name: 'Morgan',
+    };
+    const rule = { id: 'ninth', round_code: 'r16_9', round_label: '9th place', points: 450 };
+    const proposal = { entry_id: entry.id, entry, placement: '9th–16th', requiresManualPlacement: true };
+    const snapshot = {
+        event: { id: 11, start_date: '2026-10-31' },
+        draw: { id: 'draw-a' },
+        division: { id: 'division-a', ranking_category: 1 },
+        tier: { id: 'major', code: 'major', name: 'Major' },
+        rules: [rule], proposals: [proposal], entries: [entry], existing: [],
+    };
+    const awardedAt = '2026-11-01T09:00:00.000Z';
+    const overrides = { [entry.id]: rule.round_code };
+    assert.match(planNativeRankingAwards(snapshot, {}, awardedAt).issue, /Review a points rule/);
+    const initial = planNativeRankingAwards(snapshot, overrides, awardedAt);
+    assert.deepEqual(initial.rows.map(row => [row.event_id, row.division_id, row.player_id]), [
+        [11, 'division-a', 201], [11, 'division-a', 202],
+    ]);
+    const [award] = initial.rows;
+    assert.equal(award.config_snapshot.final_placement, '9th–16th');
+    assert.equal(award.config_snapshot.draw_id, 'draw-a');
+    assert.deepEqual(award.config_snapshot.points_rule, {
+        id: 'ninth', round_code: 'r16_9', round_label: '9th place', points: 450,
+        source: 'ranking_points_table', basis: null, selection: 'manual',
+    });
+
+    const updatedEntry = { ...entry, player_one_name: 'Avery Updated', player_two_name: 'Avery' };
+    const later = planNativeRankingAwards({
+        ...snapshot,
+        rules: [{ ...rule, points: 510, round_label: 'Ninth place updated' }],
+        proposals: [{ ...proposal, entry: updatedEntry }],
+        entries: [updatedEntry],
+        existing: [{ ...award, id: 'award-a', player_id: '201' }],
+    }, overrides, awardedAt);
+    assert.deepEqual(later.recorded, [{
+        id: 'award-a', playerId: '201', name: 'Avery', points: 450,
+        placement: '9th–16th', rule: '9th place', roundCode: 'r16_9',
+    }]);
+    assert.deepEqual(later.rows.map(row => [row.player_id, row.points]), [[202, 510]]);
+});
+
+test('ranking review keeps legacy receipts readable and filters event and division exactly', async () => {
+    const records = {
+        tournament_divisions: [{ id: 'division-a', event_id: 11 }],
+        calendar: [{ id: 11 }],
+        draw_entries: [{ id: 'entry-a', draw_id: 'draw-a', player_one_id: 201, player_one_name: 'Avery' }],
+        player_ranking_points: [
+            { id: 'legacy-a', event_id: 11, division_id: 'division-a', player_id: 201, points: 0, round_code: 'r16_13_16' },
+            { id: 'legacy-b', event_id: 11, division_id: 'division-a', player_id: 202, points: 50, round_code: 'r16_10' },
+            { id: 'other-event', event_id: 12, division_id: 'division-a', player_id: 201, points: 90 },
+            { id: 'other-division', event_id: 11, division_id: 'division-b', player_id: 201, points: 99 },
+        ],
+    };
+    const client = { from(table) {
+        let rows = records[table];
+        return {
+            select() { return this; },
+            eq(field, value) { rows = rows.filter(row => row[field] === value); return this; },
+            order() { return this; },
+            single() { return { data: rows[0] }; },
+            range(from, to) { return { data: rows.slice(from, to + 1) }; },
+        };
+    } };
+    const snapshot = await readNativeRankingReview({ client, event: { id: 11 }, draw: {
+        id: 'draw-a', division_id: 'division-a', draw_kind: 'main', status: 'completed', format: 'knockout',
+    } });
+    const plan = planNativeRankingAwards(snapshot, {}, '2026-11-01');
+    assert.match(plan.issue, /Set this division’s ranking tier/);
+    assert.deepEqual(plan.rows, []);
+    assert.deepEqual(plan.recorded, [
+        { id: 'legacy-a', playerId: 201, name: 'Avery', points: 0, placement: null, rule: null, roundCode: 'r16_13_16' },
+        { id: 'legacy-b', playerId: 202, name: 'Player #202', points: 50, placement: null, rule: null, roundCode: 'r16_10' },
+    ]);
 });

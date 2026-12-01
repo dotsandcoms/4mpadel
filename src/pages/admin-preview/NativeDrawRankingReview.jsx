@@ -31,15 +31,23 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
 
   return <section className="ap-draw-announcements" aria-label="Final placements and points">
     <h3>Final placements and points</h3>
+    {plan.recorded.length > 0 && <section>
+      <h4>Recorded awards</h4>
+      <ul className="ap-native-court-review">
+        {plan.recorded.map(receipt => <li key={receipt.id}>
+          <strong>{receipt.name} (awarded) · {receipt.points} recorded points</strong>
+          {receipt.placement && <p>Recorded draw placement · {receipt.placement}</p>}
+          {receipt.rule ? <p>Recorded points rule · {receipt.rule}</p>
+            : receipt.roundCode && <p>Recorded rule code · {receipt.roundCode}</p>}
+        </li>)}
+      </ul>
+    </section>}
     {plan.proposals.length > 0 && <ol className="ap-native-court-review">
       {plan.proposals.map(proposal => <li key={proposal.entry_id}>
         <strong>{proposal.entry.team_name}</strong>
-        <p>{proposal.placement} · {proposal.pointsRule ? proposal.pointsRule.points + ' proposed points per player' : 'Needs review'}</p>
-        <p>{proposal.players.map(player => {
-          if (!player.awarded) return player.name;
-          return player.name + ' (awarded)' + (player.awardedPoints == null ? '' : ' · ' + player.awardedPoints + ' recorded points');
-        }).join(' · ')}</p>
-        {proposal.requiresManualPlacement && <label>Official placement for {proposal.entry.team_name}
+        <p>Draw placement · {proposal.placement}</p>
+        <p>{proposal.pointsRule ? proposal.pointsRule.points + ' proposed points per player' : 'Needs review'} · {proposal.players.map(player => player.name).join(' · ')}</p>
+        {proposal.requiresManualPlacement && <label>Points rule for {proposal.entry.team_name}
           <SearchableDropdown value={overrides[proposal.entry_id] || ''} onChange={event => { const value = event.target.value; setOverrides(old => ({ ...old, [proposal.entry_id]: value })); }}>
             <option value="">Choose a points rule</option>
             {snapshot.rules.map(rule => <option key={rule.id} value={rule.round_code}>{rule.round_label} · {rule.points} points</option>)}
@@ -91,7 +99,12 @@ export function NativeDrawRankingDialog({ client, event, draw, division, session
 }
 
 export function NativeDrawAwardReceiptReview({ rows }) {
-  return <ol className="ap-native-court-review">{rows.map(row => <li key={row.player_id}>
-    <strong>{row.config_snapshot.player_name}</strong><p>{row.config_snapshot.final_placement} · {row.points} points</p>
-  </li>)}</ol>;
+  return <ol className="ap-native-court-review">{rows.map(row => {
+    const { player_name: name, final_placement: placement, points_rule: rule } = row.config_snapshot;
+    return <li key={row.player_id}>
+      <strong>{name}</strong><p>Draw placement · {placement}</p>
+      {rule?.selection === 'manual' && <p>Selected points rule · {rule.round_label}</p>}
+      <p>{row.points} points</p>
+    </li>;
+  })}</ol>;
 }
