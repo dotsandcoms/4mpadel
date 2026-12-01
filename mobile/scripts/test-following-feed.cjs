@@ -275,6 +275,32 @@ test('feed windows and load more skip small ranking changes to reach milestones'
   assert.equal(more.items[0].id, entries[4].id); assert.equal(more.hasMore, false);
 });
 
+test('Following skips FIP reschedules and pages through to other match activity', async () => {
+  const entries = [
+    ['match_schedule', '/pro/match/77', 'time'],
+    ['match_schedule', '/pro/match/78', 'time_and_court'],
+    ['match_schedule', '/pro/match/79', 'upcoming'],
+    ['match_schedule', '/pro/match/80', 'court'],
+    ['match_schedule', '/events/3', 'time'],
+    ['result', '/pro/match/81', undefined],
+  ].map(([kind, path, schedule_update], index) => ({
+    id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+    kind, path, title: 'Match update', payload: { schedule_update }, occurred_at: new Date(now - index * 1000).toISOString(),
+  }));
+  const api = load('src/lib/following-feed.ts', name => name.includes('supabase') ? { supabase: { rpc: async (_name, args) => {
+    const offset = args.p_before_id ? entries.findIndex(row => row.id === args.p_before_id) + 1 : 0;
+    const end = offset + args.p_limit;
+    return { data: { items: entries.slice(offset, end), has_more: end < entries.length }, error: null };
+  } } } : routing);
+  const hiddenPage = await api.fetchFollowingFeed('matches', 2);
+  assert.equal(hiddenPage.items.length, 0);
+  assert.equal(hiddenPage.cursor.id, entries[1].id);
+  assert.equal(hiddenPage.hasMore, true);
+  const page = await api.fetchFollowingWindow('matches', 4);
+  assert.deepEqual(Array.from(page.items, item => item.id), entries.slice(2).map(row => row.id));
+  assert.equal(page.hasMore, false);
+});
+
 test('match cards preserve all exact player portraits and countries without unsafe image URLs', () => {
   const activity=model.proMatchActivity({...match,status:'finished',players:{team_1:[{id:1,name:'Mark',photo_url:'https://photos.test/mark.jpg',nationality:'ZA'},{id:2,name:'Paul',photo_url:'http://unsafe.test/photo',nationality:'South African'}],team_2:match.players.team_2}},match,now);
   const players=feed.feedParticipants(activity);

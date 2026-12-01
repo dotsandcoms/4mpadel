@@ -106,6 +106,7 @@ function licenseBenefitsFixture(copy = async () => true) {
     'react/jsx-runtime': require('react/jsx-runtime'),
     'react-native': {
       AccessibilityInfo: { announceForAccessibility: message => calls.push(['announce', message]) },
+      Linking: { openURL: async url => { calls.push(['open', url]); } },
       Image: 'Image', Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: value => value },
     },
     'expo-router': { Link: 'RouterLink' },
@@ -177,6 +178,28 @@ test('Benefits only reveals redemption controls for an active full licence', asy
       assert.doesNotMatch(JSON.stringify(screen.toJSON()), /SAPA00017|at checkout/);
     }
     assert.deepEqual(calls, []);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+  }
+});
+
+test('SAPA sponsor offers show their individual contact actions', async () => {
+  const { Benefit, React, act, create, calls } = licenseBenefitsFixture();
+  let screen;
+  try {
+    await act(async () => { screen = create(React.createElement(Benefit, { bundle: benefitBundle(null) })); });
+    const rendered = JSON.stringify(screen.toJSON());
+    for (const text of ['Samir Salie Sports Performance', 'Special discounted pricing', 'Little Tuscany Boutique Hotel', '30% off', 'Brandon Weir-Smith']) {
+      assert.ok(rendered.includes(text), text);
+    }
+    const links = screen.root.findAllByType('Pressable').filter(node => node.props.accessibilityRole === 'link');
+    assert.equal(links.length, 3);
+    await act(async () => { for (const link of links) link.props.onPress(); });
+    assert.deepEqual(calls, [
+      ['open', 'tel:+27679943823'],
+      ['open', 'tel:+27844449111'],
+      ['open', 'mailto:marketing@littletuscany.co.za'],
+    ]);
   } finally {
     if (screen) await act(async () => screen.unmount());
   }

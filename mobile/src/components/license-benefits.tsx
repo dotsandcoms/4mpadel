@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AccessibilityInfo, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Link } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 
@@ -8,6 +8,18 @@ import type { LicenseBundle } from '@/lib/licenses';
 import { lightBrand as brand } from '@/theme/tokens';
 
 const COURT_SPORT_URL = 'https://www.courtsport.co.za/';
+
+function SponsorContact({ label, url }: { label: string; url: string }) {
+  return (
+    <Pressable
+      accessibilityRole="link"
+      onPress={() => void Linking.openURL(url).catch(() => Alert.alert('Couldn’t open this link', 'Use the contact details shown to get in touch.'))}
+      style={styles.link}
+    >
+      <Text style={styles.linkText}>{label}</Text>
+    </Pressable>
+  );
+}
 
 export function LicenseBenefits({ bundle }: { bundle: Pick<LicenseBundle, 'license_number' | 'licenses'> }) {
   const hasActiveFullLicence = bundle.licenses.some(licence => licence.license_type === 'full' && licence.status === 'active');
@@ -75,6 +87,19 @@ export function LicenseBenefits({ bundle }: { bundle: Pick<LicenseBundle, 'licen
           </Link>
         )}
       </View>
+      <View style={styles.card}>
+        <Text accessibilityRole="header" style={styles.sponsorName}>Samir Salie Sports Performance</Text>
+        <Text style={styles.body}><Text style={styles.discount}>Special discounted pricing</Text> for SAPA licence holders. Contact Samir Salie directly.</Text>
+        <SponsorContact label="Call Samir · 067 994 3823" url="tel:+27679943823" />
+      </View>
+      <View style={styles.card}>
+        <Text accessibilityRole="header" style={styles.sponsorName}>Little Tuscany Boutique Hotel</Text>
+        <Text style={styles.body}><Text style={styles.discount}>30% off</Text> for all SAPA licence holders. Contact Brandon Weir-Smith directly.</Text>
+        <View>
+          <SponsorContact label="Call Brandon · 084 444 9111" url="tel:+27844449111" />
+          <SponsorContact label="marketing@littletuscany.co.za" url="mailto:marketing@littletuscany.co.za" />
+        </View>
+      </View>
     </View>
   );
 }
@@ -83,6 +108,7 @@ const styles = StyleSheet.create({
   section: { gap: 12 },
   heading: { color: brand.premium, fontSize: 20, fontWeight: '600' },
   card: { backgroundColor: brand.elevated, borderRadius: 16, padding: 16, gap: 12 },
+  sponsorName: { color: brand.premium, fontSize: 16, lineHeight: 22, fontWeight: '700' },
   logoFrame: { width: 216, maxWidth: '100%', aspectRatio: 3.25, overflow: 'hidden' },
   logo: { width: '100%', height: '100%' },
   body: { color: brand.muted, fontSize: 14, lineHeight: 21 },
