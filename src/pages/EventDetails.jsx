@@ -60,6 +60,8 @@ import {
 import TournamentProgressBar from '../components/TournamentProgressBar';
 import VideoModal from '../components/VideoModal';
 import EventMediaGallery from '../components/EventMediaGallery';
+import PublicNativeTeamLeague from '../components/PublicNativeTeamLeague.jsx';
+import { eventCompetitionTab, publicTeamLeagueEventId, readPublicNativeTeamLeague } from '../utils/publicNativeTeamLeague.js';
 import { divisionRankingSource, resolvePlayerRanking } from '../utils/playerRankingSelection';
 import { addPublicPlayerPaymentStatuses, directPaidDivisions, publicPlayerPaymentLabel } from '../utils/publicPlayerPayment';
 
@@ -729,7 +731,33 @@ const EventDetails = () => {
     const [expandedResults, setExpandedResults] = useState({ 0: true });
 
     // New State for Tabs & Enhanced Data
-    const [activeTab, setActiveTab] = useState('overview'); // 'overview', 'divisions', 'media'
+    const [activeTab, setActiveTab] = useState('overview');
+    const [teamLeague, setTeamLeague] = useState(null);
+    const teamLeagueEventId = publicTeamLeagueEventId(event);
+    const publishedTeamLeague = teamLeagueEventId && String(teamLeague?.eventId) === teamLeagueEventId ? teamLeague : null;
+    const currentTab = eventCompetitionTab(activeTab, Boolean(publishedTeamLeague));
+
+    useEffect(() => {
+        if (!teamLeagueEventId) return;
+        const controller = new AbortController();
+        let pending = false;
+        const refresh = async () => {
+            if (pending || document.visibilityState === 'hidden') return;
+            pending = true;
+            const publication = await readPublicNativeTeamLeague(supabase, teamLeagueEventId, controller.signal);
+            if (!controller.signal.aborted) setTeamLeague(publication);
+            pending = false;
+        };
+        void refresh();
+        const timer = window.setInterval(refresh, 60000);
+        document.addEventListener('visibilitychange', refresh);
+        return () => {
+            controller.abort();
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', refresh);
+        };
+    }, [teamLeagueEventId]);
+
     const [expandedOverviewCard, setExpandedOverviewCard] = useState(null);
     const [isMobilePlayerInfoOpen, setIsMobilePlayerInfoOpen] = useState(false);
     const [tournamentClasses, setTournamentClasses] = useState([]);
@@ -4137,11 +4165,12 @@ const EventDetails = () => {
                                     );
                                 })()}
 
-                                <TournamentProgressBar
-                                    event={event}
-                                    accentColor={theme.fill}
-                                    drawPublished={hasDraw}
-                                />
+                                {publishedTeamLeague ? (
+                                    <button type="button" onClick={() => setActiveTab('league-fixtures')}
+                                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-slate-950">
+                                        <CalendarIcon aria-hidden="true" size={16} /> League fixtures <ArrowRight aria-hidden="true" size={16} />
+                                    </button>
+                                ) : <TournamentProgressBar event={event} accentColor={theme.fill} drawPublished={hasDraw} />}
                             </div>
                         </div>
                     </div>
@@ -4152,19 +4181,26 @@ const EventDetails = () => {
                     <div className="max-w-5xl mx-auto flex justify-between w-full overflow-x-auto no-scrollbar">
                         {[
                             { id: 'overview', label: 'Overview' },
-                            { id: 'players', label: 'Players' },
-                            { id: 'draws', label: 'Draws' },
-                            { id: 'results', label: 'Results' },
+                            ...(publishedTeamLeague ? [
+                                { id: 'league-teams', label: 'Teams' },
+                                { id: 'league-fixtures', label: 'Fixtures' },
+                                { id: 'league-standings', label: 'Standings' },
+                            ] : [
+                                { id: 'players', label: 'Players' },
+                                { id: 'draws', label: 'Draws' },
+                                { id: 'results', label: 'Results' },
+                            ]),
                             { id: 'media', label: 'Media' },
                         ].map(({ id, label }) => {
-                            const active = activeTab === id;
+                            const active = currentTab === id;
                             return (
                                 <button
                                     key={id}
                                     onClick={() => {
-                                        if (id !== activeTab) trackWebEvent('feature_interaction', { feature: 'event_details', action: 'tab', selection: id });
+                                        if (id !== currentTab) trackWebEvent('feature_interaction', { feature: 'event_details', action: 'tab', selection: id });
                                         setActiveTab(id);
                                     }}
+                                    aria-current={active ? 'page' : undefined}
                                     className={`flex-1 py-4 text-sm font-semibold border-b-2 transition-all whitespace-nowrap text-center ${active
                                         ? 'text-[#0a0a0a] border-[#0a0a0a]'
                                         : 'border-transparent text-gray-400 hover:text-gray-700 hover:border-gray-300'
@@ -4181,7 +4217,7 @@ const EventDetails = () => {
                 <div className="max-w-5xl mx-auto px-4 py-6 pb-32 md:pb-10">
                     <AnimatePresence mode="wait">
                         <motion.div
-                            key={activeTab}
+                            key={currentTab}
                             initial={{ opacity: 0, y: 12 }}
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -12 }}
@@ -4189,7 +4225,9 @@ const EventDetails = () => {
                         >
 
                             {/* ══ OVERVIEW TAB ══ */}
-                            {activeTab === 'overview' && (
+                            {publishedTeamLeague && <PublicNativeTeamLeague season={publishedTeamLeague} tab={currentTab} />}
+
+                            {currentTab === 'overview' && (
                                 <div className="flex flex-col gap-6">
                                     {event.is_manual && registrationNotYetOpen && (
                                         <div id="manual-registration" className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
@@ -4803,7 +4841,7 @@ const EventDetails = () => {
                             )}
 
                             {/* ══ PLAYERS TAB ══ */}
-                            {activeTab === 'players' && (
+                            {currentTab === 'players' && (
                                 <div className="space-y-4">
                                     {fetchingParticipants && playerDivisions.length === 0 ? (
                                         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-16 flex flex-col items-center">
@@ -5083,7 +5121,7 @@ const EventDetails = () => {
                             )}
 
                             {/* ══ DRAWS TAB ══ */}
-                            {activeTab === 'draws' && (
+                            {currentTab === 'draws' && (
                                 <div className="space-y-6">
                                     {fetchingRankedinData && !(hasDraw || hasResults) ? (
                                         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-6 py-16 flex flex-col items-center text-center">
@@ -5117,7 +5155,7 @@ const EventDetails = () => {
                             )}
 
                             {/* ══ RESULTS TAB ══ */}
-                            {activeTab === 'results' && (
+                            {currentTab === 'results' && (
                                 <div className="space-y-6">
                                     {hasNativeDraw ? (
                                         <Link to={`${publicNativeDrawPath(event)}?tab=results`}
@@ -5225,7 +5263,7 @@ const EventDetails = () => {
                             )}
 
                             {/* ══ MEDIA TAB ══ */}
-                            {activeTab === 'media' && (
+                            {currentTab === 'media' && (
                                 <div className="space-y-6">
                                     {/* Gallery card */}
                                     {albumInfo && (
