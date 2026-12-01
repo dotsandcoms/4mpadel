@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findFinancePayment, buildFinanceAllocations, loadEventRefunds } from '../src/utils/eventFinanceReconciliation.js';
+import { calculateEventSettlement } from '../src/utils/eventSettlement.js';
+import { paymentHasEntryCoverForRegistration, paymentMatchesRegistration } from '../src/utils/paymentRegistrationMatch.js';
 const reg = (id, division='Open', status='registered', payment_status='paid') => ({id,email:'player@example.test',full_name:'Player',division,status,payment_status});
 const pay = (id, amount, metadata, payment_method='paystack') => ({id,amount,metadata,payment_method,status:'success',payment_type:'event_entry_fee'});
 test('replacement EFT wins over the older same-division Paystack checkout',()=>{
@@ -68,6 +70,53 @@ test('a partially refunded team checkout still allocates the other player entry'
  assert.equal(findFinancePayment([p],second,refunds),p);
  assert.deepEqual(buildFinanceAllocations([first,second],[p],refunds).map(row=>[row.registration?.id,row.amount]),[['first',550],['second',550]]);
 });
+test('verified division transfer reads the original checkout share alongside a new same-player entry', () => {
+ const event = { id: 301, is_manual: true, entry_fee: 625 };
+ const original = { ...reg('new', 'Intermediate'), event_id: 301, division_id: 'intermediate' };
+ const moved = { ...original, id: 'moved', division: 'Advanced', division_id: 'advanced' };
+ const partner = { ...original, id: 'partner', email: 'partner@example.test', full_name: 'Partner' };
+ const originalCovers = [original, partner].map(row => ({ type: 'entry', email: row.email, division: row.division, division_id: row.division_id }));
+ const team = { ...pay('team', 1100, {
+     covers: originalCovers,
+     original_trx: { metadata: { covers: originalCovers } },
+     line_items: [{ label: 'Player — Intermediate', amount: 575 }, { label: 'Partner — Intermediate', amount: 525 }],
+     verified_entry_transfers: [{
+         cover_position: 1, registration_id: moved.id, event_id: event.id,
+         email: moved.email.toUpperCase(), division_id: moved.division_id, division: moved.division,
+     }],
+ }), event_id: event.id, created_at: '2035-01-01T09:00:00Z' };
+ const newReceipt = { ...pay('new-intermediate', 625, { covers: [originalCovers[0]] }), event_id: event.id, created_at: '2035-01-02T09:00:00Z' };
+ const registrations = [moved, original, partner];
+ const metadata = structuredClone(team.metadata);
+ assert.equal(paymentMatchesRegistration(team, moved), true);
+ for (const unrelated of [original, { ...moved, id: 'other' }, { ...moved, event_id: 302 }, { ...moved, division_id: 'other' }]) {
+     assert.equal(paymentHasEntryCoverForRegistration(team, unrelated, { requireDivision: false }), false);
+ }
+ const wrongEmail = structuredClone(team);
+ wrongEmail.metadata.verified_entry_transfers[0].email = 'different@example.test';
+ assert.equal(paymentMatchesRegistration(wrongEmail, { ...moved, email: 'different@example.test' }), false);
+ const payments = [team, newReceipt];
+ assert.deepEqual(buildFinanceAllocations(registrations, payments).map(row => [row.registration?.id, row.payment.id, row.amount]),
+     [[moved.id, team.id, 575], [partner.id, team.id, 525], [original.id, newReceipt.id, 625]]);
+ const settlement = calculateEventSettlement({ event, registrations, payments });
+ assert.deepEqual(settlement.issues, []);
+ assert.equal(settlement.dueToOrg, 1638.75);
+ assert.deepEqual(team.metadata, metadata);
+});
+
+test('an unverified old checkout share remains available for reconciliation without borrowing a new entry receipt', () => {
+ const original = reg('new', 'Intermediate');
+ const moved = reg('moved', 'Advanced');
+ const partner = { ...original, id: 'partner', email: 'partner@example.test' };
+ const cover = row => ({ type: 'entry', email: row.email, division: row.division });
+ const older = { ...pay('team', 1200, { covers: [original, partner].map(cover), division_entry_fees: { Intermediate: 600 } }), created_at: '2035-01-01' };
+ const newer = { ...pay('new-intermediate', 625, { covers: [cover(original)] }), created_at: '2035-01-02' };
+ const payments = [older, newer];
+ assert.equal(findFinancePayment(payments, moved, [], [moved, { ...original, status: 'withdrawn' }]), newer);
+ assert.deepEqual(buildFinanceAllocations([moved, original, partner], payments).map(row => [row.registration?.id, row.payment.id, row.amount]),
+     [[partner.id, older.id, 600], [undefined, older.id, 600], [original.id, newer.id, 625]]);
+});
+
 test('unallocated receipts stay visible and allocations cannot exceed cash',()=>{
  const p=pay('p',600,{covers:[{type:'entry',email:'player@example.test',division:'Open'}]});
  assert.equal(buildFinanceAllocations([], [p])[0].amount,600);

@@ -93,8 +93,13 @@ export function paymentEntryCoversFor(metadata = {}) {
         const position = ++entryPosition;
         if (!byPosition.has(position)) return cover;
         const transfer = byPosition.get(position);
-        const sourceDivision = transfer?.original_division ?? transfer?.division;
-        const sourceDivisionId = transfer?.original_division !== undefined ? transfer.original_division_id : transfer?.division_id;
+        // The same-player projection stores the destination plus the checkout
+        // email. The redacted projection supplies the source division for moves.
+        const samePlayerProjection = transfer?.original_division === undefined && transfer?.original_division_id === undefined
+            && norm(transfer?.email) && norm(transfer.email) === norm(cover.email);
+        const sourceDivision = samePlayerProjection ? cover.division : transfer?.original_division ?? transfer?.division;
+        const sourceDivisionId = samePlayerProjection ? cover.division_id
+            : transfer?.original_division !== undefined ? transfer.original_division_id : transfer?.division_id;
         if (transfer?.cover_position !== position || !transfer.registration_id || !transfer.event_id
             || (transfer.email !== undefined && !norm(transfer.email))
             || (cover.division_id && String(cover.division_id) !== String(sourceDivisionId))

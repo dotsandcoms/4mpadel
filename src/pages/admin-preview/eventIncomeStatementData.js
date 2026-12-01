@@ -78,7 +78,7 @@ export async function prepareEventIncomeWorkbook({ client, session, scopeId, eve
         event, registrations, divisions, payments, refunds, reportStats, normalizedReportType: reportType,
         uniquePlayers, refundByReg,
         formatLicenseForExport: row => formatRegistrationLicenseLabel(row.email, event.id, eligibility.get(normalEmail(row.email)), payments),
-        formatPaymentStatusForExport: row => formatEventIncomePaymentStatus(row, findFinancePayment(payments, row, refunds), registrations),
+        formatPaymentStatusForExport: row => formatEventIncomePaymentStatus(row, findFinancePayment(payments, row, refunds, registrations), registrations),
         getPaymentDetails: row => getEventIncomePaymentDetails(row, { registrations, payments, refunds, refundByReg }),
         divFee: row => Number(resolveRegistrationDivision(row, divisions)?.entry_fee ?? event.category_fees?.[row.division] ?? event.entry_fee ?? 0),
     });

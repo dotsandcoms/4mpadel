@@ -52,7 +52,7 @@ export function formatEventIncomePaymentStatus(registration, payment, registrati
 export function getEventIncomePaymentDetails(reg, { registrations, payments, refunds, refundByReg }) {
     if (!registrationCountsAsPaid(reg, refundByReg, payments)) return null;
 
-    let payment = findFinancePayment(payments, reg, refunds) || findExpectedEntryPayment(payments, reg);
+    let payment = findFinancePayment(payments, reg, refunds, registrations) || findExpectedEntryPayment(payments, reg);
     // Never surface LIC-* split ledger rows as the entry payment (wrong Manual note).
     if (payment && isLicensePaymentRow(payment)) {
         payment = findParentEntryPayment(payments, payment) || payment;
@@ -258,7 +258,7 @@ export function buildEventIncomeWorkbookPayload({
     formatLicenseForExport, formatPaymentStatusForExport, getPaymentDetails, divFee, refundByReg,
 }) {
     const fmtR = value => `R ${Number(value || 0).toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    const findPaymentForReg = reg => findFinancePayment(payments, reg, refunds);
+    const findPaymentForReg = reg => findFinancePayment(payments, reg, refunds, registrations);
     const eventDate = event?.start_date
         ? new Date(event.start_date).toLocaleDateString('en-ZA', {
             weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
@@ -312,7 +312,7 @@ export function buildEventIncomeWorkbookPayload({
             else if (details.isManualChannel) channel = `Manual (${labelPaymentMethod(details.method) || 'Admin'})`;
             else channel = labelPaymentMethod(details.method) || 'Paystack';
         }
-        const paystackPay = findFinancePayment(successPaymentsOnly(payments), r, refunds);
+        const paystackPay = findFinancePayment(successPaymentsOnly(payments), r, refunds, registrations);
         const payment = paystackPay || findPaymentForReg(r);
         const isComped = registrationIsCompedEntry(r, payments);
         const paid = registrationCountsAsPaid(r, refundByReg, payments);

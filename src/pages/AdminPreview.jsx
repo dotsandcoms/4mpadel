@@ -25,6 +25,7 @@ import EventRehearsal, { EventRehearsalWorkspace } from './admin-preview/EventRe
 import EventGroupDrawDialog from './admin-preview/EventGroupDrawDialog.jsx';
 import { registrationPaymentLink } from '../utils/provisionalEntry.js';
 import { calculateEventSettlement } from '../utils/eventSettlement.js';
+import { findFinancePayment } from '../utils/eventFinanceReconciliation.js';
 import RegistrationsWorkspace from './admin-preview/RegistrationsWorkspace.jsx';
 import { safeCsvCell } from './admin-preview/registrationExports.js';
 import EventPaymentDialog from './admin-preview/EventPaymentDialog.jsx';
@@ -57,7 +58,7 @@ import { FOURM_PUBLIC_ORIGIN } from '../constants/site.js';
 import AccessWorkspace from './admin-preview/AccessWorkspace';
 import { canOpenReviewPage, canReadPreviewEvents, restrictPreviewEvents, previewScopes } from './admin-preview/access';
 import {
-  findPaymentForRegistration, getRegistrationEntryFeePaid,
+  getRegistrationEntryFeePaid,
   isExplicitAdminMarkedPayment, isLicensePaymentRow, hasBlockingProcessedRefund, normalizePaymentMetadata,
   isPaystackPaymentMethod, registrationCountsAsPaid,
   registrationIsCompedEntry, resolveRegistrationPaymentMethod, resolveRegistrationPayer,
@@ -649,7 +650,7 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
   const paidRegistrations = activeRegistrations.filter((row) => registrationCountsAsPaid(row, refundByReg, successPayments));
   const paymentIssues = billableRegistrations.filter((row) => !registrationCountsAsPaid(row, refundByReg, successPayments)
     && String(row.payment_status).toLowerCase() !== 'refunded' && !hasBlockingProcessedRefund(row, refundByReg, payments));
-  const paymentFor = (row) => findPaymentForRegistration(successPayments, row);
+  const paymentFor = (row) => findFinancePayment(successPayments, row, refunds, activeRegistrations);
   const entryAmountFor = (row) => {
     if (!registrationCountsAsPaid(row, null, successPayments)) return 0;
     return getRegistrationEntryFeePaid(paymentFor(row), row, divisionFeeFor(row));
@@ -802,13 +803,13 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
 
 function WorkspacePlaceholder({ icon: Icon, title, detail }) { return <section className="ap-section ap-workspace-placeholder">{React.createElement(Icon, { size: 30 })}<h2>{title}</h2><p>{detail}</p><button className="ap-secondary" title="Actions are disabled in this read-only preview">Open workspace</button></section>; }
 
-function PaymentException({ registration, event, payments, go }) {
+function PaymentException({ registration, event, payments, registrations, refunds, go }) {
   if (!registration || !event || String(registration.event_id) !== String(event.id)) {
     return <section className="ap-section ap-live-loading"><h2>Choose a registration to review its payment</h2><button className="ap-secondary" onClick={() => go('registrations')}>Open registrations</button></section>;
   }
   const row = registration;
   const state = normalizePayment(row);
-  const payment = findPaymentForRegistration(payments, row);
+  const payment = findFinancePayment(payments.filter(receipt => String(receipt.event_id) === String(event.id)), row, refunds, registrations);
   const href = ['pending', 'failed', 'unpaid'].includes(state) && String(row.status).toLowerCase() === 'registered' && event.event_status !== 'cancelled'
     ? registrationPaymentLink(event, row) : null;
   const tone = state === 'paid' ? 'positive' : state === 'failed' ? 'danger' : 'warning';
@@ -824,7 +825,7 @@ function PaymentException({ registration, event, payments, go }) {
         {href ? <EventEntryPaymentLinks links={[{ name: personName(row), href }]} /> : <p>No online retry link is available for this registration.</p>}
       </section>
       <aside className="ap-section ap-payment-summary"><h2>Recorded payment</h2><Status tone={tone}>{state}</Status>
-        <dl className="ap-details-list"><div><dt>Reference</dt><dd>{payment?.reference || row.payment_reference || 'Not recorded'}</dd></div><div><dt>Method</dt><dd>{payment?.payment_method || row.payment_method || 'Not recorded'}</dd></div><div><dt>Recorded</dt><dd>{payment?.created_at ? formatDate(payment.created_at) : 'Not recorded'}</dd></div><div><dt>Payment amount</dt><dd>{payment?.amount != null ? formatMoney(payment.amount) : 'Not recorded'}</dd></div></dl>
+        <dl className="ap-details-list"><div><dt>Reference</dt><dd>{payment?.reference || row.payment_reference || 'Not recorded'}</dd></div><div><dt>Method</dt><dd>{payment?.payment_method || row.payment_method || 'Not recorded'}</dd></div><div><dt>Recorded</dt><dd>{payment?.created_at ? formatDate(payment.created_at) : 'Not recorded'}</dd></div><div><dt>Payment amount</dt><dd>{payment ? formatMoney(getRegistrationEntryFeePaid(payment, row)) : 'Not recorded'}</dd></div></dl>
       </aside>
     </div>
   </>;
@@ -1029,7 +1030,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'registrations') content = <RegistrationsWorkspace client={supabase} session={session} scopeId={scope.id}
     events={data.events} eventId={focusEventId} initialRegistrationId={queryParams.get('registration')} fixtureRows={localFixture ? data.registrations : undefined}
     canReadLedger={permissions?.role === 'super_admin' && scope.id === 'all'} canOpenMessages={canOpen('messaging')} canOpenPlayer={canOpen('player')} go={go} />;
-  else if (page === 'payment') content = <PaymentException registration={activeRegistration} event={activeEvent} payments={data.payments} go={go} />;
+  else if (page === 'payment') content = <PaymentException registration={activeRegistration} event={activeEvent} payments={data.payments} registrations={data.registrations} refunds={data.refunds} go={go} />;
   else content = <OperationsHome events={data.events} registrations={data.registrations} go={go} userName={userName} canReadEvents={mayLoadEvents} />;
 
   return <div className="ap-root">

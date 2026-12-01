@@ -159,6 +159,23 @@ before(async () => {
         tables.payments.push({...receipt,id:'historical-receipt',reference:'MANUAL-ADMIN-historical',
           metadata:{registration_id:'historical',source:'manual_event_admin',collection_recipient:'4m',payment_note:'Previous note'}});
       }
+      if (route.includes('registration=transfer-')) {
+        const moved = registration('transfer-moved', 11, 'Transferred Fixture', {
+          payment_status:'paid', payment_method:'paystack', division:'Advanced', division_id:52,
+        });
+        const current = registration('transfer-current', 11, 'Current Fixture', { email:moved.email, payment_status:'paid', payment_method:'paystack' });
+        const partner = registration('transfer-partner', 11, 'Partner Fixture', { payment_status:'paid', payment_method:'paystack' });
+        registrations.push(moved, current, partner);
+        const covers = [current, partner].map(row=>({ type:'entry', email:row.email, division:row.division, division_id:row.division_id }));
+        tables.payments.push(
+          { ...receipt, id:'original-checkout', reference:'REGEV-TEAM', payment_method:'paystack', amount:1200,
+            created_at:'2034-12-05', metadata:{ covers, division_entry_fees:{ Open:600 }, original_trx:{metadata:{covers}},
+              verified_entry_transfers:[{ cover_position:1, registration_id:moved.id, event_id:11, email:moved.email,
+                division:moved.division, division_id:moved.division_id }] } },
+          { ...receipt, id:'new-checkout', reference:'REGEV-NEW', payment_method:'paystack', amount:650,
+            created_at:'2034-12-08', metadata:{ covers:[covers[0]] } },
+        );
+      }
       createRoot(document.querySelector('#fixture')).render(<MemoryRouter initialEntries={[route]}><App /></MemoryRouter>);
     };
     window.loadOutside = () => loadRegistrationWorkspace({client,expectedUserId:session.user.id,eventId:21,scopeId:'org:north',canReadLedger:true}).then(()=>true,error=>error.message);
@@ -324,6 +341,25 @@ test('stale WhatsApp and unlisted events fail before a mutation; platform receip
   await routeTo(viewer, '/admin-preview/payment?event=11&registration=zulu');
 });
 
+
+test('platform registration details show the original receipt share for a verified same-player division transfer', async t => {
+  const money = value => new Intl.NumberFormat('en-ZA', { style:'currency', currency:'ZAR' }).format(value).replace(/\s/g, ' ');
+  for (const [id, name, reference, amount, checkout] of [
+    ['transfer-moved','Transferred Fixture','REGEV-TEAM',600,1200],
+    ['transfer-current','Current Fixture','REGEV-NEW',650,null],
+    ['transfer-partner','Partner Fixture','REGEV-TEAM',600,1200],
+  ]) {
+    const page = await open(t, 'platform', '/admin-preview/registrations?event=11&registration=' + id);
+    await drawer(page, name);
+    const fields = await page.$$eval('.ap-drawer section dl > div', rows => Object.fromEntries(rows.map(row => [
+      row.querySelector('dt').textContent, row.querySelector('dd').textContent.replace(/\s/g, ' '),
+    ])));
+    assert.equal(fields.Reference, reference);
+    assert.equal(fields['Amount for this entry'], money(amount));
+    assert.equal(fields['Checkout total'], checkout === null ? undefined : money(checkout));
+    assert.equal(await page.evaluate(() => window.requests.some(([method]) => method === 'write' || method === 'edge')), false);
+  }
+});
 
 test('platform refund review holds an unconfirmed receipt, then checks its saved reference without retrying', async t => {
   const page = await open(t,'platform','/admin-preview/registrations?event=11&registration=zulu');

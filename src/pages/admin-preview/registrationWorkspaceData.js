@@ -1,7 +1,8 @@
 import { scopeCalendarQuery } from '../../utils/adminCalendarScope.js';
 import { buildPlayersByEmailMap } from '../../utils/playerLookup.js';
 import { resolveRegistrationDivision } from '../../utils/registrationDivision.js';
-import { findPaymentForRegistration, hasBlockingProcessedRefund, isPaystackPaymentMethod, normalizePaymentMetadata, registrationIsCompedEntry, resolveRegistrationPaymentMethod } from '../../utils/paymentRegistrationMatch.js';
+import { findFinancePayment } from '../../utils/eventFinanceReconciliation.js';
+import { getRegistrationEntryFeePaid, hasBlockingProcessedRefund, isPaystackPaymentMethod, normalizePaymentMetadata, registrationIsCompedEntry, resolveRegistrationPaymentMethod } from '../../utils/paymentRegistrationMatch.js';
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
 import { findWithdrawnRegistrationReceipt } from './withdrawnRegistrationReceipt.js';
@@ -50,7 +51,7 @@ export function filterRegistrationWorkspace(rows, { query, quick, payment, licen
 }
 
 export function indexRegistrationLedger(rows, payments, refunds) {
-  const paymentByRow = new Map(rows.map(row => [String(row.id), findPaymentForRegistration(payments, row)]));
+  const paymentByRow = new Map(rows.map(row => [String(row.id), findFinancePayment(payments, row, refunds, rows)]));
   const refundByRow = new Map();
   for (const refund of refunds) {
     const key = String(refund.event_registration_id);
@@ -70,6 +71,8 @@ export function recordedRegistrationPayment(row, payment) {
   return {
     method: resolveRegistrationPaymentMethod(row, payment),
     reference: payment?.reference || row.payment_reference,
+    entryAmount: payment ? getRegistrationEntryFeePaid(payment, row) : null,
+    checkoutAmount: payment?.amount != null ? Number(payment.amount) : null,
     note: metadata.payment_note || metadata.note,
     recipient: metadata.collection_recipient_name || metadata.collected_by_name || metadata.collected_by_email || metadata.payment_recipient_name
       || metadata.payment_recipient_email || metadata.recipient_label || metadata.collection_label,

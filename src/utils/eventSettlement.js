@@ -176,7 +176,7 @@ export function calculateEventSettlement({ event = {}, registrations = [], divis
     }
     const invoices = active.map(reg => {
         const comped = registrationIsCompedEntry(reg, payments);
-        const payment = findFinancePayment(success, reg, refunds);
+        const payment = findFinancePayment(success, reg, refunds, active);
         const fallback = entryFeeForRegistration ? entryFeeForRegistration(reg) : resolveRegistrationDivision(reg, divisions)?.entry_fee ?? reg.tournament_divisions?.entry_fee ?? event.category_fees?.[reg.division] ?? event.entry_fee ?? 0;
         const originalAmount = positive(getRegistrationEntryFeePaid(payment, reg, fallback));
         const switchReceipts = new Map();

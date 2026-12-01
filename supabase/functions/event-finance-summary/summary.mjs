@@ -71,8 +71,9 @@ function paymentEntryCoversFor(metadata = {}) {
     const position = ++entryPosition;
     if (!byPosition.has(position)) return cover;
     const transfer = byPosition.get(position);
-    const sourceDivision = transfer?.original_division ?? transfer?.division;
-    const sourceDivisionId = transfer?.original_division !== void 0 ? transfer.original_division_id : transfer?.division_id;
+    const samePlayerProjection = transfer?.original_division === void 0 && transfer?.original_division_id === void 0 && norm(transfer?.email) && norm(transfer.email) === norm(cover.email);
+    const sourceDivision = samePlayerProjection ? cover.division : transfer?.original_division ?? transfer?.division;
+    const sourceDivisionId = samePlayerProjection ? cover.division_id : transfer?.original_division !== void 0 ? transfer.original_division_id : transfer?.division_id;
     if (transfer?.cover_position !== position || !transfer.registration_id || !transfer.event_id || transfer.email !== void 0 && !norm(transfer.email) || cover.division_id && String(cover.division_id) !== String(sourceDivisionId) || !cover.division_id && cover.division !== sourceDivision) return null;
     return {
       ...cover,
@@ -386,6 +387,7 @@ function registrationDivisionKey(registration, divisions = []) {
 }
 
 // src/utils/eventFinanceReconciliation.js
+var norm2 = (value) => String(value || "").trim().toLowerCase();
 var fullyRefundedForAnotherRegistration = (payment, reg, refunds) => {
   const entryRefunds = refunds.filter((refund) => refund.payment_id === payment.id && isEntryFeeRefund(refund, payment));
   if (entryRefunds.some((refund) => refund.event_registration_id === reg.id)) return false;
@@ -398,7 +400,7 @@ function findWithdrawnOriginalPayment(payments, reg, refunds) {
   const refund = refunds.find((row) => row.event_registration_id === reg.id && row.status !== "failed" && normalizePaymentMetadata(row.metadata).cover_type !== "license" && originals.has(row.payment_id));
   return refund ? originals.get(refund.payment_id) : null;
 }
-function findFinancePayment(payments, reg, refunds = []) {
+function findFinancePayment(payments, reg, refunds = [], registrations = []) {
   const withdrawnOriginal = findWithdrawnOriginalPayment((payments || []).filter((p) => p.status === "success"), reg, refunds);
   if (withdrawnOriginal) return withdrawnOriginal;
   const candidates = (payments || []).filter((p) => {
@@ -418,7 +420,11 @@ function findFinancePayment(payments, reg, refunds = []) {
   const strict = latest(candidates.filter((p) => paymentStrictlyCoversRegistration(p, reg)));
   if (strict) return strict;
   if (reg.status === "withdrawn" || reg.payment_status === "pending") return null;
-  return findPaymentForRegistration(candidates, reg);
+  const email = norm2(reg.email);
+  const division = norm2(reg.division || reg.class_name);
+  const hasOtherDivision = email && registrations.some((other) => other.id !== reg.id && String(other.event_id) === String(reg.event_id) && norm2(other.email) === email && !["withdrawn", "cancelled"].includes(norm2(other.status)) && (other.division_id && reg.division_id ? other.division_id !== reg.division_id : norm2(other.division || other.class_name) !== division));
+  const fallback = hasOtherDivision ? candidates.filter((payment) => paymentMatchesRegistration(payment, reg)) : candidates;
+  return findPaymentForRegistration(fallback, reg);
 }
 
 // src/utils/registrationFinance.js
@@ -470,7 +476,7 @@ function summarizeRegistrationFinance(rows, { interimPaid = 0, refundFundingAdju
 }
 
 // src/utils/eventSettlement.js
-var norm2 = (value) => String(value || "").trim().toLowerCase();
+var norm3 = (value) => String(value || "").trim().toLowerCase();
 var money2 = (value) => Math.round(((Number(value) || 0) + Number.EPSILON) * 100) / 100;
 var positive = (value) => Math.max(0, money2(value));
 var sum = (rows) => money2(rows.reduce((total2, row) => total2 + Number(row.amount || 0), 0));
@@ -480,27 +486,27 @@ var refsFor = (payment) => {
 };
 function activeSettlementRegistrations(registrations = [], divisions = []) {
   const selected = /* @__PURE__ */ new Map();
-  const score = (r) => (norm2(r.payment_status) === "paid" ? 100 : 0) + (r.partner_email || r.partner_name ? 10 : 0) + new Date(r.created_at || 0).getTime() / 1e15;
+  const score = (r) => (norm3(r.payment_status) === "paid" ? 100 : 0) + (r.partner_email || r.partner_name ? 10 : 0) + new Date(r.created_at || 0).getTime() / 1e15;
   for (const reg of registrations) {
-    if (["withdrawn", "cancelled"].includes(norm2(reg.status))) continue;
-    const key = `${norm2(reg.email) || reg.id}::${registrationDivisionKey(reg, divisions)}`;
+    if (["withdrawn", "cancelled"].includes(norm3(reg.status))) continue;
+    const key = `${norm3(reg.email) || reg.id}::${registrationDivisionKey(reg, divisions)}`;
     if (!selected.has(key) || score(reg) > score(selected.get(key))) selected.set(key, reg);
   }
   return [...selected.values()];
 }
 function collectionRecipient(payment) {
-  if (norm2(payment?.payment_method) === "paystack" && !isExplicitAdminMarkedPayment(payment)) return "4m";
-  const recipient = norm2(normalizePaymentMetadata(payment?.metadata).collection_recipient);
+  if (norm3(payment?.payment_method) === "paystack" && !isExplicitAdminMarkedPayment(payment)) return "4m";
+  const recipient = norm3(normalizePaymentMetadata(payment?.metadata).collection_recipient);
   if (recipient === "4m") return "4m";
   if (["organiser", "club"].includes(recipient)) return "organiser";
-  return norm2(payment?.payment_method) === "paystack" ? "4m" : null;
+  return norm3(payment?.payment_method) === "paystack" ? "4m" : null;
 }
 function completedOrganiserPayouts(rows = []) {
   const seen = /* @__PURE__ */ new Set();
   return rows.filter((row) => {
-    if (row.status && !["paid", "success", "processed", "completed"].includes(norm2(row.status))) return false;
+    if (row.status && !["paid", "success", "processed", "completed"].includes(norm3(row.status))) return false;
     if (positive(row.amount) <= 0) return false;
-    const key = row.request_id || row.id || row.reference && norm2(row.reference);
+    const key = row.request_id || row.id || row.reference && norm3(row.reference);
     if (key && seen.has(key)) return false;
     if (key) seen.add(key);
     return true;
@@ -510,19 +516,19 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   refunds = refunds.map((r) => ({ ...r, metadata: normalizePaymentMetadata(r.metadata) }));
   const issues = [];
   const referenceLinks = event.organiser_settlement_confirmation?.receipt_links || [];
-  const eligible = payments.filter((p) => !p.is_test && !normalizePaymentMetadata(p.metadata).is_test && norm2(p.payment_type) === "event_entry_fee" && !isLicensePaymentRow(p) && !isCompedEntryPayment(p)).map((p) => {
+  const eligible = payments.filter((p) => !p.is_test && !normalizePaymentMetadata(p.metadata).is_test && norm3(p.payment_type) === "event_entry_fee" && !isLicensePaymentRow(p) && !isCompedEntryPayment(p)).map((p) => {
     const link = referenceLinks.find((link2) => link2.payment_id === p.id);
     return { ...p, metadata: { ...normalizePaymentMetadata(p.metadata), ...link ? { paystack_ref: link.reference } : {} } };
   });
   const verified = new Map([...verification?.receipts || [], ...verification?.reversals || []].map((r) => [r.reference, r]));
   const denied = new Set((verification?.non_receipts || []).map((r) => r.reference));
-  const success = eligible.filter((p) => (["success", "refunded"].includes(norm2(p.status)) || verified.has(p.reference)) && !denied.has(p.reference)).map((p) => ({ ...p, status: "success" }));
+  const success = eligible.filter((p) => (["success", "refunded"].includes(norm3(p.status)) || verified.has(p.reference)) && !denied.has(p.reference)).map((p) => ({ ...p, status: "success" }));
   const groups = /* @__PURE__ */ new Map();
   for (const payment of success) {
     const aliases = [...refsFor(payment)].filter((ref) => ref !== payment.reference);
     let reference = aliases.find((ref) => verified.has(ref) || success.some((p) => p.reference === ref && !isExplicitAdminMarkedPayment(p))) || aliases.find((ref) => /^T\d{10,}$/.test(ref)) || payment.reference || payment.id;
-    if (norm2(payment.payment_method) === "paystack" && isExplicitAdminMarkedPayment(payment) && reference === payment.reference) {
-      const original = success.find((p) => !isExplicitAdminMarkedPayment(p) && norm2(p.payment_method) === "paystack" && !isDivisionSwitchPayment(p) && registrations.some((reg) => paymentMatchesRegistration(payment, reg) && paymentMatchesRegistration(p, reg)));
+    if (norm3(payment.payment_method) === "paystack" && isExplicitAdminMarkedPayment(payment) && reference === payment.reference) {
+      const original = success.find((p) => !isExplicitAdminMarkedPayment(p) && norm3(p.payment_method) === "paystack" && !isDivisionSwitchPayment(p) && registrations.some((reg) => paymentMatchesRegistration(payment, reg) && paymentMatchesRegistration(p, reg)));
       if (!original) {
         issues.push(`Link the original Paystack reference: ${payment.reference || payment.id}`);
         continue;
@@ -585,12 +591,12 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
       });
     }
     rows.push(...linked);
-    rows.sort((a, b) => Number(norm2(b.status) === "processed") - Number(norm2(a.status) === "processed"));
+    rows.sort((a, b) => Number(norm3(b.status) === "processed") - Number(norm3(a.status) === "processed"));
     receipt.refunded = 0;
     receipt.reserved = 0;
     for (const row of rows) {
       if (isLicenseRefund(row, paymentById.get(row.payment_id))) continue;
-      const status = norm2(row.status);
+      const status = norm3(row.status);
       if (!["processed", "pending", "processing", "needs-attention", "needs_attention"].includes(status) && !(status === "failed" && normalizePaymentMetadata(row.metadata).verified_switch_reservation === true)) continue;
       const key = row.paystack_refund_id ? `provider-${row.paystack_refund_id}` : row.id;
       if (key && usedRefunds.has(key)) continue;
@@ -598,7 +604,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
       const available2 = positive(receipt.amount - receipt.refunded - receipt.reserved);
       if (positive(row.amount) > available2) issues.push(`Refunds exceed entry receipt: ${receipt.reference}`);
       const amount = Math.min(positive(row.amount), available2);
-      const fundedBy = norm2(normalizePaymentMetadata(row.metadata).refund_funded_by) || receipt.recipient;
+      const fundedBy = norm3(normalizePaymentMetadata(row.metadata).refund_funded_by) || receipt.recipient;
       const item = { ...row, amount, receipt, fundedBy };
       if (status === "processed") {
         processedRefundRows.push(item);
@@ -612,7 +618,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
     receipt.unallocatedCredit = Math.min(receipt.unallocatedCredit, positive(receipt.net));
   }
   for (const refund of refunds) {
-    if (norm2(refund.status) === "failed" && normalizePaymentMetadata(refund.metadata).verified_switch_reservation !== true || isLicenseRefund(refund, paymentById.get(refund.payment_id))) continue;
+    if (norm3(refund.status) === "failed" && normalizePaymentMetadata(refund.metadata).verified_switch_reservation !== true || isLicenseRefund(refund, paymentById.get(refund.payment_id))) continue;
     const key = refund.paystack_refund_id ? `provider-${refund.paystack_refund_id}` : refund.id;
     if (!usedRefunds.has(key)) issues.push(`Entry refund has no collected receipt: ${refund.id}`);
   }
@@ -626,7 +632,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   }
   const invoices = active.map((reg) => {
     const comped = registrationIsCompedEntry(reg, payments);
-    const payment = findFinancePayment(success, reg, refunds);
+    const payment = findFinancePayment(success, reg, refunds, active);
     const fallback = entryFeeForRegistration ? entryFeeForRegistration(reg) : resolveRegistrationDivision(reg, divisions)?.entry_fee ?? reg.tournament_divisions?.entry_fee ?? event.category_fees?.[reg.division] ?? event.entry_fee ?? 0;
     const originalAmount = positive(getRegistrationEntryFeePaid(payment, reg, fallback));
     const switchReceipts = /* @__PURE__ */ new Map();
@@ -646,11 +652,11 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   });
   let paid4M = 0, paidClub = 0, pendingCount = 0, pendingAmount = 0;
   const available = new Map(receiptRows.map((r) => [r.reference, positive(r.net - r.unallocatedCredit)]));
-  const priority = (invoice) => receiptRows.some((r) => norm2(r.gateway?.payer_email || r.metadata?.email) === norm2(invoice.registration.email)) ? 1 : 0;
+  const priority = (invoice) => receiptRows.some((r) => norm3(r.gateway?.payer_email || r.metadata?.email) === norm3(invoice.registration.email)) ? 1 : 0;
   const allocations = [...invoices].sort((a, b) => priority(b) - priority(a)).map(({ originalPaymentId, originalAmount, switchReceipts, ...invoice }) => {
     const reg = invoice.registration;
     if (invoice.comped) return { ...invoice, holder: "comped" };
-    const onlyEntryForEmail = invoices.filter((i) => norm2(i.registration.email) === norm2(reg.email)).length === 1;
+    const onlyEntryForEmail = invoices.filter((i) => norm3(i.registration.email) === norm3(reg.email)).length === 1;
     const matches = receiptRows.filter((r) => {
       if (isDivisionSwitchPayment(r)) return switchReceipts.has(r.reference);
       if (switchReceipts.size && originalPaymentId) return r.paymentIds.includes(originalPaymentId);
@@ -682,14 +688,14 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
     const reserved = sum(refundsForEntry(reservedRefundRows));
     remaining = positive(remaining - returned - reserved);
     const holder = remaining > 0 ? "pending" : shares.some((s) => s.receipt.recipient === "organiser") ? "club" : shares.some((s) => !s.receipt.recipient) ? "unconfirmed" : "4m";
-    if (remaining > 0 && norm2(reg.payment_status) !== "refunded") {
+    if (remaining > 0 && norm3(reg.payment_status) !== "refunded") {
       pendingCount++;
       pendingAmount = money2(pendingAmount + remaining);
     } else if (shares.length) {
       if (holder === "club") paidClub++;
       else if (holder === "4m") paid4M++;
     }
-    if (remaining > 0 && norm2(reg.payment_status) === "paid" && !findExpectedEntryPayment(payments, reg)) issues.push(`Paid entry has no fully allocated receipt: ${reg.full_name || reg.email || reg.id}`);
+    if (remaining > 0 && norm3(reg.payment_status) === "paid" && !findExpectedEntryPayment(payments, reg)) issues.push(`Paid entry has no fully allocated receipt: ${reg.full_name || reg.email || reg.id}`);
     return {
       ...invoice,
       holder,
@@ -698,15 +704,15 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
       shares,
       refunded: returned,
       refundPending: reserved,
-      outstanding: norm2(reg.payment_status) === "refunded" ? 0 : remaining
+      outstanding: norm3(reg.payment_status) === "refunded" ? 0 : remaining
     };
   });
   const grossEntryFees = sum(receiptRows);
   const entryFeesRefunded = sum(processedRefundRows);
   const refundReserve = sum(reservedRefundRows);
   const collected4M = sum(receiptRows.filter((r) => r.recipient === "4m"));
-  const collectedManual = sum(receiptRows.filter((r) => r.recipient === "4m" && norm2(r.payment_method) !== "paystack"));
-  const paystackCollected = sum(receiptRows.filter((r) => r.recipient === "4m" && norm2(r.payment_method) === "paystack"));
+  const collectedManual = sum(receiptRows.filter((r) => r.recipient === "4m" && norm3(r.payment_method) !== "paystack"));
+  const paystackCollected = sum(receiptRows.filter((r) => r.recipient === "4m" && norm3(r.payment_method) === "paystack"));
   const collectedOrganiser = sum(receiptRows.filter((r) => r.recipient === "organiser"));
   const unconfirmedCollected = sum(receiptRows.filter((r) => !r.recipient));
   const unallocatedCredit4M = money2(receiptRows.filter((r) => r.recipient === "4m").reduce((total2, r) => total2 + r.unallocatedCredit, 0));
@@ -718,8 +724,8 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   }, 0));
   const current = summarizeRegistrationFinance(allocations.map(registrationFinanceAmounts), { interimPaid, refundFundingAdjustment });
   const activeShares = allocations.flatMap((a) => a.shares || []);
-  const currentManual = money2(activeShares.filter((s) => s.receipt.recipient === "4m" && norm2(s.receipt.payment_method) !== "paystack").reduce((n, s) => n + s.amount, 0));
-  const currentPaystack = money2(activeShares.filter((s) => s.receipt.recipient === "4m" && norm2(s.receipt.payment_method) === "paystack").reduce((n, s) => n + s.amount, 0));
+  const currentManual = money2(activeShares.filter((s) => s.receipt.recipient === "4m" && norm3(s.receipt.payment_method) !== "paystack").reduce((n, s) => n + s.amount, 0));
+  const currentPaystack = money2(activeShares.filter((s) => s.receipt.recipient === "4m" && norm3(s.receipt.payment_method) === "paystack").reduce((n, s) => n + s.amount, 0));
   const unallocatedCash4M = positive(sum(receiptRows.filter((r) => r.recipient === "4m").map((r) => ({ amount: r.net }))) - current.collected4M);
   const historyIssues = [];
   const currentIssues = issues.filter((issue) => {
@@ -765,7 +771,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
     payoutRows,
     billedTierBreakdown: [...tiers.values()].sort((a, b) => a.rate - b.rate),
     compedEntries: invoices.filter((i) => i.comped).length,
-    withdrawnCount: registrations.filter((r) => ["withdrawn", "cancelled"].includes(norm2(r.status))).length,
+    withdrawnCount: registrations.filter((r) => ["withdrawn", "cancelled"].includes(norm3(r.status))).length,
     licenseRevenue4M: sum(payments.filter((p) => !p.is_test && !normalizePaymentMetadata(p.metadata).is_test && p.status === "success" && isLicensePaymentRow(p))),
     licenseRefunds: sum(refunds.filter((r) => r.status === "processed" && isLicenseRefund(r, paymentById.get(r.payment_id)))),
     receiptRows,
@@ -806,14 +812,14 @@ function buildEventSettlements({ events = [], registrations = [], participants =
 
 // src/utils/registrationLicense.js
 function resolveRegistrationLicenseCategory(email, eventId, player, eventPayments = []) {
-  const norm4 = (email || "").toLowerCase().trim();
-  if (!norm4) return "none";
+  const norm5 = (email || "").toLowerCase().trim();
+  if (!norm5) return "none";
   if (player?.event_license?.event_id === Number(eventId)) return player.event_license.full ? "full" : player.event_license.temporary ? "temp" : "none";
   for (const pay of eventPayments) {
     if (pay?.status && pay.status !== "success") continue;
     const covers = pay?.metadata?.covers || [];
     const cover = covers.find(
-      (c) => c.type === "license" && (c.email || "").toLowerCase().trim() === norm4
+      (c) => c.type === "license" && (c.email || "").toLowerCase().trim() === norm5
     );
     if (cover) return cover.license === "full" ? "full" : "temp";
   }
@@ -828,7 +834,7 @@ function resolveRegistrationLicenseCategory(email, eventId, player, eventPayment
 }
 
 // src/utils/eventFinanceSummary.js
-var norm3 = (value) => String(value || "").trim().toLowerCase();
+var norm4 = (value) => String(value || "").trim().toLowerCase();
 var SUMMARY_FIELDS = [
   "basis",
   "activeEntries",
@@ -854,7 +860,7 @@ function buildFinanceOverviewSummaries(source) {
     const counted = /* @__PURE__ */ new Set();
     const counts = { full: 0, temp: 0, none: 0 };
     for (const row of rows) {
-      const identity = is_manual ? norm3(row.email) : row.profile_id || norm3(row.full_name);
+      const identity = is_manual ? norm4(row.email) : row.profile_id || norm4(row.full_name);
       if (!identity || counted.has(identity)) continue;
       counted.add(identity);
       const lic = is_manual || row.profile_id ? eligibility.get(`${id}:${identity}`) : null;

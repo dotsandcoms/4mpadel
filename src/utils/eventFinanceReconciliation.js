@@ -1,9 +1,11 @@
 import {
     findPaymentForRegistration, getRegistrationEntryFeePaid, isLicensePaymentRow,
-    isCompedEntryPayment, isEntryFeeRefund, normalizePaymentMetadata, paymentStrictlyCoversRegistration,
+    isCompedEntryPayment, isEntryFeeRefund, normalizePaymentMetadata, paymentMatchesRegistration, paymentStrictlyCoversRegistration,
     hasVerifiedEntryTransfer, hasVerifiedPaymentEntryTransfers, isDivisionSwitchPayment, verifiedDivisionSwitchAmount,
 } from './paymentRegistrationMatch.js';
 import { fetchAllRows } from './fetchAllRows.js';
+
+const norm = value => String(value || '').trim().toLowerCase();
 
 const fullyRefundedForAnotherRegistration = (payment, reg, refunds) => {
     const entryRefunds = refunds.filter((refund) => refund.payment_id === payment.id
@@ -23,7 +25,7 @@ function findWithdrawnOriginalPayment(payments, reg, refunds) {
 }
 
 // Financial reports need an exact original entry link for a transferred checkout.
-export function findFinancePayment(payments, reg, refunds = []) {
+export function findFinancePayment(payments, reg, refunds = [], registrations = []) {
     const withdrawnOriginal = findWithdrawnOriginalPayment((payments || []).filter(p => p.status === 'success'), reg, refunds);
     if (withdrawnOriginal) return withdrawnOriginal;
     const candidates = (payments || []).filter((p) => {
@@ -50,13 +52,23 @@ export function findFinancePayment(payments, reg, refunds = []) {
     if (strict) return strict;
     // An unpaid withdrawn row cannot borrow a different division's payment.
     if (reg.status === 'withdrawn' || reg.payment_status === 'pending') return null;
-    return findPaymentForRegistration(candidates, reg);
+    // The email-only move fallback would borrow the newer checkout when the
+    // same player has another active entry in the original division.
+    const email = norm(reg.email);
+    const division = norm(reg.division || reg.class_name);
+    const hasOtherDivision = email && registrations.some(other => other.id !== reg.id
+        && String(other.event_id) === String(reg.event_id) && norm(other.email) === email
+        && !['withdrawn', 'cancelled'].includes(norm(other.status))
+        && (other.division_id && reg.division_id ? other.division_id !== reg.division_id
+            : norm(other.division || other.class_name) !== division));
+    const fallback = hasOtherDivision ? candidates.filter(payment => paymentMatchesRegistration(payment, reg)) : candidates;
+    return findPaymentForRegistration(fallback, reg);
 }
 
 export function buildFinanceAllocations(registrations, payments, refunds = []) {
     const byPayment = new Map();
     for (const reg of registrations) {
-        const original = findWithdrawnOriginalPayment(payments, reg, refunds) || findFinancePayment(payments, reg, refunds);
+        const original = findWithdrawnOriginalPayment(payments, reg, refunds) || findFinancePayment(payments, reg, refunds, registrations);
         const topUps = payments.filter(payment => verifiedDivisionSwitchAmount(payment, reg) > 0);
         for (const payment of [original, ...topUps]) {
             if (!payment || isLicensePaymentRow(payment) || isCompedEntryPayment(payment)) continue;
