@@ -45,10 +45,11 @@ function findEntryCover(metadata: PaymentMetadata, reg: BalanceRegistration, eve
     if (String(cover.event_id ?? paymentEventId ?? eventId) !== String(eventId)) continue;
     if (transfer) {
       const hasOriginalDivision = transfer.original_division !== undefined || transfer.original_division_id !== undefined;
-      const legacySamePlayer = !hasOriginalDivision && norm(transfer.email) && norm(transfer.email) === norm(cover.email);
-      const sourceMatches = legacySamePlayer || (cover.division_id
-        ? cover.division_id === (hasOriginalDivision ? transfer.original_division_id : transfer.division_id)
-        : cover.division === (transfer.original_division ?? transfer.division));
+      // Older verified projections recorded only the destination. When the
+      // source is present, verify that it still identifies the original cover.
+      const sourceMatches = !hasOriginalDivision || (cover.division_id
+        ? cover.division_id === transfer.original_division_id
+        : cover.division === transfer.original_division);
       if (sourceMatches && transfer.cover_position === position && reg.id && transfer.registration_id === reg.id
         && eventId != null && String(transfer.event_id) === String(eventId)
         && norm(reg.email) && (transfer.email === undefined || norm(transfer.email) === norm(reg.email))

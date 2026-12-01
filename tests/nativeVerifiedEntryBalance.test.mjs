@@ -47,6 +47,12 @@ test('a moved slot keeps the original recorded credit under the attested current
     verified_entry_transfers: [{ ...transfer, division_id: null, division: target.name }] } };
   assert.equal(entryBalance(event, target, { ...moved, division_id: null }, [legacy]).paid, 400);
   assert.equal(entryBalance(event, target, { ...moved, division_id: null, division: 'Other' }, [legacy]).known, false);
+
+  const redactedTransfer = { cover_position: transfer.cover_position, registration_id: moved.id, event_id: moved.event_id,
+    division_id: target.id, division: target.name, original_division_id: division.id, original_division: division.name };
+  const withTransfer = row => ({ ...movedPayment, metadata: { ...movedPayment.metadata, verified_entry_transfers: [row] } });
+  assert.equal(entryBalance(event, target, moved, [withTransfer(redactedTransfer)]).paid, 400);
+  assert.equal(entryBalance(event, target, moved, [withTransfer({ ...redactedTransfer, original_division_id: 'wrong-source' })]).known, false);
 });
 
 test('privacy-redacted receipts still prove the original allocation for only the exact current slot', () => {
