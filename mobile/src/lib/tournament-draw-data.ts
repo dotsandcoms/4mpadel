@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { rankedinEventId, type EventDrawStatus } from './event-draws';
+import { PUBLIC_NATIVE_DRAW_STATUSES, rankedinEventId, type EventDrawStatus } from './event-draws';
 import { nativeDrawSections, publishedDrawChoices, rankedinDrawSections, type DrawChoice } from './tournament-draw';
 import type { EventDetail } from './events';
 import type { RankedPlayer } from './event-teams';
@@ -26,7 +26,7 @@ export async function fetchTournamentDrawChoices(event: EventDetail, source: Eve
   }
   if (source !== 'native') return [];
   const { data, error } = await supabase.from('draws').select('id,division_id,draw_kind,tournament_divisions(name)')
-    .eq('event_id', event.id).in('status', ['published', 'in_progress', 'completed']).order('created_at');
+    .eq('event_id', event.id).in('status', PUBLIC_NATIVE_DRAW_STATUSES).order('created_at');
   if (error) throw error;
   const choices = (data || []).map(d => {
     const division = Array.isArray(d.tournament_divisions) ? d.tournament_divisions[0] : d.tournament_divisions;

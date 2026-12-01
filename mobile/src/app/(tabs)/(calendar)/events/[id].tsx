@@ -45,7 +45,8 @@ function EventContent() {
   const rankedinChoice = /^[1-9]\d*(?::[1-9]\d*)?$/;
   const divisionId = division && (uuid.test(division) || drawSource === 'rankedin' && rankedinChoice.test(division)) ? division : undefined;
   const matchId = match && (uuid.test(match) || drawSource === 'rankedin' && /^[1-9]\d*$/.test(match)) ? match : undefined;
-  const preferNativeDraw = drawSource === 'native' || drawSource !== 'rankedin' && !!(divisionId && uuid.test(divisionId) || matchId && uuid.test(matchId));
+  const requestedDrawSource = drawSource === 'rankedin' ? 'rankedin'
+    : drawSource === 'native' || (divisionId && uuid.test(divisionId)) || (matchId && uuid.test(matchId)) ? 'native' : undefined;
   const drawChoiceId = drawChoice && (uuid.test(drawChoice) || drawSource === 'rankedin' && rankedinChoice.test(drawChoice)) ? drawChoice : undefined;
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -83,7 +84,7 @@ function EventContent() {
       const divs = row.is_manual && !row.is_weekly ? await fetchDivisions(row.id) : [];
       if (current !== request.current) return;
       setEvent(row); setDivisions(divs);
-      const publicResults = await Promise.allSettled([row.is_manual ? fetchPublicEntries(row.id) : Promise.resolve([]), fetchEventOrganisation(row.organisation_id), fetchDrawStatus(row, preferNativeDraw), fetchEventPlayerRankings()]);
+      const publicResults = await Promise.allSettled([row.is_manual ? fetchPublicEntries(row.id) : Promise.resolve([]), fetchEventOrganisation(row.organisation_id), fetchDrawStatus(row, requestedDrawSource), fetchEventPlayerRankings()]);
       if (current !== request.current) return;
       if (publicResults[0].status === 'fulfilled') setEntries(publicResults[0].value);
       if (publicResults[1].status === 'fulfilled') setOrganisation(publicResults[1].value);
@@ -104,7 +105,7 @@ function EventContent() {
       } catch { if (current === request.current) setAccountError('Could not refresh your schedule and entries. Pull down to retry.'); }
     } catch (e) { if (current === request.current) setError(e instanceof Error ? e.message : 'Could not load this event.'); }
     finally { if (current === request.current) setLoading(false); }
-  }, [id, divisionId, matchId, drawSource]);
+  }, [id, divisionId, matchId, requestedDrawSource]);
   useFocusEffect(useCallback(() => {
     void load();
     const sub = AppState.addEventListener('change', state => { if (state === 'active') void load(); });

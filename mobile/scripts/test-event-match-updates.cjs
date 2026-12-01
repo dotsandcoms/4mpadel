@@ -7,19 +7,28 @@ const catalog=choices=>({eventId:event.id,choices,warning:null});
 const match=(id,patch={})=>({id,round:1,order:1,one:{players:[{name:'A'}],placeholder:null},two:{players:[{name:'B'}],placeholder:null},start:null,court:null,status:'Final score',completed:true,scores:[[6,4],[6,3]],summary:false,winner:1,...patch});
 const sections=matches=>[{id:'draw',name:'Main draw',rounds:[{id:'final',name:'Final',matches}]}];
 function setup({choices={},draw=async()=>({sections:[],stale:false}),rejectSources=[]}={}){const calls=[];const model=load('src/lib/event-match-updates.ts',{'./event-draws':{rankedinEventId:e=>e.rankedin_id||null},'./tournament-draw-data':{fetchTournamentDrawChoices:async(e,source)=>{calls.push(['choices',e.id,source]);if(rejectSources.includes(source))throw Error('offline');return choices[source]||[];},fetchTournamentDraw:async(e,source,c,people)=>{calls.push(['draw',e.id,source,c.id]);return draw(e,source,c,people);}}});return {model,calls};}
-test('a hybrid event discovers only published choices for this event and includes both sources in the first batch',async()=>{
+test('a 4M event with published native fixtures keeps Activity on that exact source',async()=>{
  const s=setup({choices:{native:[choice('n1','native'),choice('n2','native')],rankedin:[choice('r1'),choice('r2')]}});
- const c=await s.model.fetchMatchUpdateCatalog(event);assert.equal(c.eventId,521);assert.deepEqual(Array.from(c.choices,x=>x.key),['native:n1','rankedin:r1','native:n2','rankedin:r2']);
+ const c=await s.model.fetchMatchUpdateCatalog(event);assert.equal(c.eventId,521);assert.deepEqual(Array.from(c.choices,x=>x.key),['native:n1','native:n2']);
+ assert.deepEqual(s.calls,[['choices',521,'native']]);
+});
+test('historical Activity falls back to RankedIn when no native draw is published; imports read it directly',async()=>{
+ const s=setup({choices:{rankedin:[choice('r1')]}});
+ assert.deepEqual(Array.from((await s.model.fetchMatchUpdateCatalog(event)).choices,x=>x.key),['rankedin:r1']);
  assert.deepEqual(s.calls,[['choices',521,'native'],['choices',521,'rankedin']]);
+ s.calls.length=0;
+ await s.model.fetchMatchUpdateCatalog({...event,is_manual:false});
+ assert.deepEqual(s.calls,[['choices',521,'rankedin']]);
 });
 test('an event without a RankedIn identity never makes a RankedIn request',async()=>{const s=setup();await s.model.fetchMatchUpdateCatalog({...event,rankedin_id:null});assert.equal(s.calls.length,1);assert.equal(s.calls[0][2],'native');});
 test('hidden, code-protected, unapproved and unknown visibility events are rejected before any reader runs',async()=>{
  const s=setup();for(const patch of [{id:-1},{is_visible:false},{is_visible:undefined},{registration_access:'code'},{registration_access:'private'},{sanction_status:'pending'}])await assert.rejects(s.model.fetchMatchUpdateCatalog({...event,...patch}),/unavailable/);assert.equal(s.calls.length,0);
 });
 test('a catalog from another event cannot be applied to this event',async()=>{const s=setup();await assert.rejects(s.model.fetchMatchUpdateBatch(event,[],{...catalog([choice('r1')]),eventId:999}),/different event/);assert.equal(s.calls.length,0);});
-test('one failing source is reported without discarding another source; both failing is an error',async()=>{
- const s=setup({choices:{rankedin:[choice('r1')]},rejectSources:['native']});const c=await s.model.fetchMatchUpdateCatalog(event);assert.equal(c.choices.length,1);assert.match(c.warning,/4M/);
- await assert.rejects(setup({rejectSources:['native','rankedin']}).model.fetchMatchUpdateCatalog(event),/could not load/);
+test('publication lookup failure reports a retry instead of serving a potentially stale source',async()=>{
+ const s=setup({choices:{rankedin:[choice('r1')]},rejectSources:['native']});
+ await assert.rejects(s.model.fetchMatchUpdateCatalog(event),/could not load/);
+ assert.deepEqual(s.calls,[['choices',521,'native']]);
 });
 test('batches issue at most two draw requests and advance without losing later choices',async()=>{
  let active=0,max=0;const s=setup({draw:async(e,source,c)=>{active++;max=Math.max(max,active);await Promise.resolve();active--;return {sections:sections([match(c.id)]),stale:false};}});

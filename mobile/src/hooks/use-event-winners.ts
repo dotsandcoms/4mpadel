@@ -33,7 +33,7 @@ export function useEventWinners(eventId: number) {
           if (!event) { setState({ event: null, loading: false, error: false }); return; }
           setState({ event, loading: false, error: false, detailsLoading: true });
           const results = event.resultDivisions ?? (event.resultHighlight ? [event.resultHighlight] : []);
-          const detailsKey = `winner-details:v1:${eventId}:${results.map(resultHighlightKey).join(':')}`;
+          const detailsKey = `winner-details:v2:${eventId}:${event.resultSource || ''}:${results.map(resultHighlightKey).join(':')}`;
           const details = await homeFeedCache.load(key, detailsKey, 300000, () => fetchEventWinnerDetails(event!), attempt > 0);
           if (active && generation === version && details) setState({ event: { ...event, resultDivisions: details.results }, loading: false, error: false, detailsLoading: false, detailsError: details.warning });
         } catch {

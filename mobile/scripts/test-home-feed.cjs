@@ -341,6 +341,57 @@ test('a reopened winners sheet scopes its reads to one visible event and surface
   assert.ok(calls.every(row => row[0] === 'calendar'));
 });
 
+test('Home and the winners sheet use exact final results for published 4M events and keep historical imports readable', async () => {
+  const events = [
+    { id: 11, start_date: '2026-11-20', is_manual: true, rankedin_id: '75153' },
+    { id: 12, start_date: '2026-11-19', is_manual: true, rankedin_id: '75155' },
+    { id: 13, start_date: '2026-11-18', is_manual: false, rankedin_id: '75157' },
+    { id: 14, start_date: '2026-11-17', is_manual: true, registration_access: 'code' },
+    { id: 15, start_date: '2026-11-16', is_manual: true, rankedin_id: '75159' },
+  ];
+  const main = { id: 'main', event_id: 11, draw_kind: 'main', status: 'completed', tournament_divisions: { name: 'Open' } };
+  const final = { draw_id: 'main', stage: 'knockout', round_label: 'Final', status: 'completed', entry_one_id: 'one', entry_two_id: 'two', winner_entry_id: 'two' };
+  const tables = {
+    calendar: events,
+    draws: [main, { ...main, id: 'silver', draw_kind: 'silver' }, { ...main, id: 'private', event_id: 12, status: 'draft' },
+      { ...main, id: 'code', event_id: 14 }, { ...main, id: 'unfinished', event_id: 15, status: 'in_progress' }],
+    draw_matches: [final, { ...final, draw_id: 'silver' }, { ...final, stage: 'placement' }],
+    draw_entries: [{ id: 'one', draw_id: 'main', player_one_name: 'Sam', player_two_name: 'Jo' }, { id: 'two', draw_id: 'main', player_one_name: 'Ava', player_two_name: 'Mia' }],
+    rankedin_results_cache: events.map(event => ({ event_id: event.id, has_results: true, winners: [{ className: 'Archived Open', winners: 'Archived & Winners' }] })),
+  };
+  const calls = [];
+  const api = { from(table) {
+    let rows = tables[table] ?? [], single = false;
+    const query = { select() { return this; }, or() { return this; }, neq() { return this; }, order() { return this; }, limit() { return this; },
+      eq(field, value) { rows = rows.filter(row => row[field] === value); return this; },
+      in(field, values) { calls.push([table, field, Array.from(values)]); rows = rows.filter(row => values.includes(row[field])); return this; },
+      maybeSingle() { single = true; return this; },
+      then(resolve, reject) { return Promise.resolve({ data: single ? rows[0] ?? null : rows, error: null }).then(resolve, reject); },
+    };
+    return query;
+  } };
+  const native = { exports: {} };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/native-event-winners.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { module: native, exports: native.exports, require: id => id === './event-draws' ? load('src/lib/event-draws.ts') : load('src/lib/query-result.ts') });
+  const mod = { exports: {} };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/home.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { module: mod, exports: mod.exports, Date, Map, Set, require: id => id === '@/lib/supabase' ? { supabase: api }
+      : id === './home-results' ? { resultHighlights, resultPortraits } : id === './native-event-winners' ? native.exports : {} });
+
+  const recent = await mod.exports.fetchRecentResults(true);
+  assert.deepEqual(Array.from(recent, row => [row.id, row.winnerName]),
+    [[11, 'Ava & Mia'], [12, 'Archived & Winners'], [13, 'Archived & Winners'], [14, null], [15, null]]);
+  assert.equal(recent[0].resultDivisions[0].runnerUp, 'Sam & Jo');
+  assert.equal(recent[0].resultSource, 'native');
+  assert.equal(recent[2].resultSource, 'rankedin');
+  assert.ok(calls.some(row => row[0] === 'draws' && row[1] === 'event_id' && row[2].join() === '11,12,15'));
+  assert.ok(calls.some(row => row[0] === 'draw_matches' && row[1] === 'draw_id' && row[2].join() === 'main'));
+  assert.ok(calls.some(row => row[0] === 'rankedin_results_cache' && row[1] === 'event_id' && row[2].join() === '12,13'));
+  calls.length = 0;
+  assert.equal((await mod.exports.fetchEventWinners(11)).winnerName, 'Ava & Mia');
+  assert.equal(calls.some(row => row[0] === 'rankedin_results_cache'), false);
+});
+
 test('compact result cards open the all-winners sheet and keep full-results navigation separate', () => {
   const mod = { exports: {} }; let opened = 0, shown = 0;
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-feed.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
@@ -711,6 +762,17 @@ test('the winners sheet loads at most two draws at a time and skips ambiguous cl
   const ambiguous = await fetchEventWinnerDetails(event);
   assert.equal(ambiguous.results[0].final, undefined);
   assert.equal(draws, 4);
+});
+
+test('native winner details retain their 4M final link even with a historical RankedIn ID', async () => {
+  const fixture = scoreFixture();
+  const api = { from() { return { select() { return this; }, in() { return Promise.resolve({ data: [], error: null }); } }; } };
+  const { fetchEventWinnerDetails } = winnerDetailsModule({ api, draws: {
+    fetchTournamentDrawChoices: async (_event, source) => { assert.equal(source, 'native'); return [fixture.choice]; },
+    fetchTournamentDraw: async (_event, source) => { assert.equal(source, 'native'); return { sections: fixture.sections }; },
+  } });
+  const detail = await fetchEventWinnerDetails({ id: 523, is_manual: true, rankedin_id: '75991', resultSource: 'native', resultDivisions: [fixture.result] });
+  assert.equal(detail.results[0].final.source, 'native');
 });
 
 test('Final details opens that division and match rather than defaulting to Men’s Open', () => {

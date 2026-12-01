@@ -1,7 +1,7 @@
 import { trackEvent } from './analytics';
 import { supabase } from './supabase';
 import { featuredBackgroundSource, type CalendarEvent } from './home';
-import { loadEventDrawStatus } from './event-draws';
+import { loadEventDrawStatus, type EventDrawSource } from './event-draws';
 
 export type EventDetail = CalendarEvent & {
   rankedin_id?: string | null;
@@ -201,8 +201,8 @@ export async function fetchEventOrganisation(id?: string | null): Promise<EventO
   if (error) throw error;
   return data;
 }
-export async function fetchDrawStatus(event: EventDetail, preferNative = false) {
-  return loadEventDrawStatus(supabase, event, preferNative);
+export async function fetchDrawStatus(event: EventDetail, requestedSource?: EventDrawSource) {
+  return loadEventDrawStatus(supabase, event, requestedSource);
 }
 
 /** Same precedence as website imageUtils.getEventImage. */

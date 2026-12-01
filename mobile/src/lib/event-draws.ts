@@ -1,20 +1,21 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 type DrawEvent = { id: number; is_manual?: boolean | null; rankedin_id?: string | null; rankedin_url?: string | null };
+export type EventDrawSource = 'native' | 'rankedin';
 export type EventDrawStatus = {
-  source: 'native' | 'rankedin' | 'none';
+  source: EventDrawSource | 'none';
   hasDraw: boolean; hasResults: boolean; isFinished: boolean; isLive: boolean;
 };
+export const PUBLIC_NATIVE_DRAW_STATUSES = ['published', 'in_progress', 'completed'];
 
 /** Registration in 4M does not determine where the tournament's draw lives. */
 export function rankedinEventId(event: DrawEvent): string | null {
-  const id = event.rankedin_id?.trim();
+  const id = String(event.rankedin_id ?? '').trim();
   if (id && /^[1-9]\d*$/.test(id)) return id;
   return event.rankedin_url?.match(/^https?:\/\/(?:www\.)?rankedin\.com\/(?:[a-z-]+\/)?tournament\/([1-9]\d*)(?:[/?#]|$)/i)?.[1] ?? null;
 }
 
-export function eventDrawSource(event: DrawEvent, preferNative = false): EventDrawStatus['source'] {
-  if (preferNative && event.is_manual) return 'native';
+export function eventDrawSource(event: DrawEvent): EventDrawStatus['source'] {
   if (rankedinEventId(event)) return 'rankedin';
   return event.is_manual ? 'native' : 'none';
 }
@@ -25,16 +26,19 @@ export function hasPublishedRankedinDraw(classes: unknown): boolean {
 }
 
 /** Both clients consume the shared cache; no per-device provider requests. */
-export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'>, event: DrawEvent, preferNative = false): Promise<EventDrawStatus> {
-  const source = eventDrawSource(event, preferNative);
+export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'>, event: DrawEvent, requestedSource?: EventDrawSource): Promise<EventDrawStatus> {
+  const source = eventDrawSource(event);
   const empty = { source, hasDraw: false, hasResults: false, isFinished: false, isLive: false };
   if (source === 'none') return empty;
-  if (source === 'native') {
-    const { data, error } = await client.from('draws').select('id, status').eq('event_id', event.id).in('status', ['published', 'in_progress', 'completed']);
+  if (event.is_manual && (source === 'native' || requestedSource !== 'rankedin')) {
+    const { data, error } = await client.from('draws').select('id, status').eq('event_id', event.id).in('status', PUBLIC_NATIVE_DRAW_STATUSES);
     if (error) throw error;
-    const started = data.length ? await client.from('draw_matches').select('id', { count: 'exact', head: true }).in('draw_id', data.map(row => row.id)).in('status', ['in_progress', 'completed', 'walkover', 'retired']) : { count: 0, error: null };
-    if (started.error) throw started.error;
-    return { source, hasDraw: data.length > 0, hasResults: data.some(row => row.status === 'completed'), isFinished: data.length > 0 && data.every(row => row.status === 'completed'), isLive: (started.count ?? 0) > 0 };
+    const draws = data ?? [];
+    if (draws.length || source === 'native' || requestedSource === 'native') {
+      const started = draws.length ? await client.from('draw_matches').select('id', { count: 'exact', head: true }).in('draw_id', draws.map(row => row.id)).in('status', ['in_progress', 'completed', 'walkover', 'retired']) : { count: 0, error: null };
+      if (started.error) throw started.error;
+      return { source: 'native', hasDraw: draws.length > 0, hasResults: draws.some(row => row.status === 'completed'), isFinished: draws.length > 0 && draws.every(row => row.status === 'completed'), isLive: (started.count ?? 0) > 0 };
+    }
   }
   const id = rankedinEventId(event)!;
   const [summary, classes] = await Promise.all([

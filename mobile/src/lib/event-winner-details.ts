@@ -46,7 +46,7 @@ export function winnerProfiles(result: ResultHighlight, profiles: RankedPlayer[]
 export async function fetchEventWinnerDetails(event: CalendarEvent): Promise<{ results: ResultHighlight[]; warning: boolean }> {
   const results = event.resultDivisions ?? (event.resultHighlight ? [event.resultHighlight] : []);
   const names = [...new Set(results.flatMap(result => [...result.winners.map(player => player.name), ...runnerNames(result)]))];
-  const source = eventDrawSource(event);
+  const source = event.resultSource ?? eventDrawSource(event);
   let warning = false;
   const [people, catalog] = await Promise.allSettled([
     (async () => {

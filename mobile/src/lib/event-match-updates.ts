@@ -13,25 +13,22 @@ function requirePublicEvent(event: EventDetail) {
   if (!Number.isSafeInteger(event.id) || event.id <= 0 || event.is_visible !== true || event.registration_access && event.registration_access !== 'public'
     || event.sanction_status && event.sanction_status !== 'approved') throw new Error('Published match updates are unavailable for this event.');
 }
-const sourceLabel = (source: MatchUpdateChoice['source']) => source === 'native' ? '4M' : 'RankedIn';
-
 /** Read the same published choices as Draws/Results. Never infer a class from another event. */
 export async function fetchMatchUpdateCatalog(event: EventDetail): Promise<MatchUpdateCatalog> {
   requirePublicEvent(event);
-  const sources: MatchUpdateChoice['source'][] = ['native', ...(rankedinEventId(event) ? ['rankedin' as const] : [])];
-  const results = await Promise.allSettled(sources.map(source => fetchTournamentDrawChoices(event, source)));
-  const choices: MatchUpdateChoice[] = [], failed: string[] = [];
-  results.forEach((result, index) => {
-    const source = sources[index];
-    if (result.status === 'rejected') { failed.push(sourceLabel(source)); return; }
-    for (const choice of result.value) choices.push({ ...choice, source, key: `${source}:${choice.id}` });
-  });
-  if (failed.length === sources.length) throw new Error('Published matches could not load. Please retry.');
-  // Give each available source a place in the first batch of hybrid events.
-  choices.sort((a, b) => Number(a.source !== sources[0]) - Number(b.source !== sources[0]));
-  const firstOther = choices.findIndex(choice => choice.source !== choices[0]?.source);
-  if (firstOther > 1) choices.splice(1, 0, choices.splice(firstOther, 1)[0]);
-  return { eventId: event.id, choices: [...new Map(choices.map(choice => [choice.key, choice])).values()], warning: failed.length ? `${failed.join(' and ')} match updates could not refresh. Other published matches are shown.` : null };
+  const rankedinId = rankedinEventId(event);
+  try {
+    let source: MatchUpdateChoice['source'] = 'native';
+    let draws = event.is_manual ? await fetchTournamentDrawChoices(event, source) : [];
+    if (!draws.length && rankedinId) {
+      source = 'rankedin';
+      draws = await fetchTournamentDrawChoices(event, source);
+    }
+    const choices = draws.map(draw => ({ ...draw, source, key: `${source}:${draw.id}` }));
+    return { eventId: event.id, choices: [...new Map(choices.map(choice => [choice.key, choice])).values()], warning: null };
+  } catch {
+    throw new Error('Published matches could not load. Please retry.');
+  }
 }
 
 /** Only real published fixtures/results: omit empty future bracket slots and cancelled matches. */
