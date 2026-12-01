@@ -54,6 +54,23 @@ test('valid manually pinned bookings survive regeneration',()=>{
  const pin={...p.assignments[f.id],pinned:true};
  assert.deepEqual(generateTournamentSchedule(d,d.settings,{[f.id]:pin}).assignments[f.id],pin);
 });
+
+test('New Admin drops a pinned reservation when a pairing becomes an automatic advance', () => {
+    const data = sampleTournament();
+    const original = generateAdminSchedule(data, data.settings);
+    const [advanced, played, playable] = data.matches.filter(match => match.round_number === 1);
+    const pins = Object.fromEntries([advanced, played, playable].map(match => [match.id, {
+        ...original.assignments[match.id], pinned: true,
+    }]));
+    Object.assign(advanced, { status: 'walkover', winner_entry_id: advanced.entry_one_id, entry_two_id: null });
+    Object.assign(played, original.assignments[played.id], { status: 'completed', winner_entry_id: played.entry_one_id });
+
+    const rebuilt = generateAdminSchedule(data, data.settings, pins);
+    assert.equal(rebuilt.assignments[advanced.id], undefined);
+    assert.deepEqual(rebuilt.assignments[played.id], pins[played.id]);
+    assert.deepEqual(rebuilt.assignments[playable.id], pins[playable.id]);
+    assert.deepEqual(scheduleIssues({ ...rebuilt, playDays: data.playDays }), []);
+});
 test('inactive divisions do not add matches to scheduling',()=>{
  const d=sampleTournament();d.divisions[2].is_active=false;d.draws[2].status='draft';
  assert.equal(generateTournamentSchedule(d,d.settings).fixtures.length,14);

@@ -87,6 +87,9 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const draftRevision = draw?.scoring_rules?.preparation_revision;
     const needsFreshDraft = draftRevision != null && Number(draftRevision) !== Number(confirmation?.revision);
     const replacesPlannedMatches = preview && data.schedule && data.matches.some(match => match.draw_id === draw?.id && data.schedule.assignments?.[match.id]);
+    const canSwapSaved = canOpenDraws && ready && !needsFreshDraft && !preview && draw?.status === 'draft'
+        && draw.format === 'knockout' && !draw.published_at && typeof client.reviewOpeningPairing === 'function';
+    const staleCourtPlan = canPlanCourts && data.schedule && data.schedule.source_fingerprint !== data.sourceFingerprint;
     const seededCount = Math.min(entries.length, config.seeded_team_count ?? Math.min(8, entries.length));
     const seedOptions = [...new Set([0, ...Array.from({ length: 9 }, (_, i) => 2 ** i).filter(n => n <= entries.length), entries.length, seededCount])].sort((a, b) => a - b);
     const eliminationSize = nextPowerOfTwo(config.format === 'group_knockout' ? Number(config.groups) * Number(config.advancers) : entries.length);
@@ -143,15 +146,19 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 {preview?.format === 'knockout' && <EditOpeningPositions matches={previewMatches} busy={busy}
                     onSwap={(from, to) => updatePreview(swapDivisionPreviewPositions(preview, from, to))}
                     onMove={(from, to) => updatePreview(moveDivisionPreviewMatch(preview, from, to))} />}
-                {previewMatches.length > 0 && <><DrawBracketPreview matches={previewMatches} title={division.name + ' · Draw preview'} /><div className="tm-table-wrap"><table><thead><tr><th>Round</th><th>Team 1</th><th>Team 2</th></tr></thead><tbody>{previewMatches.filter(m => m.stage !== 'knockout').map(m => <tr key={m.id}><td>{m.round_label}</td><td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td><td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td></tr>)}</tbody></table></div></>}
+                {canSwapSaved && <EditSavedOpeningPositions matches={previewMatches} busy={busy} hasCourtPlan={Boolean(data.schedule)}
+                    loadReview={() => client.reviewOpeningPairing(data, draw)}
+                    onSave={(review, first, second) => act(() => client.swapOpeningPairing(data, draw, review, first, second), 'Opening positions saved in the private draw.')} />}
+                {previewMatches.length > 0 && <><DrawBracketPreview matches={previewMatches} title={division.name + (preview ? ' · Draw preview' : locked ? ' · Published draw' : ' · Private draw')} /><div className="tm-table-wrap"><table><thead><tr><th>Round</th><th>Team 1</th><th>Team 2</th></tr></thead><tbody>{previewMatches.filter(m => m.stage !== 'knockout').map(m => <tr key={m.id}><td>{m.round_label}</td><td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td><td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td></tr>)}</tbody></table></div></>}
                 {!hostRotation && (preview?.rotation || draw?.scoring_rules?.americano) && <RotationPreview state={preview?.rotation || draw.scoring_rules.americano} />}
                 {draw?.status === 'draft' && !preview && (!ready || needsFreshDraft) && <p className="muted">Save a fresh preview after confirming the current setup to publish this draw.</p>}
                 {draw?.status === 'draft' && !preview && ready && !needsFreshDraft && <>
                     <label className="tm-check"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />{rotationFormat ? 'I have checked the players and rotation.' : 'I have checked the entrants, byes and matchups.'}</label>
                     <div className="tm-actions">
                         <button className="tm-button primary" disabled={busy || !reviewed || (hostPreparation && !data.event.is_visible)} onClick={() => act(() => client.publishDraw(data, draw), 'Draw published')}>Publish draw</button>
-                        {canPlanCourts && <button className="tm-button quiet" onClick={() => go('schedule', division.id)}>Plan courts privately <ArrowRight size={14} /></button>}
+                        {canPlanCourts && <button className="tm-button quiet" onClick={() => go('schedule', division.id)}>{staleCourtPlan ? 'Review court bookings' : 'Plan courts privately'} <ArrowRight size={14} /></button>}
                     </div>
+                    {staleCourtPlan && <p className="muted">Review the court bookings before publishing the timetable.</p>}
                     {hostPreparation && !data.event.is_visible && <p className="muted">Make the event public before publishing its draw.</p>}
                 </>}
                 {locked && !hostRotation && <div className="tm-actions">
@@ -175,6 +182,78 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
         {editing && <RegistrationDialog registration={editing} busy={busy} saving={saving} error={error} onClose={() => setEditing(null)} onSave={async payload => { const ok = await act(() => client.saveRegistration(data, division.id, editing, payload), 'Registration saved; player list needs reconfirmation'); if (ok) setEditing(null); return ok; }} />}
     </div>;
 }
+
+function OpeningChoice({ label, value, onChange, disabled, placeholder, options }) {
+    return <label className="tm-field">{label}
+        <SearchableDropdown className="tm-input" value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
+            <option value="">{placeholder}</option>
+            {options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+        </SearchableDropdown>
+    </label>;
+}
+
+function EditSavedOpeningPositions({ matches, busy, hasCourtPlan, loadReview, onSave }) {
+    const [state, setState] = useState(null);
+    const [from, setFrom] = useState('');
+    const [to, setTo] = useState('');
+    const [swap, setSwap] = useState(null);
+    const [error, setError] = useState('');
+    const slots = firstRoundDrawSlots(matches.map(match => ({ ...match, key: match.id })));
+    if (slots.length < 2) return null;
+
+    const open = async () => {
+        setState({ loading: true });
+        setError('');
+        setSwap(null);
+        try { setState({ review: await loadReview() }); }
+        catch (issue) { setState({ error: issue.message }); }
+    };
+    const close = () => { setState(null); setFrom(''); setTo(''); setSwap(null); setError(''); };
+    if (!state) return <div><button type="button" className="tm-button" disabled={busy} onClick={open}>Edit saved positions</button></div>;
+
+    const teamName = slot => slot.entry?.team_name || 'Bye';
+    const options = slots.map(slot => ({ id: String(slot.position), label: `${slot.position} · ${teamName(slot)}` }));
+    const validate = () => {
+        const first = slots.find(slot => String(slot.position) === from);
+        const second = slots.find(slot => String(slot.position) === to);
+        if (!first || !second || first === second) return;
+        if (!first.entry && !second.entry) { setError('Choose at least one position with a team.'); return; }
+        const changes = new Map([[first.position, second.entry], [second.position, first.entry]]);
+        const hasTeam = key => slots.some(slot => slot.matchKey === key && (changes.has(slot.position) ? changes.get(slot.position) : slot.entry));
+        if (![first, second].every(slot => hasTeam(slot.matchKey))) { setError('Each opening match needs at least one team.'); return; }
+        setSwap([first, second]);
+        setError('');
+    };
+    const save = async () => {
+        const reviewedSlots = swap.map(slot => state.review.slots.find(row => row.matchId === slot.matchKey && row.side === slot.slotIndex + 1));
+        await onSave(state.review, ...reviewedSlots);
+        close();
+    };
+    return <section className="tm-panel tm-stack" aria-label="Edit saved opening positions">
+        <div className="tm-between"><h3>Edit saved opening positions</h3>
+            <button type="button" className="tm-button quiet" disabled={busy || state.loading} onClick={close}>Close position editor</button></div>
+        {state.loading && <p role="status">Loading the current opening positions…</p>}
+        {state.error && <><p className="tm-notice" role="alert">{state.error}</p><div><button type="button" className="tm-button" disabled={busy} onClick={open}>Retry review</button></div></>}
+        {state.review && <>
+            {swap ? <>
+                <div className="tm-table-wrap"><table><caption className="tm-sr-only">Opening positions before and after the swap</caption><thead><tr><th>Position</th><th>Before</th><th>After</th></tr></thead>
+                    <tbody>{swap.map((slot, index) => <tr key={slot.position}><th scope="row">{slot.position}</th><td>{teamName(slot)}</td><td>{teamName(swap[1 - index])}</td></tr>)}</tbody></table></div>
+                <p className="muted">Seed numbers stay with their teams. Swapping positions can change which seeds meet. Byes update with the swap.</p>
+                {hasCourtPlan && <p className="tm-notice">Review the court bookings after saving this swap.</p>}
+                <div className="tm-actions"><button type="button" className="tm-button quiet" disabled={busy} onClick={() => setSwap(null)}>Change positions</button>
+                    <button type="button" className="tm-button primary" disabled={busy} onClick={save}>Save swap</button></div>
+            </> : <>
+                <p className="muted">Choose two opening positions to swap in the private draw.</p>
+                <div className="tm-grid">{[['First position', from, setFrom], ['Second position', to, setTo]].map(([label, value, set]) =>
+                    <OpeningChoice key={label} label={label} value={value} onChange={position => { set(position); setError(''); }}
+                        disabled={busy} placeholder="Choose an opening position" options={options} />)}</div>
+                <div><button type="button" className="tm-button primary" disabled={busy || !from || !to || from === to} onClick={validate}>Review swap</button></div>
+            </>}
+            {error && <p className="tm-notice" role="alert">{error}</p>}
+        </>}
+    </section>;
+}
+
 function EditOpeningPositions({ matches, busy, onSwap, onMove }) {
     const slots = firstRoundDrawSlots(matches);
     const openingMatches = matches.filter(match => match.stage === 'knockout' && match.round_number === 1)
@@ -193,12 +272,9 @@ function EditOpeningPositions({ matches, busy, onSwap, onMove }) {
         setTo('');
         setMessage(null);
     };
-    const field = (label, value, setValue) => <label className="tm-field">{label}
-        <SearchableDropdown className="tm-input" value={value} disabled={busy} onChange={event => { setValue(event.target.value); setMessage(null); }}>
-            <option value="">{moving ? 'Choose an opening match' : 'Choose an opening position'}</option>
-            {options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
-        </SearchableDropdown>
-    </label>;
+    const field = (label, value, setValue) => <OpeningChoice label={label} value={value} disabled={busy}
+        onChange={next => { setValue(next); setMessage(null); }} options={options}
+        placeholder={moving ? 'Choose an opening match' : 'Choose an opening position'} />;
     const apply = () => {
         try {
             if (moving) {

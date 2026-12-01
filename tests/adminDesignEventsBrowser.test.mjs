@@ -152,6 +152,28 @@ before(async () => {
                     if (name==='tm_host_rotation_schedule' && args.p_action==='read_draft_rotation_schedule') {
                         return {data:{organisationId:'org-a',eventId:505,drawId:args.p_payload.p_draw,action:args.p_action,bookings:[],review:''}};
                     }
+                    if (name==='tm_opening_pairing') {
+                        const active=hostTournament.draws.find(draw=>draw.id===args.p_draw);
+                        const matches=hostTournament.matches.filter(match=>match.draw_id===active?.id && match.round_number===1);
+                        if (args.p_action==='swap') {
+                            const {p_draw_token:token,first,second}=args.p_payload;
+                            if (window.rejectOpeningSwap || token!==active._review_token) {
+                                return {error:{message:'The saved opening positions changed. Refresh and review again.'}};
+                            }
+                            const update=(slot,entry)=> {
+                                matches.find(match=>match.id===slot.matchId)[slot.side===1?'entry_one_id':'entry_two_id']=entry;
+                            };
+                            update(first,second.entryId);
+                            update(second,first.entryId);
+                            active.updated_at='host-draw-v2';
+                            active._review_token='host-review-v2';
+                            hostTournament.sourceFingerprint='host-swap-source';
+                        }
+                        return {data:{eventId:505,organisationId:window.foreignOpeningReview?'org-b':'org-a',divisionId:generatorDivision.id,
+                            drawId:active.id,action:args.p_action,updatedAt:active.updated_at,drawToken:active._review_token,
+                            slots:matches.flatMap(match=>[{matchId:match.id,side:1,entryId:match.entry_one_id},
+                                {matchId:match.id,side:2,entryId:match.entry_two_id}]),scheduleNeedsReview:true}};
+                    }
                     if (name==='tm_host_schedule') {
                         if (!hostTournament.hostSchedule) return {error:{code:'PGRST202',message:'Host schedule is not installed'}};
                         if (args.p_organisation!=='org-a' || String(args.p_event)!=='505' || window.hostScheduleRevoked)
@@ -560,6 +582,16 @@ before(async () => {
                                 format:'knockout',draw_kind:'main',updated_at:'host-draw-v1',_review_token:'host-review-v1',
                                 scoring_rules:{preparation_revision:7}}],
                         });
+                        if (kind==='host-schedule-saved-swap') {
+                            hostTournament.playDays=tournament.playDays;
+                            hostTournament.entries.push(...[3,4].map(n=>({id:'tm-'+n,team_name:'Pair '+n,draw_id:'saved-host-draft'})));
+                            Object.assign(hostTournament.matches[0],{round_number:2,entry_one_id:null,entry_two_id:null});
+                            hostTournament.matches.push(...[0,1].map(index=>({...hostTournament.matches[0],id:'opening-'+(index+1),
+                                round_number:1,round_label:'Semifinal',bracket_position:index+1,entry_one_id:'tm-'+(index*2+1),
+                                entry_two_id:'tm-'+(index*2+2),winner_to_match_id:'host-finals-match',winner_to_slot:index+1})));
+                            hostTournament.schedule={revision:1,status:'draft',source_fingerprint:hostTournament.sourceFingerprint,
+                                assignments:{'opening-1':{...booking,pinned:true}}};
+                        }
                     }
                     return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
                 }
@@ -1795,6 +1827,65 @@ test('an organisation host can review the saved timetable while the event is hid
         assert.match(await page.$eval('.tm-body', main => main.textContent), /Make the event public before publishing its schedule/);
         assert.equal(await page.$$eval('.tm-actions button', buttons => buttons.find(button => button.textContent.trim() === 'Publish schedule').disabled), true);
         assert.equal(await page.evaluate(() => window.calls.some(([, args]) => args.p_action === 'publish_schedule')), false);
+    } finally { await page.close(); }
+});
+
+test('an organisation host reviews a saved opening swap, then rebuilds around the original court pin', async () => {
+    const page = await open('host-schedule-saved-swap');
+    try {
+        await clickText(page, 'Draw generator');
+        await clickText(page, 'Edit saved positions');
+        const editor = '[aria-label="Edit saved opening positions"]';
+        await page.waitForSelector(editor + ' select');
+        await page.select(editor + ' label:nth-of-type(1) select', '2');
+        await page.select(editor + ' label:nth-of-type(2) select', '3');
+        await clickText(page, 'Review swap');
+        assert.deepEqual(await page.$$eval(editor + ' tbody tr', rows => rows.map(row => [...row.cells].map(cell => cell.textContent))), [
+            ['2', 'Second Pair', 'Pair 3'], ['3', 'Pair 3', 'Second Pair'],
+        ]);
+        assert.deepEqual(await page.evaluate(() => window.calls.filter(([method]) => method==='tm_opening_pairing').map(([,args]) => args.p_action)), ['review']);
+        await clickText(page, 'Save swap');
+        await clickText(page, 'Review court bookings');
+        await clickText(page, 'Review pinned bookings', 'summary');
+        assert.equal(await page.$eval('.tm-actions button[disabled]', button => button.textContent.trim()), 'Publish schedule');
+        assert.match(await page.$eval('details[open]', details => details.textContent), /First Pair.*Pair 3.*Unpin/);
+        page.once('dialog', dialog => dialog.accept());
+        await clickText(page, 'Rebuild schedule draft');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Private schedule rebuilt for review'));
+        const writes = await page.evaluate(() => window.calls.filter(([,args]) => ['swap','save_schedule'].includes(args.p_action)));
+        assert.deepEqual(writes[0], ['tm_opening_pairing', {p_event:505,p_draw:'saved-host-draft',p_action:'swap',p_organisation:'org-a',p_payload:{
+            p_draw_token:'host-review-v1',first:{matchId:'opening-1',side:2,entryId:'tm-2'},second:{matchId:'opening-2',side:1,entryId:'tm-3'},
+        }}]);
+        assert.equal(writes[1][1].p_payload.p_source, 'host-swap-source');
+        assert.equal(writes[1][1].p_payload.p_expected, 1);
+        assert.equal(writes[1][1].p_payload.p_assignments['opening-1'].scheduled_start, '2035-01-21T12:00:00Z');
+        assert.equal(writes[1][1].p_payload.p_assignments['opening-1'].pinned, true);
+    } finally { await page.close(); }
+});
+
+test('the saved opening editor rejects a mismatched organisation and a stale reviewed swap', async () => {
+    const page = await open('host-schedule-saved-swap');
+    try {
+        await clickText(page, 'Draw generator');
+        await page.evaluate(() => { window.foreignOpeningReview=true; });
+        await clickText(page, 'Edit saved positions');
+        const editor = '[aria-label="Edit saved opening positions"]';
+        await page.waitForSelector(editor + ' [role="alert"]');
+        assert.equal(await page.$(editor + ' select'), null);
+        await page.evaluate(() => { window.foreignOpeningReview=false; });
+        await clickText(page, 'Retry review');
+        await page.waitForSelector(editor + ' select');
+        await page.select(editor + ' label:nth-of-type(1) select', '2');
+        await page.select(editor + ' label:nth-of-type(2) select', '3');
+        await clickText(page, 'Review swap');
+        await page.evaluate(() => { window.rejectOpeningSwap=true; });
+        await clickText(page, 'Save swap');
+        await page.waitForFunction(selector => !document.querySelector(selector)
+            && document.querySelector('.tm-body [role=alert]')?.textContent.includes('The saved opening positions changed'), {}, editor);
+        assert.equal(await page.$$eval('.tm-body button', buttons => buttons.find(button => button.textContent === 'Edit saved positions')?.disabled), true);
+        assert.deepEqual(await page.evaluate(() => window.calls.filter(([method]) => method==='tm_opening_pairing').map(([,args]) => args.p_action)),
+            ['review','review','swap']);
+        assert.equal(await page.evaluate(() => window.calls.some(([,args]) => args.p_action==='save_schedule')), false);
     } finally { await page.close(); }
 });
 

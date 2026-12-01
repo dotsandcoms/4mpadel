@@ -23,6 +23,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const selectedMatch = fixtures.find(f => f.id === selected);
     const issues = scheduleIssues({ fixtures, assignments, playDays: days, settings });
     const stale = Boolean(data.schedule && data.schedule.source_fingerprint !== data.sourceFingerprint);
+    const pinsForReview = stale ? Object.entries(data.schedule.assignments || {}).filter(([, booking]) => booking.pinned) : [];
     const hasPublicEvent = !data.hostSchedule || data.event.is_visible === true;
     const canPublish = workflow.ready && hasPublicEvent && !busy && !dirty && !stale && !issues.length && data.schedule?.status === 'draft';
     const canEditAvailability = canEditCourtAvailability(data.capabilities);
@@ -35,9 +36,18 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         }, 'Private schedule saved for review.');
     };
     const pinnedBookings = () => Object.fromEntries(Object.entries(assignments).filter(([, booking]) => booking.pinned));
+    const setPin = (id, pinned) => {
+        setAssignments(current => ({ ...current, [id]: { ...current[id], pinned } }));
+        setDirty(true);
+        setNotice('');
+    };
     const rebuild = () => {
+        let plan;
+        try { plan = generateTournamentSchedule(data, data.settings, pinnedBookings()); }
+        catch (error) { setNotice(error.message); return; }
         if (!window.confirm('Rebuild the private draft around its existing pinned bookings?')) return;
-        act(() => client.saveSchedule(data, generateTournamentSchedule(data, data.settings, pinnedBookings())), 'Private schedule rebuilt for review.');
+        setNotice('');
+        act(() => client.saveSchedule(data, plan), 'Private schedule rebuilt for review.');
     };
     useEffect(() => {
         if (!dirty) return;
@@ -109,8 +119,18 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
             {data.capabilities.includes('draws') && <div><Link className="tm-button quiet" to={href('draws', workflow.blockers[0].divisionId)}>Review draws</Link></div>}
         </section>}
         {workflow.ready && !hasPublicEvent && <p className="tm-notice">Make the event public before publishing its schedule.</p>}
-        {stale && <div className="tm-notice tm-stack" role="status">
-            <p>Draws, results or court availability changed. Rebuild the draft before publishing.</p>
+        {stale && <div className="tm-notice tm-stack">
+            <p role="status">Draws, results or court availability changed. Rebuild the draft before publishing.</p>
+            {pinsForReview.length > 0 && <details><summary>Review pinned bookings</summary>
+                <p>Playable matches keep valid pins. Matches that advance automatically release their court.</p>
+                <ul className="tm-list">{pinsForReview.map(([id, booking]) => {
+                    const match = fixtures.find(f => f.id === id);
+                    const pinned = assignments[id]?.pinned;
+                    return <li className="tm-list-item" key={id}><div><strong>{match?.label || 'Saved match'}</strong>
+                        <small>{booking.court_name} · {localDay(booking.scheduled_start)} · {localTime(booking.scheduled_start)} SAST</small></div>
+                        <button type="button" className="tm-button quiet" disabled={busy} onClick={() => setPin(id, !pinned)}
+                            aria-label={`${pinned ? 'Unpin' : 'Restore pin for'} ${match?.label || 'saved match'}`}>{pinned ? 'Unpin' : 'Restore pin'}</button></li>;
+                })}</ul></details>}
             <div><button className="tm-button" disabled={busy} onClick={rebuild}>Rebuild schedule draft</button></div>
         </div>}
         {notice && <div className="tm-notice info" role="status">{notice}</div>}
@@ -128,7 +148,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
                 })}
             </div>)}
         </div></div>
-        {selectedMatch && <div className="tm-panel tm-stack"><div className="tm-between"><div><h3>{selectedMatch.label}</h3><p className="muted">Drag the match, or select a day and click a free time slot. Moves are pinned during regeneration.</p></div>{assignments[selected]?.pinned && <button className="tm-button" onClick={() => { setAssignments(a => ({ ...a, [selected]: { ...a[selected], pinned: false } })); setDirty(true); }}><LockKeyhole size={13} />Unpin booking</button>}</div></div>}
+        {selectedMatch && <div className="tm-panel tm-stack"><div className="tm-between"><div><h3>{selectedMatch.label}</h3><p className="muted">Drag the match, or select a day and click a free time slot. Moves are pinned during regeneration.</p></div>{assignments[selected]?.pinned && <button className="tm-button" disabled={busy} onClick={() => setPin(selected, false)}><LockKeyhole size={13} />Unpin booking</button>}</div></div>}
         <details className="tm-panel" open={advanced} onToggle={e => setAdvanced(e.currentTarget.open)}><summary>Advanced settings</summary><div className="tm-stack"><p className="muted">Defaults work for most tournaments. Changes here affect the complete tournament schedule.</p><div className="tm-field-row">
             <label className="tm-field">Finals start · last day<input className="tm-input" type="time" value={settings.finalsTime} onChange={e => setSettings(s => ({ ...s, finalsTime: e.target.value }))} /></label>
             <label className="tm-field">Centre court<SearchableDropdown className="tm-input" value={settings.centreCourt} onChange={e => setSettings(s => ({ ...s, centreCourt: e.target.value }))}>{Array.from({ length: Math.max(...days.map(d => d.courts_count)) }, (_, i) => <option key={i}>Court {i + 1}</option>)}</SearchableDropdown></label>

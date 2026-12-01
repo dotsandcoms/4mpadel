@@ -8,6 +8,7 @@ const scheduleSettings = new Set(['centreCourt', 'duration', 'rest', 'finalsTime
 const missingRpc = error => ['PGRST202', '42883'].includes(error?.code);
 const isRotation = format => ['americano', 'team_americano'].includes(format);
 const CONTEXT_CHANGED = 'Tournament context changed. No further changes were sent.';
+const openingSlotKey = slot => `${slot.matchId}:${slot.side}`;
 
 function hostScheduleSettings(settings) {
     const allowed = Object.fromEntries(Object.entries(settings).filter(([key]) => scheduleSettings.has(key)));
@@ -23,6 +24,56 @@ async function verifyActor() {
     const { data: auth, error: authError } = await supabase.auth.getUser();
     if (authError || auth?.user?.id !== userId) throw new Error('Your signed-in account changed. Reload Tournament Manager before saving.');
     if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+}
+
+async function openingPairing(snapshot, draw, action, payload = {}) {
+    const eventId = snapshot.event.id;
+    const organisationId = hostEvent?.organisationId ?? null;
+    const allowedScope = hostEvent
+        ? scopeId === `org:${organisationId}` && String(eventId) === String(hostEvent.id)
+        : scopeId === 'all';
+    if (!userId || !allowedScope || String(draw.event_id) !== String(eventId) || !snapshot.capabilities.includes('draws')) {
+        throw new Error('Open this draw in its authorised tournament workspace.');
+    }
+    if (draw.status !== 'draft' || draw.draw_kind !== 'main' || draw.format !== 'knockout' || draw.published_at) {
+        throw new Error('Opening positions can be edited in a private knockout draw before publication.');
+    }
+
+    const expectedSlots = new Map(snapshot.matches.filter(match => match.draw_id === draw.id && match.stage === 'knockout' && match.round_number === 1)
+        .flatMap(match => [[`${match.id}:1`, match.entry_one_id ?? null], [`${match.id}:2`, match.entry_two_id ?? null]]));
+    if (action === 'swap') {
+        const first = openingSlotKey(payload.first);
+        const second = openingSlotKey(payload.second);
+        if (first === second || !payload.p_draw_token || !expectedSlots.has(first) || !expectedSlots.has(second)
+            || expectedSlots.get(first) !== payload.first.entryId || expectedSlots.get(second) !== payload.second.entryId) {
+            throw new Error('Review the current opening positions again.');
+        }
+        expectedSlots.set(first, payload.second.entryId);
+        expectedSlots.set(second, payload.first.entryId);
+    }
+
+    await verifyActor();
+    const { data: receipt, error } = await supabase.rpc('tm_opening_pairing', {
+        p_event: eventId, p_draw: draw.id, p_action: action, p_payload: payload, p_organisation: organisationId,
+    });
+    if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+    if (error) throw new Error(missingRpc(error) ? 'Saved draw editing is unavailable on this connection.' : error.message);
+
+    const slots = receipt?.slots;
+    const matchesSlots = Array.isArray(slots) && slots.length === expectedSlots.size && slots.length > 0
+        && slots.every(slot => slot && typeof slot.matchId === 'string' && (slot.side === 1 || slot.side === 2)
+            && expectedSlots.has(openingSlotKey(slot)) && expectedSlots.get(openingSlotKey(slot)) === slot.entryId)
+        && new Set(slots.map(openingSlotKey)).size === slots.length;
+    if (!matchesSlots || String(receipt.eventId) !== String(eventId) || receipt.organisationId !== organisationId
+        || receipt.divisionId !== draw.division_id || receipt.drawId !== draw.id || receipt.action !== action
+        || typeof receipt.drawToken !== 'string' || !receipt.drawToken || typeof receipt.updatedAt !== 'string') {
+        throw new Error('The opening positions changed. Refresh the tournament and review the saved draw.');
+    }
+    if (action === 'review' ? receipt.updatedAt !== draw.updated_at
+        : receipt.drawToken === payload.p_draw_token || typeof receipt.scheduleNeedsReview !== 'boolean') {
+        throw new Error('The saved draw version could not be confirmed. Refresh the tournament.');
+    }
+    return receipt;
 }
 
 async function tournamentRpc(name, args = {}) {
@@ -137,6 +188,10 @@ return {
     publishDraw: (data, draw) => tournamentRpc('publish_draw', {
         p_event: data.event.id, p_draw: draw.id, p_expected: draw.updated_at,
         ...(hostEvent ? { p_draw_token: draw._review_token, rotation: isRotation(draw.format) } : {}),
+    }),
+    reviewOpeningPairing: (data, draw) => openingPairing(data, draw, 'review'),
+    swapOpeningPairing: (data, draw, review, first, second) => openingPairing(data, draw, 'swap', {
+        p_draw_token: review.drawToken, first, second,
     }),
     saveSchedule: (data, plan) => tournamentRpc('save_schedule', {
         p_event: data.event.id, p_expected: data.schedule?.revision || 0, p_source: data.sourceFingerprint,

@@ -143,7 +143,8 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}) 
     const fixtures = tournamentFixtures(data);
     const required = fixtures.filter(m => !RESOLVED.includes(m.status) && (!m.automatic_placement || pinned[m.id]));
     if (required.some(m => !m.can_plan)) throw new Error('Resolve incomplete teams or byes in Draws before scheduling.');
-    const assignments = Object.fromEntries(Object.entries(pinned).filter(([id]) => fixtures.some(m => m.id === id && m.status !== 'bye')));
+    const assignments = Object.fromEntries(fixtures.filter(m => pinned[m.id] && !RESOLVED.includes(m.status))
+        .map(m => [m.id, pinned[m.id]]));
     for (const m of fixtures) if ((RESOLVED.includes(m.status) || m.status === 'in_progress') && m.scheduled_start) assignments[m.id] = { court_name: m.court_name, scheduled_start: m.scheduled_start, scheduled_end: m.scheduled_end, pinned: true };
     const last = days.at(-1);
     const finals = required.filter(m => m.final);

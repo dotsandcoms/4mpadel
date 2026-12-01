@@ -29,6 +29,7 @@ BEGIN;
 \ir ../../supabase/migrations/20261201125348_skip_automatic_placement_court_slots.sql
 \ir ../../supabase/migrations/20261201130935_plan_tournament_courts_before_draw_publication.sql
 \ir ../../supabase/migrations/20261201132336_scope_event_timetable_to_organisation_hosts.sql
+\ir ../../supabase/migrations/20261201141818_edit_saved_knockout_opening_pairings.sql
 CREATE FUNCTION pg_temp.expect_denied(query text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
  BEGIN EXECUTE query; EXCEPTION WHEN insufficient_privilege THEN RETURN; END;
@@ -44,6 +45,7 @@ END $$;
 \ir host-rotation-schedule.sql
 \ir host-private-rotation-schedule.sql
 \ir host-event-schedule.sql
+\ir host-opening-pairing.sql
 \ir ../../supabase/migrations/20260819_native_ranking_foundation.sql
 \ir nationals.generated.sql
 ROLLBACK;
