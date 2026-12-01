@@ -7,8 +7,9 @@ export async function readArchivedRankedinPublication(client, event, providerId,
         && (event.end_date || event.start_date) && Date.parse(event.end_date || event.start_date) > Date.now()) return null;
 
     try {
-        const { data, error } = await client.rpc('get_rankedin_event_publication', {
-            p_event: event.id, p_rankedin_id: String(providerId), p_section: section,
+        const operation = section === 'roster' ? 'get_rankedin_event_roster' : 'get_rankedin_event_publication';
+        const { data, error } = await client.rpc(operation, {
+            p_event: event.id, p_rankedin_id: String(providerId), ...(section !== 'roster' && { p_section: section }),
             ...(draw && { p_class_id: String(draw.classId), p_stage: draw.stage, p_strength: draw.strength }),
         });
         const payload = data?.payload;
@@ -21,4 +22,18 @@ export async function readArchivedRankedinPublication(client, event, providerId,
         // Events without this RPC or a verified archive still use the legacy reader.
     }
     return null;
+}
+
+export async function readArchivedRankedinRoster(client, event, providerId) {
+    const archive = await readArchivedRankedinPublication(client, event, providerId, 'roster');
+    if (!archive?.payload?.length) return null;
+    const divisions = archive.payload.map(division => ({ Id: division.classId, Name: division.name }));
+    const participants = Object.fromEntries(archive.payload.map(division => [division.classId, division.teams.map(team => ({
+        _archived: true,
+        Participant: {
+            Id: team.entryId,
+            Players: team.players.map(player => ({ Name: player.name, RankedinId: player.rankedinId, CountryShort: player.country })),
+        },
+    }))]));
+    return { divisions, participants };
 }

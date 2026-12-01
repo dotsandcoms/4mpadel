@@ -9,7 +9,7 @@ const sapa = load('src/lib/sapa-main-ranking.ts');
 const now = new Date('2026-11-16T08:00:00Z');
 const event = { id: 1, event_name: 'SAPA Cup', is_manual: true, sapa_status: 'Gold', start_date: '2026-11-13', end_date: '2026-11-15', registration_closes_at: '2026-11-16T07:00:00Z' };
 const ranking = (rank, points) => [{ ranking_id: 15809, age_group_id: 82, age_group: 'Men-Main', ranking_type: 3, match_type: 'Men-Doubles', rank, points }];
-function setup({ row = event, profiles = [], divisions = [], entries = [], provider = {}, rpcData = null, rpcError = null, archiveData = null, nativeDraws = [], drawError = null } = {}) {
+function setup({ row = event, profiles = [], divisions = [], entries = [], provider = {}, rpcData = null, rpcError = null, archiveData = null, rosterData = null, nativeDraws = [], drawError = null } = {}) {
   const calls = [], archiveCalls = [];
   const draws = load('src/lib/event-draws.ts');
   const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {} });
@@ -17,6 +17,7 @@ function setup({ row = event, profiles = [], divisions = [], entries = [], provi
     './supabase': { supabase: {
       rpc: async (name, args) => {
         if (name === 'get_rankedin_event_publication') { archiveCalls.push(args); return { data: archiveData }; }
+        if (name === 'get_rankedin_event_roster') { archiveCalls.push(args); return { data: rosterData }; }
         calls.push([name, args]); return { data: rpcData, error: rpcError };
       },
       from(table) {
@@ -56,6 +57,34 @@ test('manual sheets deduplicate mirrored partners by division and never include 
   assert.equal(sheet.divisions[0].teams.length, 1); assert.equal(sheet.divisions[0].teams[0].total, 1700);
   assert.equal(sheet.divisions[0].teams[0].players[0].rank, 1);
   assert.ok(!JSON.stringify(sheet).includes('private@test.invalid')); assert.ok(!JSON.stringify(sheet).includes('email_hash'));
+  assert.deepEqual(api.archiveCalls, []);
+});
+test('historical player PDFs preserve archived team order and enrich only an exact public player ID', async () => {
+  const row = { ...event, is_manual: false, rankedin_id: '75314' };
+  const rosterData = { source: 'archive', section: 'roster', eventId: row.id, providerId: '75314', updatedAt: now.toISOString(),
+    payload: [{ classId: '10', name: 'Open', teams: [
+      { entryId: '51', position: 1, players: [{ name: 'Provider Player', rankedinId: 'R000000001', country: 'ZA' }, { name: 'Shared Name' }] },
+      { entryId: '52', position: 2, players: [{ name: 'Solo Fixture' }] },
+    ] }] };
+  const api = setup({ row, rosterData, profiles: [
+    { id: 11, name: 'Different local name', rankedin_id: 'R000000001', gender: 'male', rankings: ranking(3, 800) },
+    { id: 12, name: 'Shared Name', rankedin_id: 'R000000002', gender: 'male', rankings: ranking(2, 1000) },
+  ] });
+  const sheet = await api.fetchEventEntrySheet(row.id, now);
+  assert.deepEqual(JSON.parse(JSON.stringify(api.archiveCalls)), [{ p_event: 1, p_rankedin_id: '75314' }]);
+  assert.deepEqual(api.calls, ['profiles']);
+  const rows = JSON.parse(JSON.stringify(sheet.divisions[0].teams));
+  assert.deepEqual(rows.map(team => [team.position, team.players.map(player => [player.name, player.points])]), [
+    [1, [['Provider Player', 800], ['Shared Name', null]]], [2, [['Solo Fixture', null]]],
+  ]);
+});
+test('historical player PDFs retain the live compatibility route when the archive returns a different event', async () => {
+  const row = { ...event, is_manual: false, rankedin_id: '75314' };
+  const api = setup({ row, rosterData: { source: 'archive', section: 'roster', eventId: 2, providerId: '75314', updatedAt: now.toISOString(), payload: [{}] },
+    provider: { GetPlayersTabAsync: [{ Id: 10, Name: 'Legacy Open' }], GetPlayersForClassAsync: { Teams: [{ FirstPlayer: { Name: 'Fallback fixture' } }] } } });
+  const sheet = await api.fetchEventEntrySheet(row.id, now);
+  assert.equal(sheet.divisions[0].teams[0].players[0].name, 'Fallback fixture');
+  assert.match(api.calls[1], /GetPlayersTabAsync\?id=75314/);
 });
 test('entry sheets never borrow SAPA points from duplicate names or a mismatched provider ID', () => {
   const api = setup(), profiles = [{ id: 1, name: 'Same', rankedin_id: 'R1', rankings: ranking(1, 1000) }, { id: 2, name: 'Same', rankedin_id: 'R2', rankings: ranking(2, 900) }];

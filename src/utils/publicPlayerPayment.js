@@ -32,6 +32,7 @@ export const addPublicPlayerPaymentStatuses = (participants, registrations, divi
     };
 
     return (participants || []).map((item) => {
+        if (item._archived) return item;
         const participant = item.Participant || {};
         const isLocal = String(participant.Id || '').startsWith('local_');
         return {

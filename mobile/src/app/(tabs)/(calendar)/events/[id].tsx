@@ -34,6 +34,7 @@ import { EventInformation } from '@/components/events/event-information';
 import { EventActivity } from '@/components/events/event-activity';
 import { EventMedia } from '@/components/events/event-media';
 import { RegistrationEntries } from '@/components/events/registration-entries';
+import HistoricalTournamentEntries from '@/components/events/historical-tournament-entries';
 import { lightSapaTone as sapaTone } from '@/theme/sapa';
 import { fetchEventEntrySheet } from '@/lib/event-documents';
 import { entrySheetHtml } from '@/lib/event-pdf-html';
@@ -237,7 +238,9 @@ function EventContent() {
           {!!event.withdrawal_substitution && <Accordion title="Withdrawal & Substitution" icon="exclamationmark.circle"><EventRichText html={event.withdrawal_substitution} /></Accordion>}
 
         </>}
-        {tab === 'Players' && <>{publicError ? <LightEmpty title="Players could not load" text={publicError} /> : !event.is_manual ? <LightButton label="View entry list on website" onPress={() => void runAction(() => openSitePath(`/calendar/${event.slug || event.id}?tab=players`, { forceBrowser: true }))} /> : teams.length ? teams.map(group => <TeamDivisionCard key={group.division.id} group={group} />) : <LightEmpty title="No players yet" text="Registered players will appear here." />}</>}
+        {tab === 'Players' && <>{!event.is_manual ? <HistoricalTournamentEntries key={event.id} event={event} profiles={profiles} refreshKey={request.current}
+          fallback={<LightButton label="View entry list on website" onPress={() => void runAction(() => openSitePath(`/calendar/${event.slug || event.id}?tab=players`, { forceBrowser: true }))} />} />
+          : publicError ? <LightEmpty title="Players could not load" text={publicError} /> : teams.length ? teams.map(group => <TeamDivisionCard key={group.division.id} group={group} />) : <LightEmpty title="No players yet" text="Registered players will appear here." />}</>}
         {(tab === 'Draws' || tab === 'Results') && <>
           {loading ? <ActivityIndicator accessibilityLabel="Loading published draws" color={loadingBlue} /> : drawError ? <LightEmpty title="Tournament draws unavailable" text={drawError} /> : <>
             {drawStatus.source !== 'none' ? <TournamentDraw event={event} source={drawStatus.source} directory={profiles} divisionId={divisionId} choiceId={drawChoiceId} matchId={matchId} results={tab === 'Results'} refreshKey={request.current} /> : <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'} text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />}

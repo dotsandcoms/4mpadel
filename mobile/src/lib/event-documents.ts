@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 import { fetchDivisions, fetchEvent, fetchEventPlayerRankings, fetchPublicEntries, type EventDetail } from './events';
 import { buildEventTeams, type RankedPlayer } from './event-teams';
-import { loadPublishedNativeDraws, rankedinEventId, readRankedinDrawArchive } from './event-draws';
+import { loadPublishedNativeDraws, rankedinEventId, readArchivedEventRoster, readRankedinDrawArchive } from './event-draws';
 import { resolveSapaMainRanking } from './sapa-main-ranking';
 
 export type SheetPlayer = { name: string; country: string | null; rank: number | null; points: number | null };
@@ -76,12 +76,20 @@ export async function fetchEventEntrySheet(eventId: number, now = new Date()): P
   } else {
     const id = rankedinEventId(event);
     if (!id) throw new Error('The player list has not been published for this event.');
-    const classes = await publishedRankedin(`GetPlayersTabAsync?id=${id}&language=en`);
-    if (!Array.isArray(classes)) throw new Error('The published divisions could not load.');
-    divisions = [];
-    for (const division of classes) {
-      if (!positiveId(division.Id) || !text(division.Name)) continue;
-      divisions.push({ name: text(division.Name), teams: rankedinEntryTeams(await publishedRankedin(`GetPlayersForClassAsync?tournamentId=${id}&tournamentClassId=${division.Id}&language=en`), profiles) });
+    const archive = await readArchivedEventRoster(supabase, event);
+    if (archive) {
+      divisions = archive.map(division => ({ name: division.name, teams: division.teams.map(team => {
+        const players = team.players.map(player => sheetPlayer(player.name, player.rankedinId ? profiles : [], player));
+        return { position: team.position, players, total: total(players) };
+      }) }));
+    } else {
+      const classes = await publishedRankedin(`GetPlayersTabAsync?id=${id}&language=en`);
+      if (!Array.isArray(classes)) throw new Error('The published divisions could not load.');
+      divisions = [];
+      for (const division of classes) {
+        if (!positiveId(division.Id) || !text(division.Name)) continue;
+        divisions.push({ name: text(division.Name), teams: rankedinEntryTeams(await publishedRankedin(`GetPlayersForClassAsync?tournamentId=${id}&tournamentClassId=${division.Id}&language=en`), profiles) });
+      }
     }
   }
   divisions = divisions.filter(division => division.teams.length > 0);

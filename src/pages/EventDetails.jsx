@@ -13,7 +13,7 @@ import { fetchAllRows } from '../utils/fetchAllRows';
 import { useRankedin } from '../hooks/useRankedin';
 import { publicRankedinResultsCache, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { loadPublicNativeDrawStatus, publicNativeDrawPath } from '../utils/publicDrawRoute.js';
-import { readArchivedRankedinPublication } from '../utils/rankedinEventPublication.js';
+import { readArchivedRankedinPublication, readArchivedRankedinRoster } from '../utils/rankedinEventPublication.js';
 import { areRankedinResultsPublished, hasVerifiedRankedinWinners } from '../utils/rankedinTournamentResults';
 import { Calendar as CalendarIcon, MapPin, Loader, Phone, Mail, Globe, Share2, ArrowLeft, ArrowRight, X, CheckCircle, CreditCard, Cloud, CloudRain, CloudLightning, CloudSnow, GitBranch, PlayCircle, Play, ImageIcon, ChevronDown, ChevronUp, FileText, User, Users, UserPlus, Trophy, AlertCircle, Heart, ChevronRight, Gift, Award, Layout, Circle, Check, Clock, Crown, Coins, Grid2x2, Plus, LockKeyhole } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
@@ -1351,11 +1351,11 @@ const EventDetails = () => {
      * Open the public 4M player profile modal for a Players-tab entry.
      * Resolves against the local players table by RankedIn id, then name.
      */
-    const openPlayerProfile = useCallback(async (playerObj) => {
+    const openPlayerProfile = useCallback(async (playerObj, exactProviderId = false) => {
         if (!playerObj || loadingPlayerProfile) return;
         const rId = String(playerObj.RankedinId || playerObj.Id || '').trim();
         const pName = String(playerObj.Name || '').trim();
-        if (!rId && !pName) return;
+        if (!rId && (exactProviderId || !pName)) return;
 
         setLoadingPlayerProfile(true);
         try {
@@ -1371,7 +1371,7 @@ const EventDetails = () => {
                 profile = data;
             }
 
-            if (!profile && pName) {
+            if (!profile && pName && !exactProviderId) {
                 const { data } = await supabase
                     .from('players_public')
                     .select(selectCols)
@@ -1879,9 +1879,10 @@ const EventDetails = () => {
             if (rId) {
                 setIsCheckingReg(true);
                 try {
-                    const divisions = await getTournamentPlayerTabs(rId, true);
+                    const archive = await readArchivedRankedinRoster(supabase, event, rId);
+                    const divisions = archive?.divisions ?? await getTournamentPlayerTabs(rId, true);
                     await Promise.all(divisions.map(async (cls) => {
-                        const teams = await getTournamentParticipants(rId, cls.Id, true);
+                        const teams = archive?.participants[cls.Id] ?? await getTournamentParticipants(rId, cls.Id, true);
                         const divName = (cls.Name || '').trim();
 
                         const isMatch = teams.some(t => {
@@ -1893,6 +1894,8 @@ const EventDetails = () => {
                                 const pEmail = (player.Email || '').toLowerCase().trim();
                                 const pName = (player.Name || player.FullName || '').toLowerCase().trim();
                                 const pRID = player.RankedinId?.toString() || player.Id?.toString();
+
+                                if (archive) return rankedinIdsMatch(pRID, userRID);
 
                                 return (pEmail && pEmail === userEmail) ||
                                     rankedinIdsMatch(pRID, userRID) ||
@@ -2319,6 +2322,7 @@ const EventDetails = () => {
     }, [event, getTournamentClasses, getTournamentWinners, getTournamentMatches, getTournamentInfo, getTournamentStandings, isEventPassed]);
 
     useEffect(() => {
+        let active = true;
         const fetchParticipantsData = async () => {
             if (!event) return;
 
@@ -2458,23 +2462,23 @@ const EventDetails = () => {
 
                 } else {
                     const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
+                    const archive = rId ? await readArchivedRankedinRoster(supabase, event, rId) : null;
+                    if (!active) return;
 
-                    // 1. Fetch from Rankedin if rId exists
-                    if (rId) {
-                        if (divisions.length === 0) {
-                            const fetchedDivs = await getTournamentPlayerTabs(rId);
-                            if (fetchedDivs) divisions = fetchedDivs;
-                        }
-                        if (divisions.length > 0) {
-                            for (const cls of divisions) {
-                                const data = await getTournamentParticipants(rId, cls.Id);
-                                participantsMap[cls.Id] = data || [];
-                            }
+                    if (archive) {
+                        divisions = archive.divisions;
+                        participantsMap = archive.participants;
+                    } else if (rId) {
+                        divisions = await getTournamentPlayerTabs(rId) || [];
+                        for (const cls of divisions) {
+                            const data = await getTournamentParticipants(rId, cls.Id);
+                            if (!active) return;
+                            participantsMap[cls.Id] = data || [];
                         }
                     }
 
-                    // 2. Fetch from local event_registrations
-                    const { data: localRegs } = await supabase
+                    // Keep verified historical rosters in their published order.
+                    const { data: localRegs } = archive ? { data: [] } : await supabase
                         .from('event_registrations_public')
                         .select('id, full_name, partner_name, division, division_id, payment_status, status, email_hash, partner_email_hash')
                         .eq('event_id', event.id);
@@ -2535,13 +2539,13 @@ const EventDetails = () => {
 
                 }
 
+                if (!active) return;
                 for (const division of divisions) {
-                    participantsMap[division.Id] = addPublicPlayerPaymentStatuses(
-                        participantsMap[division.Id], publicRegistrations, division, { isWeekly: !!event.is_weekly },
-                    );
+                    const roster = participantsMap[division.Id] || [];
+                    participantsMap[division.Id] = addPublicPlayerPaymentStatuses(roster, publicRegistrations, division, { isWeekly: !!event.is_weekly });
                 }
                 setPlayerDivisions(divisions);
-                setParticipants(prev => event.is_manual ? participantsMap : { ...prev, ...participantsMap });
+                setParticipants(participantsMap);
 
                 // Gather all player names and Rankedin IDs for bulk database query
                 const names = new Set();
@@ -2549,7 +2553,8 @@ const EventDetails = () => {
 
                 Object.values(participantsMap).forEach(classParticipants => {
                     if (!classParticipants) return;
-                    classParticipants.forEach(item => {
+                        classParticipants.forEach(item => {
+                            if (item._archived) return;
                         const p = item.Participant || {};
                         if (p.Players && p.Players.length > 0) {
                             p.Players.forEach(player => {
@@ -2588,7 +2593,7 @@ const EventDetails = () => {
 
                     const { data: dbPlayers, error } = await query.or(filters.join(','));
 
-                    if (!error && dbPlayers) {
+                    if (active && !error && dbPlayers) {
                         const playerMap = {};
                         dbPlayers.forEach(player => {
                             if (!player.image_url) return;
@@ -2605,13 +2610,14 @@ const EventDetails = () => {
                     }
                 }
             } catch (err) {
-                console.error("Error fetching participants:", err);
+                if (active) console.error("Error fetching participants:", err);
             } finally {
-                setFetchingParticipants(false);
+                if (active) setFetchingParticipants(false);
             }
         };
 
         fetchParticipantsData();
+        return () => { active = false; };
     }, [event, getTournamentParticipants, getTournamentPlayerTabs, participantsRefreshKey]);
 
     useEffect(() => {
@@ -5103,7 +5109,7 @@ const EventDetails = () => {
                                                                                 let p2Points = 0;
 
                                                                                 const getPlayerPoints = (playerObj) => {
-                                                                                    if (!playerObj) return 0;
+                                                                                    if (!playerObj || item._archived) return 0;
                                                                                     const rId = playerObj.RankedinId || playerObj.Id?.toString();
                                                                                     const pName = (playerObj.Name || '').toLowerCase().trim();
                                                                                     
@@ -5126,12 +5132,14 @@ const EventDetails = () => {
                                                                                 return { ...item, _players: players, _p1Points: p1Points, _p2Points: p2Points, _teamPoints: teamPoints, _explicitSeed: explicitSeed };
                                                                             });
                                                                             
-                                                                            enrichedParticipants.sort((a, b) => {
-                                                                                if (a._explicitSeed !== 9999 || b._explicitSeed !== 9999) {
-                                                                                    return a._explicitSeed - b._explicitSeed;
-                                                                                }
-                                                                                return b._teamPoints - a._teamPoints;
-                                                                            });
+                                                                            if (!enrichedParticipants.some(item => item._archived)) {
+                                                                                enrichedParticipants.sort((a, b) => {
+                                                                                    if (a._explicitSeed !== 9999 || b._explicitSeed !== 9999) {
+                                                                                        return a._explicitSeed - b._explicitSeed;
+                                                                                    }
+                                                                                    return b._teamPoints - a._teamPoints;
+                                                                                });
+                                                                            }
 
                                                                             return enrichedParticipants.map((item, pIdx) => {
                                                                                 const p = item.Participant || {};
@@ -5141,7 +5149,7 @@ const EventDetails = () => {
                                                                                 const manualSeedInfo = event.is_manual ? manualTeamSeeds[cls.Id]?.teams.find((t) => t.id === p.Id) : null;
                                                                                 
                                                                                 const getProfileImage = (playerObj) => {
-                                                                                    if (!playerObj) return null;
+                                                                                    if (!playerObj || item._archived) return null;
                                                                                     const rId = playerObj.RankedinId || playerObj.Id?.toString();
                                                                                     const pName = (playerObj.Name || '').toLowerCase();
                                                                                     if (rId && fourMPlayers[rId]) return fourMPlayers[rId];
@@ -5164,15 +5172,15 @@ const EventDetails = () => {
                                                                                                 {players.map((player, idx) => {
                                                                                                     const pts = idx === 0 ? item._p1Points : item._p2Points;
                                                                                                     const hasPts = pts > 0;
-                                                                                                    const pName = (player.Name || '').split(' ')[0];
+                                                                                                    const pName = item._archived ? player.Name : (player.Name || '').split(' ')[0];
                                                                                                     const avatarUrl = getProfileImage(player);
                                                                                                     const paymentLabel = publicPlayerPaymentLabel(player.PaymentStatus, event.id);
                                                                                                     return (
                                                                                                         <button
                                                                                                             key={idx}
                                                                                                             type="button"
-                                                                                                            onClick={() => openPlayerProfile(player)}
-                                                                                                            disabled={loadingPlayerProfile}
+                                                                                                            onClick={() => openPlayerProfile(player, item._archived)}
+                                                                                                            disabled={loadingPlayerProfile || item._archived && !player.RankedinId}
                                                                                                             title={`View ${player.Name || 'player'} profile`}
                                                                                                             className="flex flex-col items-center min-w-[80px] group cursor-pointer disabled:opacity-60 disabled:cursor-wait bg-transparent border-0 p-0"
                                                                                                         >

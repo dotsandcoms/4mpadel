@@ -11,15 +11,19 @@ export const PUBLIC_NATIVE_DRAW_STATUSES = ['published', 'in_progress', 'complet
 type ArchiveSummary = { classes: unknown[]; winners: unknown[]; hasResults: boolean };
 type ArchivePoints = { rankingId: 15809; divisions: { name: string; rows: { position: string; players: string[]; points: number }[] }[] };
 type ArchiveSection = { payload: unknown[] | ArchiveSummary | ArchivePoints | null; updatedAt: string; stale: false };
+export type ArchivedRosterDivision = { classId: string; name: string; teams: {
+  entryId: string; position: number; players: { name: string; rankedinId?: string; country?: string }[];
+}[] };
 
 export async function readRankedinDrawArchive(
   client: Partial<Pick<SupabaseClient, 'rpc'>>, eventId: number, providerId: string,
-  section: 'summary' | 'classes' | 'draw' | 'points', choice?: { classId: string; stage: number; strength: number },
+  section: 'summary' | 'classes' | 'draw' | 'points' | 'roster', choice?: { classId: string; stage: number; strength: number },
 ): Promise<ArchiveSection | null> {
   if (!client.rpc) return null;
   try {
-    const { data, error } = await client.rpc('get_rankedin_event_publication', {
-      p_event: eventId, p_rankedin_id: providerId, p_section: section,
+    const operation = section === 'roster' ? 'get_rankedin_event_roster' : 'get_rankedin_event_publication';
+    const { data, error } = await client.rpc(operation, {
+      p_event: eventId, p_rankedin_id: providerId, ...(section !== 'roster' && { p_section: section }),
       ...(choice && { p_class_id: String(choice.classId), p_stage: choice.stage, p_strength: choice.strength }),
     });
     const payload = data?.payload;
@@ -35,6 +39,13 @@ export async function readRankedinDrawArchive(
     // The same caller continues to the legacy draw cache on older deployments.
   }
   return null;
+}
+
+export async function readArchivedEventRoster(client: Partial<Pick<SupabaseClient, 'rpc'>>, event: DrawEvent): Promise<ArchivedRosterDivision[] | null> {
+  const providerId = rankedinEventId(event);
+  if (event.is_manual || !providerId) return null;
+  const archive = await readRankedinDrawArchive(client, event.id, providerId, 'roster');
+  return Array.isArray(archive?.payload) && archive.payload.length ? archive.payload as ArchivedRosterDivision[] : null;
 }
 
 /** Registration in 4M does not determine where the tournament's draw lives. */
