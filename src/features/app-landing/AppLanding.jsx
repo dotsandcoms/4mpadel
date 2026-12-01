@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Helmet } from 'react-helmet-async';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, HardHat, MapPin, Smartphone } from 'lucide-react';
 import sapaLogo from '../../assets/sapa-logo.svg';
 import AppFeatureShowcase from './AppFeatureShowcase.jsx';
@@ -241,7 +241,10 @@ export default function AppLanding() {
           <div className="landing-organiser-intro">
             <h2 id="landing-organisers-title">Running a padel tournament?</h2>
             <p className="landing-copy">4M helps clubs and independent organisers run padel tournaments from entry to final results.</p>
-            <a className="landing-enquiry" href={tournamentEnquiryUrl}>Talk to us about your tournament <ArrowRight size={17} aria-hidden="true" /></a>
+            <div className="landing-organiser-actions">
+              <a className="landing-enquiry" href={tournamentEnquiryUrl}>Talk to us about your tournament <ArrowRight size={17} aria-hidden="true" /></a>
+              <Link className="landing-enquiry" to="/admin">Organiser sign-in <ArrowRight size={17} aria-hidden="true" /></Link>
+            </div>
           </div>
           <img className="landing-object landing-object--trophy" src={padelTrophy} width="649" height="520" alt="" loading="lazy" decoding="async" />
         </section>

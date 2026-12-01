@@ -468,6 +468,22 @@ body:has(.app-landing) {
   margin-top: .75rem;
 }
 
+.app-landing .landing-organiser-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .125rem 1.5rem;
+  margin-top: .75rem;
+}
+
+.app-landing .landing-organiser-actions .landing-enquiry {
+  margin-top: 0;
+}
+
+.app-landing .landing-organiser-actions svg {
+  flex: none;
+}
+
 .app-landing .landing-download {
   border-block: 1px solid #bbccc1;
   background: #e1ebe3;
