@@ -104,6 +104,19 @@ export function newMessageKey() { return Crypto.randomUUID(); }
 export function readConversation(id: string, before?: number) {
   return messaging<MessagePage>('read', { conversationId: conversationId(id), ...(before ? { before } : {}) });
 }
+export function directMessageHref(playerId: string) {
+  return { pathname: '/messages/[id]' as const, params: { id: playerId } };
+}
+export async function findDirectConversation(playerId: string) {
+  const { data, error } = await supabase.rpc('messaging_find_direct_conversation', { p_player_id: playerId });
+  if (error?.code === 'PGRST202' || error?.code === '42883') return null;
+  if (error) throw messagingFailure(error);
+  return data == null ? null : conversationId(data);
+}
+export async function sendFirstDirectMessage(playerId: string, body: string, clientId: string) {
+  const result = await messaging<{ id: string }>('request', { playerId, body: body.trim(), clientId });
+  return conversationId(result.id);
+}
 export function sendMessage(id: string, body: string, clientId: string, replyId?: string, card?: ChatCard) {
   return messaging<ChatMessage>('send', { conversationId: conversationId(id), body: card ? body.trim() : messageText(body), clientId,
     replyId, eventId: card?.eventId, cardTab: card?.tab });

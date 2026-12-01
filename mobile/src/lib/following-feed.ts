@@ -82,7 +82,7 @@ export async function fetchFollowingFeed(filter: FeedFilter, limit = 20, cursor:
   const page = parseFeedPage(data);
   return {
     ...page,
-    items: page.items.filter(item => !(item.kind === 'match_schedule' && item.path.startsWith('/pro/match/')
+    items: page.items.filter(item => !(item.kind === 'match_schedule'
       && (item.payload.schedule_update === 'time' || item.payload.schedule_update === 'time_and_court'))),
   };
 }

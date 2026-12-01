@@ -1,4 +1,4 @@
-import { HomeActionBanner, ProfileCompletionBanner } from '@/components/home-reminders';
+import { HomeActionBanner, ProfileCompletionBanner, ProfileCompletionPrompt } from '@/components/home-reminders';
 import { useHomeBannerDismissal } from '@/hooks/use-home-banner-dismissal';
 import { missingProfileFields } from '@/lib/profile-completion';
 import { HomeShortcuts } from '@/components/home-shortcuts';
@@ -56,6 +56,15 @@ export default function HomeScreen() {
   const followedPlayers = (feed.following.data?.followedPlayers ?? []).filter(player => player.source === (local ? 'local' : 'pro'));
   const pending = useMemo(() => [...(feed.payments.data ?? []), ...profileGaps(feed.profile.data ?? null)], [feed.payments.data, feed.profile.data]);
   const profileMissing = missingProfileFields(feed.profile.data, feed.completion.data);
+  const needsBasics = feed.signedIn && feed.profile.data === null && !feed.profile.error;
+  const profileChecked = !feed.profile.loading && !feed.completion.loading;
+  const showProfilePrompt = feed.screenActive && feed.signedIn && profileChecked
+    && !feed.profile.error && !feed.completion.error
+    && (needsBasics || profileMissing.length > 0);
+  const openProfileCompletion = () => {
+    if (needsBasics) router.push({ pathname: '/(auth)/complete-profile', params: { after: 'profile' } });
+    else router.push({ pathname: '/edit-profile', params: { complete: '1' } });
+  };
   const actionReminders = pending.filter(action => action.kind !== 'profile');
   const registrationState = feed.schedule.data?.registrationByEvent;
   const decorate = (event: CalendarEvent) => homeEventState(event, registrationState, feed.payments.data);
@@ -77,12 +86,13 @@ export default function HomeScreen() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      if (!feed.signedIn || tour?.allowSystemPrompts === false || !(await shouldPromptForPush()) || cancelled) return;
+      if (!feed.active || !feed.signedIn || !profileChecked || showProfilePrompt
+        || tour?.allowSystemPrompts === false || !(await shouldPromptForPush()) || cancelled) return;
       await requestPushPermission();
       if (!cancelled) await markPushPromptSeen();
     })();
     return () => { cancelled = true; };
-  }, [feed.signedIn, tour?.allowSystemPrompts]);
+  }, [feed.active, feed.signedIn, profileChecked, showProfilePrompt, tour?.allowSystemPrompts]);
   // Keep the Watch/widget schedule without loading career results or the player directory.
   useEffect(() => {
     if (!feed.active || !feed.owner?.id || !feed.schedule.data || !feed.payments.data || feed.schedule.error || feed.payments.error || feed.matches.loading || feed.matches.error) return;
@@ -173,13 +183,17 @@ export default function HomeScreen() {
 
   const listHeader = <View style={{ flexShrink: 0 }}>
         <HomeIdentity player={feed.profile.data} loading={feed.profile.loading} {...conditions} now={now} onProfile={() => open('/(tabs)/profile')} onRankings={() => open('/rankings?view=Rankings&source=4m')} />
-        {feed.signedIn && <ProfileCompletionBanner missing={profileMissing} onEdit={() => router.push('/edit-profile')} />}
+        {feed.signedIn && <ProfileCompletionBanner
+          missing={needsBasics ? ['First name', 'Surname', 'Date of birth', 'Mobile number'] : profileMissing}
+          onEdit={openProfileCompletion}
+        />}
         <TourTarget id="home.feed" onReveal={() => { if (following) revealFollowing.current(); else list.current?.scrollToOffset({ offset: 0, animated: false }); }} style={{ marginBottom: 16, flexShrink: 0 }}><HomeSourcePicker following value={tab} onChange={setTab} /></TourTarget>
         <ContextualTip chapter="home" style={{ marginBottom: 12 }} />
         {!following && banner.ready && !banner.hidden && <HomeActionBanner actions={actionReminders} onReview={() => actionReminders.length > 1 ? open('/notifications') : openPending(actionReminders[0])} onDismiss={banner.dismiss} />}
       </View>;
 
   return <View style={s.page}>
+    {showProfilePrompt && <ProfileCompletionPrompt onEdit={openProfileCompletion} />}
     <HomeSky night={hour < 6 || hour >= 18} top={insets.top - 12} scrollY={scrollY} />
     <ObserveReady ready={following ? !feed.profile.loading : local ? !feed.spotlight.loading : !feed.tour.loading} />
     <View style={{ paddingTop: insets.top }}><HomeHeader transparent onSearch={() => open(local ? '/search' : '/search?source=international')} onNotifications={() => open('/notifications')} followers={playerId != null ? { playerId: String(playerId), onPress: () => router.push({ pathname: '/followers', params: { playerId: String(playerId) } }) } : undefined} /></View>

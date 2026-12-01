@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { directMessageHref } from '@/lib/messaging';
 import { useCallback, useEffect, useState, type ComponentProps } from 'react';
 import { ActivityIndicator, Alert, Linking, Modal, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -86,7 +87,7 @@ export default function CoachProfileScreen() {
   const contactActions: { label: string; icon: IconName; onPress: () => void; primary?: boolean }[] = [];
   if (target && !('unavailable' in target)) contactActions.push({ label: 'Message', icon: 'chatbubble-outline', primary: true, onPress: () => {
     if (target.conversationId) router.push({ pathname: '/messages/[id]', params: { id: target.conversationId } });
-    else router.push({ pathname: '/messages/new', params: { playerId: target.playerId } });
+    else router.push(directMessageHref(target.playerId));
   } });
   if (email) contactActions.push({ label: 'Email', icon: 'mail-outline', onPress: () => openPublishedLink(email) });
   if (phone) contactActions.push({ label: 'Call', icon: 'call-outline', onPress: () => openPublishedLink(phone) });

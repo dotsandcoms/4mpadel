@@ -114,6 +114,15 @@ test('a confirmed missing player still starts profile setup', async () => {
   assert.equal(await h.destinationAfterAuth(session), '/(auth)/complete-profile');
 });
 
+test('Apple and Google accounts land on Home so the profile prompt can guide them', async () => {
+  for (const provider of ['apple', 'google']) {
+    const h = profileLookup(new Error('The Home load owns this lookup'));
+    const socialSession = { user: { ...session.user, app_metadata: { provider } } };
+    assert.equal(await h.destinationAfterAuth(socialSession), '/(tabs)');
+    assert.deepEqual(h.queries, []);
+  }
+});
+
 test('database and duplicate-row errors never send an existing account to signup', async () => {
   for (const code of ['42501', 'PGRST116', '503']) {
     const h = profileLookup({ data: null, error: { code, message: 'Lookup failed' } });
@@ -143,4 +152,88 @@ test('an absent email does not query player data', async () => {
   assert.equal(await h.hasPlayerProfile(undefined), false);
   assert.equal(await h.hasPlayerProfile('   '), false);
   assert.deepEqual(h.queries, []);
+});
+
+function signupScreen(signUpWithEmail) {
+  const React = require('react');
+  const { act, create } = require('react-test-renderer');
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  const native = Object.fromEntries(
+    ['ActivityIndicator', 'KeyboardAvoidingView', 'Pressable', 'ScrollView', 'Text', 'TextInput', 'View']
+      .map(name => [name, name]),
+  );
+  const dependencies = {
+    react: React,
+    'react/jsx-runtime': require('react/jsx-runtime'),
+    'react-native': { ...native, Platform: { OS: 'ios' } },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    'react-native-reanimated': {
+      __esModule: true, default: { View: 'AnimatedView' },
+      Easing: { out: easing => easing }, useAnimatedStyle: style => style(),
+      useSharedValue: value => React.useRef({ value }).current,
+      withRepeat: value => value, withTiming: value => value, interpolateColor: () => '#000',
+    },
+    'expo-image': { Image: 'Image' },
+    'expo-symbols': { SymbolView: 'Symbol' },
+    'expo-router': { useLocalSearchParams: () => ({ intent: 'signup' }), useRouter: () => ({}) },
+    '@/assets/images/4m-logo.png': 1,
+    '@/assets/images/google-g.png': 2,
+    '@/components/field-colors': { useFieldColors: () => ({}) },
+    '@/components/expand-reveal': { ExpandReveal: ({ open, children }) => open ? children : null },
+    '@/components/fade-up': { FadeUp: ({ children }) => children },
+    '@/components/observe-ready': { ObserveReady: () => null },
+    '@/components/pressable-scale': { PressableScale: 'AuthButton' },
+    '@/components/toast': { Toast: 'Toast' },
+    '@/hooks/use-reduced-motion': { useReducedMotion: () => true },
+    '@/lib/analytics': { trackEvent() {} },
+    '@/lib/auth': { AuthCancelled: class extends Error {}, isAppleAvailable: async () => false, signUpWithEmail },
+    '@/lib/haptics': { hapticError() {} },
+    '@/theme/tokens': { lightBrand: {}, motion: { duration: {} } },
+  };
+  function load(fileName) {
+    const module = { exports: {} };
+    const code = ts.transpileModule(fs.readFileSync(fileName, 'utf8'), {
+      fileName, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText;
+    vm.runInNewContext(code, { module, exports: module.exports, require: name => dependencies[name] ?? {} });
+    return module.exports;
+  }
+  dependencies['@/components/liquid-field'] = load('src/components/liquid-field.tsx');
+  const Screen = load('src/app/(auth)/sign-in.tsx').default;
+  return { act, render: () => create(React.createElement(Screen)) };
+}
+
+test('signup replaces local format feedback with the full server password error until edited', async () => {
+  for (const [issue, expected] of [
+    [{ code: 'weak_password', reasons: ['pwned'] }, 'Choose a different password. This one has appeared in a data breach.'],
+    [{ code: 'weak_password', reasons: ['length'], message: 'Password should be at least 12 characters.' }, 'Use at least 12 characters.'],
+    [{ code: 'weak_password', reasons: ['characters'] }, 'Use uppercase and lowercase letters, a number and a symbol such as @ or #.'],
+    [{ code: 'weak_password' }, 'Choose a longer, unique password.'],
+  ]) {
+    const { act, render } = signupScreen(async () => { throw issue; });
+    let screen;
+    try {
+      await act(async () => { screen = render(); });
+      const input = label => screen.root.findAllByType('TextInput').find(node => node.props.accessibilityLabel === label);
+      const textIsShown = text => screen.root.findAllByType('Text').some(node => node.props.children === text);
+      await act(async () => input('Email address').props.onChangeText('test@example.test'));
+      await act(async () => {
+        input('Password').props.onChangeText('TestValue9@');
+        input('Confirm password').props.onChangeText('TestValue9@');
+      });
+      assert.ok(textIsShown('Length and character checks passed'));
+      const createAccount = screen.root.findAllByType('AuthButton').find(node => node.props.accessibilityLabel === 'Create account');
+      await act(async () => createAccount.props.onPress());
+      assert.equal(input('Password').props['aria-invalid'], true);
+      assert.ok(textIsShown(expected));
+      assert.equal(screen.root.findByType('Toast').props.message, null);
+      assert.equal(textIsShown('Length and character checks passed'), false);
+      await act(async () => input('Password').props.onChangeText('DifferentTestValue54@'));
+      assert.equal(input('Password').props['aria-invalid'], false);
+      assert.equal(textIsShown(expected), false);
+      assert.ok(textIsShown('Length and character checks passed'));
+    } finally {
+      if (screen) await act(async () => screen.unmount());
+    }
+  }
 });

@@ -1,14 +1,13 @@
 import { withSapaMainRanking } from './sapa-main-ranking';
 import { queueWelcomeEmail } from '@/lib/welcome-email';
 import { parseSponsors } from '@/lib/sponsors';
-import { courtSideLabel, playingHandLabel } from '@/lib/player-preferences';
 import { clearDraftText, loadDraftText, saveDraftText } from './profile-draft-storage';
 import type { Session, User } from '@supabase/supabase-js';
 
 import { fetchPlayerMatches, isMatchWinner, type PlayerMatch } from './matches';
 import { collectSignupDevice, resolveSignupSource } from './signup-source';
 import { supabase } from './supabase';
-import { birthDateError, playtomicDetailsError, type PlaytomicExtraction } from './profile-details';
+import { birthDateError, type PlaytomicExtraction } from './profile-details';
 import { brand, lightBrand } from '@/theme/tokens';
 
 
@@ -39,6 +38,7 @@ export type PlayerDraft = {
 };
 
 export type ClubRow = { id: string; name: string };
+export type SignupDetails = Pick<PlayerDraft, 'firstName' | 'lastName' | 'dateOfBirth' | 'email' | 'contactNumber'>;
 
 /** Existing players can sign in even when optional profile details are missing. */
 export async function hasPlayerProfile(email: string | undefined): Promise<boolean> {
@@ -86,59 +86,28 @@ export function nameFromUser(user: User | null): { firstName: string; lastName: 
   };
 }
 
-export async function createPlayerProfile(draft: PlayerDraft, clubs: ClubRow[]) {
-  const birthIssue = birthDateError(draft.dateOfBirth);
+export function capitalizeProfileName(value: string): string {
+  return value.replace(/^\s*\p{L}/u, initial => initial.toUpperCase());
+}
+
+export async function createPlayerProfile(details: SignupDetails) {
+  const birthIssue = birthDateError(details.dateOfBirth);
   if (birthIssue) throw new Error(birthIssue);
-  const levelIssue = playtomicDetailsError(draft.playtomicLevel ?? '', draft.playtomicProofPath || '', draft.playtomicNoProfile);
-  if (levelIssue) throw new Error(levelIssue);
-  if (draft.courtSide && !courtSideLabel(draft.courtSide)) throw new Error('Select a valid court side.');
-  if (draft.playingHand && !playingHandLabel(draft.playingHand)) throw new Error('Select a valid playing hand.');
-  const homeClub =
-    draft.clubId === 'Other'
-      ? draft.customClub.trim()
-      : clubs.find((c) => c.id === draft.clubId)?.name ?? '';
-  const racket =
-    draft.racketBrand === 'Other' ? draft.customRacketBrand.trim() : draft.racketBrand;
+  const firstName = capitalizeProfileName(details.firstName.trim());
+  const lastName = capitalizeProfileName(details.lastName.trim());
+  if (!firstName || !lastName) throw new Error('Enter your first name and surname.');
+  const contact = details.contactNumber.trim();
+  if (!contact) throw new Error('Enter your mobile number.');
 
-  const payload = {
-    p_email: draft.email.trim().toLowerCase(),
-    p_name: `${draft.firstName} ${draft.lastName}`.replace(/\s+/g, ' ').trim(),
-    p_contact: draft.contactNumber.trim() || null,
-    p_category: draft.category || 'Unranked',
-    p_gender: draft.gender.trim() || null,
-    p_nationality: draft.nationality.trim() || null,
-    p_id_number: draft.idNumber.trim() || null,
-    p_bio: draft.bio.trim(),
-    p_home_club: homeClub,
-    p_sponsors: draft.sponsors.trim() || null,
-    p_region: draft.region.trim() || null,
-    p_instagram_link: draft.instagramLink.trim() || null,
-    p_paid_registration: false,
-    p_license_type: 'none',
-    p_image_url: null,
-    p_racket_brand: racket || null,
-    p_club_id: draft.clubId && draft.clubId !== 'Other' ? draft.clubId : null,
-  };
-
-  const { error: createError } = await supabase.rpc('create_player_profile_with_details_v3', { p_profile: payload, p_details: {
-    date_of_birth: draft.dateOfBirth,
-    playtomic_no_profile: draft.playtomicNoProfile === true,
-    playtomic_level: draft.playtomicNoProfile ? null : Number(draft.playtomicLevel),
-    playtomic_proof_path: draft.playtomicNoProfile ? null : draft.playtomicProofPath || null,
-  } });
-  if (createError) throw createError;
-
-  // The existing profile-creation RPC does not accept playing preferences.
-  // Save selected values through the same player permissions used by Edit profile.
-  if (draft.courtSide || draft.playingHand) {
-    const preferences = {
-      ...(draft.courtSide ? { court_side: draft.courtSide } : {}),
-      ...(draft.playingHand ? { playing_hand: draft.playingHand } : {}),
-    };
-    const { data, error } = await supabase.from('players').update(preferences)
-      .eq('email', payload.p_email).select('id').maybeSingle();
-    if (error || !data) throw new Error('Your playing preferences could not be saved. Please try again.');
-  }
+  const { error } = await supabase.rpc('create_player_profile_with_details', {
+    p_profile: {
+      p_email: details.email.trim().toLowerCase(),
+      p_name: `${firstName} ${lastName}`.replace(/\s+/g, ' '),
+      p_contact: contact,
+    },
+    p_date_of_birth: details.dateOfBirth,
+  });
+  if (error) throw error;
 
   // Profile creation has succeeded; email must never turn this into a failed signup.
   try {
@@ -147,15 +116,15 @@ export async function createPlayerProfile(draft: PlayerDraft, clubs: ClubRow[]) 
     console.warn('[profile] Unable to persist welcome-email retry');
   }
 
-  const { data: sessionData } = await supabase.auth.getUser();
-  const source = resolveSignupSource(sessionData.user?.user_metadata?.signup_source);
-  const device = collectSignupDevice();
-  const stamp = await supabase.rpc('set_player_signup_source', {
-    p_source: source,
-    p_device: device,
-  });
-  if (stamp.error) {
-    console.warn('[profile] signup_source not saved:', stamp.error.message);
+  try {
+    const { data } = await supabase.auth.getUser();
+    const stamp = await supabase.rpc('set_player_signup_source', {
+      p_source: resolveSignupSource(data.user?.user_metadata?.signup_source),
+      p_device: collectSignupDevice(),
+    });
+    if (stamp.error) throw stamp.error;
+  } catch {
+    console.warn('[profile] Unable to record signup source');
   }
 }
 
@@ -179,14 +148,10 @@ export async function clearProfileDraft(email?: string) {
   await clearDraftText(email);
 }
 
-/** True when a draft has more than an email — enough to restore on return. */
-export function draftHasProgress(draft: Partial<PlayerDraft> | null | undefined): boolean {
+/** Older signup drafts can contain fields that now belong in Edit profile. */
+export function draftHasDeferredDetails(draft: Partial<PlayerDraft> | null): boolean {
   if (!draft) return false;
-  return [
-    draft.dateOfBirth,
-    draft.firstName,
-    draft.lastName,
-    draft.contactNumber,
+  return draft.playtomicNoProfile === true || [
     draft.gender,
     draft.nationality,
     draft.idNumber,
@@ -197,7 +162,12 @@ export function draftHasProgress(draft: Partial<PlayerDraft> | null | undefined)
     draft.courtSide,
     draft.playingHand,
     draft.bio,
+    draft.instagramLink,
+    draft.sponsors,
     draft.racketBrand,
+    draft.customRacketBrand,
+    draft.playtomicLevel,
+    draft.playtomicProofPath,
   ].some((value) => typeof value === 'string' && value.trim().length > 0);
 }
 
@@ -205,6 +175,8 @@ export async function destinationAfterAuth(
   session: Session | null
 ): Promise<'/(auth)/sign-in' | '/(auth)/complete-profile' | '/(tabs)'> {
   if (!session) return '/(auth)/sign-in';
+  const provider = session.user.app_metadata?.provider;
+  if (provider === 'apple' || provider === 'google') return '/(tabs)';
   const ready = await hasPlayerProfile(session.user.email);
   return ready ? '/(tabs)' : '/(auth)/complete-profile';
 }

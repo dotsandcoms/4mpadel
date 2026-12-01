@@ -71,6 +71,7 @@ export default function SignInScreen() {
   const passwordRef = useRef<TextInput>(null);
   const confirmRef = useRef<TextInput>(null);
   const pendingPasswordFocus = useRef(false);
+  const passwordRevision = useRef(0);
 
   const [mode, setMode] = useState<Mode>(intent === 'signup' ? 'signup' : 'signin');
   const [email, setEmail] = useState('');
@@ -119,6 +120,7 @@ export default function SignInScreen() {
    */
   async function run(kind: 'apple' | 'google' | 'email', fn: () => Promise<unknown>) {
     if (busy || resetLock.current) return;
+    const submittedPasswordRevision = passwordRevision.current;
     setError(null);
     setNotice(null);
     setBusy(kind);
@@ -145,11 +147,10 @@ export default function SignInScreen() {
         passwordRef.current?.focus();
         return;
       }
-      if (kind === 'email' && mode === 'signup' && isWeakPassword(e)) {
-        const msg =
-          'That password is too easy to guess. Use a longer mix of letters, numbers and a symbol.';
-        setPasswordError(msg);
-        flash(msg);
+      if (kind === 'email' && mode === 'signup' && isSignupPasswordError(e)) {
+        if (submittedPasswordRevision !== passwordRevision.current) return;
+        setPasswordError(signupPasswordError(e));
+        setToast(null);
         passwordRef.current?.focus();
         return;
       }
@@ -171,7 +172,8 @@ export default function SignInScreen() {
   const emailValid = /^\S+@\S+\.\S+$/.test(email.trim());
   const passwordIssues = mode === 'signup' ? signupPasswordIssues(password) : [];
   const passwordValid = mode === 'signin' ? password.length >= 6 : passwordIssues.length === 0;
-  const confirmValid = mode === 'signin' || (confirm === password && passwordValid);
+  const confirmValid = mode === 'signin' || (confirm.length > 0 && confirm === password);
+  const confirmIssue = confirm ? 'Passwords do not match.' : 'Confirm your password.';
 
   const shownEmailError =
     emailError ??
@@ -184,7 +186,7 @@ export default function SignInScreen() {
   const shownConfirmError =
     confirmError ??
     ((confirmTouched || attempted) && mode === 'signup' && !confirmValid
-      ? 'Passwords do not match.'
+      ? confirmIssue
       : null);
 
   function revealPassword() {
@@ -252,7 +254,7 @@ export default function SignInScreen() {
       return;
     }
     if (!confirmValid) {
-      flash('Passwords do not match.');
+      flash(confirmIssue);
       confirmRef.current?.focus();
       return;
     }
@@ -419,11 +421,13 @@ export default function SignInScreen() {
               value={password}
               error={shownPasswordError ?? undefined}
               invalid={!!shownPasswordError}
-              valid={passwordValid}
+              valid={mode === 'signin' ? passwordValid && !shownPasswordError : undefined}
               onBlur={() => setPasswordTouched(true)}
               onChangeText={(v) => {
+                if (v === password) return;
+                passwordRevision.current++;
                 setPassword(v);
-                if (passwordError) setPasswordError(null);
+                setPasswordError(null);
               }}
               placeholder="********"
               keyboardType="visible-password"
@@ -451,7 +455,7 @@ export default function SignInScreen() {
                 ) : null
               }
             />
-            {mode === 'signup' ? <PasswordRules password={password} /> : null}
+            {mode === 'signup' && !shownPasswordError ? <PasswordRules password={password} /> : null}
             {mode === 'signup' ? (
               <LiquidField
                 ref={confirmRef}
@@ -535,6 +539,7 @@ export default function SignInScreen() {
               mode === 'signin' ? 'Create an account' : 'Sign in'
             }
             onPress={() => {
+              passwordRevision.current++;
               setError(null);
               setNotice(null);
               setEmailError(null);
@@ -752,7 +757,7 @@ function PasswordRules({ password }: { password: string }) {
   const bar = useAnimatedStyle(() => ({ width: `${fill.value * 100}%` }));
 
   const summary = complete
-    ? 'Password meets all requirements'
+    ? 'Length and character checks passed'
     : `${metCount} of ${total} complete. ${next?.hint ?? ''}`;
 
   if (!password) {
@@ -774,7 +779,7 @@ function PasswordRules({ password }: { password: string }) {
           accessibilityElementsHidden
         />
         <Text className="ml-2 text-[13px] font-semibold" style={{ color: brand.accent }}>
-          Password meets all requirements
+          {summary}
         </Text>
       </Pressable>
     );
@@ -851,12 +856,31 @@ function isWeakPassword(e: any): boolean {
   const msg = String(e?.message ?? e ?? '').toLowerCase();
   return (
     msg.includes('weak_password') ||
+    msg.includes('weak password') ||
     msg.includes('too weak') ||
     msg.includes('pwned') ||
     msg.includes('leaked') ||
     msg.includes('easy to guess') ||
     msg.includes('not strong enough')
   );
+}
+
+function isSignupPasswordError(e: any): boolean {
+  return isWeakPassword(e) || /password should be at least/i.test(String(e?.message ?? e ?? ''));
+}
+
+function signupPasswordError(e: { reasons?: string[]; message?: string }): string {
+  const reasons = Array.isArray(e?.reasons) ? e.reasons : [];
+  const message = String(e?.message ?? e ?? '');
+  if (reasons.includes('pwned') || /pwned|leaked/i.test(message)) {
+    return 'Choose a different password. This one has appeared in a data breach.';
+  }
+  const minimum = message.match(/at least (\d+) characters?\b/i)?.[1];
+  if (minimum) return `Use at least ${minimum} characters.`;
+  if (reasons.includes('characters')) {
+    return 'Use uppercase and lowercase letters, a number and a symbol such as @ or #.';
+  }
+  return 'Choose a longer, unique password.';
 }
 
 function isInvalidCredentials(e: any): boolean {
@@ -899,10 +923,8 @@ function friendlyError(e: any, intent: Mode = 'signin'): string {
   if (msg.includes('email not confirmed')) {
     return 'Confirm your email first — check your inbox for the link.';
   }
-  if (isWeakPassword(e) || msg.includes('password should be at least')) {
-    return intent === 'signup'
-      ? 'That password is too easy to guess. Use a longer mix of letters, numbers and a symbol.'
-      : 'Use at least 6 characters.';
+  if (isSignupPasswordError(e)) {
+    return intent === 'signup' ? signupPasswordError(e) : 'Use at least 6 characters.';
   }
   if (msg.includes('network') || msg.includes('fetch')) {
     return intent === 'signup'

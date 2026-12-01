@@ -275,13 +275,16 @@ test('feed windows and load more skip small ranking changes to reach milestones'
   assert.equal(more.items[0].id, entries[4].id); assert.equal(more.hasMore, false);
 });
 
-test('Following skips FIP reschedules and pages through to other match activity', async () => {
+test('Following skips pro and local match time changes and pages through to other match activity', async () => {
   const entries = [
     ['match_schedule', '/pro/match/77', 'time'],
     ['match_schedule', '/pro/match/78', 'time_and_court'],
+    ['match_schedule', '/events/3', 'time'],
+    ['match_schedule', '/events/4', 'time_and_court'],
     ['match_schedule', '/pro/match/79', 'upcoming'],
     ['match_schedule', '/pro/match/80', 'court'],
-    ['match_schedule', '/events/3', 'time'],
+    ['match_schedule', '/events/5', undefined],
+    ['match_schedule', '/events/6', 'court'],
     ['result', '/pro/match/81', undefined],
   ].map(([kind, path, schedule_update], index) => ({
     id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
@@ -292,12 +295,12 @@ test('Following skips FIP reschedules and pages through to other match activity'
     const end = offset + args.p_limit;
     return { data: { items: entries.slice(offset, end), has_more: end < entries.length }, error: null };
   } } } : routing);
-  const hiddenPage = await api.fetchFollowingFeed('matches', 2);
+  const hiddenPage = await api.fetchFollowingFeed('matches', 4);
   assert.equal(hiddenPage.items.length, 0);
-  assert.equal(hiddenPage.cursor.id, entries[1].id);
+  assert.equal(hiddenPage.cursor.id, entries[3].id);
   assert.equal(hiddenPage.hasMore, true);
-  const page = await api.fetchFollowingWindow('matches', 4);
-  assert.deepEqual(Array.from(page.items, item => item.id), entries.slice(2).map(row => row.id));
+  const page = await api.fetchFollowingWindow('matches', 5);
+  assert.deepEqual(Array.from(page.items, item => item.id), entries.slice(4).map(row => row.id));
   assert.equal(page.hasMore, false);
 });
 
