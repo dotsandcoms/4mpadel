@@ -1,6 +1,6 @@
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Plus, Trophy } from 'lucide-react';
+import { Play, Plus, SlidersHorizontal, Trophy } from 'lucide-react';
 import { tournamentFixtures, localDay, localTime } from './utils/tournament/scheduling';
 import { PUBLISHED, RESOLVED, tournamentWorkflow } from './utils/tournament/workflow';
 import { tournamentDivisionColors as divisionColorMap } from './utils/tournament/colors';
@@ -9,7 +9,7 @@ import { generateElimination } from './utils/tournament/draws';
 import { teamAmericanoStandings } from './utils/teamAmericano';
 import { canReviewNativeRanking } from '../nativeDrawRanking.js';
 import { NativeDrawRankingDialog } from '../NativeDrawRankingReview.jsx';
-import { canScoreNativeDraw, canScoreNativeMatch, hasNativeMatchResult } from '../nativeDrawOperations.js';
+import { canScoreNativeDraw, canScoreNativeMatch, canUpdateNativeMatches, hasNativeMatchResult } from '../nativeDrawOperations.js';
 import { canCompleteNativeDraw } from '../nativeDrawLifecycle.js';
 import { canEnableSilverPlate, prepareLinkedPlate } from '../nativeLinkedPlate.js';
 import NativeMatchResult, { NativeMatchResultReview } from '../NativeMatchResult.jsx';
@@ -18,6 +18,7 @@ import { drawKindLabel } from '../../../utils/publicTournament.js';
 import '../EventPaymentDialog.css';
 
 const MATCH_BATCH_SIZE = 24;
+const FEATURED_MATCH_LIMIT = 4;
 const drawLabel = draw => {
     if (draw?.format === 'americano') return draw.scoring_rules?.americano?.variant === 'team' ? 'Team Americano' : 'Americano';
     return draw?.draw_kind === 'consolation' ? 'Consolation draw' : drawKindLabel(draw?.draw_kind);
@@ -30,6 +31,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     const hostCompleted = host && workflow.rows.length > 0 && workflow.rows.every(({ main }) => main?.status === 'completed');
     const [mode, setMode] = useState(() => workflow.phase === 'Complete' || hostCompleted ? 'results' : 'live');
     const [selected, setSelected] = useState(null);
+    const [matchControls, setMatchControls] = useState(null);
     const [ranking, setRanking] = useState(null);
     const activeDivisions = new Set(workflow.rows.map(({ division }) => division.id));
     const eventDraws = host ? data.draws.filter(draw =>
@@ -54,8 +56,13 @@ export default function Results({ data, client, act, busy, saving, error, rankin
         const hostCanScore = hostEditable && canScoreNativeMatch(draw, f) && !lockedGroup;
         const canStart = (host ? hostCanScore : canEnter && hasPlayers(f)) && ['pending', 'scheduled'].includes(f.status);
         const canScore = host ? hostCanScore : hasPlayers(f) && (correct ? corrections : canEnter);
+        const canOpenControls = hostEditable && canScoreNativeMatch(draw, f) && canUpdateNativeMatches(draw)
+            && (f.status === 'in_progress' || typeof f.is_featured === 'boolean');
         return <article key={f.id} className="tm-live-card" style={{ '--division-color': colours.get(f.division_id)?.color }}>
-            <div className="tm-between"><strong>{f.court_name || 'Court TBC'}</strong><span className={'tm-status ' + (f.status === 'in_progress' ? 'done' : '')}>{f.status === 'in_progress' ? 'Live' : f.status.replaceAll('_', ' ')}</span></div>
+            <div className="tm-between"><strong>{f.court_name || 'Court TBC'}</strong><div className="tm-actions">
+                {host && f.is_featured === true && <span className="tm-status">Featured</span>}
+                <span className={'tm-status ' + (f.status === 'in_progress' ? 'done' : '')}>{f.status === 'in_progress' ? 'Live' : f.status.replaceAll('_', ' ')}</span>
+            </div></div>
             <div><small>{data.divisions.find(d => d.id === f.division_id)?.name}{host && ' · ' + drawLabel(draw)} · {f.round_label}</small><h3 style={{ marginTop: 6 }}>{f.label}</h3></div>
             {host && !f.americano_fixture_key
                 ? <strong>{matchScoreText(f, data.sets)}</strong>
@@ -67,6 +74,8 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 {canStart && <button className="tm-button quiet" disabled={busy} onClick={() => act(() => host
                     ? client.startHostMatch(data, draw, f) : client.result(data, f, { kind: 'live' }), 'Match started')}><Play size={12} />Start</button>}
                 {canScore && <button className="tm-button" disabled={busy} onClick={() => setSelected({ draw, match: f })}><Plus size={13} />{correct ? 'Correct result' : 'Enter result'}</button>}
+                {canOpenControls && <button type="button" className="tm-button quiet" disabled={busy}
+                    onClick={() => setMatchControls({ draw, match: f })}><SlidersHorizontal size={13} />Match controls</button>}
                 {hostEditable && f.americano_fixture_key && <button className="tm-button quiet" onClick={() => go('draws', f.division_id)}>Open rotation scores</button>}
             </div></div>
         </article>;
@@ -117,6 +126,14 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 {host ? 'Review elimination qualification' : 'Create elimination phase'}</button></section>)}
         </>}
         {rankingAccess && ranking && <NativeDrawRankingDialog {...rankingAccess} {...ranking} onClose={() => setRanking(null)} />}
+        {host && matchControls && <HostMatchControls {...matchControls}
+            division={data.divisions.find(division => division.id === matchControls.draw.division_id)?.name}
+            featuredCount={data.matches.filter(match => match.draw_id === matchControls.draw.id && match.is_featured === true).length}
+            busy={busy || !hostEditable} saving={saving} error={error} onClose={() => setMatchControls(null)}
+            onConfirm={action => action === 'clear-live'
+                ? act(() => client.clearHostMatchLive(data, matchControls.draw, matchControls.match), 'Live status cleared')
+                : act(() => client.toggleHostMatchFeatured(data, matchControls.draw, matchControls.match),
+                    matchControls.match.is_featured ? 'Match removed from featured list' : 'Match featured on the public draw')} />}
         {selected && (host
             ? <HostResultDialog data={data} {...selected} busy={busy} saving={saving} error={error} onClose={() => setSelected(null)}
                 onConfirm={async score => {
@@ -128,6 +145,43 @@ export default function Results({ data, client, act, busy, saving, error, rankin
             : <ResultDialog error={error} data={data} match={selected.match} busy={busy} saving={saving} onClose={() => setSelected(null)}
                 onSubmit={async result => { if (await act(() => client.result(data, selected.match, result), 'Result saved')) setSelected(null); }} />)}
     </div>;
+}
+
+function HostMatchControls({ draw, match, division, featuredCount, busy, saving, error, onClose, onConfirm }) {
+    const dialog = useRef(null);
+    const [failed, setFailed] = useState(false);
+    const canFeature = typeof match.is_featured === 'boolean';
+    const atLimit = match.is_featured === false && featuredCount >= FEATURED_MATCH_LIMIT;
+    useEffect(() => {
+        const node = dialog.current;
+        const trigger = document.activeElement;
+        node.showModal();
+        return () => { node.close(); trigger?.focus(); };
+    }, []);
+    const confirm = async action => {
+        if (busy) return;
+        if (await onConfirm(action)) onClose();
+        else setFailed(true);
+    };
+    return <dialog ref={dialog} className="tm-dialog" aria-labelledby="host-match-controls-title"
+        onCancel={event => { if (saving) event.preventDefault(); else onClose(); }}>
+        <div className="tm-stack">
+            <div className="tm-between"><h2 id="host-match-controls-title">Match controls</h2>
+                <button type="button" className="tm-button quiet" disabled={saving} onClick={onClose}>Cancel</button></div>
+            <div><p className="muted">{division} · {drawLabel(draw)} · {match.round_label}</p><strong>{match.label}</strong></div>
+            {match.status === 'in_progress' && <div className="tm-list-item">
+                <p>Return this match to {match.scheduled_start ? 'Scheduled' : 'Pending'}. Saved scores and court bookings are kept.</p>
+                <button type="button" className="tm-button" disabled={busy} onClick={() => confirm('clear-live')}>Clear live status</button>
+            </div>}
+            {canFeature && <div className="tm-list-item">
+                <p>{atLimit ? 'Four matches are already featured in this draw.'
+                    : match.is_featured ? 'Remove this match from the public featured list.' : 'Highlight this match on the public draw.'}</p>
+                <button type="button" className="tm-button" disabled={busy || atLimit} onClick={() => confirm('feature')}>
+                    {match.is_featured ? 'Remove featured match' : 'Feature match'}</button>
+            </div>}
+            {failed && <p role="alert">{error}</p>}
+        </div>
+    </dialog>;
 }
 
 function HostMatchFinder({ matches, draws, divisions, entries, renderMatch }) {

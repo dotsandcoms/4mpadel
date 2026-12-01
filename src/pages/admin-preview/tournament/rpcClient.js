@@ -1,4 +1,4 @@
-import { canScoreNativeDraw, canScoreNativeMatch, saveNativeMatchResult, saveReviewedPlate } from '../nativeDrawOperations.js';
+import { canScoreNativeDraw, canScoreNativeMatch, canUpdateNativeMatches, saveNativeMatchResult, saveReviewedPlate } from '../nativeDrawOperations.js';
 import { saveOrganisationDrawOperation } from '../nativeOrganisationDraw.js';
 import { canCompleteNativeDraw, nativeCompletionReview } from '../nativeDrawLifecycle.js';
 import { canEnableSilverPlate, prepareLinkedPlate } from '../nativeLinkedPlate.js';
@@ -91,7 +91,8 @@ async function hostDrawOperation(snapshot, draw, operation) {
         throw new Error('Open this published draw in its authorised organisation workspace.');
     }
     if (operation.match && (!canScoreNativeMatch(draw, operation.match) || !matches.some(match =>
-        match.id === operation.match.id && match.draw_id === draw.id && match.updated_at === operation.match.updated_at))) {
+        match.id === operation.match.id && match.draw_id === draw.id && match.updated_at === operation.match.updated_at
+        && match.status === operation.match.status && match.is_featured === operation.match.is_featured))) {
         throw new Error('The reviewed match changed. Refresh the tournament and review it again.');
     }
     await verifyActor();
@@ -215,7 +216,21 @@ return {
         saveHostScore: (data, draw, match, score) => hostDrawOperation(data, draw, { type: 'match-result', match, score }),
         startHostMatch: (data, draw, match) => {
             if (!['scheduled', 'pending'].includes(match.status)) throw new Error('Choose a match that is ready to start.');
-            return hostDrawOperation(data, draw, { type: 'live', match });
+            return hostDrawOperation(data, draw, { type: 'live', match, expectedStatus: 'in_progress' });
+        },
+        clearHostMatchLive: (data, draw, match) => {
+            if (!canUpdateNativeMatches(draw) || match.status !== 'in_progress') {
+                throw new Error('Choose a match that is currently live.');
+            }
+            return hostDrawOperation(data, draw, {
+                type: 'live', match, expectedStatus: match.scheduled_start ? 'scheduled' : 'pending',
+            });
+        },
+        toggleHostMatchFeatured: (data, draw, match) => {
+            if (!canUpdateNativeMatches(draw) || typeof match.is_featured !== 'boolean') {
+                throw new Error('Review a match with available feature controls.');
+            }
+            return hostDrawOperation(data, draw, { type: 'feature', match, expectedFeatured: !match.is_featured });
         },
         saveHostPlate,
         completeHostDraw: (data, draw) => {

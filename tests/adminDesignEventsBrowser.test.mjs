@@ -117,14 +117,26 @@ before(async () => {
                         return {error:{message:'Current owner or admin access to the host organisation is required.'}};
                     }
                     if (name==='native_manage_organisation_draw') {
+                        let status=args.p_action==='complete'?'completed':'in_progress';
+                        let featured=true;
                         if (window.kind.startsWith('host-results-')) {
-                            const draw=hostTournament.draws.find(row=>row.id===args.p_draw_id && row.status!=='draft');
+                            const draw=hostTournament.draws.find(row=>row.id===args.p_draw_id && row.status!=='draft' && row.event_id===505);
                             const match=hostTournament.matches.find(row=>row.id===args.p_match_id && row.draw_id===draw?.id);
                             if (!draw || draw.updated_at!==args.p_expected_draw || args.p_organisation_id!=='org-a' ||
                                 Number(args.p_event_id)!==505) return {error:{message:'Draw changed'}};
                             if (args.p_action==='live' && match?.updated_at===args.p_expected_match) {
-                                match.status='in_progress';
-                                match.updated_at='host-match-live';
+                                status=match.status==='in_progress'?(match.scheduled_start?'scheduled':'pending'):'in_progress';
+                                match.status=status;
+                                match.updated_at=status==='in_progress'?'host-match-live':'host-match-cleared';
+                            } else if (args.p_action==='feature' && match) {
+                                if (window.hostControlsStale) {
+                                    window.hostControlsStale=false;
+                                    match.updated_at='host-controls-external';
+                                }
+                                if (match.updated_at!==args.p_expected_match) return {error:{message:'The reviewed match changed'}};
+                                featured=!match.is_featured;
+                                match.is_featured=featured;
+                                match.updated_at=featured?'host-match-featured':'host-match-unfeatured';
                             } else if (args.p_action==='complete' && draw.status!=='completed') {
                                 const current=hostTournament.matches.filter(row=>row.draw_id===draw.id);
                                 if (Object.keys(args.p_matches).length!==current.length || current.some(m=>
@@ -136,7 +148,7 @@ before(async () => {
                             } else return {error:{message:'The match review changed'}};
                         }
                         return {data:{organisation_id:args.p_organisation_id,event_id:args.p_event_id,draw_id:args.p_draw_id,
-                            match_id:args.p_match_id,action:args.p_action,status:args.p_action==='complete'?'completed':'in_progress',featured:true}};
+                            match_id:args.p_match_id,action:args.p_action,status,featured}};
                     }
                     if (['native_record_reviewed_plate_result','native_record_reviewed_main_result'].includes(name)) {
                         const status = { live:'in_progress', played:'completed', walkover:'walkover', withdrawal:'walkover', retirement:'retired' }[args.p_result.kind];
@@ -644,6 +656,15 @@ before(async () => {
                             matches:[{...tournamentMatch,id:'host-results-match',draw_id:stored.id,status:'scheduled',updated_at:'host-match-v1'},
                                 {...tournamentMatch,id:'host-private-other-match',draw_id:'host-results-draft',round_label:'Private fixture'}],
                         });
+                        if (kind.startsWith('host-results-controls-')) {
+                            Object.assign(hostTournament.matches[0],{is_featured:false,result_summary:[1,0]});
+                            if (kind==='host-results-controls-cap') {
+                                for (let n=1;n<=4;n++) {
+                                    hostTournament.matches.push({...hostTournament.matches[0],id:'existing-feature-'+n,
+                                        is_featured:true,bracket_position:n+1,round_label:'Featured fixture '+n});
+                                }
+                            }
+                        }
                         if (kind.startsWith('host-results-plates-')) {
                             const bronze=kind==='host-results-plates-bronze';
                             const inline=kind==='host-results-plates-inline';
@@ -2070,6 +2091,75 @@ test('host match finder reaches the late fixtures and scopes linked plate score 
         assert.match(await page.$eval(panel + ' [role=status]', status => status.textContent), /No matches found/);
         assert.equal(await page.$$eval(cards, rows => rows.length), 0);
         assert.equal((await writes()).length, 2);
+    } finally { await page.close(); }
+});
+
+test('host match controls feature the exact fixture and clear Live without changing scores or bookings', async () => {
+    const page = await open('host-results-controls-live');
+    const writes = () => page.evaluate(() => window.calls.filter(([name]) => name.startsWith('native_')));
+    try {
+        await clickText(page, 'Open results');
+        await clickText(page, 'Start');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Match started'), {polling:50});
+        await clickText(page, 'Match controls');
+        assert.match(await page.$eval('dialog', dialog => dialog.textContent), /First Pair vs Second Pair/);
+        assert.match(await page.$eval('dialog', dialog => dialog.textContent), /Saved scores and court bookings are kept/);
+        assert.equal((await writes()).length, 1);
+        await clickText(page, 'Feature match', 'dialog button');
+        await page.waitForFunction(() => !document.querySelector('dialog[open]')
+            && document.querySelector('.tm-live-card').textContent.includes('Featured'), {polling:50});
+        await clickText(page, 'Match controls');
+        await clickText(page, 'Clear live status', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Live status cleared')
+            && !document.querySelector('dialog[open]'), {polling:50});
+        assert.match(await page.$eval('.tm-live-card', card => card.textContent), /scheduled.*1–0 sets.*SAST/);
+        await clickText(page, 'Match controls');
+        await clickText(page, 'Remove featured match', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Match removed from featured list')
+            && !document.querySelector('dialog[open]'), {polling:50});
+        assert.doesNotMatch(await page.$eval('.tm-live-card', card => card.textContent), /Featured/);
+        const actions=(await writes()).map(([method,args])=>{
+            assert.equal(method,'native_manage_organisation_draw');
+            assert.equal(args.p_organisation_id,'org-a');
+            assert.equal(args.p_event_id,505);
+            assert.equal(args.p_draw_id,'host-results-draw');
+            assert.equal(args.p_expected_draw,'host-results-draw-v1');
+            assert.equal(args.p_match_id,'host-results-match');
+            return [args.p_action,args.p_expected_match];
+        });
+        assert.deepEqual(actions,[['live','host-match-v1'],['feature','host-match-live'],
+            ['live','host-match-featured'],['feature','host-match-cleared']]);
+    } finally { await page.close(); }
+});
+
+test('host match controls stop at the feature cap, stale revision and changed actor', async () => {
+    const limited = await open('host-results-controls-cap');
+    try {
+        await clickText(limited, 'Open results');
+        await clickText(limited, 'Match controls');
+        assert.match(await limited.$eval('dialog', dialog => dialog.textContent), /Four matches are already featured/);
+        assert.equal(await limited.$$eval('dialog button', controls => controls.find(button => button.textContent==='Feature match').disabled), true);
+        assert.equal(await limited.evaluate(() => window.calls.some(([name]) => name === 'native_manage_organisation_draw')), false);
+    } finally { await limited.close(); }
+
+    const page=await open('host-results-controls-stale');
+    const writes=()=>page.evaluate(()=>window.calls.filter(([name])=>name==='native_manage_organisation_draw'));
+    try {
+        await clickText(page, 'Open results');
+        await clickText(page, 'Match controls');
+        await page.evaluate(() => { window.hostControlsStale=true; });
+        await clickText(page, 'Feature match', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('The reviewed match changed'), {polling:50});
+        assert.equal((await writes()).length, 1);
+        await clickText(page, 'Cancel', 'dialog button');
+        await clickText(page, 'Refresh');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Tournament refreshed'), {polling:50});
+        assert.doesNotMatch(await page.$eval('.tm-live-card', card => card.textContent), /Featured/);
+        await clickText(page, 'Match controls');
+        await page.evaluate(() => { window.hostResultSignedOut=true; });
+        await clickText(page, 'Feature match', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('signed-in account changed'), {polling:50});
+        assert.equal((await writes()).length, 1);
     } finally { await page.close(); }
 });
 

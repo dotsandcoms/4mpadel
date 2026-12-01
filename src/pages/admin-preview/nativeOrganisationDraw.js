@@ -31,10 +31,16 @@ export async function saveOrganisationDrawOperation({ client, event, draw, opera
   }
   switch (operation.type) {
     case 'live':
-      if (!['in_progress', 'pending', 'scheduled'].includes(data.status)) throw new Error('Could not verify the live status.');
+      if (!['in_progress', 'pending', 'scheduled'].includes(data.status)
+        || (operation.expectedStatus && data.status !== operation.expectedStatus)) {
+        throw new Error('Could not verify the live status.');
+      }
       return data.status === 'in_progress' ? 'Match marked live.' : 'Live status cleared.';
     case 'feature':
-      if (typeof data.featured !== 'boolean') throw new Error('Could not verify the featured match.');
+      if (typeof data.featured !== 'boolean'
+        || (typeof operation.expectedFeatured === 'boolean' && data.featured !== operation.expectedFeatured)) {
+        throw new Error('Could not verify the featured match.');
+      }
       return data.featured ? 'Match featured on the public draw.' : 'Match removed from the featured list.';
     case 'complete':
       if (data.status !== 'completed') throw new Error('Could not verify draw completion.');
