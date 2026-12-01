@@ -46,8 +46,11 @@ export function pilotTargets(input = '') {
         const player = playerId(value);
         if (player) return job('player', player, { player_id: player });
         const [kind, id, extra] = value.split(':');
+        if (extra === undefined && kind === 'publication' && numericId(id)) {
+            return job('tournament', 'publication:' + id, { event_id: id, event_key: 'tournament:' + id, publication: true });
+        }
         if (extra !== undefined || !['tournament', 'teamleague', 'clubleague'].includes(kind) || !numericId(id)) {
-            throw new Error('Pilot targets must be Rankedin player IDs or event type and ID pairs.');
+            throw new Error('Pilot targets must be Rankedin player IDs, event type and ID pairs, or publication:<tournament ID>.');
         }
         return job(kind, id, { event_id: id, event_key: kind + ':' + id });
     }), target => target.key);
@@ -83,9 +86,11 @@ export async function previewArchive(database, targets, options = {}) {
 }
 
 export async function syncArchive(database, { targets = [], deadline = Date.now() + 480000, source = createRankedinSource({ deadline }), maxPages = 600 } = {}) {
+    const publicationKeys = targets.filter(task => task.args.publication === true).map(task => task.key);
+    if (publicationKeys.length && publicationKeys.length !== targets.length) throw new Error('Run publication pilots separately from other history targets.');
     const report = { links: await database.seed(targets.length === 0, targets), pages: 0, saved: {}, issues: {} };
     while (report.pages < maxPages && Date.now() < deadline - 20000) {
-        const task = await database.claim();
+        const task = publicationKeys.length ? await database.claimPublications(publicationKeys) : await database.claim();
         if (!task) break;
         let result;
         try {

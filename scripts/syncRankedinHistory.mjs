@@ -25,6 +25,7 @@ function createDatabase(url, key) {
         status: () => rpc('status'),
         seed: (includeTargets, targets) => rpc('seed', { p_targets: includeTargets, p_pilot: targets }),
         claim: () => rpc('claim'),
+        claimPublications: keys => rpc('claim_publications', { p_keys: keys }),
         finish: (task, page) => rpc('finish', {
             p_key: task.key, p_lease: task.lease_id, p_state: page.state, p_next_seconds: page.nextSeconds,
             p_cursor: page.cursor ?? {}, p_issue: page.issue ?? null,

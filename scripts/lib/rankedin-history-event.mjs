@@ -1,6 +1,7 @@
 import { normalizeRankedinMatchScore } from '../../src/utils/rankedinMatchScore.js';
 import { done, job, label, numericId, record, rows, SourceIssue } from './rankedin-history-source.mjs';
 import { playerIds, publicPlayer } from './rankedin-history-player.mjs';
+import { captureTournamentPublication } from './rankedin-history-publication.mjs';
 
 function lifetime(event) {
     if (event?.IsActive || event?.IsFinished === false) return 1;
@@ -13,6 +14,7 @@ function divisionRecord(eventKey, division, classId) {
 }
 
 async function tournament(task, source) {
+    if (task.args.publication === true) return captureTournamentPublication(task, source);
     const { event_id: id, event_key: key } = task.args;
     const base = { event_id: id, event_key: key };
     // Discovery is independent so an unavailable standings endpoint cannot block rosters or fixtures.
