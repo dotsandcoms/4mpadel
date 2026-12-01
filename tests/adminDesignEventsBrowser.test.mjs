@@ -608,6 +608,33 @@ before(async () => {
                             matches:[{...tournamentMatch,id:'host-results-match',draw_id:stored.id,status:'scheduled',updated_at:'host-match-v1'},
                                 {...tournamentMatch,id:'host-private-other-match',draw_id:'host-results-draft',round_label:'Private fixture'}],
                         });
+                        if (kind==='host-results-finder') {
+                            const inactiveDivision={...generatorSecond,id:'inactive-division',name:'Excluded inactive division',is_active:false};
+                            hostTournament.divisions.push(inactiveDivision);
+                            const addDraw=(id,attributes={})=>{
+                                const draw={...stored,id,updated_at:id+'-version',...attributes};
+                                hostTournament.draws.push(draw);
+                                return draw;
+                            };
+                            const addMatch=(draw,id,team,details={})=>{
+                                const entryIds=[id+'-one',id+'-two'];
+                                hostTournament.entries.push({id:entryIds[0],draw_id:draw.id,team_name:team,player_one_name:details.player},
+                                    {id:entryIds[1],draw_id:draw.id,team_name:'Visiting Pair'});
+                                hostTournament.matches.push({...tournamentMatch,id,draw_id:draw.id,entry_one_id:entryIds[0],
+                                    entry_two_id:entryIds[1],updated_at:id+'-version',scheduled_start:'2035-01-21T08:00:00Z',
+                                    ...details});
+                            };
+                            for (let n=1;n<=26;n++) {
+                                addMatch(stored,'finder-early-'+n,'Early Pair '+n,{bracket_position:n});
+                            }
+                            const late={scheduled_start:'2035-01-21T17:00:00Z',court_name:'Court 7',round_label:'Quarterfinal',player:'Élodie'};
+                            addMatch(stored,'finder-late-main','Late Pair',late);
+                            addMatch(addDraw('finder-silver',{draw_kind:'silver'}),'finder-late-silver','Late Pair',late);
+                            addMatch(addDraw('finder-bronze',{draw_kind:'bronze'}),'finder-bronze-match','Bronze Pair');
+                            addMatch(addDraw('finder-foreign',{event_id:606}),'finder-foreign-match','Excluded foreign pair');
+                            addMatch(addDraw('finder-inactive',{division_id:inactiveDivision.id}),'finder-inactive-match','Excluded inactive pair');
+                            addMatch(hostTournament.draws[1],'finder-private-match','Excluded private pair');
+                        }
                     }
                     return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
                 }
@@ -1912,6 +1939,75 @@ test('an organiser goes from a published court schedule through reviewed scoring
         assert.match(writes[3][1].p_matches['host-results-match'][1], /^host-score-/);
         assert.equal(writes[3][1].p_matches['host-private-other-match'], undefined);
         assert.equal(writes[3][1].p_action, 'complete');
+    } finally { await page.close(); }
+});
+
+test('host match finder reaches the late fixtures and scopes linked plate score review', async () => {
+    const page = await open('host-results-finder');
+    const panel = 'section[aria-label="Find match"]';
+    const searchBox = panel + ' input[type=search]';
+    const filter = panel + ' button[aria-label="Filter matches by draw"]';
+    const cards = panel + ' .tm-live-card';
+    const writes = () => page.evaluate(() => window.calls.filter(([name]) => name.startsWith('native_')));
+    const search = async query => {
+        await page.$eval(searchBox, input => { input.focus(); input.select(); });
+        await page.keyboard.type(query);
+    };
+    const chooseDraw = async label => {
+        await page.$eval(filter, button => button.click());
+        await clickText(page, label, panel + ' [role=option]');
+    };
+    const saveWalkover = async resultLabel => {
+        await clickText(page, 'Enter result', cards + ' button');
+        const score = 'section[aria-label="' + resultLabel + '"]';
+        await page.select(score + ' label select', 'walkover');
+        await page.select(score + ' label:nth-of-type(2) select', '1');
+        await clickText(page, 'Review result');
+        assert.match(await page.$eval('dialog', dialog => dialog.textContent), /Winner · Late Pair/);
+        await clickText(page, 'Save reviewed score');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Result saved')
+            && !document.querySelector('dialog[open]'), { polling: 50 });
+    };
+    try {
+        await clickText(page, 'Open results');
+        await page.waitForSelector('.tm-live-card');
+        assert.equal(await page.$$eval('.tm-live-card', rows => rows.length), 12);
+        assert.doesNotMatch(await page.$eval('.tm-body', main => main.textContent), /Late Pair/);
+        await clickText(page, 'Find match');
+        await page.waitForSelector(searchBox);
+        assert.equal(await page.$$eval(cards, rows => rows.length), 24);
+        await clickText(page, 'Show more matches');
+        assert.equal(await page.$$eval(cards, rows => rows.length), 30);
+        assert.doesNotMatch(await page.$eval(panel, section => section.textContent), /Excluded|Men’s Challengers/);
+
+        await search('elodie court 7 quarterfinal');
+        assert.equal(await page.$$eval(cards, rows => rows.length), 2);
+        await chooseDraw('Men’s Open · Main draw');
+        assert.equal(await page.$$eval(cards, rows => rows.length), 1);
+        assert.match(await page.$eval(cards, row => row.textContent), /Main draw · Quarterfinal/);
+        assert.deepEqual(await writes(), []);
+        await saveWalkover('Enter match result');
+        assert.deepEqual((await writes())[0], ['native_record_reviewed_main_result', {
+            p_organisation_id:'org-a',p_event_id:505,p_draw_id:'host-results-draw',p_expected_draw:'host-results-draw-v1',
+            p_match_id:'finder-late-main',p_expected_match:'finder-late-main-version',
+            p_result:{kind:'walkover',winner:'finder-late-main-one',sets:[],summary:null},
+        }]);
+
+        await chooseDraw('Men’s Open · Silver plate');
+        assert.equal(await page.$$eval(cards, rows => rows.length), 1);
+        assert.match(await page.$eval(cards, row => row.textContent), /Silver plate · Quarterfinal/);
+        await saveWalkover('Enter plate result');
+        assert.deepEqual((await writes())[1], ['native_record_reviewed_plate_result', {
+            p_organisation_id:'org-a',p_event_id:505,p_draw_id:'finder-silver',p_expected_draw:'finder-silver-version',
+            p_match_id:'finder-late-silver',p_expected_match:'finder-late-silver-version',
+            p_result:{kind:'walkover',winner:'finder-late-silver-one',sets:[],summary:null},
+        }]);
+
+        await chooseDraw('All draws');
+        await search('Excluded');
+        assert.match(await page.$eval(panel + ' [role=status]', status => status.textContent), /No matches found/);
+        assert.equal(await page.$$eval(cards, rows => rows.length), 0);
+        assert.equal((await writes()).length, 2);
     } finally { await page.close(); }
 });
 
