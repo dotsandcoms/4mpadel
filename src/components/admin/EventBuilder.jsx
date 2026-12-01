@@ -745,7 +745,7 @@ const ageFromDivisionName = (name) => {
     return '';
 };
 
-const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDate, organisation = null, organisationClubs, renderEditor, beforeSave, theme, reviewedWeeklySeries, reloadSavedEvent, allowWeeklyDrafts = false, weeklyDraft }) => {
+const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDate, initialTeamLeague = false, organisation = null, organisationClubs, renderEditor, beforeSave, theme, reviewedWeeklySeries, reloadSavedEvent, allowWeeklyDrafts = false, weeklyDraft }) => {
     const previewTheme = theme === 'preview';
     const organisationBound = previewTheme && Boolean(organisation?.id);
     const guardedEditor = Boolean(renderEditor || previewTheme);
@@ -1105,7 +1105,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
             regOpenTouchedRef.current = false;
             pointsTouchedRef.current = false;
             // New events start with the standard SAPA content pre-filled (editable per event).
-            const base = { ...blankForm, ...SAPA_DEFAULTS, is_weekly: false, weekly_count: 8,
+            const base = { ...blankForm, ...SAPA_DEFAULTS, is_weekly: false, weekly_count: 8, is_league: initialTeamLeague,
                 ...(initialDate && { start_date: initialDate, end_date: initialDate }) };
             // Org portal mode: prefill organiser identity from the organisation
             setForm(organisation ? {
@@ -1129,7 +1129,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
         return () => { disposed = true; coverUploadRef.current = null; };
         // Only re-init when the modal opens or a different event is loaded — not after in-session saves.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, editingEvent?.id, weeklyDraft?.id, initialDate]);
+    }, [isOpen, editingEvent?.id, weeklyDraft?.id, initialDate, initialTeamLeague]);
 
     const parsePrizeBreakdownField = (raw) => {
         if (Array.isArray(raw)) return raw;
@@ -2937,7 +2937,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                     <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
                         <div>
                             <h2 className="text-xl font-bold text-white">
-                                {isEditing ? 'Edit Event' : 'Create Event'}
+                                {isEditing ? 'Edit Event' : form.is_league ? 'Create team league' : 'Create Event'}
                             </h2>
                             <p className="text-xs text-gray-400">
                                 Step {step} of 6 — {STEPS[step - 1]?.label}
@@ -2985,7 +2985,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                         {previewTheme && (loadingExisting || loadError || saveError) && <p role="status">{loadError || saveError || 'Loading event settings…'}</p>}
                         {step === 1 && (
                             <div className="space-y-4">
-                                {privateWeekly && <label className="flex items-start gap-3 rounded-xl border border-white/10 p-4">
+                                {privateWeekly && !(initialTeamLeague && form.is_league) && <label className="flex items-start gap-3 rounded-xl border border-white/10 p-4">
                                     <input type="checkbox" className="mt-1 h-5 w-5 accent-padel-green" checked={form.is_weekly}
                                         disabled={Boolean(weeklyDraft)} onChange={event => setWeeklyMode(event.target.checked)} />
                                     <span><strong className="block text-sm">Weekly social event</strong>

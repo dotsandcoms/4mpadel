@@ -8,7 +8,7 @@ import { hasPendingDivisionAmendment } from './eventAdvancedGuard.js';
 import { loadOrganisationHostEditor, reloadSavedOrganisationHostEvent, verifyOrganisationHostBuilder, verifyOrganisationHostEdit } from './organisationHostEvents.js';
 
 export default function OrganisationHostEventEditor({
-  client, session, scopeId, organisationId, event, weeklyDraft, quick = false, onClose,
+  client, session, scopeId, organisationId, event, weeklyDraft, quick = false, initialTeamLeague = false, onClose,
   FullBuilder = EventBuilder, QuickBuilder = QuickEventBuilder,
 }) {
   const [opened, setOpened] = useState(null);
@@ -73,7 +73,7 @@ export default function OrganisationHostEventEditor({
 
   return <Builder isOpen theme="preview" organisation={capability.organisation} organisationClubs={capability.clubs}
     editingEvent={editingEvent} reviewedWeeklySeries={snapshot?.siblings} beforeSave={beforeSave}
-    {...(!useQuick && { reloadSavedEvent, allowWeeklyDrafts: true, weeklyDraft })}
+    {...(!useQuick && { reloadSavedEvent, allowWeeklyDrafts: true, weeklyDraft, initialTeamLeague })}
     onSaved={result => {
       saved.current = useQuick;
       attempted.current = true;

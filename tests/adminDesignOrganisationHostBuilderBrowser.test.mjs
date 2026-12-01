@@ -22,7 +22,8 @@ const fixture = String.raw`
     {...event,id:44,event_name:'Declined tournament',sanction_status:'rejected',rejection_notes:'Submit the venue confirmation.'},
     {...event,id:46,event_name:'Federation declined tournament',federation_sanction_status:'rejected',rejection_notes:'Send the corrected draw format.'},
     {...event,id:47,event_name:'Festival tournament',organiser_email:'event-contact@example.invalid'},
-    {...event,id:48,event_name:'Local tournament'}];
+    {...event,id:48,event_name:'Local tournament'},
+    {...event,id:49,event_name:'Draft team league',is_league:true,is_visible:false,sanction_status:null}];
   const weekly = {id:'weekly-draft',organisation_id:org.id, name:'Fixture social series', start_date:'2035-03-09', weeks:5,
     revision:1, fields:{event_name:'Fixture social series',organisation_id:org.id}};
   window.calls = [];
@@ -87,7 +88,7 @@ const fixture = String.raw`
 
 const stubBuilder = type => `
   import { useState } from 'react';
-  export default function Builder({organisation,organisationClubs,editingEvent,weeklyDraft,beforeSave,onSaved,onClose}) {
+  export default function Builder({organisation,organisationClubs,editingEvent,weeklyDraft,initialTeamLeague,beforeSave,onSaved,onClose}) {
     const [error,setError]=useState('');
     const confirm=async()=>{
       try {
@@ -100,6 +101,7 @@ const stubBuilder = type => `
       } catch (problem) {setError(problem.message);}
     };
     return <section><h2>${type} builder</h2><p>{organisation.name}</p>{weeklyDraft&&<p>Continuing {weeklyDraft.name} for {weeklyDraft.weeks} weeks</p>}
+      {initialTeamLeague&&<p>Starting a team league</p>}
       {error&&<p role="alert">{error}</p>}
       <button onClick={confirm}>Save host event</button><button onClick={onClose}>Close host editor</button></section>;
   }
@@ -150,6 +152,11 @@ test('exact organisation host workspace supports owner builders and reviewed pla
       assert.match(hostEvents, /Federation declined\s+Rejection feedback\s+Send the corrected draw format\./);
       assert.doesNotMatch(hostEvents, /Other tenant feedback|Stale feedback/);
       assert.doesNotMatch(hostEvents, /Revoke sanction/);
+      const leagueLink = await owner.$eval('tr:has(a[href*="team-league"]) a[href*="team-league"]', node => node.getAttribute('href'));
+      assert.equal(leagueLink, '/admin-preview/event?event=49&tab=team-league');
+      await click(owner,'Create team league');
+      await owner.waitForFunction(()=>document.body.innerText.includes('Full builder')&&document.body.innerText.includes('Starting a team league'));
+      await click(owner,'Close host editor');
       await click(owner,'Weekly drafts');
       await click(owner,'Continue draft');
       await owner.waitForFunction(()=>document.body.innerText.includes('Continuing Fixture social series for 5 weeks'));

@@ -46,6 +46,7 @@ export default function OrganisationHostEventsWorkspace({
         <button className="ap-secondary" type="button" onClick={onBack}><ChevronLeft size={16}/> Organisations</button>
         {records && <><button className="ap-secondary" type="button" onClick={() => setEditor({ draftList: true })}>Weekly drafts</button>
           <button className="ap-secondary" type="button" onClick={() => setEditor({ quick: true })}>Quick event</button>
+          <button className="ap-secondary" type="button" onClick={() => setEditor({ initialTeamLeague: true })}>Create team league</button>
           <button className="ap-primary" type="button" onClick={() => setEditor({ quick: false })}><Plus size={16}/> Create event</button></>}
       </div>
     </header>
@@ -55,11 +56,12 @@ export default function OrganisationHostEventsWorkspace({
       <thead><tr><th>Event</th><th>Date and venue</th><th>Public status</th><th>Sanctioning</th><th>Actions</th></tr></thead>
       <tbody>{records.events.map(event => {
         const editable = event.is_manual && event.event_status !== 'cancelled';
+        const teamLeague = editable && event.is_league === true && !event.is_weekly && !event.is_quick_event;
         const url = publicEventUrl(event);
         const declined = event.sanction_status === 'rejected' || (event.sanction_requested && event.federation_sanction_status === 'rejected');
         const feedback = declined && event.rejection_notes?.trim();
         return <tr key={event.id}>
-          <td><strong>{event.event_name}</strong><small>{event.is_quick_event ? 'Quick event' : event.is_weekly ? 'Weekly series' : 'Event'}</small></td>
+          <td><strong>{event.event_name}</strong><small>{teamLeague ? 'Team league' : event.is_quick_event ? 'Quick event' : event.is_weekly ? 'Weekly series' : 'Event'}</small></td>
           <td>{dateLabel(event.start_date)}<small>{event.venue || 'Venue not recorded'}</small></td>
           <td>{event.event_status === 'cancelled' ? 'Cancelled' : event.is_visible === false ? 'Hidden' : 'Visible'}</td>
           <td>{sanctionStatus(event)}{feedback && <p className="of-rejection-feedback"><strong>Rejection feedback</strong><br />{feedback}</p>}</td>
@@ -67,7 +69,8 @@ export default function OrganisationHostEventsWorkspace({
             {editable && <button className="ap-secondary" type="button" onClick={() => setEditor({ event })}>
               {event.is_weekly && event.series_id ? 'Edit weekly series' : event.is_quick_event ? 'Edit quick event' : 'Edit event'}
             </button>}
-            {event.sanction_status === 'approved' && <Link className="ap-secondary" to={`/admin-preview/event?event=${event.id}`}>Manage event</Link>}
+            {teamLeague ? <Link className="ap-secondary" to={`/admin-preview/event?event=${event.id}&tab=team-league`}>Manage team league</Link>
+              : event.sanction_status === 'approved' && <Link className="ap-secondary" to={`/admin-preview/event?event=${event.id}`}>Manage event</Link>}
             {event.sanction_status === 'approved' && records.platform === true && scopeId === 'all' &&
               <button className="ap-secondary" type="button" onClick={() => setEditor({ sanction: event })}>Revoke sanction</button>}
             {url && <a className="ap-secondary" href={url} target="_blank" rel="noreferrer">Public event</a>}

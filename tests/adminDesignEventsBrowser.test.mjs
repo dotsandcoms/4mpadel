@@ -1,5 +1,6 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -24,7 +25,7 @@ before(async () => {
             import EventPaymentDialog from './src/pages/admin-preview/EventPaymentDialog.jsx';
             import EventRehearsal from './src/pages/admin-preview/EventRehearsal.jsx';
             import NativeDrawOperationsDialog from './src/pages/admin-preview/NativeDrawOperationsDialog.jsx';
-            import { LiveEventCommandCentre } from './src/pages/AdminPreview.jsx';
+            import AdminPreview, { LiveEventCommandCentre } from './src/pages/AdminPreview.jsx';
             import EventGroupDrawDialog from './src/pages/admin-preview/EventGroupDrawDialog.jsx';
             import TournamentWorkspace from './src/pages/admin-preview/tournament/TournamentWorkspace.jsx';
             import TournamentAdminWorkspace from './src/pages/admin-preview/TournamentAdminWorkspace.jsx';
@@ -36,6 +37,10 @@ before(async () => {
             const event = { id: 11, organisation_id: 'org-a', event_name: 'Silver Open', slug: 'silver-open', sapa_status:'Silver', finance_managed:true, is_manual:true, is_visible:true, payment_method:'platform', start_date:'2035-01-21' };
             const bronze = { ...event, id:12, event_name:'Bronze Open', sapa_status:'Bronze' };
             const other = { ...event, id:13, organisation_id:'org-b', event_name:'Other Open' };
+            const leagueEvent = { ...event, id:71, is_league:true, event_name:'Silver Team League', slug:'silver-team-league' };
+            const foreignLeague = { ...leagueEvent, id:72, organisation_id:'org-b', event_name:'Foreign Team League' };
+            const leaguePlayers = ['Carla West', 'Morgan West', 'Avery East', 'Jordan East'].map((name, index) => ({ id: 301 + index, name }));
+            const leagueSeason = { eventId:71, revision:0, state:'draft', teams:[], fixtures:[], rules:{gamesPerFixture:4,winPoints:2,drawPoints:1,lossPoints:0} };
             const search = async () => [{ id: 31, name: 'New Player', email:'new@example.invalid' }];
             const registration = { id:'reg-1', full_name:'Previous Player', event_id:11, email:'old@example.invalid', division:'Open' };
             const paid = { ...registration, payment_status:'paid', status:'registered', payment_method:'eft' };
@@ -109,6 +114,31 @@ before(async () => {
                 rpc(name,args) {
                     window.calls.push([name,args]);
                     const request = (async()=>{
+                    if (window.kind.startsWith('native-team-league-') && name==='find_registration_partner') {
+                        return {data:[...leaguePlayers,{id:400,name:'Carla West Ineligible'}].filter(player => args.p_ids?.includes(String(player.id))
+                          || (args.p_search && player.name.toLowerCase().includes(args.p_search.toLowerCase())))};
+                    }
+                    if (name==='get_native_team_league' || name==='manage_native_team_league') {
+                        if (Number(args.p_event)!==leagueSeason.eventId) return {error:{message:'Choose a team league in your workspace.'}};
+                        if (name==='get_native_team_league') return {data:structuredClone(leagueSeason)};
+                        if (window.staleLeague) { window.staleLeague=false; leagueSeason.revision++; }
+                        if (args.p_expected_revision!==leagueSeason.revision) return {error:{message:'The team league changed. Reload to review the saved version.'}};
+                        const data=args.p_data;
+                        const action=args.p_action;
+                        if (action==='save_setup') Object.assign(leagueSeason,data);
+                        if (action==='generate') leagueSeason.fixtures=[{id:'fixture-01',round:1,homeTeamId:leagueSeason.teams[0].id,
+                            awayTeamId:leagueSeason.teams[1].id,startsAt:null,court:null,games:[]}];
+                        if (action==='save_schedule') leagueSeason.fixtures=leagueSeason.fixtures.map(fixture => ({...fixture,...data.fixtures.find(row=>row.id===fixture.id)}));
+                        if (action==='publish') leagueSeason.state='published';
+                        if (action==='save_result') {
+                            const fixture=leagueSeason.fixtures.find(fixture=>fixture.id===data.fixtureId);
+                            if (JSON.stringify(fixture.games)===JSON.stringify(data.games)) return {data:structuredClone(leagueSeason)};
+                            fixture.games=data.games;
+                        }
+                        if (action==='complete') leagueSeason.state='completed';
+                        leagueSeason.revision++;
+                        return {data:structuredClone(leagueSeason)};
+                    }
                     if (name==='admin_organisation_host_builder') {
                         if ((window.kind==='host-native' || window.kind==='host-draw-complete'
                             || window.kind.startsWith('host-plate-') || window.kind.startsWith('host-main-result-')) && !window.hostPlatesRevoked) {
@@ -394,6 +424,9 @@ before(async () => {
                 },
                 from(table) {
                     let rows=table==='calendar'?(window.kind.startsWith('rankedin-')?[pastLinked,failedLinked,manualLinked]:[event,bronze,other]):[];
+                    if (table==='calendar' && window.kind.startsWith('native-team-league-')) rows=[event, foreignLeague,
+                        {...leagueEvent,is_visible:window.kind!=='native-team-league-host',is_weekly:window.kind==='native-team-league-weekly'}];
+                    if (table==='players_public' && window.kind.startsWith('native-team-league-')) rows=leaguePlayers.map(player => ({ ...player, approved:true, account_type:'player' }));
                     if (table==='federations') rows=[{slug:'sapa',rankedin_events_org_id:'11331'}];
                     if (table==='draws') rows=[nativeDraw,otherNativeDraw];
                     if (table==='event_registrations' && window.kind.startsWith('payment-')) rows=[paid];
@@ -466,7 +499,9 @@ before(async () => {
                     let bounds=null;
                     let write=null;
                     const filters={};
-                    const query={select(){return query;},order(){return query;},eq(key,value){filters[key]=value;rows=rows.filter(r=>r[key]===value);return query;},
+                    const query={select(){return query;},order(){return query;},eq(key,value){filters[key]=value;rows=rows.filter(r=>
+                        window.kind.startsWith('native-team-league-') ? String(r[key])===String(value) : r[key]===value);return query;},
+                        ilike(key,value){rows=rows.filter(r=>String(r[key]??'').toLowerCase()===String(value).toLowerCase());return query;},
                         is(key,value){return query.eq(key,value);},
                         in(key,values){rows=rows.filter(r=>values.includes(r[key]));return query;},
                         range(start,end){bounds=[start,end];return query;},abortSignal(){return query;},limit(max){rows=rows.slice(0,max);return query;},
@@ -477,7 +512,7 @@ before(async () => {
                                 if(write.kind==='update') Object.assign(rows[0],write.fields);
                             }
                             return Promise.resolve({data:rows[0]});
-                        },maybeSingle(){return query.single();},
+                        },maybeSingle(){const request=query.single();request.abortSignal=()=>request;return request;},
                         update(fields){write={kind:'update',fields};return query;},delete(){write={kind:'delete'};return query;},
                         insert(payload){window.calls.push(['insert',table,payload]);
                             if (table==='player_ranking_points') {
@@ -490,6 +525,7 @@ before(async () => {
                     return query;
                 }
             };
+            window.nativeLeagueClient=client;
             function Editor({ onClose }) {
                 return <section role="dialog" aria-label="Synthetic quick event editor"><button onClick={()=>onClose({refresh:false})}>Close quick editor</button></section>;
             }
@@ -533,6 +569,19 @@ before(async () => {
                         onOpenTournament={open} onDrawDetails={()=>{}} />}</>;
             }
             function Fixture({ kind }) {
+                if (kind.startsWith('native-team-league-')) {
+                    const host=kind==='native-team-league-host' || kind==='native-team-league-foreign';
+                    const permissions=host ? { role:'org_owner', orgs:[{id:'org-a',name:'Fixture Club',member_role:'owner',status:'approved'}] }
+                        : kind==='native-team-league-unassigned' ? { role:'custom',allowed_tabs:['event-mgmt'] } : {role:'super_admin'};
+                    const route=kind==='native-team-league-platform' ? '/admin-preview/events'
+                        : '/admin-preview/event?tab=team-league&event='+(kind==='native-team-league-foreign' ? 72 : kind==='native-team-league-knockout' ? 11 : 71);
+                    if (kind==='native-team-league-host' && !leagueSeason.fixtures.length) {
+                        leagueSeason.teams=['West','East'].map((name,index)=>({id:name,name,captainId:String(leaguePlayers[index*2].id),
+                            players:leaguePlayers.slice(index*2,index*2+2).map(player=>({...player,id:String(player.id)}))}));
+                        leagueSeason.fixtures=[{id:'hidden-01',round:1,homeTeamId:'West',awayTeamId:'East',startsAt:'2035-01-21T08:00:00.000000Z',court:'Court 1',games:[]}];
+                    }
+                    return <MemoryRouter initialEntries={[route]}><AdminPreview session={session} permissions={permissions}/></MemoryRouter>;
+                }
                 const [added,setAdded]=useState(null);
                 if (kind === 'tournament-ranking' || kind === 'tournament-ranking-delegated') {
                     const delegated = kind === 'tournament-ranking-delegated';
@@ -799,10 +848,12 @@ before(async () => {
             builder.onResolve({ filter: /\/googleMaps(?:\.js)?$/ }, () => ({ path: 'maps', namespace: 'fixture' }));
             builder.onResolve({ filter: /\/(?:AdvancedEventDetailsDialog|CreateEventDialog|CreateQuickEventDialog|QuickEventDetailsDialog)(?:\.jsx)?$/ }, () => ({ path: 'editor', namespace: 'fixture' }));
             builder.onLoad({ filter: /./, namespace: 'fixture' }, args => ({ contents: {
-                client: `export const supabase={auth:{getUser:async()=>({data:{user:{id:'fixture-user',email:'owner@example.invalid'}}})},
+                client: `const fixtureClient=()=>window.kind?.startsWith('native-team-league-') ? window.nativeLeagueClient : null;
+                    export const supabase={auth:{getUser:async()=>fixtureClient()?.auth.getUser() || ({data:{user:{id:'fixture-user',email:'owner@example.invalid'}}})},
+                    rpc(name,args){return fixtureClient().rpc(name,args);},
                     from(){const query={select(){return query},eq(){return query},in(){return query},order(){return query},limit(){return query},
-                        maybeSingle(){return Promise.resolve({data:null})},then(resolve){return Promise.resolve({data:[]}).then(resolve)}};return query}};
-                    export const isSupabaseConfigured=()=>false;`,
+                        maybeSingle(){return Promise.resolve({data:null})},then(resolve){return Promise.resolve({data:[]}).then(resolve)}};return fixtureClient()?.from(...arguments) || query}};
+                    export const isSupabaseConfigured=()=>Boolean(fixtureClient());`,
                 snapshots: 'export const loadEventSnapshots=async()=>({}); export const eventSnapshot=async()=>({}); export const readEventProfiles=async()=>[];',
                 clubs: 'const clubs=[]; export const useClubs=()=>({clubs,loading:false});',
                 permissions: 'const permissions={role:"super_admin"}; export const useAdminPermissions=()=>({permissions});',
@@ -823,6 +874,11 @@ async function open(kind) {
     const page = await browser.newPage();
     page.on('pageerror', error => console.error(kind, error.message));
     page.setDefaultTimeout(7500);
+    if (kind.startsWith('native-team-league-')) {
+        await page.evaluateOnNewDocument(ids => {
+            if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', { value: () => ids.shift() });
+        }, [randomUUID(), randomUUID()]);
+    }
     await page.setRequestInterception(true);
     page.on('request', request => {
         if (request.url() === 'http://fixture.invalid/') return request.respond({ contentType: 'text/html', body: '<main id="root"></main>' });
@@ -860,6 +916,127 @@ async function clickText(page, label, selector = 'button') {
     await page.evaluate((label, selector) => [...document.querySelectorAll(selector)].find(node =>
         node.getClientRects().length && !node.matches(':disabled') && node.textContent.trim() === label).click(), label, selector);
 }
+
+const leagueCalls = page => page.evaluate(() => window.calls.filter(([name]) => name === 'manage_native_team_league'));
+
+async function setLeagueInput(page, selector, value) {
+    await page.$eval(selector, (node, value) => {
+        const prototype = node instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(prototype, 'value').set.call(node, value);
+        node.dispatchEvent(new Event(node instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    }, value);
+}
+
+test('native team league runs from platform Event Manager through reviewed standings and completion', async () => {
+    const page = await open('native-team-league-platform');
+    const teamLeague = '[aria-label="Team league workspace"]';
+    const dialog = 'dialog.ap-league-dialog';
+    const waitText = text => page.waitForFunction(text => document.body.textContent.includes(text), { polling: 50 }, text);
+    const change = (selector, value) => setLeagueInput(page, selector, value);
+    const finish = () => clickText(page, 'Done', `${dialog} button`);
+    try {
+        await clickText(page, 'Silver Team League');
+        await clickText(page, 'Manage team league');
+        await page.waitForSelector(teamLeague);
+        await change(`${teamLeague} input[type=number]`, '1');
+        for (const [name, players] of [['West', ['Carla West', 'Morgan West']], ['East', ['Avery East', 'Jordan East']]]) {
+            await clickText(page, 'Add team');
+            await change('.ap-league-team-editor input:not([type])', name);
+            for (const player of players) {
+                await clickText(page, 'Add player');
+                await change('.ap-league-roster input[type=search]', player);
+                const list = `${teamLeague} [aria-label="Matching players"] button`;
+                await page.waitForFunction((list, name) => [...document.querySelectorAll(list)].some(node => node.textContent.includes(name)), { polling: 50 }, list, player);
+                assert.equal(await page.$$eval(list, nodes => nodes.some(node => node.textContent.includes('Ineligible'))), false);
+                await page.$eval(list, node => node.click());
+            }
+        }
+        await clickText(page, 'Review team setup');
+        assert.equal((await leagueCalls(page)).length, 0);
+        await clickText(page, 'Save setup', `${dialog} button`);
+        await finish();
+        await clickText(page, 'Go to fixtures');
+        await clickText(page, 'Generate fixtures');
+        await clickText(page, 'Generate private fixtures', `${dialog} button`);
+        await finish();
+        await page.$eval('.ap-league-planner summary', node => node.click());
+        await change('.ap-league-planner input[type=time]', '10:00');
+        await change('.ap-league-planner input:not([type])', 'Court 1, Court 2');
+        await clickText(page, 'Fill draft timetable');
+        assert.equal((await leagueCalls(page)).length, 2);
+        await change('[aria-label="West vs East court"]', 'Centre Court');
+        await clickText(page, 'Review schedule');
+        await clickText(page, 'Save schedule', `${dialog} button`);
+        await finish();
+        await clickText(page, 'Review publication');
+        await clickText(page, 'Publish league', `${dialog} button`);
+        await finish();
+        await clickText(page, 'Enter result');
+        await clickText(page, 'Review result', `${dialog} button`);
+        await waitText('Choose two different players from each roster');
+        assert.equal((await leagueCalls(page)).length, 4);
+        for (const [label, value] of [['West player 1','301'], ['West player 2','302'], ['East player 1','303'], ['East player 2','304']]) {
+            await change(`[aria-label="Game 1 ${label}"]`, value);
+        }
+        for (const [label, value] of [['1 home','6'], ['1 away','2'], ['2 home','7'], ['2 away','6']]) {
+            await change(`[aria-label="Game 1 set ${label} score"]`, value);
+        }
+        await clickText(page, 'Review result', `${dialog} button`);
+        await waitText('Carla West & Morgan West vs Avery East & Jordan East');
+        await clickText(page, 'Save result', `${dialog} button`);
+        await finish();
+        assert.deepEqual(await page.$$eval('[aria-label="League standings"] tbody tr', rows => rows.map(row => [row.children[1].textContent, row.lastElementChild.textContent])), [['West','2'],['East','0']]);
+
+        await change('[aria-label="Fixture results"] select', 'scored');
+        await clickText(page, 'Correct result');
+        await clickText(page, 'Review result', `${dialog} button`);
+        await clickText(page, 'Save result', `${dialog} button`);
+        await finish();
+        await clickText(page, 'Correct result');
+        await change('[aria-label="Game 1 set 1 away score"]', '3');
+        await clickText(page, 'Review result', `${dialog} button`);
+        await page.evaluate(() => { window.staleLeague = true; });
+        await clickText(page, 'Save result', `${dialog} button`);
+        await waitText('The team league changed.');
+        assert.equal(await page.$$eval(`${dialog} button`, buttons => buttons.find(button => button.textContent === 'Save result')?.disabled), true);
+        await clickText(page, 'Cancel', `${dialog} button`);
+        await waitText('1 of 1 fixtures scored');
+        await clickText(page, 'Review completion');
+        await clickText(page, 'Complete league', `${dialog} button`);
+        await finish();
+        assert.equal(await page.$$eval('[aria-label="Fixture results"] button', buttons => buttons.length), 0);
+
+        const calls = (await leagueCalls(page)).map(([, args]) => args);
+        assert.deepEqual(calls.map(({p_event,p_action,p_expected_revision})=>[p_event,p_action,p_expected_revision]), [
+            [71,'save_setup',0], [71,'generate',1], [71,'save_schedule',2], [71,'publish',3], [71,'save_result',4], [71,'save_result',5], [71,'save_result',5], [71,'complete',6],
+        ]);
+        assert.deepEqual(calls[0].p_data.teams.map(team => [team.name,team.captainId,team.players.map(player => player.id)]), [
+            ['West','301',['301','302']], ['East','303',['303','304']],
+        ]);
+        assert.deepEqual(calls[2].p_data, { fixtures:[{id:'fixture-01',startsAt:'2035-01-21T08:00:00.000Z',court:'Centre Court'}] });
+        assert.deepEqual(calls[4].p_data, { fixtureId:'fixture-01',games:[{homePlayerIds:['301','302'],awayPlayerIds:['303','304'],sets:[[6,2],[7,6]]}] });
+    } finally { await page.close(); }
+});
+
+test('native team league deep link opens the organiser’s hidden draft and rejects other scopes and tournament events', async () => {
+    for (const [kind, visible, shouldRead] of [
+        ['host', 'Private draft', true], ['foreign', 'This event is not available in your admin scope.', false],
+        ['unassigned', 'Silver Team League', false], ['knockout', 'Silver Open', false], ['weekly', 'Silver Team League', false],
+    ]) {
+        const page = await open(`native-team-league-${kind}`);
+        try {
+            await page.waitForFunction(text => document.body.textContent.includes(text), { polling: 50 }, visible);
+            assert.equal(await page.$$eval('[role=tab]', tabs => tabs.some(tab => tab.textContent === 'Team league')), shouldRead, kind);
+            assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name === 'get_native_team_league')),
+                shouldRead ? [['get_native_team_league',{p_event:71}]] : [], kind);
+            if (shouldRead) {
+                assert.equal(await page.$$eval('.ap-league-panel button', buttons => buttons.find(button => button.textContent === 'Review publication')?.disabled), true);
+                assert.match(await page.$eval('.ap-league-panel', node => node.textContent), /Make the event visible/);
+            }
+            assert.equal((await leagueCalls(page)).length, 0);
+        } finally { await page.close(); }
+    }
+});
 
 test('the Bronze switch updates the original event list', async () => {
     const dashboard = await open('dashboard');
