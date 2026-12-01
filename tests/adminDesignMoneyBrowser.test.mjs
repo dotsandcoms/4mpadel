@@ -130,7 +130,10 @@ function select(table) {
 }
 export const supabase = {
     supabaseUrl:'https://synthetic-test.invalid',
-    auth:{async getUser(){return {data:{user:actor}}},mfa:{
+    auth:{async getUser(){return {data:{user:fb.signedOut ? null : actor}}},onAuthStateChange(listener){
+        fb.signOut = () => { fb.signedOut = true; listener('SIGNED_OUT'); };
+        return {data:{subscription:{unsubscribe(){}}}};
+    },mfa:{
         async listFactors(){return {data:{totp:[{id:'synthetic-factor',status:'verified'}]}}},
         async challengeAndVerify(data){counters.push(['mfa',data]);return {data:{}}},
     }},
@@ -161,7 +164,7 @@ export const supabase = {
         if(name==='organisation_banking'){
             if(args.p_org_id!==event.organisation_id)return {error:{message:'Only organisation owners and admins can access banking.'}};
             switch(args.p_action){
-                case 'summary': return {data:fb.updatedBanking || banking};
+                case 'summary': return {data:{...(fb.updatedBanking || banking),can_process:platform && !fb.revokeBanking}};
                 case 'list': {
                     const current = fb.appearedRequest ? [...requests,fb.appearedRequest] : requests;
                     return {data:{requests:current.filter(row=>!args.p_data.event_id||row.event_id===args.p_data.event_id),can_process:platform}};
@@ -178,6 +181,16 @@ export const supabase = {
                 }
                 case 'remove':banking={saved:false};return {data:banking};
                 case 'save':banking={saved:true,bank_name:args.p_data.bank_name,last_four:'0155',version:'new-version'};return {data:banking};
+                case 'reveal_saved_account': {
+                    if (!platform || fb.revokeBanking) return {error:{message:'Only 4M super admins can view saved banking details.',code:'42501'},status:403};
+                    if (!counters.some(([name])=>name==='mfa')) return {error:{message:'MFA_REQUIRED: Verify an authenticator code to continue.',code:'42501'},status:403};
+                    if (args.p_data.expected_version !== (fb.updatedBanking || banking).version) {
+                        return {error:{message:'Banking details changed. Refresh and try again.',code:'P0001'},status:400};
+                    }
+                    const response = {data:{bank_name:'Fixture Bank',account_holder:'Saved Fixture Owner',account_number:'1234560155',branch_code:'000000',account_type:'savings'}};
+                    if (fb.holdSavedReveal) await new Promise(resolve => { fb.releaseSavedReveal = resolve; });
+                    return response;
+                }
                 case 'reveal':return {data:{bank_name:'Fixture Bank',account_holder:'Fixture Owner',account_number:'0000000155',branch_code:'000000',account_type:'current'}};
                 case 'resolve':requests=requests.map(row=>({...row,status:args.p_data.status}));return {data:{status:args.p_data.status}};
             }
@@ -277,6 +290,10 @@ async function withPage(mode, permissions, scopeId, run) {
     const page = await browser.newPage();
     page.setDefaultTimeout(7000);
     try {
+        if (mode === 'payout-saved-banking') {
+            await page.setRequestInterception(true);
+            page.on('request', request => request.abort());
+        }
         await page.setContent('<main id="root"></main>');
         await page.evaluate((mode,permissions,scopeId)=>{
             window.fixture={mode,permissions,scopeId,calls:[],liveGrant:permissions};
@@ -393,6 +410,75 @@ test('platform payout reveal and resolution stay behind fresh authenticator acti
         assert.ok((await calls(page)).some(([name,args])=>name==='organisation_banking'&&args.p_action==='resolve'&&args.p_data.status==='paid'));
         await click(page,'Remove saved account');await verifyMfa(page);await includesText(page,'No payout account saved');
     });
+});
+
+test('a platform admin can reveal the current saved bank with no pending requests and each disclosure expires',async()=>{
+    const details = '[aria-label="Confidential saved banking details"]';
+    await withPage('payout-saved-banking',platform,'org:our-org',async page=>{
+        await includesText(page,'No payout requests yet.');
+        await page.evaluate(()=>{
+            const schedule = window.setTimeout;
+            window.setTimeout = (callback, delay, ...args) => {
+                if (delay !== 60000) return schedule(callback, delay, ...args);
+                window.fixture.expireReveal = callback;
+                return schedule(callback, delay, ...args);
+            };
+        });
+        await click(page,'View saved banking details');
+        await includesText(page,'Six-digit authenticator code');
+        assert.ok((await calls(page)).every(([name,args])=>name!=='organisation_banking' || !args.p_action.startsWith('reveal')));
+        await verifyMfa(page);
+        await includesText(page,'1234560155');
+        assert.equal(await page.$eval(details, panel=>panel === document.activeElement),true);
+        assert.deepEqual((await calls(page)).filter(([name,args])=>name==='organisation_banking'&&args.p_action.startsWith('reveal')),
+            [['organisation_banking',{p_action:'reveal_saved_account',p_org_id:'our-org',p_data:{expected_version:'account-version'}}]]);
+        await click(page,'Hide account details',details+' button');
+        await page.waitForFunction(()=>document.activeElement?.textContent==='View saved banking details');
+        assert.equal(await page.$(details),null);
+        await page.evaluate(()=>{ window.fixture.expireReveal=null; });
+        await click(page,'View saved banking details');
+        await verifyMfa(page);
+        await includesText(page,'1234560155');
+        await page.waitForFunction(()=>typeof window.fixture.expireReveal==='function');
+        await page.evaluate(()=>window.fixture.expireReveal());
+        await page.waitForSelector(details,{hidden:true});
+        await click(page,'View saved banking details');
+        await verifyMfa(page);
+        await includesText(page,'1234560155');
+        await page.evaluate(()=>window.fixture.signOut());
+        await page.waitForSelector(details,{hidden:true});
+    });
+    await withPage('payout-saved-banking',owner,'org:our-org',async page=>{
+        await includesText(page,'Account ending 0155');
+        assert.equal((await page.evaluate(()=>document.body.innerText)).includes('View saved banking details'),false);
+    });
+});
+
+test('saved bank review rejects revoked authority, changed versions and an in-flight result after tab hiding',async()=>{
+    const details = '[aria-label="Confidential saved banking details"]';
+    for (const failure of ['permission','version','visibility']) {
+        await withPage('payout-saved-banking',platform,'org:our-org',async page=>{
+            await click(page,'View saved banking details');
+            await page.evaluate(failure=>{
+                if (failure==='permission') window.fixture.revokeBanking=true;
+                if (failure==='version') window.fixture.updatedBanking={saved:true,last_four:'0277',version:'different-account'};
+                if (failure==='visibility') window.fixture.holdSavedReveal=true;
+            },failure);
+            await verifyMfa(page);
+            if (failure==='visibility') {
+                await page.waitForFunction(()=>window.fixture.releaseSavedReveal);
+                await page.evaluate(()=>{
+                    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+                    document.dispatchEvent(new Event('visibilitychange'));
+                    Object.defineProperty(document,'hidden',{configurable:true,value:false});
+                    window.fixture.releaseSavedReveal();
+                });
+                await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='View saved banking details'&&!button.disabled));
+            } else await includesText(page,failure==='permission' ? 'Only 4M super admins can view saved banking details.' : 'Banking details changed.');
+            assert.equal(await page.$(details),null);
+            assert.equal((await page.evaluate(()=>document.body.innerText)).includes('1234560155'),false);
+        });
+    }
 });
 
 test('a changed payout account retains the selected request destination and shows the ledger effect before payment is marked',async()=>{

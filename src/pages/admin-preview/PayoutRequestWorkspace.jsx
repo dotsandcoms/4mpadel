@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { fetchAllRows } from '../../utils/fetchAllRows';
 import { formatBankingDestination } from '../../utils/organisationBanking';
@@ -121,7 +121,19 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
   </section>;
 }
 
-function OrganisationPayouts({ client, session, organisationId, revision, selectedEventId, onEventChange, amount, onAmountChange,
+function ConfidentialBankingDetails({ title, details, description, focusPanel, onHide }) {
+  return <div className="lw-review" data-private="true" tabIndex={focusPanel ? -1 : undefined} ref={focusPanel}
+    role="group" aria-label={title}>
+    <header className="lw-actions"><h3>{title}</h3><button type="button" className="ap-secondary" onClick={onHide}>Hide account details</button></header>
+    {description && <p>{description}</p>}
+    <dl>{[['Bank','bank_name'],['Account holder','account_holder'],['Account number','account_number'],['Branch code','branch_code'],['Account type','account_type']].map(([label, key]) => (
+      <div key={key}><dt>{label}</dt><dd>{details[key]}</dd></div>
+    ))}</dl>
+    <p>These details hide after 60 seconds.</p>
+  </div>;
+}
+
+function OrganisationPayouts({ client, session, organisationId, platform, revision, selectedEventId, onEventChange, amount, onAmountChange,
   uncertain: unconfirmedAttempt, onAttemptChange }) {
   const [reply, setReply] = useState(null);
   const [refresh, setRefresh] = useState(0);
@@ -133,21 +145,50 @@ function OrganisationPayouts({ client, session, organisationId, revision, select
   const [error, setError] = useState('');
   const lifetime = useRef(null);
   const revealEpoch = useRef(0);
+  const restoreSavedRevealFocus = useRef(false);
+  const focusSavedRevealTrigger = useCallback(button => {
+    if (button && restoreSavedRevealFocus.current) {
+      restoreSavedRevealFocus.current = false;
+      button.focus();
+    }
+  }, []);
+  const focusSavedPanel = useCallback(panel => panel?.focus(), []);
   const running = useRef(false);
   const requestKey = `${revision}:${refresh}`;
   const answer = reply?.requestKey === requestKey ? reply : null;
   const data = answer?.data;
+  const canRevealSaved = platform && data?.canProcess && data.banking.can_process === true && data.banking.saved && data.banking.version;
+  const revealedSaved = canRevealSaved && revealed?.accountVersion === data.banking.version ? revealed.details : null;
   const revealedRequest = data?.requests.find(request => request.id === revealed?.requestId && request.status === 'pending');
   const uncertain = data?.events.some(event => String(event.id) === String(selectedEventId)) ? unconfirmedAttempt : null;
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller.signal;
     const hideBank = () => {
-      if (document.hidden) { revealEpoch.current++; setRevealed(null); }
+      if (!document.hidden) return;
+      revealEpoch.current++;
+      setRevealed(null);
+      setAction(current => current?.kind === 'reveal_saved_account' ? null : current);
     };
     document.addEventListener('visibilitychange', hideBank);
-    return () => { controller.abort(); document.removeEventListener('visibilitychange', hideBank); };
-  }, []);
+    const authSubscription = client.auth.onAuthStateChange?.(event => {
+      if (event !== 'SIGNED_OUT') return;
+      controller.abort();
+      revealEpoch.current++;
+      setRevealed(null);
+      setAction(null);
+      setEditing(false);
+    })?.data?.subscription;
+    return () => {
+      controller.abort();
+      authSubscription?.unsubscribe();
+      document.removeEventListener('visibilitychange', hideBank);
+    };
+  }, [client]);
+  useEffect(() => {
+    revealEpoch.current++;
+    setRevealed(null);
+  }, [requestKey]);
   useEffect(() => {
     const controller = new AbortController();
     loadPayoutWorkspace(client, session, organisationId, controller.signal)
@@ -163,6 +204,11 @@ function OrganisationPayouts({ client, session, organisationId, revision, select
   function review(next) {
     if (running.current) return;
     setAction(next); setEditing(false); setNotice(''); setError(''); setRevealed(null);
+  }
+  function hideSavedAccount() {
+    restoreSavedRevealFocus.current = true;
+    setRevealed(null);
+    setAction(null);
   }
   const sameAttempt = uncertain && Number(amount) === uncertain.input.amount;
   async function recheck(retry) {
@@ -195,6 +241,8 @@ function OrganisationPayouts({ client, session, organisationId, revision, select
   }
   async function confirm() {
     if (!action || running.current || lifetime.current?.aborted) return;
+    const revealSaved = action.kind === 'reveal_saved_account';
+    if (revealSaved && document.hidden) return;
     running.current = true;
     setBusy(true);
     const signal = lifetime.current;
@@ -202,8 +250,11 @@ function OrganisationPayouts({ client, session, organisationId, revision, select
     try {
       const result = await submitPayoutAction(client, session, organisationId, action, signal);
       if (signal.aborted) return;
-      if (action.kind === 'reveal') {
-        if (epoch === revealEpoch.current && !document.hidden) setRevealed({ requestId:action.input.request_id, details:result });
+      if (action.kind === 'reveal' || revealSaved) {
+        if (epoch === revealEpoch.current && !document.hidden) {
+          setRevealed(revealSaved ? { accountVersion: action.input.expected_version, details: result }
+            : { requestId: action.input.request_id, details: result });
+        }
       } else {
         if (action.kind === 'request') {
           onAttemptChange(action.input.event_id, null);
@@ -235,13 +286,21 @@ function OrganisationPayouts({ client, session, organisationId, revision, select
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">{error}</p>}
     <section className="lw-editor" data-private="true">
       <header className="lw-actions"><div><h2>Payout banking details</h2><p>{formatBankingDestination(data.banking)}</p></div>
-        {!editing && !action && !busy && <div className="lw-actions"><button className="ap-secondary" onClick={() => setEditing(true)}>{data.banking.saved ? 'Replace banking details' : 'Add banking details'}</button>
+        {!editing && !action && !busy && <div className="lw-actions">
+          {canRevealSaved && !revealedSaved && <button ref={focusSavedRevealTrigger} type="button" className="ap-secondary" onClick={() => review({
+            kind: 'reveal_saved_account', purpose: 'view saved banking details', lastFour: data.banking.last_four,
+            input: { expected_version: data.banking.version },
+          })}>View saved banking details</button>}
+          <button type="button" className="ap-secondary" onClick={() => { setRevealed(null); setEditing(true); }}>{data.banking.saved ? 'Replace banking details' : 'Add banking details'}</button>
           {data.banking.saved && <button className="ap-secondary" onClick={() => review({ kind: 'remove', purpose: 'remove the saved payout account', input: { expected_version: data.banking.version } })}>Remove saved account</button>}
         </div>}
       </header>
       {editing && <BankingEditor summary={data.banking} onReview={review} onCancel={() => setEditing(false)} />}
       {!editing && !action && <p className="fo-note">Banking details are private. Existing requests retain the destination confirmed when they were submitted.</p>}
-      {action && <div className="lw-review">
+      {revealedSaved && <ConfidentialBankingDetails title="Confidential saved banking details" details={revealedSaved}
+        focusPanel={focusSavedPanel} onHide={hideSavedAccount} />}
+      {action && <div className="lw-review" ref={action.kind === 'reveal_saved_account' ? focusSavedPanel : undefined}
+        tabIndex={action.kind === 'reveal_saved_account' ? -1 : undefined}>
         <h3>{['record_interim','remove_interim'].includes(action.kind) ? 'Review recorded payout' : `Verify to ${action.purpose}`}</h3>
         {action.kind === 'resolve' && action.input.status === 'paid' && <p>Continue once the bank transfer has completed. This records {rand(action.request.amount)} in the payout ledger for {action.request.event_name}. Use this request as the payout record for the transfer.</p>}
         {action.kind === 'request' && <p>Request {rand(action.input.amount)} to {action.destination} for manual processing.</p>}
@@ -250,7 +309,11 @@ function OrganisationPayouts({ client, session, organisationId, revision, select
           <div className="lw-actions"><button className="ap-primary" disabled={busy} onClick={confirm}>{busy ? 'Saving…' : 'Confirm recorded payout change'}</button>
             <button className="ap-secondary" disabled={busy} onClick={()=>setAction(null)}>Cancel</button></div>
         </> : <FreshPreviewVerification key={action.purpose} client={client} actorId={session.user.id} purpose={action.purpose}
-          onVerified={confirm} onCancel={() => { if (!running.current) setAction(null); }} allowEnrollment />}
+          onVerified={confirm} onCancel={() => {
+            if (running.current) return;
+            if (action.kind === 'reveal_saved_account') hideSavedAccount();
+            else setAction(null);
+          }} allowEnrollment />}
       </div>}
     </section>
     {uncertain && !action && !editing && <section className="lw-editor" aria-label="Previous payout request">
@@ -267,11 +330,9 @@ function OrganisationPayouts({ client, session, organisationId, revision, select
       uncertain={uncertain} locked={busy} />}
     <section className="lw-editor"><header className="lw-actions"><div><h2>Payout requests</h2><p>4M processes bank transfers manually.</p></div>
       <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => { setRevealed(null); setRefresh(n => n + 1); }}>Refresh requests</button></header>
-      {revealedRequest && <div className="lw-review" data-private="true"><header className="lw-actions"><h3>Confidential payout destination</h3><button className="ap-secondary" onClick={() => setRevealed(null)}>Hide account details</button></header>
-        <p>{revealedRequest.event_name} · {rand(revealedRequest.amount)} · Account ending {revealedRequest.last_four}</p>
-        <dl>{[['Bank','bank_name'],['Account holder','account_holder'],['Account number','account_number'],['Branch code','branch_code'],['Account type','account_type']].map(([label, key]) => (
-          <div key={key}><dt>{label}</dt><dd>{revealed.details[key]}</dd></div>
-        ))}</dl><p>These details hide after 60 seconds.</p></div>}
+      {revealedRequest && <ConfidentialBankingDetails title="Confidential payout destination" details={revealed.details}
+        description={`${revealedRequest.event_name} · ${rand(revealedRequest.amount)} · Account ending ${revealedRequest.last_four}`}
+        onHide={() => setRevealed(null)} />}
       <div className="fo-table-scroll"><table className="fo-detail-table" aria-label="Organiser payout requests"><thead><tr><th>Event</th><th>Requested</th><th>Amount</th><th>Destination</th><th>Status</th>{data.canProcess && <th>Actions</th>}</tr></thead>
         <tbody>{data.requests.map(request => <tr key={request.id}><td>{request.event_name}</td><td>{financeDate(request.created_at)}</td><td>{rand(request.amount)}</td><td>Ending {request.last_four}{request.account_changed && request.status === 'pending' && <small>The saved account changed or was removed. This request still uses its original banking details. Confirm the account with the organisation before paying, or cancel the request and ask the organisation to submit it again.</small>}</td><td>{request.status}</td>
           {data.canProcess && <td>{request.status === 'pending' && <div className="fo-report-actions">
@@ -326,7 +387,8 @@ export default function PayoutRequestWorkspace({ client, session, permissions, s
     </SearchableDropdown></label>}
     {platformPicker && !replyForScope && <p role="status">Loading organisations…</p>}
     {platformPicker && replyForScope?.error && <p role="alert">{replyForScope.error} <button className="ap-secondary" onClick={() => setRetry(n => n + 1)}>Retry organisations</button></p>}
-    {selected && <OrganisationPayouts key={`${userId}:${selected}`} client={client} session={session} organisationId={selected} revision={refreshRevision}
+    {selected && <OrganisationPayouts key={`${userId}:${scopeId}:${scope.platform}:${selected}`} client={client} session={session}
+      organisationId={selected} platform={scope.platform} revision={refreshRevision}
       selectedEventId={eventId} amount={draft?.amount || ''} uncertain={attempts.get(attemptKey(eventId))}
       onEventChange={id => setEventDraft({ key:draftKey, eventId:id, amount:'' })}
       onAmountChange={value => setEventDraft({ key:draftKey, eventId, amount:value })} onAttemptChange={updateAttempt} />}

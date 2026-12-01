@@ -154,6 +154,16 @@ async function verifyPayoutLimit(client, organisationId, input, signal) {
 export async function submitPayoutAction(client, session, organisationId, action, signal) {
   await verifyPayoutIdentity(client, session, signal);
   if (['record_interim', 'remove_interim'].includes(action.kind)) return updateRecordedPayout(client, session, organisationId, action, signal);
+  if (action.kind === 'reveal_saved_account') {
+    const version = action.input?.expected_version;
+    if (!version || !/^\d{4}$/.test(action.lastFour)) throw new Error('Refresh payouts before viewing saved banking details.');
+    const details = await organisationBanking('reveal_saved_account', organisationId, { expected_version: version }, client);
+    signal?.throwIfAborted();
+    if (typeof details?.account_number !== 'string' || !details.account_number.endsWith(action.lastFour)) {
+      throw new Error('Banking details changed. Refresh payouts and try again.');
+    }
+    return details;
+  }
   if (action.kind !== 'request') {
     if (!['save','remove','reveal','resolve'].includes(action.kind)) throw new Error('Choose a supported payout action.');
     return await organisationBanking(action.kind, organisationId, action.input, client);
