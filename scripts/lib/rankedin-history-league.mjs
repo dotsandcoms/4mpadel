@@ -2,6 +2,7 @@ import { normalizeRankedinMatchScore } from '../../src/utils/rankedinMatchScore.
 import { done, job, label, numericId, pageParameters, pageResult, record, rows } from './rankedin-history-source.mjs';
 import { playerIds, publicPlayer } from './rankedin-history-player.mjs';
 import { playedFixtures, sections } from './rankedin-history-event.mjs';
+import { captureTeamLeaguePublication } from './rankedin-history-team-league-publication.mjs';
 
 function capitalizeKeys(value) {
     if (Array.isArray(value)) return value.map(capitalizeKeys);
@@ -11,6 +12,7 @@ function capitalizeKeys(value) {
 }
 
 async function teamleague(task, source) {
+    if (task.args.publication === true) return captureTeamLeaguePublication(task, source);
     const { event_id: id, event_key: key, pool_id: poolId } = task.args;
     const response = await source.get('teamleague/GetPoolsInfoAsync', { id });
     const published = response?.arePoolsPublished !== false;
