@@ -3,6 +3,7 @@ import { supabase } from '../supabaseClient';
 import { normalizeRankedinMatchScore } from '../utils/rankedinMatchScore';
 import { areRankedinResultsPublished, rankedinWinnersFromStandings } from '../utils/rankedinTournamentResults';
 import { publicRankedinClasses, publicRankedinMatches, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
+import { rankedinLeaderboardCacheKey } from '../utils/rankedinLeaderboardCache.js';
 import { SAPA_FALLBACK_RANKEDIN, fetchDefaultFederationRankedinConfig } from '../utils/federation';
 
 // Rankedin API Base URL
@@ -150,7 +151,7 @@ const fetchWithCache = async (url, options = {}, cacheDurationMs = 1000 * 60 * 6
     const maxCacheAgeMs = isLeaderboard ? Math.min(cacheDurationMs, 5 * 60 * 1000) : cacheDurationMs;
     // Retire leaderboard entries written by the old public-write cache path.
     const separator = url.includes('?') ? '&' : '?';
-    const cacheKey = isLeaderboard ? url + separator + '_4m_cache_version=2' : url;
+    const cacheKey = isLeaderboard ? rankedinLeaderboardCacheKey(url) : url;
     const liveUrl = isLeaderboard
         ? url + separator + '_4m_refresh=' + Math.floor(Date.now() / (5 * 60 * 1000))
         : url;

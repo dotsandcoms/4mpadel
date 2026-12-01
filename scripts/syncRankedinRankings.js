@@ -4,6 +4,7 @@ import * as dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { rankedInAgeGroupLabel } from '../src/utils/playerRankingSelection.js';
+import { rankedinLeaderboardCacheRows } from '../src/utils/rankedinLeaderboardCache.js';
 import { fetchCountedResults, findResultRanking, needsResultsRefresh, mergeResultRanking, pointsDetailsUrl } from './lib/rankedin-results.mjs';
 let syncFailures = 0;
 
@@ -138,18 +139,15 @@ async function syncCategory(rankingId, type, ageGroup, categoryName) {
         const res = await fetch(url);
         if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
         const data = await res.json();
-        const players = data.Payload || [];
+        const cacheRows = rankedinLeaderboardCacheRows(url, data, new Date().toISOString());
+        const players = data.Payload;
 
         console.log(`Found ${players.length} players in ${categoryName} on Rankedin.`);
 
-        // --- SAVE TO RANKEDIN_CACHE TABLE ---
+        // Publish one edition under both the installed app and trusted web keys.
         const { error: cacheError } = await supabase
             .from('rankedin_cache')
-            .upsert({
-                url: url,
-                payload: data,
-                updated_at: new Date().toISOString()
-            }, { onConflict: 'url' });
+            .upsert(cacheRows, { onConflict: 'url' });
 
         if (cacheError) {
             syncFailures++;

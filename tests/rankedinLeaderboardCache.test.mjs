@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { rankedinLeaderboardCacheKey, rankedinLeaderboardCacheRows } from '../src/utils/rankedinLeaderboardCache.js';
 
 const url='https://api.rankedin.com/v1/Ranking/GetRankingsAsync?rankingId=15809&rankingType=3&ageGroup=82&weekFromNow=0&language=en&skip=0&take=1000';
 const key=url+'&_4m_cache_version=2';
-const payload=points=>({Payload:[{RankedinId:'R000258011',ParticipantPoints:{Points:points}}]});
+const payload=points=>({Payload:[{Name:'Ranking Fixture',RankedinId:'R000258011',ParticipantPoints:{Points:points}}]});
 const source=fs.readFileSync(new URL('../src/hooks/useRankedin.js',import.meta.url),'utf8');
 const section=source.slice(source.indexOf('const fetchWithCache ='),source.indexOf('\nexport const useRankedin'));
 function fixture(entries=[],provider=async liveUrl=>payload(liveUrl.includes('_4m_refresh=')?14320:12620)){
@@ -14,7 +15,7 @@ function fixture(entries=[],provider=async liveUrl=>payload(liveUrl.includes('_4
   const query={select(){return this;},eq(_column,value){selected=value;reads.push(value);return this;},
     async maybeSingle(){return {data:cache.get(selected)};},
     upsert(){throw new Error('Browser must not write shared ranking caches');}};
-  const context={supabase:{from:()=>query},Date:Clock,console:{log(){},warn(){},error(){}},
+  const context={supabase:{from:()=>query},Date:Clock,rankedinLeaderboardCacheKey,console:{log(){},warn(){},error(){}},
     fetchWithTimeout:async liveUrl=>{requests.push(liveUrl);return {ok:true,json:()=>provider(liveUrl)};}};
   vm.createContext(context);vm.runInContext(section+'\nthis.fetchCached=fetchWithCache;',context);
   return{cache,requests,reads,fetch:context.fetchCached,advance:ms=>{time+=ms;}};
@@ -32,9 +33,30 @@ test('legacy leaderboard entries cannot mask a fresh edition; browser results do
 });
 
 test('a fresh trusted versioned cache avoids a provider request',async()=>{
-  const f=fixture([[key,{payload:payload(14320),updated_at:new Date().toISOString()}]]);
+  const snapshot = payload(14320);
+  const updatedAt = new Date().toISOString();
+  const rows = rankedinLeaderboardCacheRows(url, snapshot, updatedAt);
+  assert.deepEqual(rows, [
+    { url, payload: snapshot, updated_at: updatedAt },
+    { url: key, payload: snapshot, updated_at: updatedAt },
+  ]);
+  const f=fixture(rows.map(row => [row.url, row]));
   assert.equal((await f.fetch(url)).Payload[0].ParticipantPoints.Points,14320);
   assert.equal(f.requests.length,0);
+});
+
+test('the worker keeps the last valid edition and the web fallback stays scoped to the exact leaderboard', async () => {
+  const updatedAt = new Date(Date.now() - 6 * 60 * 1000).toISOString();
+  const rows = rankedinLeaderboardCacheRows(url, payload(14320), updatedAt);
+  const otherUrl = url.replace('ageGroup=82', 'ageGroup=83');
+  const f = fixture(rows.map(row => [row.url, row]), async () => { throw new Error('Provider unavailable'); });
+  for (const invalid of [null, {}, { Payload: [] }, { Payload: [null] }, { Payload: [{ Name: ' ' }] }]) {
+    assert.throws(() => rankedinLeaderboardCacheRows(url, invalid, new Date().toISOString()), /valid leaderboard/);
+  }
+  assert.equal((await f.fetch(url)).Payload[0].ParticipantPoints.Points,14320);
+  assert.equal(f.requests.length,1);
+  await assert.rejects(f.fetch(otherUrl), /Provider unavailable/);
+  assert.equal(f.reads.at(-1), otherUrl + '&_4m_cache_version=2');
 });
 
 test('leaderboards refresh after five minutes and a manual refresh bypasses memory',async()=>{
