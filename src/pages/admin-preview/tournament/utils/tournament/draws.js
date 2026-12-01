@@ -25,7 +25,7 @@ export function divisionEntries(data, divisionId, review = {}, rankingSource = '
     }).map((e, i) => ({ ...e, seed_number: i + 1 }));
 }
 
-export function generateDivisionDraw(data, divisionId, configuration, review, uuid = () => crypto.randomUUID()) {
+export function generateDivisionDraw(data, divisionId, configuration, review, uuid = () => crypto.randomUUID(), random = Math.random) {
     const format = configuration.format;
     const rows = data.registrations.filter(r => r.division_id === divisionId && r.status !== 'withdrawn' && !review.excluded?.includes(r.id)).map(r => ({ ...r, draw_exception: review.exceptions?.[r.id] }));
     if (['americano', 'team_americano'].includes(format)) {
@@ -49,7 +49,7 @@ export function generateDivisionDraw(data, divisionId, configuration, review, uu
         }
     }
     const draft = format === 'knockout'
-        ? generateKnockoutDraft(entries, { seedingMethod: 'manual', seededCount: configuration.seeded_team_count ?? Math.min(8, entries.length), plateMode: configuration.plate_mode || 'none', placementPlayoff: configuration.playoff_mode || 'none' })
+        ? generateKnockoutDraft(entries, { seedingMethod: 'manual', seededCount: configuration.seeded_team_count ?? Math.min(8, entries.length), plateMode: configuration.plate_mode || 'none', placementPlayoff: configuration.playoff_mode || 'none', random })
         : generateGroupStageDraft(entries, { format, groupCount: Number(configuration.groups || 1), groupSeeding: configuration.group_seeding || 'snake', seedingMethod: 'manual', seededCount: configuration.seeded_team_count ?? Math.min(8, entries.length) });
     if (format === 'group_knockout' && (Number(configuration.advancers) < 1 || Number(configuration.advancers) > Math.floor(entries.length / Number(configuration.groups)))) throw new Error('The qualifier count must fit the smallest group.');
     return persistableDraft(draft, format, uuid);

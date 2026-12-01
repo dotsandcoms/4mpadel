@@ -152,8 +152,13 @@ test('admin Draw workspace handles reciprocal teams, accessible swaps, saved und
         const page = await browser.newPage();
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
+        await page.setRequestInterception(true);
+        page.on('request', request => {
+            if (request.url().startsWith(url + '/') || request.url().startsWith('data:')) return request.continue();
+            return request.abort();
+        });
         await page.setViewport({ width: 1400, height: 900 });
-        await page.goto(url);
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
         await clickButton(page, 'Group rehearsal', '.draw-overview-row');
         await clickButton(page, 'Draw', 'nav[aria-label="Draw workflow"] button');
         const source = '[aria-label="Swap Player 1 / Partner 1 in Group A"]';
@@ -212,11 +217,15 @@ test('admin Draw workspace handles reciprocal teams, accessible swaps, saved und
         await clickButton(page, 'Group results', 'aside button');
         await page.waitForFunction(() => document.body.textContent.includes('Why they qualified'));
         await clickButton(page, 'Override selection');
-        const checked = 'table input[type="checkbox"]:checked';
-        const unchecked = 'table input[type="checkbox"]:not(:checked)';
+        const candidate = 'table input[type="checkbox"][aria-label^="Advance "]';
+        const checked = candidate + ':checked';
+        const unchecked = candidate + ':not(:checked)';
+        const yes = await page.$(checked);
         const no = await page.$(unchecked);
-        await page.click(checked);
-        await no.click();
+        await yes.evaluate(input => input.click());
+        await page.waitForFunction(input => !input.checked, {}, yes);
+        await no.evaluate(input => input.click());
+        await page.waitForFunction(input => input.checked, {}, no);
         assert.equal(await page.$$eval('button', buttons => buttons.find(button => button.textContent === 'Create elimination phase').disabled), true);
         await page.type('textarea', 'Referee confirmed the corrected ranking');
         await clickButton(page, 'Create elimination phase');
@@ -226,7 +235,7 @@ test('admin Draw workspace handles reciprocal teams, accessible swaps, saved und
         assert.equal(request.args.p_qualification.reason, 'Referee confirmed the corrected ranking');
         assert.equal(request.args.p_qualification.comparison.length, 3);
 
-        await page.goto(url + '/bracket');
+        await page.goto(url + '/bracket', { waitUntil: 'domcontentloaded' });
         await page.waitForSelector('[aria-label^="Swap position"]');
         await page.click('[aria-label^="Swap position 1:"]');
         await page.waitForSelector(search);
@@ -237,7 +246,7 @@ test('admin Draw workspace handles reciprocal teams, accessible swaps, saved und
         await page.waitForFunction(() => window.selected?.length === 2);
 
         await page.setViewport({ width: 1400, height: 900 });
-        await page.goto(url);
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
         await clickButton(page, 'Group rehearsal', '.draw-overview-row');
         await clickButton(page, 'Teams & seeds', 'nav[aria-label="Draw workflow"] button');
         await clickButton(page, 'Show all 13 teams');

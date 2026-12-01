@@ -46,6 +46,11 @@ export function nationalsScaleSql() {
         is_active: true, minimum_break_minutes: 20, match_duration_minutes: 45,
     });
     let nextId = 100;
+    let seed = 2026;
+    const random = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 2 ** 32;
+    };
     const fixtures = [];
     for (const [name, count] of divisionsAtNationals) {
         const division = { id: uuid(nextId++), event_id: eventId, name };
@@ -71,7 +76,7 @@ export function nationalsScaleSql() {
         if (count === 38) configuration.plate_mode = 'double';
         if (count === 94) configuration.plate_mode = ['places_9_16', 'places_13_16'];
         const review = { excluded: [], exceptions: {}, seeds: divisionEntries(data, division.id).map(row => row.source_registration_id) };
-        const draft = generateDivisionDraw(data, division.id, configuration, review, () => uuid(nextId++));
+        const draft = generateDivisionDraw(data, division.id, configuration, review, () => uuid(nextId++), random);
         assert.equal(draft.entries.length, Math.ceil(count / 2));
         const draw = { id: uuid(nextId++), event_id: eventId, division_id: division.id, draw_kind: 'main', format: 'knockout', status: 'published' };
         data.draws.push(draw);

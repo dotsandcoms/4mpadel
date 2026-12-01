@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { nationalsScaleSql } from './nationals-scale.mjs';
 import { rankGroupQualifiers } from '../../src/utils/drawQualification.js';
 import { generateRankedElimination } from '../../src/pages/admin-preview/tournament/utils/tournament/draws.js';
@@ -125,5 +125,18 @@ for (const count of [2, 3, 4, 5, 8, 9, 16, 17, 32]) {
         sql.push(`INSERT INTO finishing_place_reference VALUES (${count},${q(JSON.stringify(plate))},${q(playoff)},${ids},${q(matches)});`);
     }
 }
-writeFileSync('tests/tournament/fixtures.generated.sql',sql.join('\n')+'\n');
-writeFileSync('tests/tournament/nationals.generated.sql', nationalsScaleSql()+'\n');
+// Publish each replay as one file so a concurrent psql run cannot read parts
+// of two independently generated brackets.
+function writeSqlFixture(path, contents) {
+    const pendingPath = path + '.' + process.pid + '.tmp';
+    try {
+        writeFileSync(pendingPath, contents);
+        renameSync(pendingPath, path);
+    } finally {
+        rmSync(pendingPath, { force: true });
+    }
+}
+
+const nationals = nationalsScaleSql();
+writeSqlFixture('tests/tournament/fixtures.generated.sql', sql.join('\n') + '\n');
+writeSqlFixture('tests/tournament/nationals.generated.sql', nationals + '\n');

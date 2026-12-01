@@ -1,2 +1,3 @@
 fixtures.generated.sql
 nationals.generated.sql
+*.generated.sql.*.tmp
