@@ -3,7 +3,6 @@ import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { SEOHead } from '@burkcorp/reactmath';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Loader2, ChevronDown, GitBranch, Search, X, Trophy, Filter, Calendar } from 'lucide-react';
-import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
 import { useRankedin } from '../hooks/useRankedin';
 import KnockoutBracket from '../components/KnockoutBracket';
@@ -42,14 +41,15 @@ function TournamentDraw() {
     const { source, event, rankedinId } = current.route;
     return source === 'native' ? <NativeTournamentDraw key={key} event={event} preview={isPreview}
         defaultTab={isResults ? 'results' : undefined} />
-        : <RankedinTournamentDraw key={`${key}:${isResults}`} resolvedId={rankedinId} dbEvent={event} isResults={isResults} />;
+        : <RankedInTournamentDraw key={`${key}:${isResults}`} resolvedId={rankedinId} dbEvent={event} isResults={isResults} />;
 }
 
 function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
     const navigate = useNavigate();
     const { getTournamentClasses, getDrawsForClass, getTournamentDetails, getTournamentMatches, loading: apiLoading, error } = useRankedin();
 
-    const [classes, setClasses] = useState([]);
+    const [drawClasses, setDrawClasses] = useState(null);
+    const classes = drawClasses ?? [];
     const [selectedClassId, setSelectedClassId] = useState('');
     const [selectedDrawId, setSelectedDrawId] = useState('');
     const [drawData, setDrawData] = useState(null);
@@ -64,69 +64,80 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
     const [divisionFilter, setDivisionFilter] = useState('All');
 
     const loading = apiLoading;
+    const publicCalendar = dbEvent && dbEvent.is_visible !== false && dbEvent.event_status !== 'cancelled'
+        && (!dbEvent.sanction_status || dbEvent.sanction_status === 'approved')
+        && (dbEvent.registration_access ?? 'public') === 'public';
+    const calendarTitle = publicCalendar ? dbEvent.event_name?.trim() : '';
+    const title = calendarTitle || tournamentDetails?.eventName;
+    const showDraw = activeTab !== 'matches';
+    const publicationRequired = requiresRankedinPublication(resolvedId);
+    const awaitingPublication = publicationRequired && !classes.some(c => c.IsPublished === true && c.TournamentDraws?.length > 0);
+    const needsClasses = showDraw || publicationRequired;
 
-    // Initial fetch for tournament details
+    // Imported event labels are already stored on the exact 4M Calendar record.
     useEffect(() => {
-        if (!resolvedId) return;
+        if (!resolvedId || calendarTitle) return;
+        let active = true;
         const fetchTournamentDetails = async () => {
             const details = await getTournamentDetails(resolvedId);
-            if (details) setTournamentDetails(details);
+            if (active && details) setTournamentDetails(details);
         };
         fetchTournamentDetails();
-    }, [resolvedId, getTournamentDetails]);
+        return () => { active = false; };
+    }, [resolvedId, calendarTitle, getTournamentDetails]);
 
-    // Initial fetch for the classes mapping to this tournament ID
+    // A match-only visit needs class data only when it gates publication.
     useEffect(() => {
-        if (!resolvedId) return;
+        if (!resolvedId || !needsClasses || drawClasses) return;
+        let active = true;
         const fetchClasses = async () => {
             const data = await getTournamentClasses(resolvedId);
-            setClasses(data);
-            if (data && data.length > 0) {
-                setSelectedClassId(data[0].Id);
-            }
+            if (!active) return;
+            setDrawClasses(data || []);
+            if (data?.length) setSelectedClassId(data[0].Id);
         };
         fetchClasses();
-    }, [resolvedId, getTournamentClasses]);
+        return () => { active = false; };
+    }, [resolvedId, needsClasses, drawClasses, getTournamentClasses]);
 
     // When class changes, default to the last draw (Knockout if available)
     useEffect(() => {
-        if (!selectedClassId || classes.length === 0) return;
-        const activeClass = classes.find(c => c.Id.toString() === selectedClassId.toString());
+        if (!selectedClassId) return;
+        const activeClass = drawClasses?.find(c => c.Id.toString() === selectedClassId.toString());
         if (activeClass && activeClass.TournamentDraws && activeClass.TournamentDraws.length > 0) {
             setSelectedDrawId(activeClass.TournamentDraws[activeClass.TournamentDraws.length - 1].Id.toString());
         } else {
             setSelectedDrawId('');
             setDrawData(null);
         }
-    }, [selectedClassId, classes]);
+    }, [selectedClassId, drawClasses]);
 
-    // Fetch all matches for tournament-wide results (Matches tab)
-    // Fetch all matches for tournament-wide results (Matches tab)
+    // Match rows also supply scores missing from the legacy bracket payload.
     useEffect(() => {
-        if (!resolvedId) return;
+        if (!resolvedId || awaitingPublication) return;
+        let active = true;
         const fetchMatches = async () => {
             const data = await getTournamentMatches({ tournamentId: resolvedId });
-            setMatches(data || []);
+            if (active) setMatches(data || []);
         };
         fetchMatches();
-    }, [resolvedId, getTournamentMatches]);
+        return () => { active = false; };
+    }, [resolvedId, awaitingPublication, getTournamentMatches]);
 
-    // Fetch draw data when class or draw changes
+    // Bracket and per-draw match list data load when either draw tab is opened.
     useEffect(() => {
-        if (!selectedClassId || !selectedDrawId || classes.length === 0) return;
-        const activeClass = classes.find(c => c.Id.toString() === selectedClassId.toString());
-        if (!activeClass) return;
-        const activeDraw = activeClass.TournamentDraws?.find(d => d.Id.toString() === selectedDrawId.toString());
+        if (!showDraw || !selectedClassId || !selectedDrawId) return;
+        const activeClass = drawClasses?.find(c => c.Id.toString() === selectedClassId.toString());
+        const activeDraw = activeClass?.TournamentDraws?.find(d => d.Id.toString() === selectedDrawId.toString());
+        if (!activeDraw) return;
+        let active = true;
         const fetchDraw = async () => {
-            const data = await getDrawsForClass(
-                selectedClassId,
-                activeDraw ? activeDraw.Stage : 0,
-                activeDraw ? activeDraw.Strength : 0
-            );
-            setDrawData(data);
+            const data = await getDrawsForClass(selectedClassId, activeDraw.Stage ?? 0, activeDraw.Strength ?? 0);
+            if (active) setDrawData(data);
         };
         fetchDraw();
-    }, [selectedClassId, selectedDrawId, classes, getDrawsForClass]);
+        return () => { active = false; };
+    }, [showDraw, selectedClassId, selectedDrawId, drawClasses, getDrawsForClass]);
 
     // Derived State for filtering (Matches tab)
     const uniqueDivisions = useMemo(() => {
@@ -232,13 +243,11 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
 
     const activeClass = classes.find(c => c.Id.toString() === selectedClassId.toString());
     const availableDraws = activeClass?.TournamentDraws || [];
-    const publicationRequired = requiresRankedinPublication(resolvedId);
-    const awaitingPublication = publicationRequired && !classes.some(c => c.IsPublished === true && c.TournamentDraws?.length > 0);
 
     return (
         <>
             <SEOHead
-                title={`${tournamentDetails?.eventName || 'Tournament'} Draw | 4M Padel`}
+                title={`${title || 'Tournament'} Draw | 4M Padel`}
                 description="View live tournament draws and knockout brackets."
             />
 
@@ -260,7 +269,7 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                             animate={{ opacity: 1, y: 0 }}
                             className="text-[80px] md:text-[180px] font-black text-white/[0.07] uppercase leading-none whitespace-nowrap text-center tracking-tighter"
                         >
-                            {tournamentDetails ? tournamentDetails.eventName.split(' ').slice(0, 3).join(' ') : 'Draw'}
+                            {title ? title.split(' ').slice(0, 3).join(' ') : 'Draw'}
                         </motion.h1>
                     </div>
 
@@ -277,7 +286,7 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                         <div className="flex items-center gap-2 mb-3">
                             <span className="flex items-center gap-1.5 text-[10px] font-bold text-padel-green bg-padel-green/10 border border-padel-green/20 px-3 py-1 rounded-full uppercase tracking-widest">
                                 <GitBranch className="w-3 h-3" />
-                                {awaitingPublication ? 'Draw not available' : 'Live Draw'}
+                                {awaitingPublication ? 'Draw not available' : showDraw ? 'Draw' : 'Match results'}
                             </span>
                         </div>
                         <motion.h1
@@ -285,7 +294,7 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                             animate={{ opacity: 1, scale: 1 }}
                             className="text-4xl md:text-5xl lg:text-6xl font-black text-white tracking-tighter uppercase font-display max-w-5xl"
                         >
-                            {tournamentDetails ? tournamentDetails.eventName : 'Tournament Draw'}
+                            {title || 'Tournament Draw'}
                         </motion.h1>
                     </div>
                 </div>
