@@ -81,6 +81,8 @@ alter table public.event_registrations add column full_name text,add column part
 \ir ../supabase/migrations/20261113101314_help_conversation_archive.sql
 \ir ../../supabase/migrations/20261116083323_messaging_admin_inbox_and_org_search.sql
 \ir ../../supabase/migrations/20261116090058_messaging_super_admin_org_outreach_and_event_cutoff.sql
+\ir ../supabase/migrations/20261119062943_messaging_without_separate_adult_rules_acceptance.sql
+\ir ../supabase/migrations/20261119063008_messaging_find_existing_direct_conversation.sql
 \ir ../../supabase/migrations/20261120073514_scope_messaging_account_erasure_to_affected_groups.sql
 \ir ../supabase/migrations/20261127100450_coach_message_target.sql
 \ir ../supabase/migrations/20261127111100_pro_live_score_pins.sql
@@ -115,13 +117,15 @@ insert into public.calendar(id,event_name,start_date,end_date) values(100,'4M Op
 insert into public.event_registrations(event_id,email,payment_status) values (100,'alice@test.test','paid'),(100,'bob@test.test','pending');
 insert into public.player_push_tokens(email,token) values('alice@test.test','ExponentPushToken[alice]'),('bob@test.test','ExponentPushToken[bob]');
 update messaging.configuration set enabled=true,juniors_enabled=true;
--- Initialise verified identity links and rules through the real authenticated API.
+-- Verify that eligible adults can use messaging as soon as they sign in.
 set local role authenticated;
-select pg_temp.login(1);select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
-select pg_temp.login(2);select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
+select pg_temp.login(1);
+select pg_temp.expect(public.messaging_snapshot(false)->'status' @> '{"interactive":true,"rulesAccepted":false}', 'adult sender can use messaging on sign-in');
+select pg_temp.login(2);
+select pg_temp.expect(public.messaging_snapshot(false)->'status' @> '{"interactive":true,"rulesAccepted":false}', 'adult recipient can use messaging on sign-in');
 select pg_temp.login(3);select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
 select pg_temp.login(4);select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
-select pg_temp.login(5);select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
+select pg_temp.login(5);select public.messaging_api('status');
 select pg_temp.login(6);select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
 select pg_temp.login(1);
 select pg_temp.expect(public.coach_message_target('70000000-0000-0000-0000-000000000004')='{"playerId":"7"}'::jsonb,'a verified adult coach can receive a request before opening Messages');
@@ -138,6 +142,7 @@ select pg_temp.login(2);
 select pg_temp.expect(public.coach_message_target('70000000-0000-0000-0000-000000000001') is null,'coaches cannot message themselves');
 select public.messaging_api('preferences','{"allowRequests":false}');
 select pg_temp.login(1);
+select pg_temp.reject($q$select public.messaging_api('request','{"playerId":2,"body":"Hi Bob","clientId":"20000000-0000-0000-0000-000000000001"}')$q$,'unavailable');
 select pg_temp.expect(public.coach_message_target('70000000-0000-0000-0000-000000000001')='{"unavailable":true}'::jsonb,'a coach who disables new requests has no exposed message target');
 select pg_temp.login(2);
 select public.messaging_api('preferences','{"allowRequests":true}');
@@ -151,11 +156,15 @@ delete from public.players where id=90;
 set local role authenticated;
 select public.messaging_api('request','{"playerId":2,"body":"Hi Bob","clientId":"20000000-0000-0000-0000-000000000001"}')->>'id' as dm \gset
 select pg_temp.expect(public.messaging_api('request','{"playerId":2,"body":"retry","clientId":"20000000-0000-0000-0000-000000000001"}')->>'id'=:'dm','request retry is idempotent');
+select pg_temp.expect(public.messaging_find_direct_conversation(2)=:'dm'::uuid,'sender can revisit the existing pending request');
 select pg_temp.reject(format('select public.messaging_api(''send'',%L)',jsonb_build_object('conversationId',:'dm','body','second before accepted','clientId',gen_random_uuid())),'cannot send');
 select pg_temp.login(3);
 select pg_temp.reject(format('select public.messaging_api(''read'',%L)',jsonb_build_object('conversationId',:'dm')),'unavailable');
 select pg_temp.login(2);
 select pg_temp.expect(public.messaging_api('read',jsonb_build_object('conversationId',:'dm'))->'messages'->0->>'body'='Hi Bob','introduction visible to recipient');
+select pg_temp.expect(exists(select 1 from jsonb_array_elements(public.messaging_snapshot(true)->'rows') item
+  where item->>'id'=:'dm' and item->>'state'='pending'),'incoming request appears in the recipient inbox before accepting rules');
+select pg_temp.expect(public.messaging_find_direct_conversation(1)=:'dm'::uuid,'recipient opens the incoming request to answer it');
 select public.messaging_api('respond',jsonb_build_object('conversationId',:'dm','response','accept'));
 select public.messaging_api('send',jsonb_build_object('conversationId',:'dm','body','Hello Alice','clientId','20000000-0000-0000-0000-000000000002')) as sent \gset
 select pg_temp.expect(public.messaging_api('send',jsonb_build_object('conversationId',:'dm','body','retry text','clientId','20000000-0000-0000-0000-000000000002'))->>'id'=(:'sent'::jsonb->>'id'),'send retry reuses original message');
@@ -260,7 +269,9 @@ select pg_temp.expect(public.messaging_api('guardian_review',jsonb_build_object(
 select public.messaging_api('guardian_accept',jsonb_build_object('code',:'consent_code','version','2026-11-05','declaration','I am an adult with legal authority to consent'));
 select public.messaging_api('status')->'consents'->0->>'id' as consent_id \gset
 select pg_temp.login(5);
-select pg_temp.expect(public.messaging_api('status')->>'interactive'='true','recorded guardian consent unlocks junior');
+select pg_temp.expect(public.messaging_api('status')->>'interactive'='false','junior still needs current rules after guardian consent');
+select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
+select pg_temp.expect(public.messaging_api('status')->>'interactive'='true','current rules and guardian consent unlock junior');
 select pg_temp.login(6);
 select public.messaging_api('guardian_revoke',jsonb_build_object('id',:'consent_id'));
 select pg_temp.login(5);
@@ -397,7 +408,7 @@ select pg_temp.expect(public.messaging_api('status')->>'needsBirthDate'='true','
 select pg_temp.expect(public.messaging_api('status')->>'interactive'='false','missing birth date cannot unlock interactive messaging');
 reset role;
 select pg_temp.expect(not exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-  where n.nspname='messaging' and p.proname not in ('api','own_unread_total','event_directory','event_analytics','mark_unread','delete_conversation','snapshot','realtime_can_read','notification_api','coach_message_target') and has_function_privilege('authenticated',p.oid,'EXECUTE')),'all other private helpers deny client execution');
+  where n.nspname='messaging' and p.proname not in ('api','own_unread_total','event_directory','event_analytics','mark_unread','delete_conversation','find_direct_conversation','snapshot','realtime_can_read','notification_api','coach_message_target') and has_function_privilege('authenticated',p.oid,'EXECUTE')),'all other private helpers deny client execution');
 \ir pro-live-score-pins.sql
 \ir messaging-divisions.sql
 \ir messaging-notifications.sql
@@ -448,8 +459,13 @@ select pg_temp.login(20);
 select pg_temp.expect((public.messaging_snapshot(false)->'status'->>'rulesAccepted')::boolean=false,'receiving messages never records rules acceptance');
 select pg_temp.expect(public.messaging_api('read',jsonb_build_object('conversationId',:'incoming_dm'))->'messages'->0->>'body'='Coach introduction','first coach request is readable immediately');
 select pg_temp.expect(public.messaging_api('read',jsonb_build_object('conversationId',:'incoming_group'))->'messages'->0->>'body'='Group introduction','group introduction is readable before setup');
-select pg_temp.reject(format('select public.messaging_api(''respond'',%L)',jsonb_build_object('conversationId',:'incoming_dm','response','accept')),'Complete messaging setup');
-select pg_temp.reject(format('select public.messaging_api(''respond'',%L)',jsonb_build_object('conversationId',:'incoming_group','response','accept','groupsVersion',1)),'Complete messaging setup');
+savepoint accept_as_eligible_adult;
+select public.messaging_api('respond',jsonb_build_object('conversationId',:'incoming_dm','response','accept'));
+select public.messaging_api('respond',jsonb_build_object('conversationId',:'incoming_group','response','accept','groupsVersion',1));
+select pg_temp.expect((public.messaging_api('read',jsonb_build_object('conversationId',:'incoming_dm'))->'conversation'->>'canSend')::boolean,'eligible adult can join a direct conversation without separate rules');
+select pg_temp.expect((public.messaging_api('read',jsonb_build_object('conversationId',:'incoming_group'))->'conversation'->>'canSend')::boolean,'eligible adult can join a group without separate rules');
+rollback to savepoint accept_as_eligible_adult;
+release savepoint accept_as_eligible_adult;
 select public.messaging_api('respond',jsonb_build_object('conversationId',:'incoming_dm','response','decline'));
 select public.messaging_api('respond',jsonb_build_object('conversationId',:'incoming_group','response','decline'));
 select pg_temp.login(21);
