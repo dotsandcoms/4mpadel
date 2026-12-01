@@ -10,6 +10,7 @@ import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
 import { fetchPublishedClubs } from '../utils/club';
 import { fetchAllRows } from '../utils/fetchAllRows';
+import { eventSeedProfile, indexEventSeedProfiles, legacyTopSeeds, nativeSeedDivisions, nativeTopSeeds, readPublishedNativeSeeds } from '../utils/eventTopSeeds.js';
 import { useRankedin } from '../hooks/useRankedin';
 import { publicRankedinResultsCache, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { loadPublicNativeDrawStatus, publicNativeDrawPath } from '../utils/publicDrawRoute.js';
@@ -739,18 +740,19 @@ const EventDetails = () => {
     const [videoModal, setVideoModal] = useState({ isOpen: false, url: '', title: '' });
     const [participants, setParticipants] = useState({});
     const [playerDivisions, setPlayerDivisions] = useState([]);
+    const [seedRosterEventId, setSeedRosterEventId] = useState(null);
     const [fourMPlayers, setFourMPlayers] = useState({});
     const [selectedPlayer, setSelectedPlayer] = useState(null);
     const [loadingPlayerProfile, setLoadingPlayerProfile] = useState(false);
     // Total registered entries for manual events (incl. pending payment, counts
     // each player's division entry separately; excludes withdrawn).
     const [manualEntriesCount, setManualEntriesCount] = useState(0);
-    const [globalRankings, setGlobalRankings] = useState(new Map());
-    const [playerRankingsMap, setPlayerRankingsMap] = useState({});
+    const [playerRankingsMap, setPlayerRankingsMap] = useState(() => indexEventSeedProfiles([]));
+    const [nativeSeedSnapshot, setNativeSeedSnapshot] = useState(null);
     const [topSeedsGender, setTopSeedsGender] = useState('men');
     const [topSeedsOpen, setTopSeedsOpen] = useState(false);
     const [fetchingParticipants, setFetchingParticipants] = useState(false);
-    const { getTournamentClasses, getTournamentWinners, getTournamentMatches, getTournamentParticipants, getTournamentPlayerTabs, getTournamentInfo, getTournamentStandings, getOrganisationRankings } = useRankedin();
+    const { getTournamentClasses, getTournamentWinners, getTournamentMatches, getTournamentParticipants, getTournamentPlayerTabs, getTournamentInfo, getTournamentStandings } = useRankedin();
 
     const totalPlayersCount = useMemo(() => {
         // Manual events are the source of truth via their own registrations — never fall
@@ -776,44 +778,23 @@ const EventDetails = () => {
         resolvePlayerRanking(playerData, rankingSource).points
     ), []);
 
-    // Seeds each manual-event team from the ranking series selected on that
-    // division. Every value comes from the player's locally-synced rankings
-    // collection; RankedIn events still carry their own Rank/Seed fields.
-    const manualTeamSeeds = useMemo(() => {
-        if (!event?.is_manual) return {};
-        const result = {};
-        playerDivisions.forEach((div) => {
-            const rankingSource = div.SeedingRankingSource || 'active';
+    const savedSeeds = nativeSeedSnapshot?.eventId === event?.id ? nativeSeedSnapshot : null;
+    const seedsBelongToEvent = seedRosterEventId != null && seedRosterEventId === event?.id;
+    const manualTeamSeeds = useMemo(() => event?.is_manual && seedsBelongToEvent
+        ? nativeSeedDivisions(playerDivisions, participants, playerRankingsMap, savedSeeds?.divisions)
+        : {}, [event?.is_manual, playerDivisions, participants, playerRankingsMap, savedSeeds, seedsBelongToEvent]);
+    const rankedinTopSeeds = useMemo(() => event?.is_manual || !seedsBelongToEvent ? []
+        : legacyTopSeeds(playerDivisions, participants, playerRankingsMap),
+        [event?.is_manual, playerDivisions, participants, playerRankingsMap, seedsBelongToEvent]);
 
-            const teams = (participants[div.Id] || []).map((item) => {
-                const p = item.Participant || {};
-                const players = p.Players || [];
-                const totalPoints = players.reduce((sum, pl) => {
-                    const rId = pl.RankedinId || pl.Id?.toString();
-                    const pName = (pl.Name || '').toLowerCase().trim();
-                    let mappedData = null;
-                    if (rId && playerRankingsMap[rId]) {
-                        mappedData = playerRankingsMap[rId];
-                    } else if (pName && playerRankingsMap[pName]) {
-                        mappedData = playerRankingsMap[pName];
-                    }
-                    
-                    return sum + getDivisionRankingPoints(mappedData, rankingSource);
-                }, 0);
-                return { id: p.Id, name: p.Name, players, totalPoints };
-            });
-
-            const ranked = teams.filter((t) => t.totalPoints > 0).sort((a, b) => b.totalPoints - a.totalPoints);
-            const seedById = {};
-            ranked.forEach((t, idx) => { seedById[t.id] = idx + 1; });
-
-            result[div.Id] = {
-                rankingSource,
-                teams: teams.map((t) => ({ ...t, seed: seedById[t.id] || null })),
-            };
-        });
-        return result;
-    }, [event?.is_manual, playerDivisions, participants, playerRankingsMap, getDivisionRankingPoints]);
+    useEffect(() => {
+        if (!event?.id || !event.is_manual) return;
+        let active = true;
+        readPublishedNativeSeeds(supabase, event.id)
+            .then(divisions => { if (active) setNativeSeedSnapshot({ eventId: event.id, divisions }); })
+            .catch(() => { if (active) setNativeSeedSnapshot({ eventId: event.id, failed: true }); });
+        return () => { active = false; };
+    }, [event?.id, event?.is_manual]);
 
     // Total registered entries for manual events.
     // Weekly: count bookable teams (not partner-mirror rows) for capacity display.
@@ -2401,6 +2382,7 @@ const EventDetails = () => {
                     divisions = (manualDivs || []).map((d) => ({
                         Id: d.id,
                         Name: d.name,
+                        Gender: d.gender,
                         EntryFee: resolveDivisionEntryFee(d, event),
                         StandardEntryFee: Number(d.entry_fee || 0),
                         SeedingRankingSource: divisionRankingSource(d),
@@ -2546,6 +2528,7 @@ const EventDetails = () => {
                 }
                 setPlayerDivisions(divisions);
                 setParticipants(participantsMap);
+                setSeedRosterEventId(event.id);
 
                 // Gather all player names and Rankedin IDs for bulk database query
                 const names = new Set();
@@ -2644,77 +2627,15 @@ const EventDetails = () => {
         fetchFourMPlayers();
     }, []);
 
-    // Local players table already stores each player's synced ranking breakdown
-    // (per-org/gender/age-group, with the Best-8 points total) — used for manual
-    // event seeding instead of a live RankedIn API call, since name-matching against
-    // a live top-2000 list can silently miss players who are still ranked but just
-    // outside that window or fetched at a different moment.
     useEffect(() => {
-        const fetchPlayerRankings = async () => {
-            try {
-                let allData = [];
-                let page = 0;
-                const pageSize = 1000;
-                let hasMore = true;
-
-                while (hasMore) {
-                    const { data, error } = await supabase
-                        .from('players_public')
-                        .select('name, rankedin_id, rankings, points, rank_label, preferred_ranking, active_ranking_label, category, gender')
-                        .range(page * pageSize, (page + 1) * pageSize - 1);
-
-                    if (error) {
-                        console.error("Error fetching player rankings page:", error);
-                        break;
-                    }
-                    
-                    if (data) {
-                        allData = [...allData, ...data];
-                        if (data.length < pageSize) hasMore = false;
-                        else page++;
-                    } else {
-                        hasMore = false;
-                    }
-                }
-
-                const lookup = {};
-                allData.forEach(p => {
-                    const payload = {
-                        rankings: p.rankings || [],
-                        points: p.points || 0,
-                        rank_label: p.rank_label || null,
-                        preferred_ranking: p.preferred_ranking || null,
-                        active_ranking_label: p.active_ranking_label || null,
-                        category: p.category || null,
-                        gender: p.gender || null,
-                    };
-                    if (p.rankedin_id) lookup[p.rankedin_id.toString()] = payload;
-                    if (p.name) lookup[p.name.toLowerCase().trim()] = payload;
-                });
-                setPlayerRankingsMap(lookup);
-            } catch (err) {
-                console.error("Error fetching player rankings:", err);
-            }
-        };
-        fetchPlayerRankings();
+        let active = true;
+        fetchAllRows(() => supabase.from('players_public')
+            .select('name, rankedin_id, rankings, points, rank_label, preferred_ranking, active_ranking_label, category, gender')
+            .order('id', { ascending: true }))
+            .then(profiles => { if (active) setPlayerRankingsMap(indexEventSeedProfiles(profiles)); })
+            .catch(error => { if (active) console.error('Error fetching saved player rankings:', error); });
+        return () => { active = false; };
     }, []);
-
-    useEffect(() => {
-        const fetchGlobalRankings = async () => {
-            try {
-                // Fetch SAPA Men & Women rankings (federation Rankedin ID, SAPA fallback)
-                const men = await getOrganisationRankings(3, 82, 2000);
-                const women = await getOrganisationRankings(4, 83, 2000);
-                const map = new Map();
-                if (men) men.forEach(r => { if (r.Name) map.set(r.Name.toLowerCase(), r.Standing); });
-                if (women) women.forEach(r => { if (r.Name) map.set(r.Name.toLowerCase(), r.Standing); });
-                setGlobalRankings(map);
-            } catch (err) {
-                console.error("Error fetching global rankings:", err);
-            }
-        };
-        fetchGlobalRankings();
-    }, [getOrganisationRankings]);
 
     useEffect(() => {
         let cancelled = false;
@@ -4439,99 +4360,17 @@ const EventDetails = () => {
                                                         </Link>
                                                     </div>
                                                     <div className="divide-y divide-gray-50 px-6">
-                                                        {(() => {
-                                                            let seedList = [];
-
-                                                            let targetDivs = playerDivisions.filter(d => {
-                                                                const name = (d.Name || '').toLowerCase().replace(/['`]/g, '');
-                                                                return name.includes('mens');
-                                                            });
-
-                                                            if (targetDivs.length === 0) {
-                                                                const fallbackDivs = playerDivisions.filter(d => {
-                                                                    const name = (d.Name || '').toLowerCase().replace(/['`]/g, '');
-                                                                    const isLadies = name.includes('ladies') || name.includes('women') || name.includes('mixed');
-                                                                    return !isLadies && (name.includes('open') || name.includes('advanced') || name.includes('pro'));
-                                                                });
-                                                                targetDivs.push(...fallbackDivs);
-                                                            }
-
-                                                            if (targetDivs.length === 0) {
-                                                                const genericDivs = playerDivisions.filter(d => {
-                                                                    const name = (d.Name || '').toLowerCase().replace(/['`]/g, '');
-                                                                    return !name.includes('ladies') && !name.includes('women') && !name.includes('mixed');
-                                                                });
-                                                                targetDivs.push(...genericDivs);
-                                                            }
-
-                                                            if (targetDivs.length === 0) {
-                                                                targetDivs = playerDivisions;
-                                                            }
-
-                                                            const divParticipantsToProcess = targetDivs.map(d => participants[d.Id]).filter(Boolean);
-
-                                                            const seenNames = new Set();
-
-                                                            divParticipantsToProcess.forEach(divParticipants => {
-                                                                if (!divParticipants) return;
-                                                                divParticipants.forEach(item => {
-                                                                    const p = item.Participant || {};
-
-                                                                    let individualPlayers = [];
-                                                                    if (p.Players && p.Players.length > 0) {
-                                                                        individualPlayers = p.Players;
-                                                                    } else if (p.FirstPlayer || p.SecondPlayer) {
-                                                                        if (p.FirstPlayer) individualPlayers.push(p.FirstPlayer);
-                                                                        if (p.SecondPlayer) individualPlayers.push(p.SecondPlayer);
-                                                                    } else if (p.Name) {
-                                                                        individualPlayers.push(p);
-                                                                    }
-
-                                                                    individualPlayers.forEach(player => {
-                                                                        if (player && player.Name && !seenNames.has(player.Name)) {
-                                                                            seenNames.add(player.Name);
-
-                                                                            const globalRank = globalRankings.get(player.Name.toLowerCase());
-                                                                            const rankVal = globalRank !== undefined ? globalRank : (item.Ranking ? parseInt(item.Ranking) : Infinity);
-                                                                            const seedVal = p.Seed ? parseInt(p.Seed) : Infinity;
-
-                                                                            const country = player.Country?.ISOCode || 'za';
-                                                                            seedList.push({ name: player.Name, seed: seedVal, rank: rankVal, country });
-                                                                        }
-                                                                    });
-                                                                });
-                                                            });
-
-                                                            if (seedList.length === 0) {
-                                                                return (
-                                                                    <div className="py-8 text-center text-gray-400 text-sm">
-                                                                        No ranked players registered yet
-                                                                    </div>
-                                                                );
-                                                            }
-
-                                                            seedList.sort((a, b) => {
-                                                                if (a.rank !== Infinity || b.rank !== Infinity) return a.rank - b.rank;
-                                                                return a.seed - b.seed;
-                                                            });
-
-                                                            const validSeeds = seedList.filter(s => s.rank !== Infinity || s.seed !== Infinity);
-                                                            const displayList = validSeeds.length > 0 ? validSeeds : seedList;
-
-                                                            return displayList.slice(0, 4).map((seed, idx) => (
-                                                                <div key={idx} className="flex items-center justify-between py-4">
-                                                                    <div className="flex items-center gap-4">
-                                                                        <span className="font-semibold text-yellow-500 w-4 flex-shrink-0">{idx + 1}</span>
-                                                                        <span className="font-medium text-[#0a0a0a] text-[14px] max-w-[180px] truncate" title={seed.name}>
-                                                                            {seed.name} {seed.rank !== Infinity && <span className="text-gray-500 ml-1 text-[13px]">(#{seed.rank})</span>}
-                                                                        </span>
-                                                                    </div>
-                                                                    {seed.country && (
-                                                                        <img src={`https://flagcdn.com/w40/${seed.country.toLowerCase()}.png`} alt={seed.country} className="w-6 h-auto rounded-sm border border-gray-200 flex-shrink-0" />
-                                                                    )}
+                                                        {rankedinTopSeeds.length ? rankedinTopSeeds.map((seed, index) => (
+                                                            <div key={seed.key} className="flex items-center justify-between py-4">
+                                                                <div className="flex items-center gap-4">
+                                                                    <span className="font-semibold text-yellow-500 w-4 flex-shrink-0">{seed.seed ?? index + 1}</span>
+                                                                    <span className="font-medium text-[#0a0a0a] text-[14px] max-w-[180px] truncate" title={seed.name}>
+                                                                        {seed.name} {seed.rank != null && <span className="text-gray-500 ml-1 text-[13px]">(#{seed.rank})</span>}
+                                                                    </span>
                                                                 </div>
-                                                            ));
-                                                        })()}
+                                                                <img src={`https://flagcdn.com/w40/${seed.country}.png`} alt={seed.country} className="w-6 h-auto rounded-sm border border-gray-200 flex-shrink-0" />
+                                                            </div>
+                                                        )) : <div className="py-8 text-center text-gray-400 text-sm">No ranked players registered yet</div>}
                                                     </div>
                                                 </div>
 
@@ -4583,31 +4422,26 @@ const EventDetails = () => {
                                                             >
                                                                 <div className="divide-y divide-gray-50 px-6">
                                                                     {(() => {
-                                                                        // Note: teams[].seed is numbered per-division (each division's
-                                                                        // own draw starts at 1), so when pooling multiple divisions of
-                                                                        // the same gender for this overview panel we re-rank fresh by
-                                                                        // points across the whole pool rather than reusing that field.
-                                                                        const teams = Object.values(manualTeamSeeds)
-                                                                            .filter((d) => d.genderLabel === topSeedsGender)
-                                                                            .flatMap((d) => d.teams)
-                                                                            .filter((t) => t.totalPoints > 0)
-                                                                            .sort((a, b) => b.totalPoints - a.totalPoints);
-
-                                                                        if (teams.length === 0) {
-                                                                            return (
-                                                                                <div className="py-8 text-center text-gray-400 text-sm">
-                                                                                    No ranked teams registered yet
-                                                                                </div>
-                                                                            );
+                                                                        if (!savedSeeds || savedSeeds.failed || !seedsBelongToEvent && fetchingParticipants) {
+                                                                            return <div role="status" className="py-8 text-center text-gray-400 text-sm">
+                                                                                {savedSeeds?.failed ? 'Could not load 4M seeds' : 'Loading 4M seeds…'}
+                                                                            </div>;
+                                                                        }
+                                                                        const teams = nativeTopSeeds(manualTeamSeeds, topSeedsGender);
+                                                                        if (!teams.length) {
+                                                                            return <div className="py-8 text-center text-gray-400 text-sm">No seeded teams to show</div>;
                                                                         }
 
-                                                                        return teams.slice(0, 4).map((team, idx) => (
+                                                                        return teams.map(team => (
                                                                             <div key={team.id} className="flex items-center justify-between py-4 gap-3">
                                                                                 <div className="flex items-center gap-4 min-w-0">
-                                                                                    <span className="font-semibold text-yellow-500 w-4 flex-shrink-0">{idx + 1}</span>
-                                                                                    <span className="font-medium text-[#0a0a0a] text-[14px] truncate" title={team.name}>
-                                                                                        {team.name} <span className="text-gray-500 ml-1 text-[13px]">({team.totalPoints.toLocaleString()} pts)</span>
-                                                                                    </span>
+                                                                                    <span className="font-semibold text-yellow-500 w-4 flex-shrink-0">{team.seed}</span>
+                                                                                    <div className="min-w-0">
+                                                                                        <span className="block font-medium text-[#0a0a0a] text-[14px] truncate" title={team.name}>
+                                                                                            {team.name} {team.totalPoints != null && <span className="text-gray-500 ml-1 text-[13px]">({team.totalPoints.toLocaleString()} pts)</span>}
+                                                                                        </span>
+                                                                                        {team.divisionName && <span className="block text-xs text-gray-500">{team.divisionName}</span>}
+                                                                                    </div>
                                                                                 </div>
                                                                                 <img src="https://flagcdn.com/w40/za.png" alt="South Africa" className="w-6 h-auto rounded-sm border border-gray-200 flex-shrink-0" />
                                                                             </div>
@@ -5110,23 +4944,13 @@ const EventDetails = () => {
 
                                                                                 const getPlayerPoints = (playerObj) => {
                                                                                     if (!playerObj || item._archived) return 0;
-                                                                                    const rId = playerObj.RankedinId || playerObj.Id?.toString();
-                                                                                    const pName = (playerObj.Name || '').toLowerCase().trim();
-                                                                                    
-                                                                                    let mappedData = null;
-                                                                                    if (rId && playerRankingsMap[rId]) {
-                                                                                        mappedData = playerRankingsMap[rId];
-                                                                                    } else if (pName && playerRankingsMap[pName]) {
-                                                                                        mappedData = playerRankingsMap[pName];
-                                                                                    }
-                                                                                    
-                                                                                    return getDivisionRankingPoints(mappedData, rankingSource);
+                                                                                    return getDivisionRankingPoints(eventSeedProfile(playerObj, playerRankingsMap, event.is_manual), rankingSource);
                                                                                 };
                                                                                 
                                                                                 p1Points = getPlayerPoints(players[0]);
                                                                                 p2Points = getPlayerPoints(players[1]);
                                                                                 
-                                                                                const teamPoints = manualSeedInfo?.totalPoints || (p1Points + p2Points);
+                                                                                const teamPoints = manualSeedInfo?.totalPoints ?? (p1Points + p2Points);
                                                                                 const explicitSeed = item.Ranking || p.Seed || manualSeedInfo?.seed || 9999;
                                                                                 
                                                                                 return { ...item, _players: players, _p1Points: p1Points, _p2Points: p2Points, _teamPoints: teamPoints, _explicitSeed: explicitSeed };
