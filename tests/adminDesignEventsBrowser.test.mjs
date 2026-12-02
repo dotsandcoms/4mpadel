@@ -42,6 +42,10 @@ before(async () => {
             const leaguePlayers = ['Carla West', 'Morgan West', 'Avery East', 'Jordan East'].map((name, index) => ({ id: 301 + index, name }));
             const leagueSeason = { eventId:71, revision:0, state:'draft', teams:[], fixtures:[], rules:{gamesPerFixture:4,winPoints:2,drawPoints:1,lossPoints:0} };
             const captainFixtureId = '00000000-0000-4000-8000-000000000071';
+            const signupTeamIds = ['00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000102'];
+            const signupRequestIds = ['00000000-0000-4000-8000-000000000201','00000000-0000-4000-8000-000000000202'];
+            const leagueSignup = { open:false, configured:false, requests:[] };
+            const signupSnapshot = () => ({...structuredClone(leagueSignup),eventId:leagueSeason.eventId,seasonRevision:leagueSeason.revision});
             const search = async () => [{ id: 31, name: 'New Player', email:'new@example.invalid' }];
             const registration = { id:'reg-1', full_name:'Previous Player', event_id:11, email:'old@example.invalid', division:'Open' };
             const paid = { ...registration, payment_status:'paid', status:'registered', payment_method:'eft' };
@@ -129,6 +133,35 @@ before(async () => {
                         if (count===3) data.away.pairs[1]=['304','305'];
                         return {data};
                     }
+                    if (name==='get_native_team_league_registration' || name==='manage_native_team_league_registration') {
+                        if (window.kind!=='native-team-league-signup') return {error:{code:'PGRST202',message:'Function missing'}};
+                        if (Number(args.p_event)!==leagueSeason.eventId) return {error:{code:'42501',message:'Choose a league in your workspace.'}};
+                        if (name==='get_native_team_league_registration') {
+                            const read=signupSnapshot();
+                            if (window.calls.filter(([rpc])=>rpc===name).length===1) read.eventId=72;
+                            return {data:read};
+                        }
+                        if (leagueSeason.revision!==args.p_expected_revision) return {error:{code:'40001',message:'League changed.'}};
+                        const action=args.p_action;
+                        if (action==='open') {
+                            leagueSignup.open=leagueSignup.configured=true;
+                            leagueSignup.requests=['Jamie West','Taylor East'].map((name,index)=>({id:signupRequestIds[index],revision:1,
+                                playerId:String(index+305),name,teamId:signupTeamIds[index],teamName:leagueSeason.teams[index].name,status:'pending'}));
+                        } else if (action==='close') {
+                            leagueSignup.open=false;
+                        } else {
+                            const request=leagueSignup.requests.find(row=>row.id===args.p_request);
+                            if (window.signupChanged) { window.signupChanged=false; request.revision++; }
+                            if (request.revision!==args.p_expected_request_revision) return {error:{code:'40001',message:'The signup request changed. Refresh the list.'}};
+                            const team=leagueSeason.teams.find(row=>row.id===request.teamId);
+                            if (action==='approve') team.players.push({id:request.playerId,name:request.name});
+                            if (action==='decline' && request.status==='approved') team.players=team.players.filter(player=>player.id!==request.playerId);
+                            request.status=action==='approve' ? 'approved' : 'declined';
+                            request.revision++;
+                        }
+                        leagueSeason.revision++;
+                        return {data:signupSnapshot()};
+                    }
                     if (name==='get_native_team_league' || name==='manage_native_team_league') {
                         if (Number(args.p_event)!==leagueSeason.eventId) return {error:{message:'Choose a team league in your workspace.'}};
                         if (name==='get_native_team_league') return {data:structuredClone(leagueSeason)};
@@ -137,8 +170,11 @@ before(async () => {
                         const data=args.p_data;
                         const action=args.p_action;
                         if (action==='save_setup') Object.assign(leagueSeason,data);
-                        if (action==='generate') leagueSeason.fixtures=[{id:'fixture-01',round:1,homeTeamId:leagueSeason.teams[0].id,
-                            awayTeamId:leagueSeason.teams[1].id,startsAt:null,court:null,games:[]}];
+                        if (action==='generate') {
+                            if (leagueSignup.open || leagueSignup.requests.some(request=>request.status==='pending')) return {error:{message:'Close signup and review its requests.'}};
+                            leagueSeason.fixtures=[{id:'fixture-01',round:1,homeTeamId:leagueSeason.teams[0].id,
+                                awayTeamId:leagueSeason.teams[1].id,startsAt:null,court:null,games:[]}];
+                        }
                         if (action==='save_schedule') leagueSeason.fixtures=leagueSeason.fixtures.map(fixture => ({...fixture,...data.fixtures.find(row=>row.id===fixture.id)}));
                         if (action==='publish') leagueSeason.state='published';
                         if (action==='save_result') {
@@ -581,7 +617,7 @@ before(async () => {
             }
             function Fixture({ kind }) {
                 if (kind.startsWith('native-team-league-')) {
-                    const host=kind==='native-team-league-host' || kind==='native-team-league-foreign';
+                    const host=kind==='native-team-league-host' || kind==='native-team-league-foreign' || kind==='native-team-league-signup';
                     const permissions=host ? { role:'org_owner', orgs:[{id:'org-a',name:'Fixture Club',member_role:'owner',status:'approved'}] }
                         : kind==='native-team-league-unassigned' ? { role:'custom',allowed_tabs:['event-mgmt'] } : {role:'super_admin'};
                     const route=kind==='native-team-league-platform' ? '/admin-preview/events'
@@ -599,6 +635,11 @@ before(async () => {
                             .map(([name,id,extra],index)=>({id,name,captainId:String(leaguePlayers[index*2].id),
                                 players:[...leaguePlayers.slice(index*2,index*2+2),extra].map(player=>({...player,id:String(player.id)}))}));
                         leagueSeason.fixtures=[{id:captainFixtureId,round:1,homeTeamId:'west-team',awayTeamId:'east-team',startsAt:'2035-01-21T08:00:00.000000Z',court:'Court 1',games:[]}];
+                    }
+                    if (kind==='native-team-league-signup' && !leagueSeason.teams.length) {
+                        leagueSeason.revision=7;
+                        leagueSeason.teams=['West','East'].map((name,index)=>({id:signupTeamIds[index],name,captainId:String(leaguePlayers[index*2].id),
+                            players:leaguePlayers.slice(index*2,index*2+2).map(player=>({...player,id:String(player.id)}))}));
                     }
                     return <MemoryRouter initialEntries={[route]}><AdminPreview session={session} permissions={permissions}/></MemoryRouter>;
                 }
@@ -975,6 +1016,7 @@ test('native team league runs from platform Event Manager through reviewed stand
         assert.equal((await leagueCalls(page)).length, 0);
         await clickText(page, 'Save setup', `${dialog} button`);
         await finish();
+        assert.equal(await page.$$eval('[aria-label="Team league workspaces"] button', nodes => nodes.some(node => node.textContent === 'Player signup')), false);
         await clickText(page, 'Go to fixtures');
         await clickText(page, 'Generate fixtures');
         await clickText(page, 'Generate private fixtures', `${dialog} button`);
@@ -1036,6 +1078,89 @@ test('native team league runs from platform Event Manager through reviewed stand
         ]);
         assert.deepEqual(calls[2].p_data, { fixtures:[{id:'fixture-01',startsAt:'2035-01-21T08:00:00.000Z',court:'Centre Court'}] });
         assert.deepEqual(calls[4].p_data, { fixtureId:'fixture-01',games:[{homePlayerIds:['301','302'],awayPlayerIds:['303','304'],sets:[[6,2],[7,6]]}] });
+    } finally { await page.close(); }
+});
+
+test('native team league reviews organiser signup decisions before fixtures while preserving unsaved setup', async () => {
+    const page = await open('native-team-league-signup');
+    const signup = '[aria-label="League player signup"]';
+    const schedule = '[aria-label="Fixtures and schedule"]';
+    const dialog = 'dialog.ap-league-dialog';
+    const waitText = (selector, text) => page.waitForFunction((selector, text) =>
+        document.querySelector(selector)?.textContent.includes(text), { polling: 50 }, selector, text);
+    const setTeams = () => clickText(page, 'Teams & rules');
+    const checkFixtureBlock = async (text) => {
+        await clickText(page, 'Fixtures & schedule');
+        await waitText(schedule, text);
+        assert.equal(await page.$eval(`${schedule} button.ap-primary`, button => button.disabled), true);
+        await clickText(page, 'Go to player signup');
+    };
+    const confirm = async title => {
+        await clickText(page, title, `${dialog} button`);
+        await clickText(page, 'Done', `${dialog} button`);
+    };
+    const assertDraft = async (inRoster) => {
+        await setTeams();
+        assert.equal(await page.$eval('.ap-league-team-editor input:not([type])', input => input.value), 'West draft name');
+        assert.equal(await page.$$eval('[aria-label="Teams and rules"] input[type=number]', inputs => inputs[1].value), '3');
+        assert.equal(await page.$eval('.ap-league-roster', element => element.textContent.includes('Jamie West')), inRoster);
+    };
+    try {
+        await page.waitForSelector('.ap-league-team-editor input');
+        await setLeagueInput(page, '.ap-league-team-editor input:not([type])', 'West draft name');
+        await setLeagueInput(page, '[aria-label="Teams and rules"] label:nth-child(2) input[type=number]', '3');
+        await clickText(page, 'Player signup');
+        await waitText(signup, 'could not be verified for this event');
+        await clickText(page, 'Retry signup check');
+        await clickText(page, 'Open league signup', `${signup} button`);
+        await confirm('Open league signup');
+        await waitText(signup, 'Jamie West');
+        await checkFixtureBlock('Close signup and review the pending requests');
+
+        await clickText(page, 'Close league signup', `${signup} button`);
+        await confirm('Close league signup');
+        await checkFixtureBlock('Review the pending signup requests');
+
+        await clickText(page, 'Approve', `${signup} tbody tr:first-child button`);
+        await waitText(dialog, 'Add Jamie West to the saved West roster.');
+        await page.evaluate(() => { window.signupChanged = true; });
+        await clickText(page, 'Approve signup', `${dialog} button`);
+        await waitText(dialog, 'The signup request changed.');
+        await clickText(page, 'Cancel', `${dialog} button`);
+        await assertDraft(false);
+        await clickText(page, 'Player signup');
+        await clickText(page, 'Approve', `${signup} tbody tr:first-child button`);
+        await confirm('Approve signup');
+        await assertDraft(true);
+
+        await clickText(page, 'Player signup');
+        await clickText(page, 'Decline', `${signup} tbody tr:first-child button`);
+        await confirm('Decline signup');
+        await page.$eval(`${signup} summary`, summary => summary.click());
+        await clickText(page, 'Reverse approval', `${signup} button`);
+        await waitText(dialog, 'Remove Jamie West from the saved West roster.');
+        await confirm('Reverse approval');
+        await waitText(signup, 'No pending signup requests.');
+        await assertDraft(false);
+
+        await clickText(page, 'Review team setup');
+        await confirm('Save setup');
+        await clickText(page, 'Go to fixtures');
+        await clickText(page, 'Generate fixtures');
+        await confirm('Generate private fixtures');
+        await waitText(schedule, 'West draft name vs East');
+
+        const [west, east] = ['00000000-0000-4000-8000-000000000201','00000000-0000-4000-8000-000000000202'];
+        const calls = await page.evaluate(() => window.calls.filter(([name]) => name === 'manage_native_team_league_registration').map(([, args]) => args));
+        assert.deepEqual(calls.map(({p_event,p_expected_revision,p_action,p_request,p_expected_request_revision}) =>
+          [p_event,p_expected_revision,p_action,p_request,p_expected_request_revision]), [
+            [71,7,'open',null,null], [71,8,'close',null,null], [71,9,'approve',west,1], [71,9,'approve',west,2],
+            [71,10,'decline',east,1], [71,11,'decline',west,3],
+        ]);
+        const writes = (await leagueCalls(page)).map(([, args]) => args);
+        assert.deepEqual(writes.map(({p_expected_revision,p_action}) => [p_expected_revision,p_action]), [[12,'save_setup'],[13,'generate']]);
+        assert.equal(writes[0].p_data.rules.winPoints, 3);
+        assert.deepEqual(writes[0].p_data.teams[0].players.map(player=>player.id), ['301','302']);
     } finally { await page.close(); }
 });
 

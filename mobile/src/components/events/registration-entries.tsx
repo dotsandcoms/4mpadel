@@ -14,7 +14,7 @@ import { paymentPresentation } from '@/lib/payment-presentation';
 import { PaymentStatus } from './payment-status';
 import { trackEvent } from '@/lib/analytics';
 import { entryWithdrawalAnalytics } from '@/lib/entry-analytics';
-export function RegistrationEntries({ event, divisions, registrations, profiles, onManage, onRefresh, manageRequested, onManageOpened }: { manageRequested?: boolean; onManageOpened?: () => void; event: EventDetail; divisions: Division[]; registrations: EventRegistration[]; profiles: RankedPlayer[]; onManage: (mode?: 'pay') => void; onRefresh: () => Promise<void> }) {
+export function RegistrationEntries({ event, divisions, registrations, profiles, onManage, onRefresh, manageRequested, onManageOpened, allowNewRegistration = true }: { manageRequested?: boolean; onManageOpened?: () => void; event: EventDetail; divisions: Division[]; registrations: EventRegistration[]; profiles: RankedPlayer[]; onManage: (mode?: 'pay') => void; onRefresh: () => Promise<void>; allowNewRegistration?: boolean }) {
   const router = useRouter();
   const [managing, setManaging] = useState(false);
   useEffect(() => { if (manageRequested) { setManaging(true); onManageOpened?.(); } }, [manageRequested, onManageOpened]);
@@ -80,7 +80,7 @@ export function RegistrationEntries({ event, divisions, registrations, profiles,
         {registrationState(event, divisions.find(d => d.id === r.division_id)) !== 'open' && <Text style={{ color: '#64748b', fontSize: 12, lineHeight: 18, marginTop: 10 }}>Self-service withdrawal closed with registration. Contact the organiser for entry changes.</Text>}
       </View>)}
       {pending && registrations.some(r => !registrationPaymentClosed(event, divisions.find(d => d.id === r.division_id))) && registrationState(event) !== 'open' && event.event_status !== 'cancelled' && <Pressable accessibilityRole="button" accessibilityLabel="Pay existing entries" onPress={() => setManaging(true)} style={{ minHeight: 52, borderRadius: 12, backgroundColor: brand.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 16 }}><EventIcon name="creditcard" color="#fff" size={18} /><Text style={{ color: '#fff', fontSize: 14, fontWeight: '700' }}>Pay existing entries</Text></Pressable>}
-      {registrationState(event) === 'open' && <Pressable accessibilityRole="button" accessibilityLabel="Register another division" onPress={() => onManage()} style={{ minHeight: 52, borderRadius: 12, backgroundColor: brand.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 16 }}><EventIcon name="plus" color="#fff" size={18} /><Text style={{ color: '#fff', fontSize: 14, fontWeight: '700' }}>Register another division</Text></Pressable>}
+      {allowNewRegistration && registrationState(event) === 'open' && <Pressable accessibilityRole="button" accessibilityLabel="Register another division" onPress={() => onManage()} style={{ minHeight: 52, borderRadius: 12, backgroundColor: brand.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 16 }}><EventIcon name="plus" color="#fff" size={18} /><Text style={{ color: '#fff', fontSize: 14, fontWeight: '700' }}>Register another division</Text></Pressable>}
     </Accordion>
     <Modal visible={managing || !!action} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { if (!busy) { setAction(null); setManaging(false); } }}>
       <View style={{ flex: 1, backgroundColor: brand.page }}>

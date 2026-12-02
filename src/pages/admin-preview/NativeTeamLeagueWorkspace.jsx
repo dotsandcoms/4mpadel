@@ -2,16 +2,18 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import { buildTeamLeagueStandings, getTeamLeagueFixtureResult } from '../../utils/nativeTeamLeagueStandings.js';
 import EventPlayerSearch from './EventPlayerSearch.jsx';
+import NativeTeamLeagueRegistration from './NativeTeamLeagueRegistration.jsx';
 import RecordLoading from './RecordLoading.jsx';
 import { useEventOperation } from './useEventOperation.js';
 import {
-  findTeamLeaguePlayers, leagueRuleFields, leagueScheduleRow, loadFixtureCaptainLineups, loadNativeTeamLeague, planFixtureSchedule, reviewedFixtureSchedule,
-  reviewedLeagueScore, reviewedSetup, saveNativeTeamLeague,
+  canReviewLeagueSignup, findTeamLeaguePlayers, leagueRuleFields, leagueScheduleRow, loadFixtureCaptainLineups, loadLeagueRegistration,
+  loadNativeTeamLeague, planFixtureSchedule, rebaseLeagueSignupDraft, reviewedFixtureSchedule,
+  reviewedLeagueScore, reviewedSetup, saveLeagueRegistration, saveNativeTeamLeague,
 } from './nativeTeamLeague.js';
 import './NativeTeamLeagueWorkspace.css';
 
 const statusNames = { draft: 'Private draft', published: 'Published', completed: 'Completed' };
-const stages = { setup: 'Teams & rules', fixtures: 'Fixtures & schedule', results: 'Results & standings' };
+const stages = { setup: 'Teams & rules', signup: 'Player signup', fixtures: 'Fixtures & schedule', results: 'Results & standings' };
 const fixtureTime = new Intl.DateTimeFormat('en-ZA', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg',
 });
@@ -119,7 +121,7 @@ function ScheduleAutofill({ event, season, setRows }) {
   </details>;
 }
 
-function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openReview }) {
+function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openReview, signupBlocker, openSignup }) {
   const [chosenRound, setChosenRound] = useState(null);
   const [error, setError] = useState('');
   const rounds = Array.from(new Set(season.fixtures.map(fixture => fixture.round))).sort((a, b) => a - b);
@@ -150,10 +152,13 @@ function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openR
   }
   if (!season.fixtures.length) return <section className="ap-section ap-league-panel" aria-label="Fixtures and schedule">
     <header><div><h3>Fixtures and schedule</h3><p>{setupDirty || season.teams.length < 2 ? 'Save the team setup to generate fixtures.' : 'Generate a private round robin. You can review each pairing and add court times before publishing.'}</p></div></header>
-    <button type="button" className="ap-primary" disabled={setupDirty || season.teams.length < 2} onClick={() => openReview({
+    {signupBlocker && <p>{signupBlocker}</p>}
+    <footer><button type="button" className="ap-primary" disabled={setupDirty || season.teams.length < 2 || Boolean(signupBlocker)} onClick={() => openReview({
       action: 'generate', title: 'Generate round robin', confirm: 'Generate private fixtures',
       detail: `${season.teams.length * (season.teams.length - 1) / 2} fixtures. Each team plays every other team once.`,
     })}>Generate fixtures</button>
+      {signupBlocker && <button type="button" className="ap-secondary" onClick={openSignup}>Go to player signup <ArrowRight size={15} /></button>}
+    </footer>
   </section>;
 
   return <section className="ap-section ap-league-panel" aria-label="Fixtures and schedule">
@@ -300,6 +305,10 @@ function LeagueDialog({ context, season, review, scoreFixture, onSaved, onClose 
       catch (problem) { setValidation(problem.message); }
       return;
     }
+    if (review?.runSignup) {
+      run(review.runSignup);
+      return;
+    }
     run(({ isCurrent, onAttempt }) => saveNativeTeamLeague({ ...context, isCurrent }, season.revision,
       scores ? 'save_result' : review.action, scores ? { fixtureId: scoreFixture.id, games: reviewed } : (review.data || {}), onAttempt));
   }
@@ -310,7 +319,7 @@ function LeagueDialog({ context, season, review, scoreFixture, onSaved, onClose 
       <button type="button" className="ap-icon-button" aria-label="Close league review" disabled={busy} onClick={close}>×</button>
     </header>
     <form onSubmit={submit}>
-      {result ? <p role="status">{scores ? 'Fixture result saved.' : 'Team league updated.'}</p> : scores ? <>
+      {result ? <p role="status">{scores ? 'Fixture result saved.' : review.success || 'Team league updated.'}</p> : scores ? <>
         {reviewed ? <><h3>Review line-ups and scores</h3><ul className="ap-league-review-list">
           {reviewed.map((game, index) => <li key={index}><strong>Game {index + 1} · {game.sets.map(set => set.join('–')).join(', ')}</strong>
             <span>{game.homePlayerIds.map(id => home.players.find(player => player.id === id).name).join(' & ')} vs {game.awayPlayerIds.map(id => away.players.find(player => player.id === id).name).join(' & ')}</span></li>)}
@@ -357,11 +366,12 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
   const [panel, setPanel] = useState(null);
   const [teams, setTeams] = useState([]), [rules, setRules] = useState({}), [rows, setRows] = useState([]);
   const [dialog, setDialog] = useState(null);
+  const [signupView, setSignupView] = useState(null), [signupRefresh, setSignupRefresh] = useState(0);
 
-  const accept = useCallback((season) => {
+  const accept = useCallback((season, draft) => {
     setView({ context, season });
-    setTeams(season.teams);
-    setRules(season.rules);
+    setTeams(draft?.teams ?? season.teams);
+    setRules(draft?.rules ?? season.rules);
     setRows(season.fixtures.map(leagueScheduleRow));
   }, [context]);
   useEffect(() => {
@@ -375,12 +385,31 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
   }, [context, reload, accept]);
 
   const current = view?.context === context ? view : null;
+  const season = current?.season;
+  const canReviewSignup = canReviewLeagueSignup(season);
+  const seasonRevision = season?.revision;
+  const signup = signupView?.context === context && signupView.revision === seasonRevision ? signupView : { loading: true };
+  const showSignup = canReviewSignup && signup.supported !== false;
+  useEffect(() => {
+    if (!canReviewSignup) return;
+    const controller = new AbortController();
+    const show = next => { if (!controller.signal.aborted) setSignupView({ ...next, context, revision: seasonRevision }); };
+    loadLeagueRegistration({ ...context, signal: controller.signal }).then(result => {
+      if (result.data && result.data.seasonRevision !== seasonRevision) {
+        show({ changed: true, error: 'The saved league changed. Refresh it to review current signup requests.' });
+      } else {
+        show(result);
+      }
+    }).catch(error => show({ error: error.message }));
+    return () => controller.abort();
+  }, [context, canReviewSignup, seasonRevision, signupRefresh]);
+
   if (!current) return <RecordLoading label="Loading the team league…" />;
   if (current.error) return <section className="ap-section ap-live-loading"><h2>Team league unavailable</h2><p role="alert">{current.error}</p>
     <button className="ap-secondary" type="button" onClick={() => { setView(null); setReload(value => value + 1); }}>Try again</button>
   </section>;
-  const season = current.season;
-  const active = panel || (season.state !== 'draft' ? 'results' : season.fixtures.length ? 'fixtures' : 'setup');
+  const defaultPanel = season.state !== 'draft' ? 'results' : season.fixtures.length ? 'fixtures' : 'setup';
+  const active = panel && (panel !== 'signup' || showSignup) ? panel : defaultPanel;
   const setupDirty = teams !== season.teams || rules !== season.rules;
   const scheduleDirty = rows.some((row, index) => {
     const saved = leagueScheduleRow(season.fixtures[index]);
@@ -388,22 +417,78 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
   });
   const closeReview = (refresh) => {
     setDialog(null);
-    if (refresh) { setView(null); setReload(value => value + 1); }
+    if (refresh && dialog?.review?.runSignup) refreshSignup();
+    else if (refresh) { setView(null); setReload(value => value + 1); }
   };
   const openReview = review => setDialog({ review, season, context });
   const openScore = scoreFixture => setDialog({ scoreFixture, season, context });
+  const refreshSignup = () => {
+    setSignupView({ context, revision: seasonRevision, loading: true });
+    setSignupRefresh(value => value + 1);
+  };
+
+  async function readSignupChanges(isCurrent, receipt, discard = false) {
+    const activeContext = { ...context, isCurrent };
+    const refreshed = await loadNativeTeamLeague(activeContext);
+    const registration = receipt ? { supported: true, data: receipt }
+      : canReviewLeagueSignup(refreshed) ? await loadLeagueRegistration(activeContext) : null;
+    if (registration?.data && registration.data.seasonRevision !== refreshed.revision) {
+      throw new Error('The league changed again. Refresh the saved league before reviewing requests.');
+    }
+    const draft = discard ? undefined : rebaseLeagueSignupDraft(season, refreshed, teams, rules);
+    return { season: refreshed, draft, registration };
+  }
+
+  function reviewSignup(action, request) {
+    const reversing = action === 'decline' && request?.status === 'approved';
+    const title = { open: 'Open league signup', close: 'Close league signup', approve: 'Approve signup', decline: reversing ? 'Reverse approval' : 'Decline signup' }[action];
+    const detail = {
+      open: 'Players can request a place on a saved team from the event page during the registration window.',
+      close: 'Close new requests before generating fixtures. Existing requests still need a decision.',
+      approve: request && `Add ${request.name} to the saved ${request.teamName} roster.`,
+      decline: request && (reversing ? `Remove ${request.name} from the saved ${request.teamName} roster.`
+        : `Decline ${request.name}’s request to join ${request.teamName}.`),
+    }[action];
+    openReview({ title, confirm: title, detail, success: 'League signup updated.',
+      runSignup: async ({ isCurrent, onAttempt }) => {
+        const receipt = await saveLeagueRegistration({ ...context, isCurrent }, season, action, request, onAttempt);
+        return readSignupChanges(isCurrent, receipt);
+      } });
+  }
+
+  function reviewSignupRefresh(discard) {
+    openReview({ title: 'Refresh saved league', confirm: discard ? 'Discard edits and refresh' : 'Refresh saved league',
+      detail: discard ? 'Discard the unsaved changes to team setup and load the current saved league.' : 'Load the saved league and keep compatible unsaved team edits.',
+      success: 'Saved league refreshed.', runSignup: ({ isCurrent }) => readSignupChanges(isCurrent, null, discard) });
+  }
+
+  const pendingSignup = signup.data?.requests.some(request => request.status === 'pending');
+  const signupBlocker = showSignup && season.teams.length >= 2 && (
+    signup.loading ? 'Checking signup status before generating fixtures.'
+      : signup.error ? 'Check player signup before generating fixtures.'
+        : signup.data?.open && pendingSignup ? 'Close signup and review the pending requests before generating fixtures.'
+          : signup.data?.open ? 'Close player signup before generating fixtures.'
+            : pendingSignup ? 'Review the pending signup requests before generating fixtures.' : '');
 
   return <div className="ap-team-league" aria-label="Team league workspace">
     <header className="ap-tab-heading"><div><h2>Team league</h2><p>{statusNames[season.state]}</p></div></header>
-    <nav className="ap-league-nav" aria-label="Team league workspaces">{Object.entries(stages).map(([id, name]) =>
+    <nav className="ap-league-nav" aria-label="Team league workspaces">{Object.entries(stages).filter(([id]) => id !== 'signup' || showSignup).map(([id, name]) =>
       <button className={active === id ? 'ap-primary' : 'ap-secondary'} key={id} type="button" aria-current={active === id ? 'step' : undefined}
         onClick={() => setPanel(id)}>{name}</button>)}</nav>
     {active === 'setup' && <LeagueSetup season={season} context={context} teams={teams} setTeams={setTeams} rules={rules} setRules={setRules}
       openReview={openReview} next={() => setPanel('fixtures')} dirty={setupDirty} />}
-    {active === 'fixtures' && <LeagueSchedule event={event} season={season} rows={rows} setRows={setRows} dirty={scheduleDirty} setupDirty={setupDirty} openReview={openReview} />}
+    {active === 'signup' && <NativeTeamLeagueRegistration event={event} season={season} teams={teams} signup={signup} setupDirty={setupDirty}
+      onSetup={() => setPanel('setup')} onReview={reviewSignup} onRetry={refreshSignup} onRefresh={reviewSignupRefresh} />}
+    {active === 'fixtures' && <LeagueSchedule event={event} season={season} rows={rows} setRows={setRows} dirty={scheduleDirty} setupDirty={setupDirty}
+      openReview={openReview} signupBlocker={signupBlocker} openSignup={() => setPanel('signup')} />}
     {active === 'results' && <LeagueResults season={season} openReview={openReview} openScore={openScore} />}
     {dialog?.context === context && <LeagueDialog {...dialog} onClose={closeReview} onSaved={saved => {
-      accept(saved);
+      if (dialog.review?.runSignup) {
+        accept(saved.season, saved.draft);
+        setSignupView({ ...saved.registration, context, revision: saved.season.revision });
+      } else {
+        accept(saved);
+      }
       if (dialog.review?.next) setPanel(dialog.review.next);
     }} />}
   </div>;

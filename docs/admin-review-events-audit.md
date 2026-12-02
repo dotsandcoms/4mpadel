@@ -128,6 +128,10 @@ An approved team captain can submit their own side's line-up on the public Fixtu
 
 The iOS and Android event screen uses the same published 4M season for Teams, Fixtures and Standings. A league uses the same standings calculation on the web and in the app. An existing event Draws link opens league Fixtures and a Results link opens league Standings when an exact published season is available.
 
+Once the organiser has saved teams and rosters, they can open Player signup in the league workspace. During the Calendar registration window, a signed-in player with an approved 4M profile can request a place on one team from the website or app. They can withdraw a pending request before fixtures are generated and submit again while signup is open. The organiser reviews or reverses requests in the draft. Closing signup and resolving pending requests lets the organiser generate fixtures. Approval updates the actual league roster and uses the same event and request revisions as the review.
+
+The opt-in signup uses its own request records. Current website and app flows keep payment and management available for existing bookings. Older installed clients still use the existing registration APIs under their existing rules. The local rehearsal covers two concurrent submissions and a stale organiser review, private player status, exact team membership, reopening after a decline, and which players enter a published league’s broadcast audience.
+
 ## Push broadcast delivery
 
 On 1 December 2026, read-only production telemetry showed that the minute scheduler was active and recorded 180 successful dispatches over three hours. Existing history recorded two broadcast recipients as sent over 30 days. Dispatch results and history are separate from a handset receipt check.
@@ -140,7 +144,7 @@ The composer can target an event's overview, draws or results. The queue keeps t
 
 The hosted worker and the three additive push migrations need a coordinated release and an authorised device check. No test broadcast went to a real account.
 
-The current source passed all 1,370 web tests and 907 mobile tests, the dedicated Admin Vite build and local iOS and Android bundle exports. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, captain submission and privacy, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
+The current source passed all 1,376 web tests and 913 mobile tests, the dedicated Admin Vite build and local iOS and Android bundle exports. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, player signup, captain submission and privacy, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
 
 ## Open work before cutover
 
@@ -151,4 +155,4 @@ The current source passed all 1,370 web tests and 907 mobile tests, the dedicate
 | Finance and registrations | Verify transferred receipt attribution, the current-main partner checkout, saved-banking review and subaccount routing against approved test services before release. |
 | Other admin modules | Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
 | Provider migration | Populate and reconcile verified publications and entry lists event by event in an approved environment. Rehearse a complete native event with web and app participants. Reconcile player-history coverage against the original source. Archive Club League separately and continue migrating upcoming player activity and live ranking feeds. |
-| Team leagues | Add player self-registration, multi-pool leagues, overlapping time-block checks, native captain submission screens and official SAPA ranking awards. Rehearse the hosted organiser and public flow after deployment. |
+| Team leagues | Support signup for newly named teams before captains and minimum rosters are in place. Add multi-pool leagues, overlapping time-block checks, native captain submission screens and official SAPA ranking awards. Rehearse the hosted organiser and public flow after deployment. |

@@ -62,6 +62,8 @@ import VideoModal from '../components/VideoModal';
 import EventMediaGallery from '../components/EventMediaGallery';
 import PublicNativeTeamLeague from '../components/PublicNativeTeamLeague.jsx';
 import { eventCompetitionTab, publicTeamLeagueEventId, readPublicNativeTeamLeague } from '../utils/publicNativeTeamLeague.js';
+import TeamLeagueRegistration from '../components/TeamLeagueRegistration.jsx';
+import { readTeamLeagueRegistration } from '../utils/teamLeagueRegistration.js';
 import { divisionRankingSource, resolvePlayerRanking } from '../utils/playerRankingSelection';
 import { addPublicPlayerPaymentStatuses, directPaidDivisions, publicPlayerPaymentLabel } from '../utils/publicPlayerPayment';
 
@@ -734,8 +736,13 @@ const EventDetails = () => {
     const [activeTab, setActiveTab] = useState('overview');
     const [teamLeague, setTeamLeague] = useState(null);
     const [leagueActorId, setLeagueActorId] = useState(null);
+    const [leagueRegistrationRead, setLeagueRegistrationRead] = useState(null);
+    const [leagueRegistrationRetry, setLeagueRegistrationRetry] = useState(0);
     const teamLeagueEventId = publicTeamLeagueEventId(event);
     const publishedTeamLeague = teamLeagueEventId && String(teamLeague?.eventId) === teamLeagueEventId ? teamLeague : null;
+    const currentLeagueRegistration = leagueRegistrationRead?.eventId === teamLeagueEventId ? leagueRegistrationRead : null;
+    const leagueRegistration = currentLeagueRegistration?.registration;
+    const holdGenericLeagueRegistration = !!teamLeagueEventId && (!!leagueRegistration || currentLeagueRegistration?.status !== 'ready');
     const currentTab = eventCompetitionTab(activeTab, Boolean(publishedTeamLeague));
 
     useEffect(() => {
@@ -758,6 +765,32 @@ const EventDetails = () => {
             document.removeEventListener('visibilitychange', refresh);
         };
     }, [teamLeagueEventId]);
+
+    useEffect(() => {
+        if (!teamLeagueEventId) return;
+        const controller = new AbortController();
+        let pending = false;
+        const refresh = async () => {
+            if (pending || document.visibilityState === 'hidden') return;
+            pending = true;
+            try {
+                const registration = await readTeamLeagueRegistration(supabase, teamLeagueEventId, controller.signal);
+                if (!controller.signal.aborted) setLeagueRegistrationRead({ eventId: teamLeagueEventId, status: 'ready', registration });
+            } catch {
+                if (!controller.signal.aborted) setLeagueRegistrationRead({ eventId: teamLeagueEventId, status: 'error' });
+            } finally {
+                pending = false;
+            }
+        };
+        void refresh();
+        const timer = window.setInterval(refresh, 60000);
+        document.addEventListener('visibilitychange', refresh);
+        return () => {
+            controller.abort();
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', refresh);
+        };
+    }, [teamLeagueEventId, leagueRegistrationRetry]);
 
     const [expandedOverviewCard, setExpandedOverviewCard] = useState(null);
     const [isMobilePlayerInfoOpen, setIsMobilePlayerInfoOpen] = useState(false);
@@ -3272,11 +3305,26 @@ const EventDetails = () => {
 
     // handlePayNow removed from here since it's now at the top
 
+    const openLeagueRegistration = useCallback(() => {
+        setActiveTab('overview');
+        const reveal = (attempt = 0) => {
+            const section = document.getElementById('league-registration');
+            if (section) {
+                section.focus({ preventScroll: true });
+                section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else if (attempt < 5) {
+                window.setTimeout(() => reveal(attempt + 1), 75);
+            }
+        };
+        requestAnimationFrame(() => reveal());
+    }, []);
+
     // Featured Events navigate here with state.eventCta — must run before any early
     // return so hook order stays stable across loading → loaded renders.
     useEffect(() => {
         const cta = location.state?.eventCta;
         if (!cta || !event?.id || loading) return;
+        if (cta === 'register' && teamLeagueEventId && !currentLeagueRegistration) return;
 
         let cancelled = false;
         let attempts = 0;
@@ -3332,7 +3380,9 @@ const EventDetails = () => {
                     setIsModalOpen(true);
                 }
             } else if (cta === 'register') {
-                if (event.is_manual) {
+                if (holdGenericLeagueRegistration) {
+                    openLeagueRegistration();
+                } else if (event.is_manual) {
                     if (!manualUserEmail) {
                         promptMembersOnly();
                         clearInboundCta();
@@ -3361,7 +3411,7 @@ const EventDetails = () => {
             clearTimeout(timer);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [event?.id, event?.is_manual, loading, location.state?.eventCta, manualUserEmail]);
+    }, [event?.id, event?.is_manual, loading, location.state?.eventCta, manualUserEmail, teamLeagueEventId, currentLeagueRegistration, holdGenericLeagueRegistration, openLeagueRegistration]);
 
     if (loading) {
         return (
@@ -3425,6 +3475,7 @@ const EventDetails = () => {
     };
 
     const openManualRegistration = () => {
+        if (holdGenericLeagueRegistration) return;
         if (isCancelled) {
             toast.error('This event has been cancelled');
             return;
@@ -3992,15 +4043,15 @@ const EventDetails = () => {
                                                             Registration Opening Soon
                                                         </button>
                                                     );
-                                                } else {
+                                                } else if (leagueRegistration?.open || !holdGenericLeagueRegistration) {
                                                     cta = (
                                                         <button
                                                             type="button"
-                                                            onClick={openManualRegistration}
+                                                            onClick={leagueRegistration?.open ? openLeagueRegistration : openManualRegistration}
                                                             className="w-full flex items-center justify-center gap-2 text-xs font-semibold tracking-normal px-2 py-3.5 rounded-xl font-bold transition-all hover:brightness-110"
                                                             style={registeredStatusStyle}
                                                         >
-                                                            Register Now <ArrowRight className="w-4 h-4" />
+                                                            {leagueRegistration?.open ? 'Join a team' : 'Register Now'} <ArrowRight className="w-4 h-4" />
                                                         </button>
                                                     );
                                                 }
@@ -4139,8 +4190,11 @@ const EventDetails = () => {
                                                 countdownCta = { label: 'Pay Now', onClick: openManualPayFlow };
                                             } else if (manualRegStatus.hasPendingPayment || manualRegStatus.hasRegistrations || manualRegStatus.hasAnyRegistration) {
                                                 countdownCta = { label: 'Manage Entry', onClick: openManageEntry };
+                                            } else if (leagueRegistration?.open) {
+                                                countdownCta = { label: 'Join a team', onClick: openLeagueRegistration };
                                             } else if (
-                                                !registrationNotYetOpen
+                                                !holdGenericLeagueRegistration
+                                                && !registrationNotYetOpen
                                                 && !registrationClosed
                                                 && !manualRegStatus.registrationFullyClosed
                                                 && (event.is_weekly || manualRegStatus.canStartRegistration || manualRegStatus.canAddDivision)
@@ -4238,7 +4292,15 @@ const EventDetails = () => {
 
                             {currentTab === 'overview' && (
                                 <div className="flex flex-col gap-6">
-                                    {event.is_manual && registrationNotYetOpen && (
+                                    {leagueRegistration && <TeamLeagueRegistration client={supabase} registration={leagueRegistration}
+                                        actorId={leagueActorId} onSignIn={promptMembersOnly} />}
+                                    {currentLeagueRegistration?.status === 'error' && <div id="league-registration" tabIndex={-1}
+                                        className="scroll-mt-28 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+                                        <p role="alert" className="text-sm text-slate-700">League registration couldn’t be loaded.</p>
+                                        <button type="button" className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm font-semibold hover:bg-slate-50"
+                                            onClick={() => setLeagueRegistrationRetry(value => value + 1)}>Try again</button>
+                                    </div>}
+                                    {event.is_manual && registrationNotYetOpen && !holdGenericLeagueRegistration && (
                                         <div id="manual-registration" className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
                                             <div className="w-12 h-12 mx-auto rounded-2xl bg-gray-100 flex items-center justify-center mb-3">
                                                 <Clock className="w-6 h-6 text-gray-400" />
@@ -4249,9 +4311,9 @@ const EventDetails = () => {
                                             </p>
                                         </div>
                                     )}
-                                    {event.is_manual && !registrationNotYetOpen && (
-                                        <div id="manual-registration">
-                                            {event.registration_access === 'code' && (
+                                    {event.is_manual && (!registrationNotYetOpen || holdGenericLeagueRegistration) && (
+                                        <div id="manual-registration" className="empty:hidden">
+                                            {event.registration_access === 'code' && !holdGenericLeagueRegistration && (
                                                 <div className={`mb-4 rounded-2xl border p-4 sm:p-5 ${accessGrantId ? 'border-emerald-200 bg-emerald-50' : 'border-orange-200 bg-orange-50'}`}>
                                                     <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                                                         <div className="flex items-start gap-3">
@@ -4291,6 +4353,7 @@ const EventDetails = () => {
                                                 highlightClassName={registrationHighlightClass}
                                                 accessGrantId={accessGrantId}
                                                 onAccessRequired={requestRegistrationAccess}
+                                                existingEntriesOnly={holdGenericLeagueRegistration}
                                             />
                                         </div>
                                     )}

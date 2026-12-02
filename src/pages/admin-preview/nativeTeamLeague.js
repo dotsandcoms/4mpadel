@@ -15,6 +15,8 @@ const writeState = { save_setup: 'draft', generate: 'draft', reset: 'draft', sav
 const exactFields = (items, fields) => items.map(item => fields.map(key => item[key]));
 const equal = (first, second) => JSON.stringify(first) === JSON.stringify(second);
 const fullStamp = value => value?.replace(/\.(\d{3})Z$/, (_, milliseconds) => `.${milliseconds}000Z`) ?? null;
+const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+const requestStatuses = ['pending', 'approved', 'declined', 'withdrawn'];
 
 async function verifyActor({ client, actorId, event, scopeId, signal, isCurrent = () => true }) {
   const assertCurrent = () => {
@@ -70,6 +72,98 @@ export async function loadNativeTeamLeague(context) {
   check();
   if (error) throw new Error(error.message || 'The team league could not be loaded.');
   return confirmSeason(data, event);
+}
+
+export const canReviewLeagueSignup = season => season?.state === 'draft' && season.fixtures.length === 0;
+
+function confirmLeagueRegistration(data, event) {
+  if (String(data?.eventId) !== String(event.id) || !Number.isInteger(data.seasonRevision) || data.seasonRevision < 0
+      || typeof data.open !== 'boolean' || typeof data.configured !== 'boolean' || (data.open && !data.configured)
+      || !Array.isArray(data.requests) || new Set(data.requests.map(request => request?.id)).size !== data.requests.length
+      || data.requests.some(request => !uuid(request?.id) || !Number.isInteger(request.revision) || request.revision < 1
+        || !playerId(request.playerId) || !uuid(request.teamId) || !requestStatuses.includes(request.status)
+        || typeof request.name !== 'string' || !request.name.trim() || typeof request.teamName !== 'string' || !request.teamName.trim())) {
+    throw new Error('The saved league signups could not be verified for this event.');
+  }
+  return data;
+}
+
+export async function loadLeagueRegistration(context) {
+  const check = await verifyActor(context);
+  const { client, event, signal } = context;
+  const { data, error } = await client.rpc('get_native_team_league_registration', { p_event: event.id }).abortSignal(signal);
+  check();
+  if (['PGRST202', '42883'].includes(error?.code)) return { supported: false };
+  if (error) throw new Error(error.message || 'League signup could not be checked.');
+  return { supported: true, data: data === null ? null : confirmLeagueRegistration(data, event) };
+}
+
+export async function saveLeagueRegistration(context, season, action, request, onAttempt) {
+  const decision = { approve: 'approved', decline: 'declined' }[action];
+  const canDecide = request?.status === 'pending' || (action === 'decline' && request?.status === 'approved');
+  if (!canReviewLeagueSignup(season) || (decision && !canDecide)
+      || (!decision && !['open', 'close'].includes(action))) throw new Error('Choose a current league signup action.');
+  const check = await verifyActor(context);
+  onAttempt();
+  const { client, event } = context;
+  const { data, error } = await client.rpc('manage_native_team_league_registration', {
+    p_event: event.id, p_expected_revision: season.revision, p_action: action,
+    p_request: request?.id ?? null, p_expected_request_revision: request?.revision ?? null,
+  });
+  check();
+  if (error) throw new Error(error.message || 'The league signup change could not be confirmed.');
+  const saved = confirmLeagueRegistration(data, event);
+  const reviewed = decision && saved.requests.find(row => row.id === request.id);
+  if (saved.seasonRevision !== season.revision + 1 || (decision
+    ? !reviewed || reviewed.revision !== request.revision + 1 || reviewed.status !== decision
+      || String(reviewed.playerId) !== String(request.playerId) || reviewed.teamId !== request.teamId
+    : !saved.configured || saved.open !== (action === 'open'))) {
+    throw new Error('The reviewed league signup change could not be verified.');
+  }
+  return saved;
+}
+
+export function rebaseLeagueSignupDraft(season, refreshed, localTeams, localRules) {
+  const cleanTeams = localTeams === season.teams;
+  const cleanRules = localRules === season.rules;
+  if (cleanTeams && cleanRules) return { teams: refreshed.teams, rules: refreshed.rules };
+
+  // Rebase roster decisions onto the form without replacing unsaved setup fields.
+  const sameSetup = canReviewLeagueSignup(refreshed) && refreshed.teams.length === season.teams.length
+    && leagueRuleFields.every(([key]) => refreshed.rules[key] === season.rules[key]);
+  if (!sameSetup) throw new Error('The saved league setup changed. Your unsaved team edits are still here.');
+  const rosterChanges = new Map();
+  for (const [index, updated] of refreshed.teams.entries()) {
+    const original = season.teams[index];
+    if (updated.id !== original.id || updated.name !== original.name || updated.captainId !== original.captainId) {
+      throw new Error('The saved league setup changed. Your unsaved team edits are still here.');
+    }
+    const originalIds = new Set(original.players.map(player => player.id));
+    const updatedIds = new Set(updated.players.map(player => player.id));
+    const added = updated.players.filter(player => !originalIds.has(player.id));
+    const removed = new Set(original.players.filter(player => !updatedIds.has(player.id)).map(player => player.id));
+    if (added.length || removed.size) rosterChanges.set(updated.id, { added, removed });
+  }
+  if (!cleanTeams) {
+    for (const [teamId, { added }] of rosterChanges) {
+      if (!added.length) continue;
+      if (!localTeams.some(team => team.id === teamId)) {
+        throw new Error('Signup added a player to a team you removed in this draft. Restore that team or discard the unsaved edits before refreshing.');
+      }
+      if (localTeams.some(team => team.id !== teamId && team.players.some(player => added.some(member => member.id === player.id)))) {
+        throw new Error('Signup added a player you placed on a different team. Update your draft placement before refreshing.');
+      }
+    }
+  }
+  const rebasedTeams = cleanTeams ? refreshed.teams : localTeams.map(team => {
+    const change = rosterChanges.get(team.id);
+    if (!change) return team;
+    if (change.removed.has(team.captainId)) throw new Error('Signup changed the roster of your draft captain. Choose another captain before refreshing.');
+    const kept = team.players.filter(player => !change.removed.has(player.id));
+    const added = change.added.filter(player => !kept.some(local => local.id === player.id));
+    return { ...team, players: [...kept, ...added] };
+  });
+  return { teams: rebasedTeams, rules: cleanRules ? refreshed.rules : localRules };
 }
 
 function confirmCaptainProposal(proposal, roster, gamesPerFixture) {

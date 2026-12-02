@@ -6,10 +6,10 @@ const eventKey = (value: unknown) => /^[1-9]\d*$/.test(String(value ?? '')) ? St
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 const integer = (value: unknown, min: number, max: number) => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
-type LeagueEvent = Pick<EventDetail, 'id' | 'is_manual' | 'is_league' | 'is_weekly' | 'is_quick_event'
+export type LeagueEvent = Pick<EventDetail, 'id' | 'is_manual' | 'is_league' | 'is_weekly' | 'is_quick_event'
   | 'is_visible' | 'event_status' | 'sanction_status' | 'registration_access'>;
 
-function eventLeagueKey(event: LeagueEvent) {
+export function publicNativeLeagueEventKey(event: LeagueEvent) {
   return event.is_manual === true && event.is_league === true
     && event.is_weekly !== true && event.is_quick_event !== true
     && event.is_visible !== false && event.event_status !== 'cancelled'
@@ -44,7 +44,7 @@ function readReceipt(value: unknown, eventId: string): LeagueSeason | null {
 }
 
 export async function fetchPublicNativeTeamLeague(event: LeagueEvent): Promise<LeagueSeason | null> {
-  const id = eventLeagueKey(event);
+  const id = publicNativeLeagueEventKey(event);
   if (!id) return null;
   try {
     const { data, error } = await supabase.rpc('get_public_native_team_league', { p_event: id });

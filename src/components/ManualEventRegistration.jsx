@@ -435,7 +435,7 @@ const confirmManualPayment = async (paidRef, attempts = 10) => {
     return null;
 };
 
-const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null, fourMPlayers = {}, onStatusChange, onParticipantsChange, registrationActionsRef, highlightClassName = '', accessGrantId = null, onAccessRequired = null }) => {
+const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null, fourMPlayers = {}, onStatusChange, onParticipantsChange, registrationActionsRef, highlightClassName = '', accessGrantId = null, onAccessRequired = null, existingEntriesOnly = false }) => {
     const navigate = useNavigate();
     const { promptMembersOnly } = useMembersOnly();
     const { config: commerce, loading: commerceLoading } = useCommerceConfig(Number(String(event.start_date || '').slice(0, 4)) || 2026);
@@ -1020,7 +1020,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         [divisions, registeredDivisionIds, event, isWeeklyEvent]
     );
     /** Weekly events have no divisions — never show "Add Division". */
-    const canAddDivision = !isWeeklyEvent && divisionsAvailableToRegister.length > 0;
+    const canAddDivision = !existingEntriesOnly && !isWeeklyEvent && divisionsAvailableToRegister.length > 0;
 
     /** True when no new entries can be started (all divisions / event closed). */
     const registrationFullyClosed = useMemo(() => {
@@ -1030,13 +1030,14 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     }, [isWeeklyEvent, divisions, event]);
 
     const canStartRegistration = useMemo(() => {
-        if (registrationFullyClosed) return false;
+        if (existingEntriesOnly || registrationFullyClosed) return false;
         if (isWeeklyEvent) {
             if (event?.id && registeredWeekIds.has(event.id)) return false;
             return true;
         }
         return divisionsAvailableToRegister.length > 0;
     }, [
+        existingEntriesOnly,
         registrationFullyClosed,
         isWeeklyEvent,
         event?.id,
@@ -1252,6 +1253,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                     });
                 },
                 openRegistration: () => {
+                    if (existingEntriesOnly) return;
                     if (event?.registration_access === 'code' && !accessGrantId) {
                         onAccessRequired?.();
                         return;
@@ -1271,6 +1273,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         hasAnyRegistration,
         registrationEntries,
         canAddDivision,
+        existingEntriesOnly,
         registrationFullyClosed,
         canStartRegistration,
         isWeeklyEvent,
@@ -1329,6 +1332,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     };
 
     const openWizard = () => {
+        if (existingEntriesOnly) return;
         if (!userEmail) {
             promptMembersOnly();
             return;
@@ -2987,7 +2991,8 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
 
     useEffect(() => {
         if (
-            usesSubaccountCheckout
+            (existingEntriesOnly && wizardMode === 'register')
+            || usesSubaccountCheckout
             || isPartnerPayment
             || wizardStep !== 4
             || total <= 0
@@ -3045,6 +3050,8 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             setCheckoutPreparing(false);
         };
     }, [
+        existingEntriesOnly,
+        wizardMode,
         usesSubaccountCheckout,
         isPartnerPayment,
         wizardStep,
@@ -3137,6 +3144,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     }, [userEmail, resumePaymentByReference]);
 
     const handleRegister = async () => {
+        if (existingEntriesOnly && wizardMode === 'register') return;
         if (!userEmail) { toast.error('Please log in to register'); return; }
         if (selectedDivisions.some((division) => isRegistrationPaymentClosed(division, event))) {
             toast.error('Payments have closed. Contact the organiser.');
@@ -5552,6 +5560,8 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         }
     };
 
+    if (existingEntriesOnly && !hasAnyRegistration && !hasPendingPayment) return null;
+
     if (loading) {
         return (
             <div className="bg-white rounded-2xl border border-gray-100 p-6 flex items-center justify-center">
@@ -5743,7 +5753,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
 
             {/* 5-step registration wizard */}
             <AnimatePresence>
-                {showWizard && (
+                {showWizard && (!existingEntriesOnly || wizardMode !== 'register' || wizardStep === 5) && (
                     <motion.div
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}

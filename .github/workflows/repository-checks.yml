@@ -191,6 +191,14 @@ jobs:
           node tests/tournament/build-fixtures.mjs
           createdb fourm_tournament_integration_test
           psql -X -q -d fourm_tournament_integration_test -f tests/tournament/integration.sql
+      - name: Verify native league rosters, captain submissions and signup
+        run: |
+          createdb fourm_native_team_league_test
+          psql -X -q -d fourm_native_team_league_test -f tests/nativeTeamLeague.sql
+          createdb fourm_team_league_lineups_test
+          psql -X -q -d fourm_team_league_lineups_test -f tests/nativeTeamLeagueCaptainLineups.sql
+          createdb fourm_team_league_signup_test
+          psql -X -q -d fourm_team_league_signup_test -f tests/nativeTeamLeagueRegistration.sql
       - name: Verify Push broadcast authority and queue operations
         run: |
           createdb fourm_push_broadcast_test

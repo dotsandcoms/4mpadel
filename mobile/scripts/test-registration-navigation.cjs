@@ -17,6 +17,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
   const effectDependencies = [], analytics = [], browserVisits = [];
   const player = { id: '1', name: 'Mark', email: 'mark@example.com', contact_number: '0123', license_type: 'full', paid_registration: true, points: 1729, rankedin_id: 'R1', ...profileOptions };
   let savedLevel = profileOptions.playtomic_level ?? null;
+  let leagueSignup = eventOptions.leagueSignup ?? { kind: 'legacy' };
   let cursor = 0, mounted = false;
   const hooks = {
     useState(initial) { const i = cursor++; if (!(i in values)) values[i] = typeof initial === 'function' ? initial() : initial; return [values[i], v => { values[i] = typeof v === 'function' ? v(values[i]) : v; }]; },
@@ -55,6 +56,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     '@/components/events/registration-options': { Choices: 'Choices', DivisionOptions: 'DivisionOptions', LicencePicker: 'LicencePicker' },
     '@/lib/home': { formatEventRange: () => '2–4 Oct' },
     '@/lib/events': { fetchEvent: async () => event, fetchDivisions: async () => divisions, currentEmail: async () => 'mark@example.com', fetchMyEventRegistrations: async () => mode === 'add-partner' ? [{ id: 'reg1', division_id: 'men40', tshirt_size: 'L', payment_status: 'paid' }] : mode === 'pay' ? [{ id: 'reg1', division_id: 'men40', partner_email: partner.email, partner_name: partner.name }] : [], setEventScheduled: async () => {}, eventImage: () => 1 },
+    '@/lib/team-league-registration': { readPublicLeagueRegistration: async () => leagueSignup },
     '@/lib/event-rules': { ...eventRules, formatMoney: n => `R ${n}`, entryFee: () => 600, registrationState: event => event.registration_closes_at && new Date(event.registration_closes_at) <= new Date() ? 'closed' : 'open' },
     '@/lib/event-checkout': { invokeCheckout: async (request, checkout) => { const input = { ...request, ...checkout }; requests.push(input); if (quoteError && !input.tshirtSize) throw new Error(quoteError); return eventOptions.deferredSuccess && input.attemptId ? { quote, registered: true, paymentPending: true } : eventOptions.paymentAttempt && input.attemptId ? { quote, reference: 'saved-entry-payment', authorizationUrl: 'https://checkout.paystack.com/test' } : { quote }; },
       eventCheckoutState: async () => ({ state: eventOptions.checkoutState || 'awaiting_payment' }),
@@ -80,7 +82,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     const visit = node => { if (!node || typeof node !== 'object') return; if (Array.isArray(node)) { for (const child of node) { const found = visit(child); if (found) return found; } } else { if ((node.type === type || node.type?.name === type) && predicate(node.props)) return node; return visit(node.props?.children); } };
     return visit(render());
   }
-  return { find, navigation, requests, cancelled, removed, analytics, browserVisits, flushEffects, updateProfile: patch => { Object.assign(player, patch); if ('playtomic_level' in patch) savedLevel = patch.playtomic_level; }, focus: async () => { render(); focusEffects.forEach(fn => fn()); await flush(); }, flush };
+  return { find, navigation, requests, cancelled, removed, analytics, browserVisits, flushEffects, setLeagueSignup: value => { leagueSignup = value; }, updateProfile: patch => { Object.assign(player, patch); if ('playtomic_level' in patch) savedLevel = patch.playtomic_level; }, focus: async () => { render(); focusEffects.forEach(fn => fn()); await flush(); }, flush };
 }
 test('only 4M registration activity enters the registration funnel', async () => {
   const rankedinUrl = 'https://www.rankedin.com/en/tournament/524';
@@ -306,4 +308,46 @@ test('add partner opens the existing solo division natively and keeps entry deta
   assert.equal(app.requests.at(-1).selections[0].partnerEmail, 'brad@example.com');
   assert.equal(app.requests.at(-1).tshirtSize, 'L');
   assert.equal(app.navigation.length, 0);
+});
+
+
+test('configured league avoids new paid checkout from direct links and keeps existing-entry payment', async () => {
+  const leagueSignup = { kind: 'configured', registration: { eventId: '524', open: false, teams: [] } };
+  const app = await screen(undefined, { leagueSignup });
+  assert.ok(app.find('Notice', p => p.title === 'Team league registration'));
+  assert.equal(app.find('DivisionOptions'), undefined);
+  assert.equal(app.requests.length, 0);
+  app.find('ActionButton', p => p.label === 'Return to event').props.onPress();
+  assert.deepEqual(JSON.parse(JSON.stringify(app.navigation)), [['replace', { pathname: '/events/[id]', params: { id: '524' } }]]);
+
+  const saved = await screen(undefined, { leagueSignup }, JSON.stringify({
+    reference: 'previous-attempt', url: 'https://checkout.paystack.com/saved', payForPartner: false,
+  }));
+  assert.ok(saved.find('ActionButton', p => p.label === 'Check payment status'));
+  assert.equal(saved.requests.length, 0);
+
+  const payment = await screen('pay', { leagueSignup });
+  assert.equal(payment.find('Notice', p => p.title === 'Team league registration'), undefined);
+  assert.equal(payment.requests.at(-1).mode, 'pay');
+});
+
+test('review and checkout recheck the same event when league signup changes', async () => {
+  const leagueSignup = { kind: 'configured', registration: { eventId: '524', open: false, teams: [] } };
+  for (const reviewed of [false, true]) {
+    const app = await screen();
+    app.find('ActionButton', p => p.label === 'Continue to Division').props.onPress();
+    app.find('DivisionOptions').props.onToggle('men40');
+    app.find('DivisionOptions').props.onChange('men40', { partnerEmail: 'brad@example.com', partnerName: 'Brad', payForPartner: true });
+    const review = app.find('ActionButton', p => p.label === 'Continue to Review & Pay');
+    if (reviewed) {
+      review.props.onPress();
+      await app.flush();
+    }
+    app.setLeagueSignup(leagueSignup);
+    const next = reviewed ? app.find('ActionButton', p => p.label === 'Pay & Complete Registration') : review;
+    next.props.onPress();
+    await app.flush();
+    assert.ok(app.find('Notice', p => p.title === 'Team league registration'));
+    assert.equal(app.requests.length, reviewed ? 1 : 0);
+  }
 });

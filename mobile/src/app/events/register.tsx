@@ -27,6 +27,7 @@ import { parsePaymentReturn } from '@/lib/payment-return';
 import { loadingBlue, lightBrand as brand } from '@/theme/tokens';
 import { requestPushPermission } from '@/lib/notifications';
 import { fetchProfileDetails } from '@/lib/profile-details';
+import { readPublicLeagueRegistration, type LeagueSignupCheck } from '@/lib/team-league-registration';
 
 async function registrationProfile(email: string) {
   const { data: player, error } = await supabase.from('players').select('id,name,email,contact_number,license_type,paid_registration,points,rankings,gender,category,image_url,rankedin_id,temporary_licenses(event_id,event_date)').ilike('email', email).maybeSingle();
@@ -55,9 +56,11 @@ function RegistrationFlow() {
   useFocusEffect(useCallback(() => startForegroundTask(() => setNow(new Date()), 1000), []));
   const [registrationEdited, setRegistrationEdited] = useState(false);
   const payOnly = mode === 'pay' && !registrationEdited;
+  const legacyEntryAction = payOnly || mode === 'add-partner';
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [event, setEvent] = useState<(EventDetail & { collect_tshirt_size?: boolean }) | null>(null);
+  const [leagueSignup, setLeagueSignup] = useState<LeagueSignupCheck>({ kind: 'legacy' });
   const availability = event ? registrationState(event, null, now) : 'open';
   const [paymentIntent, setPaymentIntent] = useState<'pay' | 'reserve'>('pay');
   const allowPayLater = !payOnly && event?.weekly_payment_policy === 'allow_reserve' && (event.payment_method || 'platform') === 'platform';
@@ -151,8 +154,13 @@ function RegistrationFlow() {
     try {
       const row = await fetchEvent(id);
       setEvent(row);
-      setDivisions(row.is_manual && !row.is_weekly ? await fetchDivisions(row.id) : []);
+      const signup = legacyEntryAction ? { kind: 'legacy' as const } : await readPublicLeagueRegistration(row);
+      setLeagueSignup(signup);
       const email = await currentEmail();
+      storageKey.current = email ? `native-checkout:${email}:${row.id}${payOnly ? ':pay' : ''}` : '';
+      const stored = storageKey.current ? await AsyncStorage.getItem(storageKey.current) : null;
+      if (!legacyEntryAction && signup.kind !== 'legacy' && !stored) return;
+      setDivisions(row.is_manual && !row.is_weekly ? await fetchDivisions(row.id) : []);
       let restoredPartnerPayment = payForPartner;
       if (email) {
         const { player, level, levelUnavailable } = await registrationProfile(email);
@@ -194,8 +202,6 @@ function RegistrationFlow() {
           setStep(2);
         }
         if (payOnly && regs[0]?.partner_email) { setPartnerEmail(regs[0].partner_email); setPartnerName(regs[0].partner_name || ''); }
-        storageKey.current = `native-checkout:${email}:${row.id}${payOnly ? ':pay' : ''}`;
-        const stored = await AsyncStorage.getItem(storageKey.current);
         if (stored) {
           try { const pending = JSON.parse(stored); const savedState = await eventCheckoutState(pending.reference);
             if (savedState.state === 'expired') { await AsyncStorage.removeItem(storageKey.current); showError(payOnly ? 'Your previous payment attempt expired. Your saved entry is still awaiting payment.' : 'Your unpaid checkout expired. You are not registered. Start registration again.'); }
@@ -265,8 +271,16 @@ function RegistrationFlow() {
     setReturnedFromCheckout(true);
     void verify();
   }, [payment_return, pay_ref, reference, loading, busy, done]);
+  const requireNewRegistration = async () => {
+    if (legacyEntryAction || !event) return;
+    const signup = await readPublicLeagueRegistration(event);
+    setLeagueSignup(signup);
+    if (signup.kind !== 'legacy') throw new Error(signup.kind === 'configured'
+      ? 'Request to join a team from the event page.' : 'Could not verify event registration. Please try again.');
+  };
   const checkout = () => run(async () => {
     if (!quote) return;
+    await requireNewRegistration();
     const result = await invokeCheckout(input, { attemptId: attempt.current, acceptedTotal: quote.total, agreed: agreementsComplete });
     if (result.registered) {
       await finish(!!result.paymentPending);
@@ -313,6 +327,7 @@ function RegistrationFlow() {
   };
   const review = () => run(async () => {
     if (needsPartnerPaymentAcknowledgment && !partnerPayAccepted) throw new Error('Confirm that you accept responsibility for your partner’s payment before continuing.');
+    await requireNewRegistration();
     const result = await invokeCheckout(input);
     setQuote(result.quote); setAgreed(false); setObligations(false); setSapaAgreed(false);
     attempt.current = Crypto.randomUUID(); goStep(4);
@@ -329,6 +344,7 @@ function RegistrationFlow() {
     setQuote(null);
     attempt.current = Crypto.randomUUID();
   };
+  const leagueCheckoutBlocked = !legacyEntryAction && leagueSignup.kind !== 'legacy';
   return <View style={{ flex: 1, backgroundColor: brand.page }}>
     <View style={{ paddingTop: insets.top + 4, paddingHorizontal: 20 }}>
       <Pressable onPress={back} disabled={busy} accessibilityRole="button" accessibilityLabel="Back" style={{ minHeight: 48, justifyContent: 'center' }}>
@@ -339,7 +355,7 @@ function RegistrationFlow() {
       contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 40, gap: 20 }}>
       <Text style={{ color: brand.accent, fontSize: 11, fontWeight: '800', letterSpacing: 2 }}>{done ? 'ENTRY RECEIVED' : payOnly ? 'PAY YOUR ENTRY' : step === 4 ? 'REVIEW YOUR ENTRY' : 'JOIN THE EVENT'}</Text>
       <Text accessibilityRole="header" style={{ color: brand.premium, fontSize: 30, fontWeight: '800', letterSpacing: -0.8 }}>{event?.event_name || 'Registration'}</Text>
-      {event?.is_manual && !showPaymentStatus && <View style={{ flexDirection: 'row', gap: 6 }}>
+      {event?.is_manual && !showPaymentStatus && !leagueCheckoutBlocked && <View style={{ flexDirection: 'row', gap: 6 }}>
         {['Profile', event?.is_weekly ? 'Dates' : 'Division', event?.is_weekly ? 'Entry' : 'Partner', 'Review & Pay', 'Confirmed'].map((label, index) => <View key={label} style={{ flex: 1, gap: 8 }}>
           <View style={{ height: 3, borderRadius: 2, backgroundColor: index < (done && !paymentPending ? 5 : done ? 4 : step) ? brand.accent : brand.edge }} />
           <Text style={{ color: index === (done && !paymentPending ? 4 : done ? 3 : step - 1) ? brand.accent : brand.muted, fontSize: 10 }}>{index < (done && !paymentPending ? 4 : done ? 3 : step - 1) ? '✓' : index + 1}. {label}</Text>
@@ -380,6 +396,12 @@ function RegistrationFlow() {
         <ActionButton label={payOnly ? 'Cancel this payment attempt' : 'I did not pay — start registration again'} secondary busy={busy} onPress={restartRegistration} />
         <ActionButton label="Return to event" secondary disabled={busy} onPress={() => router.back()} />
         <Text style={{ color: brand.faint, fontSize: 12 }}>Reference: {reference}</Text>
+      </> : event && !loading && leagueCheckoutBlocked ? <>
+        <Notice title={leagueSignup.kind === 'configured' ? 'Team league registration' : 'League registration unavailable'}>
+          {leagueSignup.kind === 'configured' ? 'Request to join a team from the event page.' : 'Retry to check whether this event uses team registration.'}
+        </Notice>
+        {leagueSignup.kind === 'unavailable' && <ActionButton label="Retry" secondary onPress={load} />}
+        <ActionButton label="Return to event" onPress={() => router.replace({ pathname: '/events/[id]', params: { id } })} />
       </> : event && !loading && payOnly && selected.length > 0 && selected.every(id => registrationPaymentClosed(event, divisions.find(d => d.id === id))) ? <>
         <Notice title="Payments closed">Payments have closed. Contact the organiser about your outstanding entry fees.</Notice>
         <ActionButton label="Return to event" onPress={() => router.replace({ pathname: '/events/[id]', params: { id } })} />

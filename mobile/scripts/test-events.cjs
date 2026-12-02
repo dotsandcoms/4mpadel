@@ -236,3 +236,130 @@ test('native Teams, Fixtures and Standings render saved pairs, set scores and ex
   assert.match(fixtures, /aria-expanded="true"/);
   assert.match(render('Standings'), /League standings.*North Club.*5 pts.*South Club.*0 pts/);
 });
+
+const signupTeams = [
+  { id: '00000000-0000-4000-8000-000000000021', name: 'North Club' },
+  { id: '00000000-0000-4000-8000-000000000022', name: 'South Club' },
+];
+const signupReceipt = { eventId: 41, open: true, teams: signupTeams };
+const makeSignupApi = ({ publicData = signupReceipt, publicError = null, mine = null, save } = {}) => {
+  const calls = [];
+  let actor = 'first-player';
+  const setActor = value => { actor = value; };
+  const api = load('src/lib/team-league-registration.ts', {
+    './native-team-league': makeLeagueApi(null),
+    './supabase': { supabase: {
+      auth: { getSession: async () => ({ data: { session: actor ? { user: { id: actor } } : null } }) },
+      rpc(name, args) {
+        calls.push({ name, ...args });
+        if (name === 'get_public_native_team_league_registration') return Promise.resolve({ data: publicData, error: publicError });
+        return { abortSignal: async signal => {
+          assert.equal(signal.aborted, false);
+          if (name === 'get_my_native_team_league_registration') return { data: mine };
+          assert.equal(name, 'save_my_native_team_league_registration');
+          return save(args, setActor);
+        } };
+      },
+    } },
+  });
+  return { ...api, calls, setActor };
+};
+
+test('a matching public team registration config excludes new paid entries before and after signup closes', async () => {
+  for (const open of [true, false]) {
+    const api = makeSignupApi({ publicData: { ...signupReceipt, open } });
+    const result = await api.readPublicLeagueRegistration(leagueEvent);
+    assert.equal(result.kind, 'configured');
+    assert.equal(result.registration.eventId, '41');
+    assert.equal(result.registration.open, open);
+    assert.deepEqual(Array.from(result.registration.teams, team => team.name), ['North Club', 'South Club']);
+    assert.deepEqual(api.calls, [{ name: 'get_public_native_team_league_registration', p_event: '41' }]);
+  }
+  const eventScreen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
+  assert.match(eventScreen, /<EventContent key=\{id\}/);
+  assert.match(eventScreen, /<TeamLeagueRegistration/);
+  assert.match(eventScreen, /allowNewRegistration=\{allowNewRegistration\}/);
+  const checkoutScreen = fs.readFileSync('src/app/events/register.tsx', 'utf8');
+  assert.match(checkoutScreen, /const legacyEntryAction = payOnly \|\| mode === 'add-partner'/);
+  assert.match(checkoutScreen, /showPaymentStatus \? <>[\s\S]*?leagueCheckoutBlocked \? <>/);
+  assert.equal((checkoutScreen.match(/await requireNewRegistration\(\);\s+const result = await invokeCheckout\(input/g) || []).length, 2);
+});
+
+test('team signup never reuses foreign or malformed receipts and preserves older event registration', async () => {
+  for (const publicData of [
+    { ...signupReceipt, eventId: 42 },
+    { ...signupReceipt, open: 'false' },
+    { ...signupReceipt, teams: [] },
+    { ...signupReceipt, teams: [{ id: 'unknown', name: 'Foreign' }] },
+    { ...signupReceipt, teams: [signupTeams[0], signupTeams[0]] },
+  ]) {
+    assert.equal((await makeSignupApi({ publicData }).readPublicLeagueRegistration(leagueEvent)).kind, 'unavailable');
+  }
+  assert.equal((await makeSignupApi({ publicError: { code: '503' } }).readPublicLeagueRegistration(leagueEvent)).kind, 'unavailable');
+  assert.equal((await makeSignupApi({ publicError: { code: 'PGRST202' } }).readPublicLeagueRegistration(leagueEvent)).kind, 'legacy');
+  assert.equal((await makeSignupApi({ publicData: null }).readPublicLeagueRegistration(leagueEvent)).kind, 'legacy');
+  const api = makeSignupApi();
+  for (const fields of [{ is_manual: false }, { is_league: false }, { is_visible: false }, { registration_access: 'private' }]) {
+    assert.equal((await api.readPublicLeagueRegistration({ ...leagueEvent, ...fields })).kind, 'legacy');
+  }
+  assert.equal(api.calls.length, 0);
+});
+
+test('a team request and a pending withdrawal use the exact event, revision and team', async () => {
+  const [north, south] = signupTeams, signal = new AbortController().signal, player = 'first-player';
+  const api = makeSignupApi({ mine: { eventId: 41, status: 'none', teamId: null, revision: 0 }, save: args => ({
+    data: { eventId: 41, status: args.p_action === 'request' ? 'pending' : 'withdrawn',
+      teamId: args.p_team ?? north.id, revision: args.p_expected_revision + 1 },
+  }) });
+  const { registration } = await api.readPublicLeagueRegistration(leagueEvent);
+  const before = await api.fetchMyLeagueRequest(registration, player, signal);
+  assert.equal(before.status, 'none');
+  const pending = await api.saveMyLeagueRequest(registration, before, player, 'request', north.id, signal);
+  assert.equal(pending.teamId, north.id);
+  assert.equal(pending.status, 'pending');
+  await assert.rejects(api.saveMyLeagueRequest(registration, pending, player, 'request', south.id, signal), /latest team request/);
+  const withdrawn = await api.saveMyLeagueRequest({ ...registration, open: false }, pending, player, 'withdraw', null, signal);
+  assert.equal(withdrawn.status, 'withdrawn');
+  assert.equal(withdrawn.revision, 2);
+  assert.equal(withdrawn.teamId, north.id);
+  assert.equal(api.canRequestLeagueTeam(registration, withdrawn), true);
+  assert.equal(api.canRequestLeagueTeam({ ...registration, open: false }, withdrawn), false);
+  assert.deepEqual(api.calls.slice(1), [
+    { name: 'get_my_native_team_league_registration', p_event: '41' },
+    { name: 'save_my_native_team_league_registration', p_event: '41', p_team: north.id, p_expected_revision: 0, p_action: 'request' },
+    { name: 'save_my_native_team_league_registration', p_event: '41', p_team: null, p_expected_revision: 1, p_action: 'withdraw' },
+  ]);
+});
+
+test('private team requests preserve rostered revisions, reject stale saves and never cross player accounts', async () => {
+  const [north] = signupTeams, signal = new AbortController().signal, player = 'first-player';
+  const before = { eventId: '41', status: 'declined', teamId: north.id, revision: 4 };
+  const api = makeSignupApi({
+    mine: { ...before, status: 'rostered' },
+    save: () => ({ data: null, error: { code: '40001' } }),
+  });
+  const { registration } = await api.readPublicLeagueRegistration(leagueEvent);
+  const rostered = await api.fetchMyLeagueRequest(registration, player, signal);
+  assert.equal(rostered.revision, 4);
+  assert.equal(api.canRequestLeagueTeam(registration, rostered), false);
+  await assert.rejects(api.saveMyLeagueRequest(registration, before, player, 'request', north.id, signal), /request changed/);
+  api.setActor('second-player');
+  const calls = api.calls.length;
+  await assert.rejects(api.saveMyLeagueRequest(registration, before, player, 'request', north.id, signal), /account changed/);
+  assert.equal(api.calls.length, calls);
+  const changed = makeSignupApi({ save: (_args, setActor) => {
+    setActor('second-player');
+    return { data: { ...before, status: 'pending', revision: 5 } };
+  } });
+  await assert.rejects(changed.saveMyLeagueRequest(registration, before, player, 'request', north.id, signal), /account changed/);
+  for (const mine of [{ ...before, eventId: 42 }, { ...before, revision: 0 }, { ...before, teamId: null },
+    { ...before, status: 'none', teamId: null }]) {
+    await assert.rejects(makeSignupApi({ mine }).fetchMyLeagueRequest(registration, player, signal), /could not be confirmed/);
+  }
+  const withdrawn = { ...before, status: 'withdrawn', revision: 5 };
+  for (const data of [{ ...withdrawn, revision: 6 }, { ...withdrawn, teamId: signupTeams[1].id }]) {
+    const unexpected = makeSignupApi({ save: () => ({ data }) });
+    await assert.rejects(unexpected.saveMyLeagueRequest(registration, { ...before, status: 'pending' }, player, 'withdraw', null, signal), /could not be confirmed/);
+  }
+  assert.equal(await makeSignupApi().fetchMyLeagueRequest(registration, player, signal), null);
+});
