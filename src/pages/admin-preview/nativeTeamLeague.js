@@ -46,6 +46,8 @@ async function verifyActor({ client, actorId, event, scopeId, signal, isCurrent 
   return assertCurrent;
 }
 
+export { verifyActor as verifyNativeLeagueActor };
+
 function confirmSeason(data, event) {
   if (String(data?.eventId) !== String(event.id) || !Number.isInteger(data.revision) || data.revision < 0
       || !leagueStates.includes(data.state) || !Array.isArray(data.teams) || !Array.isArray(data.fixtures)

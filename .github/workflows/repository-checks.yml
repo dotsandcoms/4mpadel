@@ -201,6 +201,8 @@ jobs:
           psql -X -q -d fourm_team_league_signup_test -f tests/nativeTeamLeagueRegistration.sql
           createdb fourm_team_league_pools_test
           psql -X -q -d fourm_team_league_pools_test -f tests/nativeTeamLeaguePools.sql
+          createdb fourm_team_league_participation_test
+          psql -X -q -d fourm_team_league_participation_test -f tests/nativeTeamLeagueParticipation.sql
       - name: Verify Push broadcast authority and queue operations
         run: |
           createdb fourm_push_broadcast_test

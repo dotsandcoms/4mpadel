@@ -209,6 +209,21 @@ before(async () => {
                         leagueSeason.revision++;
                         return {data:structuredClone(leagueSeason)};
                     }
+                    if (name==='get_native_team_league_participation') {
+                        if (window.kind!=='native-team-league-participation') return {error:{code:'PGRST202',message:'Function missing'}};
+                        if (String(args.p_event)!=='71' || args.p_expected_revision!==leagueSeason.revision || leagueSeason.state!=='completed') {
+                            return {error:{code:'42501',message:'Exact completed league is required.'}};
+                        }
+                        const reads=window.calls.filter(([rpc])=>rpc===name).length;
+                        if (reads===1) return {error:{code:'42501',message:'Access denied'}};
+                        if (window.holdParticipationExport) await new Promise(resolve=>{window.releaseParticipationExport=resolve;});
+                        const games=leagueSeason.fixtures.flatMap(fixture=>fixture.games.map((game,index)=>({
+                            ...game,fixtureId:fixture.id,poolId:fixture.poolId,round:fixture.round,gameNumber:index+1,
+                        })));
+                        return {data:{eventId:reads===2 ? 72 : 71,seasonRevision:reads===3 ? leagueSeason.revision+1 : leagueSeason.revision,
+                            fixtureCount:leagueSeason.fixtures.length,gamesPerFixture:leagueSeason.rules.gamesPerFixture,totalGames:games.length,
+                            offset:args.p_offset,games:games.slice(args.p_offset,args.p_offset+args.p_limit)}};
+                    }
                     if (name==='admin_organisation_host_builder') {
                         if ((window.kind==='host-native' || window.kind==='host-draw-complete'
                             || window.kind.startsWith('host-plate-') || window.kind.startsWith('host-main-result-')) && !window.hostPlatesRevoked) {
@@ -640,7 +655,7 @@ before(async () => {
             }
             function Fixture({ kind }) {
                 if (kind.startsWith('native-team-league-')) {
-                    const host=['native-team-league-host','native-team-league-foreign','native-team-league-signup','native-team-league-signup-empty','native-team-league-lineups-refresh','native-team-league-pools'].includes(kind);
+                    const host=['native-team-league-host','native-team-league-foreign','native-team-league-signup','native-team-league-signup-empty','native-team-league-lineups-refresh','native-team-league-pools','native-team-league-participation'].includes(kind);
                     const permissions=host ? { role:'org_owner', orgs:[{id:'org-a',name:'Fixture Club',member_role:'owner',status:'approved'}] }
                         : kind==='native-team-league-unassigned' ? { role:'custom',allowed_tabs:['event-mgmt'] } : {role:'super_admin'};
                     const route=kind==='native-team-league-platform' ? '/admin-preview/events'
@@ -684,6 +699,25 @@ before(async () => {
                             id:'00000000-0000-4000-8000-'+String(100+index).padStart(12,'0'),name,captainId:String(301+index*2),
                             players:[0,1].map(position=>({id:String(301+index*2+position),name:name+' Player '+(position+1)})),
                         }));
+                    }
+                    if (kind==='native-team-league-participation' && !leagueSeason.fixtures.length) {
+                        const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+                        leagueSeason.state='completed';
+                        leagueSeason.revision=12;
+                        leagueSeason.rules.gamesPerFixture=14;
+                        leagueSeason.pools=['Premier','Challenger'].map((name,index)=>({id:id(301+index),name}));
+                        leagueSeason.teams=['West','East','North','South'].map((name,index)=>({id:id(401+index),name,
+                            poolId:leagueSeason.pools[Math.floor(index/2)].id,captainId:String(index*2+301),
+                            players:[0,1].map(slot=>({id:String(index*2+301+slot),name:(index===0 && slot===0 ? '=' : '')+name+' Player '+(slot+1)})),
+                        }));
+                        leagueSeason.fixtures=leagueSeason.pools.map(({id:poolId},index)=>{
+                            const [home,away]=leagueSeason.teams.slice(index*2,index*2+2);
+                            return {id:id(501+index),poolId,round:1,homeTeamId:home.id,awayTeamId:away.id,startsAt:'2035-01-21T08:00:00.000000Z',
+                                durationMinutes:90,court:'Court '+(index+1),games:Array.from({length:14},(_,game)=>({
+                                    homePlayerIds:home.players.map(player=>player.id),awayPlayerIds:away.players.map(player=>player.id),
+                                    sets:game%2===0 ? [[6,1],[7,5]] : [[1,6],[5,7]],
+                                }))};
+                        });
                     }
                     return <MemoryRouter initialEntries={[route]}><AdminPreview session={session} permissions={permissions}/></MemoryRouter>;
                 }
@@ -1080,6 +1114,7 @@ test('native team league runs from platform Event Manager through reviewed stand
         await clickText(page, 'Review publication');
         await clickText(page, 'Publish league', `${dialog} button`);
         await finish();
+        assert.equal(await page.$$eval('[aria-label="Fixture results"] button', buttons => buttons.some(button => button.textContent.trim() === 'Player participation')), false);
         await clickText(page, 'Enter result');
         await clickText(page, 'Review result', `${dialog} button`);
         await waitText('Choose two different players from each roster');
@@ -1114,7 +1149,10 @@ test('native team league runs from platform Event Manager through reviewed stand
         await clickText(page, 'Review completion');
         await clickText(page, 'Complete league', `${dialog} button`);
         await finish();
-        assert.equal(await page.$$eval('[aria-label="Fixture results"] button', buttons => buttons.length), 0);
+        assert.deepEqual(await page.$$eval('[aria-label="Fixture results"] button', buttons => buttons.map(button => button.textContent.trim())), ['Player participation']);
+        await clickText(page, 'Player participation');
+        await waitText('Player participation is unavailable on this version of the league service.');
+        await clickText(page, 'Back to results');
 
         const calls = (await leagueCalls(page)).map(([, args]) => args);
         assert.deepEqual(calls.map(({p_event,p_action,p_expected_revision})=>[p_event,p_action,p_expected_revision]), [
@@ -1125,6 +1163,78 @@ test('native team league runs from platform Event Manager through reviewed stand
         ]);
         assert.deepEqual(calls[2].p_data, { fixtures:[{id:'fixture-01',startsAt:'2035-01-21T08:00:00.000Z',court:'Centre Court',durationMinutes:90}] });
         assert.deepEqual(calls[4].p_data, { fixtureId:'fixture-01',games:[{homePlayerIds:['301','302'],awayPlayerIds:['303','304'],sets:[[6,2],[7,6]]}] });
+    } finally { await page.close(); }
+});
+
+test('native team league pages through completed player participation and exports verified games across pools', async () => {
+    const page = await open('native-team-league-participation');
+    const results = '[aria-label="Fixture results"]';
+    const report = '[aria-label="Player participation report"]';
+    const waitText = (selector, text) => page.waitForFunction((selector, text) =>
+        document.querySelector(selector)?.textContent.includes(text), { polling: 50 }, selector, text);
+    const readCalls = () => page.evaluate(() => window.calls.filter(([name]) => name === 'get_native_team_league_participation').map(([,args]) => args));
+    const rows = () => page.$$eval(`${report} tbody tr`, tableRows => tableRows.map(row => [...row.cells].map(cell => cell.textContent.trim())));
+    try {
+        await waitText(results, '2 of 2 fixtures scored');
+        assert.deepEqual(await readCalls(), []);
+        await clickText(page, 'Player participation');
+        await waitText(`${report} [role=alert]`, 'Your account does not have access');
+        assert.equal(await page.$(`${report} table`), null);
+        for (let invalid=0; invalid<2; invalid++) {
+            await clickText(page, 'Retry report');
+            await waitText(`${report} [role=alert]`, 'could not be matched to this completed league');
+            assert.equal(await page.$(`${report} table`), null);
+        }
+        await clickText(page, 'Retry report');
+        await waitText(`${report} [role=status]`, 'Games 1–25 of 28');
+        assert.equal((await rows()).length, 25);
+        assert.deepEqual((await rows())[0], ['Premier','1','1','West=West Player 1 & West Player 2','EastEast Player 1 & East Player 2','6–1, 7–5','West']);
+        await clickText(page, 'Next page');
+        await waitText(`${report} [role=status]`, 'Games 26–28 of 28');
+        assert.deepEqual((await rows()).map(row => [row[0],row[2],row[6]]), [['Challenger','12','South'],['Challenger','13','North'],['Challenger','14','South']]);
+        assert.equal(await page.$$eval(`${report} footer button`, buttons => buttons.find(button => button.textContent === 'Next page').disabled), true);
+
+        await page.evaluate(() => {
+            const urls = new Map();
+            const makeUrl = URL.createObjectURL.bind(URL);
+            const click = HTMLAnchorElement.prototype.click;
+            window.participationDownloads = [];
+            URL.createObjectURL = blob => { const url = makeUrl(blob); urls.set(url, blob); return url; };
+            HTMLAnchorElement.prototype.click = function () {
+                if (this.download.startsWith('4m-league-participation-')) {
+                    window.participationDownloads.push({ filename: this.download, blob: urls.get(this.href) });
+                } else {
+                    click.call(this);
+                }
+            };
+        });
+        await clickText(page, 'Export all as CSV');
+        await page.waitForFunction(() => window.participationDownloads.length === 1, { polling: 50 });
+        const first = await page.evaluate(async () => {
+            const {filename,blob}=window.participationDownloads[0];
+            return {filename,type:blob.type,text:await blob.text()};
+        });
+        assert.equal(first.filename, '4m-league-participation-71-v12.csv');
+        assert.match(first.type, /^text\/csv/);
+        const lines = first.text.trim().split(/\r?\n/);
+        assert.equal(lines.length, 113);
+        assert.match(lines[0], /"Player ID","Player"/);
+        assert.ok(lines.slice(1,57).every(row => row.includes('"Premier"')));
+        assert.ok(lines.slice(57).every(row => row.includes('"Challenger"')));
+        assert.ok(lines.some(row => row.includes("\"'=West Player 1\"")));
+        assert.match(lines.at(-1), /"South Player 2"/);
+
+        await page.evaluate(() => { window.holdParticipationExport = true; });
+        await clickText(page, 'Export all as CSV');
+        await page.waitForFunction(() => typeof window.releaseParticipationExport === 'function', { polling: 50 });
+        await clickText(page, 'Back to results');
+        await waitText(results, '2 of 2 fixtures scored');
+        await page.evaluate(async () => { window.releaseParticipationExport(); await new Promise(resolve => setTimeout(resolve, 0)); });
+        assert.equal(await page.evaluate(() => window.participationDownloads.length), 1);
+        assert.equal((await leagueCalls(page)).length, 0);
+        assert.deepEqual(await readCalls(), [[0,25],[0,25],[0,25],[0,25],[25,25],[0,500],[0,500]].map(([offset,limit]) => ({
+            p_event:'71',p_expected_revision:12,p_offset:offset,p_limit:limit,
+        })));
     } finally { await page.close(); }
 });
 

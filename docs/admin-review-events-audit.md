@@ -146,11 +146,15 @@ The composer can target an event's overview, draws or results. The queue keeps t
 
 The hosted worker and the three additive push migrations need a coordinated release and an authorised device check. No test broadcast went to a real account.
 
-The current source passed all 1,388 web tests and 917 mobile tests, the dedicated Admin Vite build and local iOS and Android bundle exports. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, recruitment into empty teams, uneven pools, overlapping bookings, date changes before publication, exact captain submissions across events, concurrent line-up and scoring updates, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
+The current source passed all 1,393 web tests and 917 mobile tests and the website and dedicated Admin builds. The multi-pool app milestone also compiled the local iOS and Android bundles. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, recruitment into empty teams, uneven pools, overlapping bookings, date changes before publication, exact captain submissions across events, concurrent line-up and scoring updates, completed player participation across pages, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
 
 ## Official player ranking awards for team leagues
 
 The team tables use points for fixture wins, draws and losses. The current SAPA tournament award ledger expects a finalised tournament division, and the national rankings still use RankedIn editions, including through the 4M cache. RankedIn’s team-league award settings can use a player’s game result and line-up slot. The league award path needs a dated SAPA policy covering eligible leagues and rankings, award amounts, licence timing, exceptional results and the treatment of league awards in national totals. [RankedIn point levels](https://rankedin.ladesk.com/637081-45-Ranking-Point-Levels)
+
+New Admin’s Player participation report reads official scored pairs from a completed league at its reviewed revision. Staff can review each game by pool, round and fixture. The CSV records each player's appearance, pair slot, team, opponent, result and set scores under stable 4M IDs. The report can support an award review once the applicable policy is confirmed. It is confined to the authorised event manager and reads the saved score record.
+
+The current ranking sync writes up to 1,000 rows per Main category to the client cache keys. The verified-edition work needs to bind the SAPA men’s and women’s categories to a dated published cohort with exact player identities before making those sheets the common web and app source. Individual Best 8, All results and trophy histories still need comparable records for their own cutover. [Ranking sync worker](../scripts/syncRankedinRankings.js)
 
 ## Open work before cutover
 

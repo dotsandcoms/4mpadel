@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import { buildTeamLeagueStandingsByPool, getTeamLeagueFixtureResult } from '../../utils/nativeTeamLeagueStandings.js';
 import EventPlayerSearch from './EventPlayerSearch.jsx';
@@ -12,6 +12,7 @@ import {
 } from './nativeTeamLeague.js';
 import './NativeTeamLeagueWorkspace.css';
 
+const NativeTeamLeagueParticipation = lazy(() => import('./NativeTeamLeagueParticipation.jsx'));
 const statusNames = { draft: 'Private draft', published: 'Published', completed: 'Completed' };
 const stages = { setup: 'Teams & rules', signup: 'Player signup', fixtures: 'Fixtures & schedule', results: 'Results & standings' };
 const fixtureTime = new Intl.DateTimeFormat('en-ZA', {
@@ -290,7 +291,7 @@ function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openR
   </section>;
 }
 
-function LeagueResults({ season, openScore, openReview }) {
+function LeagueResults({ season, openScore, openReview, openParticipation }) {
   const [filter, setFilter] = useState('unfinished');
   const [round, setRound] = useState('all');
   const [poolFilter, setPoolFilter] = useState('all');
@@ -319,6 +320,7 @@ function LeagueResults({ season, openScore, openReview }) {
           <label>Results round<select value={round} onChange={event => setRound(event.target.value)}><option value="all">All rounds</option>
             {rounds.map(number => <option key={number} value={number}>Round {number}</option>)}
           </select></label>
+          {completed && <button type="button" className="ap-primary" onClick={openParticipation}>Player participation <ArrowRight size={15} /></button>}
         </div>
       </header>
       {showing.length ? <div className="ap-league-table"><table><thead><tr><th>Fixture</th>{pools.length > 0 && <th>Pool</th>}<th>Round</th><th>Games</th>{!completed && <th scope="col">Action</th>}</tr></thead><tbody>
@@ -482,6 +484,7 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
   const [teams, setTeams] = useState([]), [rules, setRules] = useState({}), [rows, setRows] = useState([]);
   const [pools, setPools] = useState(undefined);
   const [dialog, setDialog] = useState(null);
+  const [participation, setParticipation] = useState(null);
   const [signupView, setSignupView] = useState(null), [signupRefresh, setSignupRefresh] = useState(0);
 
   const accept = useCallback((season, draft) => {
@@ -527,6 +530,8 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
   </section>;
   const defaultPanel = season.state !== 'draft' ? 'results' : season.fixtures.length ? 'fixtures' : 'setup';
   const active = panel && (panel !== 'signup' || showSignup) ? panel : defaultPanel;
+  const showParticipation = season.state === 'completed' && participation?.context === context
+    && participation.revision === season.revision;
   const setupDirty = teams !== season.teams || rules !== season.rules || pools !== season.pools;
   const scheduleDirty = rows.some((row, index) => {
     const saved = leagueScheduleRow(season.fixtures[index]);
@@ -592,7 +597,7 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
     <header className="ap-tab-heading"><div><h2>Team league</h2><p>{statusNames[season.state]}</p></div></header>
     <nav className="ap-league-nav" aria-label="Team league workspaces">{Object.entries(stages).filter(([id]) => id !== 'signup' || showSignup).map(([id, name]) =>
       <button className={active === id ? 'ap-primary' : 'ap-secondary'} key={id} type="button" aria-current={active === id ? 'step' : undefined}
-        onClick={() => setPanel(id)}>{name}</button>)}</nav>
+        onClick={() => { setParticipation(null); setPanel(id); }}>{name}</button>)}</nav>
     {active === 'setup' && <LeagueSetup season={season} context={context} teams={teams} setTeams={setTeams} rules={rules} setRules={setRules}
       pools={pools} setPools={setPools}
       selected={selectedTeam} setSelected={setSelectedTeam} openReview={openReview} next={() => setPanel('fixtures')}
@@ -604,7 +609,12 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
         if (teamId) setSelectedTeam(teamId);
         setPanel('setup');
       }} />}
-    {active === 'results' && <LeagueResults season={season} openReview={openReview} openScore={openScore} />}
+    {active === 'results' && (showParticipation
+      ? <Suspense fallback={<RecordLoading label="Opening player participation…" detail="Loading the completed league report." />}>
+        <NativeTeamLeagueParticipation context={context} season={season} onBack={() => setParticipation(null)} />
+      </Suspense>
+      : <LeagueResults season={season} openReview={openReview} openScore={openScore}
+        openParticipation={() => setParticipation({ context, revision: season.revision })} />)}
     {dialog?.context === context && <LeagueDialog {...dialog} onClose={closeReview} onSaved={saved => {
       if (dialog.review?.runSignup) {
         accept(saved.season, saved.draft);
