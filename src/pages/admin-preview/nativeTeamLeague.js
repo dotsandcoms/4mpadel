@@ -47,13 +47,13 @@ function confirmSeason(data, event) {
 function matchesUnchangedSeason(season, action, payload) {
   switch (action) {
     case 'save_setup': {
-      const teams = items => items.map(team => [team.id, team.name, team.captainId, team.players.map(player => player.id)]);
+      const teams = items => items.map(team => [team.id, team.name, team.captainId || null, team.players.map(player => player.id)]);
       return equal(teams(season.teams), teams(payload.teams))
         && leagueRuleFields.every(([key]) => season.rules[key] === payload.rules[key]);
     }
     case 'reset': return season.fixtures.length === 0;
     case 'save_schedule': {
-      const schedule = fixtures => fixtures.map(row => [row.id, fullStamp(row.startsAt), row.court]);
+      const schedule = fixtures => fixtures.map(row => [row.id, fullStamp(row.startsAt), row.court, row.durationMinutes ?? null]);
       return equal(schedule(season.fixtures), schedule(payload.fixtures));
     }
     case 'save_result': {
@@ -208,7 +208,8 @@ export async function saveNativeTeamLeague(context, revision, action, payload, o
   check();
   if (error) throw new Error(error.message || 'The league change could not be confirmed.');
   const saved = confirmSeason(data, context.event);
-  if (saved.state !== writeState[action] || (saved.revision !== revision + 1
+  if (saved.state !== writeState[action] || (action === 'save_schedule' && !matchesUnchangedSeason(saved, action, payload))
+      || (saved.revision !== revision + 1
       && !(saved.revision === revision && matchesUnchangedSeason(saved, action, payload)))) {
     throw new Error('The saved league change could not be verified.');
   }
@@ -249,32 +250,72 @@ export function reviewedSetup(teams, rules) {
     if (!name || name.length > 120) throw new Error('Give each team a name of 1–120 characters.');
     if (names.has(name.toLowerCase())) throw new Error('Use a different name for each team.');
     names.add(name.toLowerCase());
-    if (team.players.length < 2 || team.players.length > 64) throw new Error(`Add between 2 and 64 players to ${name}.`);
-    if (!team.players.some(player => player.id === team.captainId)) throw new Error(`Choose a captain for ${name}.`);
+    if (team.players.length > 64) throw new Error(`Add up to 64 players to ${name}.`);
+    const captainId = team.captainId || null;
+    if (captainId && !team.players.some(player => player.id === captainId)) throw new Error(`Choose a captain from the ${name} roster.`);
     const players = team.players.map(player => {
       if (!playerId(player.id) || assigned.has(player.id)) throw new Error('Each player can belong to one team.');
       assigned.add(player.id);
       return { id: player.id, name: player.name };
     });
-    return { id: team.id, name, players, captainId: team.captainId };
+    return { id: team.id, name, players, captainId };
   });
   return { teams: checkedTeams, rules: checkedRules };
 }
 
-export const leagueScheduleRow = ({ id, startsAt, court }) => ({
-  id, startsAt, starts: startsAt ? `${localDay(startsAt)}T${localTime(startsAt)}` : '', court: court ?? '',
+export function leagueFixtureReadiness(teams) {
+  return teams.map(team => ({
+    team,
+    missingPlayers: Math.max(0, 2 - team.players.length),
+    missingCaptain: !team.captainId || !team.players.some(player => player.id === team.captainId),
+  })).filter(item => item.missingPlayers || item.missingCaptain);
+}
+
+export const leagueScheduleRow = ({ id, startsAt, court, durationMinutes }) => ({
+  id, startsAt, starts: startsAt ? `${localDay(startsAt)}T${localTime(startsAt)}` : '',
+  court: court ?? '', duration: durationMinutes == null ? '' : String(durationMinutes),
 });
 
-export function reviewedFixtureSchedule(rows) {
-  return rows.map(({ id, startsAt, starts, court }) => {
+export function reviewedFixtureSchedule(rows, season, event) {
+  const saved = new Map(season.fixtures.map(fixture => [fixture.id, fixture]));
+  const teams = new Map(season.teams.map(team => [team.id, team.name]));
+  const endDate = event.end_date ? Date.parse(`${event.end_date}T00:00+02:00`) + 86400000 : Infinity;
+  const schedule = rows.map(({ id, startsAt, starts, court, duration }) => {
     if (!starts && !court.trim()) return { id, startsAt: null, court: null };
     const time = Date.parse(`${starts}+02:00`);
     if (!Number.isFinite(time) || !court.trim() || court.trim().length > 120) {
       throw new Error('For each scheduled fixture, enter both a South Africa start time and a court.');
     }
     const originalTimeMatches = startsAt && starts === leagueScheduleRow({ id, startsAt, court }).starts;
-    return { id, startsAt: originalTimeMatches ? startsAt : new Date(time).toISOString(), court: court.trim() };
+    const original = saved.get(id);
+    const stamp = originalTimeMatches ? startsAt : new Date(time).toISOString();
+    const legacyBooking = fullStamp(stamp) === fullStamp(original?.startsAt) && original?.durationMinutes == null && court.trim() === original?.court;
+    const minutes = Number(duration);
+    if ((!legacyBooking || duration) && (!/^\d+$/.test(duration) || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) {
+      throw new Error('Enter a duration of 1–1440 minutes for each new or changed court booking.');
+    }
+    const day = localDay(stamp);
+    if ((event.start_date && day < event.start_date) || (event.end_date && day > event.end_date)
+      || Date.parse(stamp) + minutes * 60000 > endDate) throw new Error('Keep each fixture’s entire booking within the event dates.');
+    return { id, startsAt: stamp, court: court.trim(), ...(duration ? { durationMinutes: minutes } : {}) };
   });
+  const resources = new Map();
+  const booked = schedule.filter(row => row.startsAt).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+  for (const row of booked) {
+    const starts = Date.parse(row.startsAt);
+    const ends = starts + (row.durationMinutes || 0) * 60000;
+    const { homeTeamId, awayTeamId } = saved.get(row.id);
+    const bookingResources = [[`court:${row.court.toLowerCase()}`, row.court],
+      [`team:${homeTeamId}`, teams.get(homeTeamId)], [`team:${awayTeamId}`, teams.get(awayTeamId)]];
+    for (const [key, name] of bookingResources) {
+      const previous = resources.get(key);
+      if (previous && (starts === previous.starts || starts < previous.ends)) {
+        throw new Error(`${name} has overlapping fixture bookings. Change the time, duration or court before saving.`);
+      }
+      resources.set(key, { starts, ends });
+    }
+  }
+  return schedule;
 }
 
 export function planFixtureSchedule(fixtures, event, { date, time, every, minutes, courtNames }) {
@@ -293,11 +334,12 @@ export function planFixtureSchedule(fixtures, event, { date, time, every, minute
     const roundStart = dayStart + (fixture.round - 1) * step * 86400000;
     const startsAt = new Date(roundStart + Math.floor(index / courts.length) * slot * 60000).toISOString();
     const day = localDay(startsAt);
-    if (day !== localDay(new Date(roundStart).toISOString()) || (event.start_date && day < event.start_date)
+    const lastMinute = new Date(Date.parse(startsAt) + slot * 60000 - 1).toISOString();
+    if (day !== localDay(new Date(roundStart).toISOString()) || day !== localDay(lastMinute) || (event.start_date && day < event.start_date)
         || (event.end_date && day > event.end_date)) {
       throw new Error('The plan extends outside the event dates or past the end of a round’s day. Adjust the dates, spacing or courts.');
     }
-    return leagueScheduleRow({ id: fixture.id, startsAt, court: courts[index % courts.length] });
+    return leagueScheduleRow({ id: fixture.id, startsAt, court: courts[index % courts.length], durationMinutes: slot });
   });
 }
 

@@ -12,17 +12,17 @@ function approveBlocker(request, teams, savedTeams) {
 
 function reversalBlocker(request, teams, savedTeams) {
   const target = savedTeams.find(team => team.id === request.teamId);
-  if (target?.players.length <= 2) return 'Keep at least two players on the saved team before reversing approval.';
   const draft = teams.find(team => team.id === request.teamId);
-  if (target?.captainId === String(request.playerId) || draft?.captainId === String(request.playerId)) return 'Choose a different captain before reversing approval.';
+  if (target?.captainId === String(request.playerId) || draft?.captainId === String(request.playerId)) return 'Reassign or clear the captain before reversing approval.';
   return '';
 }
 
-export default function NativeTeamLeagueRegistration({ event, season, teams, signup, setupDirty, onSetup, onReview, onRetry, onRefresh }) {
+export default function NativeTeamLeagueRegistration({ event, season, teams, signup, setupDirty, onSetup, onReview, onRetry, onRefresh, onFixtures }) {
   const saved = signup?.data;
   const requests = saved?.requests || [];
   const pending = requests.filter(request => request.status === 'pending');
   const reviewed = requests.filter(request => request.status !== 'pending');
+  const readyToMoveOn = saved && !saved.open && !pending.length && season.teams.length >= 2;
   const now = new Date();
   const lastDay = event.end_date || event.start_date;
   const pastDeadline = event.registration_closes_at && Date.parse(event.registration_closes_at) <= now.getTime();
@@ -68,8 +68,12 @@ export default function NativeTeamLeagueRegistration({ event, season, teams, sig
       {openBlocker && !saved?.open && <p>{openBlocker}</p>}
       <footer>{openBlocker && !saved?.open && season.teams.length < 2
         ? <button type="button" className="ap-secondary" onClick={onSetup}>Go to teams and rules</button>
-        : <button type="button" className="ap-primary" disabled={!saved || (!saved.open && Boolean(openBlocker))}
-          onClick={() => onReview(saved.open ? 'close' : 'open')}>{saved?.open ? 'Close league signup' : 'Open league signup'}</button>}</footer>
+        : <button type="button" className={readyToMoveOn && saved.configured ? 'ap-secondary' : 'ap-primary'}
+          disabled={!saved || (!saved.open && Boolean(openBlocker))} onClick={() => onReview(saved.open ? 'close' : 'open')}>
+          {saved?.open ? 'Close league signup' : 'Open league signup'}</button>}
+        {readyToMoveOn && <button type="button" className={saved.configured ? 'ap-primary' : 'ap-secondary'} onClick={onFixtures}>
+          {saved.configured ? 'Go to fixture readiness' : 'Skip signup and check fixtures'}</button>}
+      </footer>
       {saved && <>{pending.length ? requestRows(pending) : <p>No pending signup requests.</p>}
         {reviewed.length > 0 && <details className="ap-league-planner"><summary>Reviewed requests ({reviewed.length})</summary>{requestRows(reviewed)}</details>}
       </>}

@@ -32,6 +32,7 @@ create table public.calendar (
 create table public.players (id bigint primary key,name text,approved boolean,account_type text);
 create view public.players_public as select * from public.players where approved;
 \ir ../supabase/migrations/20261201160000_native_team_league.sql
+\ir ../supabase/migrations/20261202100500_native_team_league_time_blocks.sql
 
 insert into public.organisations values
  ('aaaaaaaa-1111-4111-8111-111111111111','approved'),('bbbbbbbb-2222-4222-8222-222222222222','approved'),
@@ -174,7 +175,11 @@ begin
   foreach wrong_setup in array array[
     conflict,assignments-0,jsonb_set(assignments,'{1,id}',assignments#>'{0,id}'),
     jsonb_set(assignments,'{0,startsAt}','"2035-01-26T10:00:00+02:00"'),
-    jsonb_set(assignments,'{0,startsAt}','"2035-01-21T10:00:00"')
+    jsonb_set(assignments,'{0,startsAt}','"2035-01-21T10:00:00"'),
+    jsonb_set(assignments,'{0,durationMinutes}','61'),
+    jsonb_set(assignments,'{0,durationMinutes}','0'),
+    jsonb_set(assignments,'{0,durationMinutes}','"60"'),
+    jsonb_set(jsonb_set(assignments,'{0,startsAt}','"2035-01-25T23:30:00+02:00"'),'{0,durationMinutes}','31')
   ] loop
     begin
       perform public.manage_native_team_league(10,4,'save_schedule',jsonb_build_object('fixtures',wrong_setup));
@@ -182,9 +187,26 @@ begin
     exception when raise_exception then null;
     end;
   end loop;
-  league:=public.manage_native_team_league(10,4,'save_schedule',jsonb_build_object('fixtures',assignments));
+  league:=public.manage_native_team_league(10,4,'save_schedule',jsonb_build_object('fixtures',jsonb_set(assignments,'{0,durationMinutes}','60')));
   if league#>>'{fixtures,0,startsAt}'<>'2035-01-21T11:00:00.000000Z'
+    or league#>'{fixtures,0,durationMinutes}' is distinct from '60'::jsonb
+    or league#>'{fixtures,1,durationMinutes}' is not null
     or public.get_public_native_team_league(10) is not null then raise exception 'Draft schedule was public or time was not canonical'; end if;
+  if public.manage_native_team_league(10,5,'save_schedule',jsonb_build_object('fixtures',assignments)) is distinct from league then
+    raise exception 'An older client erased the saved duration';
+  end if;
+  execute 'reset role';
+  update public.calendar set start_date='2035-01-22' where id=10;
+  execute 'set local role authenticated';
+  begin
+    perform public.manage_native_team_league(10,5,'publish');
+    raise exception using errcode='XX000',message='Changing the event dates allowed an obsolete schedule to publish';
+  exception when raise_exception then
+    if SQLERRM<>'Schedule league fixtures within the event dates' then raise; end if;
+  end;
+  execute 'reset role';
+  update public.calendar set start_date='2035-01-20' where id=10;
+  execute 'set local role authenticated';
   league:=public.manage_native_team_league(10,5,'publish');
   if league is distinct from public.get_public_native_team_league(10) then raise exception 'Published league snapshot is incomplete'; end if;
   begin
@@ -244,7 +266,19 @@ begin
     raise exception using errcode='XX000',message='A court clash was saved';
   exception when raise_exception then null;
   end;
-  perform public.manage_native_team_league(11,2,'save_schedule',jsonb_build_object('fixtures',assignments));
+  conflict:=jsonb_set(jsonb_set(assignments,'{0,durationMinutes}','45'),'{1,startsAt}','"2035-01-21T11:30:00+00:00"');
+  begin
+    perform public.manage_native_team_league(11,2,'save_schedule',jsonb_build_object('fixtures',jsonb_set(conflict,'{1,court}','" court b "')));
+    raise exception using errcode='XX000',message='An overlapping same-court booking was saved';
+  exception when raise_exception then
+    if SQLERRM<>'A court has overlapping league fixture bookings' then raise; end if;
+  end;
+  league:=public.manage_native_team_league(11,2,'save_schedule',jsonb_build_object('fixtures',conflict));
+  conflict:=jsonb_set(conflict,'{0}',jsonb_build_object('id',assignments#>>'{0,id}','startsAt',null,'court',null));
+  league:=public.manage_native_team_league(11,3,'save_schedule',jsonb_build_object('fixtures',conflict));
+  if league#>'{fixtures,0,durationMinutes}' is not null or league#>>'{fixtures,0,startsAt}' is not null then
+    raise exception 'Removing a booking retained its time block';
+  end if;
 end $$;
 reset role;
 

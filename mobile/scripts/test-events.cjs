@@ -6,7 +6,7 @@ const vm = require('node:vm');
 function load(path, modules = {}) {
   const code = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };
-  vm.runInNewContext(code, { module, exports: module.exports, require: name => Object.hasOwn(modules, name) ? modules[name] : require(name), Date, Intl, Number, Set, Error });
+  vm.runInNewContext(code, { module, exports: module.exports, require: name => Object.hasOwn(modules, name) ? modules[name] : require(name), Date, Intl, Number, Set, Error, AbortController });
   return module.exports;
 }
 const { entryFee, isEarlyBirdActive, registrationState, registrationPaymentClosed, filterEvents, plainText } = load('src/lib/event-rules.ts');
@@ -362,4 +362,121 @@ test('private team requests preserve rostered revisions, reject stale saves and 
     await assert.rejects(unexpected.saveMyLeagueRequest(registration, { ...before, status: 'pending' }, player, 'withdraw', null, signal), /could not be confirmed/);
   }
   assert.equal(await makeSignupApi().fetchMyLeagueRequest(registration, player, signal), null);
+});
+
+test('native team signup uses a compact searchable picker and requires a current team selection', async () => {
+  // Mount the signup card with the native controls replaced by inspectable nodes.
+  const cells = [], effects = [], saves = [];
+  let index = 0;
+  const changed = (before, after) => !before || after.some((value, i) => !Object.is(value, before[i]));
+  const hooks = {
+    useState(initial) {
+      const slot = index++;
+      if (!(slot in cells)) cells[slot] = initial;
+      return [cells[slot], value => {
+        cells[slot] = typeof value === 'function' ? value(cells[slot]) : value;
+      }];
+    },
+    useRef(current) {
+      const slot = index++;
+      return cells[slot] ??= { current };
+    },
+    useCallback(fn, deps) {
+      const slot = index++;
+      if (changed(cells[slot]?.deps, deps)) cells[slot] = { deps, fn };
+      return cells[slot].fn;
+    },
+    useEffect(effect, deps) {
+      const slot = index++;
+      if (!changed(cells[slot]?.deps, deps)) return;
+      effects.push(() => {
+        cells[slot]?.cleanup?.();
+        cells[slot] = { deps, cleanup: effect() };
+      });
+    },
+  };
+  const jsx = (type, props) => ({ type, props });
+  const player = 'first-player';
+  const { TeamLeagueRegistration } = load('src/components/events/team-league-registration.tsx', {
+    react: hooks,
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'react-native': { ActivityIndicator: 'ActivityIndicator', View: 'View', StyleSheet: { create: value => value } },
+    'expo-router': { useRouter: () => ({}), useFocusEffect: fn => hooks.useEffect(fn, [fn]) },
+    '@/components/select-field': { SelectField: 'SelectField' },
+    '@/lib/supabase': { supabase: { auth: {
+      getSession: async () => ({ data: { session: { user: { id: player } } } }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+    } } },
+    '@/lib/team-league-registration': {
+      canRequestLeagueTeam: makeSignupApi().canRequestLeagueTeam,
+      fetchMyLeagueRequest: async () => ({ eventId: '41', status: 'none', teamId: null, revision: 0 }),
+      saveMyLeagueRequest: async (registration, request, actor, action, team, signal) => {
+        saves.push([registration.eventId, request.revision, actor, action, team, signal.aborted]);
+        return { eventId: '41', status: 'pending', teamId: team, revision: 1 };
+      },
+    },
+    '@/theme/tokens': { lightBrand: {} },
+    './event-ui': { ActionButton: 'ActionButton' },
+    './website-ui': { EventText: 'Text' },
+  });
+  const find = (node, type, matches) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.map(child => find(child, type, matches)).find(Boolean);
+    if (node.type === type && matches(node.props)) return node.props;
+    return find(node.props?.children, type, matches);
+  };
+  const longNames = Array.from({ length: 16 }, (_, i) => ({
+    id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+    name: `South African Coastal and Winelands Performance Padel Squad ${i + 1}`,
+  }));
+  const registration = { eventId: '41', open: true, teams: longNames };
+  let current = registration;
+  const render = async () => {
+    let tree;
+    do {
+      index = 0;
+      tree = TeamLeagueRegistration({ registration: current, published: false });
+      if (!effects.length) break;
+      effects.splice(0).forEach(effect => effect());
+      await new Promise(resolve => setImmediate(resolve));
+    } while (true);
+    return {
+      pick: find(tree, 'SelectField', () => true),
+      submit: find(tree, 'ActionButton', props => props.label === 'Request to join'),
+      text: content => find(tree, 'Text', props => props.children === content),
+    };
+  };
+  const last = longNames.at(-1);
+  let view = await render();
+  assert.equal(view.pick.searchable, true);
+  assert.equal(view.pick.presentation, 'dialog');
+  assert.deepEqual(Array.from(view.pick.options, option => [option.value, option.label]), longNames.map(team => [team.id, team.name]));
+  assert.equal(view.submit.disabled, true);
+  view.submit.onPress();
+  assert.deepEqual(saves, []);
+
+  view.pick.onChange(last.id);
+  view = await render();
+  assert.equal(view.pick.value, last.id);
+  assert.equal(view.submit.disabled, false);
+
+  current = { ...registration, teams: longNames.slice(0, -1) };
+  view = await render();
+  assert.equal(view.pick.value, '');
+  assert.equal(view.submit.disabled, true);
+  view.submit.onPress();
+  assert.deepEqual(saves, []);
+
+  current = registration;
+  view = await render();
+  assert.equal(view.submit.disabled, true);
+  view.pick.onChange(last.id);
+  view = await render();
+  view.submit.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  view = await render();
+  assert.deepEqual(saves, [['41', 0, player, 'request', last.id, false]]);
+  assert.ok(view.text('Pending approval'));
+  assert.ok(view.text(last.name));
+  assert.equal(view.pick, undefined);
 });

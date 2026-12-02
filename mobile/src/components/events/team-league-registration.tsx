@@ -1,6 +1,7 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
+import { SelectField } from '@/components/select-field';
 import { supabase } from '@/lib/supabase';
 import { canRequestLeagueTeam, fetchMyLeagueRequest, saveMyLeagueRequest, type LeagueRegistration, type LeagueRequest, type LeagueRequestAction } from '@/lib/team-league-registration';
 import { lightBrand as brand, loadingBlue } from '@/theme/tokens';
@@ -71,11 +72,16 @@ export function TeamLeagueRegistration({ registration, published }: {
 
   const request = lookup.state === 'ready' ? lookup.request : null;
   const selectedTeam = registration.teams.find(team => team.id === selected);
+  useEffect(() => {
+    if (selected && !selectedTeam) setSelected(null);
+  }, [selected, selectedTeam]);
   const requestTeam = registration.teams.find(team => team.id === request?.teamId);
   const requestable = !!request && canRequestLeagueTeam(registration, request);
   const withdrawable = !published && request?.status === 'pending';
   const submit = async (action: LeagueRequestAction) => {
     if (!actor || owner.current !== actor || !request || write.current || (action === 'withdraw' && !withdrawable)) return;
+    const teamId = action === 'request' ? selectedTeam?.id : null;
+    if (action === 'request' && (!requestable || !teamId)) return;
     const controller = new AbortController();
     read.current?.abort();
     write.current = controller;
@@ -83,7 +89,7 @@ export function TeamLeagueRegistration({ registration, published }: {
     setBusy(true);
     setActionError('');
     try {
-      const saved = await saveMyLeagueRequest(registration, request, actor, action, action === 'request' ? selectedTeam?.id ?? null : null, controller.signal);
+      const saved = await saveMyLeagueRequest(registration, request, actor, action, teamId ?? null, controller.signal);
       if (active()) {
         setLookup({ state: 'ready', request: saved });
         setSelected(null);
@@ -125,12 +131,9 @@ export function TeamLeagueRegistration({ registration, published }: {
               {!!requestTeam && <Text style={styles.detail}>{requestTeam.name}</Text>}
             </View>}
             {requestable && <>
-              <Text style={styles.detail}>Choose a team to request</Text>
-              {registration.teams.map(team => <Pressable key={team.id} accessibilityRole="radio" accessibilityState={{ checked: selected === team.id, disabled: busy }}
-                disabled={busy} onPress={() => setSelected(team.id)} style={[styles.option, selected === team.id && styles.selected]}>
-                <Text style={styles.status}>{team.name}</Text>
-                {selected === team.id && <Text style={styles.detail}>Selected</Text>}
-              </Pressable>)}
+              <SelectField label="Team" placeholder="Choose a team" presentation="dialog" searchable
+                emptyLabel="No teams match your search." value={selectedTeam?.id ?? ''} disabled={busy}
+                options={registration.teams.map(team => ({ value: team.id, label: team.name }))} onChange={setSelected} />
               <ActionButton label="Request to join" disabled={!selectedTeam || busy} busy={busy} onPress={() => void submit('request')} />
             </>}
             {withdrawable && <ActionButton label="Withdraw request" secondary busy={busy} onPress={confirmWithdrawal} />}
@@ -146,6 +149,4 @@ const styles = StyleSheet.create({
   status: { fontSize: 14, fontWeight: '600', color: brand.premium },
   detail: { fontSize: 13, lineHeight: 19, color: brand.muted },
   error: { fontSize: 13, lineHeight: 19, color: brand.danger },
-  option: { minHeight: 44, borderWidth: 1, borderColor: brand.edge, borderRadius: 12, padding: 10, alignItems: 'center', justifyContent: 'space-between', flexDirection: 'row', gap: 8 },
-  selected: { borderColor: brand.accent, backgroundColor: brand.glass },
 });

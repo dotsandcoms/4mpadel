@@ -40,6 +40,8 @@ create table public.payments(id bigint primary key);
 \ir ../supabase/migrations/20261201160000_native_team_league.sql
 \ir ../supabase/migrations/20261201160517_include_native_team_league_push_audience.sql
 \ir ../supabase/migrations/20261202083000_native_team_league_registration.sql
+\ir ../supabase/migrations/20261202100000_native_team_league_draft_rosters.sql
+\ir ../supabase/migrations/20261202100500_native_team_league_time_blocks.sql
 
 insert into public.organisations values
  ('aaaaaaaa-1111-4111-8111-111111111111','approved'),('bbbbbbbb-2222-4222-8222-222222222222','approved');
@@ -50,7 +52,7 @@ insert into public.organisation_members values
  ('bbbbbbbb-2222-4222-8222-222222222222','foreign@example.invalid','owner');
 insert into public.calendar
 select n,'aaaaaaaa-1111-4111-8111-111111111111',true,true,'active',true,'approved','public',
-  current_date,current_date+10,false,false,null,null from generate_series(101,108) n;
+  current_date,current_date+10,false,false,null,null from generate_series(101,109) n;
 update public.calendar set organisation_id='bbbbbbbb-2222-4222-8222-222222222222' where id=102;
 update public.calendar set is_visible=false where id=103;
 update public.calendar set registration_opens_at=now()+interval '1 day' where id=104;
@@ -279,4 +281,129 @@ do $$begin
   if public.get_my_native_team_league_registration(102) is not null then raise exception 'Non-unique email leaked an existing request'; end if;
 end $$;
 rollback to savepoint duplicate_profile;
+
+-- Recruit from a named, empty draft and fill the authorised roster before play.
+set local role authenticated;
+do $$
+declare draft jsonb; setup jsonb; requests jsonb; applicant uuid; row jsonb;
+  team_a uuid:='11111111-1111-4111-8111-000000000001'; team_b uuid:='11111111-1111-4111-8111-000000000002';
+  season_revision integer; i integer;
+  actors text[]:=array['applicant@example.invalid','alternate@example.invalid','withdraw@example.invalid','pending@example.invalid'];
+begin
+  perform set_config('signup_test.email','owner@example.invalid',true);
+  setup:=jsonb_build_object('rules',pg_temp.signup_setup()->'rules','teams',jsonb_build_array(
+    jsonb_build_object('id',team_a,'name','Recruit A','players','[]'::jsonb),
+    jsonb_build_object('id',team_b,'name','Recruit B','players','[]'::jsonb,'captainId',null)
+  ));
+  draft:=public.manage_native_team_league(109,0,'save_setup',setup);
+  if draft#>'{teams,0,captainId}' is distinct from 'null'::jsonb
+    or draft#>'{teams,1,captainId}' is distinct from 'null'::jsonb
+    or draft#>'{teams,0,players}' is distinct from '[]'::jsonb
+    or public.get_public_native_team_league(109) is not null then
+    raise exception 'Empty draft did not retain its named teams and canonical nullable captain';
+  end if;
+  perform pg_temp.expect_signup_error(format('select public.manage_native_team_league(109,1,%L,%L)',
+    'save_setup',jsonb_set(setup,'{teams,0,captainId}','true')),'P0001');
+  perform pg_temp.expect_signup_error('select public.manage_native_team_league(109,1,''generate'')',
+    'P0001','Every team needs at least two approved players%');
+  perform public.manage_native_team_league_registration(109,1,'open',null,null);
+  if public.get_public_native_team_league_registration(109)->'teams' is distinct from jsonb_build_array(
+    jsonb_build_object('id',team_a,'name','Recruit A'),jsonb_build_object('id',team_b,'name','Recruit B')) then
+    raise exception 'Public signup did not serve just the available team names';
+  end if;
+  for i in 1..4 loop
+    perform set_config('signup_test.email',actors[i],true);
+    perform public.save_my_native_team_league_registration(109,case when i<=2 then team_a else team_b end,0,'request');
+  end loop;
+  perform set_config('signup_test.email','host@example.invalid',true);
+  requests:=public.manage_native_team_league_registration(109,2,'close',null,null)->'requests';
+  select (r->>'id')::uuid into applicant from jsonb_array_elements(requests) r where r->>'playerId'='10';
+  perform public.manage_native_team_league_registration(109,3,'approve',applicant,1);
+  draft:=public.get_native_team_league(109);
+  if draft#>'{teams,0,captainId}' is distinct from 'null'::jsonb
+    or draft#>'{teams,0,players}' is distinct from '[{"id":"10","name":"Same Display Name"}]'::jsonb then
+    raise exception 'First approval failed to preserve the empty captain and exact real player';
+  end if;
+  perform public.manage_native_team_league_registration(109,4,'decline',applicant,2);
+  draft:=public.get_native_team_league(109);
+  if draft#>'{teams,0,players}' is distinct from '[]'::jsonb or draft#>'{teams,0,captainId}' is distinct from 'null'::jsonb then
+    raise exception 'Last approval reversal did not leave a canonical empty team';
+  end if;
+  perform public.manage_native_team_league_registration(109,5,'open',null,null);
+  perform set_config('signup_test.email',actors[1],true);
+  perform public.save_my_native_team_league_registration(109,team_a,3,'request');
+  perform set_config('signup_test.email','host@example.invalid',true);
+  requests:=public.manage_native_team_league_registration(109,6,'close',null,null)->'requests';
+  season_revision:=7;
+  for row in select value from jsonb_array_elements(requests) loop
+    perform public.manage_native_team_league_registration(109,season_revision,'approve',(row->>'id')::uuid,(row->>'revision')::integer);
+    season_revision:=season_revision+1;
+  end loop;
+  draft:=public.get_native_team_league(109);
+  if season_revision<>11 or draft#>'{teams,0,captainId}' is distinct from 'null'::jsonb
+    or draft#>'{teams,1,captainId}' is distinct from 'null'::jsonb then raise exception 'Approvals silently chose captains'; end if;
+  perform pg_temp.expect_signup_error('select public.manage_native_team_league(109,11,''generate'')',
+    'P0001','Every team needs at least two approved players%');
+  setup:=jsonb_build_object('rules',draft->'rules','teams',draft->'teams');
+  setup:=jsonb_set(jsonb_set(setup,'{teams,0,captainId}','"10"'),'{teams,1,captainId}','"12"');
+  draft:=public.manage_native_team_league(109,11,'save_setup',setup);
+  perform pg_temp.expect_signup_error(format('select public.manage_native_team_league_registration(109,12,%L,%L,5)',
+    'decline',applicant),'P0001','Change or unset the captain%');
+  setup:=jsonb_set(setup,'{teams,0,captainId}','null');
+  draft:=public.manage_native_team_league(109,12,'save_setup',setup);
+  if draft#>'{teams,0,captainId}' is distinct from 'null'::jsonb then raise exception 'Draft captain could not be unset'; end if;
+  setup:=jsonb_set(setup,'{teams,0,captainId}','"11"');
+  draft:=public.manage_native_team_league(109,13,'save_setup',setup);
+  if draft#>>'{teams,0,captainId}'<>'11' or draft#>>'{teams,1,captainId}'<>'12'
+    then raise exception 'Exact roster captain selection was not saved'; end if;
+end $$;
+reset role;
+
+savepoint before_generation_revocation;
+update public.players set approved=false where id=13;
+set local role authenticated;
+do $$begin
+  perform set_config('signup_test.email','owner@example.invalid',true);
+  perform pg_temp.expect_signup_error('select public.manage_native_team_league(109,14,''generate'')',
+    'P0001','Choose approved 4M players%');
+end $$;
+rollback to savepoint before_generation_revocation;
+
+set local role authenticated;
+do $$declare league jsonb; assignments jsonb; begin
+  perform set_config('signup_test.email','owner@example.invalid',true);
+  league:=public.manage_native_team_league(109,14,'generate');
+  if league->'revision' is distinct from '15'::jsonb or jsonb_array_length(league->'fixtures')<>1
+    or public.get_public_native_team_league(109) is not null
+    then raise exception 'Verified recruitment did not generate the exact private fixture'; end if;
+  assignments:=jsonb_build_array(jsonb_build_object('id',league#>'{fixtures,0,id}','startsAt',now()+interval '1 hour','court','Court 1'));
+  perform public.manage_native_team_league(109,15,'save_schedule',jsonb_build_object('fixtures',assignments));
+end $$;
+reset role;
+
+savepoint before_publish_revocation;
+update public.players set approved=false where id=13;
+set local role authenticated;
+do $$begin
+  perform set_config('signup_test.email','owner@example.invalid',true);
+  perform pg_temp.expect_signup_error('select public.manage_native_team_league(109,16,''publish'')',
+    'P0001','Choose approved 4M players%');
+end $$;
+rollback to savepoint before_publish_revocation;
+
+set local role authenticated;
+do $$begin
+  perform set_config('signup_test.email','owner@example.invalid',true);
+  perform public.manage_native_team_league(109,16,'publish');
+end $$;
+reset role;
+update public.players set approved=false where id=13;
+set local role anon;
+do $$declare league jsonb; begin
+  league:=public.get_public_native_team_league(109);
+  if league->>'state' is distinct from 'published' or league->'revision' is distinct from '17'::jsonb
+    or league#>>'{teams,0,captainId}' is distinct from '11' or league#>>'{teams,1,captainId}' is distinct from '12'
+    or jsonb_array_length(league#>'{teams,0,players}')<>2 or jsonb_array_length(league#>'{teams,1,players}')<>2
+    then raise exception 'Published roster lost its frozen valid receipt after a profile changed'; end if;
+end $$;
 rollback;
