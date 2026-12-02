@@ -8,18 +8,25 @@ const archiveModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/player-match-archive.ts', 'utf8'), {
  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { module: archiveModule, exports: archiveModule.exports });
+const nativeModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/player-upcoming-fixtures.ts', 'utf8'), {
+ compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { module: nativeModule, exports: nativeModule.exports });
 const old = { Info: { EventName: 'Pretoria Major', Date: '14/08/2026', Challenger: { Name: 'A' }, Challenged: { Name: 'B' } }, Score: { Score: [{ Score1: 2, Score2: 1 }], IsSummary: true } };
 function setup(row, live = {}) {
- const module = { exports: {} }; const calls = [], archiveCalls = [];
+ const module = { exports: {} }; const calls = [], archiveCalls = [], fixtureCalls = [];
  const query = { select(){return this}, eq(){return this}, async maybeSingle(){return {data:row}} };
  vm.runInNewContext(source, { module, exports: module.exports, require: name => name.includes('supabase') ? {supabase:{from:()=>query,
-  rpc:async (name, args) => { archiveCalls.push([name, args]); return {data:live.archive}; }} }
-  : name === './player-match-archive' ? archiveModule.exports : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
+  rpc:async (name, args) => {
+   if (name === 'get_public_player_upcoming_fixtures') { fixtureCalls.push(args.p_player_id); return live.fixtureResponse ?? { data: null, error: { code: 'PGRST202' } }; }
+   archiveCalls.push([name, args]); return {data:live.archive};
+  }} }
+  : name === './player-match-archive' ? archiveModule.exports : name === './player-upcoming-fixtures' ? nativeModule.exports : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
  fetch: async (url, options) => { calls.push(url); if(live.fail)throw Error('offline');
  let data = url.includes('playerprofileinfo') ? (live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
  if(url.includes('GetPlayerMatches'))assert.equal(options.headers['x-anonymous-token'], 'test-token');
  return {ok:true,json:async()=>data}; } });
- return {api:module.exports,calls,archiveCalls};
+ return {api:module.exports,calls,archiveCalls,fixtureCalls};
 }
 function cache(age, overrides={}) {const stamp=new Date(Date.now()-age).toISOString();return {past_matches:[old], upcoming_matches:[], past_matches_updated_at:stamp,upcoming_matches_updated_at:stamp,...overrides};}
 test('fresh complete cache verifies career totals without requesting matches',async()=>{const h=setup(cache(0));const result=await h.api.fetchPlayerMatches('R1');assert.equal(result.past.length,1);assert.equal(result.career.played,1);assert.equal(h.calls.length,1);});
@@ -115,4 +122,59 @@ test('profile career totals use published records and exclude upcoming fixtures'
  vm.runInNewContext(code,{module,exports:module.exports,Date,require:name=>name.includes('sapa-main-ranking')?(()=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/sapa-main-ranking.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module:m,exports:m.exports});return m.exports;})():name.includes('matches')?{fetchPlayerMatches:async()=>({upcoming:[old],past:[old],career:{played:56,wins:35,losses:21}}),isMatchWinner:()=>false}:name.includes('supabase')?{supabase:{from:()=>query}}:{}});
  const {stats}=await module.exports.fetchProfileBundle('player@example.com');
  assert.equal(stats.matchCount,56);assert.equal(stats.played,56);assert.equal(stats.wins,35);assert.equal(stats.losses,21);assert.equal(stats.winRatio,62.5);
+});
+
+const nativeFixture = {
+ id: '00000000-0000-4000-8000-000000000123', kind: 'tournament', eventId: '912',
+ providerEventId: '750', eventName: 'National Open', divisionName: "Men's Open", roundLabel: 'Round of 32',
+ startsAt: '2099-01-01T11:00:00+02:00', status: 'scheduled', court: 'Court 3',
+ teamOne: ['Alex', 'Pat'], teamTwo: ['Eli', 'Sam'], playerTeam: 2,
+};
+test('an unlinked player gets their exact verified 4M fixture with no provider request', async () => {
+ const h = setup(null, { fixtureResponse: { data: { playerId: '12', fixtures: [nativeFixture] } } });
+ const result = await h.api.fetchPlayerMatches(null, { localPlayerId: 12, includeHistory: false, requireUpcoming: true });
+ assert.deepEqual(h.fixtureCalls, ['12']);
+ assert.deepEqual(h.calls, []);
+ assert.equal(result.nativeUpcomingAvailable, true);
+ const [fixture] = result.upcoming;
+ assert.equal(fixture.Info.NativeEventId, '912');
+ assert.equal(fixture.Info.NativeFixtureId, nativeFixture.id);
+ assert.equal(fixture.Info.NativeDivisionName, "Men's Open");
+ assert.equal(fixture.Info.Challenger.Name, 'Eli');
+ assert.equal(fixture.Info.Challenged.Name, 'Alex');
+});
+
+test('published native schedules keep provider history and distinct externally managed fixtures', async () => {
+ const provider = { Info: {
+  EventName: 'External Event', TournamentId: 751, Date: '02/01/2099 11:00',
+  Challenger: { Name: 'Alex' }, Challenger1: { Name: 'Pat' }, Challenged: { Name: 'Eli' }, Challenged1: { Name: 'Sam' },
+ } };
+ const staleDuplicate = { Info: { ...provider.Info, TournamentId: 750, Date: '01/01/2099 10:00' } };
+ const row = cache(0, { upcoming_matches: [staleDuplicate, provider] });
+ const h = setup(row, { fixtureResponse: { data: { playerId: '12', fixtures: [nativeFixture] } } });
+ const result = await h.api.fetchPlayerMatches('R000000012', { localPlayerId: '12' });
+ assert.deepEqual(h.fixtureCalls, ['12']);
+ assert.equal(result.upcoming.length, 2);
+ assert.equal(result.upcoming[0].Info.NativeFixtureId, nativeFixture.id);
+ assert.equal(result.upcoming[1], provider);
+ assert.equal(result.past[0], old);
+});
+
+test('wrong-player and denied native schedules never leak another player’s fixture or erase provider data', async () => {
+ const row = cache(0);
+ for (const fixtureResponse of [{ data: { playerId: '13', fixtures: [nativeFixture] } }, { data: null, error: { code: '42501' } }]) {
+  const h = setup(row, { fixtureResponse });
+  const result = await h.api.fetchPlayerMatches('R000000012', { localPlayerId: 12 });
+  assert.equal(result.nativeUpcomingAvailable, undefined);
+  assert.equal(result.upcomingIncomplete, true);
+  assert.equal(result.past[0], old);
+  await assert.rejects(h.api.fetchPlayerMatches(null, { localPlayerId: 12 }), /published match schedule/);
+ }
+});
+
+test('profile career can read provider history without fetching the same native schedule twice', async () => {
+ const h = setup(cache(0), { fixtureResponse: { data: { playerId: '12', fixtures: [nativeFixture] } } });
+ const result = await h.api.fetchPlayerMatches('R000000012', { localPlayerId: 12, includeNativeUpcoming: false });
+ assert.deepEqual(h.fixtureCalls, []);
+ assert.equal(result.past[0], old);
 });

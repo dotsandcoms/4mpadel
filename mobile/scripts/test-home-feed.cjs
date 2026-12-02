@@ -625,7 +625,7 @@ function homeHarness() {
     } } },
     './use-screen-active': { useScreenActive: () => active },
     '@/lib/home': {
-      fetchPlayer: response('profile', { name: 'Alice', rankedin_id: null }),
+      fetchPlayer: response('profile', { id: 42, name: 'Alice', rankedin_id: null }),
       fetchSchedule: response('schedule', { upcoming: [], registrationByEvent: new Map() }),
       fetchPendingPayments: response('payments', payments.promise),
       fetchFeatured: response('spotlight', [{ id: 1 }]), fetchHappeningNow: response('happening', []), fetchRecentResults: response('results', []),
@@ -817,4 +817,20 @@ test('Final details opens that division and match rather than defaulting to Menâ
   assert.equal(routes[0].params.match, '7038000');
   assert.equal(routes[0].params.drawSource, 'rankedin');
   assert.equal(routes[0].params.tab, 'Results');
+});
+
+test('Home and companion share one match resource for a verified local profile without RankedIn', async () => {
+  const app = homeHarness();
+  await app.flush();
+  await new Promise(resolve => setImmediate(resolve));
+  const state = await app.flush();
+  const calls = app.calls.filter(([name]) => name === 'matches');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1], null);
+  assert.equal(calls[0][2].localPlayerId, 42);
+  assert.equal(calls[0][2].includeHistory, false);
+  assert.equal(calls[0][2].requireUpcoming, true);
+  assert.equal(state.matches.data.upcoming.length, 0);
+  app.payments.resolve([]);
+  await app.flush();
 });

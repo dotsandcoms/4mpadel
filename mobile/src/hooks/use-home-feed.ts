@@ -88,8 +88,9 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
   const schedule = useHomeResource(owner, active, 'schedule', 60000, () => fetchSchedule(email, true), signedIn);
   const payments = useHomeResource(owner, active, 'payments', 60000, () => fetchPendingPayments(email, true), signedIn);
   const following = useHomeResource(owner, active, 'following', 45000, () => fetchFollowingFeed('all', 12), signedIn);
-  const matches = useHomeResource(owner, active, `matches:${profile.data?.rankedin_id ?? ''}`, 300000,
-    () => fetchPlayerMatches(profile.data?.rankedin_id, { includeHistory: false, requireUpcoming: true }), !!profile.data?.rankedin_id);
+  const matches = useHomeResource(owner, active, `matches:${profile.data?.id ?? ''}:${profile.data?.rankedin_id ?? ''}`, 60000,
+    () => fetchPlayerMatches(profile.data?.rankedin_id, { localPlayerId: profile.data?.id, includeHistory: false, requireUpcoming: true }),
+    signedIn && !!profile.data?.id);
   const local = source === '4m';
   const spotlight = useHomeResource(owner, active, 'spotlight', 90000, () => fetchFeatured(true), local);
   const happening = useHomeResource(owner, active, 'happening', 60000, () => fetchHappeningNow(true), local);

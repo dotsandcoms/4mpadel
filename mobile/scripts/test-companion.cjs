@@ -3,8 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
+const presentation = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/player-fixture-presentation.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { module: presentation, exports: presentation.exports });
 const moduleUnderTest = { exports: {} };
-vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/companion-schedule.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { module: moduleUnderTest, exports: moduleUnderTest.exports, Date });
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/companion-schedule.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { module: moduleUnderTest, exports: moduleUnderTest.exports, Date, require: () => presentation.exports });
 const { companionDate, makeCompanionSchedule } = moduleUnderTest.exports;
 const now = Date.parse('2026-09-18T08:00:00Z');
 const base = { upcomingMatches: [], upcomingSchedule: [], pending: [] };
@@ -50,4 +52,24 @@ test('a busy match schedule does not crowd upcoming events out of the Watch', ()
   assert.equal(snapshot.items.filter(item => item.kind === 'match').length, 10);
   assert.equal(snapshot.items.filter(item => item.kind === 'event').length, 1);
   assert.equal(snapshot.items.at(-1).title, 'Event 1');
+});
+
+test('native companion fixtures have distinct team context and exact app destinations', () => {
+ const id = '00000000-0000-4000-8000-000000000123';
+ const match = {
+  MatchId: '4m:league:19:' + id,
+  Info: { EventName: 'Club League', Date: '2026-09-19T11:00:00Z', NativeEventId: '19', NativeFixtureId: id,
+   NativeFixtureKind: 'league', NativeFixtureStatus: 'live', Challenger: { Name: 'North' }, Challenged: { Name: 'West' } },
+ };
+ const provider = { Info: { EventName: 'External tournament', Date: '2026-09-19T12:00:00Z' } };
+ const snapshot = makeCompanionSchedule({ ...base, upcomingMatches: [match, match, provider] }, now);
+ assert.equal(snapshot.items.length, 2);
+ assert.equal(snapshot.items[0].status, 'Team league fixture live');
+ assert.equal(snapshot.items[0].path, '/events/19?tab=Draws&match=' + id);
+ assert.equal(snapshot.items[0].subtitle, 'North vs West');
+ assert.equal(snapshot.items[1].path, '/profile');
+ const nextDayKickoff = { Info: { ...match.Info, Date: '2026-09-20T00:15:00+02:00' } };
+ assert.equal(presentation.exports.nativePlayerFixtureDate(nextDayKickoff).toISOString(), '2026-09-19T22:15:00.000Z');
+ assert.equal(presentation.exports.nativePlayerFixtureDate(provider), null);
+ assert.equal(presentation.exports.nativePlayerFixturePath({ Info: { NativeEventId: '19', NativeFixtureId: 'not-a-uuid', NativeFixtureKind: 'league' } }), null);
 });

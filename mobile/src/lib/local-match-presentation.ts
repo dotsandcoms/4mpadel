@@ -15,7 +15,8 @@ export function localMatchParticipants(fixture: FollowedLocalMatch, directory: H
   return [[info.Challenger, info.Challenger1], [info.Challenged, info.Challenged1]].map(team =>
     team.filter(side => !!side?.Name?.trim()).map(side => {
       const name = side!.Name!.trim(), rankedinId = side!.RankedinId?.trim();
-      const matches = people.filter(p => rankedinId ? p.rankedinId === rankedinId : nameKey(p.name) === nameKey(name));
+      const matches = info.NativeFixtureKind === 'league' ? [] : people.filter(p =>
+        rankedinId ? p.rankedinId === rankedinId : !info.NativeFixtureId && nameKey(p.name) === nameKey(name));
       const player = matches.length === 1 ? matches[0] : null;
       const country = side!.CountryShort?.trim();
       return { name, photo: player ? publicPhoto(player.photo) : null, nationality: country && /^[a-z]{2}$/i.test(country) ? country.toUpperCase() : player?.nationality || null,

@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorBanner } from '@/components/error-banner';
 import { HomeAction } from '@/components/home-action';
 import { HomeHeader } from '@/components/home-header';
+import { PlayerMatchCard } from '@/components/players/profile-sections';
 import { HomeSky } from '@/components/home-sky';
 import { PremierNewsRail } from '@/components/home-premier-news';
 import { TourTarget, ContextualTip, useGuidedTour } from '@/components/guided-tour';
@@ -25,6 +26,7 @@ import { EMPTY_HOME, profileGaps, resolveFeaturedCta, resolveScheduleEntryCta, t
 import { homeEventState, homeOfficialFipEvents, homeTourEvents, tourPath } from '@/lib/home-feed';
 import { upcomingTourEvents } from '@/lib/home-tour-presentation';
 import { selectProMatches, type ProTournament } from '@/lib/pro-padel';
+import { matchKey } from '@/lib/matches';
 import { makeCompanionSchedule } from '@/lib/companion-schedule';
 import { publishCompanionSchedule } from '@/lib/companion';
 import { markPushPromptSeen, requestPushPermission, shouldPromptForPush } from '@/lib/notifications';
@@ -95,12 +97,12 @@ export default function HomeScreen() {
   }, [feed.active, feed.signedIn, profileChecked, showProfilePrompt, tour?.allowSystemPrompts]);
   // Keep the Watch/widget schedule without loading career results or the player directory.
   useEffect(() => {
-    if (!feed.active || !feed.owner?.id || !feed.schedule.data || !feed.payments.data || feed.schedule.error || feed.payments.error || feed.matches.loading || feed.matches.error) return;
+    if (!feed.active || !feed.owner?.id || !feed.schedule.data || !feed.payments.data || feed.schedule.error || feed.payments.error || feed.profile.loading || feed.profile.error || feed.matches.loading || feed.matches.error) return;
     void publishCompanionSchedule(feed.owner.id, makeCompanionSchedule({ ...EMPTY_HOME,
       player: feed.profile.data ?? null, upcomingSchedule: upcoming, pending,
       upcomingMatches: feed.matches.data?.upcoming ?? [],
     }));
-  }, [feed.active, feed.owner?.id, feed.schedule.data, feed.payments.data, feed.profile.data, feed.matches.data, feed.matches.loading, feed.matches.error]);
+  }, [feed.active, feed.owner?.id, feed.schedule.data, feed.payments.data, feed.profile.data, feed.profile.loading, feed.profile.error, feed.matches.data, feed.matches.loading, feed.matches.error]);
 
   const open = (path: string) => {
     const [pathname, search = ''] = path.split('?');
@@ -161,9 +163,19 @@ export default function HomeScreen() {
         </FeedSection>;
       case 'upcoming':
         if (!feed.signedIn) return null;
-        return <FeedSection title="My next events" onMore={() => open('/my-entries')}>
-          {upcoming.length ? <UpcomingEntries events={upcoming} onOpen={openEvent} onAction={event => openAction(event, true)} /> : state(feed.schedule, 'Your upcoming entries and saved events will appear here.')}
-        </FeedSection>;
+        return <>
+          {!!feed.matches.data?.upcoming.length && <FeedSection title="My next fixtures">
+            <View style={{ gap: 12 }}>
+              {feed.matches.data.upcoming.slice(0, 3).map((match, index) => <PlayerMatchCard key={matchKey(match, index)} match={match} upcoming />)}
+            </View>
+          </FeedSection>}
+          {(feed.matches.error || feed.matches.data?.upcomingIncomplete) && <FeedSection title="Fixture schedule">
+            <SectionState loading={false} error empty="" onRetry={() => void feed.matches.refresh(true)} />
+          </FeedSection>}
+          <FeedSection title="My next events" onMore={() => open('/my-entries')}>
+            {upcoming.length ? <UpcomingEntries events={upcoming} onOpen={openEvent} onAction={event => openAction(event, true)} /> : state(feed.schedule, 'Your upcoming entries and saved events will appear here.')}
+          </FeedSection>
+        </>;
       case 'results':
         return local ? <FeedSection title="Latest results" onMore={() => open('/calendar')}>
           {feed.results.data?.length ? <LocalResults events={feed.results.data} onOpen={event => openEvent(event, true)} onWinners={event => router.push({ pathname: '/event-winners', params: { id: String(event.id) } })} /> : state(feed.results, 'Results will appear after events finish.')}

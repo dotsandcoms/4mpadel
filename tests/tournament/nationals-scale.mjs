@@ -128,6 +128,8 @@ SELECT tm_save_draw(${eventId}, '${division.id}', 3, ${literal(draft)});`);
     const privateMatch = Object.keys(privateDivision.scores)[0];
     const opening = fixtures.slice(0, 2).map(({ draft }) => draft.matches.find(match => match.round_number === 1 && match.entry_one_id && match.entry_two_id));
     const { assignments, settings } = schedule;
+    const openingRegistration = data.registrations.find(row => row.id === data.entries.find(entry => entry.id === opening[0].entry_one_id).source_registration_id);
+    const openingPlayer = data.players.find(player => player.email === openingRegistration.email);
     // Every fixture here is materialised. Provisional group reservations are covered separately.
     const firstBooked = Object.keys(assignments)[0];
     const oldAssignments = legacySchedule.assignments;
@@ -172,6 +174,13 @@ SELECT pg_temp.host_expect_error($conflicted$SELECT tm_save_schedule(${eventId},
   (tm_snapshot(${eventId})->>'sourceFingerprint'), ${literal({ ...assignments, [opening[1].id]: assignments[opening[0].id] })}, '[]',
   ${literal(settings)})$conflicted$,'Court overlap');
 SELECT tm_save_schedule(${eventId},0,(tm_snapshot(${eventId})->>'sourceFingerprint'),${literal(assignments)},'[]',${literal(settings)})->>'revision';
+SET LOCAL ROLE anon;
+DO $$ BEGIN
+  IF public.get_public_player_upcoming_fixtures(${openingPlayer.id})->'fixtures' IS DISTINCT FROM '[]'::jsonb THEN
+    RAISE EXCEPTION 'Nationals private court plan appeared in the player schedule';
+  END IF;
+END $$;
+SET LOCAL ROLE authenticated;
 SELECT pg_temp.host_expect_error($premature$SELECT tm_publish_schedule(${eventId},1)$premature$,'Publish every active division draw');
 SELECT pg_temp.host_expect_error($draftscore$SELECT tm_record_result(${eventId},'${privateMatch}',
   (SELECT updated_at FROM draw_matches WHERE id='${privateMatch}'),' {"kind":"live"}')$draftscore$,'Match changed or is locked');
@@ -247,7 +256,19 @@ DO $$ BEGIN
   IF (SELECT count(*) FROM draw_matches m JOIN draws d ON d.id=m.draw_id WHERE d.event_id=${eventId} AND m.scheduled_start IS NOT NULL) <> ${Object.keys(assignments).length} THEN
     RAISE EXCEPTION 'Nationals rehearsal lost a published court booking';
   END IF;
-END $$;`);
+END $$;
+SET LOCAL ROLE anon;
+DO $$ BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(public.get_public_player_upcoming_fixtures(${openingPlayer.id})->'fixtures') fixture
+    WHERE fixture->>'id'='${opening[0].id}' AND fixture->>'eventId'='${eventId}'
+      AND fixture->>'divisionName'=${literal(fixtures[0].division.name)}
+      AND (fixture->>'startsAt')::timestamptz=${literal(assignments[opening[0].id].scheduled_start)}::timestamptz
+      AND fixture->>'court'=${literal(assignments[opening[0].id].court_name)}
+      AND fixture->>'status'='scheduled' AND fixture->>'playerTeam'='1'
+  ) THEN RAISE EXCEPTION 'A published Nationals booking was missing from the exact player schedule'; END IF;
+END $$;
+SET LOCAL ROLE authenticated;`);
 
     let rankedMatches;
     let matchesScored = 0;
@@ -257,6 +278,14 @@ END $$;`);
             const recordResult = payload => `SELECT tm_record_result(${eventId}, '${id}', (SELECT updated_at FROM draw_matches WHERE id='${id}'), ${literal(payload)});`;
             if (matchesScored === 0) sql.push(`SELECT set_config('request.jwt.claim.sub', '${resultsOnly}', false);`, recordResult({ kind: 'live' }));
             sql.push(recordResult(result));
+            if (id === opening[0].id) sql.push(`SET LOCAL ROLE anon;
+DO $$ BEGIN
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(public.get_public_player_upcoming_fixtures(${openingPlayer.id})->'fixtures') f
+    WHERE f->>'id'='${id}'
+  ) THEN RAISE EXCEPTION 'The scored Nationals match remained on the upcoming player schedule'; END IF;
+END $$;
+SET LOCAL ROLE authenticated;`);
             if (matchesScored === 0) sql.push(`SELECT set_config('request.jwt.claim.sub', '${admin}', false);`);
             matchesScored++;
         }

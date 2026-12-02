@@ -1,10 +1,13 @@
 import { SkillRing } from './skill-ring';
-import { Text, View } from 'react-native';
+import { type Href, useRouter } from 'expo-router';
+import { Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { PublicPlayer } from '@/lib/players';
 import { playerForm } from '@/lib/players';
 import { courtSideLabel, playingHandLabel } from '@/lib/player-preferences';
-import type { PlayerMatch, MatchSide } from '@/lib/matches';
+import { parseMatchDate, type PlayerMatch, type MatchSide } from '@/lib/matches';
+import { nativePlayerFixtureLabel, nativePlayerFixturePath } from '@/lib/player-fixture-presentation';
+import { formatHomeWhen } from '@/lib/when';
 import { lightBrand as b } from '@/theme/tokens';
 
 export const profileCard = { padding: 16, gap: 12, backgroundColor: b.elevated, borderRadius: 16, borderWidth: 1, borderColor: b.edge } as const;
@@ -47,7 +50,12 @@ export function PlayerForm({ player }: { player: PublicPlayer }) {
   </>;
 }
 export function PlayerMatchCard({ match, upcoming = false }: { match: PlayerMatch; upcoming?: boolean }) {
+  const router = useRouter();
   const info = match.Info || {};
+  const destination = upcoming ? nativePlayerFixturePath(match) : null;
+  const fixtureLabel = nativePlayerFixtureLabel(match);
+  const when = destination ? formatHomeWhen(parseMatchDate(info.Date), info.Date) : info.Date;
+  const fixtureDetails = destination && [info.NativeDivisionName, info.NativeRoundLabel, info.Court, info.Venue].filter(Boolean).join(' · ');
   const scores = match.Score?.Score || [];
   const winnerKnown = info.Challenger?.IsWinner === true || info.Challenged?.IsWinner === true;
   const team = (first?: MatchSide, second?: MatchSide, right = false) => <View style={{ flex: 1, gap: 5, alignItems: right ? 'flex-end' : 'flex-start' }}>
@@ -56,10 +64,14 @@ export function PlayerMatchCard({ match, upcoming = false }: { match: PlayerMatc
     {first?.IsWinner === true && <Text style={{ color: b.accent, fontSize: 11, fontWeight: '700' }}>WINNER</Text>}
   </View>;
   return <View style={profileCard}>
-    <View style={{ gap: 6 }}><Text style={labelStyle}>{info.Date || 'DATE TO BE CONFIRMED'}</Text><Text style={{ color: b.accent, fontSize: 14, fontWeight: '800', lineHeight: 20 }}>{info.EventName || 'Match'}</Text></View>
+    <View style={{ gap: 6 }}><Text style={labelStyle}>{when || 'DATE TO BE CONFIRMED'}</Text><Text style={{ color: b.accent, fontSize: 14, fontWeight: '800', lineHeight: 20 }}>{info.EventName || 'Match'}</Text></View>
+    {!!fixtureDetails && <Text style={{ color: b.muted, lineHeight: 19 }}>{fixtureDetails}</Text>}
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>{team(info.Challenger, info.Challenger1)}<View style={{ backgroundColor: b.surface, padding: 8, borderRadius: 8 }}><Text style={{ color: b.premium, fontSize: 11, fontWeight: '800' }}>VS</Text></View>{team(info.Challenged, info.Challenged1, true)}</View>
     <View style={{ borderTopWidth: 1, borderColor: b.edge, paddingTop: 14, flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8 }}>
-      {scores.length ? scores.map((set, i) => <View key={i} accessibilityLabel={`${match.Score?.IsSummary ? 'Result' : `Set ${i + 1}`}: ${set.Score1} to ${set.Score2}`} style={{ backgroundColor: b.surface, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9 }}><Text style={{ color: b.premium, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{set.Score1}–{set.Score2}</Text></View>) : <Text style={{ color: b.muted, fontSize: 12 }}>{upcoming ? 'Upcoming match' : 'Score not published'}</Text>}
+      {scores.length ? scores.map((set, i) => <View key={i} accessibilityLabel={`${match.Score?.IsSummary ? 'Result' : `Set ${i + 1}`}: ${set.Score1} to ${set.Score2}`} style={{ backgroundColor: b.surface, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9 }}><Text style={{ color: b.premium, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{set.Score1}–{set.Score2}</Text></View>) : <Text style={{ color: b.muted, fontSize: 12 }}>{upcoming ? fixtureLabel || 'Upcoming match' : 'Score not published'}</Text>}
     </View>
+    {destination && <Pressable accessibilityRole="link" onPress={() => router.push(destination as Href)} style={{ minHeight: 44, justifyContent: 'center' }}>
+      <Text style={{ color: b.accent, fontWeight: '700' }}>Open fixture</Text>
+    </Pressable>}
   </View>;
 }

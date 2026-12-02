@@ -1,4 +1,5 @@
 import type { HomeBundle } from './home';
+import { nativePlayerFixtureLabel, nativePlayerFixturePath } from './player-fixture-presentation';
 
 export type CompanionItem = {
   id: string; kind: 'match' | 'event'; title: string; subtitle: string;
@@ -45,10 +46,11 @@ export function makeCompanionSchedule(bundle: HomeBundle, now = Date.now()): Com
     const date = companionDate(info.Date);
     const pair = [info.Challenger?.Name, info.Challenger1?.Name].filter(Boolean).join(' / ');
     const opponents = [info.Challenged?.Name, info.Challenged1?.Name].filter(Boolean).join(' / ');
-    return { id: `match-${info.EventName}-${info.Date}-${pair}-${opponents}`, kind: 'match', title: info.EventName || 'Upcoming match',
+    const destination = nativePlayerFixturePath(m);
+    return { id: destination ? `4m-${info.NativeEventId}-${info.NativeFixtureKind}-${info.NativeFixtureId}` : `match-${info.EventName}-${info.Date}-${pair}-${opponents}`, kind: 'match', title: info.EventName || 'Upcoming match',
       subtitle: [pair, opponents].filter(Boolean).join(' vs '), venue: info.Venue || info.Location || '', court: info.Court || '',
       startAt: date.time, expiresAt: endOfDay(date.time), allDay: date.allDay,
-      status: 'Scheduled match', path: '/profile' };
+      status: nativePlayerFixtureLabel(m) || 'Scheduled match', path: destination || '/profile' };
   });
   const counts = { match: 0, event: 0 };
   const items = [...new Map([...matches, ...events].map(item => [item.id, item])).values()]

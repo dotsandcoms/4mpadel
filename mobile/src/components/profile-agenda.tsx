@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { type Href, useRouter } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -32,7 +32,9 @@ import {
   parseMatchDate,
   type PlayerMatch,
 } from '@/lib/matches';
+import { nativePlayerFixtureDate, nativePlayerFixtureLabel, nativePlayerFixturePath } from '@/lib/player-fixture-presentation';
 import type { ProfileTransaction, RankingRow } from '@/lib/profile';
+import { formatClock } from '@/lib/when';
 import { sapaLabel, sapaTone } from '@/theme/sapa';
 import { lightBrand as brand, motion, onAccent } from '@/theme/tokens';
 
@@ -187,6 +189,10 @@ function parseLooseDate(value?: string | null) {
   if (day) return day;
   const parsed = parseMatchDate(value);
   return parsed.getTime() ? parsed : null;
+}
+
+function agendaMatchDate(match: PlayerMatch) {
+  return nativePlayerFixtureDate(match) ?? parseLooseDate(match.Info?.EventStartDate || match.Info?.Date);
 }
 
 function railParts(date: Date | null) {
@@ -724,15 +730,23 @@ export function ProfileSectionPager({
   const matchRows = useMemo(
     () =>
       flattenGroups(
-        groupByMonth(matches, (match) => parseLooseDate(match.Info?.EventStartDate || match.Info?.Date)),
-        (match, index) => ({
-          id: `match-${matchKey(match, index)}`,
-          date: parseLooseDate(match.Info?.EventStartDate || match.Info?.Date),
-          title: matchTitle(match),
-          subtitle: matchSubtitle(match),
-          status: matchView === 'completed' && !match.Score?.Score?.length ? 'Result not available' : matchStatus(match),
-          onPress: matchView === 'completed' ? () => router.push({ pathname: '/match-result', params: { match: JSON.stringify(match) } }) : undefined,
-        })
+        groupByMonth(matches, agendaMatchDate, matchView === 'upcoming'),
+        (match, index) => {
+          const destination = nativePlayerFixturePath(match);
+          const date = agendaMatchDate(match);
+          return {
+            id: `match-${matchKey(match, index)}`,
+            date,
+            title: matchTitle(match),
+            subtitle: destination && date
+              ? [matchSubtitle(match), formatClock(date), match.Info?.Court].filter(Boolean).join(' · ')
+              : matchSubtitle(match),
+            status: nativePlayerFixtureLabel(match) || (matchView === 'completed' && !match.Score?.Score?.length ? 'Result not available' : matchStatus(match)),
+            onPress: matchView === 'completed'
+              ? () => router.push({ pathname: '/match-result', params: { match: JSON.stringify(match) } })
+              : destination ? () => router.push(destination as Href) : undefined,
+          };
+        }
       ),
     [matches, matchView, router]
   );

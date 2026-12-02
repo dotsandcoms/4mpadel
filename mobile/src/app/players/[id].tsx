@@ -11,8 +11,6 @@ import { fetchPlayerRankingSnapshot, trophySeason } from '@/lib/player-results';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { fetchPlayerMatches, matchKey, type MatchLists } from '@/lib/matches';
 import { fetchPublicPlayerNativeMatches, type NativePlayerMatch } from '@/lib/player-native-matches';
-import { readArchivedPlayerHistory } from '@/lib/player-match-archive';
-import { supabase } from '@/lib/supabase';
 import { siteUrl } from '@/lib/site';
 import { LocalFollowButton } from '@/components/players/local-follow-button';
 import { PlayerFollowerCount } from '@/components/players/player-follower-count';
@@ -59,21 +57,18 @@ export default function PlayerProfile() {
   const linkedPlayerId = player?.rankedin_id;
   const publicPlayerId = player?.id;
   useEffect(() => {
-    if (tab !== 'Matches' || !linkedPlayerId || !publicPlayerId) return;
+    if (tab !== 'Matches' || !publicPlayerId) return;
     const controller = new AbortController();
     setMatchError('');
-    const matchesForPlayer = async (): Promise<MatchLists> => {
-      const history = await readArchivedPlayerHistory(supabase, publicPlayerId, linkedPlayerId, controller.signal);
-      if (controller.signal.aborted) return { upcoming: [], past: [] };
-      if (!history) return fetchPlayerMatches(linkedPlayerId);
-      setMatches({ upcoming: [], past: history.matches, career: history.career });
-      const schedule = await fetchPlayerMatches(linkedPlayerId, { includeHistory: false }).catch(() => null);
-      return { upcoming: schedule?.upcoming || [], past: history.matches, career: history.career };
-    };
-    void matchesForPlayer().then(rows => { if (!controller.signal.aborted) setMatches(rows); })
+    void fetchPlayerMatches(linkedPlayerId, {
+      localPlayerId: publicPlayerId, signal: controller.signal,
+      onArchivedHistory: history => {
+        if (!controller.signal.aborted) setMatches(previous => ({ upcoming: previous?.upcoming ?? [], ...history }));
+      },
+    }).then(rows => { if (!controller.signal.aborted) setMatches(rows); })
       .catch(() => { if (!controller.signal.aborted) setMatchError('Published matches could not be loaded. Pull down to retry.'); });
     return () => controller.abort();
-  }, [tab, publicPlayerId, linkedPlayerId]);
+  }, [tab, publicPlayerId, linkedPlayerId, refreshKey]);
   const gallery = [...new Set([player?.image_url, ...(player?.additional_images || [])].filter((url): url is string => !!url))];
   const savedSapaRanking = player ? sapaMainRanking(player) : null;
   useEffect(() => {
@@ -137,7 +132,17 @@ export default function PlayerProfile() {
         {tab === 'Rankings' && <>{!player.rankings.length && <Empty>No published rankings for this player yet.</Empty>}{(displayedPlayer || player).rankings.map((r, index) => <View key={index} style={card}><Pressable accessibilityRole="button" accessibilityState={{ expanded: ranking === index }} onPress={() => setRanking(ranking === index ? null : index)} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center' }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.accent, fontWeight: '700' }}>{r.org || 'Ranking'}</Text><Text style={{ color: b.premium }}>{[r.age_group || r.division, r.match_type].filter(Boolean).join(' · ')}</Text></View><View style={{ alignItems: 'flex-end', gap: 5 }}><Text style={{ color: b.premium, fontWeight: '700' }}>{publicRank(r.rank)}</Text><Text style={{ color: b.muted }}>{playerPoints(r.points)} pts</Text></View><Ionicons name={ranking === index ? 'chevron-up' : 'chevron-down'} size={18} color={b.muted} /></Pressable>{ranking === index && <><Text style={{ color: b.muted, fontSize: 12 }}>TOURNAMENT RESULTS</Text>{r.details?.length ? r.details.map((result, i) => <View key={i} style={{ paddingVertical: 12, borderTopWidth: 1, borderColor: b.edge, flexDirection: 'row', gap: 12 }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.premium, fontWeight: '600' }}>{result.name || 'Tournament'}</Text><Text style={{ color: b.muted, fontSize: 12 }}>{[result.date, result.class, result.place ? `Place ${result.place}` : ''].filter(Boolean).join(' · ')}</Text></View><Text style={{ color: b.accent }}>{pointsGain(result.points)}</Text></View>) : <Text style={{ color: b.muted }}>No points breakdown published.</Text>}</>}</View>)}</>}
         {tab === 'Matches' && <>
           <RecentNativeMatches key={player.id} playerId={player.id} hasLinkedHistory={Boolean(player.rankedin_id)} />
-          {player.rankedin_id && (matchError ? <Empty>{matchError}</Empty> : !matches ? <ActivityIndicator color={loadingBlue} /> : <>{[['Upcoming', matches.upcoming], ['Recent results', matches.past]].map(([label, rows]) => <View key={String(label)} style={{ gap: 12 }}><Heading>{String(label)}</Heading>{typeof rows !== 'string' && (rows.length ? rows.map((match, index) => <PlayerMatchCard key={matchKey(match, index)} match={match} upcoming={label === 'Upcoming'} />) : <Text style={{ color: b.muted }}>No published matches.</Text>)}</View>)}</>)}
+          {matchError ? <Empty>{matchError}</Empty> : !matches ? <ActivityIndicator color={loadingBlue} /> : <>
+            {matches.upcomingIncomplete && <Empty>Some published fixtures could not be loaded.</Empty>}
+            <View style={{ gap: 12 }}><Heading>Upcoming fixtures</Heading>
+              {matches.upcoming.length ? matches.upcoming.map((match, index) => <PlayerMatchCard key={matchKey(match, index)} match={match} upcoming />)
+                : <Text style={{ color: b.muted }}>No upcoming fixtures published.</Text>}
+            </View>
+            {player.rankedin_id && <View style={{ gap: 12 }}><Heading>Recent results</Heading>
+              {matches.past.length ? matches.past.map((match, index) => <PlayerMatchCard key={matchKey(match, index)} match={match} />)
+                : <Text style={{ color: b.muted }}>No published matches.</Text>}
+            </View>}
+          </>}
         </>}
         {tab === 'Gallery' && <>{!gallery.length ? <Empty>No photos added yet.</Empty> : <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>{gallery.map((uri, index) => <Pressable key={uri} accessibilityRole="button" accessibilityLabel={`Open photo ${index + 1}`} onPress={() => setPhoto(uri)} style={{ width: '47%', aspectRatio: 1, borderRadius: 16, overflow: 'hidden', backgroundColor: b.surface }}><Image source={{ uri }} style={{ width: '100%', height: '100%' }} contentFit="cover" /></Pressable>)}</View>}</>}
       </>}

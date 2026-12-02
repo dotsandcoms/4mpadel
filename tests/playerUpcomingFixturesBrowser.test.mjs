@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import puppeteer from 'puppeteer';
+
+const tournamentId = '024b17aa-6887-47b0-b12f-a51378034c7f';
+const leagueId = '0b846a45-7028-47e7-acab-251f77e799bf';
+const player = { id: 34, name: 'Synthetic Club Player', email: 'player@fixture.invalid', region: 'Gauteng', rankings: [] };
+const tournament = {
+    id: tournamentId, kind: 'tournament', eventId: '612', eventName: 'Synthetic Nationals Main',
+    divisionName: 'Advanced Doubles', roundLabel: 'Quarterfinal', court: 'Centre Court', startsAt: '2020-12-01T19:15:00Z',
+    status: 'live', teamOne: [player.name, 'Player Partner'], teamTwo: ['Opponent One', 'Opponent Two'], playerTeam: 1,
+};
+const league = {
+    ...tournament, id: leagueId, kind: 'league', eventId: '613', eventName: 'Synthetic Team League',
+    divisionName: 'Pool A', roundLabel: 'Round 3', court: 'Court Three', startsAt: '2099-12-12T22:45:00Z', status: 'scheduled',
+    teamOne: ['Synthetic Club'], teamTwo: ['Visiting Club'],
+};
+const tournamentHref = `/native-draws/612?tab=order-of-play&match=${tournamentId}`;
+const leagueHref = `/calendar/613?tab=fixtures&match=${leagueId}`;
+
+test('web player surfaces show and refresh exact published 4M fixtures', async t => {
+    const bundle = await build({
+        stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
+            import { createRoot } from 'react-dom/client';
+            import { BrowserRouter, Route, Routes } from 'react-router-dom';
+            import Hero from './src/components/Hero.jsx';
+            import PlayerProfile from './src/pages/PlayerProfile.jsx';
+            import PlayerModal from './src/components/PlayerModal.jsx';
+
+            const mode = window.scenario.mode;
+            const player = window.scenario.player;
+            const session = { user:{ id:'fixture-user', email:player.email } };
+            window.nativeReads = [];
+            window.providerReads = [];
+            window.client = {
+                auth: {
+                    getSession: async () => ({ data:{ session } }),
+                    onAuthStateChange(callback) {
+                        queueMicrotask(() => callback('INITIAL_SESSION',session));
+                        return { data:{ subscription:{ unsubscribe(){} } } };
+                    },
+                },
+                async rpc(name,args) {
+                    if (name !== 'get_public_player_upcoming_fixtures') return { data:null };
+                    window.nativeReads.push([name,args]);
+                    if (window.deferNextSchedule) {
+                        window.deferNextSchedule = false;
+                        const result = window.schedule;
+                        await new Promise(resolve => { window.resolveSchedule = resolve; });
+                        return result;
+                    }
+                    return window.schedule;
+                },
+                from(table) {
+                    const query = new Proxy({}, { get(_target,key) {
+                        if (key === 'then') return (resolve,reject) => Promise.resolve({ data:[] }).then(resolve,reject);
+                        if (key === 'maybeSingle' || key === 'single') return () => Promise.resolve({ data:table === 'players' ? player : null });
+                        return () => query;
+                    } });
+                    return query;
+                },
+            };
+            const app = mode === 'home' ? <Hero/> : mode === 'profile' ? <PlayerProfile/> : <PlayerModal player={player} onClose={()=>{}}/>;
+            createRoot(document.getElementById('root')).render(<BrowserRouter><Routes>
+                <Route path="/native-draws/:id" element={<output>Opened exact draw</output>}/>
+                <Route path="/calendar/:id" element={<output>Opened exact league</output>}/>
+                <Route path="*" element={app}/>
+            </Routes></BrowserRouter>);
+        ` },
+        bundle: true, write: false, outfile: 'fixture.js', jsx: 'automatic', define: { 'import.meta.env': '{}' },
+        loader: { '.png': 'dataurl', '.jpeg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl' },
+        plugins: [{ name: 'synthetic-player-schedule', setup(builder) {
+            builder.onResolve({ filter: /(?:\/supabaseClient|\/useRankedin|\/useClubs|\/useCommerceConfig|\/usePendingPayments|\/useLivePlayerRankings|\/Navbar|\/HappeningNowWidget|framer-motion)$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
+            builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ loader: 'jsx', resolveDir: process.cwd(), contents: {
+                supabaseClient: 'export const supabase=new Proxy({}, {get:(_,key)=>window.client[key]});',
+                useRankedin: `const reject = method => async (...args) => { window.providerReads.push([method,...args.slice(0,2)]); throw Error('Provider offline'); };
+                    const source = { getPlayerEventsAsync: reject('entries'), getPlayerMatches: reject('matches'), getPlayerProfile: reject('profile') };
+                    export const useRankedin = () => source;`,
+                useClubs: 'const clubs = []; export const useClubs = () => ({clubs});',
+                useCommerceConfig: 'export const useCommerceConfig = () => ({full:{},temp:{}});',
+                usePendingPayments: 'const pendingPayments = []; export const usePendingPayments = () => ({pendingPayments});',
+                useLivePlayerRankings: 'const rankings = []; export default () => ({rankings});',
+                Navbar: 'export default () => null;',
+                HappeningNowWidget: 'export default () => null;',
+                'framer-motion': `import { createElement } from 'react';
+                    export const AnimatePresence = ({children}) => children;
+                    export const useMotionValue = () => ({set(){}});
+                    export const useScroll = () => ({ scrollY:0 });
+                    export const useSpring = () => 0;
+                    export const useTransform = () => 0;
+                    export const motion = new Proxy({}, { get(cache,tag) {
+                        return cache[tag] ||= ({initial,animate,exit,transition,layout,layoutId,whileHover,whileTap,...props}) => createElement(tag,props);
+                    } });`,
+            }[path.split('/').pop()] }));
+        } }],
+    });
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    t.after(() => browser.close());
+    const target = 'http://fixture.invalid';
+    const wait = (page, selector, value) => page.waitForFunction((selector,value) =>
+        [...document.querySelectorAll(selector)].some(node => node.textContent.includes(value)), { polling: 50 }, selector, value);
+    const click = (page, label) => page.evaluate(label => {
+        const button = [...document.querySelectorAll('button')].find(node => node.textContent.trim() === label);
+        if (!button) throw Error(`Missing button ${label}`);
+        button.click();
+    }, label);
+    const receipt = fixtures => ({ data: { playerId: String(player.id), fixtures } });
+    const focus = (page, schedule) => page.evaluate(schedule => {
+        window.schedule = schedule;
+        window.dispatchEvent(new Event('focus'));
+    }, schedule);
+    const selector = href => `a[href="${href}"]`;
+
+    async function withSurface(mode, linked, assertions) {
+        const page = await browser.newPage();
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        page.setDefaultTimeout(8000);
+        try {
+            await page.setViewport({ width: 1280, height: 900 });
+            await page.setRequestInterception(true);
+            const url = `${target}${mode === 'profile' ? '/profile?tab=matches' : '/'}`;
+            page.on('request', request => request.url() === url
+                ? request.respond({ contentType: 'text/html', body: '<main id="root"></main>' }) : request.abort());
+            await page.goto(url);
+            await page.evaluate((scenario,schedule) => { window.scenario = scenario; window.schedule = schedule; },
+                { mode, player: { ...player, rankedin_id: linked ? 'R000000034' : null } }, receipt([tournament, league]));
+            await page.addScriptTag({ content: bundle.outputFiles[0].text });
+            await assertions(page);
+            assert.deepEqual(errors, []);
+            assert.ok((await page.evaluate(() => window.nativeReads)).every(([name,args]) =>
+                name === 'get_public_player_upcoming_fixtures' && args.p_player_id === '34'));
+        } catch (error) {
+            if (errors.length) throw new AggregateError([error, ...errors.map(message => new Error(message))], `${mode} rendered with browser errors`);
+            throw error;
+        } finally { await page.close(); }
+    }
+
+    await t.test('Home keeps native matches when the provider fails and applies the latest published reschedule', () => withSurface('home', true, async page => {
+        await wait(page, 'button', 'My Schedule');
+        await page.evaluate(() => [...document.querySelectorAll('button')].find(node => node.textContent.includes('My Schedule')).click());
+        await wait(page, selector(tournamentHref), 'In progress');
+        await wait(page, selector(leagueHref), 'Court Three');
+        assert.ok((await page.evaluate(() => window.providerReads)).some(([method]) => method === 'matches'));
+        await page.evaluate(() => { window.deferNextSchedule = true; window.dispatchEvent(new Event('focus')); });
+        await page.waitForFunction(() => Boolean(window.resolveSchedule), { polling: 50 });
+        await focus(page, receipt([{ ...league, court: 'Court Eight', startsAt: '2099-12-13T14:30:00Z' }]));
+        await wait(page, selector(leagueHref), 'Court Eight');
+        await wait(page, selector(leagueHref), '16:30 SAST');
+        await page.evaluate(() => window.resolveSchedule());
+        await page.waitForNetworkIdle({ idleTime: 100 });
+        assert.equal(await page.$(selector(tournamentHref)), null);
+        await focus(page, receipt([]));
+        await wait(page, 'h3', 'You have no upcoming matches.');
+        assert.equal(await page.$(selector(leagueHref)), null);
+        const cache = await page.evaluate(() => JSON.parse(localStorage.getItem('hero_match_player@fixture.invalid')));
+        assert.equal(cache.match, null);
+    }));
+
+    await t.test('My Profile shows active fixtures without a linked RankedIn ID and opens the selected draw', () => withSurface('profile', false, async page => {
+        await wait(page, 'main', 'In progress');
+        await page.waitForSelector(selector(tournamentHref));
+        assert.deepEqual(await page.evaluate(() => window.providerReads), []);
+        await page.$eval(selector(tournamentHref), node => node.click());
+        await wait(page, 'output', 'Opened exact draw');
+        assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, tournamentHref);
+    }));
+
+    await t.test('the player card rejects a foreign refresh, retries and shows a verified empty agenda', () => withSurface('modal', false, async page => {
+        await wait(page, 'button', 'Matches');
+        await click(page, 'Matches');
+        await wait(page, 'main', 'Advanced Doubles');
+        await wait(page, 'main', '21:15 SAST');
+        await page.waitForSelector(selector(leagueHref));
+        assert.deepEqual(await page.evaluate(() => window.providerReads), []);
+        await focus(page, { data: { playerId: '35', fixtures: [tournament] } });
+        await wait(page, '[role="status"]', 'The 4M match schedule could not be loaded.');
+        assert.equal(await page.$(selector(tournamentHref)), null);
+        await page.evaluate(schedule => { window.schedule = schedule; }, receipt([]));
+        await click(page, 'Retry');
+        await wait(page, 'main', 'No upcoming matches found.');
+        assert.equal(await page.$(selector(leagueHref)), null);
+    }));
+});

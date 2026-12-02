@@ -12,9 +12,9 @@ test('shared fixture appears once with both followed players, sorted by start',(
 });
 test('loads stable RankedIn IDs, bounds concurrency, retains successes and reports unavailable links',async()=>{
  let active=0,max=0;const calls=[];
- const api=load(async(id,options)=>{calls.push(id);assert.equal(options.requireUpcoming,true);active++;max=Math.max(max,active);await new Promise(resolve=>setTimeout(resolve,2));active--;if(id==='rk2')throw Error('offline');return {upcoming:[match()]};});
+ const api=load(async(id,options)=>{calls.push([id,options.localPlayerId]);assert.equal(options.requireUpcoming,true);active++;max=Math.max(max,active);await new Promise(resolve=>setTimeout(resolve,2));active--;if(id==='rk2')throw Error('offline');return {upcoming:id ? [match()] : []};});
  const result=await api.fetchFollowedLocalFixtures([...Array.from({length:5},(_,i)=>player(i+1)),{...player(6),rankedinId:undefined}]);
- assert.equal(calls.length,5);assert.ok(max<=3);assert.equal(result.failed,1);assert.equal(result.unlinked,1);assert.equal(result.fixtures.length,1);assert.equal(result.fixtures[0].players.length,4);
+ assert.deepEqual(calls,[...Array.from({length:5},(_,i)=>[`rk${i+1}`,String(i+1)]),[undefined,'6']]);assert.ok(max<=3);assert.equal(result.failed,1);assert.equal(result.unlinked,1);assert.equal(result.fixtures.length,1);assert.equal(result.fixtures[0].players.length,4);
 });
 
 const presentationModule = {exports:{}};
@@ -52,4 +52,29 @@ test('a provider ID that does not match never borrows a namesake’s photo',()=>
  const fixture=match();fixture.Info.Challenger={Name:'A',RankedinId:'other-id',CountryShort:'gb'};
  const person=participants({match:fixture,players:[]},[{...player(1),name:'A',photo:'https://example.com/a.jpg',nationality:'ZA'}])[0][0];
  assert.equal(person.profileId,null);assert.equal(person.photo,null);assert.equal(person.nationality,'GB');
+});
+
+test('one exact team fixture covers multiple players, including a followed player without RankedIn', async () => {
+ const id = '00000000-0000-4000-8000-000000000123';
+ const native = reverse => ({ Info: { ...match(undefined, reverse).Info, NativeEventId: '50',
+  NativeFixtureId: id, NativeFixtureKind: 'league', Challenger1: undefined, Challenged1: undefined } });
+ const result = await load(async (providerId, options) => ({
+  nativeUpcomingAvailable: true, upcoming: [native(options.localPlayerId === '2')],
+ })).fetchFollowedLocalFixtures([{...player(1), rankedinId: undefined},player(2)]);
+ assert.equal(result.unlinked,0);
+ assert.equal(result.fixtures.length,1);
+ assert.equal(result.fixtures[0].players.length,2);
+ const team = participants(result.fixtures[0], [{...player(1),name:'A',photo:'https://example.com/a.jpg'}])[0][0];
+ assert.equal(team.name,'A');
+ assert.equal(team.photo,null);
+ assert.equal(team.profileId,null);
+});
+
+test('a native tournament teammate with the same name as a local profile gets no assumed profile link', () => {
+ const fixture=match();
+ fixture.Info.NativeFixtureKind='tournament';
+ fixture.Info.NativeFixtureId='00000000-0000-4000-8000-000000000123';
+ const person=participants({match:fixture,players:[]},[{...player(1),name:'A',photo:'https://example.com/a.jpg'}])[0][0];
+ assert.equal(person.profileId,null);
+ assert.equal(person.photo,null);
 });

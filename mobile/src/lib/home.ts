@@ -154,7 +154,7 @@ export async function fetchHomeBundle(email?: string | null, options?: HomeBundl
   let rankingChange: number | null = null;
   let upcomingMatches: PlayerMatch[] = [];
   let pastMatches: PlayerMatch[] = [];
-  if (player?.rankedin_id && !options?.deferPlayerExtras) {
+  if (player && !options?.deferPlayerExtras) {
     const extras = await fetchHomePlayerExtras({ ...player, winLoss: null });
     winLoss = extras.winLoss;
     rankingChange = extras.rankingChange;
@@ -180,14 +180,10 @@ export async function fetchHomeBundle(email?: string | null, options?: HomeBundl
 }
 
 export async function fetchHomePlayerExtras(player: HomePlayer) {
-  if (!player.rankedin_id) return {
-    winLoss: null, rankingChange: null,
-    upcomingMatches: [] as PlayerMatch[], pastMatches: [] as PlayerMatch[],
-  };
   const [winLoss, matches, rankingChange] = await Promise.all([
-    fetchWinLoss(player.rankedin_id),
-    fetchPlayerMatches(player.rankedin_id, { localPlayerId: player.id }),
-    fetchHomeRankingChange(player),
+    player.rankedin_id ? fetchWinLoss(player.rankedin_id) : Promise.resolve(null),
+    fetchPlayerMatches(player.rankedin_id, { localPlayerId: player.id }).catch(() => ({ upcoming: [], past: [] })),
+    player.rankedin_id ? fetchHomeRankingChange(player) : Promise.resolve(null),
   ]);
   return {
     winLoss,

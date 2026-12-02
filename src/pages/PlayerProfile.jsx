@@ -3,7 +3,7 @@ import { supabase } from '../supabaseClient';
 import { MAX_PLAYER_GALLERY_PHOTOS } from '../utils/playerGallery';
 // eslint-disable-next-line no-unused-vars
 import { motion, AnimatePresence } from 'framer-motion';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import LicensePaymentModal from '../components/LicensePaymentModal';
 import PlayerLicenseCard from '../components/PlayerLicenseCard';
@@ -15,7 +15,8 @@ import CoachProfileModal from '../components/CoachProfileModal';
 import OrgHostBanner from '../components/OrgHostBanner';
 import heroBg from '../assets/hero_bg.png';
 import { useRankedin } from '../hooks/useRankedin';
-import { loadProfileMatchSources, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
+import { isNativePlayerFixture, loadProfileMatchSources, nativePlayerFixtureHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
+import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { resultRankingKey } from '../utils/rankedinResults';
 import { formatSapaRankingEditionDate } from '../utils/sapaRankingEditionDisplay.js';
@@ -84,6 +85,7 @@ const getProfileMatchSortTime = (match) => {
 };
 
 const isFutureProfileMatch = (match) => {
+    if (isNativePlayerFixture(match)) return true;
     const t = getProfileMatchSortTime(match);
     return t > 0 && t >= Date.now();
 };
@@ -194,6 +196,7 @@ const PlayerProfile = () => {
     const [currentTransactionPage, setCurrentTransactionPage] = useState(1);
     const [transactionsPerPage] = useState(5);
     const [activeTab, setActiveTab] = useState('events');
+    const [matchRefresh, retryMatches] = useVisibleRefresh(activeTab === 'matches', 120_000);
     const [isEditProfileModalOpen, setIsEditProfileModalOpen] = useState(false);
     const [isMobileEditingProfile, setIsMobileEditingProfile] = useState(false);
     const [selectedRankingForBreakdown, setSelectedRankingForBreakdown] = useState(null);
@@ -1107,14 +1110,14 @@ const PlayerProfile = () => {
     useEffect(() => {
         const controller = new AbortController();
         setMatchHistory({ upcoming: [], history: [] });
-        if (player?.rankedin_id) {
+        if (player?.id || player?.rankedin_id) {
             const fetchMatches = async () => {
                 setLoadingMatches(true);
                 try {
-                    const { upcoming, history, events, archived } = await loadProfileMatchSources({
+                    const { upcoming, history, events, archived, upcomingUnavailable } = await loadProfileMatchSources({
                         client: supabase, playerId: player.id, rankedinId: player.rankedin_id,
                         getPlayerMatches, getPlayerEvents: getPlayerEventsAsync, signal: controller.signal,
-                        onArchive: matches => { setMatchHistory({ upcoming: [], history: matches, archived: true }); setLoadingMatches(false); },
+                        onArchive: matches => setMatchHistory({ upcoming: [], history: matches, archived: true }),
                     });
                     if (controller.signal.aborted) return;
 
@@ -1155,7 +1158,7 @@ const PlayerProfile = () => {
                     futureUpcoming.sort((a, b) => getProfileMatchSortTime(a) - getProfileMatchSortTime(b));
                     mergedHistory.sort((a, b) => getProfileMatchSortTime(b) - getProfileMatchSortTime(a));
 
-                    setMatchHistory({ upcoming: futureUpcoming, history: mergedHistory, archived });
+                    setMatchHistory({ upcoming: futureUpcoming, history: mergedHistory, archived, upcomingUnavailable });
                 } catch (err) {
                     if (!controller.signal.aborted) console.error('Match fetch error:', err);
                 } finally {
@@ -1165,7 +1168,7 @@ const PlayerProfile = () => {
             fetchMatches();
         } else setLoadingMatches(false);
         return () => controller.abort();
-    }, [player?.id, player?.rankedin_id, getPlayerMatches, getPlayerEventsAsync]);
+    }, [player?.id, player?.rankedin_id, matchRefresh, getPlayerMatches, getPlayerEventsAsync]);
 
     const handleInitiatePasswordReset = async () => {
         if (!player?.email) return;
@@ -2304,7 +2307,12 @@ const PlayerProfile = () => {
                                         </button>
                                     </div>
 
-                                    {loadingMatches ? (
+                                    {matchViewTab === 'upcoming' && matchHistory.upcomingUnavailable && (
+                                        <p role="status" className="mb-3 text-sm text-white/80">
+                                            The 4M match schedule could not be loaded. <button type="button" onClick={retryMatches} className="font-bold text-padel-green underline">Retry</button>
+                                        </p>
+                                    )}
+                                    {loadingMatches && (matchViewTab === 'upcoming' || !matchHistory.archived) ? (
                                         <div className="flex items-center justify-center py-12">
                                             <div className="w-6 h-6 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
                                         </div>
@@ -2312,7 +2320,8 @@ const PlayerProfile = () => {
                                         <div className="space-y-3">
                                             {(matchViewTab === 'upcoming' ? currentMatchesUpcomingList : currentMatchesHistoryList).map((match, idx) => {
                                                 const info = match.Info || {};
-                                                const date = info.Date;
+                                                const date = profileFixtureDateLabel(match);
+                                                const fixtureHref = nativePlayerFixtureHref(match);
                                                 const isArchivedPast = matchViewTab === 'past' && matchHistory.archived;
                                                 const isWinner = profileMatchOutcome(match, isArchivedPast);
                                                 const hasResult = match.Score?.Score && match.Score.Score.length > 0;
@@ -2409,11 +2418,17 @@ const PlayerProfile = () => {
                                                                     </>
                                                                 ) : (
                                                                     <span className="px-2.5 py-1 rounded-full text-[8px] font-black uppercase tracking-widest bg-orange-500/10 text-orange-500 border border-orange-500/25">
-                                                                        Upcoming
+                                                                        {profileFixtureStatusLabel(match)}
                                                                     </span>
                                                                 )}
                                                             </div>
                                                         </div>
+                                                        {fixtureHref && (
+                                                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2 text-xs">
+                                                                <span className="text-white/70">{[info.NativeDivisionName, info.NativeRoundLabel, info.Court].filter(Boolean).join(' · ')}</span>
+                                                                <Link to={fixtureHref} className="font-bold text-padel-green underline">View fixture</Link>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 );
                                             })}
@@ -2451,7 +2466,7 @@ const PlayerProfile = () => {
                                     ) : (
                                         <div className="text-center py-10 text-xs text-gray-500 font-black uppercase bg-slate-900/30 border border-white/5 rounded-2xl relative overflow-hidden">
                                             <Trophy className="w-8 h-8 text-gray-700 mx-auto mb-2" />
-                                            {matchViewTab === 'upcoming' ? 'No upcoming matches listed' : 'No past matches listed'}
+                                            {matchViewTab === 'upcoming' ? (matchHistory.upcomingUnavailable ? 'Schedule unavailable' : 'No upcoming matches listed') : 'No past matches listed'}
                                         </div>
                                     )}
                                 </div>
@@ -4981,7 +4996,7 @@ const PlayerProfile = () => {
                                                         exit={{ height: 0, opacity: 0 }}
                                                         className="overflow-hidden pt-6"
                                                     >
-                                                        {loadingMatches ? (
+                                                        {loadingMatches && (matchViewTab === 'upcoming' || !matchHistory.archived) ? (
                                                             <div className="flex items-center justify-center py-12">
                                                                 <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-orange-500"></div>
                                                             </div>
@@ -5009,12 +5024,18 @@ const PlayerProfile = () => {
                                                                     </button>
                                                                 </div>
 
+                                                                {matchViewTab === 'upcoming' && matchHistory.upcomingUnavailable && (
+                                                                    <p role="status" className="mb-3 text-sm text-white/80">
+                                                                        The 4M match schedule could not be loaded. <button type="button" onClick={retryMatches} className="font-bold text-padel-green underline">Retry</button>
+                                                                    </p>
+                                                                )}
                                                                 {(matchViewTab === 'upcoming' ? matchHistory.upcoming : matchHistory.history).length > 0 ? (
                                                                     <div className="space-y-4 max-h-[800px] overflow-y-auto pr-2 sm:pr-4 custom-scrollbar scroll-smooth">
                                                                         {matchViewTab === 'upcoming' ? (
                                                                             matchHistory.upcoming.map((match, idx) => {
                                                                                 const info = match.Info || {};
-                                                                                const date = info.Date;
+                                                                                const date = profileFixtureDateLabel(match);
+                                                                                const fixtureHref = nativePlayerFixtureHref(match);
 
                                                                                 return (
                                                                                     <div key={`upcoming-${idx}`} className="bg-white/[0.03] backdrop-blur-md border border-white/10 rounded-2xl p-6 hover:bg-white/[0.08] hover:border-white/20 transition-all duration-300 group">
@@ -5066,8 +5087,14 @@ const PlayerProfile = () => {
 
                                                                                             <div className="flex flex-col items-center lg:items-end justify-center min-w-[140px] pt-4 lg:pt-0 border-t lg:border-t-0 border-white/10">
                                                                                                 <div className="px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.15em] bg-orange-500/[0.08] text-orange-500 border border-orange-500/30 shadow-lg backdrop-blur-sm">
-                                                                                                    Upcoming
+                                                                                                    {profileFixtureStatusLabel(match)}
                                                                                                 </div>
+                                                                                                {fixtureHref && (
+                                                                                                    <div className="mt-2 flex flex-col items-center gap-1 text-xs lg:items-end">
+                                                                                                        <span className="text-white/70">{[info.NativeDivisionName, info.NativeRoundLabel].filter(Boolean).join(' · ')}</span>
+                                                                                                        <Link to={fixtureHref} className="font-bold text-padel-green underline">View fixture</Link>
+                                                                                                    </div>
+                                                                                                )}
                                                                                             </div>
                                                                                         </div>
                                                                                     </div>
@@ -5206,7 +5233,7 @@ const PlayerProfile = () => {
                                                                         <div className="relative z-10">
                                                                             <Trophy className="w-12 h-12 text-white/5 mx-auto mb-4" />
                                                                             <p className="text-gray-500 font-black uppercase tracking-[0.2em] text-[10px]">
-                                                                                {matchViewTab === 'upcoming' ? 'No upcoming matches listed' : 'No past matches listed'}
+                                                                                {matchViewTab === 'upcoming' ? (matchHistory.upcomingUnavailable ? 'Schedule unavailable' : 'No upcoming matches listed') : 'No past matches listed'}
                                                                             </p>
                                                                             <p className="text-gray-600 text-[9px] mt-2 font-bold uppercase tracking-widest">Linked ID: {player?.rankedin_id || 'Not Linked'}</p>
                                                                         </div>

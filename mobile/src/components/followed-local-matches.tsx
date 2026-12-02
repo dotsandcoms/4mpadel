@@ -36,7 +36,7 @@ export function FollowedLocalMatches({ players, directory = players }: { players
       {!!result?.failed && <View style={{ gap: 8 }}><Text style={{ color: brand.muted }}>Some player schedules could not be loaded.</Text><Pressable accessibilityRole="button" onPress={() => setRetry(n => n + 1)} style={{ padding: 12, backgroundColor: '#EAF0FF', borderRadius: 12 }}><Text style={{ color: BLUE, fontWeight: '700' }}>Retry schedules</Text></Pressable></View>}
       {!!result?.fixtures.length && <LocalMatchCarousel fixtures={result.fixtures} directory={directory} onPlayer={id => router.push({ pathname: '/players/[id]', params: { id } })} />}
       {!result?.fixtures.length && !result?.failed && <Text style={{ color: brand.muted, lineHeight: 20 }}>No upcoming matches have been published for these players yet. Fixtures appear once their tournament schedule is available.</Text>}
-      {!!result?.unlinked && <Text style={{ color: brand.muted, fontSize: 12, lineHeight: 18 }}>Schedules are unavailable for {result.unlinked} followed {result.unlinked === 1 ? 'player' : 'players'} without a linked RankedIn profile.</Text>}
+      {!!result?.unlinked && <Text style={{ color: brand.muted, fontSize: 12, lineHeight: 18 }}>An upcoming schedule is not available for {result.unlinked} followed {result.unlinked === 1 ? 'player' : 'players'}.</Text>}
     </>}
   </View>;
 }

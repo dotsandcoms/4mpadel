@@ -47,5 +47,17 @@ END $$;
 \ir host-event-schedule.sql
 \ir host-opening-pairing.sql
 \ir ../../supabase/migrations/20260819_native_ranking_foundation.sql
+-- The Nationals scenario has no team league. Provide the unchanged public
+-- directory and league-projection interfaces used by the schedule reader.
+RESET ROLE;
+ALTER TABLE public.calendar ADD COLUMN rankedin_id text,ADD COLUMN is_league boolean,
+  ADD COLUMN registration_access text,ADD COLUMN sanction_status text;
+ALTER TABLE public.tournament_divisions ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+ALTER TABLE public.players ADD COLUMN approved boolean DEFAULT true,ADD COLUMN account_type text DEFAULT 'player';
+CREATE VIEW public.players_public AS SELECT id FROM public.players WHERE approved AND account_type='player';
+CREATE TABLE private.native_team_leagues(event_id bigint PRIMARY KEY,state text,teams jsonb);
+CREATE FUNCTION public.get_public_native_team_league_with_pools(bigint) RETURNS jsonb
+LANGUAGE sql STABLE AS $$ SELECT NULL::jsonb $$;
+\ir ../../supabase/migrations/20261202160000_public_player_upcoming_fixtures.sql
 \ir nationals.generated.sql
 ROLLBACK;

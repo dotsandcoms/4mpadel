@@ -1,3 +1,5 @@
+import { type Href, useRouter } from 'expo-router';
+import { nativePlayerFixtureLabel, nativePlayerFixturePath } from '@/lib/player-fixture-presentation';
 import { memo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
@@ -25,12 +27,16 @@ function MatchPlayer({ person, onPlayer }: { person: LocalMatchPerson; onPlayer:
 }
 
 export const LocalMatchCard = memo(function LocalMatchCard({ fixture, directory, onPlayer }: { fixture: FollowedLocalMatch; directory: HubPlayer[]; onPlayer: (id: string) => void }) {
+  const router = useRouter();
+  const destination = nativePlayerFixturePath(fixture.match);
+  const fixtureLabel = nativePlayerFixtureLabel(fixture.match);
   const info = fixture.match.Info || {}, teams = localMatchParticipants(fixture, directory);
   const when = formatHomeWhen(parseMatchDate(info.Date), info.Date) || 'Time to be confirmed';
   const venue = info.Venue || info.Location;
+  const league = info.NativeFixtureKind === 'league';
   return <View style={s.card}>
     <View style={s.header}>
-      <View style={s.eyebrow}><Text style={s.kicker}>4M · UPCOMING MATCH</Text><Text accessibilityLabel="South Africa" style={{ fontSize: 21 }}>🇿🇦</Text></View>
+      <View style={s.eyebrow}><Text style={s.kicker}>4M · {(fixtureLabel || 'Upcoming match').toUpperCase()}</Text><Text accessibilityLabel="South Africa" style={{ fontSize: 21 }}>🇿🇦</Text></View>
       <Text accessibilityRole="header" style={s.title}>{info.EventName || 'Local tournament'}</Text>
       <View style={s.when}><Ionicons name="time-outline" size={15} color="#FFF" /><Text style={s.whenText}>{when}</Text></View>
     </View>
@@ -43,8 +49,11 @@ export const LocalMatchCard = memo(function LocalMatchCard({ fixture, directory,
       <View style={s.location}><Ionicons name="location-outline" color={BLUE} size={17} /><View style={{ flex: 1, gap: 3 }}>
         <Text style={s.court}>{info.Court || 'Court to be confirmed'}</Text>{!!venue && <Text numberOfLines={2} accessibilityLabel={venue} style={s.venue}>{venue}</Text>}
       </View></View>
+      {destination && <Pressable accessibilityRole="link" onPress={() => router.push(destination as Href)} style={s.followLink}>
+        <Text style={s.followName}>Open fixture</Text><Ionicons name="chevron-forward" size={13} color={BLUE} />
+      </Pressable>}
     </View>
-    <View style={s.footer}><Ionicons name="heart" size={13} color={BLUE} /><Text style={s.followLabel}>FOLLOWING</Text>
+    <View style={s.footer}><Ionicons name="heart" size={13} color={BLUE} /><Text style={s.followLabel}>{league ? 'FOLLOWED TEAM MEMBERS' : 'FOLLOWING'}</Text>
       <View style={s.followed}>{fixture.players.map(player => <Pressable key={player.key} accessibilityRole="button" accessibilityLabel={`View ${player.name}`} onPress={() => onPlayer(player.id)} style={s.followLink}>
         <Text style={s.followName}>{player.name}</Text><Ionicons name="chevron-forward" size={13} color={BLUE} />
       </Pressable>)}</View>
