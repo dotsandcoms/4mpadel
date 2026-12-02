@@ -168,8 +168,17 @@ test('New Admin Push retains history paging, self-test confirmation and idempote
 
     await enter(page, 'input[autocomplete="off"]', 'fictional');
     await click(page, 'Add');
+    const selectByLabel = (label, value) => page.evaluate((caption, choice) => {
+      const field = [...document.querySelectorAll('label')].find(node => node.firstChild.textContent === caption)?.querySelector('select');
+      field.value = choice;
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    }, label, value);
+    await selectByLabel('Open when tapped', '/events/61');
+    await page.waitForFunction(() => document.body.textContent.includes('Open event section'), { polling: 50 });
+    await selectByLabel('Open event section', 'Results');
     await click(page, 'Review broadcast');
     await page.waitForSelector('dialog[open]');
+    assert.match(await page.$eval('dialog[open]', node => node.textContent), /\/events\/61\?tab=Results/);
     await page.evaluate(() => { window.failFirstQueue = true; });
     await click(page, 'Send push notification');
     await page.waitForFunction(() => document.body.textContent.includes('Fictional network interruption'));
@@ -177,6 +186,7 @@ test('New Admin Push retains history paging, self-test confirmation and idempote
     await page.waitForFunction(() => document.body.textContent.includes('Broadcast queued for 1 player.'));
     const payloads = await page.evaluate(() => window.calls.filter(call => call.name === 'send_push_broadcast').slice(-2).map(call => call.args));
     assert.deepEqual(payloads[0], payloads[1]);
+    assert.equal(payloads[0].p_path, '/events/61?tab=Results');
   } finally { await page.close(); }
 });
 

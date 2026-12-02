@@ -72,6 +72,7 @@ test('tournament deep links accept scoped match routes and reject extra or dupli
   const id = '12345678-1234-1234-1234-123456789abc';
   assert.equal(native.pathFromNotificationData({ path: `/events/12?division=${id}&match=${id}` }), `/events/12?division=${id}&match=${id}`);
   assert.equal(native.pathFromNotificationData({ path: `/events/12?division=${id}&tab=Results` }), `/events/12?division=${id}&tab=Results`);
+  assert.equal(native.pathFromNotificationData({ type: 'admin_broadcast', path: '/events/12?tab=Draws' }), '/events/12?tab=Draws');
   for (const path of ['/events/12?redirect=https://evil.test', '/events/12?tab=Draws&tab=Results', '/events/12?match=bad', '/events/12/../reset-password', '/events/0']) {
     assert.equal(native.pathFromNotificationData({ path }), null, path);
   }

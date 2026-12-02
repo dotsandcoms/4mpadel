@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { Dialog } from './PlayersWorkspace';
-import { PUSH_DESTINATIONS, pushAudience, pushMessage, pushHistoryDate, pushBroadcastRead, previewPushAudience, searchPushPlayers, pushBroadcastHistory, reviewPushTest, queuePushBroadcast } from './pushBroadcastData.js';
+import { PUSH_DESTINATIONS, PUSH_EVENT_SECTIONS, pushAudience, pushMessage, pushHistoryDate, pushBroadcastRead, previewPushAudience, searchPushPlayers, pushBroadcastHistory, reviewPushTest, queuePushBroadcast } from './pushBroadcastData.js';
 import './PushBroadcastWorkspace.css';
 
 // Remount the controller for client/identity/scope changes: old async work cannot
@@ -56,6 +56,8 @@ function PushController({client,session,scopeId='all',refreshRevision=0}) {
     return()=>{abort.abort();clearTimeout(timer);};
   },[options,selection,key,revision,refreshRevision]);
   const events=catalog.rows||[], visible=(current?.recipients||[]).filter(p=>`${p.name} ${p.email}`.toLowerCase().includes(recipientSearch.toLowerCase()));
+  const [destination,queryView]=path.split('?tab=');
+  const changeDestination=value=>{setPath(value);setReview(null);};
   const buildReview=()=>{
     try { const message=pushMessage({title,body,path}); if(!current?.ready)throw Error('Preview an audience with at least one push-enabled recipient.');if(current.total>10000)throw Error('Limit broadcasts to 10,000 recipients.');setReview({kind:'broadcast', message, selection, audience:current});setError(''); }
     catch(e){setError(e.message);}
@@ -102,7 +104,11 @@ function PushController({client,session,scopeId='all',refreshRevision=0}) {
         {(payment!=='all'||partner!=='all')&&<p>Payment and partner filters cover site registrations. For league rosters and RankedIn lists, select All payments and All entries. Individual selections are always included.</p>}
       </section>
       <section><h2>Notification message</h2><label>Title<input value={title} maxLength={80} onChange={e=>{setTitle(e.target.value);setReview(null);}}/></label><label>Message<textarea rows={4} value={body} maxLength={500} onChange={e=>{setBody(e.target.value);setReview(null);}}/></label><small>{title.length}/80 title · {body.length}/500 message</small>
-        <label>Open when tapped<SearchableDropdown value={path} onChange={e=>{setPath(e.target.value);setReview(null);}}>{PUSH_DESTINATIONS.map(([value,label])=><option key={value} value={value}>{label}</option>)}<optgroup label="Event destination">{events.map(event=><option key={event.id} value={`/events/${event.id}`}>{event.event_name}</option>)}</optgroup></SearchableDropdown></label><p>Event destinations must be published and viewable in the app; the server checks this when sending.</p>
+        <label>Open when tapped<SearchableDropdown value={destination} onChange={e=>changeDestination(e.target.value)}>{PUSH_DESTINATIONS.map(([value,label])=><option key={value} value={value}>{label}</option>)}<optgroup label="Event destination">{events.map(event=><option key={event.id} value={`/events/${event.id}`}>{event.event_name}</option>)}</optgroup></SearchableDropdown></label>
+        {destination.startsWith('/events/')&&<label>Open event section<SearchableDropdown value={queryView||''} onChange={e=>changeDestination(e.target.value?`${destination}?tab=${e.target.value}`:destination)}>
+          {PUSH_EVENT_SECTIONS.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+        </SearchableDropdown></label>}
+        <p>Choose a published event that players can open in the app.</p>
       </section>
     </div><aside><section><h2>Notification preview</h2><div className="ap-push-notification"><small>4M Padel · now</small><h3>{title||'Your notification title'}</h3><p>{body||'Your message will appear here.'}</p></div><button type="button" className="ap-secondary" disabled={busy||!title.trim()||!body.trim()} onClick={buildTestReview}>Review test to me</button></section>
       <section><h2>Audience preview</h2>{audience.loading&&<p role="status">Updating audience…</p>}{audience.error&&<p role="alert">{audience.error}</p>}{current&&<><dl>{[['ready','Can receive push'],['total','Selected players'],['disabled','Push disabled'],['no_device','No app device']].map(([name,label])=><div key={name}><dt>{label}</dt><dd>{current[name]}</dd></div>)}</dl><details><summary>Review all recipients</summary><label>Find a recipient<input value={recipientSearch} onChange={e=>setRecipientSearch(e.target.value)} placeholder="Name or email…"/></label><ul className="ap-push-list ap-push-recipients">{visible.map(person=><li key={person.email}><span><b>{person.name}</b><small>{person.email}</small><small>{({ready:'Push available',disabled:'Push disabled',no_device:'No app device'})[person.availability]}</small></span><button className="ap-secondary" onClick={()=>setExcluded(old=>[...old,person.email])}>Exclude</button></li>)}</ul></details></>}

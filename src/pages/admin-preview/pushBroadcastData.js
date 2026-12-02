@@ -1,6 +1,7 @@
 // Contract: 20261021101301_admin_push_broadcasts.sql. Audience resolution stays
 // on the server: partner, withdrawal and notification preference rules are not reimplemented.
 export const PUSH_DESTINATIONS = [['/(tabs)','Home'],['/calendar','Tournament calendar'],['/(tabs)/rankings','Rankings'],['/(tabs)/explore','Explore'],['/(tabs)/profile','Player profile'],['/pro/live','International matches']];
+export const PUSH_EVENT_SECTIONS = [['','Event overview'],['Draws','Draws or league fixtures'],['Results','Results or league standings']];
 export const pushHistoryDate = value => new Intl.DateTimeFormat('en-ZA', {timeZone:'Africa/Johannesburg',dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
 const check = ({signal,isCurrent}) => { if (signal?.aborted || (isCurrent && !isCurrent())) throw new Error('This broadcast session changed. Reopen it before continuing.'); };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -99,7 +100,8 @@ export async function searchPushPlayers(options,search) {
 }
 export function pushMessage({title,body,path}) {
   if(typeof title!=='string'||typeof body!=='string'||!title.trim()||!body.trim()||[...title.trim()].length>80||[...body.trim()].length>500) throw new Error('Enter a title up to 80 characters and a message up to 500 characters.');
-  if(!PUSH_DESTINATIONS.some(([value])=>value===path)&&!/^\/events\/[1-9][0-9]*$/.test(path)) throw new Error('Choose a supported app destination.');
+  if(typeof path!=='string'||(!PUSH_DESTINATIONS.some(([value])=>value===path)
+    && !/^\/events\/[1-9][0-9]*(?:\?tab=(?:Draws|Results))?$/.test(path))) throw new Error('Choose a supported app destination.');
   return {p_title:title.trim(),p_body:body.trim(),p_path:path};
 }
 export async function reviewPushTest(options, draft) {

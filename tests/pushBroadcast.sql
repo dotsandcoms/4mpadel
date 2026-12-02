@@ -51,6 +51,7 @@ ALTER TABLE public.players ADD COLUMN approved boolean DEFAULT true, ADD COLUMN 
 CREATE VIEW public.players_public AS SELECT id,name,approved,account_type FROM public.players WHERE approved;
 \ir ../supabase/migrations/20261201160000_native_team_league.sql
 \ir ../supabase/migrations/20261201160517_include_native_team_league_push_audience.sql
+\ir ../supabase/migrations/20261202051430_open_broadcast_event_sections.sql
 
 BEGIN;
 CREATE FUNCTION pg_temp.expect(condition boolean, message text) RETURNS void LANGUAGE plpgsql AS $$
@@ -254,9 +255,18 @@ BEGIN
       ||(audience->>'fingerprint')||''',ARRAY[104,105,106,107]::bigint[],ARRAY[2]::bigint[])','Audience changed'
   );
   UPDATE public.calendar SET is_visible=true WHERE id=104;
-  result := public.send_push_broadcast(campaign,'League','Fixture reminder','/calendar',audience->>'fingerprint',league_ids,ARRAY[2]::bigint[]);
+  PERFORM pg_temp.rejects(
+    'SELECT public.send_push_broadcast('''||campaign||''',''League'',''Fixture reminder'',''/events/104?tab=Draws&tab=Results'',null)',
+    'Choose a supported app destination'
+  );
+  PERFORM pg_temp.rejects(
+    'SELECT public.send_push_broadcast('''||campaign||''',''League'',''Fixture reminder'',''/events/103?tab=Results'',null)',
+    'Choose a published event destination'
+  );
+  result := public.send_push_broadcast(campaign,'League','Fixture reminder','/events/104?tab=Draws',audience->>'fingerprint',league_ids,ARRAY[2]::bigint[]);
   PERFORM pg_temp.expect((result->>'queued')::int=2
-    AND (SELECT count(*)=4 FROM public.push_outbox WHERE title='League'), 'league broadcast queues ready devices and writes all four inbox entries');
+    AND (SELECT count(*)=4 FROM public.push_outbox WHERE title='League' AND path='/events/104?tab=Draws'),
+    'league broadcast queues ready devices and writes all four exact fixture destinations');
 END $$;
 SELECT 'Push broadcast integration checks passed' AS result;
 ROLLBACK;

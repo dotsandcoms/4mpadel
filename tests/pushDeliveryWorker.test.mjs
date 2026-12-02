@@ -24,7 +24,7 @@ const { outputFiles } = await build({
 
 function deliveryFixture() {
     const outbox = { id: 'notice-1', email: 'player@example.test', type: 'admin_broadcast', title: 'Play starts at 8',
-        body: 'Check your start time in the app.', path: '/events/101', created_at: new Date().toISOString() };
+        body: 'Check your start time in the app.', path: '/events/101?tab=Draws', created_at: new Date().toISOString() };
     const token = { id: 'device-1', email: outbox.email, token: 'ExponentPushToken[fixture]', token_kind: 'expo' };
     const job = { id: 'delivery-1', outbox_id: outbox.id, token_id: token.id, lease_id: 'lease-1', attempts: 1 };
     const provider = [], updates = [], warnings = [];
