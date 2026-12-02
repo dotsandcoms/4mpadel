@@ -282,34 +282,43 @@ function CaptainLineupReview({ context, season, fixture, home, away, games, appl
       .catch(error => { if (!controller.signal.aborted) setView({ error: error.message }); });
     return () => controller.abort();
   }, [context, season, fixture.id, request]);
-  if (view.loading) return <p role="status">Checking captain lineups…</p>;
-  if (view.error) return <section aria-label="Captain lineups"><p role="alert">{view.error}</p>
-    <button className="ap-text-button" type="button" onClick={() => {
-      setView({ loading: true });
-      setRequest(previous => previous + 1);
-    }}>Retry captain lineups</button>
-  </section>;
-  if (!view.lineups) return null;
+  function refresh() {
+    setView(previous => ({ lineups: previous.lineups, loading: true }));
+    setRequest(previous => previous + 1);
+  }
+  if (view.loading && !view.lineups) return <p role="status">Checking captain lineups…</p>;
+  if (!view.lineups && !view.error) return null;
 
-  return <section className="ap-league-game" aria-label="Captain lineups">
-    <h3>Captain lineups</h3>
-    <p>Use a submission to fill that team’s players. Check who played before saving the result.</p>
-    <div className="ap-league-grid">{[['home', home], ['away', away]].map(([side, team]) => {
-      const proposal = view.lineups[side];
-      const key = `${side}PlayerIds`;
-      const different = proposal?.pairs.flatMap((pair, index) =>
-        games[index][key].some(id => id && !pair.includes(id)) ? [index + 1] : []);
-      const matches = proposal?.pairs.every((pair, index) => pair.every(id => games[index][key].includes(id)));
-      return <div className="ap-league-side" key={side}>
-        <strong>{team.name}</strong>
-        {proposal ? <><p>Submission revision {proposal.revision}</p>
-          {different.length > 0 && <p>Different players selected in {different.length === 1 ? 'game' : 'games'} {different.join(', ')}.</p>}
-          {matches ? <p>Matches selected players.</p> : <button className="ap-secondary" type="button" onClick={() => apply(key, proposal.pairs)}>
-            Use {team.name} captain lineup
-          </button>}
-        </> : <p>Awaiting captain lineup.</p>}
-      </div>;
-    })}</div>
+  return <section className="ap-league-game" aria-label="Captain lineups" aria-busy={Boolean(view.loading)}>
+    <div className="ap-league-filters"><h3>Captain lineups</h3>
+      <button className="ap-secondary" type="button" disabled={view.loading} onClick={refresh}>
+        {view.error ? 'Retry captain lineups' : 'Refresh captain lineups'}</button></div>
+    {view.loading && <p role="status">Checking captain lineups…</p>}
+    {view.error && <p role="alert">{view.error}</p>}
+    {view.lineups && <>
+      <p>Use a submission to fill that team’s players. Check who played before saving the result.</p>
+      <div className="ap-league-grid">{[['home', home], ['away', away]].map(([side, team]) => {
+        const proposal = view.lineups[side];
+        const key = `${side}PlayerIds`;
+        const different = proposal?.pairs.flatMap((pair, index) =>
+          games[index][key].some(id => id && !pair.includes(id)) ? [index + 1] : []);
+        const matches = proposal?.pairs.every((pair, index) => pair.every(id => games[index][key].includes(id)));
+        return <div className="ap-league-side" key={side}>
+          <strong>{team.name}</strong>
+          {proposal ? <><p aria-live="polite">Submission revision {proposal.revision}</p>
+            {different.length > 0 && <p>Different players selected in {different.length === 1 ? 'game' : 'games'} {different.join(', ')}.</p>}
+            <details className="ap-league-planner"><summary>View {team.name} submission</summary>
+              <ol className="ap-league-review-list">{proposal.pairs.map((pair, index) => <li key={index}>
+                <strong>Game {index + 1}</strong><span>{pair.map(id => team.players.find(player => player.id === id).name).join(' & ')}</span>
+              </li>)}</ol>
+            </details>
+            {matches ? <p>Matches selected players.</p> : <button className="ap-secondary" type="button" disabled={view.loading} onClick={() => apply(key, proposal.pairs)}>
+              Use {team.name} captain lineup
+            </button>}
+          </> : <p aria-live="polite">Awaiting captain lineup.</p>}
+        </div>;
+      })}</div>
+    </>}
   </section>;
 }
 

@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { ScrollView, Pressable, StyleSheet, View } from 'react-native';
+import { NativeCaptainFixtures } from './native-captain-lineups';
 import { EventIcon, EventText as Text } from './website-ui';
 import { lightBrand as b } from '@/theme/tokens';
 import { drawMatchWhen } from '@/lib/tournament-draw';
@@ -35,8 +36,8 @@ function LeagueStandings({ season }: { season: LeagueSeason }) {
   </View>;
 }
 
-function FixtureCard({ fixture, home, away, rules, highlighted = false }: {
-  fixture: LeagueFixture; home: LeagueTeam; away: LeagueTeam; rules: LeagueRules; highlighted?: boolean;
+function FixtureCard({ fixture, home, away, rules, highlighted = false, lineup }: {
+  fixture: LeagueFixture; home: LeagueTeam; away: LeagueTeam; rules: LeagueRules; highlighted?: boolean; lineup: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(highlighted);
   const result = getTeamLeagueFixtureResult(fixture, rules);
@@ -47,7 +48,7 @@ function FixtureCard({ fixture, home, away, rules, highlighted = false }: {
     <Text style={styles.detail}>{schedule || 'Time to be confirmed'}</Text>
   </View>;
 
-  if (!result) return <View style={styles.card}>{heading}</View>;
+  if (!result) return <View style={[styles.card, highlighted && styles.highlighted]}>{heading}{lineup}</View>;
 
   const pair = (team: LeagueTeam, ids: string[]) => ids.map(id => team.players.find(player => player.id === id)?.name ?? 'Player').join(' / ');
   return <View style={[styles.card, highlighted && styles.highlighted]}>
@@ -65,6 +66,7 @@ function FixtureCard({ fixture, home, away, rules, highlighted = false }: {
         {game.sets.map(([a, z]) => `${a}–${z}`).join(' · ')}
       </Text>
     </View>)}
+    {lineup}
   </View>;
 }
 
@@ -84,8 +86,9 @@ function LeagueFixtures({ season, matchId }: { season: LeagueSeason; matchId?: s
   const active = selected != null && rounds.has(selected) ? selected
     : focused ?? [...rounds].find(([, fixtures]) => fixtures.some(fixture => !getTeamLeagueFixtureResult(fixture, season.rules)))?.[0]
       ?? [...rounds.keys()].at(-1);
-  return <View style={styles.stack}>
+  return <NativeCaptainFixtures key={active} season={season}>{(lineupFor, notice) => <View style={styles.stack}>
     <Text accessibilityRole="header" style={styles.title}>League fixtures</Text>
+    {notice}
     {rounds.size > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rounds}>
       {[...rounds.keys()].map(round => <Pressable key={round} accessibilityRole="button" accessibilityState={{ selected: round === active }}
         onPress={() => setSelected(round)} style={[styles.round, round === active && styles.selectedRound]}>
@@ -94,9 +97,9 @@ function LeagueFixtures({ season, matchId }: { season: LeagueSeason; matchId?: s
     </ScrollView>}
     {active == null ? <Text style={styles.detail}>No fixtures published yet.</Text> : rounds.get(active)?.map(fixture => {
       const home = teams.get(fixture.homeTeamId), away = teams.get(fixture.awayTeamId);
-      return home && away ? <FixtureCard key={fixture.id} {...{ fixture, home, away }} rules={season.rules} highlighted={fixture.id === matchId} /> : null;
+      return home && away ? <FixtureCard key={fixture.id} {...{ fixture, home, away }} rules={season.rules} highlighted={fixture.id === matchId} lineup={lineupFor(fixture)} /> : null;
     })}
-  </View>;
+  </View>}</NativeCaptainFixtures>;
 }
 
 export function NativeTeamLeague({ season, section, matchId }: { season: LeagueSeason; section: TeamLeagueSection; matchId?: string }) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readCaptainLineups, reviewCaptainPairs, saveCaptainLineup } from '../src/utils/teamLeagueCaptainLineups.js';
+import { CaptainLineupConflict, readVerifiedCaptainLineups } from '../mobile/src/lib/team-league-captain-lineups.ts';
 
 const homeId = '10000000-0000-4000-8000-000000000001';
 const awayId = '10000000-0000-4000-8000-000000000002';
@@ -57,6 +58,7 @@ test('a review requires two distinct teammates for every game in the configured 
     assert.throws(() => reviewCaptainPairs([[11, 11], [11, 12]], roster, 2), /Game 1/);
     assert.throws(() => reviewCaptainPairs([[11, 12], [11, 31]], roster, 2), /Game 2/);
     assert.throws(() => reviewCaptainPairs([pairs[0]], roster, 2), /every game/);
+    assert.throws(() => reviewCaptainPairs(Array(2), roster, 2), /Game 1/);
 });
 
 test('a write submits an exact fixture revision and accepts only the same reviewed pairs', async () => {
@@ -69,8 +71,39 @@ test('a write submits an exact fixture revision and accepts only the same review
     assert.equal((await saveCaptainLineup(service.client, captain, { ...fixture, revision: 1, pairs }, pairs, 'actor-from-auth')).revision, 1);
     await assert.rejects(saveCaptainLineup(fake({ ...saved, revision: 2 }).client, captain, fixture, pairs, 'actor-from-auth'), /could not be verified/);
     await assert.rejects(saveCaptainLineup(fake({ ...saved, teamId: awayId }).client, captain, fixture, pairs, 'actor-from-auth'), /could not be verified/);
-    await assert.rejects(saveCaptainLineup(fake(() => ({ error: { code: '40001' } })).client, captain, fixture, pairs, 'actor-from-auth'), /Reload/);
+    await assert.rejects(saveCaptainLineup(fake(() => ({ error: { code: '40001' } })).client, captain, fixture, pairs, 'actor-from-auth'),
+        error => error instanceof CaptainLineupConflict && error.code === '40001');
     await assert.rejects(saveCaptainLineup(service.client, captain, { ...fixture, editable: false }, pairs, 'actor-from-auth'), /closed/);
+    await assert.rejects(saveCaptainLineup(service.client, captain, { ...fixture, id: '20000000-0000-4000-8000-000000000002' }, pairs,
+        'actor-from-auth'), /current league fixtures/);
+    assert.equal(service.calls.length, 2);
+});
+
+test('the app distinguishes missing or ineligible line-ups from failures and cancels a stale fixture read', async () => {
+    assert.equal(await readVerifiedCaptainLineups(fake(null).client, season, 'actor-from-auth'), null);
+    assert.equal(await readVerifiedCaptainLineups(fake(() => ({ error: { code: 'PGRST202' } })).client, season, 'actor-from-auth'), null);
+    const offline = fake(() => ({ error: { code: 'network' } }));
+    assert.equal(await readCaptainLineups(offline.client, season, 'actor-from-auth'), null);
+    await assert.rejects(readVerifiedCaptainLineups(offline.client, season, 'actor-from-auth'), /Try again/);
+    await assert.rejects(readVerifiedCaptainLineups(fake({ ...receipt, eventId: 66 }).client, season, 'actor-from-auth'), /verify/);
+    const completed = fake();
+    assert.equal(await readVerifiedCaptainLineups(completed.client, { ...season, state: 'completed' }, 'actor-from-auth'), null);
+    assert.deepEqual(completed.calls, []);
+    const publicResult = { ...season, fixtures: [{ ...publishedFixture, games: [{ sets: [[6, 1], [6, 2]] }] }] };
+    const closed = await readVerifiedCaptainLineups(fake().client, publicResult, 'actor-from-auth');
+    assert.equal(closed.fixtures[0].editable, false);
+    const denied = fake();
+    await assert.rejects(saveCaptainLineup(denied.client, closed, fixture, pairs, 'actor-from-auth'), /closed/);
+    assert.deepEqual(denied.calls, []);
+
+    const inFlight = fake();
+    const controller = new AbortController();
+    inFlight.client.rpc = () => ({ abortSignal(signal) {
+        assert.equal(signal, controller.signal);
+        controller.abort();
+        return Promise.resolve({ data: receipt });
+    } });
+    await assert.rejects(readVerifiedCaptainLineups(inFlight.client, season, 'actor-from-auth', controller.signal), /Reopen/);
 });
 
 test('a late auth change prevents rendering or accepting a private receipt', async () => {
@@ -80,4 +113,11 @@ test('a late auth change prevents rendering or accepting a private receipt', asy
     write.setActor('different-actor');
     await assert.rejects(saveCaptainLineup(write.client, captain, fixture, pairs, 'actor-from-auth'), /account changed/);
     assert.deepEqual(write.calls, []);
+
+    const afterSend = fake(() => {
+        afterSend.setActor('different-actor');
+        return { data: { eventId: 65, teamId: homeId, fixtureId, revision: 1, pairs } };
+    });
+    await assert.rejects(saveCaptainLineup(afterSend.client, captain, fixture, pairs, 'actor-from-auth'), /account changed/);
+    assert.equal(afterSend.calls.length, 1);
 });

@@ -186,7 +186,22 @@ begin
     raise exception using errcode='XX000',message='A future but already scored fixture accepted a lineup';
   exception when raise_exception then null;
   end;
-  perform public.save_my_native_team_league_lineup(101,fixture,0,away_pairs);
+  receipt:=public.save_my_native_team_league_lineup(101,fixture,0,away_pairs);
+  if receipt->>'teamId' is distinct from mine->>'teamId' or receipt->'revision' is distinct from '1'::jsonb
+    or public.save_my_native_team_league_lineup(101,fixture,1,away_pairs) is distinct from receipt then
+    raise exception 'The second side did not get an independent idempotent receipt';
+  end if;
+  mine:=public.get_my_native_team_league_lineups(102);
+  if mine#>>'{fixtures,0,id}' is distinct from foreign_fixture::text
+    or mine#>'{fixtures,0,pairs}' is distinct from 'null'::jsonb
+    or mine#>'{fixtures,0,revision}' is distinct from '0'::jsonb then
+    raise exception 'A captain with the same team ID in two leagues received the wrong event scope';
+  end if;
+  receipt:=public.save_my_native_team_league_lineup(102,foreign_fixture,0,'[["3","4"],["3","4"]]');
+  if receipt->'eventId' is distinct from '102'::jsonb or receipt->'revision' is distinct from '1'::jsonb
+    or public.get_my_native_team_league_lineups(101)#>'{fixtures,0,pairs}' is distinct from away_pairs then
+    raise exception 'A submission in the second league affected the first league';
+  end if;
   perform set_config('lineup.email','home@example.invalid',true);
   mine:=public.get_my_native_team_league_lineups(101);
   if mine#>'{fixtures,0,pairs}' is distinct from updated_home
@@ -224,6 +239,44 @@ do $$begin
   end if;
 end $$;
 reset role;
+
+savepoint official_score;
+set local role authenticated;
+do $$
+declare
+  fixture uuid:='55555555-0000-4000-8000-000000000010';
+  official_games jsonb:='[
+    {"homePlayerIds":["1","2"],"awayPlayerIds":["3","4"],"sets":[[6,4],[6,2]]},
+    {"homePlayerIds":["1","2"],"awayPlayerIds":["3","4"],"sets":[[4,6],[2,6]]}
+  ]';
+  actor text; proposal jsonb; mine jsonb; published jsonb;
+begin
+  perform set_config('lineup.email','host@example.invalid',true);
+  proposal:=public.get_native_team_league_fixture_lineups(101,fixture);
+  perform public.manage_native_team_league(101,4,'save_result',jsonb_build_object('fixtureId',fixture,'games',official_games));
+  published:=public.get_public_native_team_league(101);
+  if published->'revision' is distinct from '5'::jsonb
+    or published#>'{fixtures,0,games}' is distinct from official_games or published::text like '%"pairs"%'
+    or public.get_native_team_league_fixture_lineups(101,fixture) is distinct from proposal then
+    raise exception 'Official scores and captain proposals were not kept independent';
+  end if;
+  foreach actor in array array['home','away'] loop
+    perform set_config('lineup.email',actor||'@example.invalid',true);
+    mine:=public.get_my_native_team_league_lineups(101)#>'{fixtures,0}';
+    if mine->>'id' is distinct from fixture::text or mine->'editable' is distinct from 'false'::jsonb
+      or mine->'pairs' is distinct from proposal->actor->'pairs'
+      or mine->'revision' is distinct from proposal->actor->'revision' then
+      raise exception 'Scoring did not lock the captain’s unchanged proposal';
+    end if;
+    begin
+      perform public.save_my_native_team_league_lineup(101,fixture,(mine->>'revision')::integer,mine->'pairs');
+      raise exception using errcode='XX000',message='An unchanged submission was accepted after official scoring';
+    exception when raise_exception then
+      if sqlerrm is distinct from 'Lineups close when the fixture starts or its result is recorded' then raise; end if;
+    end;
+  end loop;
+end $$;
+rollback to official_score;
 
 savepoint duplicate_identity;
 insert into public.players values (22,'Duplicate profile','HOME@example.invalid',false,'player');

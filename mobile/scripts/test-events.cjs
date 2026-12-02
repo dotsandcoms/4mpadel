@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const ts = require('typescript');
 const fs = require('node:fs');
 const vm = require('node:vm');
-function load(path, modules = {}) {
+function load(path, modules = {}, globals = {}) {
   const code = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };
-  vm.runInNewContext(code, { module, exports: module.exports, require: name => Object.hasOwn(modules, name) ? modules[name] : require(name), Date, Intl, Number, Set, Error, AbortController });
+  vm.runInNewContext(code, { module, exports: module.exports, require: name => Object.hasOwn(modules, name) ? modules[name] : require(name), Date, Intl, Number, Set, Error, AbortController, ...globals });
   return module.exports;
 }
 const { entryFee, isEarlyBirdActive, registrationState, registrationPaymentClosed, filterEvents, plainText } = load('src/lib/event-rules.ts');
@@ -220,6 +220,8 @@ test('native Teams, Fixtures and Standings render saved pairs, set scores and ex
   const Pressable = ({ children, accessibilityState }) => React.createElement('button', { 'aria-expanded': accessibilityState?.expanded }, children);
   const { NativeTeamLeague } = load('src/components/events/native-team-league.tsx', {
     'react-native': { View, Pressable, ScrollView: View, StyleSheet: { create: value => value } },
+    './native-captain-lineups': { NativeCaptainFixtures: ({ children }) =>
+      children(fixture => React.createElement('i', { 'data-fixture': fixture.id }), null) },
     './website-ui': { EventIcon: () => null, EventText: Text },
     '@/theme/tokens': load('src/theme/tokens.ts'),
     '@/lib/tournament-draw': { drawMatchWhen: () => 'Sun, 1 Nov 13:00 SAST' },
@@ -234,6 +236,9 @@ test('native Teams, Fixtures and Standings render saved pairs, set scores and ex
   assert.match(fixtures, /6–4 · 7–6/);
   assert.match(fixtures, /6–2 · 4–6 · 12–10/);
   assert.match(fixtures, /aria-expanded="true"/);
+  const later = render('Fixtures', { matchId: 'league-fixture-b' });
+  assert.match(later, /data-fixture="league-fixture-b"/);
+  assert.doesNotMatch(later, /data-fixture="league-fixture-a"/);
   assert.match(render('Standings'), /League standings.*North Club.*5 pts.*South Club.*0 pts/);
 });
 
@@ -364,9 +369,8 @@ test('private team requests preserve rostered revisions, reject stale saves and 
   assert.equal(await makeSignupApi().fetchMyLeagueRequest(registration, player, signal), null);
 });
 
-test('native team signup uses a compact searchable picker and requires a current team selection', async () => {
-  // Mount the signup card with the native controls replaced by inspectable nodes.
-  const cells = [], effects = [], saves = [];
+function nativeHookHost() {
+  const cells = [], effects = [];
   let index = 0;
   const changed = (before, after) => !before || after.some((value, i) => !Object.is(value, before[i]));
   const hooks = {
@@ -395,7 +399,33 @@ test('native team signup uses a compact searchable picker and requires a current
       });
     },
   };
-  const jsx = (type, props) => ({ type, props });
+  async function render(component) {
+    for (let renders = 0; renders < 6; renders++) {
+      index = 0;
+      const tree = component();
+      if (!effects.length) return tree;
+      effects.splice(0).forEach(effect => effect());
+      await flushNativeEffects();
+    }
+    throw new Error('Native fixture did not settle.');
+  }
+  return { hooks, render, unmount: () => cells.forEach(cell => cell?.cleanup?.()) };
+}
+
+const nativeJsx = (type, props) => ({ type, props });
+const flushNativeEffects = () => new Promise(resolve => setImmediate(resolve));
+const find = (node, type, matches) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.map(child => find(child, type, matches)).find(Boolean);
+    if (node.type === type && matches(node.props)) return node.props;
+    return find(node.props?.children, type, matches);
+  };
+
+test('native team signup uses a compact searchable picker and requires a current team selection', async () => {
+  // Mount the signup card with the native controls replaced by inspectable nodes.
+  const host = nativeHookHost(), saves = [];
+  const hooks = host.hooks;
+  const jsx = nativeJsx;
   const player = 'first-player';
   const { TeamLeagueRegistration } = load('src/components/events/team-league-registration.tsx', {
     react: hooks,
@@ -419,12 +449,6 @@ test('native team signup uses a compact searchable picker and requires a current
     './event-ui': { ActionButton: 'ActionButton' },
     './website-ui': { EventText: 'Text' },
   });
-  const find = (node, type, matches) => {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) return node.map(child => find(child, type, matches)).find(Boolean);
-    if (node.type === type && matches(node.props)) return node.props;
-    return find(node.props?.children, type, matches);
-  };
   const longNames = Array.from({ length: 16 }, (_, i) => ({
     id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
     name: `South African Coastal and Winelands Performance Padel Squad ${i + 1}`,
@@ -432,14 +456,7 @@ test('native team signup uses a compact searchable picker and requires a current
   const registration = { eventId: '41', open: true, teams: longNames };
   let current = registration;
   const render = async () => {
-    let tree;
-    do {
-      index = 0;
-      tree = TeamLeagueRegistration({ registration: current, published: false });
-      if (!effects.length) break;
-      effects.splice(0).forEach(effect => effect());
-      await new Promise(resolve => setImmediate(resolve));
-    } while (true);
+    const tree = await host.render(() => TeamLeagueRegistration({ registration: current, published: false }));
     return {
       pick: find(tree, 'SelectField', () => true),
       submit: find(tree, 'ActionButton', props => props.label === 'Request to join'),
@@ -479,4 +496,134 @@ test('native team signup uses a compact searchable picker and requires a current
   assert.ok(view.text('Pending approval'));
   assert.ok(view.text(last.name));
   assert.equal(view.pick, undefined);
+});
+
+test('native captain reviews and reloads an exact fixture, with read-only scores and account isolation', async () => {
+  const screen = nativeHookHost(), form = nativeHookHost();
+  let activeHooks = screen.hooks;
+  const hooks = Object.fromEntries(Object.keys(activeHooks).map(name => [name, (...args) => activeHooks[name](...args)]));
+  const api = load('src/lib/team-league-captain-lineups.ts');
+  const reads = [], writes = [];
+  const captainActor = 'captain-player';
+  const selected = { ...scoredLeagueFixture, id: 'upcoming-own-fixture', round: 2, startsAt: '2099-11-01T11:00:00Z', games: [] };
+  const other = { ...selected, id: 'unrelated-fixture', homeTeamId: 'c', awayTeamId: 'd' };
+  const locked = { ...scoredLeagueFixture, startsAt: '2099-10-01T11:00:00Z' };
+  const season = { ...leagueSeason, rules: { ...leagueSeason.rules, gamesPerFixture: 1 }, fixtures: [locked, other, selected] };
+  const receiptFor = ({ id, round, startsAt, court }) => ({
+    id, round, startsAt, court, opponentName: 'South Club', editable: true, revision: 0, pairs: null,
+  });
+  let saved = receiptFor(selected);
+  const closed = { ...receiptFor(locked), revision: 1, pairs: [['101', '102']] };
+  let changeActor, now = Date.now();
+  class FixtureClock extends Date { static now() { return now; } }
+  const { NativeCaptainFixtures } = load('src/components/events/native-captain-lineups.tsx', {
+    react: hooks,
+    'react/jsx-runtime': { jsx: nativeJsx, jsxs: nativeJsx, Fragment: 'Fragment' },
+    'react-native': { View: 'View', StyleSheet: { create: value => value } },
+    'expo-router': { useFocusEffect: fn => hooks.useEffect(fn, [fn]) },
+    '@/lib/supabase': { supabase: { auth: {
+      getSession: async () => ({ data: { session: { user: { id: captainActor } } } }),
+      onAuthStateChange: callback => {
+        changeActor = id => callback('SIGNED_IN', { user: { id } });
+        return { data: { subscription: { unsubscribe() {} } } };
+      },
+    } } },
+    '@/lib/team-league-captain-lineups': {
+      ...api,
+      readVerifiedCaptainLineups: async (_client, snapshot, actor, signal) => {
+        reads.push({ eventId: snapshot.eventId, actor, signal });
+        return actor === captainActor ? {
+          eventId: '41', teamId: 'a', teamName: 'North Club', gamesPerFixture: 1,
+          roster: leagueSeason.teams[0].players, fixtures: [closed, saved],
+        } : null;
+      },
+      saveCaptainLineup: async (_client, captain, fixture, candidate, actor) => {
+        writes.push(JSON.parse(JSON.stringify([captain.eventId, fixture.id, fixture.revision, candidate, actor])));
+        if (writes.length === 1) throw new api.CaptainLineupConflict();
+        saved = { ...fixture, pairs: candidate, revision: fixture.revision + 1 };
+        return saved;
+      },
+    },
+    '@/components/select-field': { SelectField: 'SelectField' },
+    '@/lib/tournament-draw': { drawMatchWhen: () => 'Sun, 1 Nov 13:00 SAST' },
+    '@/theme/tokens': { lightBrand: {} },
+    './event-ui': { ActionButton: 'ActionButton' },
+    './website-ui': { EventText: 'Text' },
+  }, { Date: FixtureClock });
+  async function fixtureControls() {
+    activeHooks = screen.hooks;
+    return screen.render(() => NativeCaptainFixtures({ season, children: control => season.fixtures.map(control) }));
+  }
+  async function editor(host, index) {
+    const node = (await fixtureControls())[index];
+    activeHooks = host.hooks;
+    return host.render(() => node.type(node.props));
+  }
+  const button = (tree, label) => find(tree, 'ActionButton', props => props.label === label);
+  const field = (tree, label) => find(tree, 'SelectField', props => props.label === label);
+  const text = (tree, content) => find(tree, 'Text', props => props.children === content);
+
+  const fixtures = await fixtureControls();
+  assert.equal(fixtures[1], null);
+  assert.equal(fixtures[2].props.fixture.id, selected.id);
+  assert.equal(reads[0].eventId, 41);
+
+  const scoredForm = nativeHookHost();
+  let rendered = await editor(scoredForm, 0);
+  button(rendered, 'View captain line-up').onPress();
+  rendered = await editor(scoredForm, 0);
+  assert.ok(text(rendered, 'Your saved line-up'));
+  assert.equal(button(rendered, 'Review line-up'), undefined);
+  assert.equal(button(rendered, 'Submit line-up'), undefined);
+  scoredForm.unmount();
+
+  rendered = await editor(form, 2);
+  button(rendered, 'Choose captain line-up').onPress();
+  rendered = await editor(form, 2);
+  assert.equal(field(rendered, 'Game 1, player 1').searchable, true);
+  button(rendered, 'Use previous line-up').onPress();
+  rendered = await editor(form, 2);
+  assert.equal(field(rendered, 'Game 1, player 1').value, '101');
+  assert.deepEqual(Array.from(field(rendered, 'Game 1, player 2').options, option => option.value), ['102']);
+  assert.deepEqual(writes, []);
+  button(rendered, 'Review line-up').onPress();
+  rendered = await editor(form, 2);
+  assert.deepEqual(writes, []);
+  button(rendered, 'Submit line-up').onPress();
+  await flushNativeEffects();
+  rendered = await editor(form, 2);
+  assert.ok(text(rendered, 'The saved line-up changed. Reload before submitting.'));
+  assert.equal(button(rendered, 'Submit line-up'), undefined);
+  saved = { ...saved, revision: 1, pairs: [['102', '101']] };
+  button(rendered, 'Reload saved line-up').onPress();
+  await flushNativeEffects();
+  rendered = await editor(form, 2);
+  assert.equal(field(rendered, 'Game 1, player 1').value, '101');
+  assert.ok(button(rendered, 'Use saved pairs'));
+  button(rendered, 'Review line-up').onPress();
+  rendered = await editor(form, 2);
+  button(rendered, 'Submit line-up').onPress();
+  await flushNativeEffects();
+  rendered = await editor(form, 2);
+  assert.ok(text(rendered, 'Line-up submitted.'));
+  assert.deepEqual(writes, [
+    ['41', selected.id, 0, [['101', '102']], captainActor],
+    ['41', selected.id, 1, [['101', '102']], captainActor],
+  ]);
+  assert.equal(reads.length, 2);
+  button(rendered, 'Edit captain line-up').onPress();
+  rendered = await editor(form, 2);
+  now = Date.parse(selected.startsAt);
+  button(rendered, 'Review line-up').onPress();
+  rendered = await editor(form, 2);
+  assert.ok(text(rendered, 'Line-ups are closed for this fixture.'));
+  assert.equal(button(rendered, 'Submit line-up'), undefined);
+  assert.equal(writes.length, 2);
+
+  changeActor('player-without-captain-access');
+  assert.deepEqual(await fixtureControls(), [null, null, null]);
+  assert.equal(reads[0].signal.aborted, true);
+  assert.deepEqual(reads.map(read => read.actor), [captainActor, captainActor, 'player-without-captain-access']);
+  screen.unmount();
+  assert.equal(reads.at(-1).signal.aborted, true);
 });

@@ -124,10 +124,17 @@ before(async () => {
                           || (args.p_search && player.name.toLowerCase().includes(args.p_search.toLowerCase())))};
                     }
                     if (name==='get_native_team_league_fixture_lineups') {
-                        if (window.kind!=='native-team-league-lineups') return {error:{code:'PGRST202',message:'Function missing'}};
+                        if (!['native-team-league-lineups','native-team-league-lineups-refresh'].includes(window.kind)) return {error:{code:'PGRST202',message:'Function missing'}};
                         const count=window.calls.filter(([rpc])=>rpc===name).length;
                         const data={eventId:71,fixtureId:captainFixtureId,home:{revision:2,pairs:[['301','302'],['302','305']]},
                             away:{revision:1,pairs:[['303','304'],['304','306']]}};
+                        if (window.kind==='native-team-league-lineups-refresh') {
+                            if (count===1) data.away=null;
+                            if (count===2) await new Promise(resolve=>{window.releaseCaptainRefresh=resolve;});
+                            if (count===3) return {error:{code:'42501',message:'Access denied'}};
+                            if (count>1) data.home={revision:3,pairs:[['301','305'],['302','305']]};
+                            return {data};
+                        }
                         if (count===1) data.fixtureId='00000000-0000-4000-8000-000000000072';
                         if (count===2) data.eventId=72;
                         if (count===3) data.away.pairs[1]=['304','305'];
@@ -621,7 +628,7 @@ before(async () => {
             }
             function Fixture({ kind }) {
                 if (kind.startsWith('native-team-league-')) {
-                    const host=['native-team-league-host','native-team-league-foreign','native-team-league-signup','native-team-league-signup-empty'].includes(kind);
+                    const host=['native-team-league-host','native-team-league-foreign','native-team-league-signup','native-team-league-signup-empty','native-team-league-lineups-refresh'].includes(kind);
                     const permissions=host ? { role:'org_owner', orgs:[{id:'org-a',name:'Fixture Club',member_role:'owner',status:'approved'}] }
                         : kind==='native-team-league-unassigned' ? { role:'custom',allowed_tabs:['event-mgmt'] } : {role:'super_admin'};
                     const route=kind==='native-team-league-platform' ? '/admin-preview/events'
@@ -642,7 +649,7 @@ before(async () => {
                         ].map(([id,round,homeTeamId,awayTeamId,time,court,durationMinutes])=>({id,round,homeTeamId,awayTeamId,
                             startsAt:'2035-01-21T'+time+':00.000000Z',court,durationMinutes,games:[]}));
                     }
-                    if (kind==='native-team-league-lineups' && !leagueSeason.fixtures.length) {
+                    if (kind.startsWith('native-team-league-lineups') && !leagueSeason.fixtures.length) {
                         leagueSeason.revision=6;
                         leagueSeason.state='published';
                         leagueSeason.rules.gamesPerFixture=2;
@@ -1335,6 +1342,69 @@ test('native team league rejects foreign captain receipts and prefills each revi
         await clickText(page, 'Save result', `${dialog} button`);
         await clickText(page, 'Done', `${dialog} button`);
 
+        const reads = await page.evaluate(() => window.calls.filter(([name]) => name === 'get_native_team_league_fixture_lineups'));
+        assert.deepEqual(reads, Array.from({length:4},()=>['get_native_team_league_fixture_lineups',
+            {p_event:71,p_fixture:'00000000-0000-4000-8000-000000000071'}]));
+        assert.deepEqual(await leagueCalls(page), [['manage_native_team_league',{
+            p_event:71,p_expected_revision:6,p_action:'save_result',p_data:{fixtureId:'00000000-0000-4000-8000-000000000071',games:[
+                {homePlayerIds:['301','302'],awayPlayerIds:['303','304'],sets:[[6,2],[6,4]]},
+                {homePlayerIds:['301','305'],awayPlayerIds:['304','306'],sets:[[2,6],[4,6]]},
+            ]},
+        }]]);
+    } finally { await page.close(); }
+});
+
+test('native team league refreshes late captain submissions without changing the organiser’s scorecard', async () => {
+    const page = await open('native-team-league-lineups-refresh');
+    const dialog = 'dialog.ap-league-dialog';
+    const panel = '[aria-label="Captain lineups"]';
+    const waitText = (selector, text) => page.waitForFunction((selector, text) =>
+        document.querySelector(selector)?.textContent.includes(text), { polling: 50 }, selector, text);
+    const input = label => `[aria-label="${label}"]`;
+    const change = (label, value) => setLeagueInput(page, input(label), value);
+    const value = label => page.$eval(input(label), node => node.value);
+    try {
+        await clickText(page, 'Enter result');
+        await waitText(panel, 'Awaiting captain lineup.');
+        await clickText(page, 'View West submission', `${panel} summary`);
+        await waitText(`${panel} details[open]`, 'Carla West & Morgan West');
+        for (const [field, selected] of [['Game 1 West player 1','301'],['Game 1 West player 2','302'],
+            ['Game 2 West player 1','301'],['Game 2 West player 2','305'],['Game 1 East player 1','306'],['Game 1 set 1 home score','6']]) {
+            await change(field, selected);
+        }
+
+        await clickText(page, 'Refresh captain lineups', `${panel} button`);
+        await page.waitForFunction(() => typeof window.releaseCaptainRefresh === 'function', { polling: 50 });
+        assert.equal(await page.$eval(panel, node => node.getAttribute('aria-busy')), 'true');
+        assert.equal(await page.$$eval(`${panel} button`, buttons => buttons.every(button => button.disabled)), true);
+        await waitText(`${panel} details[open]`, 'Carla West & Morgan West');
+        await page.evaluate(() => window.releaseCaptainRefresh());
+        await waitText(`${panel} details[open]`, 'Carla West & Jamie West');
+        await waitText(panel, 'Submission revision 3');
+        await waitText(panel, 'Submission revision 1');
+        assert.equal(await value('Game 1 West player 2'), '302');
+        assert.equal(await value('Game 1 East player 1'), '306');
+        assert.equal(await value('Game 1 set 1 home score'), '6');
+
+        await clickText(page, 'Refresh captain lineups', `${panel} button`);
+        await waitText(`${panel} [role=alert]`, 'Captain lineups could not be loaded.');
+        assert.equal(await page.$(`${panel} details`), null);
+        await clickText(page, 'Retry captain lineups', `${panel} button`);
+        await clickText(page, 'Use East captain lineup', `${panel} button`);
+        assert.equal(await value('Game 1 East player 1'), '303');
+        assert.equal(await value('Game 2 East player 2'), '306');
+        assert.equal(await value('Game 1 West player 2'), '302');
+        assert.equal(await value('Game 1 set 1 home score'), '6');
+        for (const [field, score] of [['1 set 1 away','2'],['1 set 2 home','6'],['1 set 2 away','4'],
+            ['2 set 1 home','2'],['2 set 1 away','6'],['2 set 2 home','4'],['2 set 2 away','6']]) {
+            await change(`Game ${field} score`, score);
+        }
+
+        await clickText(page, 'Review result', `${dialog} button`);
+        await waitText(dialog, 'Carla West & Morgan West vs Avery East & Jordan East');
+        assert.equal((await leagueCalls(page)).length, 0);
+        await clickText(page, 'Save result', `${dialog} button`);
+        await clickText(page, 'Done', `${dialog} button`);
         const reads = await page.evaluate(() => window.calls.filter(([name]) => name === 'get_native_team_league_fixture_lineups'));
         assert.deepEqual(reads, Array.from({length:4},()=>['get_native_team_league_fixture_lineups',
             {p_event:71,p_fixture:'00000000-0000-4000-8000-000000000071'}]));
