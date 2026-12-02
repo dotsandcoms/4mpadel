@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTeamLeagueStandings, getTeamLeagueFixtureResult, getTeamLeagueGameResult } from '../src/utils/nativeTeamLeagueStandings.js';
+import { prepareMatchResult } from '../src/utils/matchResult.js';
 
 const straightHome = [[6, 1], [7, 6]];
 const straightAway = [[4, 6], [0, 6]];
@@ -19,6 +20,26 @@ test('a league rubber follows terminal best-of-three scoring in bracket order', 
     assert.deepEqual(getTeamLeagueGameResult(contestedHome), { winner: 'home', homeSets: 2, awaySets: 1 });
     assert.deepEqual(getTeamLeagueGameResult(contestedAway), { winner: 'away', homeSets: 1, awaySets: 2 });
     assert.deepEqual(getTeamLeagueGameResult([[7, 5], [5, 7], [7, 6]]), { winner: 'home', homeSets: 2, awaySets: 1 });
+});
+
+test('the App and web league scorer agrees with the existing 4M scorer across set and decider scores', () => {
+    for (let home = 0; home <= 15; home++) {
+        for (let away = 0; away <= 15; away++) {
+            for (const sets of [[[home, away], [6, 4]], [[6, 4], [3, 6], [home, away]]]) {
+                let expected = null;
+                try {
+                    const result = prepareMatchResult({
+                        sets: sets.map(games => ({ games })),
+                        matchTiebreak: sets.length === 3 && Math.max(home, away) >= 10,
+                    });
+                    expected = { winner: result.winner === 1 ? 'home' : 'away', homeSets: result.summary[0], awaySets: result.summary[1] };
+                } catch {
+                    // The tournament scorer rejects partial and otherwise invalid sets.
+                }
+                assert.deepEqual(getTeamLeagueGameResult(sets), expected, JSON.stringify(sets));
+            }
+        }
+    }
 });
 
 test('partial sets, extra sets and malformed tiebreaks cannot win a rubber', () => {

@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const ts = require('typescript');
 const fs = require('node:fs');
 const vm = require('node:vm');
-function load(path) {
-  const code = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+function load(path, modules = {}) {
+  const code = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };
-  vm.runInNewContext(code, { module, exports: module.exports, require, Date, Intl, Number, Set, Error });
+  vm.runInNewContext(code, { module, exports: module.exports, require: name => Object.hasOwn(modules, name) ? modules[name] : require(name), Date, Intl, Number, Set, Error });
   return module.exports;
 }
 const { entryFee, isEarlyBirdActive, registrationState, registrationPaymentClosed, filterEvents, plainText } = load('src/lib/event-rules.ts');
@@ -154,4 +154,85 @@ test('calendar hides cancelled events in default upcoming and past lists but sup
     assert.equal(filterEvents(events, { ...filters, status: 'all' }, [], now).length, 2);
     assert.equal(events.length, 2);
   }
+});
+
+const leagueEvent = { id: 41, is_manual: true, is_league: true, is_visible: true, sanction_status: 'approved', registration_access: 'public' };
+const leagueGame = (sets) => ({ homePlayerIds: ['101', '102'], awayPlayerIds: ['103', '104'], sets });
+const scoredLeagueFixture = { id: 'league-fixture-a', round: 1, homeTeamId: 'a', awayTeamId: 'b', startsAt: '2026-11-01T11:00:00Z', court: 'Court 1',
+  games: [leagueGame([[6, 4], [7, 6]]), leagueGame([[6, 2], [4, 6], [12, 10]])] };
+const leagueSeason = {
+  eventId: 41, revision: 6, state: 'published',
+  teams: [
+    { id: 'a', name: 'North Club', captainId: '101', players: [{ id: '101', name: 'Avery' }, { id: '102', name: 'Jamie' }] },
+    { id: 'b', name: 'South Club', captainId: '103', players: [{ id: '103', name: 'Morgan' }, { id: '104', name: 'Lebo' }] },
+  ],
+  rules: { gamesPerFixture: 2, winPoints: 5, drawPoints: 1, lossPoints: 0 },
+  fixtures: [scoredLeagueFixture, { ...scoredLeagueFixture, id: 'league-fixture-b', round: 2, startsAt: null, court: null, games: [] }],
+};
+const makeLeagueApi = (data, error = null) => {
+  const calls = [];
+  const api = load('src/lib/native-team-league.ts', { './supabase': { supabase: {
+    rpc: async (name, args) => { calls.push([name, args.p_event]); return { data, error }; },
+  } } });
+  return { ...api, calls };
+};
+
+test('calendar and existing event links show native league labels only after a matching public receipt', async () => {
+  const api = makeLeagueApi(leagueSeason);
+  const exact = await api.fetchPublicNativeTeamLeague(leagueEvent);
+  assert.deepEqual(api.calls, [['get_public_native_team_league', '41']]);
+  assert.equal(exact.eventId, 41);
+  for (const [tab, league] of [['Players', 'Teams'], ['Draws', 'Fixtures'], ['Results', 'Standings']]) {
+    assert.equal(api.requestedEventDetailTab(tab, false), tab);
+    assert.equal(api.nativeLeagueSection(tab, exact), league);
+    assert.equal(api.nativeLeagueSection(tab, null), null);
+  }
+  assert.equal(api.requestedEventDetailTab(undefined, false), 'Overview');
+  assert.equal(api.requestedEventDetailTab(undefined, true), 'Draws');
+  assert.equal(api.nativeLeagueSection('Overview', exact), null);
+  const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
+  assert.match(screen, /leaguePublication\?\.routeId === id/);
+  assert.match(screen, /publishedLeague \? Promise\.resolve\(noTournamentDraw\) : fetchDrawStatus\(row/);
+  assert.match(screen, /league && leagueSection && <NativeTeamLeague/);
+  assert.match(screen, /!league && \(tab === 'Draws' \|\| tab === 'Results'\)/);
+});
+
+test('foreign, missing, draft, malformed and rejected receipts preserve the old event sections', async () => {
+  for (const value of [null, { ...leagueSeason, eventId: 99 }, { ...leagueSeason, state: 'draft' },
+    { ...leagueSeason, fixtures: [{ ...scoredLeagueFixture, homeTeamId: 'foreign' }] }]) {
+    const api = makeLeagueApi(value);
+    assert.equal(await api.fetchPublicNativeTeamLeague(leagueEvent), null);
+  }
+  assert.equal(await makeLeagueApi(null, { code: 'PGRST202' }).fetchPublicNativeTeamLeague(leagueEvent), null);
+  const api = makeLeagueApi(leagueSeason);
+  for (const fields of [{ is_manual: false }, { is_league: false }, { is_weekly: true }, { is_quick_event: true },
+    { is_visible: false }, { sanction_status: 'pending' }, { registration_access: 'code' }, { event_status: 'cancelled' }]) {
+    assert.equal(await api.fetchPublicNativeTeamLeague({ ...leagueEvent, ...fields }), null);
+  }
+  assert.deepEqual(api.calls, []);
+});
+
+test('native Teams, Fixtures and Standings render saved pairs, set scores and exact competition points', () => {
+  const React = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const View = ({ children }) => React.createElement('div', null, children);
+  const Text = ({ children, accessibilityLabel }) => React.createElement('span', { 'aria-label': accessibilityLabel }, children);
+  const Pressable = ({ children, accessibilityState }) => React.createElement('button', { 'aria-expanded': accessibilityState?.expanded }, children);
+  const { NativeTeamLeague } = load('src/components/events/native-team-league.tsx', {
+    'react-native': { View, Pressable, ScrollView: View, StyleSheet: { create: value => value } },
+    './website-ui': { EventIcon: () => null, EventText: Text },
+    '@/theme/tokens': load('src/theme/tokens.ts'),
+    '@/lib/tournament-draw': { drawMatchWhen: () => 'Sun, 1 Nov 13:00 SAST' },
+    '@/lib/native-team-league-standings': load('src/lib/native-team-league-standings.ts'),
+  });
+  const render = (section, extra) => renderToStaticMarkup(React.createElement(NativeTeamLeague, { season: leagueSeason, section, ...extra }));
+  assert.match(render('Teams'), /League teams.*North Club.*Avery.*Jamie.*South Club/);
+  const fixtures = render('Fixtures', { matchId: scoredLeagueFixture.id });
+  assert.match(fixtures, /League fixtures.*Round 1.*Round 2.*Court 1/);
+  assert.match(fixtures, /2–0/);
+  assert.match(fixtures, /Avery \/ Jamie.*Morgan \/ Lebo/);
+  assert.match(fixtures, /6–4 · 7–6/);
+  assert.match(fixtures, /6–2 · 4–6 · 12–10/);
+  assert.match(fixtures, /aria-expanded="true"/);
+  assert.match(render('Standings'), /League standings.*North Club.*5 pts.*South Club.*0 pts/);
 });
