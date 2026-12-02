@@ -7,6 +7,7 @@ import fs from 'fs';
 
 import { fileURLToPath } from 'url';
 import { rankedInAgeGroupLabel } from '../src/utils/playerRankingSelection.js';
+import { loadUniqueRankedinPlayers, normalizeRankedinPlayerId, rankedinProfilePlayerId, rankedinProfileUrl, updateLinkedRankedinPlayer } from './lib/rankedin-player-links.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
@@ -57,55 +58,6 @@ async function loginToRankedin(page) {
     }
 }
 
-async function findProfileUrl(page, name) {
-    try {
-        console.log(`Searching for ${name} via HP Players tab...`);
-        await page.goto("https://www.rankedin.com/en", { waitUntil: 'load', timeout: 60000 });
-        const searchInputSelector = 'input[placeholder*="Search Players"]';
-        await page.waitForSelector(searchInputSelector);
-
-        await page.click(searchInputSelector);
-        await page.type(searchInputSelector, name, { delay: 50 });
-
-        // Wait for modal tabs to appear
-        await page.waitForSelector('.v-tabs-bar__content .v-tab, .search-container .v-tab', { timeout: 10000 }).catch(() => { });
-
-        // Click on "Players" tab in the modal
-        await page.evaluate(() => {
-            const tabs = Array.from(document.querySelectorAll('.v-tabs-bar__content .v-tab, .search-container .v-tab, span'));
-            const playersTab = tabs.find(t => t.innerText && t.innerText.trim().toLowerCase() === 'players');
-            if (playersTab) playersTab.click();
-        });
-
-        // Wait for results to load
-        await page.waitForSelector('a[href*="/en/player/"]', { timeout: 10000 }).catch(() => { });
-
-        const profileUrl = await page.evaluate((name) => {
-            // Target links inside the search results area specifically if possible
-            const searchResults = document.querySelector('.search-container, .v-window-item') || document.body;
-            const links = Array.from(searchResults.querySelectorAll('a[href*="/en/player/"]'));
-
-            // Score items based on name matching
-            const n = name.toLowerCase().split(' ').filter(p => p.length > 2);
-            for (const l of links) {
-                const text = l.innerText.toLowerCase();
-                // Extremely strict: must contain at least parts of both first and last name if provided
-                if (n.every(part => text.includes(part))) {
-                    // Avoid systemic links like the header or the 'mark-stillerman' profile
-                    if (l.closest('header') || l.href.includes('mark-stillerman')) continue;
-                    return l.href;
-                }
-            }
-            return null;
-        }, name);
-
-        return profileUrl;
-    } catch (error) {
-        console.error(`Search failed for ${name}:`, error.message);
-        return null;
-    }
-}
-
 async function scrapePlayer(browser, player) {
     const page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 1200 });
@@ -113,22 +65,7 @@ async function scrapePlayer(browser, player) {
     console.log(`\n--- Working on: ${player.name} ---`);
 
     try {
-        let profileUrl = player.rankedin_profile_url;
-
-        if (!profileUrl) {
-            if (player.rankedin_id) {
-                console.log(`Using existing ID ${player.rankedin_id} for ${player.name}`);
-                profileUrl = `https://www.rankedin.com/en/player/${player.rankedin_id}`;
-            } else {
-                console.log(`URL missing for ${player.name}. Searching...`);
-                profileUrl = await findProfileUrl(page, player.name);
-                if (!profileUrl) {
-                    console.log(`Could not find profile for ${player.name}`);
-                    return;
-                }
-                console.log(`Found URL: ${profileUrl}`);
-            }
-        }
+        const profileUrl = rankedinProfileUrl(player.rankedinPlayerId, player.rankedin_profile_url);
 
         // 1. Visit Info
         console.log(`Navigating to info for ${player.name}: ${profileUrl}`);
@@ -144,7 +81,7 @@ async function scrapePlayer(browser, player) {
         const basics = await page.evaluate(() => {
             const h = document.body.innerText;
             // More robust ID matching to handle different formats or surrounding text
-            const ridMatch = h.match(/ID:\s*([A-Z0-9]+)/i) || h.match(/Player ID:\s*([A-Z0-9]+)/i);
+            const ridMatch = h.match(/\bID:\s*(R[0-9]{9})\b/i);
             const rid = ridMatch?.[1];
 
             const age = h.match(/Age:\s*(\d+)/i);
@@ -206,6 +143,11 @@ async function scrapePlayer(browser, player) {
                 skill: skillVal
             };
         });
+
+        if (normalizeRankedinPlayerId(basics.rid) !== player.rankedinPlayerId) {
+            console.warn(`Rankedin did not confirm the linked ID for ${player.name}; skipped.`);
+            return;
+        }
 
         // 2. Rankings
         let rankingUrl = profileUrl;
@@ -416,51 +358,26 @@ async function scrapePlayer(browser, player) {
                 finalLabel = `${selectedRanking.org} - ${selectedRanking.age_group || 'Open'}`;
                 console.log(`Selected ${selectedRanking.org} (${selectedRanking.age_group}) - Rank: ${finalRank}, Points: ${finalPoints}`);
             }
-        } else {
-            console.log("No rankings found in HTML. Trying API fallback...");
-            try {
-                const apiRes = await fetch(`https://api.rankedin.com/v1/Ranking/GetRankingsAsync?rankingId=15809&rankingType=3&ageGroup=82&weekFromNow=0&language=en&skip=0&take=50&query=${encodeURIComponent(player.name)}`);
-                const apiData = await apiRes.json();
-                const p = (apiData.Payload || []).find(x => x.Name.toLowerCase().includes(player.name.toLowerCase()));
-                if (p) {
-                    finalRank = p.Standing.toString();
-                    finalPoints = parseInt(p.ParticipantPoints?.Points) || 0;
-                    finalLabel = "SAPA RANKING - Men's Open"; // Default for API fallback
-                    console.log(`API Found - Rank: ${finalRank}, Points: ${finalPoints}`);
-                }
-            } catch (e) {
-                console.error("API Fallback Error:", e.message);
-            }
         }
 
-        const extractedRid = profileUrl.match(/(R\d+)/)?.[1] || player.rankedin_id || profileUrl.split('/').pop();
-
-        const updateData = {
-            age: basics.age || null,
-            match_form: basics.form || null,
-            rankedin_id: basics.rid || extractedRid,
-            rankedin_profile_url: profileUrl,
-            rank_label: finalRank,
-            points: finalPoints,
-            active_ranking_label: finalLabel
-        };
+        const updateData = { age: basics.age, match_form: basics.form };
         // Only overwrite skill when we actually scraped a value — never wipe a good rating.
         if (basics.skill) {
             updateData.skill_rating = parseFloat(basics.skill);
         }
         // Only overwrite rankings when we have real org-named rows (not placeholders).
-        if (rankings.length > 0 && rankings.some((r) => r.org && r.org.trim())) {
+        if (rankedinProfilePlayerId(page.url()) === player.rankedinPlayerId
+            && rankings.some((r) => r.org && r.org.trim())) {
             updateData.rankings = rankings;
+            updateData.rank_label = finalRank;
+            updateData.points = finalPoints;
+            updateData.active_ranking_label = finalLabel;
         }
 
-        if (player.id) {
-            const { error: updateError } = await supabase.from('players').update(updateData).eq('id', player.id);
-            if (updateError) {
-                console.error(`Failed to update ${player.name}:`, updateError.message);
-            } else {
-                console.log(`Updated ${player.name} in DB`);
-            }
-        }
+        const { data: updated, error } = await updateLinkedRankedinPlayer(supabase, player, updateData);
+        if (error) throw error;
+        if (updated) console.log(`Updated ${player.name} in DB`);
+        else console.warn(`${player.name}: Rankedin link changed during the run; skipped.`);
 
     } catch (error) {
         console.error(`Scrape failed for ${player.name}:`, error.message);
@@ -470,12 +387,15 @@ async function scrapePlayer(browser, player) {
 }
 
 async function run() {
+    const linkedPlayers = await loadUniqueRankedinPlayers(
+        supabase, 'rankedin_profile_url,preferred_ranking,active_ranking_label,category,age_group',
+    );
     const browser = await puppeteer.launch({ headless: "new", args: ['--no-sandbox', '--disable-setuid-sandbox'] });
     const authPage = await browser.newPage();
     await loginToRankedin(authPage);
     await authPage.close();
 
-    const filterPlayer = process.argv.includes('--player') ? process.argv[process.argv.indexOf('--player') + 1] : null;
+    const filterPlayer = process.argv.includes('--player') ? process.argv[process.argv.indexOf('--player') + 1]?.toLowerCase() : null;
 
     // --shard-index / --shard-count let the daily workflow split all approved
     // players across parallel runners so a full-population scrape (not just
@@ -485,41 +405,15 @@ async function run() {
     const shardIndex = shardIndexArg >= 0 ? Number(process.argv[shardIndexArg + 1]) : null;
     const shardCount = shardCountArg >= 0 ? Number(process.argv[shardCountArg + 1]) : null;
 
-    // Paginate — PostgREST defaults to max 1000 rows per request, so a single
-    // .select() silently drops newer approved players (e.g. Stefan Burger #1445
-    // at index ~1217 of 1225) and they never get a rankedin_id linked.
-    const pageSize = 1000;
-    let allPlayers = [];
-    let from = 0;
-    while (true) {
-        let query = supabase
-            .from('players')
-            .select('id, name, rankedin_profile_url, rankedin_id, preferred_ranking, active_ranking_label')
-            .eq('approved', true)
-            .order('id', { ascending: true })
-            .range(from, from + pageSize - 1);
-        if (filterPlayer) {
-            query = query.ilike('name', `%${filterPlayer}%`);
-        } else {
-            // Skip user 'brad elin' to avoid issues
-            query = query.not('name', 'ilike', '%brad elin%');
-        }
-
-        const { data: page, error: pageError } = await query;
-        if (pageError) throw pageError;
-        if (!page?.length) break;
-        allPlayers = allPlayers.concat(page);
-        if (page.length < pageSize) break;
-        from += pageSize;
-    }
-
-    let players = allPlayers;
+    let players = [...linkedPlayers.values()].filter(player => filterPlayer
+        ? player.name?.toLowerCase().includes(filterPlayer)
+        : !player.name?.toLowerCase().includes('brad elin'));
     if (shardIndex != null && shardCount) {
         players = players.filter((_, i) => i % shardCount === shardIndex);
     }
 
     if (players.length) {
-        console.log(`Starting sync for ${players.length} players (of ${allPlayers.length} approved)...`);
+        console.log(`Starting sync for ${players.length} players with unique Rankedin IDs...`);
         let current = 0;
         for (const p of players) {
             current++;
@@ -531,4 +425,4 @@ async function run() {
     await browser.close();
     console.log("Done.");
 }
-run();
+run().catch(error => { console.error(error); process.exitCode = 1; });

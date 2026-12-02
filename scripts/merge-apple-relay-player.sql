@@ -60,12 +60,15 @@ begin
     or exists (select 1 from public.event_registrations r where lower(relay.email) in
       (lower(r.email), lower(r.partner_email), lower(r.registered_by)))
     or exists (select 1 from public.payments p where lower(p.metadata->>'registrant_email') = lower(relay.email))
+    or exists (select 1 from public.player_push_tokens t where
+      (t.player_id = p_relay and lower(t.email) is distinct from lower(relay.email))
+      or (lower(t.email) = lower(relay.email) and t.player_id is not null and t.player_id <> p_relay))
     or exists (select 1 from messaging.accounts where user_id = relay_user.id and (rules_version is not null or suspended)) then
-    raise exception 'Review profile details, entries, payments or messaging before merging';
+    raise exception 'Review profile details, entries, payments, devices or messaging before merging';
   end if;
 
   perform pg_temp.require_no_player_merge_references('public.players', p_relay::text, array[
-    'public.player_profile_details', 'public.playtomic_profile_extractions', 'public.player_devices',
+    'public.player_profile_details', 'public.playtomic_profile_extractions', 'public.player_devices', 'public.player_push_tokens',
     'messaging.accounts'
   ]::regclass[]);
   perform pg_temp.require_no_player_merge_references('messaging.accounts', relay_user.id::text, '{}'::regclass[]);
@@ -94,6 +97,8 @@ begin
     select 1 from public.player_devices d where d.email = original.email and d.fingerprint = r.fingerprint
   );
   update public.player_devices set email = original.email, player_id = p_original where player_id = p_relay;
+  update public.player_push_tokens set email = original.email, player_id = p_original
+    where lower(email) = lower(relay.email) and (player_id = p_relay or player_id is null);
 
   if exists (select 1 from messaging.accounts where user_id = original_user.id) then
     delete from messaging.accounts where user_id = relay_user.id;
