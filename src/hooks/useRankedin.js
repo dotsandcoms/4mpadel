@@ -5,6 +5,9 @@ import { areRankedinResultsPublished, rankedinWinnersFromStandings } from '../ut
 import { publicRankedinClasses, publicRankedinMatches, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { rankedinLeaderboardCacheKey } from '../utils/rankedinLeaderboardCache.js';
 import { SAPA_FALLBACK_RANKEDIN, fetchDefaultFederationRankedinConfig } from '../utils/federation';
+import {
+    readSapaMainRankingEdition, sapaMainRankingCategory, SapaMainRankingRpcUnavailable, toSapaMainRankedinRows,
+} from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 
 // Rankedin API Base URL
 const API_BASE = 'https://api.rankedin.com/v1';
@@ -413,24 +416,37 @@ export const useRankedin = () => {
         }
     }, []);
 
-    /**
-     * Fetches the latest rankings for a specific type and age group.
-     * @param {number} rankingType 3 (Men), 4 (Women), 5 (Mixed)
-     * @param {number} ageGroup 82 (Men-Main), 83 (Women-Main), 84 (Mixed-Main)
-     * @param {number} take Number of players to fetch
-     * @returns {Promise<Array>} Array of ranked players
-     */
+    const getOrganisationRankingSnapshot = useCallback(async (rankingType, ageGroup, take = 10, rankingId = null, { signal } = {}) => {
+        const resolvedId = rankingId
+            ?? (await resolveRankedinOrgIds()).rankingsOrgId
+            ?? SAPA_FALLBACK_RANKEDIN.rankingsOrgId;
+        signal?.throwIfAborted();
+        const category = sapaMainRankingCategory(resolvedId, rankingType, ageGroup);
+        if (category) {
+            try {
+                const edition = await readSapaMainRankingEdition(supabase, category, take, signal);
+                signal?.throwIfAborted();
+                return { source: 'saved', edition: edition?.edition ?? null, rows: edition ? toSapaMainRankedinRows(edition) : [] };
+            } catch (error) {
+                if (!(error instanceof SapaMainRankingRpcUnavailable)) throw error;
+            }
+        }
+
+        signal?.throwIfAborted();
+        const providerTake = category ? Math.min(take, 1000) : take;
+        const data = await fetchWithCache(
+            `${API_BASE}/Ranking/GetRankingsAsync?rankingId=${resolvedId}&rankingType=${rankingType}&ageGroup=${ageGroup}&weekFromNow=0&language=en&skip=0&take=${providerTake}`,
+            { signal },
+        );
+        signal?.throwIfAborted();
+        return { source: 'provider', edition: null, rows: data.Payload || [] };
+    }, []);
+
     const getOrganisationRankings = useCallback(async (rankingType, ageGroup, take = 10, rankingId = null) => {
         setLoading(true);
         setError(null);
         try {
-            const resolvedId = rankingId
-                ?? (await resolveRankedinOrgIds()).rankingsOrgId
-                ?? SAPA_FALLBACK_RANKEDIN.rankingsOrgId;
-            const data = await fetchWithCache(
-                `${API_BASE}/Ranking/GetRankingsAsync?rankingId=${resolvedId}&rankingType=${rankingType}&ageGroup=${ageGroup}&weekFromNow=0&language=en&skip=0&take=${take}`
-            );
-            return data.Payload || [];
+            return (await getOrganisationRankingSnapshot(rankingType, ageGroup, take, rankingId)).rows;
         } catch (err) {
             console.error('Error fetching rankings:', err);
             setError(err.message);
@@ -438,7 +454,7 @@ export const useRankedin = () => {
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [getOrganisationRankingSnapshot]);
 
     /**
      * Fetches player profile info including statistics.
@@ -951,6 +967,7 @@ export const useRankedin = () => {
         getTournamentInfo,
         getTournamentStandings,
         getOrganisationRankings,
+        getOrganisationRankingSnapshot,
         getPlayerProfile,
         getPlayerEventsAsync,
         getTournamentWinners,

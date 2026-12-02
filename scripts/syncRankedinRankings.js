@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { rankedInAgeGroupLabel } from '../src/utils/playerRankingSelection.js';
 import { rankedinLeaderboardCacheRows } from '../src/utils/rankedinLeaderboardCache.js';
 import { fetchCountedResults, findResultRanking, needsResultsRefresh, mergeResultRanking, pointsDetailsUrl } from './lib/rankedin-results.mjs';
+import { collectSapaMainRankingEdition, publishSapaMainRankingEdition, sapaMainSourceCategory } from './lib/sapa-main-rankings.mjs';
 let syncFailures = 0;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -131,14 +132,32 @@ async function getValidAgeGroups(rankingId, type) {
 }
 
 
+async function fetchRankingPage(url) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`RankedIn returned HTTP ${response.status}.`);
+    return response.json();
+}
+
 async function syncCategory(rankingId, type, ageGroup, categoryName) {
     console.log(`\n--- Syncing ${categoryName} (Ranking ID: ${rankingId}) ---`);
-    const url = `https://api.rankedin.com/v1/Ranking/GetRankingsAsync?rankingId=${rankingId}&rankingType=${type}&ageGroup=${ageGroup}&weekFromNow=0&language=en&skip=0&take=1000`;
-
+    const pageUrl = (offset, take) => `https://api.rankedin.com/v1/Ranking/GetRankingsAsync?rankingId=${rankingId}&rankingType=${type}&ageGroup=${ageGroup}&weekFromNow=0&language=en&skip=${offset}&take=${take}`;
+    const url = pageUrl(0, 1000);
     try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-        const data = await res.json();
+        const sapaMain = sapaMainSourceCategory(rankingId, type, ageGroup);
+        let data;
+        if (sapaMain) {
+            const snapshot = await collectSapaMainRankingEdition(sapaMain, (offset, take) =>
+                fetchRankingPage(pageUrl(offset, take))
+            );
+            if (await publishSapaMainRankingEdition(supabase, snapshot)) {
+                console.log(`Published SAPA ${sapaMain} Main edition ${snapshot.edition} with ${snapshot.sourceCount} rows.`);
+            } else {
+                console.warn('Verified SAPA Main publisher unavailable. Continuing the existing cache refresh.');
+            }
+            data = snapshot.firstPage;
+        } else {
+            data = await fetchRankingPage(url);
+        }
         const cacheRows = rankedinLeaderboardCacheRows(url, data, new Date().toISOString());
         const players = data.Payload;
 
@@ -309,15 +328,17 @@ async function run() {
     for (const ranking of rankingsToSync) {
         console.log(`\n=== Discovering Categories for ${ranking.name} ===`);
         // Type 3 = Men, Type 4 = Women
-        const menAgeGroups = await getValidAgeGroups(ranking.id, 3);
-        console.log(`Found Men's Age Groups: ${menAgeGroups.join(', ')}`);
+        const menAgeGroups = new Set(await getValidAgeGroups(ranking.id, 3));
+        if (ranking.id === 15809) menAgeGroups.add(82);
+        console.log(`Found Men's Age Groups: ${[...menAgeGroups].join(', ')}`);
         
         for (const ageGroup of menAgeGroups) {
             await syncCategory(ranking.id, 3, ageGroup, `${ranking.name} Men's (Category ID ${ageGroup})`);
         }
 
-        const womenAgeGroups = await getValidAgeGroups(ranking.id, 4);
-        console.log(`Found Women's Age Groups: ${womenAgeGroups.join(', ')}`);
+        const womenAgeGroups = new Set(await getValidAgeGroups(ranking.id, 4));
+        if (ranking.id === 15809) womenAgeGroups.add(83);
+        console.log(`Found Women's Age Groups: ${[...womenAgeGroups].join(', ')}`);
         
         for (const ageGroup of womenAgeGroups) {
             await syncCategory(ranking.id, 4, ageGroup, `${ranking.name} Women's (Category ID ${ageGroup})`);

@@ -69,6 +69,7 @@ export type HomePlayer = {
   rank_label: string | null;
   points: number | null;
   sapa_main_label?: string | null;
+  rankings?: unknown;
   region: string | null;
   racket_brand: string | null;
   rankedin_id: string | null;

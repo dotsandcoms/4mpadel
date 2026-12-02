@@ -146,7 +146,7 @@ The composer can target an event's overview, draws or results. The queue keeps t
 
 The hosted worker and the three additive push migrations need a coordinated release and an authorised device check. No test broadcast went to a real account.
 
-The current source passed all 1,393 web tests and 917 mobile tests and the website and dedicated Admin builds. The multi-pool app milestone also compiled the local iOS and Android bundles. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, recruitment into empty teams, uneven pools, overlapping bookings, date changes before publication, exact captain submissions across events, concurrent line-up and scoring updates, completed player participation across pages, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
+The current source passed all 1,405 web tests and 922 mobile tests, the website and dedicated Admin builds, and the offline iOS and Android bundle exports. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, recruitment into empty teams, uneven pools, overlapping bookings, date changes before publication, exact captain submissions across events, concurrent line-up and scoring updates, completed player participation across pages, SAPA Main editions and exact player lookups, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
 
 ## Official player ranking awards for team leagues
 
@@ -154,14 +154,22 @@ The team tables use points for fixture wins, draws and losses. The current SAPA 
 
 New Admin’s Player participation report reads official scored pairs from a completed league at its reviewed revision. Staff can review each game by pool, round and fixture. The CSV records each player's appearance, pair slot, team, opponent, result and set scores under stable 4M IDs. The report can support an award review once the applicable policy is confirmed. It is confined to the authorised event manager and reads the saved score record.
 
-The current ranking sync writes up to 1,000 rows per Main category to the client cache keys. The verified-edition work needs to bind the SAPA men’s and women’s categories to a dated published cohort with exact player identities before making those sheets the common web and app source. Individual Best 8, All results and trophy histories still need comparable records for their own cutover. [Ranking sync worker](../scripts/syncRankedinRankings.js)
+## SAPA Main ranking editions
+
+The ranking sync validates the complete source count, edition date, organisation, category, player identities and standings order before publishing each SAPA Main edition to 4M. A failed or older update leaves the last verified edition available. The read-only check of the 30 November 2026 source validated 1,451 men's rows and 469 women's rows. The installed-client cache keys still receive their existing first-page payload. [Ranking sync worker](../scripts/syncRankedinRankings.js)
+
+The website and app ranking lists can show the full saved edition and its published date. SAPA federation previews read the first 40 rows. Home checks the dated ranking and both player IDs against one saved row before showing movement. The website and app retain their pre-migration reads when the relevant edition endpoint is missing.
+
+The hosted migration and first verified refresh are pending. RankedIn still supplies the imported national editions. Individual Best 8, All results and trophy histories need comparable records for their own cutover.
 
 ## Open work before cutover
+
+SAPA's 15 October programme names 4M as the system for 2027 tournament registration, payments, draws, schedules, results and rankings. It leaves a possible Bronze licence exemption subject to final confirmation. The tournament rollout still needs the detailed SAPA awards policy for larger draws and team leagues. [SAPA programme announcement](https://padeldigimag.com/sapa-communication/)
 
 | Area | Remaining work |
 | --- | --- |
 | Draws and timetable | Verify saved knockout swaps, organisation timetable scheduling across formats, organiser scoring, group progression and plate controls against the released RPC versions. |
-| Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placement and ranking records by provider ID and verify the public points sheet across web and mobile. |
+| Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placements and individual ranking records by provider ID. Seed and verify the hosted SAPA Main sheets across web and mobile. |
 | Finance and registrations | Verify transferred receipt attribution, the current-main partner checkout, saved-banking review and subaccount routing against approved test services before release. |
 | Other admin modules | Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
 | Provider migration | Populate and reconcile verified publications and entry lists event by event in an approved environment. Rehearse a complete native event with web and app participants. Reconcile player-history coverage against the original source. Archive Club League separately and continue migrating upcoming player activity and live ranking feeds. |

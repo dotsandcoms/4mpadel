@@ -3,25 +3,38 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as results from '../scripts/lib/rankedin-results.mjs';
+import * as sapaMain from '../scripts/lib/sapa-main-rankings.mjs';
 import { findPreferredRanking } from '../src/utils/playerRankingSelection.js';
 import { rankedinLeaderboardCacheRows } from '../src/utils/rankedinLeaderboardCache.js';
 
-const hit = { Name:'Adam Van Harte', RankedinId:'R000258011', Standing:1, Participant:{Id:201351}, ParticipantPoints:{Points:14320, RankingDate:'2026-10-19'} };
+const hit = {
+    Name: 'Adam Van Harte', RankedinId: 'R000258011', Standing: 1,
+    Participant: { Id: 201351, OrganisationRankingId: 15809, MatchTypeId: 3 },
+    ParticipantPoints: { RankingParticipantId: 201351, AgeGroup: 82, Points: 14320, RankingDate: '2026-10-19' },
+};
 const old = { org:'SAPA ranking', ranking_id:15809, age_group:'Men-Main', age_group_id:82, ranking_type:3, ranking_participant_id:201351, points:'12620', details:[{name:'Old edition',points:12620}], ranking_date:'2026-10-12', synced_at:new Date().toISOString() };
 const other = { org:'Club ranking', details:[{name:'Club win',place:1}] };
 
-function syncHarness({fail=false,leaderboard={Payload:[hit]}}={}) {
-    const updates=[], invalidations=[], cacheWrites=[];
+function syncHarness({ fail = false, leaderboard = { TotalCount: 1, Payload: [hit] }, publicationError = null } = {}) {
+    const updates=[], invalidations=[], cacheWrites=[], publications=[];
     const player={id:293, name:hit.Name, rankedin_id:hit.RankedinId, rankings:[old,other]};
     const query={select(){return this;},eq(){return this;},async maybeSingle(){return {data:player};},delete(){return {in:async(...args)=>{invalidations.push(args);return {};}};},update(patch){updates.push(patch);return {eq:async()=>({})};}};
     const cache = { ...query, async upsert(rows, options) { cacheWrites.push({ rows, options }); return {}; } };
     const source=fs.readFileSync(new URL('../scripts/syncRankedinRankings.js',import.meta.url),'utf8');
-    const code=source.slice(source.indexOf('async function syncCategory('),source.indexOf('async function run()'));
-    const context={...results,rankedinLeaderboardCacheRows,syncFailures:0,supabase:{from:table=>table==='rankedin_cache'?cache:query},shouldWriteFlatPoints:()=>true,rankedInAgeGroupLabel:()=> 'Men-Main',fetch:async()=>({ok:true,json:async()=>leaderboard}),console:{log(){},error(){}},Date,
+    const code=source.slice(source.indexOf('async function fetchRankingPage('),source.indexOf('async function run()'));
+    const supabase = {
+        from: table => table === 'rankedin_cache' ? cache : query,
+        async rpc(name, args) {
+            publications.push({ name, args, cacheWritesAtPublication: cacheWrites.length });
+            const { p_category: category, p_edition: edition, p_source_count: sourceCount } = args;
+            return { data: publicationError ? null : { category, edition, sourceCount }, error: publicationError };
+        },
+    };
+    const context={...results,...sapaMain,rankedinLeaderboardCacheRows,syncFailures:0,supabase,shouldWriteFlatPoints:()=>true,rankedInAgeGroupLabel:()=> 'Men-Main',fetch:async()=>({ok:true,json:async()=>leaderboard}),console:{log(){},error(){},warn(){}},Date,AbortSignal,
         fetchCountedResults:async()=>{if(fail)throw new Error('Provider unavailable');return [{name:'Nationals',points:2600},{name:'Other counted events',points:11720}];},
     };
     vm.createContext(context);vm.runInContext(code,context);
-    return {updates,invalidations,cacheWrites,context,run:()=>context.syncCategory(15809,3,82,'SAPA Main')};
+    return {updates,invalidations,cacheWrites,publications,context,run:()=>context.syncCategory(15809,3,82,'SAPA Main')};
 }
 
 test('interday sync updates headline and saved Best 8 in the same player write',async()=>{
@@ -47,13 +60,34 @@ test('interday sync publishes the same edition to installed and versioned leader
     assert.equal(rows[0].payload, rows[1].payload);
     assert.equal(rows[0].updated_at, rows[1].updated_at);
     assert.equal(options.onConflict, 'url');
+    const [publication] = h.publications;
+    assert.equal(publication.name, 'publish_sapa_main_ranking_edition');
+    assert.equal(publication.cacheWritesAtPublication, 0);
+    assert.equal(publication.args.p_edition, hit.ParticipantPoints.RankingDate);
+    assert.equal(publication.args.p_rows[0].providerId, hit.RankedinId);
+    assert.equal(publication.args.p_source_count, 1);
+});
+
+test('an unavailable publisher preserves the installed cache path but a stale edition cannot update it', async () => {
+    const beforeMigration = syncHarness({ publicationError: { code: 'PGRST202' } });
+    await beforeMigration.run();
+    assert.equal(beforeMigration.cacheWrites.length, 1);
+    assert.equal(beforeMigration.updates.length, 1);
+    assert.equal(beforeMigration.context.syncFailures, 0);
+
+    const stale = syncHarness({ publicationError: { code: '40001' } });
+    await stale.run();
+    assert.equal(stale.cacheWrites.length, 0);
+    assert.equal(stale.updates.length, 0);
+    assert.equal(stale.context.syncFailures, 1);
 });
 
 test('interday sync leaves the cached edition and player rows alone on an empty rollover response', async () => {
-    const h = syncHarness({ leaderboard: { Payload: [] } });
+    const h = syncHarness({ leaderboard: { TotalCount: 0, Payload: [] } });
     await h.run();
     assert.equal(h.cacheWrites.length, 0);
     assert.equal(h.updates.length, 0);
+    assert.equal(h.publications.length, 0);
     assert.equal(h.context.syncFailures, 1);
 });
 

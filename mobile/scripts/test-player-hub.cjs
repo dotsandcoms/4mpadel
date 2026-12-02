@@ -212,6 +212,18 @@ test('featured local ranks use national category and stable identity, not profil
  assert.ok(hub.rankedLocalPlayers(duplicate,[{name:'Same name',rank:1,points:1}],[]).every(p=>p.rank===null));
 });
 
+test('Spotlight uses exact unique IDs on a verified edition and suppresses unknown movement', () => {
+ const row = { rank: 1, name: 'Shared Name', rankedinId: 'R19', edition: '2026-11-30', points: 90, change: 0, changeKnown: false };
+ const profile = { id: '223', name: 'Profile display name differs', rankedin_id: 'r19', category: 'Men' };
+ const unlinked = { id: '224', name: row.name, category: 'Men' };
+ const rows = hub.rankedLocalPlayers([profile, unlinked], [row], []);
+ assert.equal(rows[0].rank, 1);
+ assert.equal(rows[0].rankChange, null);
+ assert.equal(rows[1].rank, null);
+ assert.ok(hub.rankedLocalPlayers([profile, { ...unlinked, rankedin_id: 'R19' }], [row], []).every(player => player.rank === null));
+ assert.equal(hub.rankedLocalPlayers([profile], [{ ...row, changeKnown: true }], [])[0].rankChange, 0);
+});
+
 test('a player listed in both national tables keeps the rank from their profile category',()=>{
  const directory=[
   {id:'403',name:'Debbie van Aswegen',rankedin_id:'R000337233',category:'Ladies Open (Pro/Elite)'},

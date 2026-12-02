@@ -1,4 +1,7 @@
 import { resolveSapaMainRanking } from '../../mobile/src/lib/sapa-main-ranking.ts';
+import {
+    isSapaRankingDate, readSapaMainRankingPlayer, SapaMainRankingRpcUnavailable,
+} from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import { rankedinLeaderboardCacheKey } from './rankedinLeaderboardCache.js';
 import { rankingRowKey, resolvePlayerRanking } from './playerRankingSelection.js';
 
@@ -15,7 +18,8 @@ export async function readSavedSapaMovement(client, player) {
     const playerId = providerId(player?.rankedin_id);
     const participant = participantId(main?.row.ranking_participant_id);
     const edition = main?.row.ranking_date;
-    if (!playerId || !participant || typeof edition !== 'string' || !Number.isFinite(Date.parse(edition))
+    if (!playerId || !participant || typeof edition !== 'string' || !isSapaRankingDate(edition.slice(0, 10))
+        || !Number.isFinite(Date.parse(edition))
         || main.rank == null || main.points == null || finiteNumber(player.rank_label) !== main.rank
         || finiteNumber(player.points) !== main.points) return null;
 
@@ -24,6 +28,13 @@ export async function readSavedSapaMovement(client, player) {
     if (player.preferred_ranking || player.active_ranking_label) {
         const active = resolvePlayerRanking(player);
         if (active.fallback || active.key !== rankingRowKey(main.row)) return null;
+    }
+
+    try {
+        const row = await readSapaMainRankingPlayer(client, main.gender, edition.slice(0, 10), playerId, participant);
+        return row && row.rank === main.rank && Math.round(row.points) === Math.round(main.points) ? row.change : null;
+    } catch (error) {
+        if (!(error instanceof SapaMainRankingRpcUnavailable)) return null;
     }
 
     const url = `https://api.rankedin.com/v1/Ranking/GetRankingsAsync?rankingId=15809&rankingType=${type}&ageGroup=${age}&weekFromNow=0&language=en&skip=0&take=1000`;

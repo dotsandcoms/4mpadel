@@ -1,7 +1,10 @@
 import { supabase } from '@/lib/supabase';
+import { resolveSapaMainRanking, type SapaPlayer } from './sapa-main-ranking';
+import { isSapaRankingDate, readSapaMainRankingEdition, readSapaMainRankingPlayer, SapaMainRankingRpcUnavailable,
+ SAPA_MAIN_RANKING_LIMIT, SAPA_MAIN_RANKINGS, sapaMainRankingCategory } from './sapa-main-ranking-edition';
 export const organisations = [{id:15809,label:'SAPA'},{id:16317,label:'Broll Pro Tour'},{id:16482,label:'SA Grand Tour'}];
 export const categoriesFor = (org:number) => org === 16482 ? [35,40,45,50,55].map((age,i)=>({id:`mo${age}`,label:`Men Over ${age}`,type:3,age:i+2})) : [{id:'men',label:'Men',type:3,age:82},{id:'ladies',label:'Women',type:4,age:83}];
-export type RankingPlayer = { rankedinId?:string; id:string; participantId:string; name:string; rank:number; points:number; change:number; changeKnown?:boolean; profile?:PlayerProfile };
+export type RankingPlayer = { rankedinId?:string; id:string; participantId:string; name:string; rank:number; points:number; change:number; changeKnown?:boolean; edition?:string; profile?:PlayerProfile };
 export type ResultRanking = {org?:string;ranking_id?:number;ranking_participant_id?:number|string;ranking_type?:number;age_group_id?:number;age_group?:string;match_type?:string;details?:PointResult[]};
 type PlayerProfile = {id:string;name:string;rankedin_id?:string|null;image_url?:string;home_club?:string;nationality?:string;rankings?:ResultRanking[]};
 export type PointResult = {date:string;name:string;class:string;place:string;event_type:string;points:number;eventId?:string};
@@ -14,7 +17,20 @@ async function rankedin(path:string, acceptsCache: (payload: any) => boolean = (
  catch(error){if(cache?.payload)return cache.payload;throw error;} finally{clearTimeout(timer);}
 }
 export function normalizeRankings(payload:any[]):RankingPlayer[]{return payload.filter(x=>x.Name).map(x=>({rankedinId:x.RankedinId == null ? undefined : String(x.RankedinId),id:String(x.Participant?.Id||x.RankedinId||x.Name),participantId:String(x.Participant?.Id||x.ParticipantPoints?.RankingParticipantId||''),name:x.Name,rank:Number(x.Standing),points:Number(x.ParticipantPoints?.Points||0),change:Number(x.StandingDiff||0),changeKnown:x.StandingDiff!=null&&String(x.StandingDiff).trim()!==''&&Number.isFinite(Number(x.StandingDiff))}));}
-export async function fetchRankings(org:number,category:ReturnType<typeof categoriesFor>[number]){
+export async function fetchRankings(org: number, category: ReturnType<typeof categoriesFor>[number], signal?: AbortSignal) {
+ const main = sapaMainRankingCategory(org, category.type, category.age);
+ if (main) {
+  try {
+   const saved = await readSapaMainRankingEdition(supabase, main, SAPA_MAIN_RANKING_LIMIT, signal);
+   return saved?.rows.map((row): RankingPlayer => ({
+    rankedinId: row.providerId, id: row.participantId, participantId: row.participantId,
+    name: row.name, rank: row.rank, points: row.points, change: row.change ?? 0,
+    changeKnown: row.change !== null, edition: saved.edition,
+   })) ?? [];
+  } catch (error) {
+   if (signal?.aborted || !(error instanceof SapaMainRankingRpcUnavailable)) throw error;
+  }
+ }
  const data=await rankedin(`Ranking/GetRankingsAsync?rankingId=${org}&rankingType=${category.type}&ageGroup=${category.age}&weekFromNow=0&language=en&skip=0&take=1000`);
  if(!Array.isArray(data?.Payload))throw new Error('Rankings are temporarily unavailable. Please try again.');
  return normalizeRankings(data.Payload);
@@ -36,7 +52,7 @@ export function attachRankingProfiles(players: RankingPlayer[], profiles: Player
  }
  return players.map(player => {
   const id = player.rankedinId?.trim().toUpperCase();
-  const matches = id ? linked.get(id) : names.get(player.name.trim().toLocaleLowerCase());
+  const matches = id ? linked.get(id) : player.edition ? undefined : names.get(player.name.trim().toLocaleLowerCase());
   return { ...player, profile: matches?.length === 1 ? matches[0] : undefined };
  });
 }
@@ -100,8 +116,9 @@ export async function resolveResultIdentity(ranking: ResultRanking, rankedinId?:
  if (!org) throw new Error('Full results are not linked to this ranking yet.');
  const type = ranking.ranking_type ?? (/women|ladies/i.test(ranking.age_group || '') ? 4 : 3);
  const rows = await fetchRankings(org, { id: 'results', label: 'Results', type, age });
- const row = rows.find(player => player.rankedinId === rankedinId);
- if (!row || !/^[1-9]\d*$/.test(row.participantId)) throw new Error('Full results are not linked to this ranking yet.');
+ const rowsForPlayer = rows.filter(player => player.rankedinId?.trim().toUpperCase() === rankedinId.trim().toUpperCase());
+ const [row] = rowsForPlayer;
+ if (rowsForPlayer.length !== 1 || !/^[1-9]\d*$/.test(row.participantId)) throw new Error('Full results are not linked to this ranking yet.');
  return { participant: row.participantId, age };
 }
 
@@ -149,24 +166,58 @@ export async function fetchTournamentWins(player: RankingPlayer): Promise<Trophy
  return Array.from(groups, ([tier, events]) => ({ tier, count: events.length, events }));
 }
 
-/** Match movement to the displayed national rank; never substitute another player. */
-export async function fetchHomeRankingChange(player: { rankedin_id: string | null; rank_label: string | null; category: string | null; sapa_main_label?: string | null }): Promise<number | null> {
- if (!player.rankedin_id || !player.rank_label || player.rank_label === 'Unranked') return null;
- const women = player.sapa_main_label === 'SAPA Women-Main' || /women|woman|ladies|lady|female/i.test(player.category || '');
- const categories = categoriesFor(15809);
- const ordered = women ? [categories[1]] : [categories[0]];
- for (const category of ordered) {
-  try {
-   const data = await rankedin(`Ranking/GetRankingsAsync?rankingId=15809&rankingType=${category.type}&ageGroup=${category.age}&weekFromNow=0&language=en&skip=0&take=1000`, payload => {
-    const cachedPlayer = payload?.Payload?.find((item: any) => String(item.RankedinId) === String(player.rankedin_id));
-    // Cache timestamps can be fresh while the underlying ranking edition is old.
-    return cachedPlayer != null && Number(cachedPlayer.Standing) === Number(player.rank_label);
-   });
-   const row = Array.isArray(data?.Payload) ? data.Payload.find((item: any) => String(item.RankedinId) === String(player.rankedin_id)) : null;
-   if (!row || Number(row.Standing) !== Number(player.rank_label)) continue;
-   const change = row.StandingDiff;
-   return change != null && String(change).trim() !== '' && Number.isFinite(Number(change)) ? Number(change) : null;
-  } catch { /* Movement is optional; the rest of the home card remains available. */ }
+type HomeSapaPlayer = SapaPlayer & {
+ rankedin_id: string | null; rank_label: string | null; points?: number | null;
+ sapa_main_label?: string | null;
+};
+
+function homeEditionDate(value: unknown): string | null {
+ if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return null;
+ const date = value.slice(0, 10);
+ return isSapaRankingDate(date) ? date : null;
+}
+
+/** Match movement to the exact saved edition and player on the Home card. */
+export async function fetchHomeRankingChange(player: HomeSapaPlayer): Promise<number | null> {
+ const providerId = player.rankedin_id?.trim().toUpperCase();
+ const main = resolveSapaMainRanking(player);
+ if (!providerId || !/^R[0-9]+$/.test(providerId) || !main) return null;
+ const { rank, points, row } = main;
+ if (rank == null || rank !== Number(player.rank_label) || points == null || points !== player.points
+  || (player.sapa_main_label && player.sapa_main_label !== main.label)) return null;
+ const participantId = String(row.ranking_participant_id ?? '');
+ const category = sapaMainRankingCategory(String(row.ranking_id ?? ''), String(row.ranking_type ?? ''), String(row.age_group_id ?? ''));
+ const edition = homeEditionDate(row.ranking_date);
+ if (!category || category !== main.gender || !edition || !/^[1-9]\d{0,18}$/.test(participantId)) return null;
+
+ try {
+  const saved = await readSapaMainRankingPlayer(supabase, category, edition, providerId, participantId);
+  return saved && saved.rank === rank && Math.round(saved.points) === Math.round(points) ? saved.change : null;
+ } catch (error) {
+  if (!(error instanceof SapaMainRankingRpcUnavailable)) return null;
  }
- return null;
+
+ // Older backends can still resolve the same dated player from the legacy source.
+ const { rankingType, ageGroup } = SAPA_MAIN_RANKINGS[category];
+ const exact = (payload: any) => {
+  if (!Array.isArray(payload?.Payload)) return null;
+  const matches = payload.Payload.filter((candidate: any) =>
+   typeof candidate?.RankedinId === 'string' && candidate.RankedinId.trim().toUpperCase() === providerId);
+  if (matches.length !== 1) return null;
+  const [candidate] = matches;
+  const totals = candidate.ParticipantPoints;
+  const ids = [candidate.Participant?.Id, totals?.RankingParticipantId].filter(id => id != null);
+  const rawPoints = totals?.Points;
+  return ids.length > 0 && ids.every(id => String(id) === participantId)
+   && homeEditionDate(totals?.RankingDate) === edition && Number(candidate.Standing) === rank
+   && rawPoints != null && String(rawPoints).trim() !== '' && Math.round(Number(rawPoints)) === Math.round(points) ? candidate : null;
+ };
+ try {
+  const payload = await rankedin(`Ranking/GetRankingsAsync?rankingId=15809&rankingType=${rankingType}&ageGroup=${ageGroup}&weekFromNow=0&language=en&skip=0&take=1000`,
+   value => exact(value) != null);
+  const change = exact(payload)?.StandingDiff;
+  return change != null && String(change).trim() !== '' && Number.isSafeInteger(Number(change)) ? Number(change) : null;
+ } catch {
+  return null;
+ }
 }

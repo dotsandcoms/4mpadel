@@ -1,5 +1,24 @@
 const test=require('node:test');const assert=require('node:assert/strict');const ts=require('typescript');const fs=require('node:fs');const vm=require('node:vm');
-function load(cache,live,calendar={data:[]}){const module={exports:{}};const code=ts.transpileModule(fs.readFileSync('src/lib/rankings.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const query={select(){return this},eq(){return this},async maybeSingle(){return {data:cache}}};vm.runInNewContext(code,{module,exports:module.exports,require:()=>({supabase:{from:table=>table==='calendar'?{select:async()=>calendar}:query}}),fetch:live,AbortController,setTimeout,clearTimeout,Date});return module.exports;}
+function source(path) {
+ return ts.transpileModule(fs.readFileSync(path, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+ }).outputText;
+}
+const editionModule = {};
+vm.runInNewContext(source('src/lib/sapa-main-ranking-edition.ts'), { exports: editionModule, Date });
+function load(cache, live, calendar = { data: [] }, rpc = async () => ({ error: { code: 'PGRST202' } })) {
+ const module = { exports: {} };
+ const query = { select() { return this; }, eq() { return this; }, async maybeSingle() { return { data: cache }; } };
+ const modules = {
+  './sapa-main-ranking-edition': editionModule,
+  '@/lib/supabase': { supabase: { rpc, from: table => table === 'calendar' ? { select: async () => calendar } : query } },
+ };
+ vm.runInNewContext(source('src/lib/rankings.ts'), {
+  module, exports: module.exports, require: name => modules[name],
+  fetch: live, AbortController, setTimeout, clearTimeout, Date,
+ });
+ return module.exports;
+}
 const fixture={Payload:[{Name:'One Player',Standing:19,StandingDiff:-2,Participant:{Id:1234},ParticipantPoints:{Points:2692}}]};
 test('empty fresh cache does not hide live standings',async()=>{let calls=0;const api=load({payload:{Payload:[]},updated_at:new Date().toISOString()},async()=>{calls++;return{ok:true,json:async()=>fixture}});const rows=await api.fetchRankings(15809,api.categoriesFor(15809)[0]);assert.equal(calls,1);assert.equal(rows[0].rank,19);assert.equal(rows[0].change,-2);assert.equal(rows[0].participantId,'1234');});
 test('malformed service response is an error, not an empty league',async()=>{const api=load(null,async()=>({ok:true,json:async()=>({error:'Unavailable'})}));await assert.rejects(api.fetchRankings(15809,api.categoriesFor(15809)[0]),/temporarily unavailable/);});
@@ -23,6 +42,62 @@ test('unknown or unchanged ranking movement is distinct from a real move',()=>{
  ]);
  assert.equal(rows[0].changeKnown,false);assert.equal(rows[1].changeKnown,true);assert.equal(rows[1].change,0);
  assert.equal(rows[2].change,3);assert.equal(rows[3].change,-1);
+});
+
+const makeRow = i => ({ providerId: `R${String(i).padStart(9, '0')}`, participantId: String(2000 + i),
+ name: `Published player ${i}`, rank: i === 2 ? 1 : i, points: 2000 - i, change: i === 1 ? 0 : null });
+const makeEdition = (category, rows) => ({ category, edition: '2026-11-30',
+ verifiedAt: '2026-12-02T08:00:00Z', sourceCount: rows.length, rows });
+
+test('SAPA reads the complete stored edition, preserving ties, points and known zero movement', async () => {
+ const publicRows = Array.from({ length: 1001 }, (_, i) => makeRow(i + 1));
+ const calls = [];
+ const api = load(null, async () => assert.fail('unexpected provider lookup'), undefined, async (name, args) => {
+  calls.push([name, { ...args }]);
+  return { data: makeEdition('men', publicRows), error: null };
+ });
+ const board = await api.fetchRankings(15809, api.categoriesFor(15809)[0]);
+ assert.deepEqual(calls, [['get_public_sapa_main_ranking_edition', { p_category: 'men', p_take: 10000 }]]);
+ assert.equal(board.length, 1001);
+ assert.deepEqual(Array.from(board.slice(0, 2), row => [row.rank, row.change, row.changeKnown]), [[1, 0, true], [1, 0, false]]);
+ assert.equal(board[1000].edition, '2026-11-30');
+ assert.equal(board[1000].participantId, '3001');
+ const exact = await api.resolveResultIdentity({ ranking_id: 15809, ranking_type: 3, age_group_id: 82 }, 'r000001001');
+ assert.equal(exact.participant, '3001');
+});
+
+test('SAPA respects authoritative empty and rejects foreign or failed editions without live fallback', async () => {
+ let liveReads = 0;
+ const live = async () => { liveReads++; return { ok: true, json: async () => fixture }; };
+ for (const value of [
+  { data: null, error: null },
+  { data: makeEdition('men', [makeRow(1)]), error: null }, // Requested women.
+  { data: null, error: { code: '42501' } },
+ ]) {
+  const api = load(null, live, undefined, async () => value);
+  const request = api.fetchRankings(15809, api.categoriesFor(15809)[1]);
+  if (value.error || value.data) await assert.rejects(request, /verified SAPA Main rankings|Invalid SAPA Main ranking edition/);
+  else assert.equal((await request).length, 0);
+ }
+ assert.equal(liveReads, 0);
+});
+
+test('the exact missing-RPC error keeps installed compatibility and other organisations keep their own source', async () => {
+ const urls = [], rpcCalls = [];
+ const api = load(null, async url => {
+  urls.push(url);
+  return { ok: true, json: async () => fixture };
+ }, undefined, async (name, args) => {
+  rpcCalls.push([name, args.p_category]);
+  return { data: null, error: { code: '42883' } };
+ });
+ await api.fetchRankings(15809, api.categoriesFor(15809)[1]);
+ await api.fetchRankings(16317, api.categoriesFor(16317)[0]);
+ await api.fetchRankings(16482, api.categoriesFor(16482)[4]);
+ assert.deepEqual(rpcCalls, [['get_public_sapa_main_ranking_edition', 'women']]);
+ assert.match(urls[0], /rankingId=15809&rankingType=4&ageGroup=83/);
+ assert.match(urls[1], /rankingId=16317&rankingType=3&ageGroup=82/);
+ assert.match(urls[2], /rankingId=16482&rankingType=3&ageGroup=6/);
 });
 
 const pointPayload = rows => ({ ParticipantWithPoints: { EventPoints: { Payload: rows } } });

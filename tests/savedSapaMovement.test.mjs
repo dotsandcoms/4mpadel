@@ -14,9 +14,13 @@ const player = { name: 'Same Name', rankedin_id: providerId, gender: 'male', ran
 const result = { Name: 'Saved Name', RankedinId: providerId, Participant: { Id: 7315 },
     ParticipantPoints: { RankingDate: date, Points: 450.4 }, Standing: 11, StandingDiff: -2 };
 
-function cache(rows, error = null) {
+function cache(rows, error = null, response = { data: null, error: { code: 'PGRST202' } }) {
     const reads = [];
-    return { reads, client: { from(relation) {
+    const requests = [];
+    return { reads, requests, client: { async rpc(method, arguments_) {
+        requests.push([method, arguments_]);
+        return response;
+    }, from(relation) {
         return {
             select(fields) { assert.equal(fields, 'payload'); return this; },
             eq(column, key) { reads.push([relation, column, key]); return this; },
@@ -27,7 +31,7 @@ function cache(rows, error = null) {
 
 const cacheKey = (type, age) => `https://api.rankedin.com/v1/Ranking/GetRankingsAsync?rankingId=15809&rankingType=${type}&ageGroup=${age}&weekFromNow=0&language=en&skip=0&take=1000&_4m_cache_version=2`;
 
-test('Home movement reads the trusted SAPA Main edition and matches exact provider and ranking participant IDs', async () => {
+test('Home movement reads the trusted SAPA Main cache before the RPC is installed', async () => {
     const sameName = { ...result, Name: player.name, RankedinId: 'R000000124', StandingDiff: 99 };
     const fixture = cache([sameName, result]);
     assert.equal(await readSavedSapaMovement(fixture.client, player), -2);
@@ -42,6 +46,7 @@ test('an out-of-date rank, missing provenance or incompatible active ranking ear
         { ...player, points: 451 },
         { ...player, rankedin_id: '' },
         { ...player, rankings: [{ ...main, ranking_date: null }] },
+        { ...player, rankings: [{ ...main, ranking_date: '2026-11-31T00:00:00' }] },
         { ...player, rankings: [{ ...main, ranking_participant_id: null }] },
         { ...player, rankings: [{ ...main, ranking_id: null }] },
         { ...player, preferred_ranking: 'Club|Men-Main|Men-Doubles',
@@ -50,6 +55,7 @@ test('an out-of-date rank, missing provenance or incompatible active ranking ear
         const fixture = cache([result]);
         assert.equal(await readSavedSapaMovement(fixture.client, data), null);
         assert.deepEqual(fixture.reads, []);
+        assert.deepEqual(fixture.requests, []);
     }
 });
 
@@ -78,7 +84,32 @@ test('the women’s badge queries only the women’s national category', async (
     }] };
     const fixture = cache([result]);
     assert.equal(await readSavedSapaMovement(fixture.client, women), -2);
+    assert.equal(fixture.requests[0][1].p_category, 'women');
     assert.deepEqual(fixture.reads, [['rankedin_cache', 'url', cacheKey(4, 83)]]);
+});
+
+test('Home movement looks up one official SAPA row for exact identities and the saved date', async () => {
+    const row = { providerId, participantId: '7315', name: 'Saved Name', rank: 11, points: 450.4, change: 0 };
+    const fixture = cache([result], null, { data: row, error: null });
+    assert.equal(await readSavedSapaMovement(fixture.client, { ...player, rankings: [{ ...main, ranking_date: date + 'T00:00:00' }] }), 0);
+    assert.deepEqual(fixture.requests, [['get_public_sapa_main_ranking_player', {
+        p_category: 'men', p_edition: date, p_provider_id: providerId, p_participant_id: '7315',
+    }]]);
+    assert.deepEqual(fixture.reads, []);
+
+    for (const response of [
+        { data: null, error: null },
+        { data: null, error: { code: '42501' } },
+        { data: { ...row, change: null }, error: null },
+        { data: { ...row, providerId: 'R12345' }, error: null },
+        { data: { ...row, participantId: '12345' }, error: null },
+        { data: { ...row, rank: 12 }, error: null },
+        { data: { ...row, points: 450.5 }, error: null },
+    ]) {
+        const mismatch = cache([result], null, response);
+        assert.equal(await readSavedSapaMovement(mismatch.client, player), null);
+        assert.deepEqual(mismatch.reads, []);
+    }
 });
 
 test('Hero renders the saved movement and clears old browser-only badges', () => {
