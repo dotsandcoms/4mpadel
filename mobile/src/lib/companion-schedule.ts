@@ -30,7 +30,8 @@ function endOfDay(time: number | null) {
 export function makeCompanionSchedule(bundle: HomeBundle, now = Date.now()): CompanionSchedule {
   const events: CompanionItem[] = bundle.upcomingSchedule.map(e => {
     const date = companionDate(e.start_date);
-    const token = String(e.slug || e.id);
+    const participation = e.participation;
+    const token = participation?.eventId || String(e.slug || e.id);
     const pending = bundle.pending.some(p => p.kind === 'payment' && (p.eventId === e.id || p.path.split(/[/?#]/).includes(token)));
     return { id: `event-${e.id}`, kind: 'event', title: e.event_name || 'Padel event', subtitle: e.city || '',
       imageUrl: e.custom_image_url || e.poster_image_url || e.image_url || null,
@@ -38,8 +39,9 @@ export function makeCompanionSchedule(bundle: HomeBundle, now = Date.now()): Com
       registrationClosesAt: companionDate(e.registration_closes_at).time,
       venue: e.venue || '', court: '', startAt: date.time, allDay: date.allDay,
       expiresAt: endOfDay(companionDate(e.end_date || e.start_date).time),
-      status: pending ? 'Payment pending' : e.isPaid ? 'Entry paid' : e.isRegistered ? 'Registered' : 'Saved event',
-      path: `/events/${encodeURIComponent(token)}` };
+      status: participation?.status === 'pending' ? 'Team request pending'
+        : pending ? 'Payment pending' : e.isPaid ? 'Entry paid' : participation?.kind === 'league' ? 'Team confirmed' : e.isRegistered ? 'Registered' : 'Saved event',
+      path: `/events/${encodeURIComponent(token)}${participation?.status === 'pending' ? '?signup=1' : ''}` };
   });
   const matches: CompanionItem[] = bundle.upcomingMatches.map(m => {
     const info = m.Info || {};

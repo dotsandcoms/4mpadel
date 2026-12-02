@@ -28,13 +28,14 @@ export async function fetchScheduledEventIds(email) {
  * @param {string} email
  * @returns {Promise<object[]>} schedule rows with nested calendar event
  */
-export async function fetchScheduledEventsWithCalendar(email) {
+export async function fetchScheduledEventsWithCalendar(email, client = supabase, signal) {
     if (!email) return [];
-    const { data, error } = await supabase
+    const request = client
         .from('player_schedule_events')
         .select('event_id, created_at, calendar(*)')
         .ilike('user_email', email)
         .order('created_at', { ascending: false });
+    const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);
     if (error) throw error;
     return data || [];
 }

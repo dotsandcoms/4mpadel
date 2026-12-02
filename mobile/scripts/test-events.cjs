@@ -731,3 +731,17 @@ test('native captain reviews and reloads an exact fixture, with read-only scores
   screen.unmount();
   assert.equal(reads.at(-1).signal.aborted, true);
 });
+
+
+test('My Schedule and My Entries keep exact pending entries separate from saved event toggles and open the Signup card', () => {
+  const calendar = fs.readFileSync('src/app/(tabs)/(calendar)/calendar.tsx', 'utf8');
+  const entries = fs.readFileSync('src/components/account-activity.tsx', 'utf8');
+  const event = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
+  assert.match(calendar, /setSaved\(own\.filter\(event => event\.fromSchedule\)/);
+  assert.match(calendar, /setMyEvents\(own\.filter\(isMyCalendarEntry\)\)/);
+  assert.match(calendar, /params: calendarParticipationParams\(item\)/);
+  assert.match(entries, /schedule\.upcoming\.filter\(isMyCalendarEntry\)/);
+  assert.match(entries, /params: calendarParticipationParams\(event\)/);
+  assert.match(event, /setTab\(goToSignup \? 'Overview'/);
+  assert.match(event, /onLayout=\{teamRegistration\.eventId === id \? revealSignup : undefined\}[\s\S]*?<TeamLeagueRegistration/);
+});

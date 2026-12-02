@@ -22,7 +22,7 @@ import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { useHomeFeed, type HomeSource } from '@/hooks/use-home-feed';
 import { useHomeConditions } from '@/hooks/use-home-conditions';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
-import { EMPTY_HOME, profileGaps, resolveFeaturedCta, resolveScheduleEntryCta, type CalendarEvent, type PendingAction } from '@/lib/home';
+import { calendarParticipationParams, EMPTY_HOME, profileGaps, resolveFeaturedCta, resolveScheduleEntryCta, type CalendarEvent, type PendingAction } from '@/lib/home';
 import { homeEventState, homeOfficialFipEvents, homeTourEvents, tourPath } from '@/lib/home-feed';
 import { upcomingTourEvents } from '@/lib/home-tour-presentation';
 import { selectProMatches, type ProTournament } from '@/lib/pro-padel';
@@ -113,7 +113,8 @@ export default function HomeScreen() {
       navigation.navigate('rankings', { view: params.get('view') || 'Discover', source: params.get('source') || 'all', query: '', gender: 'all' });
     } else router.push(path as Href);
   };
-  const openEvent = (event: CalendarEvent, results = false) => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id), ...(results ? { tab: 'Results' } : {}) } });
+  const openEvent = (event: CalendarEvent, results = false) => router.push({ pathname: '/events/[id]', params: results ? { id: event.slug || String(event.id), tab: 'Results' }
+    : calendarParticipationParams(event) ?? { id: event.slug || String(event.id) } });
   const openAction = (event: CalendarEvent, schedule = false) => {
     const balance = feed.payments.data?.find(action => action.eventId === event.id && (action.balanceDue ?? 0) > 0);
     if (event.hasEntryBalance && balance) { void openSitePath(balance.path); return; }

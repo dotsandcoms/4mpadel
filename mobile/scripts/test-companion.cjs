@@ -73,3 +73,15 @@ test('native companion fixtures have distinct team context and exact app destina
  assert.equal(presentation.exports.nativePlayerFixtureDate(provider), null);
  assert.equal(presentation.exports.nativePlayerFixturePath({ Info: { NativeEventId: '19', NativeFixtureId: 'not-a-uuid', NativeFixtureKind: 'league' } }), null);
 });
+
+
+test('league participation reaches the companion with exact signup and team status', () => {
+  const result = makeCompanionSchedule({ ...base, upcomingSchedule: [
+    event(9, { slug: 'a-league', participation: { eventId: '9', kind: 'league', status: 'pending' } }),
+    event(10, { slug: 'another-league', isRegistered: true, participation: { eventId: '10', kind: 'league', status: 'registered' } }),
+  ] }, now);
+  assert.deepEqual(Array.from(result.items, event => [event.status, event.path]), [
+    ['Team confirmed', '/events/10'],
+    ['Team request pending', '/events/9?signup=1'],
+  ]);
+});

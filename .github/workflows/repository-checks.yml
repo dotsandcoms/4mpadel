@@ -193,6 +193,8 @@ jobs:
           psql -X -q -d fourm_tournament_integration_test -f tests/tournament/integration.sql
           createdb fourm_public_player_upcoming_fixtures_test
           psql -X -q -d fourm_public_player_upcoming_fixtures_test -f tests/publicPlayerUpcomingFixtures.sql
+          createdb fourm_my_calendar_participation_test
+          psql -X -q -d fourm_my_calendar_participation_test -f tests/myCalendarParticipation.sql
       - name: Verify event migration status and reviewed archive requests
         run: |
           createdb fourm_admin_event_migration_sources_test

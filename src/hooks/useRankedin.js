@@ -520,6 +520,8 @@ export const useRankedin = () => {
                     end_date: e.EndDate || e.StartDate,
                     slug: e.Link ? e.Link.split('/').pop() : null,
                     eventId: e.Id, // For EventCard external link logic
+                    providerUrl: e.Link,
+                    providerType: e.Type,
                     state: e.State
                 };
             });

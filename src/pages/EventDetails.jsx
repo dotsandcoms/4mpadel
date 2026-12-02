@@ -38,6 +38,7 @@ import {
     fetchScheduledEventIds,
     toggleEventOnSchedule,
     addEventToSchedule,
+    dispatchScheduleChanged,
     SCHEDULE_CHANGED_EVENT,
 } from '../utils/playerSchedule';
 
@@ -752,6 +753,7 @@ const EventDetails = () => {
     const leaguePoolId = leaguePoolChoice?.eventId === teamLeagueEventId && leaguePoolChoice.search === location.search ? leaguePoolChoice.id : null;
     const currentLeagueRegistration = leagueRegistrationRead?.eventId === teamLeagueEventId ? leagueRegistrationRead : null;
     const leagueRegistration = currentLeagueRegistration?.registration;
+    const leagueSignupLinkReady = Boolean(leagueRegistration || currentLeagueRegistration?.status === 'error');
     const holdGenericLeagueRegistration = !!teamLeagueEventId && (!!leagueRegistration || currentLeagueRegistration?.status !== 'ready');
     const currentTab = eventCompetitionTab(activeTab, Boolean(publishedTeamLeague));
 
@@ -3333,6 +3335,13 @@ const EventDetails = () => {
         requestAnimationFrame(() => reveal());
     }, []);
 
+    useEffect(() => {
+        if (!loading && leagueSignupLinkReady
+            && new URLSearchParams(location.search).get('section') === 'signup') {
+            openLeagueRegistration();
+        }
+    }, [loading, leagueSignupLinkReady, teamLeagueEventId, location.search, openLeagueRegistration]);
+
     // Featured Events navigate here with state.eventCta — must run before any early
     // return so hook order stays stable across loading → loaded renders.
     useEffect(() => {
@@ -4308,7 +4317,7 @@ const EventDetails = () => {
                             {currentTab === 'overview' && (
                                 <div className="flex flex-col gap-6">
                                     {leagueRegistration && <TeamLeagueRegistration client={supabase} registration={leagueRegistration}
-                                        actorId={leagueActorId} onSignIn={promptMembersOnly} />}
+                                        actorId={leagueActorId} onSignIn={promptMembersOnly} onChange={dispatchScheduleChanged} />}
                                     {currentLeagueRegistration?.status === 'error' && <div id="league-registration" tabIndex={-1}
                                         className="scroll-mt-28 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
                                         <p role="alert" className="text-sm text-slate-700">League registration couldn’t be loaded.</p>

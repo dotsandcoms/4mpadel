@@ -14,7 +14,7 @@ function requestMessage(request, teams) {
     return '';
 }
 
-function PlayerRequest({ client, registration, actorId }) {
+function PlayerRequest({ client, registration, actorId, onChange }) {
     const [request, setRequest] = useState(undefined);
     const [teamId, chooseTeam] = useState('');
     const [attempt, setAttempt] = useState(0);
@@ -68,6 +68,7 @@ function PlayerRequest({ client, registration, actorId }) {
             if (!controller.signal.aborted) {
                 setRequest(next);
                 chooseTeam('');
+                onChange?.();
             }
         } catch (failure) {
             if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Try reloading your team request.');
@@ -106,7 +107,7 @@ function PlayerRequest({ client, registration, actorId }) {
     </div>;
 }
 
-export default function TeamLeagueRegistration({ client, registration, actorId, onSignIn }) {
+export default function TeamLeagueRegistration({ client, registration, actorId, onSignIn, onChange }) {
     return <section id="league-registration" tabIndex={-1} aria-labelledby="league-registration-title"
         className="scroll-mt-28 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
         <div>
@@ -114,7 +115,7 @@ export default function TeamLeagueRegistration({ client, registration, actorId, 
             <p className="mt-1 text-sm text-slate-600">{registration.open
                 ? 'Choose a team and send a request to the organiser.' : 'League registration is closed.'}</p>
         </div>
-        {actorId ? <PlayerRequest key={`${registration.eventId}:${actorId}`} client={client} registration={registration} actorId={actorId} />
+        {actorId ? <PlayerRequest key={`${registration.eventId}:${actorId}`} client={client} registration={registration} actorId={actorId} onChange={onChange} />
             : registration.open && <button type="button" className={primary} onClick={onSignIn}>Sign in to request a place</button>}
     </section>;
 }

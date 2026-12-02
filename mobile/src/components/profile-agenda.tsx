@@ -22,9 +22,11 @@ import { MapPin } from '@/components/map-pin';
 import { PressableScale } from '@/components/pressable-scale';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import {
+  calendarParticipationLabel,
   parseDay,
   resolveScheduleEntryCta,
   type CalendarEvent,
+  type ScheduleEntryCta,
 } from '@/lib/home';
 import {
   isMatchWinner,
@@ -102,6 +104,7 @@ export function eventNeedsAction(event: CalendarEvent, pending: boolean) {
 }
 
 export function eventStatusLine(event: CalendarEvent, pending: boolean, past: boolean) {
+  if (event.participationOnly) return calendarParticipationLabel(event);
   if (past) return sapaLabel(event.sapa_status);
   if (pending || (event.isRegistered && event.isPaid !== true && resolveScheduleEntryCta(event).action === 'pay')) {
     return 'Payment due';
@@ -116,6 +119,7 @@ export function eventStatusLine(event: CalendarEvent, pending: boolean, past: bo
 export function eventActionLabel(event: CalendarEvent, past: boolean) {
   if (past) return null;
   const cta = resolveScheduleEntryCta(event);
+  if (cta.action === 'view') return cta;
   if (cta.action === 'register') return { label: 'Register', action: cta.action };
   if (cta.action === 'pay') return { label: 'Pay balance', action: cta.action };
   return { label: 'Manage entry', action: cta.action };
@@ -689,7 +693,7 @@ export function ProfileSectionPager({
   txLoading: boolean;
   refreshing: boolean;
   onRefresh: () => void;
-  onOpenEvent: (event: CalendarEvent, action?: 'register' | 'pay' | 'manage') => void;
+  onOpenEvent: (event: CalendarEvent, action?: ScheduleEntryCta['action']) => void;
   photosContent: ReactNode;
   bottomPad: number;
 }) {

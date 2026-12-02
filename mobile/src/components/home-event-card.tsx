@@ -8,6 +8,7 @@ import { PressableScale } from '@/components/pressable-scale';
 import { PulseDot } from '@/components/pulse-dot';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import {
+  calendarParticipationLabel,
   eventDayParts,
   eventLocation,
   featuredBackgroundSource,
@@ -146,13 +147,14 @@ export function EventRow({ event, showStartCountdown = false, onPress, onCta }: 
   const location = eventLocation(event);
   const parts = eventDayParts(event.start_date);
   const cta = showStartCountdown ? resolveScheduleEntryCta(event) : null;
+  const participation = calendarParticipationLabel(event);
 
   return (
     <View className="w-full">
     <PressableScale
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${event.event_name || 'Event'}. ${parts.weekday} ${parts.day} ${parts.month}. ${location}`}>
+      accessibilityLabel={`${event.event_name || 'Event'}. ${parts.weekday} ${parts.day} ${parts.month}. ${location}${participation ? `. ${participation}` : ''}`}>
       <View className="w-full gap-2 px-3.5 py-3">
         <View className="flex-row items-center">
           <View className="mr-2.5 shrink-0 flex-row items-start self-start pt-0.5">
@@ -208,6 +210,7 @@ export function EventRow({ event, showStartCountdown = false, onPress, onCta }: 
                 </Text>
               </View>
             ) : null}
+            {participation && <Text className="mt-1 text-[11px] text-court-muted">{participation}</Text>}
           </View>
 
           <View className="ml-1 shrink-0 flex-row items-center">

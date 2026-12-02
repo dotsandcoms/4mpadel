@@ -1,8 +1,16 @@
 export const defaultBranch = 'main';
 
-const sharedAnalyticsFiles = new Set([
+const sharedWebFiles = new Set([
   'mobile/src/lib/telemetry-privacy.js',
   'mobile/src/lib/entry-analytics.js',
+  'mobile/src/lib/calendar-participation.ts',
+  'mobile/src/lib/native-team-league-standings.ts',
+  'mobile/src/lib/player-match-archive.ts',
+  'mobile/src/lib/player-ranking-results-archive.ts',
+  'mobile/src/lib/player-upcoming-fixtures.ts',
+  'mobile/src/lib/sapa-main-ranking-edition.ts',
+  'mobile/src/lib/sapa-main-ranking.ts',
+  'mobile/src/lib/team-league-captain-lineups.ts',
 ]);
 
 export function isWorkflowPath(path) {
@@ -24,7 +32,7 @@ export function isMobileProduct(path) {
 
 export function isWebProduct(path) {
   return /^(src|api|public|reactmath-package)\//.test(path)
-    || sharedAnalyticsFiles.has(path)
+    || sharedWebFiles.has(path)
     || path.startsWith('sandbox/private-draw-rehearsal/')
     || /^(package(?:-lock)?\.json|vite\.config\.[cm]?js|index\.html|vercel\.json|\.vercelignore|postcss\.config\.[cm]?js|tailwind\.config\.[cm]?js)$/.test(path);
 }
@@ -38,7 +46,7 @@ export function classifyPaths(paths) {
       result.web = result.mobile = result.backend = true;
     } else if (path.startsWith('mobile/')) {
       result.mobile = true;
-      if (sharedAnalyticsFiles.has(path)) result.web = true;
+      if (sharedWebFiles.has(path)) result.web = true;
       if (path.startsWith('mobile/supabase/')) result.backend = true;
     } else if (path.startsWith('supabase/') || path === 'deno.lock') {
       result.backend = result.web = true;

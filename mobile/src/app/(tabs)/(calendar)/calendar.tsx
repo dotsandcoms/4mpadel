@@ -17,6 +17,8 @@ import { useAnalyticsSearch } from '@/hooks/use-analytics-search';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
 import { trackEvent } from '@/lib/analytics';
 import { currentEmail, fetchCalendarEvents, fetchScheduledIds, setEventScheduled, type EventDetail } from '@/lib/events';
+import { calendarParticipationParams, fetchSchedule, isMyCalendarEntry, type CalendarEvent } from '@/lib/home';
+import { supabase } from '@/lib/supabase';
 import { filterEvents, type EventFilters } from '@/lib/event-rules';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
 
@@ -53,6 +55,7 @@ function SouthAfricaCalendar() {
   const list = useRef<FlatList<EventDetail>>(null);
   const [events, setEvents] = useState<EventDetail[]>([]);
   const [saved, setSaved] = useState<number[]>([]);
+  const [myEvents, setMyEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -62,29 +65,68 @@ function SouthAfricaCalendar() {
   const [eventType, setEventType] = useState('All');
   const [showFilters, setShowFilters] = useState(false);
   const request = useRef(0);
+  const actor = useRef<string | null | undefined>(undefined);
+  const scheduleRead = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
     const id = ++request.current;
+    scheduleRead.current?.abort();
+    const controller = new AbortController();
+    scheduleRead.current = controller;
     setLoading(true); setError('');
     try {
       const [rows, email] = await Promise.all([fetchCalendarEvents(), currentEmail()]);
-      const ids = email ? await fetchScheduledIds(email) : [];
       if (id !== request.current) return;
-      setEvents(rows); setSaved(ids);
+      setEvents(rows);
+      if (!email) { setSaved([]); setMyEvents([]); return; }
+      const schedule = await fetchSchedule(email, true, controller.signal).catch(() => null);
+      if (id !== request.current) return;
+      if (schedule) {
+        const own = [...schedule.upcoming, ...schedule.past];
+        setSaved(own.filter(event => event.fromSchedule).map(event => event.id));
+        setMyEvents(own.filter(isMyCalendarEntry));
+      } else {
+        const ids = await fetchScheduledIds(email);
+        if (id !== request.current) return;
+        setSaved(ids);
+        setMyEvents([]);
+      }
     } catch (e) { if (id === request.current) setError(e instanceof Error ? e.message : 'Could not load events. Please try again.'); }
     finally { if (id === request.current) setLoading(false); }
   }, []);
-  useFocusEffect(useCallback(() => { void load(); return () => { request.current++; }; }, [load]));
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      const previous = actor.current;
+      actor.current = session?.user.id ?? null;
+      if (previous === undefined || previous === actor.current) return;
+      request.current++;
+      scheduleRead.current?.abort();
+      saving.current.clear(); setSavingIds([]); setSaved([]); setMyEvents([]); setLoading(true);
+      void Promise.resolve().then(() => { if (active) void load(); });
+    });
+    void load();
+    return () => { active = false; request.current++; scheduleRead.current?.abort(); data.subscription.unsubscribe(); };
+  }, [load]));
   const viewingSchedule = filters.timing === 'saved';
-  const rows = useMemo(() => filterEvents(events, { ...filters, tier: viewingSchedule ? '' : filters.tier }, saved).filter(e => eventType === 'All' || (eventType === 'Leagues' ? e.is_league : !e.is_league)), [events, filters, viewingSchedule, saved, eventType]);
+  const scheduleIds = useMemo(() => [...new Set([...saved, ...myEvents.map(event => event.id)])], [saved, myEvents]);
+  const displayedEvents = useMemo(() => {
+    if (!viewingSchedule) return events;
+    const combined = new Map(events.map(event => [event.id, event]));
+    for (const event of myEvents) combined.set(event.id, { ...event, ...combined.get(event.id) });
+    return [...combined.values()];
+  }, [events, myEvents, viewingSchedule]);
+  const rows = useMemo(() => filterEvents(displayedEvents, { ...filters, tier: viewingSchedule ? '' : filters.tier }, scheduleIds)
+    .filter(event => eventType === 'All' || (eventType === 'Leagues' ? event.is_league : !event.is_league)),
+  [displayedEvents, filters, viewingSchedule, scheduleIds, eventType]);
   useAnalyticsSearch(filters.search, rows.length, 'events', !loading);
-  const cities = useMemo(() => [...new Set(events.map(e => e.city).filter((s): s is string => !!s))].sort(), [events]);
+  const cities = useMemo(() => [...new Set(displayedEvents.map(e => e.city).filter((s): s is string => !!s))].sort(), [displayedEvents]);
   const toggleSaved = async (id: number) => {
     if (saving.current.has(id)) return;
     saving.current.add(id); setSavingIds([...saving.current]); setSaveError('');
-    const next = !saved.includes(id);
-    try { await setEventScheduled(id, next); setSaved(ids => next ? [...ids, id] : ids.filter(value => value !== id)); }
-    catch (e) { setSaveError(e instanceof Error ? e.message : 'Could not update your schedule.'); }
-    finally { saving.current.delete(id); setSavingIds([...saving.current]); }
+    const next = !saved.includes(id), owner = actor.current;
+    try { await setEventScheduled(id, next); if (owner === actor.current) setSaved(ids => next ? [...ids, id] : ids.filter(value => value !== id)); }
+    catch (e) { if (owner === actor.current) setSaveError(e instanceof Error ? e.message : 'Could not update your schedule.'); }
+    finally { if (owner === actor.current) { saving.current.delete(id); setSavingIds([...saving.current]); } }
   };
   const changeTiming = (value: string) => {
     if (value !== 'upcoming' && value !== 'past' && value !== 'saved') return;
@@ -119,12 +161,13 @@ function SouthAfricaCalendar() {
         {!!error && <View style={s.empty}><Text style={s.emptyTitle}>Calendar unavailable</Text><Text style={s.caption}>{error}</Text><HomeAction label="Retry" onPress={() => void load()} /></View>}
       </>}
       ListEmptyComponent={!error ? loading ? <ActivityIndicator color={loadingBlue} style={{ margin: 32 }} /> : <View style={s.empty}>
-        <Text style={s.emptyTitle}>{filters.timing === 'saved' && !saved.length ? 'Your schedule starts here' : 'No matching events'}</Text>
-        <Text style={s.caption}>{filters.timing === 'saved' && !saved.length ? 'Save an event to keep it in My schedule' : 'Try another search, or clear your filters'}</Text>
+        <Text style={s.emptyTitle}>{viewingSchedule && !scheduleIds.length ? 'Your schedule starts here' : 'No matching events'}</Text>
+        <Text style={s.caption}>{viewingSchedule && !scheduleIds.length ? 'Entries, team requests and saved events appear here' : 'Try another search, or clear your filters'}</Text>
         <HomeAction label="Clear filters" onPress={clear} />
       </View> : null}
       renderItem={({ item, index }) => <CalendarEventCard tour={index === 0} onTourReveal={() => list.current?.scrollToIndex({ index: 0, animated: false, viewOffset: 16 })} event={item} saved={saved.includes(item.id)} saving={savingIds.includes(item.id)}
-        onSave={() => void toggleSaved(item.id)} onPress={() => router.push({ pathname: '/events/[id]', params: { id: String(item.id) } })} />} />
+        onSave={() => void toggleSaved(item.id)} onPress={() => router.push({ pathname: '/events/[id]',
+          params: calendarParticipationParams(item) ?? { id: String(item.id) } })} />} />
     <DiscoveryFilterSheet visible={showFilters} onClose={() => setShowFilters(false)} onClear={() => { setFilters(f => ({ ...f, city: '', status: 'active' })); setEventType('All'); }} resultLabel={`Show ${rows.length} ${rows.length === 1 ? 'event' : 'events'}`}>
       <DiscoveryFilterGroup title="Event type"><NativeSegmentedControl label="Event type" value={eventType}
         options={['All', 'Leagues', 'Tournaments'].map(value => ({ value, label: value }))} onChange={value => {

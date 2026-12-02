@@ -5,7 +5,7 @@ import { HomeAction } from '@/components/home-action';
 import { TourTarget, ContextualTip } from '@/components/guided-tour';
 import { type EventDetail } from '@/lib/events';
 import { localDay } from '@/lib/event-rules';
-import { formatEventRange } from '@/lib/home';
+import { calendarParticipationLabel, formatEventRange } from '@/lib/home';
 import { lightSapaTone, sapaLabel } from '@/theme/sapa';
 import { lightBrand as b } from '@/theme/tokens';
 import { EventNotificationBell } from './follow-tournament';
@@ -16,11 +16,12 @@ export function CalendarEventCard({ event, saved, saving = false, onPress, onSav
 }) {
   const tone = lightSapaTone(event.sapa_status);
   const tier = sapaLabel(event.sapa_status);
+  const participation = calendarParticipationLabel(event);
   const date = event.event_dates || formatEventRange(event.start_date, event.end_date);
   const today = localDay(new Date());
   const onNow = event.event_status !== 'cancelled' && !!event.start_date && event.start_date.slice(0, 10) <= today && (event.end_date || event.start_date).slice(0, 10) >= today;
   return <View style={s.card}>
-    <TourTarget id="eventCard.details" enabled={tour} onActivate={onPress} onReveal={onTourReveal}><Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${event.event_name}, ${date}. View event and entry options.`}
+    <TourTarget id="eventCard.details" enabled={tour} onActivate={onPress} onReveal={onTourReveal}><Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${event.event_name}, ${date}.${participation ? ` ${participation}.` : ''} View event and entry options.`}
       android_ripple={{ color: b.surface }} style={s.main}>
       <EventArtwork uri={event.image || event.custom_image_url || event.poster_image_url || event.image_url} event={event} style={s.poster} />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
@@ -33,6 +34,7 @@ export function CalendarEventCard({ event, saved, saving = false, onPress, onSav
         <Text style={s.name}>{event.event_name}</Text>
         <Text style={s.date}>{date}</Text>
         <Text style={s.location}>{[event.venue, event.city].filter(Boolean).join(' · ')}</Text>
+        {participation && <Text style={s.meta}>{participation}</Text>}
       </View>
       <Ionicons name="chevron-forward" size={16} color={b.faint} style={{ alignSelf: 'center' }} accessible={false} />
     </Pressable></TourTarget>

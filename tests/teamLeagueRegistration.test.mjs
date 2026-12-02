@@ -151,6 +151,7 @@ test('the public event route opens the exact inbound registration and pooled fix
         createRoot(document.getElementById('root')).render(<HelmetProvider>
             <MemoryRouter initialEntries={[{ pathname:'/events/65', state:{ eventCta:'register' }}]}>
                 <Link to="/events/66">Legacy event</Link>
+                <Link to="/events/65?section=signup">My team request</Link>
                 <Link to={'/events/65?tab=Draws&match='+window.linkedFixture}>Pooled fixture</Link>
                 <Routes><Route path="/events/:slug" element={<EventDetails />} /></Routes>
             </MemoryRouter></HelmetProvider>);
@@ -187,7 +188,7 @@ test('the public event route opens the exact inbound registration and pooled fix
                     async rpc(name, payload) {
                         if (name === 'get_public_native_team_league_with_pools') return { data: window.poolPublication ?? null };
                         if (name === 'get_public_native_team_league_registration') return { data: await window.verifiedLeague };
-                        if (name === 'get_my_native_team_league_registration') return { data:{ eventId:payload.p_event, status:'none', teamId:null, revision:0 } };
+                        if (name === 'get_my_native_team_league_registration') return { data:{ eventId:payload.p_event, status:'none', teamId:null, revision:0, ...window.myLeagueRequest } };
                         return { data:null };
                     }
                 };
@@ -218,6 +219,14 @@ test('the public event route opens the exact inbound registration and pooled fix
     assert.equal(await page.$eval('[data-division-bookings="66"]', element => element.textContent), 'New division sign-up');
     assert.equal(await page.$('#league-registration'), null);
 
+    await page.evaluate(teamId => { window.myLeagueRequest = { status: 'pending', teamId, revision: 1 }; }, teamId);
+    await page.$eval('a[href$="section=signup"]', link => link.click());
+    await page.waitForFunction(() => document.activeElement?.id === 'league-registration'
+        && document.activeElement.textContent.includes('Your request to join Aces is awaiting review.'), { polling: 50 });
+    assert.equal(await page.evaluate(() => !!window.divisionWizard), false);
+
+    await page.$eval('a[href="/events/66"]', link => link.click());
+    await page.waitForSelector('[data-division-bookings="66"]');
     await page.evaluate(season => { window.poolPublication = season; }, pooledSeason);
     await page.$eval('a[href*="tab=Draws"]', link => link.click());
     await page.waitForSelector('#league-fixtures-heading');

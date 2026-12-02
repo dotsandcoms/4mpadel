@@ -21,10 +21,11 @@ test('app-only changes skip web; shared API clients always validate all consumer
   assert.equal(skipWebBuild(['mobile/src/app/settings.tsx']), true);
 });
 
-test('shared analytics helpers are included and trigger web and app checks', () => {
+test('native helpers imported by the web are included and trigger both build checks', () => {
   const included = readFileSync(path.join(root, '.vercelignore'), 'utf8').split(/\r?\n/);
-  for (const file of ['mobile/src/lib/telemetry-privacy.js', 'mobile/src/lib/entry-analytics.js']) {
-    assert.deepEqual(classifyPaths([file]), { web: true, mobile: true, backend: false, workflow: true });
+  const files = execFileSync('git', ['grep', '-hoE', `mobile/src/lib/[^'" ]+\\.(js|ts)['"]`, '--', 'src', 'api'], { cwd: root, encoding: 'utf8' });
+  for (const file of new Set(files.trim().split('\n').map(match => match.slice(0, -1)))) {
+    assert.deepEqual(classifyPaths([file]), { web: true, mobile: true, backend: false, workflow: true }, file);
     assert.equal(skipWebBuild([file]), false);
     assert.ok(included.includes(`!${file}`));
   }

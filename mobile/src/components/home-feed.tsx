@@ -8,7 +8,7 @@ import { EventArtwork } from './event-artwork';
 import { EventNotificationBell } from './events/follow-tournament';
 import { SwipeCards } from './swipe-cards';
 import { SpotlightCountdown } from './spotlight-countdown';
-import { eventDayParts, eventLocation, firstNameOf, formatEventRange, greetingForNow, resolveFeaturedCta, resolveScheduleEntryCta, type CalendarEvent, type HomePlayer } from '@/lib/home';
+import { calendarParticipationLabel, eventDayParts, eventLocation, firstNameOf, formatEventRange, greetingForNow, resolveFeaturedCta, resolveScheduleEntryCta, type CalendarEvent, type HomePlayer } from '@/lib/home';
 import { type FeedPlayer } from '@/lib/following-feed';
 import type { HomeWeather } from '@/lib/home-weather';
 import { isProFinal, proDate, proRound, type ProMatch, type ProTournament } from '@/lib/pro-padel';
@@ -168,12 +168,13 @@ export function FollowingRail({ players, onPlayer }: { players: FeedPlayer[]; on
 export function UpcomingEntries({ events, onOpen, onAction }: { events: CalendarEvent[]; onOpen: (event: CalendarEvent) => void; onAction: (event: CalendarEvent) => void }) {
   return <View style={s.list}>{events.slice(0, 3).map(event => {
     const date = eventDayParts(event.start_date), cta = resolveScheduleEntryCta(event);
+    const participation = calendarParticipationLabel(event);
     return <View key={event.id} style={s.entryRow}>
       <Pressable accessibilityRole="button" accessibilityLabel={`View ${event.event_name}`} onPress={() => onOpen(event)} style={{ flexDirection: 'row', gap: 12, flex: 1, alignItems: 'center' }}>
         <View style={s.dateTile}><Text style={s.day}>{date.day}</Text><Text style={s.small}>{date.month}</Text></View>
-        <View style={{ flex: 1, gap: 4 }}><Text numberOfLines={2} style={s.rowTitle}>{event.event_name}</Text><Text numberOfLines={1} style={s.meta}>{event.city || event.venue || '4M event'}</Text></View>
+        <View style={{ flex: 1, gap: 4 }}><Text numberOfLines={2} style={s.rowTitle}>{event.event_name}</Text><Text numberOfLines={1} style={s.meta}>{event.city || event.venue || '4M event'}</Text>{participation && <Text style={s.meta}>{participation}</Text>}</View>
       </Pressable>
-      <HomeAction label={cta.action === 'pay' ? 'Pay' : cta.action === 'register' ? 'Details' : 'My entry'} compact
+      <HomeAction label={cta.action === 'pay' ? 'Pay' : cta.action === 'register' ? 'Details' : cta.action === 'view' ? cta.label : 'My entry'} compact
         kind={cta.action === 'register' ? 'outline' : 'primary'} accentColor={cta.action === 'register' ? b.muted : cta.action === 'pay' ? '#87520B' : b.messagingAction}
         icon={cta.action === 'register' ? 'next' : cta.action === 'pay' ? 'license' : 'entry'} iconPosition={cta.action === 'register' ? 'trailing' : 'leading'} onPress={() => onAction(event)} />
     </View>;

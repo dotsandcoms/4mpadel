@@ -52,7 +52,7 @@ export default function EventScreen() {
 const noTournamentDraw: EventDrawStatus = { source: 'none', hasDraw: false, hasResults: false, isFinished: false, isLive: false };
 
 function EventContent() {
-  const { id, division, match, tab: initialTab, drawSource, drawChoice } = useLocalSearchParams<{ id: string; division?: string; match?: string; tab?: string; drawSource?: string; drawChoice?: string }>();
+  const { id, division, match, tab: initialTab, drawSource, drawChoice, signup } = useLocalSearchParams<{ id: string; division?: string; match?: string; tab?: string; drawSource?: string; drawChoice?: string; signup?: string }>();
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const rankedinChoice = /^[1-9]\d*(?::[1-9]\d*)?$/;
   const divisionId = division && (uuid.test(division) || drawSource === 'rankedin' && rankedinChoice.test(division)) ? division : undefined;
@@ -64,6 +64,22 @@ function EventContent() {
   const insets = useSafeAreaInsets();
   const tabPadding = useTabScenePadding();
   const tourScroll = useRef<ScrollView>(null), tourContent = useRef<View>(null!);
+  const signupAnchor = useRef<View>(null);
+  const revealedSignup = useRef<string | null>(null);
+  const goToSignup = signup === '1' && /^[1-9]\d*$/.test(id);
+  const revealSignup = useCallback(() => {
+    const anchor = signupAnchor.current, content = tourContent.current;
+    if (!goToSignup || revealedSignup.current === id || !anchor || !content) return;
+    anchor.measureLayout(content, (_x, y) => {
+      if (signupAnchor.current !== anchor) return;
+      revealedSignup.current = id;
+      tourScroll.current?.scrollTo({ y: Math.max(0, y - 64), animated: false });
+    }, () => {});
+  }, [goToSignup, id]);
+  useEffect(() => {
+    if (!goToSignup) revealedSignup.current = null;
+    else revealSignup();
+  }, [goToSignup, revealSignup]);
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [divisions, setDivisions] = useState<Division[]>([]);
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
@@ -87,7 +103,7 @@ function EventContent() {
   const playerDownloadLock = useRef(false);
   const [selectedVenue, setSelectedVenue] = useState('');
   const [tab, setTab] = useState<EventDetailTab>('Overview');
-  useEffect(() => { setTab(requestedEventDetailTab(initialTab, Boolean(matchId || divisionId))); }, [id, initialTab, matchId, divisionId]);
+  useEffect(() => { setTab(goToSignup ? 'Overview' : requestedEventDetailTab(initialTab, Boolean(matchId || divisionId))); }, [id, initialTab, matchId, divisionId, goToSignup]);
   const league = leaguePublication?.routeId === id && leaguePublication.season
     && String(leaguePublication.season.eventId) === String(event?.id) ? leaguePublication.season : null;
   const leagueSection = nativeLeagueSection(tab, league);
@@ -254,7 +270,9 @@ function EventContent() {
       </View></TourTarget>}
       {event && <View style={{ paddingHorizontal: 16, paddingTop: 24, gap: 24, backgroundColor: '#f9fafb', minHeight: 300 }}>
         {tab === 'Overview' && <>
-          {teamRegistration && <TeamLeagueRegistration key={teamRegistration.eventId} registration={teamRegistration} published={Boolean(league)} />}
+          {teamRegistration && <View ref={teamRegistration.eventId === id ? signupAnchor : undefined} collapsable={false} onLayout={teamRegistration.eventId === id ? revealSignup : undefined}>
+            <TeamLeagueRegistration key={teamRegistration.eventId} registration={teamRegistration} published={Boolean(league)} />
+          </View>}
           {leagueSignup?.kind === 'unavailable' && <Notice title="League registration unavailable" onRetry={load}>Pull down or retry to check registration.</Notice>}
           {allowNewRegistration && event.registration_access === 'code' && state === 'open' && !registrations.length && <View style={{ padding: 16, borderRadius: 16, backgroundColor: '#fff7ed', borderColor: '#fed7aa', borderWidth: 1, gap: 18 }}>
             <View style={{ flexDirection: 'row', gap: 12 }}><View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#ffedd5', alignItems: 'center', justifyContent: 'center' }}><EventIcon name="lock" size={20} color="#c2410c" /></View><View style={{ flex: 1, gap: 6 }}><Text style={{ fontSize: 16, fontWeight: '400', color: '#020617' }}>Access code required</Text><Text style={{ fontSize: 14, lineHeight: 20, color: '#475569' }}>This is a private event. Enter the code supplied by the organiser to register.</Text></View></View>

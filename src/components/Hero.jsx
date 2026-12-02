@@ -11,11 +11,9 @@ import { isNativePlayerFixture, loadProfilePastMatches, loadProfileUpcomingMatch
 import { readSavedSapaMovement } from '../utils/savedSapaMovement.js';
 import { usePendingPayments } from '../hooks/usePendingPayments';
 import HappeningNowWidget from './HappeningNowWidget';
-import {
-    fetchScheduledEventsWithCalendar,
-    SCHEDULE_CHANGED_EVENT,
-} from '../utils/playerSchedule';
-import { resolveScheduleEntryCta } from '../utils/eventCta';
+import { SCHEDULE_CHANGED_EVENT } from '../utils/playerSchedule';
+import { loadPlayerCalendar, playerEventProviderLink, splitPlayerCalendar } from '../utils/playerCalendar.js';
+import { navigateToEntryCta, resolveScheduleEntryCta } from '../utils/eventCta';
 import { getEventStatusColors, getContrastTextForAccent } from '../utils/eventStatus';
 
 const parseMatchDate = (dateStr) => {
@@ -204,9 +202,9 @@ const Hero = () => {
         setUpcomingMatchesList([]);
         setUpcomingAvailable(false);
         setUpcomingUnavailable(false);
+        setUpcomingEvents([]);
+        setPastEvents([]);
         if (!session?.user) {
-            setUpcomingEvents([]);
-            setPastEvents([]);
             setNextMatch(null);
             setPastMatchesList([]);
             setPastMatchesArchived(false);
@@ -268,221 +266,38 @@ const Hero = () => {
 
                 if (!isCurrent()) return;
 
-                // Fetch events and matches in parallel using the signal
-                const [rawEvents, upcoming, past, profileData, scheduleRows] = await Promise.all([
-                    playerData.rankedin_id ? getPlayerEventsAsync(playerData.rankedin_id, signal).catch(() => []) : [],
+                const summarizeCalendar = events => {
+                    const { upcoming, past } = splitPlayerCalendar(events);
+                    const now = new Date();
+                    const thisMonth = upcoming.filter(event => {
+                        const end = getEventEndDate(event);
+                        return end.getMonth() === now.getMonth() && end.getFullYear() === now.getFullYear();
+                    });
+                    return {
+                        upcoming: (upcoming.some(event => event.fromSchedule) ? upcoming.slice(0, 10)
+                            : thisMonth.length ? thisMonth : upcoming.slice(0, 3))
+                            .map(event => ({ ...event, entryCta: resolveScheduleEntryCta(event) })),
+                        past: past.slice(0, 15),
+                    };
+                };
+                const [calendarEvents, upcoming, past, profileData] = await Promise.all([
+                    loadPlayerCalendar({
+                        client: supabase, player: playerData, getPlayerEvents: getPlayerEventsAsync, signal,
+                        includeParticipation: !impersonationEmail,
+                        onFirstParty: events => {
+                            if (!isCurrent() || events.length === 0) return;
+                            const agenda = summarizeCalendar(events);
+                            setUpcomingEvents(agenda.upcoming);
+                            setPastEvents(agenda.past);
+                        },
+                    }),
                     loadProfileUpcomingMatches({ client: supabase, playerId: playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 20 }),
                     loadProfilePastMatches({ client: supabase, playerId: playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 200 }).catch(() => ({ matches: [], archived: false })),
                     playerData.rankedin_id ? getPlayerProfile(playerData.rankedin_id, signal).catch(() => null) : null,
-                    fetchScheduledEventsWithCalendar(playerData.email).catch((err) => {
-                        console.warn('Hero schedule fetch failed:', err);
-                        return [];
-                    }),
                 ]);
-                const rawPastMatches = past.matches;
-
                 if (!isCurrent()) return;
-
-                let localRegs = [];
-                try {
-                    const localRegsRes = await supabase
-                        .from('event_registrations')
-                        .select('*, calendar(*)')
-                        .or(`email.ilike.${playerData.email},partner_email.ilike.${playerData.email}`)
-                        .neq('status', 'withdrawn');
-                    localRegs = localRegsRes.data || [];
-                } catch (localRegsErr) {
-                    console.warn('Hero local registrations fetch failed:', localRegsErr);
-                }
-
-                const activeManualEventIds = new Set(
-                    localRegs.map((r) => r.event_id || r.calendar?.id).filter(Boolean),
-                );
-                const paidManualEventIds = new Set(
-                    localRegs
-                        .filter((r) => {
-                            const isRegistrant = r.email?.toLowerCase() === playerData.email?.toLowerCase();
-                            const isPartner = r.partner_email?.toLowerCase() === playerData.email?.toLowerCase();
-                            if (isRegistrant && r.payment_status === 'paid') return true;
-                            if (isPartner && r.partner_payment_status === 'paid') return true;
-                            return false;
-                        })
-                        .map((r) => r.event_id || r.calendar?.id)
-                        .filter(Boolean),
-                );
-                const scheduledEventIds = new Set(
-                    (scheduleRows || []).map((row) => row.event_id || row.calendar?.id).filter(Boolean),
-                );
-
-                const allEvents = rawEvents || [];
-                localRegs.forEach(reg => {
-                    const cal = reg.calendar;
-                    if (!cal) return;
-                    const rankedinMatch = cal.rankedin_url ? cal.rankedin_url.match(/\/tournament\/(\d+)/) : null;
-                    const rId = rankedinMatch ? rankedinMatch[1] : null;
-                    const isDuplicate = allEvents.some(e => e.id?.toString() === rId);
-
-                    if (!isDuplicate && !allEvents.some(e => e.db_id === cal.id || e.id === `local_${cal.id}`)) {
-                        const isRegistrant = reg.email?.toLowerCase() === playerData.email?.toLowerCase();
-                        const userPaymentStatus = isRegistrant ? reg.payment_status : reg.partner_payment_status;
-                        allEvents.push({
-                            id: `local_${cal.id}`,
-                            db_id: cal.id,
-                            start_date: cal.start_date,
-                            end_date: cal.end_date,
-                            event_name: cal.event_name,
-                            state: 1,
-                            payment_status: userPaymentStatus,
-                            isPaid: userPaymentStatus === 'paid',
-                            isRegistered: true,
-                        });
-                    }
-                });
-
-                // Curated "My Schedule" events from Calendar +
-                (scheduleRows || []).forEach((row) => {
-                    const cal = row.calendar;
-                    if (!cal) return;
-                    const rankedinMatch = cal.rankedin_url ? cal.rankedin_url.match(/\/tournament\/(\d+)/) : null;
-                    const rId = rankedinMatch ? rankedinMatch[1] : null;
-                    const alreadyListed = allEvents.some((e) => (
-                        e.id?.toString() === rId
-                        || e.db_id === cal.id
-                        || e.id === `local_${cal.id}`
-                        || e.id === `schedule_${cal.id}`
-                    ));
-                    if (alreadyListed) {
-                        allEvents.forEach((e) => {
-                            if (e.db_id === cal.id || e.id === `local_${cal.id}` || e.id?.toString() === rId) {
-                                e.fromSchedule = true;
-                            }
-                        });
-                        return;
-                    }
-                    allEvents.push({
-                        id: `schedule_${cal.id}`,
-                        db_id: cal.id,
-                        start_date: cal.start_date,
-                        end_date: cal.end_date,
-                        event_name: cal.event_name,
-                        state: 1,
-                        fromSchedule: true,
-                        isRegistered: false,
-                        isPaid: false,
-                    });
-                });
-
-                const startOfToday = new Date();
-                startOfToday.setHours(0, 0, 0, 0);
-                const currentMonth = startOfToday.getMonth();
-                const currentYear = startOfToday.getFullYear();
-
-                const uniqueEventsMap = new Map();
-                allEvents.forEach(e => {
-                    const isLocalOrSchedule = e.id?.toString().startsWith('local_') || e.id?.toString().startsWith('schedule_');
-                    if (isLocalOrSchedule) {
-                        const calId = e.db_id;
-                        const keep = activeManualEventIds.has(calId) || scheduledEventIds.has(calId) || e.fromSchedule;
-                        if (!keep) return;
-                    }
-                    const key = e.id?.toString().startsWith('local_') || e.id?.toString().startsWith('schedule_')
-                        ? `local_${e.db_id}`
-                        : `rankedin_${e.id}`;
-                    if (!uniqueEventsMap.has(key)) {
-                        uniqueEventsMap.set(key, e);
-                    } else {
-                        const existing = uniqueEventsMap.get(key);
-                        uniqueEventsMap.set(key, {
-                            ...existing,
-                            ...e,
-                            isRegistered: existing.isRegistered || e.isRegistered,
-                            fromSchedule: existing.fromSchedule || e.fromSchedule,
-                            isPaid: existing.isPaid || e.isPaid,
-                        });
-                    }
-                });
-                const uniqueEvents = Array.from(uniqueEventsMap.values());
-
-                const isUpcomingEvent = (event) => {
-                    const eventEnd = getEventEndDate(event);
-                    return eventEnd >= startOfToday && event.state !== 2;
-                };
-                const isPastEvent = (event) => {
-                    const eventEnd = getEventEndDate(event);
-                    return event.state === 4 || (eventEnd < startOfToday && event.state !== 2);
-                };
-
-                if (uniqueEvents.length > 0) {
-                    const [dbEventsRes, paidParticipantsRes] = await Promise.all([
-                        supabase.from('calendar').select('id, slug, rankedin_url, sapa_status, entry_fee, category_fees, venue, city, is_manual, allow_payments'),
-                        playerData.id || playerData.email
-                            ? supabase.from('tournament_participants').select('event_id')
-                                .or([
-                                    `email.ilike.${playerData.email}`,
-                                    playerData.id ? `profile_id.eq.${playerData.id}` : null,
-                                ].filter(Boolean).join(','))
-                                .eq('is_paid', true)
-                            : Promise.resolve({ data: [] }),
-                    ]);
-
-                    if (signal.aborted) return;
-
-                    const paidEventIds = new Set([
-                        ...paidManualEventIds,
-                        ...(paidParticipantsRes.data || []).map(p => p.event_id),
-                    ]);
-
-                    if (dbEventsRes.data) {
-                        uniqueEvents.forEach((e) => {
-                            const match = e.id?.toString().startsWith('local_') || e.id?.toString().startsWith('schedule_')
-                                ? dbEventsRes.data.find(dbE => dbE.id === e.db_id)
-                                : dbEventsRes.data.find(dbE => dbE.rankedin_url?.includes(`/tournament/${e.id}/`));
-                            if (match) {
-                                e.db_id = match.id;
-                                e.slug = match.slug;
-                                e.sapa_status = match.sapa_status;
-                                e.entry_fee = match.entry_fee;
-                                e.category_fees = match.category_fees;
-                                e.venue = match.venue;
-                                e.city = match.city;
-                                e.is_manual = match.is_manual;
-                                e.allow_payments = match.allow_payments;
-                                const paid = e.id?.toString().startsWith('local_') || e.id?.toString().startsWith('schedule_')
-                                    ? paidManualEventIds.has(match.id)
-                                    : paidEventIds.has(match.id);
-                                e.isPaid = Boolean(e.isPaid || paid);
-                                if (paid || activeManualEventIds.has(match.id)) {
-                                    e.isRegistered = true;
-                                }
-                            }
-                        });
-                    }
-                }
-
-                let upcomingFiltered = uniqueEvents
-                    .filter(isUpcomingEvent)
-                    .sort((a, b) => new Date(a.start_date) - new Date(b.start_date))
-                    .map((e) => ({ ...e, entryCta: resolveScheduleEntryCta(e) }));
-
-                const pastFiltered = uniqueEvents
-                    .filter(isPastEvent)
-                    .sort((a, b) => new Date(b.start_date) - new Date(a.start_date))
-                    .slice(0, 15);
-
-                const hasCuratedSchedule = upcomingFiltered.some((e) => e.fromSchedule);
-                const currentMonthEvents = upcomingFiltered.filter((e) => {
-                    const eventEnd = getEventEndDate(e);
-                    return eventEnd.getMonth() === currentMonth && eventEnd.getFullYear() === currentYear;
-                });
-
-                // Built schedules: show a fuller upcoming list. Otherwise keep the tighter home glance.
-                if (hasCuratedSchedule) {
-                    upcomingFiltered = upcomingFiltered.slice(0, 10);
-                } else if (currentMonthEvents.length > 0) {
-                    upcomingFiltered = currentMonthEvents;
-                } else {
-                    upcomingFiltered = upcomingFiltered.slice(0, 3);
-                }
+                const rawPastMatches = past.matches;
+                const { upcoming: upcomingFiltered, past: pastFiltered } = summarizeCalendar(calendarEvents);
 
                 const validMatches = upcoming.matches.filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
                 validMatches.sort((a, b) => parseMatchDate(a.Info?.Date) - parseMatchDate(b.Info?.Date));
@@ -554,8 +369,8 @@ const Hero = () => {
                 }
 
                 try {
-                    localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), events: upcomingFiltered }));
-                    localStorage.setItem(PAST_EVENTS_CACHE_KEY, JSON.stringify({ ts: Date.now(), events: pastFiltered }));
+                    localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), events: upcomingFiltered.filter(event => !event.participationStatus) }));
+                    localStorage.setItem(PAST_EVENTS_CACHE_KEY, JSON.stringify({ ts: Date.now(), events: pastFiltered.filter(event => !event.participationStatus) }));
                     const legacyUpcoming = upcomingMatchesOnly.filter((match) => !isNativePlayerFixture(match));
                     localStorage.setItem(MATCH_CACHE_KEY, JSON.stringify({ ts: Date.now(), match: legacyUpcoming[0] || null, count: legacyUpcoming.length, winLoss: winLossStr }));
                     localStorage.setItem(PAST_MATCHES_CACHE_KEY, JSON.stringify({ ts: Date.now(), matches: validPastMatches, archived: past.archived }));
@@ -734,29 +549,15 @@ const Hero = () => {
 
     const handleEventClick = (event) => {
         if (event.slug || event.db_id) navigate(`/calendar/${event.slug || event.db_id}`);
-        else if (
-            !event.id?.toString().startsWith('local_')
-            && !event.id?.toString().startsWith('schedule_')
-        ) {
-            window.open(`https://www.rankedin.com/en/tournament/${event.id}`, '_blank');
+        else {
+            const link = playerEventProviderLink(event);
+            if (link) window.open(link, '_blank', 'noopener,noreferrer');
         }
     };
 
-    /** Same hand-off as Featured Events → EventDetails (state.eventCta). */
     const handleEntryCta = (event, cta) => {
-        const path = event.slug || event.db_id
-            ? `/calendar/${event.slug || event.db_id}`
-            : null;
-        if (!path) {
-            handleEventClick(event);
-            return;
-        }
-        const action = cta?.action || event.entryCta?.action;
-        if (action === 'pay' || action === 'manage') {
-            navigate(path, { state: { eventCta: action } });
-            return;
-        }
-        navigate(path);
+        if (event.slug || event.db_id) navigateToEntryCta(navigate, event, cta);
+        else handleEventClick(event);
     };
 
     const renderScheduleTimeSwitch = ({ compact = false } = {}) => (
@@ -803,12 +604,12 @@ const Hero = () => {
 
         return (
             <div
-                key={`${event.id}${keySuffix}`}
+                key={`${event.eventKey || event.id}${keySuffix}`}
                 role="button"
                 tabIndex={0}
                 onClick={() => handleEventClick(event)}
                 onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                         e.preventDefault();
                         handleEventClick(event);
                     }
@@ -835,6 +636,7 @@ const Hero = () => {
                                         {event.sapa_status || 'SAPA'}
                                     </span>
                                 </div>
+                                {event.participationTeamName && <p className="mt-1 truncate text-xs text-white/65">{event.participationTeamName}</p>}
                                 {location && (
                                     <p className="text-[11px] text-white/50 mt-1 flex items-center gap-1 min-w-0">
                                         <MapPin size={12} className="text-white/40 shrink-0" />

@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { readMyCalendarParticipation } from '../mobile/src/lib/calendar-participation.ts';
+import { resolveScheduleEntryCta } from '../src/utils/eventCta.js';
+
+const bundle = await build({ entryPoints: ['src/utils/playerCalendar.js'], bundle: true, write: false, format: 'esm', plugins: [{
+    name: 'isolated-calendar', setup(plugin) {
+        plugin.onResolve({ filter: /^\.\/playerSchedule$/ }, () => ({ path: 'schedule', namespace: 'isolated-calendar' }));
+        plugin.onLoad({ filter: /./, namespace: 'isolated-calendar' }, () => ({ contents: 'export const fetchScheduledEventsWithCalendar = async () => [];' }));
+    },
+}] });
+const { loadPlayerCalendar, mergePlayerCalendar, playerEventProviderLink, splitPlayerCalendar } = await import(
+    `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`,
+);
+const email = 'player@example.invalid';
+const calendar = (id, fields = {}) => ({
+    id, event_name: 'Calendar ' + id, slug: 'event-' + id, start_date: '2031-02-10', end_date: '2031-02-12',
+    is_visible: true, event_status: 'active', ...fields,
+});
+
+test('the account participation reader sends no caller-selected identity and rejects ambiguous receipts', async () => {
+    const read = result => readMyCalendarParticipation({ rpc(...args) {
+        assert.deepEqual(args, ['get_my_calendar_participation']);
+        return Promise.resolve(result);
+    } });
+    assert.equal(await read({ error: { code: 'PGRST202' } }), null);
+    const pending = { eventId: '9007199254740992', kind: 'league', status: 'pending', teamName: 'Swifts' };
+    assert.deepEqual(await read({ data: { events: [{ ...pending, contact: 'extra' }] } }), [pending]);
+    await assert.rejects(read({ data: { events: [pending, pending] } }), /Duplicate/);
+    await assert.rejects(read({ data: { events: [{ ...pending, kind: 'tournament' }] } }), /Invalid/);
+    await assert.rejects(read({ error: { code: '42501' } }), /could not be loaded/);
+});
+
+test('exact provider type and ID select one calendar event without merging a different format or prefix', () => {
+    const tournament = calendar(11, { rankedin_id: '5', rankedin_url: 'https://www.rankedin.com/en/tournament/5/name' });
+    const league = calendar(12, { rankedin_id: '5', rankedin_url: 'https://www.rankedin.com/en/teamleague/5/name', is_league: true });
+    const prefix = calendar(13, { rankedin_id: '55', rankedin_url: 'https://www.rankedin.com/en/tournament/55' });
+    const item = { id: 5, providerUrl: '/en/tournament/5', providerType: 4, state: 4 };
+    const sources = { email, provider: [item, { ...item, providerUrl: '/en/teamleague/5', providerType: 3 }],
+        calendars: [tournament, league, prefix], scheduled: [{ calendar: tournament }],
+        participation: [{ eventId: '11', kind: 'tournament', status: 'registered' }] };
+    const results = mergePlayerCalendar(sources);
+    assert.deepEqual(results.map(row => row.db_id), [11, 12]);
+    assert.equal(results[0].fromSchedule, true);
+    assert.equal(results[0].state, 1);
+    const duplicate = calendar(14, { rankedin_url: '/en/tournament/5' });
+    const ambiguous = mergePlayerCalendar({ ...sources, calendars: [...sources.calendars, duplicate] });
+    assert.equal(ambiguous.filter(row => row.db_id === 11).length, 1);
+    assert.equal(playerEventProviderLink(ambiguous.find(row => row.eventKey === 'tournament:5')), 'https://www.rankedin.com/en/tournament/5');
+    assert.equal(playerEventProviderLink({ ...item, providerUrl: 'https://other.example/en/tournament/5' }), null);
+});
+
+test('own entries retain balance controls, withdrawals suppress paid fallbacks and pending leagues stay pending', () => {
+    const paid = calendar(1, { entry_fee: 20, allow_payments: true });
+    const withdrawn = calendar(2);
+    const league = calendar(3, { is_league: true, entry_fee: 50, allow_payments: true });
+    const rows = mergePlayerCalendar({ email, calendars: [league],
+        scheduled: [{ calendar: withdrawn }, { calendar: league }],
+        registrations: [
+            { calendar: paid, email, payment_status: 'paid' },
+            { calendar: paid, partner_email: email, partner_payment_status: 'pending', payment_status: 'paid' },
+            { calendar: withdrawn, email, status: 'withdrawn', payment_status: 'paid' },
+        ], legacyPaidIds: [2, 3], participation: [{ eventId: '3', kind: 'league', status: 'pending', teamName: 'Swifts' }],
+    });
+    const row = id => rows.find(item => item.db_id === id);
+    assert.deepEqual(resolveScheduleEntryCta(row(1)), { label: 'Pay balance', action: 'manage' });
+    assert.equal(row(2).isPaid, undefined);
+    assert.equal(row(3).isRegistered, undefined);
+    assert.deepEqual(resolveScheduleEntryCta(row(3)), { label: 'Check team request', action: 'league-signup' });
+    assert.deepEqual(splitPlayerCalendar([{ ...row(1), state: 4 }, row(3)], new Date(2031, 1, 9)), { upcoming: [row(3)], past: [{ ...row(1), state: 4 }] });
+});
+
+test('the 4M event schedule becomes available while the provider is still pending', async () => {
+    let resolveProvider;
+    const provider = new Promise(resolve => { resolveProvider = resolve; });
+    const local = calendar(3, { is_league: true });
+    const query = rows => {
+        const request = {
+            select: () => request, or: () => request,
+            in(column, ids) { assert.equal(column, 'id'); assert.deepEqual(ids, ['3']); return request; },
+            then: resolve => resolve({ data: rows }),
+        };
+        return request;
+    };
+    const client = {
+        auth: { getSession: async () => ({ data: { session: { user: { id: 'fixture-player', email } } } }) },
+        rpc: async () => ({ data: { events: [{ eventId: '3', kind: 'league', status: 'registered', teamName: 'Swifts' }] } }),
+        from(table) { return query(table === 'calendar' ? [local] : []); },
+    };
+    let firstParty;
+    const ready = new Promise(resolve => { firstParty = resolve; });
+    const agenda = loadPlayerCalendar({ client, player: { email, rankedin_id: 'R000000001' }, getPlayerEvents: () => provider, onFirstParty: firstParty });
+    const first = await ready;
+    assert.deepEqual(first.map(row => [row.db_id, row.participationTeamName]), [[3, 'Swifts']]);
+    resolveProvider([]);
+    assert.deepEqual(await agenda, first);
+});

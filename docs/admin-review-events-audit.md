@@ -184,6 +184,16 @@ A reviewed archive request queues one confirmed public historical tournament or 
 
 The public Growthpoint SA Nationals Open archive was captured read-only and passed through the queue, worker lease and verified report in disposable PostgreSQL. The report moved from RankedIn to archived and showed archived evidence for all five areas. The capture covered four published divisions, 206 match rows, 41 bracket sections, 99 roster pairs and 99 SAPA award rows. The temporary database and capture were removed after verification.
 
+## Player entries before draws are published
+
+Home, the website profile and the app's My Schedule and My Entries now use the signed-in player's 4M participation. A pending league request opens its signup section. A rostered player can see the team name before the organiser publishes fixtures. Exact paid tournament records and released draw rosters can supply an entry when a current registration is absent. A direct registration remains the authority for entry management and payment, including partners and outstanding balances. The website can display 4M entries while its remaining RankedIn history request is pending.
+
+The disposable database rehearsal exercised account isolation, pending requests, roster changes, public event restrictions, and payment precedence. Chromium checked the public signup route and the schedule with RankedIn offline. The app fixtures checked the same entry states and actions, saved-event deduplication, older backend handling and actor changes during refresh. The full suites passed 1,441 web tests and 939 app tests. The app bundled for iOS and Android. The draw-to-awards and broadcast delivery database checks also passed.
+
+## Historic Club League evidence
+
+The public Padelton 4322 round supplied 24 pairs, four pools and 59 played fixtures across 60 distinct fixtures. The pool grid showed each fixture twice. Every fixture withheld its date even though the response carried raw schedule values. Its season table has broader participation than the exact round, and the round shows no linked rankings. A historical capture can validate the released results and the round roster. An exact round timetable and federation points are still unverified. A read-only check of 199 SAPA events found no Club League entries. [Public Padelton round](https://www.rankedin.com/tr/clubleague/4322/padelton-makkerliga-mix-sason-3-1-5-31-8) · [RankedIn round rules](https://rankedin.ladesk.com/776091-511-Finish-Round-and-Creating-Next-round)
+
 ## Open work before cutover
 
 SAPA's 15 October programme names 4M as the system for 2027 tournament registration, payments, draws, schedules, results and rankings. It leaves a possible Bronze licence exemption subject to final confirmation. The tournament rollout still needs the detailed SAPA awards policy for larger draws and team leagues. [SAPA programme announcement](https://padeldigimag.com/sapa-communication/)

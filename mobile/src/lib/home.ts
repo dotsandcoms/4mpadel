@@ -1,3 +1,4 @@
+import { calendarParticipationId, readMyCalendarParticipation, type CalendarParticipation } from './calendar-participation';
 import { withSapaMainRanking } from './sapa-main-ranking';
 import { fetchHomeRankingChange } from '@/lib/rankings';
 import { joinedOne } from './query-result';
@@ -44,6 +45,12 @@ export type CalendarEvent = {
   category_fees?: Record<string, unknown> | null;
   allow_payments?: boolean | null;
   fromSchedule?: boolean;
+  participation?: CalendarParticipation;
+  participationOnly?: boolean;
+  is_league?: boolean | null;
+  is_visible?: boolean | null;
+  sanction_status?: string | null;
+  event_status?: string | null;
   isRegistered?: boolean;
   isPaid?: boolean;
   hasOutstandingPayment?: boolean;
@@ -60,7 +67,7 @@ export type CalendarEvent = {
 
 export type ScheduleEntryCta = {
   label: string;
-  action: 'register' | 'pay' | 'manage';
+  action: 'register' | 'pay' | 'manage' | 'view';
 };
 
 export type HomePlayer = {
@@ -293,9 +300,28 @@ export function featuredBackgroundSource(
   return require('@/assets/images/events/social_bg.jpg');
 }
 
+export function isMyCalendarEntry(event: CalendarEvent) {
+  return event.isRegistered === true || event.participation?.status === 'pending';
+}
+
+export function calendarParticipationParams(event: CalendarEvent) {
+  const entry = event.participation;
+  if (!entry || entry.eventId !== calendarParticipationId(event.id)) return null;
+  return { id: entry.eventId, ...(entry.kind === 'league' && entry.status === 'pending' && { signup: '1' }) };
+}
+
+export function calendarParticipationLabel(event: CalendarEvent) {
+  const entry = event.participation;
+  if (!entry) return null;
+  if (entry.status === 'pending') return entry.teamName ? `Team request pending · ${entry.teamName}` : 'Team request pending';
+  if (entry.kind === 'league') return entry.teamName ? `Team confirmed · ${entry.teamName}` : 'Team confirmed';
+  return event.participationOnly ? event.isPaid ? 'Entry paid' : 'Entry confirmed' : null;
+}
+
 /** Same rules as website `resolveScheduleEntryCta`. */
 export function resolveScheduleEntryCta(event: CalendarEvent): ScheduleEntryCta {
   if (event.hasEntryBalance) return { label: 'Pay balance', action: 'manage' };
+  if (event.participationOnly) return { label: event.participation?.status === 'pending' ? 'View team request' : 'View event', action: 'view' };
   if (event.fromSchedule && !event.isRegistered) return { label: 'Register', action: 'register' };
   const hasFee =
     Number(event.entry_fee) > 0
@@ -606,7 +632,7 @@ export async function fetchEventWinners(eventId: number): Promise<CalendarEvent 
   return (await withPublishedResults([data as CalendarEvent], true))[0] ?? null;
 }
 
-export type RegistrationState = { isRegistered: boolean; isPaid: boolean; hasOutstandingPayment: boolean };
+export type RegistrationState = { isRegistered: boolean; isPaid: boolean; hasOutstandingPayment: boolean; participation?: CalendarParticipation; participationOnly?: boolean };
 
 /** Aggregate all divisions; an outstanding entry takes precedence over a paid one. */
 export function registrationStates(rows: Array<{ event_id: number; email?: string | null; payment_status?: string | null; partner_payment_status?: string | null }>, paidParticipants: Array<{ event_id: number | null }>, email: string) {
@@ -627,9 +653,10 @@ export function registrationStates(rows: Array<{ event_id: number; email?: strin
   return states;
 }
 
-export function resolveFeaturedCta(event: CalendarEvent): { label: string; action: 'register' | 'pay' | 'manage' | 'view' } {
+export function resolveFeaturedCta(event: CalendarEvent): ScheduleEntryCta {
   if (event.hasEntryBalance) return { label: 'Pay balance', action: 'manage' };
   if (isEventFinished(event)) return { label: 'View results', action: 'view' };
+  if (event.participationOnly) return resolveScheduleEntryCta(event);
   if (event.registrationKnown !== true) return { label: 'View event', action: 'view' };
   if (event.isRegistered) {
     if (event.hasOutstandingPayment && event.allow_payments === true) return { label: 'Complete payment', action: 'pay' };
@@ -639,76 +666,109 @@ export function resolveFeaturedCta(event: CalendarEvent): { label: string; actio
   return { label: 'Register', action: 'register' };
 }
 
-export async function fetchSchedule(email: string, strict = false) {
+// The participation RPC acts on the authenticated user, independently of the legacy email queries.
+async function readScheduleParticipation(email: string, signal?: AbortSignal) {
   try {
-    const responses = await Promise.all([
-      supabase
-        .from('player_schedule_events')
-        .select(`event_id, calendar(${CALENDAR_FIELDS})`)
-        .ilike('user_email', email),
-      supabase
-        .from('event_registrations')
-        .select(
-          `event_id, email, partner_email, payment_status, partner_payment_status, calendar(${CALENDAR_FIELDS})`
-        )
-        .or(`email.ilike.${email},partner_email.ilike.${email}`)
-        .neq('status', 'withdrawn'),
-      supabase
-        .from('tournament_participants')
-        .select('event_id')
-        .ilike('email', email)
-        .eq('is_paid', true),
-    ]);
+    const { data, error } = await supabase.auth.getSession();
+    const actor = data.session?.user;
+    if (signal?.aborted || error || !actor || actor.email?.trim().toLowerCase() !== email.trim().toLowerCase()) return [];
+    const participation = await readMyCalendarParticipation(supabase, signal);
+    const current = await supabase.auth.getSession();
+    return !signal?.aborted && !current.error && current.data.session?.user.id === actor.id ? participation : [];
+  } catch {
+    return [];
+  }
+}
 
-    if (strict) {
-      const failed = responses.find(response => response.error);
-      if (failed?.error) throw failed.error;
-    }
-    const [{ data: scheduled }, { data: regs }, { data: paidParts }] = responses;
-    const registrationByEvent = responses.some(response => response.error)
-      ? null
-      : registrationStates(regs ?? [], paidParts ?? [], email);
+function isPublicParticipationEvent(event: CalendarEvent, entry: CalendarParticipation) {
+  return event.is_visible !== false && (!event.sanction_status || event.sanction_status === 'approved')
+    && (!event.registration_access || event.registration_access === 'public') && event.event_status !== 'cancelled'
+    && (event.is_league == null || event.is_league === (entry.kind === 'league'));
+}
+
+export async function fetchSchedule(email: string, strict = false, signal?: AbortSignal) {
+  try {
+    const [saved, registrations, participation] = await Promise.all([
+      supabase.from('player_schedule_events').select(`event_id, calendar(${CALENDAR_FIELDS})`).ilike('user_email', email),
+      supabase.from('event_registrations')
+        .select(`event_id, email, partner_email, payment_status, partner_payment_status, calendar(${CALENDAR_FIELDS})`)
+        .or(`email.ilike.${email},partner_email.ilike.${email}`).neq('status', 'withdrawn'),
+      readScheduleParticipation(email, signal),
+    ]);
+    const legacyPaid = participation === null
+      ? await supabase.from('tournament_participants').select('event_id').ilike('email', email).eq('is_paid', true)
+      : null;
+    const failed = saved.error || registrations.error || legacyPaid?.error;
+    if (strict && failed) throw failed;
+    if (signal?.aborted) throw new Error('The schedule request ended.');
+
+    const legacyStates = registrationStates(registrations.data ?? [], legacyPaid?.data ?? [], email);
+    const participantStates = new Map(legacyStates);
     const byId = new Map<number, CalendarEvent>();
     const scheduledIds = new Set<number>();
-    const registeredIds = new Set<number>();
-    const paidIds = new Set<number>();
-
-    for (const row of scheduled ?? []) {
-      const cal = joinedOne<CalendarEvent>(row.calendar);
-      if (!cal?.id) continue;
-      scheduledIds.add(cal.id);
-      byId.set(cal.id, cal);
+    for (const row of saved.data ?? []) {
+      const event = joinedOne<CalendarEvent>(row.calendar);
+      if (!event?.id) continue;
+      scheduledIds.add(event.id);
+      byId.set(event.id, event);
+    }
+    for (const row of registrations.data ?? []) {
+      const event = joinedOne<CalendarEvent>(row.calendar);
+      if (event?.id) byId.set(event.id, event);
     }
 
-    for (const row of regs ?? []) {
-      const cal = joinedOne<CalendarEvent>(row.calendar);
-      if (!cal?.id) continue;
-      registeredIds.add(cal.id);
-      const isRegistrant = row.email?.toLowerCase() === email;
-      const status = isRegistrant ? row.payment_status : row.partner_payment_status;
-      if (String(status || '').toLowerCase() === 'paid') paidIds.add(cal.id);
-      byId.set(cal.id, cal);
+    const firstParty = new Map((participation ?? []).flatMap(entry => {
+      const id = Number(entry.eventId);
+      return Number.isSafeInteger(id) && calendarParticipationId(id) === entry.eventId ? [[id, entry] as const] : [];
+    }));
+    const missing = [...firstParty.keys()].filter(id => !byId.has(id));
+    for (let start = 0; start < missing.length && !signal?.aborted; start += 50) {
+      const scope = missing.slice(start, start + 50);
+      const query = supabase.from('calendar').select(`${CALENDAR_FIELDS}, is_league, is_visible, sanction_status, event_status`).in('id', scope)
+        .neq('is_visible', false).or('sanction_status.eq.approved,sanction_status.is.null')
+        .or('registration_access.eq.public,registration_access.is.null')
+        .or('event_status.neq.cancelled,event_status.is.null');
+      const { data, error } = await (signal ? query.abortSignal(signal) : query);
+      if (error) continue;
+      const expected = new Set(scope);
+      for (const row of data ?? []) {
+        const event = row as CalendarEvent;
+        const entry = firstParty.get(event.id);
+        if (expected.has(event.id) && entry && isPublicParticipationEvent(event, entry)) byId.set(event.id, event);
+      }
     }
+    if (signal?.aborted) throw new Error('The schedule request ended.');
 
-    for (const row of (paidParts ?? []) as Array<{ event_id: number | null }>) {
-      if (row.event_id) paidIds.add(row.event_id);
+    const registeredIds = new Set((registrations.data ?? []).map(row => row.event_id));
+    for (const [id, entry] of firstParty) {
+      const event = byId.get(id);
+      if (!event || !isPublicParticipationEvent(event, entry)) continue;
+      if (registeredIds.has(id)) {
+        const legacy = legacyStates.get(id);
+        if (legacy && entry.status === 'registered') participantStates.set(id, { ...legacy, participation: entry });
+        continue;
+      }
+      participantStates.set(id, {
+        isRegistered: entry.status === 'registered', isPaid: entry.paid === true, hasOutstandingPayment: false,
+        participation: entry, participationOnly: true,
+      });
     }
 
     const upcoming: CalendarEvent[] = [];
     const past: CalendarEvent[] = [];
     for (const event of byId.values()) {
+      const entry = participantStates.get(event.id);
       const tagged: CalendarEvent = {
-        ...event,
-        fromSchedule: scheduledIds.has(event.id),
-        isRegistered: registeredIds.has(event.id),
-        isPaid: paidIds.has(event.id),
+        ...event, ...entry, fromSchedule: scheduledIds.has(event.id),
+        isRegistered: entry?.participationOnly ? entry.isRegistered : registeredIds.has(event.id),
+        isPaid: entry?.isPaid === true,
       };
-      if (isEventFinished(tagged)) past.push(tagged);
+      if (tagged.event_status === 'completed' || tagged.event_status === 'finished' || isEventFinished(tagged)) past.push(tagged);
       else upcoming.push(tagged);
     }
     upcoming.sort((a, b) => (a.start_date || '').localeCompare(b.start_date || ''));
     past.sort((a, b) => (b.start_date || '').localeCompare(a.start_date || ''));
-    return { upcoming, past, registrationByEvent };
+    return { upcoming, past, registrationByEvent: failed ? null : participantStates };
   } catch (error) {
     if (strict) throw error;
     return { upcoming: [] as CalendarEvent[], past: [] as CalendarEvent[], registrationByEvent: null };

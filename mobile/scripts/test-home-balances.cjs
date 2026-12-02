@@ -82,3 +82,124 @@ test('pending balance links never open a browser', async () => {
   assert.equal(routes[0].params.registrationId, 'reg-1');
   assert.equal(browsers.length, 0);
 });
+
+
+const participationModule = { exports: {} };
+vm.runInNewContext(compile('src/lib/calendar-participation.ts'), { module: participationModule, exports: participationModule.exports });
+
+function scheduleFixture({ response, sessions, saved = [], registrations = [], publicRows = [], legacyPaid = [] }) {
+  const mod = { exports: {} };
+  const calls = [];
+  const me = { id: 'active-actor', email: 'me@example.com' };
+  let authRead = 0;
+  const datasets = { player_schedule_events: saved, event_registrations: registrations, calendar: publicRows, tournament_participants: legacyPaid };
+  const client = {
+    auth: { getSession: async () => ({ data: { session: { user: sessions?.[authRead++] ?? me } } }) },
+    rpc(name) {
+      calls.push(['rpc', name]);
+      return Promise.resolve(response);
+    },
+    from(table) {
+      assert.ok(table in datasets, table);
+      const query = { then(resolve) { return Promise.resolve({ data: datasets[table] }).then(resolve); } };
+      calls.push(['from', table]);
+      for (const method of ['select', 'in', 'or', 'neq', 'eq', 'ilike', 'abortSignal']) query[method] = (...args) => {
+        calls.push([table, method, ...args]);
+        return query;
+      };
+      return query;
+    },
+  };
+  vm.runInNewContext(source, { module: mod, exports: mod.exports, Date, Map, Set, console, require: id =>
+    id === './calendar-participation' ? participationModule.exports : { supabase: client, joinedOne: row => Array.isArray(row) ? row[0] : row } });
+  return { ...mod.exports, calls };
+}
+
+const event = (id, is_league = false, patch = {}) => ({
+  id, is_league, event_name: `Event ${id}`, start_date: '2099-01-02', end_date: '2099-01-03',
+  slug: `event-${id}`, registration_access: 'public', allow_payments: true, entry_fee: 500, ...patch,
+});
+
+test('mobile schedule adds verified league requests, assigned teams, paid participants and released tournament rosters', async () => {
+  const api = scheduleFixture({
+    response: { data: { events: [
+      { eventId: '101', kind: 'league', status: 'pending', teamName: 'North club' },
+      { eventId: '102', kind: 'league', status: 'registered', teamName: 'West club' },
+      { eventId: '103', kind: 'tournament', status: 'registered', paid: true },
+      { eventId: '104', kind: 'tournament', status: 'registered' },
+      { eventId: '105', kind: 'league', status: 'registered', teamName: 'Wrong type' },
+      { eventId: '106', kind: 'tournament', status: 'registered' },
+      { eventId: '107', kind: 'tournament', status: 'registered', paid: true },
+      { eventId: '108', kind: 'tournament', status: 'registered' },
+      { eventId: '110', kind: 'tournament', status: 'registered' },
+      { eventId: '9007199254740992', kind: 'tournament', status: 'registered' },
+    ] } },
+    saved: [{ event_id: 101, calendar: [event(101, true)] }, { event_id: 109, calendar: event(109) }],
+    registrations: [{ event_id: 107, email: 'me@example.com', payment_status: 'pending', calendar: event(107) }],
+    publicRows: [event(102, true), event(103), event(104, false, { event_status: 'completed' }),
+      event(105), event(106, false, { registration_access: 'code' }),
+      event(108, false, { is_visible: false }), event(110, false, { sanction_status: 'pending' }), event(999)],
+  });
+  const result = await api.fetchSchedule('me@example.com', true);
+  assert.deepEqual(Array.from(result.upcoming, row => row.id), [101, 109, 107, 102, 103]);
+  assert.deepEqual(Array.from(result.past, row => row.id), [104]);
+  assert.deepEqual(Array.from(result.upcoming.filter(api.isMyCalendarEntry), row => row.id), [101, 107, 102, 103]);
+  const at = id => result.upcoming.find(row => row.id === id);
+  assert.equal(at(101).fromSchedule, true);
+  assert.equal(at(101).isRegistered, false);
+  assert.equal(at(101).isPaid, false);
+  assert.equal(api.calendarParticipationLabel(at(101)), 'Team request pending · North club');
+  assert.deepEqual({ ...api.calendarParticipationParams(at(101)) }, { id: '101', signup: '1' });
+  assert.equal(api.resolveScheduleEntryCta(at(101)).label, 'View team request');
+  assert.equal(api.resolveFeaturedCta(at(101)).action, 'view');
+  assert.equal(at(102).isRegistered, true);
+  assert.equal(at(102).fromSchedule, false);
+  assert.equal(api.calendarParticipationLabel(at(102)), 'Team confirmed · West club');
+  assert.deepEqual({ ...api.calendarParticipationParams(at(102)) }, { id: '102' });
+  assert.equal(api.resolveScheduleEntryCta(at(102)).action, 'view');
+  assert.equal(at(103).isPaid, true);
+  assert.equal(result.past[0].isPaid, false);
+  assert.equal(api.resolveScheduleEntryCta(result.past[0]).action, 'view');
+  assert.equal(at(107).isPaid, false);
+  assert.equal(at(107).hasOutstandingPayment, true);
+  assert.equal(api.resolveScheduleEntryCta(at(107)).action, 'pay');
+  assert.equal(api.resolveScheduleEntryCta(at(109)).action, 'register');
+  assert.equal(api.calendarParticipationParams({ ...at(101), id: 200 }), null);
+  assert.deepEqual(api.calls.filter(([table, method]) => table === 'calendar' && method === 'in').map(call => call.flat().join(':')),
+    ['calendar:in:id:102:103:104:105:106:108:110']);
+  assert(api.calls.some(call => call.join(':') === 'calendar:or:registration_access.eq.public,registration_access.is.null'));
+  assert(api.calls.some(call => call.join(':') === 'calendar:or:sanction_status.eq.approved,sanction_status.is.null'));
+  assert(api.calls.some(call => call.join(':') === 'calendar:neq:is_visible:false'));
+  assert(api.calls.some(call => call.join(':') === 'calendar:or:event_status.neq.cancelled,event_status.is.null'));
+  assert(!api.calls.some(call => call.includes('tournament_participants')));
+});
+
+test('installed backends without the participation RPC retain bookmarked and legacy verified payment behavior', async () => {
+  const api = scheduleFixture({
+    response: { data: null, error: { code: 'PGRST202' } },
+    saved: [{ event_id: 201, calendar: event(201) }],
+    legacyPaid: [{ event_id: 201 }],
+  });
+  const result = await api.fetchSchedule('me@example.com', true);
+  assert.equal(result.upcoming[0].fromSchedule, true);
+  assert.equal(result.upcoming[0].isPaid, true);
+  assert.equal(result.upcoming[0].participation, undefined);
+  assert(api.calls.some(call => call.includes('tournament_participants')));
+  assert(!api.calls.some(([method, table]) => method === 'from' && table === 'calendar'));
+});
+
+test('permissions and account changes during the participation read cannot leak a team row or fall back to paid guesses', async () => {
+  const fixtures = [
+    { response: { data: null, error: { code: '42501' } } },
+    { response: { data: { events: [{ eventId: '300', kind: 'league', status: 'registered', teamName: 'Other roster' }] } },
+      sessions: [{ id: 'active-actor', email: 'me@example.com' }, { id: 'other-actor', email: 'other@example.com' }] },
+  ];
+  for (const fixture of fixtures) {
+    const api = scheduleFixture({ ...fixture,
+      saved: [{ event_id: 301, calendar: event(301) }], publicRows: [event(300, true)], legacyPaid: [{ event_id: 300 }],
+    });
+    const result = await api.fetchSchedule('me@example.com', true);
+    assert.deepEqual(Array.from(result.upcoming, row => row.id), [301]);
+    assert(!api.calls.some(([method, table]) => method === 'from' && (table === 'calendar' || table === 'tournament_participants')));
+  }
+});

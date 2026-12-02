@@ -32,10 +32,12 @@ import { PressableScale } from '@/components/pressable-scale';
 import { Toast, type ToastKind } from '@/components/toast';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
 import {
+  calendarParticipationParams,
   eventPath,
   fetchHomeBundle,
   type CalendarEvent,
   type HomeBundle,
+  type ScheduleEntryCta,
 } from '@/lib/home';
 import { hapticLight, hapticMedium } from '@/lib/haptics';
 import {
@@ -88,6 +90,7 @@ export default function ProfileScreen() {
   const [statsPlayId, setStatsPlayId] = useState(0);
   const [followerRefreshKey, setFollowerRefreshKey] = useState(0);
   const loadId = useRef(0);
+  const profileActor = useRef<string | null | undefined>(undefined);
   const statsPlayerId = useRef<number | null>(null);
 
   const dismissToast = useCallback(() => setToast(null), []);
@@ -103,6 +106,7 @@ export default function ProfileScreen() {
     try {
       const { data } = await supabase.auth.getUser();
       if (currentLoad !== loadId.current) return;
+      profileActor.current = data.user?.id ?? null;
       const email = data.user?.email ?? null;
       const next = await fetchProfileBundle(email, player => {
         if (currentLoad !== loadId.current) return;
@@ -159,9 +163,19 @@ export default function ProfileScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      let active = true;
       setStatsPlayId((n) => n + 1);
+      const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+        const previous = profileActor.current;
+        profileActor.current = session?.user.id ?? null;
+        if (previous === undefined || previous === profileActor.current) return;
+        loadId.current++;
+        setHome(null); setBundle(EMPTY_PROFILE); setTransactions([]);
+        setSelectedRanking(null); setLightbox(null); setStatsReady(false); setLoading(true);
+        void Promise.resolve().then(() => { if (active) void load(); });
+      });
       void load(true);
-      return () => { loadId.current += 1; };
+      return () => { active = false; loadId.current += 1; data.subscription.unsubscribe(); };
     }, [load])
   );
 
@@ -202,7 +216,9 @@ export default function ProfileScreen() {
   }
 
 
-  async function openEvent(event: CalendarEvent, action?: 'register' | 'pay' | 'manage') {
+  async function openEvent(event: CalendarEvent, action?: ScheduleEntryCta['action']) {
+    const participationParams = calendarParticipationParams(event);
+    if (participationParams) { router.push({ pathname: '/events/[id]', params: participationParams }); return; }
     const path = eventPath(event);
     await openSitePath(path);
     void action;

@@ -28,6 +28,14 @@ mobile/src/lib/*
 !mobile/src/lib/protected-data-api.ts
 !mobile/src/lib/telemetry-privacy.js
 !mobile/src/lib/entry-analytics.js
+!mobile/src/lib/calendar-participation.ts
+!mobile/src/lib/native-team-league-standings.ts
+!mobile/src/lib/player-match-archive.ts
+!mobile/src/lib/player-ranking-results-archive.ts
+!mobile/src/lib/player-upcoming-fixtures.ts
+!mobile/src/lib/sapa-main-ranking-edition.ts
+!mobile/src/lib/sapa-main-ranking.ts
+!mobile/src/lib/team-league-captain-lineups.ts
 !mobile/supabase/
 mobile/supabase/*
 !mobile/supabase/functions/
