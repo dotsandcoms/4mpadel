@@ -8,6 +8,8 @@ create function pg_temp.repair_rankedin_player_link(
 ) returns jsonb language plpgsql as $$
 declare
   previous public.players%rowtype;
+  recovery jsonb;
+  receipt_id bigint;
 begin
   if expected_id is null or expected_id !~ '^R[0-9]{9}$'
       or (replacement_id is null) <> (replacement_url is null)
@@ -21,6 +23,21 @@ begin
   if upper(btrim(previous.rankedin_id)) is distinct from expected_id then
     raise exception 'Player % no longer has the reviewed Rankedin link', player;
   end if;
+
+  recovery := jsonb_build_object(
+    'rankedin_id', previous.rankedin_id,
+    'rankedin_profile_url', previous.rankedin_profile_url,
+    'rankings', previous.rankings,
+    'points', previous.points,
+    'rank_label', previous.rank_label,
+    'active_ranking_label', previous.active_ranking_label,
+    'skill_rating', previous.skill_rating,
+    'match_form', previous.match_form,
+    'age', previous.age
+  );
+  insert into private.rankedin_reconciliation_receipts (action, player_id, before_state)
+  values ('repair_link', player, recovery)
+  returning id into receipt_id;
 
   -- Profile columns populated by the scraper and ranking jobs. The event
   -- points ledger, preferences, and records associated with the player stay intact.
@@ -37,19 +54,9 @@ begin
     where id = player;
 
   return jsonb_build_object(
+    'receipt_id', receipt_id,
     'player_id', player,
-    'replacement_id', replacement_id,
-    'previous', jsonb_build_object(
-      'rankedin_id', previous.rankedin_id,
-      'rankedin_profile_url', previous.rankedin_profile_url,
-      'rankings', previous.rankings,
-      'points', previous.points,
-      'rank_label', previous.rank_label,
-      'active_ranking_label', previous.active_ranking_label,
-      'skill_rating', previous.skill_rating,
-      'match_form', previous.match_form,
-      'age', previous.age
-    )
+    'replacement_id', replacement_id
   );
 end;
 $$;

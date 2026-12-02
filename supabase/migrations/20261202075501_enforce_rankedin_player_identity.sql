@@ -11,6 +11,19 @@ create table private.rankedin_player_claims (
 alter table private.rankedin_player_claims enable row level security;
 revoke all on private.rankedin_player_claims from public, anon, authenticated, service_role;
 
+-- Recovery data stays on the database server and is never served by the API.
+create table private.rankedin_reconciliation_receipts (
+  id bigint generated always as identity primary key,
+  saved_at timestamptz not null default now(),
+  action text not null check (action in ('repair_link', 'merge_apple_relay')),
+  player_id bigint not null,
+  keeper_id bigint,
+  before_state jsonb not null
+);
+alter table private.rankedin_reconciliation_receipts enable row level security;
+revoke all on private.rankedin_reconciliation_receipts from public, anon, authenticated, service_role;
+revoke all on sequence private.rankedin_reconciliation_receipts_id_seq from public, anon, authenticated, service_role;
+
 insert into private.rankedin_player_claims (rankedin_id, player_ids)
 select upper(btrim(rankedin_id)), array_agg(id::bigint order by id)
 from public.players

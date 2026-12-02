@@ -68,7 +68,10 @@ declare receipt jsonb;
 begin
   receipt := pg_temp.repair_rankedin_player_link(3,'R000000003','R000000005',
     'https://www.rankedin.com/en/player/R000000005');
-  if (receipt #>> '{previous,points}')::int <> 85 or not exists (
+  if not exists (
+    select from private.rankedin_reconciliation_receipts where id=(receipt->>'receipt_id')::bigint
+      and (before_state->>'points')::int=85
+  ) or not exists (
     select from public.players where id=3 and rankedin_id='R000000005'
       and points=0 and rankings='[]' and skill_rating is null and preferred_ranking='SAPA ranking'
   ) then
@@ -89,8 +92,9 @@ begin
     raise exception 'The sole owner must retain the claim';
   end if;
   if has_table_privilege('authenticated','private.rankedin_player_claims','select')
-      or has_table_privilege('service_role','private.rankedin_player_claims','insert') then
-    raise exception 'Claims must remain private to the trigger owner';
+      or has_table_privilege('service_role','private.rankedin_player_claims','insert')
+      or has_table_privilege('service_role','private.rankedin_reconciliation_receipts','select') then
+    raise exception 'Claims and recovery data must remain private';
   end if;
 end;
 $$;
@@ -141,6 +145,8 @@ do $$
 begin
   if exists(select from public.players where id=9)
       or (select player_ids from private.rankedin_player_claims where rankedin_id='R000000008') <> array[8::bigint]
+      or not exists (select from private.rankedin_reconciliation_receipts
+        where player_id=9 and keeper_id=8 and before_state #>> '{duplicate_player,id}'='9')
       or not exists (select from auth.identities where user_id='00000000-0000-0000-0000-000000000008' and provider='apple')
       or not exists (select from public.player_push_tokens where player_id=8 and email='owner@example.test' and token='test-device-token') then
     raise exception 'The surviving profile must own the Rankedin claim, Apple login and push token';

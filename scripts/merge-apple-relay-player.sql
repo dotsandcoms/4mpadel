@@ -73,6 +73,20 @@ begin
   ]::regclass[]);
   perform pg_temp.require_no_player_merge_references('messaging.accounts', relay_user.id::text, '{}'::regclass[]);
 
+  if to_regclass('private.rankedin_reconciliation_receipts') is not null then
+    insert into private.rankedin_reconciliation_receipts (action, player_id, keeper_id, before_state)
+    values ('merge_apple_relay', p_relay, p_original, jsonb_build_object(
+      'keeper_player', to_jsonb(original),
+      'duplicate_player', to_jsonb(relay),
+      'profile_details', (select to_jsonb(d) from public.player_profile_details d where d.player_id = p_relay),
+      'devices', (select jsonb_agg(to_jsonb(d)) from public.player_devices d where d.player_id in (p_original, p_relay)),
+      'messaging_accounts', (select jsonb_agg(to_jsonb(a)) from messaging.accounts a where a.user_id in (original_user.id, relay_user.id)),
+      'apple_identity_id', apple_identity,
+      'keeper_auth', jsonb_build_object('id', original_user.id, 'metadata', original_user.raw_app_meta_data),
+      'duplicate_auth', jsonb_build_object('id', relay_user.id, 'metadata', relay_user.raw_app_meta_data, 'banned_until', relay_user.banned_until)
+    ));
+  end if;
+
   update public.players set
     contact_number = coalesce(nullif(btrim(original.contact_number), ''), relay.contact_number),
     id_number = coalesce(nullif(btrim(original.id_number), ''), relay.id_number),
