@@ -154,7 +154,7 @@ The composer can target an event's overview, draws or results. The queue keeps t
 
 The hosted worker and the three additive push migrations need a coordinated release and an authorised device check. No test broadcast went to a real account.
 
-The current source passed all 1,428 web tests and 934 mobile tests, the website and dedicated Admin builds, and the offline iOS and Android bundle exports. Disposable PostgreSQL checks passed for Nationals draw-to-awards, published player fixtures, organisation roles, native league completion, recruitment into empty teams, uneven pools, overlapping bookings, date changes before publication, exact captain submissions across events, concurrent line-up and scoring updates, completed player participation across pages, SAPA Main editions, exact player lookups, archived results, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
+The Calendar migration review passed all 1,436 web tests and the website and dedicated Admin builds. The app source passed 934 mobile tests and the offline iOS and Android bundle exports in the published-fixtures milestone. Disposable PostgreSQL checks passed for Nationals draw-to-awards, published player fixtures, organisation roles, native league completion, recruitment into empty teams, uneven pools, overlapping bookings, date changes before publication, exact captain submissions across events, concurrent line-up and scoring updates, completed player participation across pages, SAPA Main editions, exact player lookups, archived results, migration review and archive queuing, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
 
 ## Official player ranking awards for team leagues
 
@@ -175,6 +175,14 @@ The archive worker verifies the exact player, ranking, category, published date,
 The website and app use a verified archive for Best 8, full results and trophy history when it covers the selected player and ranking. Linked profiles must have a unique public 4M identity. A player without a linked public profile can use an archive that matches the current verified SAPA Main standing exactly. The worker can queue those public histories from the saved national sheets and pauses jobs for hidden or ambiguous 4M identities without interrupting an active lease.
 
 The hosted migrations, first national refresh and archived player-history backfill are pending. Existing fallbacks cover gaps in the archive until the hosted backfill has been reconciled. RankedIn still supplies the imported editions and histories.
+
+## Calendar migration review
+
+New Admin's Calendar shows the source and remaining evidence for each event. Active platform administrators can compare 4M-run events, verified archives, events still relying on RankedIn, setup gaps and events outside the public cutover. The review uses the same published draw and archive rules as the public readers and flags duplicate or conflicting provider links. Separate evidence covers draws, schedules, entry lists, results and ranking points.
+
+A reviewed archive request queues one confirmed public historical tournament or supported league publication. The worker still validates the full publication before replacing any saved record. Repeated requests reuse pending jobs, preserve active leases and respect the provider's existing retry delay. The scheduled worker needs its normal hosted configuration before a production request can run.
+
+The public Growthpoint SA Nationals Open archive was captured read-only and passed through the queue, worker lease and verified report in disposable PostgreSQL. The report moved from RankedIn to archived and showed archived evidence for all five areas. The capture covered four published divisions, 206 match rows, 41 bracket sections, 99 roster pairs and 99 SAPA award rows. The temporary database and capture were removed after verification.
 
 ## Open work before cutover
 
