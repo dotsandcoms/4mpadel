@@ -2,6 +2,7 @@ import { createRankedinSource, DAY, job, numericId, playerId, SourceIssue } from
 import { playerTasks } from './rankedin-history-player.mjs';
 import { tournamentTasks } from './rankedin-history-event.mjs';
 import { leagueTasks } from './rankedin-history-league.mjs';
+import { clubLeaguePublicationId } from './rankedin-history-club-league-publication.mjs';
 import { KIT_KAT_LEAGUE_ID, KIT_KAT_POOL_ID } from '../../src/utils/kitKatLeagueData.js';
 
 const handlers = { ...playerTasks, ...tournamentTasks, ...leagueTasks };
@@ -54,8 +55,11 @@ export function pilotTargets(input = '') {
             return job('teamleague', 'publication:' + id + ':' + extra,
                 { event_id: id, event_key: 'teamleague:' + id, pool_id: extra, publication: true });
         }
+        if (extra === undefined && kind === 'club-league-publication' && clubLeaguePublicationId(id)) {
+            return job('clubleague', 'publication:' + id, { event_id: id, event_key: 'clubleague:' + id, publication: true });
+        }
         if (extra !== undefined || !['tournament', 'teamleague', 'clubleague'].includes(kind) || !numericId(id)) {
-            throw new Error('Pilot targets must be Rankedin player IDs, event type and ID pairs, or publication:<tournament ID>.');
+            throw new Error('Pilot targets must be RankedIn player IDs, event type and ID pairs, or a supported publication target.');
         }
         return job(kind, id, { event_id: id, event_key: kind + ':' + id });
     }), target => target.key);

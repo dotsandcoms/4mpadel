@@ -3,11 +3,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
+const clubLeague = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/club-league-publication.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { module: clubLeague, exports: clubLeague.exports, URL });
 const moduleValue = { exports: {} };
 const code = ts.transpileModule(fs.readFileSync('src/lib/event-draws.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-vm.runInNewContext(code, { module: moduleValue, exports: moduleValue.exports, Date, Promise });
+vm.runInNewContext(code, { module: moduleValue, exports: moduleValue.exports, Date, Promise, require: () => clubLeague.exports });
 const { rankedinEventId, eventDrawSource, loadEventDrawStatus, eventDrawPath } = moduleValue.exports;
 
 const hybrid = { id: 470, slug: 'sa-nationals-2026-age-groups', is_manual: true, rankedin_id: '75153' };
@@ -123,4 +127,14 @@ test('draw and result links preserve the selected source for hybrid tournaments'
   assert.equal(eventDrawPath(hybrid, 'rankedin'), '/draws/sa-nationals-2026-age-groups');
   assert.equal(eventDrawPath(hybrid, 'rankedin', true), '/results/sa-nationals-2026-age-groups');
   assert.equal(eventDrawPath(hybrid, 'native'), '/native-draws/sa-nationals-2026-age-groups');
+});
+
+test('a clearly typed Club League skips every generic tournament evidence source', async () => {
+  const { calendarEvent } = require('./fixtures/club-league-round.cjs');
+  for (const event of [calendarEvent, { ...calendarEvent, is_manual: true, rankedin_id: 'different' }]) {
+    assert.equal(rankedinEventId(event), null);
+    assert.equal(eventDrawSource(event), 'none');
+    const client = { from() { assert.fail('Club League looked up as tournament'); }, rpc() { assert.fail('Tournament archive queried'); } };
+    assert.equal((await loadEventDrawStatus(client, event)).source, 'none');
+  }
 });

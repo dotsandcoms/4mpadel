@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ChevronDown, RefreshCw, Search } from 'lucide-react';
+import { ArrowRight, ChevronDown, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { Dialog } from './PlayersWorkspace';
 import RecordLoading from './RecordLoading.jsx';
 import { EventMigrationReviewUnavailable, loadEventMigrationReview, requestReviewedEventArchive } from './eventMigrationReview.js';
@@ -26,6 +26,11 @@ const evidenceStates = {
   published: ['Published on 4M', 'positive'], archived: ['In 4M archive', 'positive'],
   provider: ['On RankedIn', 'warning'], pending: ['Pending evidence', 'info'], not_applicable: ['Not applicable', 'neutral'],
 };
+const clubArchiveEvidenceLabels = {
+  'schedule:not_applicable': 'No published dates', 'schedule:pending': 'Some dates unavailable',
+  'results:pending': 'No released scores', 'points:not_applicable': 'No linked ranking',
+  'points:pending': 'Awards need verification',
+};
 const eventTypes = { tournament: 'Tournament', team_league: 'Team league', club_league: 'Club league', quick_event: 'Quick event' };
 const dateFormat = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeZone: 'Africa/Johannesburg' });
 const timestampFormat = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
@@ -41,6 +46,7 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
   const queueButton = useRef(null);
   const cancelButton = useRef(null);
   const source = sourceStates[event.state];
+  const clubArchive = event.eventType === 'club_league' && event.state === 'archived';
   const [archiveLabel, archiveTone] = archiveStates[event.archiveStatus];
   const range = event.startDate && [event.startDate, event.endDate !== event.startDate && event.endDate]
     .filter(Boolean).map(date => dateFormat.format(new Date(date))).join(' – ');
@@ -58,19 +64,21 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
     </button>
     <div id={detailId} className="emr-detail" hidden={!reviewing}>
       {reviewing && <>
-        <div className="emr-detail-context"><p>{source.detail}</p><div>
+        <div className="emr-detail-context"><p>{clubArchive ? 'The published Club League round is captured in the 4M archive.' : source.detail}</p><div>
           {event.providerId && <span>RankedIn #{event.providerId}</span>}
           {event.archiveUpdatedAt && <span>Archive updated <time dateTime={event.archiveUpdatedAt}>{timestampFormat.format(new Date(event.archiveUpdatedAt))} SAST</time></span>}
         </div></div>
         {event.linkConflict && <p className="emr-warning">The RankedIn link conflicts with this event. Check the Calendar source before queuing an archive.</p>}
         <dl className="emr-evidence" aria-label="Migration evidence">{Object.entries(evidenceLabels).map(([key, label]) => {
           const [display, tone] = evidenceStates[event.evidence[key]];
-          return <div key={key}><dt>{label}</dt><dd><Status tone={tone}>{display}</Status></dd></div>;
+          const detail = clubArchive && clubArchiveEvidenceLabels[`${key}:${event.evidence[key]}`];
+          return <div key={key}><dt>{label}</dt><dd><Status tone={tone}>{detail || display}</Status></dd></div>;
         })}</dl>
         {event.archiveStatus === 'complete' && event.state === 'rankedin' && (
           <p className="emr-warning">The capture finished. The missing evidence above still needs review before relying on the 4M archive.</p>
         )}
         <div className="emr-row-actions">
+          {links.archiveHref && !busy && <a className="ap-secondary" href={links.archiveHref} target="_blank" rel="noreferrer">Open 4M archive <ExternalLink size={15} aria-hidden="true" /></a>}
           {links.managerHref && !busy && <Link className="ap-secondary" to={links.managerHref}>{links.managerLabel} <ArrowRight size={15} aria-hidden="true" /></Link>}
           {links.onEdit && <button type="button" className="ap-secondary" onClick={links.onEdit} disabled={busy}>Edit event details</button>}
           {event.queueEligible && !confirming && <button type="button" ref={queueButton} className="ap-primary emr-queue" onClick={onConfirm} disabled={busy}>Review archive request</button>}

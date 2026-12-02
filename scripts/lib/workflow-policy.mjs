@@ -4,6 +4,7 @@ const sharedWebFiles = new Set([
   'mobile/src/lib/telemetry-privacy.js',
   'mobile/src/lib/entry-analytics.js',
   'mobile/src/lib/calendar-participation.ts',
+  'mobile/src/lib/club-league-publication.ts',
   'mobile/src/lib/native-team-league-standings.ts',
   'mobile/src/lib/player-match-archive.ts',
   'mobile/src/lib/player-ranking-results-archive.ts',

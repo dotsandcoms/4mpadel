@@ -203,6 +203,7 @@ export default function CalendarWorkspace({ session, permissions, scope, scopeId
   const migrationLinks = review => {
     const event = migrationCalendarEvents.get(review.eventId);
     const canOpenManager = canOpenPreviewEventRecord(permissions, scope || { id: scopeId }, event || { id: review.eventId });
+    const archiveUrl = event && review.state === 'archived' && review.eventType === 'club_league' ? publicEventUrl(event) : null;
     let tab = '';
     let managerLabel = 'Open Event Manager';
     if (event?.is_manual && !event.is_weekly && !event.is_quick_event && event.event_status !== 'cancelled') {
@@ -217,6 +218,7 @@ export default function CalendarWorkspace({ session, permissions, scope, scopeId
     return {
       managerHref: canOpenManager ? `/admin-preview/event?event=${encodeURIComponent(review.eventId)}${tab}` : null,
       managerLabel,
+      archiveHref: archiveUrl && `${archiveUrl}?tab=results`,
       onEdit: calendarEditMode(event, canManageRecords) ? () => { open(event); chooseAction('edit', event); } : null,
     };
   };

@@ -5,6 +5,7 @@ import { trackEvent } from '@/lib/analytics';
 import { requestPushPermission } from '@/lib/notifications';
 import { EventNotificationBell } from '@/components/events/follow-tournament';
 import { TournamentDraw } from '@/components/events/tournament-draw';
+import { ArchivedClubLeagueRound } from '@/components/events/club-league-round';
 import { NativeTeamLeague } from '@/components/events/native-team-league';
 import { TeamLeagueRegistration } from '@/components/events/team-league-registration';
 import { addToCalendar } from '@/lib/device-calendar';
@@ -26,6 +27,7 @@ import { entryFee, formatMoney, plainText, registrationState } from '@/lib/event
 import { eventLocation, eventWebUrl, formatEventRange } from '@/lib/home';
 import { openSitePath } from '@/lib/site';
 import { type EventDrawStatus } from '@/lib/event-draws';
+import { clubLeagueCalendarScope, isRankedinClubLeague, readPublicClubLeagueRound, type ClubLeagueRound } from '@/lib/club-league-publication';
 import { eventDetailTabs, fetchPublicNativeTeamLeague, nativeLeagueSection, requestedEventDetailTab, type EventDetailTab } from '@/lib/native-team-league';
 import type { LeagueSeason } from '@/lib/native-team-league-standings';
 import { readPublicLeagueRegistration, type LeagueSignupCheck } from '@/lib/team-league-registration';
@@ -52,7 +54,7 @@ export default function EventScreen() {
 const noTournamentDraw: EventDrawStatus = { source: 'none', hasDraw: false, hasResults: false, isFinished: false, isLive: false };
 
 function EventContent() {
-  const { id, division, match, tab: initialTab, drawSource, drawChoice, signup } = useLocalSearchParams<{ id: string; division?: string; match?: string; tab?: string; drawSource?: string; drawChoice?: string; signup?: string }>();
+  const { id, division, match, tab: initialTab, drawSource, drawChoice, signup, pool } = useLocalSearchParams<{ id: string; division?: string; match?: string; tab?: string; drawSource?: string; drawChoice?: string; signup?: string; pool?: string }>();
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const rankedinChoice = /^[1-9]\d*(?::[1-9]\d*)?$/;
   const divisionId = division && (uuid.test(division) || drawSource === 'rankedin' && rankedinChoice.test(division)) ? division : undefined;
@@ -81,6 +83,10 @@ function EventContent() {
     else revealSignup();
   }, [goToSignup, revealSignup]);
   const [event, setEvent] = useState<EventDetail | null>(null);
+  const [clubRound, setClubRound] = useState<ClubLeagueRound | null>(null);
+  const isClubLeague = isRankedinClubLeague(event);
+  const clubScope = clubLeagueCalendarScope(event);
+  const archivedClubRound = clubRound?.eventId === clubScope?.eventId && clubRound?.providerId === clubScope?.providerId ? clubRound : null;
   const [divisions, setDivisions] = useState<Division[]>([]);
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
   const [entries, setEntries] = useState<PublicEntry[]>([]);
@@ -103,10 +109,16 @@ function EventContent() {
   const playerDownloadLock = useRef(false);
   const [selectedVenue, setSelectedVenue] = useState('');
   const [tab, setTab] = useState<EventDetailTab>('Overview');
-  useEffect(() => { setTab(goToSignup ? 'Overview' : requestedEventDetailTab(initialTab, Boolean(matchId || divisionId))); }, [id, initialTab, matchId, divisionId, goToSignup]);
+  useEffect(() => {
+    const linkedTab = isClubLeague && initialTab?.toLowerCase() === 'fixtures' ? 'Draws' : initialTab;
+    setTab(goToSignup ? 'Overview' : requestedEventDetailTab(linkedTab, Boolean(matchId || divisionId)));
+  }, [id, initialTab, matchId, divisionId, goToSignup, isClubLeague]);
   const league = leaguePublication?.routeId === id && leaguePublication.season
     && String(leaguePublication.season.eventId) === String(event?.id) ? leaguePublication.season : null;
   const leagueSection = nativeLeagueSection(tab, league);
+  const showClubCompetition = isClubLeague && !league;
+  const clubSection = tab === 'Players' || tab === 'Draws' || tab === 'Results';
+  const clubEntries = archivedClubRound?.publication.pools.reduce((count, pool) => count + pool.entries.length, 0);
   const [gender, setGender] = useState('Men');
   const request = useRef(0);
   const eventActor = useRef<string | null | undefined>(undefined);
@@ -115,17 +127,20 @@ function EventContent() {
     setLoading(true); setError(''); setActionError(''); setAccountError(''); setPublicError(''); setDrawError('');
     try {
       const row = await fetchEvent(id);
-      const [divs, publishedLeague, signup] = await Promise.all([
-        row.is_manual && !row.is_weekly ? fetchDivisions(row.id) : Promise.resolve([]),
+      const club = isRankedinClubLeague(row), scope = clubLeagueCalendarScope(row);
+      const [divs, publishedLeague, signup, archivedClub] = await Promise.all([
+        row.is_manual && !row.is_weekly && !club ? fetchDivisions(row.id) : Promise.resolve([]),
         fetchPublicNativeTeamLeague(row),
         readPublicLeagueRegistration(row),
+        scope ? readPublicClubLeagueRound(supabase, scope) : Promise.resolve(null),
       ]);
       if (current !== request.current) return;
       setEvent(row); setDivisions(divs);
       setLeaguePublication({ routeId: id, season: publishedLeague });
       setLeagueSignup(signup);
-      const publicResults = await Promise.allSettled([row.is_manual ? fetchPublicEntries(row.id) : Promise.resolve([]), fetchEventOrganisation(row.organisation_id),
-        publishedLeague ? Promise.resolve(noTournamentDraw) : fetchDrawStatus(row, requestedDrawSource), fetchEventPlayerRankings()]);
+      setClubRound(archivedClub);
+      const publicResults = await Promise.allSettled([row.is_manual && !club ? fetchPublicEntries(row.id) : Promise.resolve([]), fetchEventOrganisation(row.organisation_id),
+        publishedLeague || club ? Promise.resolve(noTournamentDraw) : fetchDrawStatus(row, requestedDrawSource), club ? Promise.resolve([]) : fetchEventPlayerRankings()]);
       if (current !== request.current) return;
       if (publicResults[0].status === 'fulfilled') setEntries(publicResults[0].value);
       if (publicResults[1].status === 'fulfilled') setOrganisation(publicResults[1].value);
@@ -173,7 +188,7 @@ function EventContent() {
     setSaving(false);
   };
   const back = () => router.canGoBack() ? router.back() : router.replace('/calendar');
-  const allowNewRegistration = leagueSignup?.kind === 'legacy';
+  const allowNewRegistration = !isClubLeague && leagueSignup?.kind === 'legacy';
   const teamRegistration = leagueSignup?.kind === 'configured' ? leagueSignup.registration : null;
   const register = (mode?: 'pay') => {
     if (!event) return;
@@ -198,9 +213,9 @@ function EventContent() {
   const fee = event ? fees.length ? Math.min(...fees) === Math.max(...fees) ? `R${Math.min(...fees)}` : `R${Math.min(...fees)}–R${Math.max(...fees)}` : entryFee(event) > 0 ? `R${entryFee(event)}` : '—' : '—';
   const stats: { label: string; value: string | number; icon: EventIconName }[] = event ? [
     league || teamRegistration ? { label: 'Teams', value: league?.teams.length ?? teamRegistration?.teams.length ?? 0, icon: 'person.2' }
-      : { label: 'Entries', value: publicError && event.is_manual ? '—' : count, icon: 'person.2' },
+      : { label: 'Entries', value: showClubCompetition ? clubEntries ?? '—' : publicError && event.is_manual ? '—' : count, icon: 'person.2' },
     ...(league ? [{ label: 'Fixtures', value: league.fixtures.length, icon: 'calendar' as const }]
-      : teamRegistration ? [] : event.is_quick_event ? [{ label: 'Time', value: [event.start_time?.slice(0, 5), event.end_time?.slice(0, 5)].filter(Boolean).join('–') || 'TBC', icon: 'clock' as const }, { label: 'Court Type', value: event.indoor_outdoor || event.courts || 'TBC', icon: 'rectangle.split.2x2' as const }] : !event.is_weekly ? [{ label: 'Points', value: event.points || '1000', icon: 'trophy' as const }, { label: 'Divisions', value: divisions.length, icon: 'square.grid.2x2' as const }] : []),
+      : teamRegistration || isClubLeague ? [] : event.is_quick_event ? [{ label: 'Time', value: [event.start_time?.slice(0, 5), event.end_time?.slice(0, 5)].filter(Boolean).join('–') || 'TBC', icon: 'clock' as const }, { label: 'Court Type', value: event.indoor_outdoor || event.courts || 'TBC', icon: 'rectangle.split.2x2' as const }] : !event.is_weekly ? [{ label: 'Points', value: event.points || '1000', icon: 'trophy' as const }, { label: 'Divisions', value: divisions.length, icon: 'square.grid.2x2' as const }] : []),
     ...(!teamRegistration ? [{ label: 'Entry Fee', value: fee, icon: 'dollarsign.circle' as const }] : []),
     ...(Number(event.prize_money_total) > 0 ? [{ label: 'Prize Money', value: `R${Number(event.prize_money_total).toLocaleString('en-GB')}`, icon: 'trophy' as const }] : []),
   ] : [];
@@ -259,14 +274,14 @@ function EventContent() {
             {organisation?.logo_url && <Pressable accessibilityRole="button" accessibilityLabel={organisation.name} onPress={() => organisation.slug && void runAction(() => openSitePath(`/organisations/${organisation.slug}`))} style={{ width: 92, paddingHorizontal: 8, paddingVertical: 12, alignItems: 'center', borderRightWidth: sponsors.length ? 1 : 0, borderColor: '#16251f1a', gap: 8 }}><Text numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 9, color: "#386018" }}>ORGANISATION</Text><Image source={{ uri: organisation.logo_url }} style={{ width: 55, height: 32 }} contentFit="contain" /></Pressable>}
             {sponsors.length > 0 && <View style={{ flex: 1, padding: 12, gap: 8, alignItems: 'center' }}><Text style={{ fontSize: 9, color: "#386018" }}>SPONSORS</Text><ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} style={{ alignSelf: 'stretch' }} contentContainerStyle={{ alignItems: 'center', justifyContent: sponsors.length <= 3 ? 'space-evenly' : 'flex-start', flexGrow: 1, gap: 8 }}>{sponsors.map(url => <Image key={url} source={{ uri: url }} style={{ width: 40, height: 32 }} contentFit="contain" />)}</ScrollView></View>}
           </View>}
-          {(registrations.length > 0 || allowNewRegistration) && <TourTarget id="event.registration"><RegistrationCountdown event={event} onRegister={() => { if (registrations.length) { setTab('Overview'); setManageRequested(true); } else register(); }} label={registrations.length ? 'Manage Entry' : state === 'open' ? 'Register' : null} onDownloadPlayers={league || teamRegistration ? undefined : () => void downloadPlayers()} downloadingPlayers={downloadingPlayers} /></TourTarget>}
-          <TourTarget id="event.progress"><EventTimeline event={event} hasDraw={Boolean(league?.fixtures.length) || drawStatus.hasDraw} /></TourTarget>
+          {(registrations.length > 0 || allowNewRegistration) && <TourTarget id="event.registration"><RegistrationCountdown event={event} onRegister={() => { if (registrations.length) { setTab('Overview'); setManageRequested(true); } else register(); }} label={registrations.length ? 'Manage Entry' : state === 'open' ? 'Register' : null} onDownloadPlayers={league || teamRegistration || isClubLeague ? undefined : () => void downloadPlayers()} downloadingPlayers={downloadingPlayers} /></TourTarget>}
+          {!showClubCompetition && <TourTarget id="event.progress"><EventTimeline event={event} hasDraw={Boolean(league?.fixtures.length) || drawStatus.hasDraw} /></TourTarget>}
           {!!(actionError || accountError || publicError) && <View style={{ marginTop: 12 }}><Notice title="Please try again" onRetry={load}>{actionError || accountError || publicError}</Notice></View>}
           {state === 'cancelled' && <View style={{ marginTop: 12 }}><Notice title="Event cancelled">This event is no longer taking place.</Notice></View>}
         </View>
       </View> : <View style={{ backgroundColor: '#F5F6F3', padding: 30 }}>{loading ? <ActivityIndicator color={loadingBlue} /> : <Notice title="Event unavailable" onRetry={load}>{error}</Notice>}</View>}
       {event && <TourTarget id="event.tabs"><View style={{ flexDirection: 'row', backgroundColor: '#fff', paddingHorizontal: 16, borderBottomColor: '#e5e7eb', borderBottomWidth: 1 }}>
-        {eventDetailTabs.map(label => <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: label === tab }} onPress={() => { void trackEvent('feature_interaction', { feature: 'event_details', action: 'tab', selection: label.toLowerCase() }); setTab(label); }} style={{ flex: league && label === 'Results' ? 1.3 : 1, paddingVertical: 16, borderBottomWidth: 2, borderBottomColor: label === tab ? '#0a0a0a' : 'transparent', alignItems: 'center' }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: label === tab ? '#0a0a0a' : '#65726B', fontSize: 12, fontWeight: label === tab ? '500' : '400' }}>{nativeLeagueSection(label, league) ?? label}</Text></Pressable>)}
+        {eventDetailTabs.map(label => <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: label === tab }} onPress={() => { void trackEvent('feature_interaction', { feature: 'event_details', action: 'tab', selection: label.toLowerCase() }); setTab(label); }} style={{ flex: league && label === 'Results' ? 1.3 : 1, paddingVertical: 16, borderBottomWidth: 2, borderBottomColor: label === tab ? '#0a0a0a' : 'transparent', alignItems: 'center' }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: label === tab ? '#0a0a0a' : '#65726B', fontSize: 12, fontWeight: label === tab ? '500' : '400' }}>{nativeLeagueSection(label, league) ?? (showClubCompetition && label === 'Draws' ? 'Fixtures' : label)}</Text></Pressable>)}
       </View></TourTarget>}
       {event && <View style={{ paddingHorizontal: 16, paddingTop: 24, gap: 24, backgroundColor: '#f9fafb', minHeight: 300 }}>
         {tab === 'Overview' && <>
@@ -278,16 +293,16 @@ function EventContent() {
             <View style={{ flexDirection: 'row', gap: 12 }}><View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#ffedd5', alignItems: 'center', justifyContent: 'center' }}><EventIcon name="lock" size={20} color="#c2410c" /></View><View style={{ flex: 1, gap: 6 }}><Text style={{ fontSize: 16, fontWeight: '400', color: '#020617' }}>Access code required</Text><Text style={{ fontSize: 14, lineHeight: 20, color: '#475569' }}>This is a private event. Enter the code supplied by the organiser to register.</Text></View></View>
             <Pressable accessibilityRole="button" onPress={() => register()} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ff5900', borderRadius: 12 }}><Text style={{ fontSize: 14, fontWeight: '400' }}>Unlock registration</Text></Pressable>
           </View>}
-          {registrations.length > 0 ? <RegistrationEntries manageRequested={manageRequested} onManageOpened={() => setManageRequested(false)} event={event} divisions={divisions} registrations={registrations} profiles={profiles} onManage={register} onRefresh={load} allowNewRegistration={allowNewRegistration} /> : !league && !teamRegistration && (<Accordion title="Divisions" icon="trophy">{divisions.length ? divisions.map(d => <View key={d.id} style={{ gap: 6 }}><Text style={{ color: '#0f172a', fontSize: 15, fontWeight: '400' }}>{d.name}</Text><Text style={{ color: '#64748b', fontSize: 13 }}>{[d.gender, d.format].filter(Boolean).join(' · ')} · {formatMoney(entryFee(event, d))} per player</Text><Text style={{ color: '#64748b', fontSize: 13 }}>{plainText(d.details)}</Text></View>) : <Text style={{ fontSize: 14, color: '#64748b' }}>{event.is_weekly ? 'Open entries' : 'No divisions setup yet'}</Text>}<LightButton label="View players" onPress={() => setTab('Players')} /></Accordion>)}
+          {registrations.length > 0 ? <RegistrationEntries manageRequested={manageRequested} onManageOpened={() => setManageRequested(false)} event={event} divisions={divisions} registrations={registrations} profiles={profiles} onManage={register} onRefresh={load} allowNewRegistration={allowNewRegistration} /> : !league && !teamRegistration && !isClubLeague && (<Accordion title="Divisions" icon="trophy">{divisions.length ? divisions.map(d => <View key={d.id} style={{ gap: 6 }}><Text style={{ color: '#0f172a', fontSize: 15, fontWeight: '400' }}>{d.name}</Text><Text style={{ color: '#64748b', fontSize: 13 }}>{[d.gender, d.format].filter(Boolean).join(' · ')} · {formatMoney(entryFee(event, d))} per player</Text><Text style={{ color: '#64748b', fontSize: 13 }}>{plainText(d.details)}</Text></View>) : <Text style={{ fontSize: 14, color: '#64748b' }}>{event.is_weekly ? 'Open entries' : 'No divisions setup yet'}</Text>}<LightButton label="View players" onPress={() => setTab('Players')} /></Accordion>)}
           <Accordion title="Event Information" icon="doc.text"><EventInformation event={event} /></Accordion>
-          {!league && !teamRegistration && <Accordion title="Top Seeds" icon="crown" accessory={<View style={{ flexDirection: 'row', backgroundColor: '#f3f4f6', borderRadius: 20, padding: 2 }}>{['Men', 'Women'].map(g => <Pressable key={g} accessibilityRole="button" accessibilityState={{ selected: g === gender }} onPress={() => setGender(g)} hitSlop={{ top: 10, bottom: 10 }} style={{ paddingHorizontal: 9, paddingVertical: 7, borderRadius: 18, backgroundColor: gender === g ? accent : 'transparent' }}><Text style={{ fontSize: 10, fontWeight: '400', color: gender === g ? '#000' : '#6b7280' }}>{g.toUpperCase()}</Text></Pressable>)}</View>}>
+          {!league && !teamRegistration && !isClubLeague && <Accordion title="Top Seeds" icon="crown" accessory={<View style={{ flexDirection: 'row', backgroundColor: '#f3f4f6', borderRadius: 20, padding: 2 }}>{['Men', 'Women'].map(g => <Pressable key={g} accessibilityRole="button" accessibilityState={{ selected: g === gender }} onPress={() => setGender(g)} hitSlop={{ top: 10, bottom: 10 }} style={{ paddingHorizontal: 9, paddingVertical: 7, borderRadius: 18, backgroundColor: gender === g ? accent : 'transparent' }}><Text style={{ fontSize: 10, fontWeight: '400', color: gender === g ? '#000' : '#6b7280' }}>{g.toUpperCase()}</Text></Pressable>)}</View>}>
             <TopSeedRows groups={teams} gender={gender} />
           </Accordion>}
           {!!(event.courts || event.balls || event.draw_released || event.cut_off_times || event.tournament_director || event.referees) && <Accordion title="Tournament Details" icon="rectangle.split.2x2"><TournamentDetails event={event} /></Accordion>}
           {!!event.description && <Accordion title="About This Event" icon="doc.text"><EventRichText html={event.description} /></Accordion>}
           {!!(event.contact_details || event.organiser_phone || event.organiser_email) && <Accordion title="Contact" icon="phone">{!!event.contact_details && <Text style={{ color: '#334155', fontSize: 14, lineHeight: 20 }}>{event.contact_details}</Text>}{[{ value: event.organiser_phone, icon: 'phone' as const, url: `tel:${event.organiser_phone}` }, { value: event.organiser_email, icon: 'envelope' as const, url: `mailto:${event.organiser_email}` }].filter(item => item.value).map(item => <Pressable key={item.icon} accessibilityRole="link" onPress={() => void runAction(() => Linking.openURL(item.url))} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}><EventIcon name={item.icon} color="#64748b" /><Text style={{ color: '#1e293b', fontSize: 14, flexShrink: 1 }}>{item.value}</Text></Pressable>)}</Accordion>}
           <Accordion title="Location" icon="mappin.and.ellipse" accessory={<Pressable accessibilityRole="button" onPress={directions} hitSlop={8} style={{ backgroundColor: accent, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}><Text style={{ fontSize: 10, color: '#fff' }}>DIRECTIONS</Text></Pressable>}><EventLocation event={event} selectedVenue={selectedVenue} onSelectVenue={setSelectedVenue} onDirections={directions} /></Accordion>
-          {!!event.points_breakdown && <Accordion title="Points Breakdown" icon="trophy"><EventRichText html={event.points_breakdown} /></Accordion>}
+          {!isClubLeague && !!event.points_breakdown && <Accordion title="Points Breakdown" icon="trophy"><EventRichText html={event.points_breakdown} /></Accordion>}
           <PrizeMoney event={event} />
           {!!event.rules_regs && <Accordion title="Rules & Regulations" icon="doc.text"><EventRichText html={event.rules_regs} /></Accordion>}
           {!!event.sanctioning_details && <Accordion title="Sanctioning Details" icon="checkmark.circle"><EventRichText html={event.sanctioning_details} /></Accordion>}
@@ -297,10 +312,15 @@ function EventContent() {
 
         </>}
         {league && leagueSection && <NativeTeamLeague key={event.id} season={league} section={leagueSection} matchId={matchId} />}
-        {!league && tab === 'Players' && <>{!event.is_manual ? <HistoricalTournamentEntries key={event.id} event={event} profiles={profiles} refreshKey={request.current}
+        {showClubCompetition && clubSection && (archivedClubRound
+          ? <ArchivedClubLeagueRound key={archivedClubRound.eventId} round={archivedClubRound} tab={tab} poolId={pool} />
+          : loading ? <ActivityIndicator accessibilityLabel="Loading Club League" color={loadingBlue} />
+            : <><Notice title="Club League archive unavailable" />
+              {clubScope && <LightButton label="View on RankedIn" onPress={() => void runAction(() => Linking.openURL(clubScope.url))} />}</>)}
+        {!league && !showClubCompetition && tab === 'Players' && <>{!event.is_manual ? <HistoricalTournamentEntries key={event.id} event={event} profiles={profiles} refreshKey={request.current}
           fallback={<LightButton label="View entry list on website" onPress={() => void runAction(() => openSitePath(`/calendar/${event.slug || event.id}?tab=players`, { forceBrowser: true }))} />} />
           : publicError ? <LightEmpty title="Players could not load" text={publicError} /> : teams.length ? teams.map(group => <TeamDivisionCard key={group.division.id} group={group} />) : <LightEmpty title="No players yet" text="Registered players will appear here." />}</>}
-        {!league && (tab === 'Draws' || tab === 'Results') && <>
+        {!league && !showClubCompetition && (tab === 'Draws' || tab === 'Results') && <>
           {loading ? <ActivityIndicator accessibilityLabel="Loading published draws" color={loadingBlue} /> : drawError ? <LightEmpty title="Tournament draws unavailable" text={drawError} /> : <>
             {drawStatus.source !== 'none' ? <TournamentDraw event={event} source={drawStatus.source} directory={profiles} divisionId={divisionId} choiceId={drawChoiceId} matchId={matchId} results={tab === 'Results'} refreshKey={request.current} /> : <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'} text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />}
           </>}

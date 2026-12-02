@@ -6,7 +6,7 @@ const ts = require('typescript');
 function load(file) {
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: () => ({}) });
+    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: id => id === './club-league-publication' ? load('src/lib/club-league-publication.ts') : ({}) });
   return mod.exports;
 }
 

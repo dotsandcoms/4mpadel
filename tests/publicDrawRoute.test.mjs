@@ -136,3 +136,23 @@ test('featured Calendar skips hidden, protected, unapproved, and cancelled event
     }
     assert.equal(calls.length, 0);
 });
+
+
+test('typed Club League routes use the event archive and never proxy a tournament with the same ID', async () => {
+    const { calendarEvent, receipt } = (await import('../mobile/scripts/fixtures/club-league-round.cjs')).default;
+    const calls = [];
+    const client = {
+        rpc: async (name, args) => { calls.push([name, args]); return { data: receipt }; },
+        from(table) {
+            assert.equal(table, 'calendar');
+            return { select() { return this; }, eq() { return this; }, async maybeSingle() { return {data: calendarEvent}; } };
+        },
+    };
+    const unexpectedTournamentRead = () => assert.fail('Club League tested as a tournament');
+    assert.deepEqual(await loadFeaturedEventDrawLink(client, calendarEvent, unexpectedTournamentRead),
+        { label: 'Results', href: '/calendar/fixture-club-league?tab=results' });
+    assert.deepEqual(calls, [['get_public_club_league_round', { p_event: '614', p_league: '8821' }]]);
+    assert.deepEqual(await resolvePublicDrawRoute(client, 'fixture-club-league', false), { source: 'clubleague', event: calendarEvent });
+    assert.equal(await loadFeaturedEventDrawLink(client, { ...calendarEvent, rankedin_id: '8822' }, unexpectedTournamentRead), null);
+    assert.equal(calls.length, 1);
+});

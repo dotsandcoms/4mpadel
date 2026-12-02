@@ -85,18 +85,23 @@ export async function loadEventMigrationReview({ client, search = '', filter = '
 }
 
 export async function requestReviewedEventArchive({ client, event, expectedUserId, scopeId, isCurrent }) {
-    if (!event?.queueEligible || event.linkConflict || !isExactId(event.eventId) || !isExactId(event.providerId)) {
+    if (!event?.queueEligible || event.linkConflict || !isExactId(event.eventId) || !isExactId(event.providerId)
+        || !['tournament', 'team_league', 'club_league'].includes(event.eventType)) {
         throw new Error('Reopen the migration review and choose an eligible event.');
     }
     await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
-    const { data, error } = await client.rpc('request_admin_event_archive', {
-        p_event: event.eventId, p_expected_provider_id: event.providerId,
-    });
+    const identifiers = { p_event: event.eventId, p_expected_provider_id: event.providerId };
+    let { data, error } = await client.rpc('request_admin_event_archive', { ...identifiers, p_expected_event_type: event.eventType });
+    const legacy = missingFunction(error) && event.eventType !== 'club_league';
+    if (legacy) {
+        await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
+        ({ data, error } = await client.rpc('request_admin_event_archive', identifiers));
+    }
     if (missingFunction(error)) throw new EventMigrationReviewUnavailable();
     if (error?.code === '40001') throw new Error('The event or its archive changed. Refresh the review before trying again.');
     if (error?.code === '42501') throw new Error('You no longer have access to queue this archive.');
     if (error) throw new Error('Could not confirm the archive request. Refresh its status before trying again.');
-    if (data?.eventId !== event.eventId || data.providerId !== event.providerId
+    if (data?.eventId !== event.eventId || data.providerId !== event.providerId || (!legacy && data.eventType !== event.eventType)
         || !queueReceipts.includes(data.status) || !isTimestamp(data.requestedAt)) {
         throw new Error('The server did not confirm this exact archive request. Refresh its status.');
     }

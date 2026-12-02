@@ -34,7 +34,7 @@ const fixture = `
   const session = { user:{id:'active-staff',email:'operator@fixture.invalid'} };
   const calendar = source.map(row=>({id:Number(row.eventId),event_name:row.eventName,start_date:row.startDate,end_date:row.endDate,
     slug:'fixture-'+row.eventId,organisation_id:'synthetic-org',is_manual:row.providerId===null,
-    rankedin_id:row.providerId,is_league:row.eventType==='team_league',is_quick_event:row.eventType==='quick_event'}));
+    rankedin_id:row.providerId,is_league:['team_league','club_league'].includes(row.eventType),is_quick_event:row.eventType==='quick_event'}));
   const client = {
     auth: { getUser:async()=>({data:{user:session.user}}) },
     rpc(name,args={}) {
@@ -53,10 +53,10 @@ const fixture = `
         }
         if(name==='request_admin_event_archive'){
           const row=source.find(event=>event.eventId===args.p_event);
-          if(!row?.queueEligible||row.providerId!==args.p_expected_provider_id)throw Error('Archive request escaped exact review');
+          if(!row?.queueEligible||row.providerId!==args.p_expected_provider_id||row.eventType!==args.p_expected_event_type)throw Error('Archive request escaped exact review');
           if(window.foreignReceipt)return {data:{eventId:'999',providerId:row.providerId,status:'queued',requestedAt:'2026-12-02T08:00:00Z'}};
           row.archiveStatus='queued';row.queueEligible=false;row.archiveUpdatedAt='2026-12-02T08:00:00Z';
-          return {data:{eventId:row.eventId,providerId:row.providerId,status:'queued',requestedAt:row.archiveUpdatedAt}};
+          return {data:{eventId:row.eventId,providerId:row.providerId,eventType:row.eventType,status:'queued',requestedAt:row.archiveUpdatedAt}};
         }
         throw Error('Unexpected RPC '+name);
       })();
@@ -110,7 +110,7 @@ test('Calendar migration review shows authoritative evidence and queues only a d
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
   t.after(() => browser.close());
 
-  async function withPage(mode, width, assertions) {
+  async function withPage(mode, width, assertions, fixtureEvents = events) {
     const page = await browser.newPage();
     page.setDefaultTimeout(8000);
     const errors = [];
@@ -121,7 +121,7 @@ test('Calendar migration review shows authoritative evidence and queues only a d
       page.on('request', request => request.url() === fixtureUrl
         ? request.respond({ contentType: 'text/html', body: '<main id="root"></main>' }) : request.abort());
       await page.goto(fixtureUrl);
-      await page.evaluate((mode, events) => { window.mode = mode; window.fixtureEvents = events; window.calls = []; }, mode, events);
+      await page.evaluate((mode, events) => { window.mode = mode; window.fixtureEvents = events; window.calls = []; }, mode, fixtureEvents);
       await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
       await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
       await wait(page, 'h1', 'Calendar');
@@ -188,13 +188,35 @@ test('Calendar migration review shows authoritative evidence and queues only a d
     await click(page, 'Queue archive');
     await wait(page, 'dialog [role=status]', 'Archive queued for RankedIn Autumn Open');
     await wait(page, 'dialog .emr-events', 'Capture queued');
-    assert.deepEqual(await queueCalls(page), Array(2).fill({ p_event: '102', p_expected_provider_id: providerId }));
+    assert.deepEqual(await queueCalls(page), Array(2).fill({ p_event: '102', p_expected_provider_id: providerId, p_expected_event_type: 'tournament' }));
     assert.equal(await page.$('.emr-queue'), null);
     assert.equal(await page.$eval('dialog .emr-body', node => node.scrollWidth <= node.clientWidth), true);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('dialog[open]'), { polling: 50 });
     assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Migration review');
   }));
+
+  await t.test('Club League review shows withheld schedule evidence and queues the exact type', () => {
+    const captured = event({ eventId: '301', eventName: 'Club League Captured', eventType: 'club_league', providerId: '4322',
+      archiveStatus: 'complete', state: 'archived', archiveUpdatedAt: publishedAt,
+      evidence: { draw: 'archived', schedule: 'not_applicable', roster: 'archived', results: 'archived', points: 'not_applicable' } });
+    const pending = event({ eventId: '302', eventName: 'Club League Pending', eventType: 'club_league', providerId: '4323',
+      archiveStatus: 'idle', state: 'rankedin', queueEligible: true });
+    return withPage('admin', 390, async page => {
+      await click(page, 'Migration review');
+      await wait(page, 'dialog .emr-events', 'Club League Captured');
+      await review(page, 'Club League Captured');
+      await wait(page, 'dialog dl', 'No published dates');
+      await wait(page, 'dialog dl', 'No linked ranking');
+      await page.waitForSelector('dialog a[href="https://4mpadel.co.za/calendar/fixture-301?tab=results"]');
+      assert.equal(await page.$('.emr-queue'), null);
+      await review(page, 'Club League Pending');
+      await click(page, 'Review archive request');
+      await click(page, 'Queue archive');
+      await wait(page, 'dialog [role=status]', 'Archive queued for Club League Pending');
+      assert.deepEqual(await queueCalls(page), [{ p_event: '302', p_expected_provider_id: '4323', p_expected_event_type: 'club_league' }]);
+    }, [captured, pending]);
+  });
 
   await t.test('missing backend and empty results differ, and narrow scopes cannot open the review', async () => {
     await withPage('admin', 1280, async page => {

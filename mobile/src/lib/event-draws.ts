@@ -1,3 +1,4 @@
+import { isRankedinClubLeague } from './club-league-publication';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 type DrawEvent = { id: number; is_manual?: boolean | null; rankedin_id?: string | null; rankedin_url?: string | null };
@@ -50,12 +51,14 @@ export async function readArchivedEventRoster(client: Partial<Pick<SupabaseClien
 
 /** Registration in 4M does not determine where the tournament's draw lives. */
 export function rankedinEventId(event: DrawEvent): string | null {
+  if (isRankedinClubLeague(event)) return null;
   const id = String(event.rankedin_id ?? '').trim();
   if (id && /^[1-9]\d*$/.test(id)) return id;
   return event.rankedin_url?.match(/^https?:\/\/(?:www\.)?rankedin\.com\/(?:[a-z-]+\/)?tournament\/([1-9]\d*)(?:[/?#]|$)/i)?.[1] ?? null;
 }
 
 export function eventDrawSource(event: DrawEvent): EventDrawStatus['source'] {
+  if (isRankedinClubLeague(event)) return 'none';
   if (rankedinEventId(event)) return 'rankedin';
   return event.is_manual ? 'native' : 'none';
 }

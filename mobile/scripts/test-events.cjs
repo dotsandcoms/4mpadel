@@ -218,9 +218,9 @@ test('calendar and existing event links show native league labels only after a m
   assert.equal(api.nativeLeagueSection('Overview', exact), null);
   const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
   assert.match(screen, /leaguePublication\?\.routeId === id/);
-  assert.match(screen, /publishedLeague \? Promise\.resolve\(noTournamentDraw\) : fetchDrawStatus\(row/);
+  assert.match(screen, /publishedLeague \|\| club \? Promise\.resolve\(noTournamentDraw\) : fetchDrawStatus\(row/);
   assert.match(screen, /league && leagueSection && <NativeTeamLeague/);
-  assert.match(screen, /!league && \(tab === 'Draws' \|\| tab === 'Results'\)/);
+  assert.match(screen, /!league && !showClubCompetition && \(tab === 'Draws' \|\| tab === 'Results'\)/);
 });
 
 test('foreign, missing, draft, malformed and rejected receipts preserve the old event sections', async () => {
@@ -744,4 +744,102 @@ test('My Schedule and My Entries keep exact pending entries separate from saved 
   assert.match(entries, /params: calendarParticipationParams\(event\)/);
   assert.match(event, /setTab\(goToSignup \? 'Overview'/);
   assert.match(event, /onLayout=\{teamRegistration\.eventId === id \? revealSignup : undefined\}[\s\S]*?<TeamLeagueRegistration/);
+});
+
+
+test('Club League exact event and provider receipts control displayed pool scores and public fallback', async () => {
+  const { calendarEvent, receipt } = require('./fixtures/club-league-round.cjs');
+  const api = load('src/lib/club-league-publication.ts', {}, { URL });
+  const scope = api.clubLeagueCalendarScope(calendarEvent);
+  assert.equal(scope.eventId, '614');
+  assert.equal(scope.providerId, '8821');
+  assert.equal(scope.url, calendarEvent.rankedin_url.split('?')[0]);
+  assert.equal(api.clubLeagueCalendarScope({ ...calendarEvent, rankedin_id: '8822' }), null);
+  assert.equal(api.clubLeagueCalendarScope({ ...calendarEvent, rankedin_url: 'https://rankedin.com.evil.test/en/clubleague/8821' }), null);
+  assert.equal(api.clubLeagueCalendarScope({ ...calendarEvent, registration_access: 'private' }), null);
+  assert.equal(api.clubLeagueCalendarScope({ ...calendarEvent, rankedin_url: 'https://www.rankedin.com/en/clubleague/8821/../../tournament/8821' }), null);
+  const calls = [];
+  const loaded = await api.readPublicClubLeagueRound({ rpc: async (name, args) => {
+    calls.push([name, args.p_event, args.p_league]); return { data: receipt };
+  } }, scope);
+  assert.deepEqual(calls, [['get_public_club_league_round', '614', '8821']]);
+  assert.equal(api.clubLeaguePool(loaded, '12').name, 'Inland Pool');
+  const pool = api.clubLeaguePool(loaded, 'unknown');
+  assert.equal(pool.name, 'Atlantic Pool');
+  assert.equal(api.clubLeagueFixtureScore(pool.fixtures[0]), '6–2 · 7–6');
+  assert.equal(api.clubLeagueFixtureScore(pool.fixtures[1]), 'Result 2–1');
+  assert.equal(pool.fixtures[2].dateLabel, undefined);
+  assert.equal(api.clubLeagueFixtureScore(pool.fixtures[2]), null);
+  assert.equal(api.clubLeaguePointsLabel(loaded), 'No ranking points are linked to this round.');
+
+  const invalid = [
+    { ...receipt, eventId: '615' }, { ...receipt, providerId: '8822' },
+    { ...receipt, publication: { ...receipt.publication, leagueId: '8822' } },
+  ];
+  for (const problem of invalid) {
+    assert.equal(await api.readPublicClubLeagueRound({ rpc: async () => ({ data: problem }) }, scope), null);
+  }
+  for (const badFixture of [
+    { ...pool.fixtures[0], homeId: '600' },
+    { ...pool.fixtures[1], sets: [{ home: 2, away: 1 }] },
+    { ...pool.fixtures[2], scoreSummary: { home: 0, away: 0 } },
+    { ...pool.fixtures[0], sets: [] },
+    { ...pool.fixtures[0], sets: undefined },
+    { ...pool.fixtures[2], court: 'Hidden court' },
+    { ...pool.fixtures[1], homeId: '2', awayId: '1' },
+  ]) {
+    const problem = structuredClone(receipt);
+    const rows = problem.publication.pools[0].fixtures;
+    rows[rows.findIndex(row => row.id === badFixture.id)] = badFixture;
+    assert.equal(await api.readPublicClubLeagueRound({ rpc: async () => ({ data: problem }) }, scope), null);
+  }
+  for (const change of [
+    round => { round.publication.pools[1].fixtures[0].id = '303'; },
+    round => { round.publication.pools[1].fixtures = []; },
+    round => { round.publication.pools[1].entries.pop(); round.publication.pools[1].standings.pop(); },
+  ]) {
+    const problem = structuredClone(receipt);
+    change(problem);
+    assert.equal(await api.readPublicClubLeagueRound({ rpc: async () => ({ data: problem }) }, scope), null);
+  }
+  assert.equal(await api.readPublicClubLeagueRound({ rpc: async () => ({ error: { code: 'PGRST202' } }) }, scope), null);
+  const eventScreen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx','utf8');
+  assert.match(eventScreen, /publishedLeague \|\| club \? Promise\.resolve\(noTournamentDraw\)/);
+  assert.match(eventScreen, /showClubCompetition && clubSection && \(archivedClubRound/);
+  assert.match(eventScreen, /ArchivedClubLeagueRound[^>]+poolId=\{pool\}/);
+});
+
+
+test('mobile Club League screens keep the chosen pool and distinguish summary scores from unpublished results', async () => {
+  const { calendarEvent, receipt } = require('./fixtures/club-league-round.cjs');
+  const data = load('src/lib/club-league-publication.ts', {}, { URL });
+  const round = await data.readPublicClubLeagueRound({ rpc: async () => ({ data: receipt }) }, data.clubLeagueCalendarScope(calendarEvent));
+  const element = (type, props) => ({ type, props });
+  let selection = null;
+  const { ArchivedClubLeagueRound } = load('src/components/events/club-league-round.tsx', {
+    react: { useState: () => [selection, value => { selection = value; }] },
+    'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
+    'react-native': { View: 'View', StyleSheet: { create: value => value } },
+    '@/components/select-field': { SelectField: 'pool-selector' },
+    '@/lib/club-league-publication': data,
+    './website-ui': { EventText: 'Text' },
+    '@/theme/tokens': { lightBrand: {} },
+  });
+  const text = node => Array.isArray(node) ? node.map(text).join(' ')
+    : typeof node === 'function' || node == null || node === false ? ''
+      : typeof node !== 'object' ? String(node)
+        : typeof node.type === 'function' ? text(node.type(node.props)) : text(node.props.children);
+  const draws = ArchivedClubLeagueRound({ round, tab: 'Draws' });
+  assert.match(text(draws), /6–2 · 7–6/);
+  assert.match(text(draws), /Result 2–1/);
+  assert.match(text(draws), /Date not published/);
+  assert.match(text(draws), /No result published/);
+  const picker = draws.props.children[0];
+  assert.equal(picker.props.value, '11');
+  picker.props.onChange('12');
+  const results = ArchivedClubLeagueRound({ round, tab: 'Results' });
+  assert.equal(results.props.children[0].props.value, '12');
+  assert.match(text(results), /#\s*1\s*·\s*East/);
+  assert.match(text(results), /No match results were published for this pool/);
+  assert.doesNotMatch(text(results), /North|Result 2–1/);
 });

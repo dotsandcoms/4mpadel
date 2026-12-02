@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, Link, Navigate } from 'react-router-dom';
 import { SEOHead } from '@burkcorp/reactmath';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Loader2, ChevronDown, GitBranch, Search, X, Trophy, Filter, Calendar } from 'lucide-react';
@@ -41,6 +41,7 @@ function TournamentDraw() {
     }
 
     const { source, event, rankedinId } = current.route;
+    if (source === 'clubleague') return <Navigate replace to={`/calendar/${encodeURIComponent(event.slug || event.id)}?tab=${isResults ? 'results' : 'fixtures'}`} />;
     return source === 'native' ? <NativeTournamentDraw key={key} event={event} preview={isPreview}
         defaultTab={isResults ? 'results' : undefined} />
         : <RankedInTournamentDraw key={`${key}:${isResults}`} resolvedId={rankedinId} dbEvent={event} isResults={isResults} />;

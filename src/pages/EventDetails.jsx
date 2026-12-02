@@ -62,6 +62,8 @@ import TournamentProgressBar from '../components/TournamentProgressBar';
 import VideoModal from '../components/VideoModal';
 import EventMediaGallery from '../components/EventMediaGallery';
 import PublicNativeTeamLeague from '../components/PublicNativeTeamLeague.jsx';
+import PublicClubLeagueRound from '../components/PublicClubLeagueRound.jsx';
+import { clubLeagueCalendarScope, isRankedinClubLeague, readPublicClubLeagueRound } from '../../mobile/src/lib/club-league-publication.ts';
 import { eventCompetitionTab, publicTeamLeagueEventId, readPublicNativeTeamLeague } from '../utils/publicNativeTeamLeague.js';
 import TeamLeagueRegistration from '../components/TeamLeagueRegistration.jsx';
 import { readTeamLeagueRegistration } from '../utils/teamLeagueRegistration.js';
@@ -736,20 +738,30 @@ const EventDetails = () => {
     // New State for Tabs & Enhanced Data
     const [activeTab, setActiveTab] = useState('overview');
     const [teamLeague, setTeamLeague] = useState(null);
+    const [clubArchiveRead, setClubArchiveRead] = useState(null);
+    const [clubPoolChoice, setClubPoolChoice] = useState(null);
+    const clubScope = useMemo(() => clubLeagueCalendarScope(event), [event]);
+    const isClubLeague = isRankedinClubLeague(event);
+    const ownClubRead = clubArchiveRead?.eventId === clubScope?.eventId
+        && clubArchiveRead?.providerId === clubScope?.providerId ? clubArchiveRead : null;
     const [leaguePoolChoice, setLeaguePoolChoice] = useState(null);
     const [leagueActorId, setLeagueActorId] = useState(null);
     const [leagueRegistrationRead, setLeagueRegistrationRead] = useState(null);
     const [leagueRegistrationRetry, setLeagueRegistrationRetry] = useState(0);
     const teamLeagueEventId = publicTeamLeagueEventId(event);
     const publishedTeamLeague = teamLeagueEventId && String(teamLeague?.eventId) === teamLeagueEventId ? teamLeague : null;
+    const showClubCompetition = isClubLeague && !publishedTeamLeague;
+    const clubEntries = ownClubRead?.round?.publication.pools.reduce((count, pool) => count + pool.entries.length, 0);
     const leagueLink = useMemo(() => {
         const query = new URLSearchParams(location.search);
         const tab = query.get('tab')?.toLowerCase();
         const tabs = { players: 'players', teams: 'players', draws: 'draws', fixtures: 'draws', results: 'results', standings: 'results' };
-        return { tab: tab && Object.hasOwn(tabs, tab) ? tabs[tab] : null, match: query.get('match')?.toLowerCase() };
+        return { tab: tab && Object.hasOwn(tabs, tab) ? tabs[tab] : null, match: query.get('match')?.toLowerCase(), pool: query.get('pool') };
     }, [location.search]);
     const leagueMatch = publishedTeamLeague?.fixtures.some(fixture => fixture.id === leagueLink.match) ? leagueLink.match : null;
-    const leagueLinkedTab = publishedTeamLeague && (leagueLink.tab || (leagueMatch && 'draws'));
+    const leagueLinkedTab = (publishedTeamLeague || showClubCompetition) && (leagueLink.tab || (leagueMatch && 'draws'));
+    const clubPoolId = clubPoolChoice?.eventId === clubScope?.eventId && clubPoolChoice?.search === location.search
+        ? clubPoolChoice.id : leagueLink.pool;
     const leaguePoolId = leaguePoolChoice?.eventId === teamLeagueEventId && leaguePoolChoice.search === location.search ? leaguePoolChoice.id : null;
     const currentLeagueRegistration = leagueRegistrationRead?.eventId === teamLeagueEventId ? leagueRegistrationRead : null;
     const leagueRegistration = currentLeagueRegistration?.registration;
@@ -759,7 +771,16 @@ const EventDetails = () => {
 
     useEffect(() => {
         if (leagueLinkedTab) setActiveTab(leagueLinkedTab);
-    }, [teamLeagueEventId, leagueLinkedTab, location.search]);
+    }, [teamLeagueEventId, clubScope?.eventId, leagueLinkedTab, location.search]);
+
+    useEffect(() => {
+        if (!clubScope || publishedTeamLeague) return;
+        const controller = new AbortController();
+        void readPublicClubLeagueRound(supabase, clubScope, controller.signal).then(round => {
+            if (!controller.signal.aborted) setClubArchiveRead({ ...clubScope, round });
+        });
+        return () => controller.abort();
+    }, [clubScope, publishedTeamLeague]);
 
     useEffect(() => {
         if (!teamLeagueEventId) return;
@@ -1861,7 +1882,7 @@ const EventDetails = () => {
     // Check registration on mount/email change
     useEffect(() => {
         if (!event) return;
-        const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
+        const rId = isRankedinClubLeague(event) ? null : event.rankedin_id || extractRankedinId(event.rankedin_url);
 
         const checkStatus = async () => {
             const { data: { session } } = await supabase.auth.getSession();
@@ -2190,6 +2211,7 @@ const EventDetails = () => {
             setHasResults(false);
             setTournamentClasses([]);
             setUpcomingMatches([]);
+            if (isRankedinClubLeague(event)) { setFetchingRankedinData(false); return; }
             const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
 
             setFetchingRankedinData(true);
@@ -2390,7 +2412,7 @@ const EventDetails = () => {
     useEffect(() => {
         let active = true;
         const fetchParticipantsData = async () => {
-            if (!event) return;
+            if (!event || isRankedinClubLeague(event)) return;
 
             setFetchingParticipants(true);
             try {
@@ -3403,7 +3425,9 @@ const EventDetails = () => {
                     setIsModalOpen(true);
                 }
             } else if (cta === 'register') {
-                if (holdGenericLeagueRegistration) {
+                if (isClubLeague && !publishedTeamLeague) {
+                    if (clubScope) window.open(clubScope.url, '_blank', 'noopener,noreferrer');
+                } else if (holdGenericLeagueRegistration) {
                     openLeagueRegistration();
                 } else if (event.is_manual) {
                     if (!manualUserEmail) {
@@ -3458,6 +3482,10 @@ const EventDetails = () => {
     const handleRankedinRedirect = () => {
         if (isCancelled) {
             toast.error('This event has been cancelled');
+            return;
+        }
+        if (isClubLeague) {
+            if (clubScope) window.open(clubScope.url, '_blank', 'noopener,noreferrer');
             return;
         }
         const rId = event?.rankedin_id || extractRankedinId(event?.rankedin_url);
@@ -4152,6 +4180,7 @@ const EventDetails = () => {
                                     </div>
                                     {[
                                         (() => {
+                                            if (showClubCompetition) return { label: 'Entries', value: clubEntries ?? '—', icon: Users };
                                             const count = event.is_manual ? manualEntriesCount : totalPlayersCount;
                                             const cap = event.is_weekly ? getWeeklyCapacity(event) : null;
                                             if (cap != null) {
@@ -4176,7 +4205,7 @@ const EventDetails = () => {
                                                 value: event.indoor_outdoor || event.courts || 'TBC',
                                                 icon: Layout,
                                             },
-                                        ] : !event.is_weekly ? [
+                                        ] : !event.is_weekly && !isClubLeague ? [
                                             { label: 'Points', value: event.points || '1000', icon: Trophy },
                                             { label: 'Divisions', value: event.is_manual ? playerDivisions.length : (playerDivisions.length > 0 ? playerDivisions.length : (tournamentClasses.length || event.allowed_divisions?.length || 0)), icon: Grid2x2 },
                                         ] : []),
@@ -4255,6 +4284,11 @@ const EventDetails = () => {
                                         className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-slate-950">
                                         <CalendarIcon aria-hidden="true" size={16} /> League fixtures <ArrowRight aria-hidden="true" size={16} />
                                     </button>
+                                ) : showClubCompetition ? (
+                                    <button type="button" onClick={() => setActiveTab('draws')}
+                                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-slate-950">
+                                        <CalendarIcon aria-hidden="true" size={16} /> Club League fixtures <ArrowRight aria-hidden="true" size={16} />
+                                    </button>
                                 ) : <TournamentProgressBar event={event} accentColor={theme.fill} drawPublished={hasDraw} />}
                             </div>
                         </div>
@@ -4272,7 +4306,7 @@ const EventDetails = () => {
                                 { id: 'league-standings', label: 'Standings' },
                             ] : [
                                 { id: 'players', label: 'Players' },
-                                { id: 'draws', label: 'Draws' },
+                                { id: 'draws', label: showClubCompetition ? 'Fixtures' : 'Draws' },
                                 { id: 'results', label: 'Results' },
                             ]),
                             { id: 'media', label: 'Media' },
@@ -4313,6 +4347,16 @@ const EventDetails = () => {
                             {publishedTeamLeague && <PublicNativeTeamLeague season={publishedTeamLeague} tab={currentTab}
                                 client={supabase} actorId={leagueActorId} matchId={leagueMatch} selectedPoolId={leaguePoolId}
                                 onSelectPool={id => setLeaguePoolChoice({ id, eventId: teamLeagueEventId, search: location.search })} />}
+
+                            {showClubCompetition && ['players', 'draws', 'results'].includes(currentTab) && (
+                                ownClubRead?.round ? <PublicClubLeagueRound round={ownClubRead.round} tab={currentTab}
+                                    selectedPoolId={clubPoolId} onSelectPool={id => setClubPoolChoice({ id, eventId: clubScope.eventId, search: location.search })} />
+                                : <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5" aria-live="polite">
+                                    <h2 className="font-semibold text-slate-950">{clubScope && !ownClubRead ? 'Loading Club League…' : 'Club League archive unavailable'}</h2>
+                                    {clubScope && ownClubRead && <a href={clubScope.url} target="_blank" rel="noreferrer"
+                                        className="inline-flex min-h-11 items-center text-sm font-semibold underline">View on RankedIn</a>}
+                                </section>
+                            )}
 
                             {currentTab === 'overview' && (
                                 <div className="flex flex-col gap-6">
@@ -4482,7 +4526,7 @@ const EventDetails = () => {
                                         </div>
 
                                         {/* Right Column: Top Seeds (RankedIn events only) */}
-                                        {!event.is_manual && (
+                                        {!event.is_manual && !isClubLeague && (
                                             <div className="flex-1 space-y-6">
 
                                                 {/* Top Seeds */}
@@ -4512,7 +4556,7 @@ const EventDetails = () => {
                                         )}
 
                                         {/* Right Column: Top Seeds (Manual events — combined ranking points seeding) */}
-                                        {event.is_manual && (
+                                        {event.is_manual && !isClubLeague && (
                                             <div className="flex-1 space-y-6">
                                                 <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden transition-all duration-200">
                                                     <div
@@ -4772,7 +4816,7 @@ const EventDetails = () => {
                                             )}
 
                                             {/* Points Breakdown */}
-                                            {event.points_breakdown && (
+                                            {!isClubLeague && event.points_breakdown && (
                                                 <InfoSection title="Points Breakdown" icon={Award} accent={theme.fill} text={event.points_breakdown} />
                                             )}
 
@@ -4937,7 +4981,7 @@ const EventDetails = () => {
                             )}
 
                             {/* ══ PLAYERS TAB ══ */}
-                            {currentTab === 'players' && (
+                            {!showClubCompetition && currentTab === 'players' && (
                                 <div className="space-y-4">
                                     {fetchingParticipants && playerDivisions.length === 0 ? (
                                         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-16 flex flex-col items-center">
@@ -5217,7 +5261,7 @@ const EventDetails = () => {
                             )}
 
                             {/* ══ DRAWS TAB ══ */}
-                            {currentTab === 'draws' && (
+                            {!showClubCompetition && currentTab === 'draws' && (
                                 <div className="space-y-6">
                                     {fetchingRankedinData && !(hasDraw || hasResults) ? (
                                         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-6 py-16 flex flex-col items-center text-center">
@@ -5251,7 +5295,7 @@ const EventDetails = () => {
                             )}
 
                             {/* ══ RESULTS TAB ══ */}
-                            {currentTab === 'results' && (
+                            {!showClubCompetition && currentTab === 'results' && (
                                 <div className="space-y-6">
                                     {hasNativeDraw ? (
                                         <Link to={`${publicNativeDrawPath(event)}?tab=results`}
@@ -5466,7 +5510,7 @@ const EventDetails = () => {
                     </AnimatePresence>
                 </div>
 
-                {isEventPassed && (hasResults || hasDraw) && (
+                {!showClubCompetition && isEventPassed && (hasResults || hasDraw) && (
                     <div className="fixed bottom-[88px] inset-x-4 z-50 md:hidden bg-white/95 backdrop-blur-md border border-gray-200/80 p-3.5 rounded-2xl shadow-[0_10px_30px_rgba(0,0,0,0.12)]">
                         {(() => {
                             const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);

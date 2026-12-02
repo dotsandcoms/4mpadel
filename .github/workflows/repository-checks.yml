@@ -203,6 +203,12 @@ jobs:
           psql -X -q -d fourm_admin_event_migration_review_test -f tests/adminEventMigrationReview.sql
           createdb fourm_queue_reviewed_event_archives_test
           psql -X -q -d fourm_queue_reviewed_event_archives_test -f tests/queueReviewedEventArchives.sql
+      - name: Verify historic Club League publication and archive review
+        run: |
+          createdb fourm_club_league_round_test
+          psql -X -q -d fourm_club_league_round_test -f tests/rankedinClubLeagueRound.sql
+          createdb fourm_admin_club_league_archives_test
+          psql -X -q -d fourm_admin_club_league_archives_test -f tests/adminClubLeagueArchives.sql
       - name: Verify public SAPA Main ranking editions and publication authority
         run: |
           createdb fourm_sapa_main_ranking_editions_test

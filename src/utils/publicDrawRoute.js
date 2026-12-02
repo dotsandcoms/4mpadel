@@ -1,5 +1,6 @@
 import { extractRankedinId } from './rankedinLink.js';
 import { readArchivedRankedinPublication } from './rankedinEventPublication.js';
+import { clubLeagueCalendarScope, isRankedinClubLeague, readPublicClubLeagueRound } from '../../mobile/src/lib/club-league-publication.ts';
 
 const published = ['published', 'in_progress', 'completed'];
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -20,6 +21,12 @@ export async function loadFeaturedEventDrawLink(client, event, getTournamentClas
     if (event.is_visible === false || event.event_status === 'cancelled'
         || (event.sanction_status && event.sanction_status !== 'approved')
         || (event.registration_access && event.registration_access !== 'public')) return null;
+
+    if (isRankedinClubLeague(event)) {
+        const scope = clubLeagueCalendarScope(event);
+        const round = scope ? await readPublicClubLeagueRound(client, scope) : null;
+        return round ? { label: 'Results', href: `/calendar/${encodeURIComponent(event.slug || event.id)}?tab=results` } : null;
+    }
 
     const native = await loadPublicNativeDrawStatus(client, event);
     if (native) {
@@ -59,6 +66,7 @@ export async function resolvePublicDrawRoute(client, reference, nativeRoute) {
     }
 
     if (nativeRoute) return event ? { source: 'native', event } : null;
+    if (isRankedinClubLeague(event)) return { source: 'clubleague', event };
 
     const rankedinId = providerReference ? reference : extractRankedinId(event?.rankedin_id) || extractRankedinId(event?.rankedin_url);
     if (event?.is_manual && (!rankedinId || await loadPublicNativeDrawStatus(client, event))) return { source: 'native', event };

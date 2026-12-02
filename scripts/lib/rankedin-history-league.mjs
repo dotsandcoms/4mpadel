@@ -3,6 +3,7 @@ import { done, job, label, numericId, pageParameters, pageResult, record, rows }
 import { playerIds, publicPlayer } from './rankedin-history-player.mjs';
 import { playedFixtures, sections } from './rankedin-history-event.mjs';
 import { captureTeamLeaguePublication } from './rankedin-history-team-league-publication.mjs';
+import { captureClubLeaguePublication, publicClubLeagueSchedule } from './rankedin-history-club-league-publication.mjs';
 
 function capitalizeKeys(value) {
     if (Array.isArray(value)) return value.map(capitalizeKeys);
@@ -106,9 +107,11 @@ function poolMatches(pool, eventKey, poolId) {
             if (!id && !matchId) return;
             const sides = [...rowPlayers, ...(columnPlayers[index]?.ParticipantCell?.Players ?? [])].map(clubPlayer);
             const score = normalizeRankedinMatchScore(match.MatchResults.Score);
+            const schedule = publicClubLeagueSchedule(match);
             records.push(record('match', id ? 'challenge:' + id : 'player-match:' + matchId, {
                 challenge_id: id, match_id: matchId, class_id: poolId, player_ids: playerIds(sides), players: sides,
-                date: label(match.Date), court: label(match.Court),
+                // Empty strings also clear unreleased values saved by earlier captures.
+                date: schedule.dateLabel ?? '', court: schedule.court ?? '',
                 score: score.Score.length ? score : undefined,
                 score_quality: score.Score.length ? (score.IsSummary ? 1 : 2) : undefined,
             }, eventKey));
@@ -166,6 +169,7 @@ async function clubStandings(id, key, source) {
 
 async function clubleague(task, source) {
     const { event_id: id, event_key: key, feed } = task.args;
+    if (task.args.publication === true) return captureClubLeaguePublication(task, source);
     if (feed === 'roster') return clubRoster(id, key, source);
     if (feed === 'pools') return clubPools(task, id, key, source);
     if (feed === 'standings') return clubStandings(id, key, source);
