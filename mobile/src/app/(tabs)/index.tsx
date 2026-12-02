@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorBanner } from '@/components/error-banner';
 import { HomeAction } from '@/components/home-action';
 import { HomeHeader } from '@/components/home-header';
-import { HomeSky } from '@/components/home-sky';
+import { HomeSky, HomeSun, useHomeSkyAnimation } from '@/components/home-sky';
 import { PremierNewsRail } from '@/components/home-premier-news';
 import { TourTarget, ContextualTip, useGuidedTour } from '@/components/guided-tour';
 import { HomeSourcePicker, type HomeFeedTab } from '@/components/home-source-picker';
@@ -51,6 +51,7 @@ export default function HomeScreen() {
   const playerId = feed.profile.data?.id;
   const list = useRef<FlatList<Section>>(null), mounted = useRef(true);
   const scrollY = useMemo(() => new Animated.Value(0), []);
+  const skyAnimation = useHomeSkyAnimation(hour < 6 || hour >= 18, scrollY);
   const onHomeScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: Platform.OS !== 'web' }), [scrollY]);
   const local = source === '4m';
   const followedPlayers = (feed.following.data?.followedPlayers ?? []).filter(player => player.source === (local ? 'local' : 'pro'));
@@ -194,9 +195,9 @@ export default function HomeScreen() {
 
   return <View style={s.page}>
     {showProfilePrompt && <ProfileCompletionPrompt onEdit={openProfileCompletion} />}
-    <HomeSky night={hour < 6 || hour >= 18} top={insets.top - 12} scrollY={scrollY} />
+    <HomeSky top={insets.top - 12} animation={skyAnimation} />
     <ObserveReady ready={following ? !feed.profile.loading : local ? !feed.spotlight.loading : !feed.tour.loading} />
-    <View style={{ paddingTop: insets.top }}><HomeHeader transparent onSearch={() => open(local ? '/search' : '/search?source=international')} onNotifications={() => open('/notifications')} followers={playerId != null ? { playerId: String(playerId), onPress: () => router.push({ pathname: '/followers', params: { playerId: String(playerId) } }) } : undefined} /></View>
+    <View style={{ paddingTop: insets.top }}><HomeHeader transparent decoration={<HomeSun animation={skyAnimation} />} onSearch={() => open(local ? '/search' : '/search?source=international')} onNotifications={() => open('/notifications')} followers={playerId != null ? { playerId: String(playerId), onPress: () => router.push({ pathname: '/followers', params: { playerId: String(playerId) } }) } : undefined} /></View>
     {following ? <FollowingFeedList onTourScrollReady={reveal => { revealFollowing.current = reveal; }} header={listHeader} horizontalPadding={20} bottomPadding={tabPadding} onScroll={onHomeScroll} /> : <Animated.FlatList ref={list} data={sections} extraData={feed} keyExtractor={section => `${source}:${section}`} renderItem={({ item }) => renderSection(item)}
       onScroll={onHomeScroll} scrollEventThrottle={16}
       initialNumToRender={3} maxToRenderPerBatch={2} windowSize={5} showsVerticalScrollIndicator={false}

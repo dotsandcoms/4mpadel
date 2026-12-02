@@ -148,6 +148,7 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } 
     '@/hooks/use-home-conditions': { useHomeConditions: () => ({ location: null, weather: null }) },
     '@/hooks/use-foreground-clock': { useForegroundClock: () => Date.now() },
     '@/hooks/use-home-banner-dismissal': { useHomeBannerDismissal: () => ({ ready: true, hidden, dismiss() {} }) },
+    '@/components/home-sky': { HomeSky: 'HomeSky', HomeSun: 'HomeSun', useHomeSkyAnimation: () => ({}) },
     '@/components/guided-tour': { useGuidedTour: () => null, TourTarget: 'TourTarget', ContextualTip: 'ContextualTip' },
     '@/lib/profile-completion': load('src/lib/profile-completion.ts'),
     '@/lib/home': { profileGaps: () => [] },
