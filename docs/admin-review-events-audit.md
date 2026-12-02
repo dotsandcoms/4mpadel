@@ -124,6 +124,10 @@ The public Calendar event opens Teams, Fixtures and Standings after a league is 
 
 The disposable native league rehearsal completed 8 teams, 7 rounds, 28 fixtures and 112 doubles games. It checked roster authority, stale revisions, same-time court and team conflicts, score correction before completion and the final anonymous receipt. Chromium exercised the organiser creation shortcut, the setup-to-completion workflow, hidden organisation drafts, cross-organisation denial and the public event sections at phone width.
 
+An approved team captain can submit their own side's line-up on the public Fixtures tab after signing into 4M. Captains can review and change their submission before the fixture begins or its score is saved. New Admin offers the home and away submissions independently when staff enter scores. Staff can keep or change the proposed players, then review and save the official score. The unsaved proposals stay private in the public and opposing-captain views.
+
+The iOS and Android event screen uses the same published 4M season for Teams, Fixtures and Standings. A league uses the same standings calculation on the web and in the app. An existing event Draws link opens league Fixtures and a Results link opens league Standings when an exact published season is available.
+
 ## Push broadcast delivery
 
 On 1 December 2026, read-only production telemetry showed that the minute scheduler was active and recorded 180 successful dispatches over three hours. Existing history recorded two broadcast recipients as sent over 30 days. Dispatch results and history are separate from a handset receipt check.
@@ -132,9 +136,11 @@ The local worker continues to process queued broadcasts after a tournament refre
 
 Unfiltered event broadcasts can now select approved players from a published native league roster. The resolver uses the same public calendar checks as the league page, deduplicates with existing audience sources and rechecks the audience at send time. The disposable test created four inbox entries and queued two eligible recipients. Draft, restricted and unapproved records were excluded.
 
+The composer can target an event's overview, draws or results. The queue keeps the exact reviewed event section through the push worker and app router. The server validates the event's visibility and sanction state and accepts only the two supported section parameters on those event links.
+
 The hosted worker and the three additive push migrations need a coordinated release and an authorised device check. No test broadcast went to a real account.
 
-The current source passed all 1,363 web cases across the full run and browser retries, plus 904 mobile tests. The first web run had 16 Chromium protocol or selector timeouts. Fourteen passed on the serial retry and the remaining two passed in isolation. The dedicated Admin Vite entry built locally. iOS and Android bundle exports passed on the preceding revision of the unchanged mobile source. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, database access, push audience selection and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
+The current source passed all 1,370 web tests and 907 mobile tests, the dedicated Admin Vite build and local iOS and Android bundle exports. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, captain submission and privacy, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
 
 ## Open work before cutover
 
@@ -145,4 +151,4 @@ The current source passed all 1,363 web cases across the full run and browser re
 | Finance and registrations | Verify transferred receipt attribution, the current-main partner checkout, saved-banking review and subaccount routing against approved test services before release. |
 | Other admin modules | Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
 | Provider migration | Populate and reconcile verified publications and entry lists event by event in an approved environment. Rehearse a complete native event with web and app participants. Reconcile player-history coverage against the original source. Archive Club League separately and continue migrating upcoming player activity and live ranking feeds. |
-| Team leagues | Add player self-registration, delegated captain line-ups before matches, multi-pool leagues, overlapping time-block checks, official SAPA ranking awards and dedicated mobile app league sections. Rehearse the hosted organiser and public flow after deployment. |
+| Team leagues | Add player self-registration, multi-pool leagues, overlapping time-block checks, native captain submission screens and official SAPA ranking awards. Rehearse the hosted organiser and public flow after deployment. |
