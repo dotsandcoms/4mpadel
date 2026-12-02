@@ -733,6 +733,7 @@ const EventDetails = () => {
     // New State for Tabs & Enhanced Data
     const [activeTab, setActiveTab] = useState('overview');
     const [teamLeague, setTeamLeague] = useState(null);
+    const [leagueActorId, setLeagueActorId] = useState(null);
     const teamLeagueEventId = publicTeamLeagueEventId(event);
     const publishedTeamLeague = teamLeagueEventId && String(teamLeague?.eventId) === teamLeagueEventId ? teamLeague : null;
     const currentTab = eventCompetitionTab(activeTab, Boolean(publishedTeamLeague));
@@ -1433,15 +1434,22 @@ const EventDetails = () => {
 
     useEffect(() => {
         let active = true;
+        let authChanged = false;
         const applySession = (session) => {
             const impersonationEmail = sessionStorage.getItem('admin_test_login_email');
             const targetEmail = impersonationEmail || session?.user?.email;
-            if (active) setManualUserEmail((targetEmail || '').toLowerCase().trim());
+            if (active) {
+                setManualUserEmail((targetEmail || '').toLowerCase().trim());
+                setLeagueActorId(impersonationEmail ? null : session?.user?.id ?? null);
+            }
         };
         supabase.auth.getSession()
-            .then(({ data: { session } }) => applySession(session))
+            .then(({ data: { session } }) => { if (!authChanged) applySession(session); })
             .catch(() => { });
-        const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => applySession(session));
+        const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+            authChanged = true;
+            applySession(session);
+        });
         return () => { active = false; listener?.subscription?.unsubscribe?.(); };
     }, []);
 
@@ -4225,7 +4233,8 @@ const EventDetails = () => {
                         >
 
                             {/* ══ OVERVIEW TAB ══ */}
-                            {publishedTeamLeague && <PublicNativeTeamLeague season={publishedTeamLeague} tab={currentTab} />}
+                            {publishedTeamLeague && <PublicNativeTeamLeague season={publishedTeamLeague} tab={currentTab}
+                                client={supabase} actorId={leagueActorId} />}
 
                             {currentTab === 'overview' && (
                                 <div className="flex flex-col gap-6">

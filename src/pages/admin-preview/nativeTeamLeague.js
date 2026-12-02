@@ -72,6 +72,39 @@ export async function loadNativeTeamLeague(context) {
   return confirmSeason(data, event);
 }
 
+function confirmCaptainProposal(proposal, roster, gamesPerFixture) {
+  if (proposal === null) return null;
+  if (!Number.isInteger(proposal?.revision) || proposal.revision < 1 || !Array.isArray(proposal.pairs)
+      || proposal.pairs.length !== gamesPerFixture || proposal.pairs.some(pair => !Array.isArray(pair) || pair.length !== 2
+        || pair[0] === pair[1] || pair.some(id => typeof id !== 'string' || !roster.has(id)))) {
+    throw new Error('The captain lineups could not be verified for this fixture.');
+  }
+  return { revision: proposal.revision, pairs: proposal.pairs };
+}
+
+export async function loadFixtureCaptainLineups(context, season, fixtureId) {
+  const { client, event, signal } = context;
+  const fixture = season.fixtures.find(row => row.id === fixtureId);
+  if (!fixture?.id || season.state !== 'published' || String(season.eventId) !== String(event.id)) {
+    throw new Error('Choose a published fixture in this league.');
+  }
+  const check = await verifyActor(context);
+  const { data, error } = await client.rpc('get_native_team_league_fixture_lineups', {
+    p_event: event.id, p_fixture: fixtureId,
+  }).abortSignal(signal);
+  check();
+  if (['PGRST202', '42883'].includes(error?.code)) return null;
+  if (error) throw new Error('Captain lineups could not be loaded.');
+  if (String(data?.eventId) !== String(event.id) || data.fixtureId !== fixtureId) {
+    throw new Error('The captain lineups could not be verified for this fixture.');
+  }
+  return Object.fromEntries(['home', 'away'].map(side => {
+    const team = season.teams.find(row => row.id === fixture[`${side}TeamId`]);
+    const roster = new Set(team?.players.map(player => player.id));
+    return [side, confirmCaptainProposal(data[side], roster, season.rules.gamesPerFixture)];
+  }));
+}
+
 export async function saveNativeTeamLeague(context, revision, action, payload, onAttempt) {
   const check = await verifyActor(context);
   onAttempt();

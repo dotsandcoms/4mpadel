@@ -41,6 +41,7 @@ before(async () => {
             const foreignLeague = { ...leagueEvent, id:72, organisation_id:'org-b', event_name:'Foreign Team League' };
             const leaguePlayers = ['Carla West', 'Morgan West', 'Avery East', 'Jordan East'].map((name, index) => ({ id: 301 + index, name }));
             const leagueSeason = { eventId:71, revision:0, state:'draft', teams:[], fixtures:[], rules:{gamesPerFixture:4,winPoints:2,drawPoints:1,lossPoints:0} };
+            const captainFixtureId = '00000000-0000-4000-8000-000000000071';
             const search = async () => [{ id: 31, name: 'New Player', email:'new@example.invalid' }];
             const registration = { id:'reg-1', full_name:'Previous Player', event_id:11, email:'old@example.invalid', division:'Open' };
             const paid = { ...registration, payment_status:'paid', status:'registered', payment_method:'eft' };
@@ -117,6 +118,16 @@ before(async () => {
                     if (window.kind.startsWith('native-team-league-') && name==='find_registration_partner') {
                         return {data:[...leaguePlayers,{id:400,name:'Carla West Ineligible'}].filter(player => args.p_ids?.includes(String(player.id))
                           || (args.p_search && player.name.toLowerCase().includes(args.p_search.toLowerCase())))};
+                    }
+                    if (name==='get_native_team_league_fixture_lineups') {
+                        if (window.kind!=='native-team-league-lineups') return {error:{code:'PGRST202',message:'Function missing'}};
+                        const count=window.calls.filter(([rpc])=>rpc===name).length;
+                        const data={eventId:71,fixtureId:captainFixtureId,home:{revision:2,pairs:[['301','302'],['302','305']]},
+                            away:{revision:1,pairs:[['303','304'],['304','306']]}};
+                        if (count===1) data.fixtureId='00000000-0000-4000-8000-000000000072';
+                        if (count===2) data.eventId=72;
+                        if (count===3) data.away.pairs[1]=['304','305'];
+                        return {data};
                     }
                     if (name==='get_native_team_league' || name==='manage_native_team_league') {
                         if (Number(args.p_event)!==leagueSeason.eventId) return {error:{message:'Choose a team league in your workspace.'}};
@@ -580,6 +591,15 @@ before(async () => {
                             players:leaguePlayers.slice(index*2,index*2+2).map(player=>({...player,id:String(player.id)}))}));
                         leagueSeason.fixtures=[{id:'hidden-01',round:1,homeTeamId:'West',awayTeamId:'East',startsAt:'2035-01-21T08:00:00.000000Z',court:'Court 1',games:[]}];
                     }
+                    if (kind==='native-team-league-lineups' && !leagueSeason.fixtures.length) {
+                        leagueSeason.revision=6;
+                        leagueSeason.state='published';
+                        leagueSeason.rules.gamesPerFixture=2;
+                        leagueSeason.teams=[['West','west-team',{id:305,name:'Jamie West'}],['East','east-team',{id:306,name:'Taylor East'}]]
+                            .map(([name,id,extra],index)=>({id,name,captainId:String(leaguePlayers[index*2].id),
+                                players:[...leaguePlayers.slice(index*2,index*2+2),extra].map(player=>({...player,id:String(player.id)}))}));
+                        leagueSeason.fixtures=[{id:captainFixtureId,round:1,homeTeamId:'west-team',awayTeamId:'east-team',startsAt:'2035-01-21T08:00:00.000000Z',court:'Court 1',games:[]}];
+                    }
                     return <MemoryRouter initialEntries={[route]}><AdminPreview session={session} permissions={permissions}/></MemoryRouter>;
                 }
                 const [added,setAdded]=useState(null);
@@ -974,6 +994,7 @@ test('native team league runs from platform Event Manager through reviewed stand
         await clickText(page, 'Enter result');
         await clickText(page, 'Review result', `${dialog} button`);
         await waitText('Choose two different players from each roster');
+        assert.equal(await page.$('[aria-label="Captain lineups"]'), null);
         assert.equal((await leagueCalls(page)).length, 4);
         for (const [label, value] of [['West player 1','301'], ['West player 2','302'], ['East player 1','303'], ['East player 2','304']]) {
             await change(`[aria-label="Game 1 ${label}"]`, value);
@@ -1015,6 +1036,62 @@ test('native team league runs from platform Event Manager through reviewed stand
         ]);
         assert.deepEqual(calls[2].p_data, { fixtures:[{id:'fixture-01',startsAt:'2035-01-21T08:00:00.000Z',court:'Centre Court'}] });
         assert.deepEqual(calls[4].p_data, { fixtureId:'fixture-01',games:[{homePlayerIds:['301','302'],awayPlayerIds:['303','304'],sets:[[6,2],[7,6]]}] });
+    } finally { await page.close(); }
+});
+
+test('native team league rejects foreign captain receipts and prefills each reviewed side independently', async () => {
+    const page = await open('native-team-league-lineups');
+    const dialog = 'dialog.ap-league-dialog';
+    const panel = '[aria-label="Captain lineups"]';
+    const waitText = (selector, text) => page.waitForFunction((selector, text) =>
+        document.querySelector(selector)?.textContent.includes(text), { polling: 50 }, selector, text);
+    const input = label => `[aria-label="${label}"]`;
+    const change = (label, value) => setLeagueInput(page, input(label), value);
+    const value = label => page.$eval(input(label), node => node.value);
+    try {
+        await clickText(page, 'Enter result');
+        await waitText(dialog, 'Published fixture · League revision 6');
+        for (let attempt=0;attempt<3;attempt++) {
+            await clickText(page, 'Retry captain lineups', `${panel} button`);
+            assert.equal(await value('Game 1 West player 1'), '');
+        }
+        await waitText(panel, 'Submission revision 2');
+        await waitText(panel, 'Submission revision 1');
+        await change('Game 1 East player 1', '306');
+        await change('Game 1 set 1 home score', '6');
+        await waitText(panel, 'Different players selected in game 1.');
+        await clickText(page, 'Use West captain lineup', `${panel} button`);
+        assert.equal(await value('Game 1 West player 1'), '301');
+        assert.equal(await value('Game 2 West player 2'), '305');
+        assert.equal(await value('Game 1 East player 1'), '306');
+        assert.equal(await value('Game 1 set 1 home score'), '6');
+        await clickText(page, 'Use East captain lineup', `${panel} button`);
+        assert.equal(await value('Game 1 East player 1'), '303');
+        assert.equal(await value('Game 2 East player 2'), '306');
+        assert.equal(await value('Game 2 West player 2'), '305');
+        assert.equal((await leagueCalls(page)).length, 0);
+
+        await change('Game 2 West player 1', '301');
+        await waitText(panel, 'Different players selected in game 2.');
+        for (const [label, score] of [['1 set 1 away','2'],['1 set 2 home','6'],['1 set 2 away','4'],
+            ['2 set 1 home','2'],['2 set 1 away','6'],['2 set 2 home','4'],['2 set 2 away','6']]) {
+            await change(`Game ${label} score`, score);
+        }
+        await clickText(page, 'Review result', `${dialog} button`);
+        await waitText(dialog, 'Carla West & Jamie West vs Jordan East & Taylor East');
+        assert.equal((await leagueCalls(page)).length, 0);
+        await clickText(page, 'Save result', `${dialog} button`);
+        await clickText(page, 'Done', `${dialog} button`);
+
+        const reads = await page.evaluate(() => window.calls.filter(([name]) => name === 'get_native_team_league_fixture_lineups'));
+        assert.deepEqual(reads, Array.from({length:4},()=>['get_native_team_league_fixture_lineups',
+            {p_event:71,p_fixture:'00000000-0000-4000-8000-000000000071'}]));
+        assert.deepEqual(await leagueCalls(page), [['manage_native_team_league',{
+            p_event:71,p_expected_revision:6,p_action:'save_result',p_data:{fixtureId:'00000000-0000-4000-8000-000000000071',games:[
+                {homePlayerIds:['301','302'],awayPlayerIds:['303','304'],sets:[[6,2],[6,4]]},
+                {homePlayerIds:['301','305'],awayPlayerIds:['304','306'],sets:[[2,6],[4,6]]},
+            ]},
+        }]]);
     } finally { await page.close(); }
 });
 

@@ -5,7 +5,7 @@ import EventPlayerSearch from './EventPlayerSearch.jsx';
 import RecordLoading from './RecordLoading.jsx';
 import { useEventOperation } from './useEventOperation.js';
 import {
-  findTeamLeaguePlayers, leagueRuleFields, leagueScheduleRow, loadNativeTeamLeague, planFixtureSchedule, reviewedFixtureSchedule,
+  findTeamLeaguePlayers, leagueRuleFields, leagueScheduleRow, loadFixtureCaptainLineups, loadNativeTeamLeague, planFixtureSchedule, reviewedFixtureSchedule,
   reviewedLeagueScore, reviewedSetup, saveNativeTeamLeague,
 } from './nativeTeamLeague.js';
 import './NativeTeamLeagueWorkspace.css';
@@ -236,6 +236,47 @@ function LeagueResults({ season, openScore, openReview }) {
   </div>;
 }
 
+function CaptainLineupReview({ context, season, fixture, home, away, games, apply }) {
+  const [request, setRequest] = useState(0);
+  const [view, setView] = useState({ loading: true });
+  useEffect(() => {
+    const controller = new AbortController();
+    loadFixtureCaptainLineups({ ...context, signal: controller.signal }, season, fixture.id)
+      .then(lineups => { if (!controller.signal.aborted) setView({ lineups }); })
+      .catch(error => { if (!controller.signal.aborted) setView({ error: error.message }); });
+    return () => controller.abort();
+  }, [context, season, fixture.id, request]);
+  if (view.loading) return <p role="status">Checking captain lineups…</p>;
+  if (view.error) return <section aria-label="Captain lineups"><p role="alert">{view.error}</p>
+    <button className="ap-text-button" type="button" onClick={() => {
+      setView({ loading: true });
+      setRequest(previous => previous + 1);
+    }}>Retry captain lineups</button>
+  </section>;
+  if (!view.lineups) return null;
+
+  return <section className="ap-league-game" aria-label="Captain lineups">
+    <h3>Captain lineups</h3>
+    <p>Use a submission to fill that team’s players. Check who played before saving the result.</p>
+    <div className="ap-league-grid">{[['home', home], ['away', away]].map(([side, team]) => {
+      const proposal = view.lineups[side];
+      const key = `${side}PlayerIds`;
+      const different = proposal?.pairs.flatMap((pair, index) =>
+        games[index][key].some(id => id && !pair.includes(id)) ? [index + 1] : []);
+      const matches = proposal?.pairs.every((pair, index) => pair.every(id => games[index][key].includes(id)));
+      return <div className="ap-league-side" key={side}>
+        <strong>{team.name}</strong>
+        {proposal ? <><p>Submission revision {proposal.revision}</p>
+          {different.length > 0 && <p>Different players selected in {different.length === 1 ? 'game' : 'games'} {different.join(', ')}.</p>}
+          {matches ? <p>Matches selected players.</p> : <button className="ap-secondary" type="button" onClick={() => apply(key, proposal.pairs)}>
+            Use {team.name} captain lineup
+          </button>}
+        </> : <p>Awaiting captain lineup.</p>}
+      </div>;
+    })}</div>
+  </section>;
+}
+
 function LeagueDialog({ context, season, review, scoreFixture, onSaved, onClose }) {
   const titleId = useId();
   const scores = Boolean(scoreFixture);
@@ -264,7 +305,8 @@ function LeagueDialog({ context, season, review, scoreFixture, onSaved, onClose 
   }
   return <dialog ref={bindDialog} className="ap-payment-dialog ap-league-dialog" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); close(); }}>
-    <header><div><p>{context.event.event_name}</p><h2 id={titleId}>{title}</h2></div>
+    <header><div><p>{context.event.event_name}</p><h2 id={titleId}>{title}</h2>
+      {scores && <p>Published fixture · League revision {season.revision}</p>}</div>
       <button type="button" className="ap-icon-button" aria-label="Close league review" disabled={busy} onClick={close}>×</button>
     </header>
     <form onSubmit={submit}>
@@ -272,7 +314,12 @@ function LeagueDialog({ context, season, review, scoreFixture, onSaved, onClose 
         {reviewed ? <><h3>Review line-ups and scores</h3><ul className="ap-league-review-list">
           {reviewed.map((game, index) => <li key={index}><strong>Game {index + 1} · {game.sets.map(set => set.join('–')).join(', ')}</strong>
             <span>{game.homePlayerIds.map(id => home.players.find(player => player.id === id).name).join(' & ')} vs {game.awayPlayerIds.map(id => away.players.find(player => player.id === id).name).join(' & ')}</span></li>)}
-        </ul></> : <><p>Select both players on each side. Enter the home score first in each set.</p>
+        </ul></> : <><CaptainLineupReview context={context} season={season} fixture={scoreFixture} home={home} away={away}
+          games={games} apply={(key, pairs) => {
+            setValidation('');
+            setGames(items => items.map((item, index) => ({ ...item, [key]: [...pairs[index]] })));
+          }} />
+          <p>Select both players on each side. Enter the home score first in each set.</p>
           {games.map((game, index) => <fieldset className="ap-league-game" key={index}><legend>Game {index + 1}</legend>
             <div className="ap-league-grid">{[['homePlayerIds', home], ['awayPlayerIds', away]].map(([key, team]) => <div className="ap-league-side" key={key}>
               <strong>{team.name}</strong>{[0, 1].map(position => <label key={position}>Player {position + 1}

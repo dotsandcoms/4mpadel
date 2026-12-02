@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { buildTeamLeagueStandings, getTeamLeagueFixtureResult } from '../utils/nativeTeamLeagueStandings.js';
+import TeamLeagueCaptainLineups from './TeamLeagueCaptainLineups.jsx';
 
 const dateFormat = new Intl.DateTimeFormat('en-ZA', {
     timeZone: 'Africa/Johannesburg', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
@@ -85,7 +86,7 @@ function Fixture({ fixture, teams, rules }) {
     </li>;
 }
 
-function LeagueFixtures({ season }) {
+function LeagueFixtures({ season, client, actorId }) {
     const rounds = useMemo(() => {
         const grouped = new Map();
         for (const fixture of season.fixtures) {
@@ -107,13 +108,15 @@ function LeagueFixtures({ season }) {
                 </select>
             </label>}
         </div>
+        {client && actorId && season.state === 'published' && <TeamLeagueCaptainLineups
+            key={`${season.eventId}:${actorId}`} client={client} season={season} actorId={actorId} />}
         <ul className="space-y-2">{(rounds.get(opened) || []).map(fixture => <Fixture key={fixture.id} {...{ fixture, teams, rules: season.rules }} />)}</ul>
     </section>;
 }
 
-export default function PublicNativeTeamLeague({ season, tab }) {
+export default function PublicNativeTeamLeague({ season, tab, client, actorId }) {
     if (tab === 'league-teams') return <LeagueTeams teams={season.teams} />;
     if (tab === 'league-standings') return <LeagueStandings season={season} />;
-    if (tab === 'league-fixtures') return <LeagueFixtures season={season} />;
+    if (tab === 'league-fixtures') return <LeagueFixtures season={season} client={client} actorId={actorId} />;
     return null;
 }

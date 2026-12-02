@@ -17,7 +17,7 @@ test('the calendar publishes the team-league sections only for an exact first-pa
     assert.equal(eventCompetitionTab('media', true), 'media');
     const source = readFileSync(new URL('../src/pages/EventDetails.jsx', import.meta.url), 'utf8');
     assert.match(source, /readPublicNativeTeamLeague\(supabase, teamLeagueEventId, controller\.signal\)/);
-    assert.match(source, /<PublicNativeTeamLeague season=\{publishedTeamLeague\} tab=\{currentTab\}/);
+    assert.match(source, /<PublicNativeTeamLeague season=\{publishedTeamLeague\} tab=\{currentTab\}\s+client=\{supabase\} actorId=\{leagueActorId\}/);
     const host = readFileSync(new URL('../src/pages/admin-preview/OrganisationHostEventsWorkspace.jsx', import.meta.url), 'utf8');
     assert.match(host, /setEditor\(\{ initialTeamLeague: true \}\)\}>Create team league/);
     assert.match(host, /tab=team-league[^>]+>Manage team league/);
