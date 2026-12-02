@@ -43,6 +43,10 @@
 .ap-league-planner { border: 1px solid var(--ap-line); border-radius: 8px; padding: 12px; }
 .ap-league-planner > summary { cursor: pointer; font-weight: 650; }
 .ap-league-planner > :not(summary) { margin-top: 12px; }
+.ap-league-pools > .ap-league-team-picker { margin-top: 0; padding-top: 0; border: 0; justify-content: space-between; }
+.ap-league-pool-row { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.ap-league-pool-row label { flex: 1 1 160px; }
+.ap-league-pool-row span { padding: 8px 0; color: var(--ap-muted); }
 .ap-league-dialog { width: min(720px, calc(100vw - 32px)); }
 .ap-league-dialog h3 { margin: 0; }
 .ap-league-dialog .ap-league-game {

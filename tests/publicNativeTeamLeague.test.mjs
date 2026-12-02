@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { eventCompetitionTab, publicTeamLeagueEventId, readPublicNativeTeamLeague } from '../src/utils/publicNativeTeamLeague.js';
+import { pooledSeason } from './fixtures/nativeTeamLeaguePools.mjs';
 
 const event = { id: 65, is_manual: true, is_league: true, is_visible: true };
-const edition = { eventId: '65', revision: 4, state: 'published', teams: [], fixtures: [], rules: { gamesPerFixture: 4 } };
+const edition = { eventId: '65', revision: 4, state: 'published', pools: [], teams: [], fixtures: [], rules: { gamesPerFixture: 4 } };
 
 test('the calendar publishes the team-league sections only for an exact first-party league', () => {
     assert.equal(publicTeamLeagueEventId(event), '65');
     for (const facts of [{ id: 'wrong' }, { is_manual: false }, { is_league: false }, { is_weekly: true }, { is_quick_event: true },
-        { is_visible: false }, { event_status: 'cancelled' }]) {
+        { is_visible: false }, { event_status: 'cancelled' }, { sanction_status: 'pending' }, { registration_access: 'code' }]) {
         assert.equal(publicTeamLeagueEventId({ ...event, ...facts }), null);
     }
     assert.equal(eventCompetitionTab('players', true), 'league-teams');
@@ -30,7 +31,7 @@ test('public league reads reject a draft, an old API, a foreign receipt and stal
         return { data, error };
     } }, 65, signal);
     assert.equal(await use(edition), edition);
-    assert.deepEqual(calls[0], ['get_public_native_team_league', { p_event: '65' }]);
+    assert.deepEqual(calls[0], ['get_public_native_team_league_with_pools', { p_event: '65' }]);
     for (const invalid of [null, { ...edition, eventId: 66 }, { ...edition, revision: 0 }, { ...edition, state: 'draft' }, { ...edition, fixtures: null }]) {
         assert.equal(await use(invalid), null);
     }
@@ -41,4 +42,21 @@ test('public league reads reject a draft, an old API, a foreign receipt and stal
     controller.abort();
     finish({ data: edition });
     assert.equal(await pending, null);
+});
+
+test('only a missing pool endpoint can fall back to the single-table reader', async () => {
+    const { pools, ...oldReceipt } = edition;
+    const calls = [];
+    const read = (first, legacy = oldReceipt) => readPublicNativeTeamLeague({ async rpc(name, args) {
+        calls.push([name, args]);
+        return name.endsWith('_with_pools') ? first : { data: legacy };
+    } }, 65);
+    assert.equal(await read({ error: { code: 'PGRST202' } }), oldReceipt);
+    assert.deepEqual(calls.splice(0), ['get_public_native_team_league_with_pools', 'get_public_native_team_league'].map(name => [name, { p_event: '65' }]));
+    for (const invalid of [{ data: oldReceipt }, { data: null }, { error: { code: '42501' } }]) {
+        assert.equal(await read(invalid), null);
+        assert.deepEqual(calls.splice(0), [['get_public_native_team_league_with_pools', { p_event: '65' }]]);
+    }
+    assert.equal(await read({ error: { code: '42883' } }, pooledSeason), null);
+    assert.equal(await read({ data: pooledSeason }), pooledSeason);
 });

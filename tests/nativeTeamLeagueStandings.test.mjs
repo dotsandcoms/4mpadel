@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTeamLeagueStandings, getTeamLeagueFixtureResult, getTeamLeagueGameResult } from '../src/utils/nativeTeamLeagueStandings.js';
+import { buildTeamLeagueStandings, buildTeamLeagueStandingsByPool, getTeamLeagueFixtureResult,
+    getTeamLeagueGameResult, hasVerifiedNativeLeaguePools } from '../src/utils/nativeTeamLeagueStandings.js';
 import { prepareMatchResult } from '../src/utils/matchResult.js';
+import { pooledSeason } from './fixtures/nativeTeamLeaguePools.mjs';
 
 const straightHome = [[6, 1], [7, 6]];
 const straightAway = [[4, 6], [0, 6]];
@@ -13,6 +15,39 @@ const fixture = (id, homeTeamId, awayTeamId, ...scores) => ({
     games: scores.map(sets => ({ homePlayerIds: ['101', '102'], awayPlayerIds: ['103', '104'], sets })),
 });
 const teams = (ids) => ids.map(id => ({ id, name: `Club ${id}`, captainId: null, players: [] }));
+
+test('uneven pools rank and award their own teams and restart positions independently', () => {
+    const expected = [
+        { pool: 'Pool A', rows: [['Aces', 1, 3], ['Bulls', 2, 0]] },
+        { pool: 'Pool B', rows: [['Doves', 1, 3], ['Eagles', 2, 0], ['Cobras', 3, 0]] },
+    ];
+    const groups = buildTeamLeagueStandingsByPool(pooledSeason);
+    assert.deepEqual(groups.map(group => ({ pool: group.poolName,
+        rows: group.rows.map(row => [row.teamName, row.position, row.points]) })), expected);
+    assert.deepEqual(buildTeamLeagueStandings(pooledSeason), []);
+    const single = { teams: teams(['a', 'b']), rules, fixtures: [fixture('single', 'a', 'b', straightHome, straightAway)] };
+    assert.deepEqual(buildTeamLeagueStandingsByPool(single), [{ poolId: null, poolName: null, rows: buildTeamLeagueStandings(single) }]);
+});
+
+test('pool verification rejects incomplete, cross-pool, repeated and mislabeled published fixture graphs', () => {
+    assert.equal(hasVerifiedNativeLeaguePools(pooledSeason), true);
+    const [[, foreign], [home], [first, second]] = [pooledSeason.pools, pooledSeason.teams, pooledSeason.fixtures];
+    const invalidChanges = [
+        { pools: [] },
+        { pools: [pooledSeason.pools[0], { ...foreign, name: 'pool a' }] },
+        { fixtures: pooledSeason.fixtures.slice(1) },
+        { fixtures: [{ ...first, homeTeamId: second.homeTeamId }, ...pooledSeason.fixtures.slice(1)] },
+        { fixtures: [{ ...first, poolId: foreign.id }, ...pooledSeason.fixtures.slice(1)] },
+        { fixtures: [...pooledSeason.fixtures.slice(0, 3), { ...second, id: pooledSeason.fixtures[3].id, round: 3 }] },
+        { fixtures: [...pooledSeason.fixtures.slice(0, 3), { ...pooledSeason.fixtures[3], round: 1 }] },
+        { teams: [{ ...home, poolId: null }, ...pooledSeason.teams.slice(1)] },
+    ];
+    for (const fields of invalidChanges) {
+        const candidate = { ...pooledSeason, ...fields };
+        assert.equal(hasVerifiedNativeLeaguePools(candidate), false);
+        assert.deepEqual(buildTeamLeagueStandingsByPool(candidate), []);
+    }
+});
 
 test('a league rubber follows terminal best-of-three scoring in bracket order', () => {
     assert.deepEqual(getTeamLeagueGameResult(straightHome), { winner: 'home', homeSets: 2, awaySets: 0 });

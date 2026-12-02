@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { buildTeamLeagueStandings, getTeamLeagueFixtureResult } from '../utils/nativeTeamLeagueStandings.js';
+import { buildTeamLeagueStandingsByPool, getTeamLeagueFixtureResult } from '../utils/nativeTeamLeagueStandings.js';
 import TeamLeagueCaptainLineups from './TeamLeagueCaptainLineups.jsx';
 
 const dateFormat = new Intl.DateTimeFormat('en-ZA', {
@@ -24,15 +24,15 @@ function LeagueTeams({ teams }) {
     </section>;
 }
 
-function LeagueStandings({ season }) {
-    const standings = buildTeamLeagueStandings(season);
+function LeagueStandings({ season, pool }) {
+    const standings = buildTeamLeagueStandingsByPool(season).find(group => group.poolId === (pool?.id ?? null))?.rows ?? [];
     const columns = [
         ['played', 'Played'], ['wins', 'Won'], ['draws', 'Drawn'], ['losses', 'Lost'], ['points', 'Points'],
     ];
     return <section aria-labelledby="league-standings-heading" className="space-y-4">
         <h2 id="league-standings-heading" className="text-xl font-semibold text-slate-950">{season.state === 'completed' ? 'Final standings' : 'League standings'}</h2>
         <div className={`${card} overflow-x-auto`}>
-            <table className="w-full min-w-[29rem] text-left text-sm tabular-nums text-slate-700" aria-label="League standings">
+            <table className="w-full min-w-[29rem] text-left text-sm tabular-nums text-slate-700" aria-label={pool ? `${pool.name} standings` : 'League standings'}>
                 <thead className="bg-slate-50 text-xs text-slate-700">
                     <tr><th scope="col" className="px-4 py-3">Rank</th><th scope="col" className="px-4 py-3">Team</th>
                         {columns.map(([key, label]) => <th key={key} scope="col" className="px-3 py-3 text-right">{label}</th>)}
@@ -50,7 +50,7 @@ function LeagueStandings({ season }) {
     </section>;
 }
 
-function Fixture({ fixture, teams, rules }) {
+function Fixture({ fixture, teams, rules, highlighted }) {
     const home = teams.get(fixture.homeTeamId);
     const away = teams.get(fixture.awayTeamId);
     if (!home || !away) return null;
@@ -61,10 +61,11 @@ function Fixture({ fixture, teams, rules }) {
         <span className="block font-semibold text-slate-950">{home.name}<span className="mx-2 font-normal text-slate-500">vs</span>{away.name}</span>
         {(schedule || fixture.court) && <span className="flex flex-wrap gap-x-3 text-sm text-slate-600">{schedule}{fixture.court && <span>{fixture.court}</span>}</span>}
     </span>;
-    if (!result) return <li className={`${card} flex items-center gap-3 px-4 py-3`}>{headline}</li>;
+    const currentCard = `${card}${highlighted ? ' ring-2 ring-inset ring-slate-700' : ''}`;
+    if (!result) return <li className={`${currentCard} flex items-center gap-3 px-4 py-3`} aria-current={highlighted === true ? 'true' : undefined}>{headline}</li>;
     const playerNames = new Map([...home.players, ...away.players].map(player => [String(player.id), player.name]));
     const pair = ids => ids.map(id => playerNames.get(String(id))).filter(Boolean).join(' / ');
-    return <li className={card}>
+    return <li className={currentCard} aria-current={highlighted === true ? 'true' : undefined}>
         <details className="group">
             <summary className={`flex cursor-pointer list-none items-center gap-3 rounded-2xl px-4 py-3 [&::-webkit-details-marker]:hidden ${focus}`}>
                 {headline}
@@ -86,17 +87,19 @@ function Fixture({ fixture, teams, rules }) {
     </li>;
 }
 
-function LeagueFixtures({ season, client, actorId }) {
+function LeagueFixtures({ season, client, actorId, pool, matchId }) {
     const rounds = useMemo(() => {
         const grouped = new Map();
         for (const fixture of season.fixtures) {
+            if (pool && fixture.poolId !== pool.id) continue;
             if (!grouped.has(fixture.round)) grouped.set(fixture.round, []);
             grouped.get(fixture.round).push(fixture);
         }
         return new Map([...grouped].sort(([a], [b]) => a - b));
-    }, [season.fixtures]);
+    }, [season.fixtures, pool]);
     const [round, setRound] = useState(null);
-    const opened = rounds.has(round) ? round : [...rounds].find(([, fixtures]) => fixtures.some(fixture => !getTeamLeagueFixtureResult(fixture, season.rules)))?.[0]
+    const exact = season.fixtures.find(fixture => fixture.id === matchId && (!pool || fixture.poolId === pool.id));
+    const opened = rounds.has(round) ? round : exact?.round ?? [...rounds].find(([, fixtures]) => fixtures.some(fixture => !getTeamLeagueFixtureResult(fixture, season.rules)))?.[0]
         ?? [...rounds.keys()].at(-1);
     const teams = new Map(season.teams.map(team => [team.id, team]));
     return <section aria-labelledby="league-fixtures-heading" className="space-y-4">
@@ -110,13 +113,34 @@ function LeagueFixtures({ season, client, actorId }) {
         </div>
         {client && actorId && season.state === 'published' && <TeamLeagueCaptainLineups
             key={`${season.eventId}:${actorId}`} client={client} season={season} actorId={actorId} />}
-        <ul className="space-y-2">{(rounds.get(opened) || []).map(fixture => <Fixture key={fixture.id} {...{ fixture, teams, rules: season.rules }} />)}</ul>
+        <ul className="space-y-2">{(rounds.get(opened) || []).map(fixture => <Fixture key={fixture.id} {...{ fixture, teams, rules: season.rules }}
+            highlighted={fixture.id === exact?.id} />)}</ul>
     </section>;
 }
 
-export default function PublicNativeTeamLeague({ season, tab, client, actorId }) {
-    if (tab === 'league-teams') return <LeagueTeams teams={season.teams} />;
-    if (tab === 'league-standings') return <LeagueStandings season={season} />;
-    if (tab === 'league-fixtures') return <LeagueFixtures season={season} client={client} actorId={actorId} />;
-    return null;
+export default function PublicNativeTeamLeague({ season, tab, client, actorId, matchId, selectedPoolId, onSelectPool }) {
+    const [choice, setChoice] = useState(null);
+    const pools = season.pools ?? [];
+    const requested = selectedPoolId ?? (choice?.eventId === season.eventId ? choice.id : null);
+    const matchPool = season.fixtures.find(fixture => fixture.id === matchId)?.poolId;
+    const pool = pools.find(item => item.id === requested) ?? pools.find(item => item.id === matchPool) ?? pools[0];
+    let content;
+    if (tab === 'league-teams') content = <LeagueTeams teams={pool ? season.teams.filter(team => team.poolId === pool.id) : season.teams} />;
+    else if (tab === 'league-standings') content = <LeagueStandings season={season} pool={pool} />;
+    else if (tab === 'league-fixtures') content = <LeagueFixtures key={`${season.eventId}:${pool?.id ?? ''}:${matchId ?? ''}`} {...{ season, client, actorId, pool, matchId }} />;
+    else return null;
+    if (!pool) return content;
+    return <div className="space-y-4">
+        <label className="grid max-w-full gap-1 text-sm font-medium text-slate-700 sm:w-fit">Pool
+            <select aria-label="League pool" className={`min-h-10 min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 ${focus}`} value={pool.id}
+                onChange={event => {
+                    const id = event.target.value;
+                    if (onSelectPool) onSelectPool(id);
+                    else setChoice({ eventId: season.eventId, id });
+                }}>
+                {pools.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+        </label>
+        {content}
+    </div>;
 }

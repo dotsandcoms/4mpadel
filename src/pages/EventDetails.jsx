@@ -735,15 +735,29 @@ const EventDetails = () => {
     // New State for Tabs & Enhanced Data
     const [activeTab, setActiveTab] = useState('overview');
     const [teamLeague, setTeamLeague] = useState(null);
+    const [leaguePoolChoice, setLeaguePoolChoice] = useState(null);
     const [leagueActorId, setLeagueActorId] = useState(null);
     const [leagueRegistrationRead, setLeagueRegistrationRead] = useState(null);
     const [leagueRegistrationRetry, setLeagueRegistrationRetry] = useState(0);
     const teamLeagueEventId = publicTeamLeagueEventId(event);
     const publishedTeamLeague = teamLeagueEventId && String(teamLeague?.eventId) === teamLeagueEventId ? teamLeague : null;
+    const leagueLink = useMemo(() => {
+        const query = new URLSearchParams(location.search);
+        const tab = query.get('tab')?.toLowerCase();
+        const tabs = { players: 'players', teams: 'players', draws: 'draws', fixtures: 'draws', results: 'results', standings: 'results' };
+        return { tab: tab && Object.hasOwn(tabs, tab) ? tabs[tab] : null, match: query.get('match')?.toLowerCase() };
+    }, [location.search]);
+    const leagueMatch = publishedTeamLeague?.fixtures.some(fixture => fixture.id === leagueLink.match) ? leagueLink.match : null;
+    const leagueLinkedTab = publishedTeamLeague && (leagueLink.tab || (leagueMatch && 'draws'));
+    const leaguePoolId = leaguePoolChoice?.eventId === teamLeagueEventId && leaguePoolChoice.search === location.search ? leaguePoolChoice.id : null;
     const currentLeagueRegistration = leagueRegistrationRead?.eventId === teamLeagueEventId ? leagueRegistrationRead : null;
     const leagueRegistration = currentLeagueRegistration?.registration;
     const holdGenericLeagueRegistration = !!teamLeagueEventId && (!!leagueRegistration || currentLeagueRegistration?.status !== 'ready');
     const currentTab = eventCompetitionTab(activeTab, Boolean(publishedTeamLeague));
+
+    useEffect(() => {
+        if (leagueLinkedTab) setActiveTab(leagueLinkedTab);
+    }, [teamLeagueEventId, leagueLinkedTab, location.search]);
 
     useEffect(() => {
         if (!teamLeagueEventId) return;
@@ -4288,7 +4302,8 @@ const EventDetails = () => {
 
                             {/* ══ OVERVIEW TAB ══ */}
                             {publishedTeamLeague && <PublicNativeTeamLeague season={publishedTeamLeague} tab={currentTab}
-                                client={supabase} actorId={leagueActorId} />}
+                                client={supabase} actorId={leagueActorId} matchId={leagueMatch} selectedPoolId={leaguePoolId}
+                                onSelectPool={id => setLeaguePoolChoice({ id, eventId: teamLeagueEventId, search: location.search })} />}
 
                             {currentTab === 'overview' && (
                                 <div className="flex flex-col gap-6">

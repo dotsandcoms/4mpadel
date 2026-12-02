@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { pooledSeason } from './fixtures/nativeTeamLeaguePools.mjs';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 import { readMyTeamLeagueRegistration, readTeamLeagueRegistration, saveTeamLeagueRegistration } from '../src/utils/teamLeagueRegistration.js';
@@ -140,7 +141,7 @@ test('players can sign in, request, reload, withdraw and see their approved team
     assert.doesNotMatch(await page.$eval('#league-registration', elem => elem.textContent), /Bulls/);
 });
 
-test('the public event route waits for the exact league before opening an inbound registration link', async t => {
+test('the public event route opens the exact inbound registration and pooled fixture', async t => {
     const bundle = await build({ stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
         import React from 'react';
         import { createRoot } from 'react-dom/client';
@@ -150,6 +151,7 @@ test('the public event route waits for the exact league before opening an inboun
         createRoot(document.getElementById('root')).render(<HelmetProvider>
             <MemoryRouter initialEntries={[{ pathname:'/events/65', state:{ eventCta:'register' }}]}>
                 <Link to="/events/66">Legacy event</Link>
+                <Link to={'/events/65?tab=Draws&match='+window.linkedFixture}>Pooled fixture</Link>
                 <Routes><Route path="/events/:slug" element={<EventDetails />} /></Routes>
             </MemoryRouter></HelmetProvider>);
     ` }, bundle: true, write: false, jsx: 'automatic', loader: { '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty', '.css': 'empty' },
@@ -183,6 +185,7 @@ test('the public event route waits for the exact league before opening an inboun
                         return query;
                     },
                     async rpc(name, payload) {
+                        if (name === 'get_public_native_team_league_with_pools') return { data: window.poolPublication ?? null };
                         if (name === 'get_public_native_team_league_registration') return { data: await window.verifiedLeague };
                         if (name === 'get_my_native_team_league_registration') return { data:{ eventId:payload.p_event, status:'none', teamId:null, revision:0 } };
                         return { data:null };
@@ -198,7 +201,10 @@ test('the public event route waits for the exact league before opening an inboun
     page.on('request', request => (request.url() === 'http://league-registration.fixture.invalid/'
         ? request.respond({ status: 200, contentType: 'text/html', body: '<main id="root"></main>' }) : request.abort()).catch(() => {}));
     await page.goto('http://league-registration.fixture.invalid/');
-    await page.evaluate(() => { window.verifiedLeague = new Promise(resolve => { window.setVerifiedLeague = resolve; }); });
+    await page.evaluate(match => {
+        window.linkedFixture = match;
+        window.verifiedLeague = new Promise(resolve => { window.setVerifiedLeague = resolve; });
+    }, pooledSeason.fixtures[2].id);
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     await page.waitForSelector('[data-division-bookings="65"]');
     assert.equal(await page.$eval('[data-division-bookings="65"]', element => element.textContent), 'Existing bookings');
@@ -211,4 +217,10 @@ test('the public event route waits for the exact league before opening an inboun
     await page.waitForSelector('[data-division-bookings="66"]');
     assert.equal(await page.$eval('[data-division-bookings="66"]', element => element.textContent), 'New division sign-up');
     assert.equal(await page.$('#league-registration'), null);
+
+    await page.evaluate(season => { window.poolPublication = season; }, pooledSeason);
+    await page.$eval('a[href*="tab=Draws"]', link => link.click());
+    await page.waitForSelector('#league-fixtures-heading');
+    assert.equal(await page.$eval('select[aria-label="League pool"]', select => select.value), pooledSeason.pools[1].id);
+    assert.match(await page.$eval('li[aria-current="true"]', card => card.textContent), /DovesvsEagles/);
 });

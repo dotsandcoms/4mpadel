@@ -1,5 +1,5 @@
 import type { EventDetail } from './events';
-import type { LeagueSeason } from './native-team-league-standings';
+import { hasVerifiedNativeLeaguePools, type LeagueSeason } from './native-team-league-standings';
 import { supabase } from './supabase';
 
 const eventKey = (value: unknown) => /^[1-9]\d*$/.test(String(value ?? '')) ? String(value) : null;
@@ -40,15 +40,21 @@ function readReceipt(value: unknown, eventId: string): LeagueSeason | null {
         && Array.isArray(game.sets) && game.sets.every(set => Array.isArray(set) && set.length === 2 && set.every(gameCount => integer(gameCount, 0, 32767))))) return null;
     fixtureIds.add(fixture.id);
   }
-  return value as LeagueSeason;
+  const season = value as LeagueSeason;
+  return hasVerifiedNativeLeaguePools(season) ? season : null;
 }
 
 export async function fetchPublicNativeTeamLeague(event: LeagueEvent): Promise<LeagueSeason | null> {
   const id = publicNativeLeagueEventKey(event);
   if (!id) return null;
   try {
-    const { data, error } = await supabase.rpc('get_public_native_team_league', { p_event: id });
-    return error ? null : readReceipt(data, id);
+    const { data, error } = await supabase.rpc('get_public_native_team_league_with_pools', { p_event: id });
+    if (error?.code === 'PGRST202' || error?.code === '42883') {
+      const legacy = await supabase.rpc('get_public_native_team_league', { p_event: id });
+      const season = legacy.error ? null : readReceipt(legacy.data, id);
+      return season?.pools?.length ? null : season;
+    }
+    return !error && record(data) && Array.isArray(data.pools) ? readReceipt(data, id) : null;
   } catch {
     return null;
   }

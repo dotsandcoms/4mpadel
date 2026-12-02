@@ -1,4 +1,4 @@
-import { getTeamLeagueGameResult } from '../../utils/nativeTeamLeagueStandings.js';
+import { getTeamLeagueGameResult, hasVerifiedNativeLeaguePools } from '../../utils/nativeTeamLeagueStandings.js';
 import { localDay, localTime } from './tournament/utils/tournament/scheduling.js';
 
 export const leagueRuleFields = [
@@ -17,6 +17,18 @@ const equal = (first, second) => JSON.stringify(first) === JSON.stringify(second
 const fullStamp = value => value?.replace(/\.(\d{3})Z$/, (_, milliseconds) => `.${milliseconds}000Z`) ?? null;
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 const requestStatuses = ['pending', 'approved', 'declined', 'withdrawn'];
+const poolFields = ['id', 'name'];
+
+function validLeaguePools(season) {
+  if (!season.pools?.length || season.state !== 'draft' || season.fixtures.length) return hasVerifiedNativeLeaguePools(season);
+  const pools = season.pools;
+  if (!Array.isArray(pools) || pools.length > 32 || pools.some(pool => !uuid(pool?.id) || typeof pool.name !== 'string'
+      || pool.name !== pool.name.trim() || !pool.name || pool.name.length > 120)) return false;
+  const ids = new Set(pools.map(pool => pool.id));
+  const names = new Set(pools.map(pool => pool.name.toLowerCase()));
+  return ids.size === pools.length && names.size === pools.length
+    && season.teams.every(team => team && (team.poolId == null || ids.has(team.poolId)));
+}
 
 async function verifyActor({ client, actorId, event, scopeId, signal, isCurrent = () => true }) {
   const assertCurrent = () => {
@@ -38,7 +50,7 @@ function confirmSeason(data, event) {
   if (String(data?.eventId) !== String(event.id) || !Number.isInteger(data.revision) || data.revision < 0
       || !leagueStates.includes(data.state) || !Array.isArray(data.teams) || !Array.isArray(data.fixtures)
       || !leagueRuleFields.every(([key, , min, max]) => Number.isInteger(data.rules?.[key])
-        && data.rules[key] >= min && data.rules[key] <= max)) {
+        && data.rules[key] >= min && data.rules[key] <= max) || !validLeaguePools(data)) {
     throw new Error('The saved team league could not be verified.');
   }
   return data;
@@ -47,8 +59,9 @@ function confirmSeason(data, event) {
 function matchesUnchangedSeason(season, action, payload) {
   switch (action) {
     case 'save_setup': {
-      const teams = items => items.map(team => [team.id, team.name, team.captainId || null, team.players.map(player => player.id)]);
+      const teams = items => items.map(team => [team.id, team.name, team.captainId || null, team.poolId ?? null, team.players.map(player => player.id)]);
       return equal(teams(season.teams), teams(payload.teams))
+        && equal(exactFields(season.pools || [], poolFields), exactFields(payload.pools || [], poolFields))
         && leagueRuleFields.every(([key]) => season.rules[key] === payload.rules[key]);
     }
     case 'reset': return season.fixtures.length === 0;
@@ -123,19 +136,22 @@ export async function saveLeagueRegistration(context, season, action, request, o
   return saved;
 }
 
-export function rebaseLeagueSignupDraft(season, refreshed, localTeams, localRules) {
+export function rebaseLeagueSignupDraft(season, refreshed, localTeams, localRules, localPools) {
   const cleanTeams = localTeams === season.teams;
   const cleanRules = localRules === season.rules;
-  if (cleanTeams && cleanRules) return { teams: refreshed.teams, rules: refreshed.rules };
+  const cleanPools = localPools === season.pools;
+  if (cleanTeams && cleanRules && cleanPools) return { teams: refreshed.teams, rules: refreshed.rules, pools: refreshed.pools };
 
   // Rebase roster decisions onto the form without replacing unsaved setup fields.
   const sameSetup = canReviewLeagueSignup(refreshed) && refreshed.teams.length === season.teams.length
+    && equal(exactFields(refreshed.pools || [], poolFields), exactFields(season.pools || [], poolFields))
     && leagueRuleFields.every(([key]) => refreshed.rules[key] === season.rules[key]);
   if (!sameSetup) throw new Error('The saved league setup changed. Your unsaved team edits are still here.');
   const rosterChanges = new Map();
   for (const [index, updated] of refreshed.teams.entries()) {
     const original = season.teams[index];
-    if (updated.id !== original.id || updated.name !== original.name || updated.captainId !== original.captainId) {
+    if (updated.id !== original.id || updated.name !== original.name || updated.captainId !== original.captainId
+        || (updated.poolId ?? null) !== (original.poolId ?? null)) {
       throw new Error('The saved league setup changed. Your unsaved team edits are still here.');
     }
     const originalIds = new Set(original.players.map(player => player.id));
@@ -163,7 +179,7 @@ export function rebaseLeagueSignupDraft(season, refreshed, localTeams, localRule
     const added = change.added.filter(player => !kept.some(local => local.id === player.id));
     return { ...team, players: [...kept, ...added] };
   });
-  return { teams: rebasedTeams, rules: cleanRules ? refreshed.rules : localRules };
+  return { teams: rebasedTeams, rules: cleanRules ? refreshed.rules : localRules, pools: cleanPools ? refreshed.pools : localPools };
 }
 
 function confirmCaptainProposal(proposal, roster, gamesPerFixture) {
@@ -208,7 +224,9 @@ export async function saveNativeTeamLeague(context, revision, action, payload, o
   check();
   if (error) throw new Error(error.message || 'The league change could not be confirmed.');
   const saved = confirmSeason(data, context.event);
-  if (saved.state !== writeState[action] || (action === 'save_schedule' && !matchesUnchangedSeason(saved, action, payload))
+  const verifyPayload = action === 'save_schedule' || (action === 'save_setup' && Object.hasOwn(payload, 'pools'));
+  if (saved.state !== writeState[action] || (action === 'save_setup' && verifyPayload && !Object.hasOwn(saved, 'pools'))
+      || (verifyPayload && !matchesUnchangedSeason(saved, action, payload))
       || (saved.revision !== revision + 1
       && !(saved.revision === revision && matchesUnchangedSeason(saved, action, payload)))) {
     throw new Error('The saved league change could not be verified.');
@@ -234,7 +252,7 @@ export async function findTeamLeaguePlayers(context, input, signal, excluded) {
     .sort((first, second) => first.name.localeCompare(second.name)).slice(0, 12);
 }
 
-export function reviewedSetup(teams, rules) {
+export function reviewedSetup(teams, rules, pools) {
   if (teams.length < 2 || teams.length > 64) throw new Error('Set up between 2 and 64 teams.');
   const checkedRules = {};
   for (const [key, label, min, max] of leagueRuleFields) {
@@ -244,6 +262,17 @@ export function reviewedSetup(teams, rules) {
     }
     checkedRules[key] = value;
   }
+  const poolIds = new Set(), poolNames = new Set();
+  if (pools?.length > 32) throw new Error('Use up to 32 pools.');
+  const checkedPools = pools?.map(pool => {
+    const name = pool.name.trim();
+    if (!uuid(pool.id) || poolIds.has(pool.id) || !name || name.length > 120 || poolNames.has(name.toLowerCase())) {
+      throw new Error('Give each pool a unique name of 1–120 characters.');
+    }
+    poolIds.add(pool.id);
+    poolNames.add(name.toLowerCase());
+    return { id: pool.id, name };
+  });
   const names = new Set(), assigned = new Set();
   const checkedTeams = teams.map(team => {
     const name = team.name.trim();
@@ -258,17 +287,19 @@ export function reviewedSetup(teams, rules) {
       assigned.add(player.id);
       return { id: player.id, name: player.name };
     });
-    return { id: team.id, name, players, captainId };
+    if (poolIds.size && team.poolId != null && !poolIds.has(team.poolId)) throw new Error(`Choose a league pool for ${name}.`);
+    return { id: team.id, name, players, captainId, ...(poolIds.size ? { poolId: team.poolId ?? null } : {}) };
   });
-  return { teams: checkedTeams, rules: checkedRules };
+  return { teams: checkedTeams, rules: checkedRules, ...(checkedPools ? { pools: checkedPools } : {}) };
 }
 
-export function leagueFixtureReadiness(teams) {
+export function leagueFixtureReadiness(teams, pools) {
   return teams.map(team => ({
     team,
     missingPlayers: Math.max(0, 2 - team.players.length),
     missingCaptain: !team.captainId || !team.players.some(player => player.id === team.captainId),
-  })).filter(item => item.missingPlayers || item.missingCaptain);
+    missingPool: Boolean(pools?.length && !pools.some(pool => pool.id === team.poolId)),
+  })).filter(item => item.missingPlayers || item.missingCaptain || item.missingPool);
 }
 
 export const leagueScheduleRow = ({ id, startsAt, court, durationMinutes }) => ({

@@ -1,10 +1,11 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ScrollView, Pressable, StyleSheet, View } from 'react-native';
+import { SelectField } from '@/components/select-field';
 import { NativeCaptainFixtures } from './native-captain-lineups';
 import { EventIcon, EventText as Text } from './website-ui';
 import { lightBrand as b } from '@/theme/tokens';
 import { drawMatchWhen } from '@/lib/tournament-draw';
-import { buildTeamLeagueStandings, getTeamLeagueFixtureResult, type LeagueFixture, type LeagueRules, type LeagueSeason, type LeagueTeam } from '@/lib/native-team-league-standings';
+import { buildTeamLeagueStandingsByPool, getTeamLeagueFixtureResult, type LeagueFixture, type LeagueRules, type LeagueSeason, type LeagueTeam } from '@/lib/native-team-league-standings';
 import type { TeamLeagueSection } from '@/lib/native-team-league';
 
 function LeagueTeams({ teams }: { teams: LeagueTeam[] }) {
@@ -19,8 +20,9 @@ function LeagueTeams({ teams }: { teams: LeagueTeam[] }) {
 
 const signed = (value: number) => value > 0 ? `+${value}` : String(value);
 
-function LeagueStandings({ season }: { season: LeagueSeason }) {
-  const standings = buildTeamLeagueStandings(season);
+function LeagueStandings({ season, poolId }: { season: LeagueSeason; poolId: string | null }) {
+  const tables = useMemo(() => buildTeamLeagueStandingsByPool(season), [season]);
+  const standings = tables.find(table => table.poolId === poolId)?.rows ?? [];
   return <View style={styles.stack}>
     <Text accessibilityRole="header" style={styles.title}>{season.state === 'completed' ? 'Final standings' : 'League standings'}</Text>
     {standings.map(row => <View key={row.teamId} style={styles.card}>
@@ -70,19 +72,20 @@ function FixtureCard({ fixture, home, away, rules, highlighted = false, lineup }
   </View>;
 }
 
-function LeagueFixtures({ season, matchId }: { season: LeagueSeason; matchId?: string }) {
+function LeagueFixtures({ season, poolId, matchId }: { season: LeagueSeason; poolId: string | null; matchId?: string }) {
   const [selected, setSelected] = useState<number | null>(null);
   const rounds = useMemo(() => {
     const grouped = new Map<number, LeagueFixture[]>();
     for (const fixture of season.fixtures) {
+      if ((fixture.poolId ?? null) !== poolId) continue;
       const fixtures = grouped.get(fixture.round) ?? [];
       if (!fixtures.length) grouped.set(fixture.round, fixtures);
       fixtures.push(fixture);
     }
     return new Map([...grouped].sort(([a], [z]) => a - z));
-  }, [season.fixtures]);
+  }, [season.fixtures, poolId]);
   const teams = useMemo(() => new Map(season.teams.map(team => [team.id, team])), [season.teams]);
-  const focused = season.fixtures.find(fixture => fixture.id === matchId)?.round;
+  const focused = season.fixtures.find(fixture => fixture.id === matchId && (fixture.poolId ?? null) === poolId)?.round;
   const active = selected != null && rounds.has(selected) ? selected
     : focused ?? [...rounds].find(([, fixtures]) => fixtures.some(fixture => !getTeamLeagueFixtureResult(fixture, season.rules)))?.[0]
       ?? [...rounds.keys()].at(-1);
@@ -102,10 +105,24 @@ function LeagueFixtures({ season, matchId }: { season: LeagueSeason; matchId?: s
   </View>}</NativeCaptainFixtures>;
 }
 
-export function NativeTeamLeague({ season, section, matchId }: { season: LeagueSeason; section: TeamLeagueSection; matchId?: string }) {
-  if (section === 'Teams') return <LeagueTeams teams={season.teams} />;
-  if (section === 'Standings') return <LeagueStandings season={season} />;
-  return <LeagueFixtures key={matchId} season={season} matchId={matchId} />;
+type LeagueProps = { season: LeagueSeason; section: TeamLeagueSection; matchId?: string };
+
+function LeagueByPool({ season, section, matchId }: LeagueProps) {
+  const [selectedPoolId, selectPool] = useState<string | null>(null);
+  const pools = season.pools ?? [];
+  const linkedPoolId = season.fixtures.find(fixture => fixture.id === matchId)?.poolId;
+  const poolId = pools.find(pool => pool.id === selectedPoolId)?.id ?? linkedPoolId ?? pools[0]?.id ?? null;
+  return <View style={styles.stack}>
+    {pools.length > 1 && <SelectField label="Pool" value={poolId ?? ''} presentation="dialog" searchable={pools.length > 6}
+      options={pools.map(pool => ({ label: pool.name, value: pool.id }))} onChange={selectPool} />}
+    {section === 'Teams' ? <LeagueTeams teams={season.teams.filter(team => (team.poolId ?? null) === poolId)} />
+      : section === 'Standings' ? <LeagueStandings season={season} poolId={poolId} />
+        : <LeagueFixtures key={poolId} season={season} poolId={poolId} matchId={matchId} />}
+  </View>;
+}
+
+export function NativeTeamLeague(props: LeagueProps) {
+  return <LeagueByPool key={`${props.season.eventId}:${props.matchId ?? ''}`} {...props} />;
 }
 
 const styles = StyleSheet.create({

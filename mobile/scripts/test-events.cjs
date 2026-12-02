@@ -161,7 +161,7 @@ const leagueGame = (sets) => ({ homePlayerIds: ['101', '102'], awayPlayerIds: ['
 const scoredLeagueFixture = { id: 'league-fixture-a', round: 1, homeTeamId: 'a', awayTeamId: 'b', startsAt: '2026-11-01T11:00:00Z', court: 'Court 1',
   games: [leagueGame([[6, 4], [7, 6]]), leagueGame([[6, 2], [4, 6], [12, 10]])] };
 const leagueSeason = {
-  eventId: 41, revision: 6, state: 'published',
+  eventId: 41, revision: 6, state: 'published', pools: [],
   teams: [
     { id: 'a', name: 'North Club', captainId: '101', players: [{ id: '101', name: 'Avery' }, { id: '102', name: 'Jamie' }] },
     { id: 'b', name: 'South Club', captainId: '103', players: [{ id: '103', name: 'Morgan' }, { id: '104', name: 'Lebo' }] },
@@ -169,18 +169,44 @@ const leagueSeason = {
   rules: { gamesPerFixture: 2, winPoints: 5, drawPoints: 1, lossPoints: 0 },
   fixtures: [scoredLeagueFixture, { ...scoredLeagueFixture, id: 'league-fixture-b', round: 2, startsAt: null, court: null, games: [] }],
 };
-const makeLeagueApi = (data, error = null) => {
+const leagueStandings = load('src/lib/native-team-league-standings.ts');
+const leagueRpc = 'get_public_native_team_league_with_pools';
+const oldLeagueRpc = 'get_public_native_team_league';
+const makeLeagueApi = (data, error = null, fallback = null) => {
   const calls = [];
-  const api = load('src/lib/native-team-league.ts', { './supabase': { supabase: {
-    rpc: async (name, args) => { calls.push([name, args.p_event]); return { data, error }; },
-  } } });
+  const api = load('src/lib/native-team-league.ts', {
+    './native-team-league-standings': leagueStandings,
+    './supabase': { supabase: {
+      rpc: async (name, args) => {
+        calls.push([name, args.p_event]);
+        return name === oldLeagueRpc ? { data: fallback } : { data, error };
+      },
+    } },
+  });
   return { ...api, calls };
 };
+
+const leagueUuid = id => `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`;
+const pools = ['Coastal', 'Highveld'].map((name, i) => ({ id: leagueUuid(i + 1), name }));
+const pooledTeams = ['False Bay', 'Hout Bay', 'Cape Point', 'Highveld Aces', 'Pretoria Spinners', 'Joburg Racquets'].map((name, i) => ({
+  id: leagueUuid(i + 10), name, poolId: pools[Math.floor(i / 3)].id, captainId: String(200 + i * 2),
+  players: [0, 1].map(j => ({ id: String(200 + i * 2 + j), name: `${name} player ${j + 1}` })),
+}));
+const pooledFixtures = pools.flatMap((pool, i) => [[1, 2], [0, 1], [0, 2]].map(([a, b], round) => {
+  const home = pooledTeams[i * 3 + a], away = pooledTeams[i * 3 + b];
+  return {
+    id: leagueUuid(20 + 3 * i + round), round: round + 1, poolId: pool.id, homeTeamId: home.id, awayTeamId: away.id,
+    startsAt: `2080-11-01T1${round}:00:00Z`, court: `${pool.name} Court ${round + 1}`,
+    games: round === 1 ? [{ homePlayerIds: home.players.map(player => player.id),
+      awayPlayerIds: away.players.map(player => player.id), sets: [[6, 4], [7, 6]] }] : [],
+  };
+}));
+const pooledSeason = { ...leagueSeason, pools, teams: pooledTeams, fixtures: pooledFixtures, rules: { ...leagueSeason.rules, gamesPerFixture: 1 } };
 
 test('calendar and existing event links show native league labels only after a matching public receipt', async () => {
   const api = makeLeagueApi(leagueSeason);
   const exact = await api.fetchPublicNativeTeamLeague(leagueEvent);
-  assert.deepEqual(api.calls, [['get_public_native_team_league', '41']]);
+  assert.deepEqual(api.calls, [[leagueRpc, '41']]);
   assert.equal(exact.eventId, 41);
   for (const [tab, league] of [['Players', 'Teams'], ['Draws', 'Fixtures'], ['Results', 'Standings']]) {
     assert.equal(api.requestedEventDetailTab(tab, false), tab);
@@ -212,6 +238,33 @@ test('foreign, missing, draft, malformed and rejected receipts preserve the old 
   assert.deepEqual(api.calls, []);
 });
 
+test('mobile reads exact validated pools and falls back only when the new RPC is missing', async () => {
+  const configured = makeLeagueApi(pooledSeason);
+  assert.equal(await configured.fetchPublicNativeTeamLeague(leagueEvent), pooledSeason);
+  assert.deepEqual(configured.calls, [[leagueRpc, '41']]);
+
+  const { pools: _pools, ...unversionedLeague } = leagueSeason;
+  for (const [code, season] of [['PGRST202', unversionedLeague], ['42883', leagueSeason]]) {
+    const legacy = makeLeagueApi(null, { code }, season);
+    assert.equal(await legacy.fetchPublicNativeTeamLeague(leagueEvent), season);
+    assert.deepEqual(legacy.calls, [[leagueRpc, '41'], [oldLeagueRpc, '41']]);
+  }
+
+  const wrongFallback = makeLeagueApi(null, { code: 'PGRST202' }, pooledSeason);
+  assert.equal(await wrongFallback.fetchPublicNativeTeamLeague(leagueEvent), null);
+  assert.deepEqual(wrongFallback.calls, [[leagueRpc, '41'], [oldLeagueRpc, '41']]);
+  for (const result of [
+    [null, null], [null, { code: '42501' }], [unversionedLeague, null],
+    [{ ...pooledSeason, pools: undefined }, null],
+    [{ ...pooledSeason, teams: pooledTeams.map((team, index) => index ? team : { ...team, poolId: null }) }, null],
+    [{ ...pooledSeason, fixtures: pooledFixtures.map((fixture, index) => index ? fixture : { ...fixture, awayTeamId: pooledTeams.at(-1).id }) }, null],
+  ]) {
+    const rejected = makeLeagueApi(...result, leagueSeason);
+    assert.equal(await rejected.fetchPublicNativeTeamLeague(leagueEvent), null);
+    assert.deepEqual(rejected.calls, [[leagueRpc, '41']]);
+  }
+});
+
 test('native Teams, Fixtures and Standings render saved pairs, set scores and exact competition points', () => {
   const React = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');
@@ -220,12 +273,15 @@ test('native Teams, Fixtures and Standings render saved pairs, set scores and ex
   const Pressable = ({ children, accessibilityState }) => React.createElement('button', { 'aria-expanded': accessibilityState?.expanded }, children);
   const { NativeTeamLeague } = load('src/components/events/native-team-league.tsx', {
     'react-native': { View, Pressable, ScrollView: View, StyleSheet: { create: value => value } },
-    './native-captain-lineups': { NativeCaptainFixtures: ({ children }) =>
-      children(fixture => React.createElement('i', { 'data-fixture': fixture.id }), null) },
+    './native-captain-lineups': { NativeCaptainFixtures: ({ season, children }) =>
+      children(fixture => React.createElement('i', { 'data-fixture': fixture.id, 'data-season-fixtures': season.fixtures.length }), null) },
+    '@/components/select-field': { SelectField: ({ label, value, options }) => React.createElement('select', {
+      'aria-label': label, defaultValue: value,
+    }, options.map(option => React.createElement('option', { key: option.value, value: option.value }, option.label))) },
     './website-ui': { EventIcon: () => null, EventText: Text },
     '@/theme/tokens': load('src/theme/tokens.ts'),
     '@/lib/tournament-draw': { drawMatchWhen: () => 'Sun, 1 Nov 13:00 SAST' },
-    '@/lib/native-team-league-standings': load('src/lib/native-team-league-standings.ts'),
+    '@/lib/native-team-league-standings': leagueStandings,
   });
   const render = (section, extra) => renderToStaticMarkup(React.createElement(NativeTeamLeague, { season: leagueSeason, section, ...extra }));
   assert.match(render('Teams'), /League teams.*North Club.*Avery.*Jamie.*South Club/);
@@ -240,6 +296,18 @@ test('native Teams, Fixtures and Standings render saved pairs, set scores and ex
   assert.match(later, /data-fixture="league-fixture-b"/);
   assert.doesNotMatch(later, /data-fixture="league-fixture-a"/);
   assert.match(render('Standings'), /League standings.*North Club.*5 pts.*South Club.*0 pts/);
+  const target = pooledFixtures[4];
+  const poolRender = (section, matchId) => render(section, { season: pooledSeason, matchId });
+  assert.match(poolRender('Teams'), /<select aria-label="Pool".*False Bay.*Cape Point/);
+  assert.doesNotMatch(poolRender('Teams'), /Highveld Aces/);
+
+  const linkedFixtures = poolRender('Fixtures', target.id);
+  assert.match(linkedFixtures, /Highveld Aces vs Pretoria Spinners.*Highveld Court 2/);
+  assert.match(linkedFixtures, new RegExp(`data-fixture="${target.id}" data-season-fixtures="6"`));
+  assert.doesNotMatch(linkedFixtures, /Joburg Racquets|Coastal Court/);
+  assert.match(poolRender('Standings', target.id), /#1 · Highveld Aces.*5 pts.*Pretoria Spinners/);
+  assert.doesNotMatch(poolRender('Standings', target.id), /False Bay|Hout Bay/);
+
 });
 
 const signupTeams = [
@@ -420,6 +488,42 @@ const find = (node, type, matches) => {
     if (node.type === type && matches(node.props)) return node.props;
     return find(node.props?.children, type, matches);
   };
+
+test('changing the public pool carries the selection into the other league tabs', async () => {
+  let host = nativeHookHost(), scope;
+  const { NativeTeamLeague } = load('src/components/events/native-team-league.tsx', {
+    react: { useState: initial => host.hooks.useState(initial) },
+    'react/jsx-runtime': { jsx: (type, props, key) => ({ type, props, key }), jsxs: nativeJsx, Fragment: 'Fragment' },
+    'react-native': { View: 'View', StyleSheet: { create: value => value } },
+    './native-captain-lineups': {},
+    './website-ui': {},
+    '@/components/select-field': { SelectField: 'SelectField' },
+    '@/theme/tokens': { lightBrand: {} },
+    '@/lib/tournament-draw': {},
+    '@/lib/native-team-league-standings': leagueStandings,
+  });
+  const renderTab = (section, matchId = pooledFixtures[1].id) => {
+    const screen = NativeTeamLeague({ season: pooledSeason, section, matchId });
+    if (screen.key !== scope) {
+      host.unmount();
+      host = nativeHookHost();
+      scope = screen.key;
+    }
+    return host.render(() => screen.type(screen.props));
+  };
+  const teams = await renderTab('Teams');
+  const picker = find(teams, 'SelectField', props => props.label === 'Pool');
+  assert.equal(picker.value, pools[0].id);
+  picker.onChange(pools[1].id);
+  const switched = await renderTab('Teams');
+  assert.deepEqual(Array.from(switched.props.children[1].props.teams, team => team.id), pooledTeams.slice(3).map(team => team.id));
+  assert.equal((await renderTab('Fixtures')).props.children[1].props.poolId, pools[1].id);
+  assert.equal((await renderTab('Standings')).props.children[1].props.poolId, pools[1].id);
+
+  const linked = await renderTab('Fixtures', pooledFixtures[2].id);
+  assert.equal(linked.props.children[1].props.poolId, pools[0].id);
+  assert.equal(linked.props.children[1].props.matchId, pooledFixtures[2].id);
+});
 
 test('native team signup uses a compact searchable picker and requires a current team selection', async () => {
   // Mount the signup card with the native controls replaced by inspectable nodes.
