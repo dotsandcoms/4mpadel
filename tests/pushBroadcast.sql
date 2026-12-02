@@ -52,6 +52,22 @@ CREATE VIEW public.players_public AS SELECT id,name,approved,account_type FROM p
 \ir ../supabase/migrations/20261201160000_native_team_league.sql
 \ir ../supabase/migrations/20261201160517_include_native_team_league_push_audience.sql
 \ir ../supabase/migrations/20261202051430_open_broadcast_event_sections.sql
+CREATE FUNCTION public.get_public_native_team_league_with_pools(p_event bigint) RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT public.get_public_native_team_league(p_event)
+$$;
+CREATE TABLE private.native_club_leagues(event_id bigint PRIMARY KEY,rounds jsonb);
+ALTER TABLE public.calendar ADD COLUMN sapa_status text;
+-- The native Club League lifecycle fixture independently verifies its public
+-- projection. This fixture only supplies release-scoped rows to the resolver.
+CREATE FUNCTION public.get_public_native_club_league(p_event bigint) RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT jsonb_build_object('source','native','eventId',n.event_id::text,'rounds',jsonb_agg(r.data))
+  FROM private.native_club_leagues n JOIN public.calendar c ON c.id=n.event_id
+  CROSS JOIN LATERAL jsonb_array_elements(n.rounds) r(data)
+  WHERE n.event_id=p_event AND c.is_visible AND c.sanction_status='approved' AND c.registration_access='public'
+    AND r.data->>'state' IN ('published','completed')
+  GROUP BY n.event_id
+$$;
+\ir ../supabase/migrations/20261203010000_native_club_league_broadcast_and_review.sql
 
 BEGIN;
 CREATE FUNCTION pg_temp.expect(condition boolean, message text) RETURNS void LANGUAGE plpgsql AS $$
@@ -267,6 +283,40 @@ BEGIN
   PERFORM pg_temp.expect((result->>'queued')::int=2
     AND (SELECT count(*)=4 FROM public.push_outbox WHERE title='League' AND path='/events/104?tab=Draws'),
     'league broadcast queues ready devices and writes all four exact fixture destinations');
+END $$;
+INSERT INTO public.calendar(id,event_name,is_visible,sanction_status,is_manual,is_league,registration_access) VALUES
+  (108,'Club League',true,'approved',true,true,'public'),
+  (109,'Private Club League',true,'approved',true,true,'code'),
+  (110,'Draft Club League',true,'approved',true,true,'public');
+INSERT INTO private.native_club_leagues VALUES
+  (108,'[{"state":"completed","pools":[{"entries":[{"players":[{"id":"2"},{"id":"3"}]}],"fixtures":[{"status":"played"}]}]},
+    {"state":"published","pools":[{"entries":[{"players":[{"id":"2"},{"id":"7"}]}],"fixtures":[{"status":"unplayed"}]}]},
+    {"state":"draft","pools":[{"entries":[{"players":[{"id":"4"}]}]}]}]'),
+  (109,'[{"state":"published","pools":[{"entries":[{"players":[{"id":"8"}]}]}]}]'),
+  (110,'[{"state":"draft","pools":[{"entries":[{"players":[{"id":"8"}]}]}]}]');
+DO $$ DECLARE
+  campaign constant uuid := '10000000-0000-0000-0000-000000000003';
+  ids constant bigint[] := ARRAY[108,109,110];
+  audience jsonb; result jsonb; evidence jsonb; calendar_event public.calendar;
+BEGIN
+  audience:=public.preview_push_broadcast(p_event_ids=>ids);
+  PERFORM pg_temp.expect((audience->>'total')::int=2 AND (audience->>'ready')::int=1
+    AND (audience->>'disabled')::int=1 AND audience->'recipients' @> '[{"email":"bob@example.test"},{"email":"charlie@example.test"}]',
+    'only approved Club League entries in released rounds are eligible, with their saved notification settings');
+  PERFORM pg_temp.expect((public.preview_push_broadcast(p_event_ids=>ids,p_partner=>'has_partner')->>'total')::int=0,
+    'registration-only partner filters do not infer a Club League payment or partnership registration');
+  result:=public.send_push_broadcast(campaign,'Club League','Round results released','/events/108?tab=Results',audience->>'fingerprint',ids);
+  PERFORM pg_temp.expect((result->>'queued')::int=1
+    AND (SELECT count(*)=2 FROM public.push_outbox WHERE title='Club League' AND path='/events/108?tab=Results'),
+    'Club League broadcast uses the reviewed exact results destination and queues only ready recipients');
+  SELECT * INTO calendar_event FROM public.calendar WHERE id=108;
+  evidence:=private.admin_migration_event_evidence(calendar_event,'team_league',null,false);
+  PERFORM pg_temp.expect(evidence @> '{"state":"native","eventType":"club_league","evidence":{"draw":"published","roster":"published","results":"published","schedule":"pending","points":"not_applicable"}}'::jsonb,
+    'migration review distinguishes native Club League evidence');
+  SELECT * INTO calendar_event FROM public.calendar WHERE id=110;
+  evidence:=private.admin_migration_event_evidence(calendar_event,'team_league',null,false);
+  PERFORM pg_temp.expect(evidence @> '{"state":"setup","eventType":"club_league","evidence":{"roster":"pending"}}'::jsonb,
+    'a private native draft reports Club League setup without public roster evidence');
 END $$;
 SELECT 'Push broadcast integration checks passed' AS result;
 ROLLBACK;

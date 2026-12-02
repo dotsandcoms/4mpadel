@@ -84,3 +84,61 @@ test('the archived Club League shows exact pool players, fixture evidence and st
     await waitText('East Player');
     assert.equal(await page.$eval('select[aria-label="Club League pool"]', node => node.value), '12');
 });
+
+
+test('native Club League keeps its round and pool across tabs and opens the exact linked fixture', async t => {
+    const bundle = await build({ stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
+        import React, { useState } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import PublicClubLeagueRound from './src/components/PublicClubLeagueRound.jsx';
+        import { readPublicNativeClubLeague } from './mobile/src/lib/club-league-publication.ts';
+
+        function Page({season}) {
+            const [tab, setTab] = useState('draws');
+            const [link, setLink] = useState({ matchId: window.linked });
+            return <><nav>{['players', 'draws', 'results'].map(id => <button key={id} onClick={() => setTab(id)}>{id}</button>)}</nav>
+                <PublicClubLeagueRound key={tab} round={season} tab={tab} {...link}
+                    onSelectRound={selectedRoundId => setLink({ selectedRoundId })}
+                    onSelectPool={(selectedPoolId, number) => setLink({ selectedRoundId: String(number), selectedPoolId })} /></>;
+        }
+        readPublicNativeClubLeague({rpc: async (_name, args) => {
+            if (args.p_event !== '615') throw Error('Wrong event identity');
+            return { data: window.nativeReceipt };
+        }}, '615').then(season => createRoot(document.getElementById('app')).render(<Page season={season}/>));
+    ` }, jsx: 'automatic', bundle: true, write: false });
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.setViewport({ width: 390, height: 740, isMobile: true });
+    await page.setContent('<meta name="viewport" content="width=device-width,initial-scale=1"><main id="app"></main>');
+    await page.evaluate(nativeReceipt => {
+        window.nativeReceipt = nativeReceipt;
+        window.linked = nativeReceipt.rounds[0].pools[1].fixtures[0].id;
+    }, fixtures.nativeReceipt);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const waitText = text => page.waitForFunction(value => document.body.textContent.includes(value), {}, text);
+    const text = () => page.$eval('#app', element => element.textContent);
+    const open = tab => page.evaluate(value => [...document.querySelectorAll('nav button')].find(button => button.textContent === value).click(), tab);
+    const round = 'select[aria-label="Club League round"]', pool = 'select[aria-label="Club League pool"]';
+
+    await waitText('East vs West');
+    assert.equal(await page.$eval(round, select => select.value), '1');
+    assert.equal(await page.$eval(pool, select => select.value), fixtures.nativeReceipt.rounds[0].pools[1].id);
+    assert.match(await page.$eval('li[aria-current="true"]', row => row.textContent), /East vs West/);
+    await open('results');
+    await page.waitForSelector('table[aria-label="Inland Pool standings"]');
+    assert.deepEqual(await page.$$eval('tbody tr:first-child > *', cells => cells.map(cell => cell.textContent)),
+        ['1', 'East', '1', '1', '0', '2–0', '12–4']);
+    assert.doesNotMatch(await text(), /ranking points/);
+
+    await page.select(pool, fixtures.nativeReceipt.rounds[0].pools[0].id);
+    await open('players');
+    await waitText('North Player 1');
+    assert.doesNotMatch(await text(), /West Player/);
+
+    await page.select(round, '2');
+    await open('draws');
+    await waitText('18:30 SAST · Main Court · 90 min');
+    assert.match(await text(), /No result published/);
+    assert.equal(await page.$('li[aria-current="true"]'), null);
+});

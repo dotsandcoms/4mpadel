@@ -1,0 +1,184 @@
+import { getTeamLeagueGameResult } from '../../utils/nativeTeamLeagueStandings.js';
+import { leagueScheduleRow, loadNativeTeamLeague, reviewedFixtureSchedule, verifyNativeLeagueActor } from './nativeTeamLeague.js';
+
+const validUuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+const playerId = value => typeof value === 'string' && /^[1-9][0-9]*$/.test(value);
+const named = value => typeof value === 'string' && Boolean(value.trim());
+const stateAfter = {
+  save_setup: 'draft', generate: 'draft', reset: 'draft', publish: 'published', save_result: 'published',
+  complete: 'completed', next_round: 'draft',
+};
+const same = (first, second) => JSON.stringify(first) === JSON.stringify(second);
+const setsOf = fixture => fixture?.sets?.map(set => [set.home, set.away]);
+
+export function canOfferClubLeague(event) {
+  return !String(event.rankedin_id ?? '').trim() && !String(event.rankedin_url ?? '').trim();
+}
+
+function checkedClubLeague(data, event) {
+  if (data?.source !== 'native' || data.eventId !== String(event.id) || !Number.isSafeInteger(data.revision) || data.revision < 0
+      || !Number.isInteger(data.promoteCount) || data.promoteCount < 0 || data.promoteCount > 3 || !Array.isArray(data.rounds)
+      || (data.revision > 0 && !data.rounds.length)) throw new Error('The saved Club League could not be verified.');
+  for (const [index, round] of data.rounds.entries()) {
+    if (round?.number !== index + 1 || !['draft', 'published', 'completed'].includes(round.state) || !Array.isArray(round.pools)
+        || (index < data.rounds.length - 1 && round.state !== 'completed')) throw new Error('The saved Club League round could not be verified.');
+    const fixtures = new Set(), poolIds = new Set(), playerIds = new Set();
+    for (const pool of round.pools) {
+      if (!validUuid(pool?.id) || poolIds.has(pool.id) || !named(pool.name) || !Array.isArray(pool.entries)
+          || !Array.isArray(pool.fixtures) || !Array.isArray(pool.standings)) throw new Error('A saved Club League pool could not be verified.');
+      poolIds.add(pool.id);
+      const entries = new Set(), positions = new Set();
+      for (const entry of pool.entries) {
+        if (!validUuid(entry?.id) || entries.has(entry.id) || !named(entry.name) || !Array.isArray(entry.players)
+            || ![1, 2].includes(entry.players.length)) throw new Error('A saved Club League entry could not be verified.');
+        entries.add(entry.id);
+        for (const player of entry.players) {
+          if (!playerId(player?.id) || !named(player.name) || playerIds.has(player.id)) throw new Error('A saved league player could not be verified.');
+          playerIds.add(player.id);
+        }
+      }
+      for (const row of pool.standings) {
+        if (!entries.has(row?.entryId) || positions.has(row.entryId) || !Number.isInteger(row.position) || row.position < 1
+            || !['wins', 'losses', 'played', 'setsFor', 'setsAgainst', 'gamesFor', 'gamesAgainst'].every(key => Number.isInteger(row[key]) && row[key] >= 0))
+          throw new Error('A saved Club League standing could not be verified.');
+        positions.add(row.entryId);
+      }
+      for (const fixture of pool.fixtures) {
+        if (!validUuid(fixture?.id) || fixtures.has(fixture.id) || !entries.has(fixture.homeId) || !entries.has(fixture.awayId)
+            || fixture.homeId === fixture.awayId || !['played', 'unplayed'].includes(fixture.status)
+            || (fixture.status === 'played' && (!Array.isArray(fixture.sets) || !setsOf(fixture).every(set =>
+              set.every(score => Number.isInteger(score) && score >= 0)))))
+          throw new Error('A saved Club League fixture could not be verified.');
+        fixtures.add(fixture.id);
+      }
+    }
+  }
+  return data;
+}
+
+export async function loadClubLeague(context) {
+  const check = await verifyNativeLeagueActor(context);
+  const { client, event, signal } = context;
+  let request = client.rpc('get_native_club_league', { p_event: event.id });
+  if (signal) request = request.abortSignal(signal);
+  const { data, error } = await request;
+  check();
+  if (['PGRST202', '42883'].includes(error?.code)) return { supported: false };
+  if (error) throw new Error(error.message || 'The Club League could not be loaded.', { cause: error });
+  return { supported: true, season: checkedClubLeague(data, event) };
+}
+
+const teamClaimed = season => season.revision > 0 || season.teams.length > 0 || season.fixtures.length > 0 || season.state !== 'draft';
+
+export async function discoverAdminLeague(context) {
+  if (!canOfferClubLeague(context.event)) return { mode: 'team' };
+  let club;
+  try {
+    club = await loadClubLeague(context);
+  } catch (error) {
+    if (error.cause?.code !== '42501') throw error;
+    const team = await loadNativeTeamLeague(context);
+    if (!teamClaimed(team)) throw error;
+    return { mode: 'team', team };
+  }
+  if (!club.supported) return { mode: 'team' };
+  if (club.season.rounds.length) return { mode: 'club', club: club.season };
+  const team = await loadNativeTeamLeague(context);
+  if (teamClaimed(team)) return { mode: 'team', team };
+  return { mode: 'choice', club: club.season, team };
+}
+
+const fixtureRows = round => round.pools.flatMap(pool => pool.fixtures);
+const setupOf = round => round.pools.map(pool => ({ id: pool.id, name: pool.name,
+  entries: pool.entries.map(entry => ({ id: entry.id, playerIds: entry.players.map(player => player.id) })) }));
+
+function matchesAction(saved, previous, action, payload) {
+  const current = saved.rounds.at(-1), old = previous.rounds.at(-1);
+  if (!current) return false;
+  if (action === 'next_round') return current.number === old?.number + 1 && current.state === 'draft';
+  if (current.number !== (old?.number ?? 1) || current.state !== (stateAfter[action] ?? old?.state)) return false;
+  const fixtures = fixtureRows(current);
+  switch (action) {
+    case 'save_setup': return saved.promoteCount === payload.promoteCount && same(setupOf(current), payload.pools);
+    case 'generate': return fixtures.length > 0 && current.pools.every(pool => pool.fixtures.length === pool.entries.length * (pool.entries.length - 1) / 2);
+    case 'reset': return fixtures.length === 0;
+    case 'save_schedule': return payload.fixtures.every(booking => {
+      const row = fixtures.find(fixture => fixture.id === booking.id);
+      return row && (booking.startsAt ? Date.parse(row.startsAt) === Date.parse(booking.startsAt) : !row.startsAt)
+        && (row.court ?? null) === booking.court && (row.durationMinutes ?? null) === booking.durationMinutes;
+    });
+    case 'save_result': return same(setsOf(fixtures.find(fixture => fixture.id === payload.fixtureId)), payload.sets);
+    default: return true;
+  }
+}
+
+export async function saveClubLeague(context, previous, action, payload, onAttempt) {
+  const check = await verifyNativeLeagueActor(context);
+  const { client, event } = context;
+  onAttempt();
+  const { data, error } = await client.rpc('manage_native_club_league', {
+    p_event: event.id, p_expected_revision: previous.revision, p_action: action, p_data: payload,
+  });
+  check();
+  if (error) throw new Error(error.code === '40001' ? 'The Club League changed since you opened it.' : error.message || 'The Club League change could not be confirmed.');
+  const saved = checkedClubLeague(data, event);
+  if (!matchesAction(saved, previous, action, payload) || (saved.revision !== previous.revision + 1
+      && !(saved.revision === previous.revision && ['save_setup', 'reset', 'save_schedule', 'save_result'].includes(action)))) {
+    throw new Error('The saved change could not be verified.');
+  }
+  return saved;
+}
+
+export function reviewClubSetup(pools, promote, playersPerEntry) {
+  if (!pools.length || pools.length > 16 || pools.some(pool => !named(pool.name))) throw new Error('Add and name each pool.');
+  const names = pools.map(pool => pool.name.trim().toLowerCase());
+  if (new Set(names).size !== names.length) throw new Error('Use a different name for each pool.');
+  const playerIds = pools.flatMap(pool => pool.entries.flatMap(entry => entry.players.map(player => player.id)));
+  if (new Set(playerIds).size !== playerIds.length) throw new Error('A player can only enter one pool per round.');
+  if (pools.some(pool => pool.entries.length < 2 || pool.entries.some(entry => entry.players.length !== playersPerEntry))) {
+    throw new Error(playersPerEntry === 1 ? 'Add at least two singles entries to each pool.' : 'Add at least two complete pairs to each pool.');
+  }
+  const promoteCount = Number(promote);
+  if (!/^[0-3]$/.test(promote)) throw new Error('Choose how many entries move between adjacent pools.');
+  if (pools.some(pool => pool.entries.length > 24) || pools.reduce((total, pool) => total + pool.entries.length, 0) > 128) {
+    throw new Error('Use up to 24 entries per pool and 128 across the round.');
+  }
+  if (pools.length > 1 && pools.some(pool => pool.entries.length < promoteCount * 2)) {
+    throw new Error('Every pool needs enough entries for both promotion and relegation. Add entries or lower the movement count.');
+  }
+  return { promoteCount, pools: setupOf({ pools: pools.map(pool => ({ ...pool, name: pool.name.trim() })) }) };
+}
+
+export function reviewClubBookings(rows, round, event) {
+  const fixtures = fixtureRows(round);
+  const byId = new Map(fixtures.map(fixture => [fixture.id, fixture]));
+  const checked = reviewedFixtureSchedule(rows, {
+    fixtures: fixtures.map(fixture => ({ ...fixture, homeTeamId: fixture.homeId, awayTeamId: fixture.awayId })),
+    teams: round.pools.flatMap(pool => pool.entries),
+  }, { ...event, end_date: event.end_date || event.start_date });
+  return checked.filter(row => {
+    const original = byId.get(row.id);
+    return (row.startsAt ? Date.parse(row.startsAt) !== Date.parse(original.startsAt) : original.startsAt)
+      || (row.court ?? null) !== (original.court ?? null) || (row.durationMinutes ?? null) !== (original.durationMinutes ?? null);
+  }).map(row => ({ ...row, durationMinutes: row.durationMinutes ?? null }));
+}
+
+export function fillClubBookings(fixtures, rows, { date, time, court, minutes }) {
+  const start = Date.parse(`${date}T${time}+02:00`);
+  const duration = Number(minutes);
+  if (!Number.isFinite(start) || !named(court) || !/^\d+$/.test(minutes) || duration < 1 || duration > 1440) {
+    throw new Error('Enter a South Africa start time, court and whole-number duration.');
+  }
+  let slot = 0;
+  const eligible = new Set(fixtures.filter(fixture => fixture.status === 'unplayed').map(fixture => fixture.id));
+  return rows.map(row => eligible.has(row.id) && !row.starts && !row.court ? leagueScheduleRow({
+    id: row.id, startsAt: new Date(start + slot++ * duration * 60000).toISOString(), court: court.trim(), durationMinutes: duration,
+  }) : row);
+}
+
+export function reviewClubScore(scores) {
+  if (scores.some(set => set.some(score => !/^\d+$/.test(score)))) throw new Error('Enter both scores for each set.');
+  const sets = scores.map(set => set.map(Number));
+  if (!getTeamLeagueGameResult(sets)) throw new Error('Enter two completed winning sets, with a deciding set if required.');
+  return sets;
+}

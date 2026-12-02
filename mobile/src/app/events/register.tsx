@@ -275,6 +275,7 @@ function RegistrationFlow() {
     if (legacyEntryAction || !event) return;
     const signup = await readPublicLeagueRegistration(event);
     setLeagueSignup(signup);
+    if (signup.kind === 'club') throw new Error('Contact the organiser about Club League entries.');
     if (signup.kind !== 'legacy') throw new Error(signup.kind === 'configured'
       ? 'Request to join a team from the event page.' : 'Could not verify event registration. Please try again.');
   };
@@ -397,9 +398,10 @@ function RegistrationFlow() {
         <ActionButton label="Return to event" secondary disabled={busy} onPress={() => router.back()} />
         <Text style={{ color: brand.faint, fontSize: 12 }}>Reference: {reference}</Text>
       </> : event && !loading && leagueCheckoutBlocked ? <>
-        <Notice title={leagueSignup.kind === 'configured' ? 'Team league registration' : 'League registration unavailable'}>
-          {leagueSignup.kind === 'configured' ? 'Request to join a team from the event page.' : 'Retry to check whether this event uses team registration.'}
-        </Notice>
+        {leagueSignup.kind === 'club' ? <Notice title="Club League registration">Contact the organiser about entries.</Notice>
+          : <Notice title={leagueSignup.kind === 'configured' ? 'Team league registration' : 'League registration unavailable'}>
+            {leagueSignup.kind === 'configured' ? 'Request to join a team from the event page.' : 'Retry to check whether this event uses team registration.'}
+          </Notice>}
         {leagueSignup.kind === 'unavailable' && <ActionButton label="Retry" secondary onPress={load} />}
         <ActionButton label="Return to event" onPress={() => router.replace({ pathname: '/events/[id]', params: { id } })} />
       </> : event && !loading && payOnly && selected.length > 0 && selected.every(id => registrationPaymentClosed(event, divisions.find(d => d.id === id))) ? <>

@@ -20,8 +20,8 @@ test('the calendar publishes the team-league sections only for an exact first-pa
     assert.match(source, /readPublicNativeTeamLeague\(supabase, teamLeagueEventId, controller\.signal\)/);
     assert.match(source, /<PublicNativeTeamLeague season=\{publishedTeamLeague\} tab=\{currentTab\}\s+client=\{supabase\} actorId=\{leagueActorId\}/);
     const host = readFileSync(new URL('../src/pages/admin-preview/OrganisationHostEventsWorkspace.jsx', import.meta.url), 'utf8');
-    assert.match(host, /setEditor\(\{ initialTeamLeague: true \}\)\}>Create team league/);
-    assert.match(host, /tab=team-league[^>]+>Manage team league/);
+    assert.match(host, /setEditor\(\{ initialTeamLeague: true \}\)\}>Create league/);
+    assert.match(host, /tab=league[^>]+>Manage league/);
 });
 
 test('public league reads reject a draft, an old API, a foreign receipt and stale responses', async () => {

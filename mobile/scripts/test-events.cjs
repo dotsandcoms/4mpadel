@@ -218,7 +218,7 @@ test('calendar and existing event links show native league labels only after a m
   assert.equal(api.nativeLeagueSection('Overview', exact), null);
   const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
   assert.match(screen, /leaguePublication\?\.routeId === id/);
-  assert.match(screen, /publishedLeague \|\| club \? Promise\.resolve\(noTournamentDraw\) : fetchDrawStatus\(row/);
+  assert.match(screen, /publishedLeague \|\| showClub \? Promise\.resolve\(noTournamentDraw\) : fetchDrawStatus\(row/);
   assert.match(screen, /league && leagueSection && <NativeTeamLeague/);
   assert.match(screen, /!league && !showClubCompetition && \(tab === 'Draws' \|\| tab === 'Results'\)/);
 });
@@ -376,6 +376,23 @@ test('team signup never reuses foreign or malformed receipts and preserves older
     assert.equal((await api.readPublicLeagueRegistration({ ...leagueEvent, ...fields })).kind, 'legacy');
   }
   assert.equal(api.calls.length, 0);
+});
+
+test('a claimed Club League receipt closes native signup without creating a Team League request', async () => {
+  const club = { eventId: 41, open: false, teams: [], format: 'club' };
+  const api = makeSignupApi({ publicData: club });
+  const result = await api.readPublicLeagueRegistration(leagueEvent);
+  assert.equal(result.kind, 'club');
+  assert.equal(result.eventId, '41');
+  assert.equal(result.registration, undefined);
+  assert.deepEqual(api.calls, [{ name: 'get_public_native_team_league_registration', p_event: '41' }]);
+
+  for (const publicData of [{ ...club, eventId: 42 }, { ...club, open: true }, { ...club, teams: signupTeams }, { ...club, format: 'unknown' }]) {
+    assert.equal((await makeSignupApi({ publicData }).readPublicLeagueRegistration(leagueEvent)).kind, 'unavailable');
+  }
+  const eventScreen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
+  assert.match(eventScreen, /const isClubLeague = !!nativeClub \|\| clubRegistration/);
+  assert.match(eventScreen, /clubRegistration \? 'Club League round awaiting publication'/);
 });
 
 test('a team request and a pending withdrawal use the exact event, revision and team', async () => {
@@ -804,9 +821,9 @@ test('Club League exact event and provider receipts control displayed pool score
   }
   assert.equal(await api.readPublicClubLeagueRound({ rpc: async () => ({ error: { code: 'PGRST202' } }) }, scope), null);
   const eventScreen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx','utf8');
-  assert.match(eventScreen, /publishedLeague \|\| club \? Promise\.resolve\(noTournamentDraw\)/);
-  assert.match(eventScreen, /showClubCompetition && clubSection && \(archivedClubRound/);
-  assert.match(eventScreen, /ArchivedClubLeagueRound[^>]+poolId=\{pool\}/);
+  assert.match(eventScreen, /publishedLeague \|\| showClub \? Promise\.resolve\(noTournamentDraw\)/);
+  assert.match(eventScreen, /showClubCompetition && clubSection && \(clubCompetition/);
+  assert.match(eventScreen, /ClubLeagueRoundView[^>]+poolId=\{pool\}/);
 });
 
 
@@ -816,7 +833,7 @@ test('mobile Club League screens keep the chosen pool and distinguish summary sc
   const round = await data.readPublicClubLeagueRound({ rpc: async () => ({ data: receipt }) }, data.clubLeagueCalendarScope(calendarEvent));
   const element = (type, props) => ({ type, props });
   let selection = null;
-  const { ArchivedClubLeagueRound } = load('src/components/events/club-league-round.tsx', {
+  const { ClubLeagueRoundView } = load('src/components/events/club-league-round.tsx', {
     react: { useState: () => [selection, value => { selection = value; }] },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
     'react-native': { View: 'View', StyleSheet: { create: value => value } },
@@ -829,17 +846,85 @@ test('mobile Club League screens keep the chosen pool and distinguish summary sc
     : typeof node === 'function' || node == null || node === false ? ''
       : typeof node !== 'object' ? String(node)
         : typeof node.type === 'function' ? text(node.type(node.props)) : text(node.props.children);
-  const draws = ArchivedClubLeagueRound({ round, tab: 'Draws' });
+  const draws = ClubLeagueRoundView({ round, tab: 'Draws' });
   assert.match(text(draws), /6–2 · 7–6/);
   assert.match(text(draws), /Result 2–1/);
   assert.match(text(draws), /Date not published/);
   assert.match(text(draws), /No result published/);
-  const picker = draws.props.children[0];
+  const picker = draws.props.children.find(child => child?.type === 'pool-selector');
   assert.equal(picker.props.value, '11');
   picker.props.onChange('12');
-  const results = ArchivedClubLeagueRound({ round, tab: 'Results' });
-  assert.equal(results.props.children[0].props.value, '12');
+  const results = ClubLeagueRoundView({ round, tab: 'Results' });
+  assert.equal(results.props.children.find(child => child?.type === 'pool-selector').props.value, '12');
   assert.match(text(results), /#\s*1\s*·\s*East/);
   assert.match(text(results), /No match results were published for this pool/);
   assert.doesNotMatch(text(results), /North|Result 2–1/);
+
+  const { nativeReceipt } = require('./fixtures/club-league-round.cjs');
+  const native = await data.readPublicNativeClubLeague({ rpc: async () => ({ data: nativeReceipt }) }, '615');
+  selection = null;
+  const activeDraws = ClubLeagueRoundView({ round: native, tab: 'Draws' });
+  assert.match(text(activeDraws), /18:30 SAST · Main Court · 90 min/);
+  assert.match(text(activeDraws), /No result published/);
+  const roundPicker = activeDraws.props.children.find(child => child?.props?.label === 'Club League round');
+  assert.equal(roundPicker.props.value, '2');
+  roundPicker.props.onChange('1');
+  const past = ClubLeagueRoundView({ round: native, tab: 'Results' });
+  assert.match(text(past), /Played 1 · Won 1 · Lost 0/);
+  assert.doesNotMatch(text(past), /ranking points/);
+  assert.equal(past.props.children.find(child => child?.props?.label === 'Club League round').props.value, '1');
+});
+
+
+test('native Club League releases stay bound to the exact Calendar event and only expose fully verified rounds', async () => {
+  const { nativeEvent, nativeReceipt } = require('./fixtures/club-league-round.cjs');
+  const api = load('src/lib/club-league-publication.ts');
+  assert.equal(api.publicNativeClubLeagueEventId(nativeEvent), '615');
+  assert.equal(api.publicNativeClubLeagueEventId({ ...nativeEvent, is_manual: false }), null);
+  assert.equal(api.publicNativeClubLeagueEventId({ ...nativeEvent, registration_access: 'code' }), null);
+  assert.equal(api.publicNativeClubLeagueEventId({ ...nativeEvent, is_weekly: true }), null);
+  assert.equal(api.publicNativeClubLeagueEventId({ ...nativeEvent, rankedin_id: '615' }), null);
+  assert.equal(api.publicNativeClubLeagueEventId({ ...nativeEvent, rankedin_url: 'https://www.rankedin.com/en/clubleague/815' }), null);
+  const calls = [];
+  const round = await api.readPublicNativeClubLeague({ rpc: async (name, args) => {
+    calls.push([name, args.p_event]); return { data: nativeReceipt };
+  } }, '615');
+  assert.deepEqual(calls, [['get_public_native_club_league', '615']]);
+  assert.equal(round.source, 'native');
+  assert.equal(round.revision, 4);
+  assert.deepEqual(Array.from(round.rounds, item => item.number), [2, 1]);
+  const selection = api.clubLeagueSelection(round);
+  assert.equal(selection.roundNumber, 2);
+  assert.equal(selection.pool.name, 'Championship Pool');
+  assert.match(api.clubLeagueFixtureBooking(selection.pool.fixtures[0]), /18:30 SAST · Main Court · 90 min/);
+  assert.equal(api.clubLeagueFixtureScore(selection.pool.fixtures[0]), null);
+  const matchId = nativeReceipt.rounds[0].pools[1].fixtures[0].id;
+  assert.equal(api.clubLeagueSelection(round, { round: '2', match: matchId }).pool.name, 'Inland Pool');
+  assert.equal(api.clubLeagueSelection(round, { round: '1', pool: nativeReceipt.rounds[0].pools[0].id }).pool.name, 'Atlantic Pool');
+  assert.equal(api.clubLeagueHasFixture(round, 'another-event'), false);
+
+  const read = raw => api.readPublicNativeClubLeague({ rpc: async () => ({ data: raw }) }, '615');
+  const completedWithUnplayed = structuredClone(nativeReceipt);
+  completedWithUnplayed.rounds[1].state = 'completed';
+  const completed = await read(completedWithUnplayed);
+  assert.equal(completed.rounds[0].state, 'completed');
+  assert.equal(completed.rounds[0].pools[0].fixtures[0].status, 'unplayed');
+  assert.equal(await read({ ...nativeReceipt, eventId: '616' }), null);
+  assert.equal(await read({ ...nativeReceipt, source: 'archive' }), null);
+  assert.equal(await read(null), null);
+  assert.equal(await api.readPublicNativeClubLeague({ rpc: async () => ({ error: { code: 'PGRST202' } }) }, '615'), null);
+  for (const mutate of [
+    receipt => { receipt.rounds[1].state = 'draft'; },
+    receipt => { receipt.rounds[1].pools[0].fixtures[0].durationMinutes = null; },
+    receipt => { receipt.rounds[1].pools[0].fixtures[0].homeId = receipt.rounds[0].pools[0].entries[0].id; },
+  ]) {
+    const changed = structuredClone(nativeReceipt);
+    mutate(changed);
+    assert.equal(await read(changed), null);
+  }
+  const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
+  assert.match(screen, /readPublicNativeClubLeague\(supabase, publicNativeClubLeagueEventId\(row\)\)/);
+  assert.match(screen, /const clubCompetition = nativeClub \?\? archivedClubRound/);
+  assert.match(screen, /roundId=\{roundId\} matchId=\{matchId\}/);
+  assert.match(screen, /teams: 'Players'/);
 });

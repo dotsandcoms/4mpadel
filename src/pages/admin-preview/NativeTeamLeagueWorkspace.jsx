@@ -474,7 +474,7 @@ function LeagueDialog({ context, season, review, scoreFixture, onSaved, onClose 
   </dialog>;
 }
 
-export default function NativeTeamLeagueWorkspace({ client, session, scopeId, event }) {
+export default function NativeTeamLeagueWorkspace({ client, session, scopeId, event, initialSeason, onSaved }) {
   const actorId = session?.user?.id;
   const context = useMemo(() => ({ client, actorId, scopeId, event }), [client, actorId, scopeId, event]);
   const [view, setView] = useState(null);
@@ -495,6 +495,10 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
     setRows(season.fixtures.map(leagueScheduleRow));
   }, [context]);
   useEffect(() => {
+    if (initialSeason && reload === 0) {
+      accept(initialSeason);
+      return;
+    }
     const controller = new AbortController();
     loadNativeTeamLeague({ ...context, signal: controller.signal }).then(season => {
       if (!controller.signal.aborted) accept(season);
@@ -502,7 +506,7 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
       if (!controller.signal.aborted) setView({ context, error: error.message });
     });
     return () => controller.abort();
-  }, [context, reload, accept]);
+  }, [context, reload, accept, initialSeason]);
 
   const current = view?.context === context ? view : null;
   const season = current?.season;
@@ -618,9 +622,11 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
     {dialog?.context === context && <LeagueDialog {...dialog} onClose={closeReview} onSaved={saved => {
       if (dialog.review?.runSignup) {
         accept(saved.season, saved.draft);
+        onSaved?.(saved.season);
         setSignupView({ ...saved.registration, context, revision: saved.season.revision });
       } else {
         accept(saved);
+        onSaved?.(saved);
       }
       if (dialog.review?.next) setPanel(dialog.review.next);
     }} />}

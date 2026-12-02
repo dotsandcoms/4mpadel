@@ -17,11 +17,13 @@ export async function readTeamLeagueRegistration(client, eventId, signal) {
     if (error) throw error;
     if (data === null) return null;
     if (id(data?.eventId) !== event || typeof data.open !== 'boolean' || !Array.isArray(data.teams)
+        || (data.format !== undefined && (data.format !== 'club' || data.open || data.teams.length !== 0))
         || (data.open && !data.teams.length)
         || data.teams.some(team => !uuid(team?.id) || typeof team.name !== 'string' || !team.name.trim())
         || new Set(data.teams.map(team => team.id)).size !== data.teams.length) {
         throw new Error('Could not verify league registration for this event.');
     }
+    if (data.format === 'club') return { eventId: event, open: false, teams: [], format: 'club' };
     return { eventId: event, open: data.open, teams: data.teams.map(({ id: teamId, name }) => ({ id: teamId, name })) };
 }
 

@@ -2937,7 +2937,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                     <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
                         <div>
                             <h2 className="text-xl font-bold text-white">
-                                {isEditing ? 'Edit Event' : form.is_league ? 'Create team league' : 'Create Event'}
+                                {isEditing ? 'Edit Event' : form.is_league ? (previewTheme ? 'Create league' : 'Create team league') : 'Create Event'}
                             </h2>
                             <p className="text-xs text-gray-400">
                                 Step {step} of 6 — {STEPS[step - 1]?.label}

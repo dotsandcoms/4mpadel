@@ -331,23 +331,44 @@ test('configured league avoids new paid checkout from direct links and keeps exi
   assert.equal(payment.requests.at(-1).mode, 'pay');
 });
 
+test('Club League direct links keep new checkout closed and existing-entry payment available', async () => {
+  const leagueSignup = { kind: 'club', eventId: '524' };
+  const app = await screen(undefined, { leagueSignup });
+  assert.ok(app.find('Notice', p => p.title === 'Club League registration'));
+  assert.equal(app.find('Notice', p => p.title === 'Team league registration'), undefined);
+  assert.equal(app.find('DivisionOptions'), undefined);
+  assert.equal(app.requests.length, 0);
+  app.find('ActionButton', p => p.label === 'Return to event').props.onPress();
+  assert.deepEqual(JSON.parse(JSON.stringify(app.navigation)), [['replace', { pathname: '/events/[id]', params: { id: '524' } }]]);
+
+  const payment = await screen('pay', { leagueSignup });
+  payment.find('ActionButton', p => p.label === 'Continue to Review & Pay').props.onPress();
+  await payment.flush();
+  assert.ok(payment.find('ActionButton', p => p.label === 'Pay & Complete Registration'));
+  assert.equal(payment.requests.at(-1).mode, 'pay');
+});
+
 test('review and checkout recheck the same event when league signup changes', async () => {
-  const leagueSignup = { kind: 'configured', registration: { eventId: '524', open: false, teams: [] } };
-  for (const reviewed of [false, true]) {
-    const app = await screen();
-    app.find('ActionButton', p => p.label === 'Continue to Division').props.onPress();
-    app.find('DivisionOptions').props.onToggle('men40');
-    app.find('DivisionOptions').props.onChange('men40', { partnerEmail: 'brad@example.com', partnerName: 'Brad', payForPartner: true });
-    const review = app.find('ActionButton', p => p.label === 'Continue to Review & Pay');
-    if (reviewed) {
-      review.props.onPress();
+  for (const [leagueSignup, heading] of [
+    [{ kind: 'configured', registration: { eventId: '524', open: false, teams: [] } }, 'Team league registration'],
+    [{ kind: 'club', eventId: '524' }, 'Club League registration'],
+  ]) {
+    for (const reviewed of [false, true]) {
+      const app = await screen();
+      app.find('ActionButton', p => p.label === 'Continue to Division').props.onPress();
+      app.find('DivisionOptions').props.onToggle('men40');
+      app.find('DivisionOptions').props.onChange('men40', { partnerEmail: 'brad@example.com', partnerName: 'Brad', payForPartner: true });
+      const review = app.find('ActionButton', p => p.label === 'Continue to Review & Pay');
+      if (reviewed) {
+        review.props.onPress();
+        await app.flush();
+      }
+      app.setLeagueSignup(leagueSignup);
+      const next = reviewed ? app.find('ActionButton', p => p.label === 'Pay & Complete Registration') : review;
+      next.props.onPress();
       await app.flush();
+      assert.ok(app.find('Notice', p => p.title === heading));
+      assert.equal(app.requests.length, reviewed ? 1 : 0);
     }
-    app.setLeagueSignup(leagueSignup);
-    const next = reviewed ? app.find('ActionButton', p => p.label === 'Pay & Complete Registration') : review;
-    next.props.onPress();
-    await app.flush();
-    assert.ok(app.find('Notice', p => p.title === 'Team league registration'));
-    assert.equal(app.requests.length, reviewed ? 1 : 0);
   }
 });

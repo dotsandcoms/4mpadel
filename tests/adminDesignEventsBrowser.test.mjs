@@ -170,6 +170,7 @@ before(async () => {
                         leagueSeason.revision++;
                         return {data:signupSnapshot()};
                     }
+                    if (name==='get_native_club_league') return {error:{code:'PGRST202',message:'Club League is not installed'}};
                     if (name==='get_native_team_league' || name==='manage_native_team_league') {
                         if (Number(args.p_event)!==leagueSeason.eventId) return {error:{message:'Choose a team league in your workspace.'}};
                         if (name==='get_native_team_league') return {data:structuredClone(leagueSeason)};

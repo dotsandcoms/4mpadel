@@ -739,7 +739,7 @@ const CalendarManager = () => {
             fetchEvents();
         } catch (error) {
             console.error('Error deleting event:', error);
-            toast.error('Failed to delete event');
+            toast.error(error?.code === 'PCL01' ? error.message : 'Failed to delete event');
         }
     };
 

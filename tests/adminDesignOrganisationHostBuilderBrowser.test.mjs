@@ -101,7 +101,7 @@ const stubBuilder = type => `
       } catch (problem) {setError(problem.message);}
     };
     return <section><h2>${type} builder</h2><p>{organisation.name}</p>{weeklyDraft&&<p>Continuing {weeklyDraft.name} for {weeklyDraft.weeks} weeks</p>}
-      {initialTeamLeague&&<p>Starting a team league</p>}
+      {initialTeamLeague&&<p>Starting a league</p>}
       {error&&<p role="alert">{error}</p>}
       <button onClick={confirm}>Save host event</button><button onClick={onClose}>Close host editor</button></section>;
   }
@@ -152,10 +152,10 @@ test('exact organisation host workspace supports owner builders and reviewed pla
       assert.match(hostEvents, /Federation declined\s+Rejection feedback\s+Send the corrected draw format\./);
       assert.doesNotMatch(hostEvents, /Other tenant feedback|Stale feedback/);
       assert.doesNotMatch(hostEvents, /Revoke sanction/);
-      const leagueLink = await owner.$eval('tr:has(a[href*="team-league"]) a[href*="team-league"]', node => node.getAttribute('href'));
-      assert.equal(leagueLink, '/admin-preview/event?event=49&tab=team-league');
-      await click(owner,'Create team league');
-      await owner.waitForFunction(()=>document.body.innerText.includes('Full builder')&&document.body.innerText.includes('Starting a team league'));
+      const leagueLink = await owner.$eval('a[href*="tab=league"]', node => node.getAttribute('href'));
+      assert.equal(leagueLink, '/admin-preview/event?event=49&tab=league');
+      await click(owner,'Create league');
+      await owner.waitForFunction(()=>document.body.innerText.includes('Full builder')&&document.body.innerText.includes('Starting a league'));
       await click(owner,'Close host editor');
       await click(owner,'Weekly drafts');
       await click(owner,'Continue draft');

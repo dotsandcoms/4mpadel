@@ -38,6 +38,20 @@ test('registration scope distinguishes a pre-migration server from malformed and
     await assert.rejects(readTeamLeagueRegistration(client({ error: new Error('offline') }), eventId), /offline/);
 });
 
+test('a claimed Club League is a distinct closed registration receipt for the exact event', async () => {
+    const club = { eventId, open: false, teams: [], format: 'club' };
+    const client = data => ({ rpc: async () => ({ data }) });
+    assert.deepEqual(await readTeamLeagueRegistration(client({ ...club, eventId: Number(eventId) }), eventId), club);
+    for (const invalid of [
+        { ...club, eventId: '66' },
+        { ...club, open: true },
+        { ...club, teams: registration.teams },
+        { ...club, format: 'unknown' },
+    ]) {
+        await assert.rejects(readTeamLeagueRegistration(client(invalid), eventId), /verify/);
+    }
+});
+
 test('a player request checks the auth actor and the exact receipt for the event and revision', async () => {
     const actorId = 'player-session';
     let auth = actorId;
@@ -141,7 +155,7 @@ test('players can sign in, request, reload, withdraw and see their approved team
     assert.doesNotMatch(await page.$eval('#league-registration', elem => elem.textContent), /Bulls/);
 });
 
-test('the public event route opens the exact inbound registration and pooled fixture', async t => {
+test('the public event route opens team registration and pooled fixtures, and keeps Club League checkout entry-only', async t => {
     const bundle = await build({ stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
         import React from 'react';
         import { createRoot } from 'react-dom/client';
@@ -153,6 +167,9 @@ test('the public event route opens the exact inbound registration and pooled fix
                 <Link to="/events/66">Legacy event</Link>
                 <Link to="/events/65?section=signup">My team request</Link>
                 <Link to={'/events/65?tab=Draws&match='+window.linkedFixture}>Pooled fixture</Link>
+                <Link to="/events/67?section=signup">Club League registration</Link>
+                <Link to="/events/67?tab=fixtures">Unreleased Club League</Link>
+                <Link to="/events/67" state={{eventCta:'pay'}}>Pay valid Club League balances</Link>
                 <Routes><Route path="/events/:slug" element={<EventDetails />} /></Routes>
             </MemoryRouter></HelmetProvider>);
     ` }, bundle: true, write: false, jsx: 'automatic', loader: { '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty', '.css': 'empty' },
@@ -163,14 +180,20 @@ test('the public event route opens the exact inbound registration and pooled fix
             if (args.path.endsWith('ManualEventRegistration')) return { loader: 'jsx', resolveDir: process.cwd(), contents: `
                 import React, { useEffect } from 'react';
                 export default function ManualEventRegistration({ event, existingEntriesOnly, registrationActionsRef }) {
-                    useEffect(() => { registrationActionsRef.current = { openRegistration: () => { window.divisionWizard = true; } }; }, [registrationActionsRef]);
+                    useEffect(() => {
+                        registrationActionsRef.current = {
+                            openRegistration: () => { window.divisionWizard = true; },
+                            openPayFlow: () => { window.paidFromEvent = event.id; },
+                        };
+                        return () => { registrationActionsRef.current = null; };
+                    }, [event.id, registrationActionsRef]);
                     return <div data-division-bookings={event.id}>{existingEntriesOnly ? 'Existing bookings' : 'New division sign-up'}</div>;
                 }
             ` };
             if (args.path.endsWith('Navbar')) return { contents: 'export default () => null;' };
             return { contents: `
                 const item = id => ({ id: Number(id), slug: id, event_name: id === '65' ? 'League test event' : 'Division test event',
-                    is_manual: true, is_league: id === '65', is_visible: true, venue: '4M Test Courts', start_date: '2034-07-01', end_date: '2034-07-08' });
+                    is_manual: true, is_league: id !== '66', is_visible: true, venue: '4M Test Courts', start_date: '2034-07-01', end_date: '2034-07-08' });
                 const auth = { getSession: async () => ({ data: { session: { user: { id:'player', email:'player@example.invalid' } } } }),
                     getUser: async () => ({ data: { user: { id:'player' } } }), onAuthStateChange: () => ({ data: {} }) };
                 export const isSupabaseConfigured = () => true;
@@ -186,9 +209,14 @@ test('the public event route opens the exact inbound registration and pooled fix
                         return query;
                     },
                     async rpc(name, payload) {
-                        if (name === 'get_public_native_team_league_with_pools') return { data: window.poolPublication ?? null };
-                        if (name === 'get_public_native_team_league_registration') return { data: await window.verifiedLeague };
-                        if (name === 'get_my_native_team_league_registration') return { data:{ eventId:payload.p_event, status:'none', teamId:null, revision:0, ...window.myLeagueRequest } };
+                        if (name === 'get_public_native_team_league_with_pools') return { data: payload.p_event === '65' ? window.poolPublication ?? null : null };
+                        if (name === 'get_public_native_team_league_registration') return {
+                            data: payload.p_event === '67' ? { eventId:67, open:false, teams:[], format:'club' } : await window.verifiedLeague,
+                        };
+                        if (name === 'get_my_native_team_league_registration') {
+                            if (payload.p_event === '67') window.clubTeamRegistrationRequested = true;
+                            return { data:{ eventId:payload.p_event, status:'none', teamId:null, revision:0, ...window.myLeagueRequest } };
+                        }
                         return { data:null };
                     }
                 };
@@ -232,4 +260,21 @@ test('the public event route opens the exact inbound registration and pooled fix
     await page.waitForSelector('#league-fixtures-heading');
     assert.equal(await page.$eval('select[aria-label="League pool"]', select => select.value), pooledSeason.pools[1].id);
     assert.match(await page.$eval('li[aria-current="true"]', card => card.textContent), /DovesvsEagles/);
+
+    await page.$eval('a[href="/events/67?section=signup"]', link => link.click());
+    await page.waitForFunction(() => document.activeElement?.id === 'league-registration'
+        && document.activeElement.textContent.includes('Contact the organiser about entries.'), { polling: 50 });
+    assert.equal(await page.$eval('[data-division-bookings="67"]', element => element.textContent), 'Existing bookings');
+    assert.equal(await page.$('#league-registration select'), null);
+    assert.equal(await page.evaluate(() => !!window.clubTeamRegistrationRequested || !!window.divisionWizard), false);
+
+    await page.$eval('a[href="/events/67?tab=fixtures"]', link => link.click());
+    await page.waitForFunction(() => document.body.textContent.includes('Club League round awaiting publication'));
+    assert.equal(await page.$('#league-fixtures-heading'), null);
+    assert.equal(await page.$('select[aria-label="Club League pool"]'), null);
+
+    assert.equal(await page.$('[data-division-bookings="67"]'), null);
+    await page.$eval('a[href="/events/67"]', link => link.click());
+    await page.waitForFunction(() => window.paidFromEvent === 67, { polling: 50 });
+    assert.equal(await page.$eval('[data-division-bookings="67"]', element => element.textContent), 'Existing bookings');
 });

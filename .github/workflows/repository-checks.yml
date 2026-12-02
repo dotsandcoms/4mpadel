@@ -209,6 +209,14 @@ jobs:
           psql -X -q -d fourm_club_league_round_test -f tests/rankedinClubLeagueRound.sql
           createdb fourm_admin_club_league_archives_test
           psql -X -q -d fourm_admin_club_league_archives_test -f tests/adminClubLeagueArchives.sql
+      - name: Verify native Club League rules and organiser lifecycle
+        run: |
+          createdb fourm_native_club_league_rules_test
+          psql -X -q -d fourm_native_club_league_rules_test -f tests/nativeClubLeagueRules.sql
+          createdb fourm_native_club_league_test
+          psql -X -q -d fourm_native_club_league_test -f tests/nativeClubLeague.sql
+          createdb fourm_club_league_calendar_delete_test
+          psql -X -q -d fourm_club_league_calendar_delete_test -f tests/nativeClubLeagueCalendarDeletion.sql
       - name: Verify public SAPA Main ranking editions and publication authority
         run: |
           createdb fourm_sapa_main_ranking_editions_test
@@ -239,7 +247,7 @@ jobs:
         env:
           PGPORT: '55444'
           PGUSER: fixture_owner
-        run: psql -X -q -d fourm_permission_boundary_test -f tests/adminPaystackBackfill.sql
+        run: psql -X -q -d fourm_permission_boundary_test -f tests/adminPaystackBackfill.sql -f tests/nativeClubLeagueSignupGuard.sql
       - name: Verify organisation Paystack settlement and refunds
         run: |
           createdb fourm_paystack_routing_test

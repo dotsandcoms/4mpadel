@@ -2,7 +2,9 @@ import { publicNativeLeagueEventKey, type LeagueEvent } from './native-team-leag
 import { supabase } from './supabase';
 
 export type LeagueRegistration = { eventId: string; open: boolean; teams: { id: string; name: string }[] };
-export type LeagueSignupCheck = { kind: 'legacy' | 'unavailable' } | { kind: 'configured'; registration: LeagueRegistration };
+export type LeagueSignupCheck = { kind: 'legacy' | 'unavailable' }
+  | { kind: 'club'; eventId: string }
+  | { kind: 'configured'; registration: LeagueRegistration };
 const statuses = ['none', 'pending', 'approved', 'declined', 'withdrawn', 'rostered'] as const;
 type RegistrationStatus = typeof statuses[number];
 export type LeagueRequest = { eventId: string; status: RegistrationStatus; teamId: string | null; revision: number };
@@ -21,6 +23,10 @@ export async function readPublicLeagueRegistration(event: LeagueEvent): Promise<
     if (error) return { kind: 'unavailable' };
     if (data === null) return { kind: 'legacy' };
     if (!record(data) || !sameEvent(data.eventId, eventId) || typeof data.open !== 'boolean' || !Array.isArray(data.teams)) return { kind: 'unavailable' };
+    if (data.format !== undefined) {
+      return data.format === 'club' && data.open === false && data.teams.length === 0
+        ? { kind: 'club', eventId } : { kind: 'unavailable' };
+    }
     const ids = new Set<string>(), teams: LeagueRegistration['teams'] = [];
     for (const team of data.teams) {
       if (!record(team) || typeof team.id !== 'string' || !teamKey.test(team.id) || ids.has(team.id)

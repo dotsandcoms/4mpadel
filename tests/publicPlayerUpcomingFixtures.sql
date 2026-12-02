@@ -315,6 +315,7 @@ end $$;
 rollback to rotation_scope;
 
 -- Stress the public cap and tie order with source rows that share the same booking time.
+savepoint upcoming_cap_scope;
 insert into public.draw_matches
 select pg_temp.fixture_id(4,n),pg_temp.fixture_id(2,502),'Cap rows','scheduled',pg_temp.fixture_id(3,1004),pg_temp.fixture_id(3,1005),
   null,null,pg_temp.fixture_time('3 hours'),pg_temp.fixture_time('4 hours'),'Cap Court' from generate_series(1001,1250) n;
@@ -332,4 +333,66 @@ set local role authenticated;
 do $$begin
   if public.get_public_player_upcoming_fixtures(1) is not null then raise exception 'Removed profile still served public schedules'; end if;
 end $$;
+rollback to upcoming_cap_scope;
+
+-- Use the real Club League organiser, publication and player RPCs together.
+ALTER TABLE public.calendar ADD COLUMN rankedin_url text;
+ALTER TABLE public.draw_entries ADD COLUMN source_registration_id uuid;
+ALTER TABLE public.tournament_participants ADD COLUMN profile_id bigint, ADD COLUMN is_paid boolean,
+  ADD COLUMN is_test boolean, ADD COLUMN metadata jsonb;
+\ir ../supabase/migrations/20261123114507_rankedin_history_archive.sql
+\ir ../supabase/migrations/20261202170000_admin_event_migration_sources.sql
+\ir ../supabase/migrations/20261202200000_my_calendar_participation.sql
+\ir ../supabase/migrations/20261202210000_serve_verified_club_league_round.sql
+\ir ../supabase/migrations/20261202230000_native_club_league_rules.sql
+\ir ../supabase/migrations/20261203000000_native_club_league.sql
+\ir ../supabase/migrations/20261203020000_native_club_league_player_calendar.sql
+INSERT INTO public.calendar(id,is_manual,is_league,event_status,is_visible,sanction_status,registration_access,start_date,end_date,event_name,venue)
+SELECT id,true,true,'active',true,'approved','public',current_date-1,current_date+7,'4M Club League '||id,'Club Venue'
+FROM generate_series(601,603) id;
+SELECT set_config('pool_test.email','platform@example.invalid',true);
+DO $$ DECLARE args jsonb; round jsonb; fixture_id text; selected bigint;
+BEGIN
+  args:=jsonb_build_object('promoteCount',1,'pools',jsonb_build_array(jsonb_build_object(
+    'id',pg_temp.fixture_id(7,1),'name','First pool','entries',jsonb_build_array(
+      jsonb_build_object('id',pg_temp.fixture_id(8,1),'playerIds',jsonb_build_array('1','2')),
+      jsonb_build_object('id',pg_temp.fixture_id(8,2),'playerIds',jsonb_build_array('3','4'))
+    ))));
+  FOR selected IN 601..603 LOOP
+    PERFORM public.manage_native_club_league(selected,0,'save_setup',args);
+    round:=public.manage_native_club_league(selected,1,'generate');
+    fixture_id:=round#>>'{rounds,0,pools,0,fixtures,0,id}';
+    PERFORM public.manage_native_club_league(selected,2,'save_schedule',jsonb_build_object('fixtures',jsonb_build_array(
+      jsonb_build_object('id',fixture_id,'startsAt',pg_temp.stamp(pg_temp.fixture_time('11 hours')),'court','Club Court','durationMinutes',90))));
+    IF selected<>602 THEN PERFORM public.manage_native_club_league(selected,3,'publish'); END IF;
+  END LOOP;
+END $$;
+UPDATE public.calendar SET is_visible=false WHERE id=603;
+SET LOCAL ROLE anon;
+DO $$ DECLARE fixtures jsonb;
+BEGIN
+  fixtures:=public.get_public_player_upcoming_fixtures(1)->'fixtures';
+  ASSERT fixtures @> '[{"eventId":"601","kind":"league","divisionName":"First pool","roundLabel":"Club League · Round 1",
+    "court":"Club Court","venue":"Club Venue","teamOne":["Equal Label / Other Side"],"playerTeam":1}]'::jsonb;
+  ASSERT NOT fixtures @> '[{"eventId":"602"}]'::jsonb AND NOT fixtures @> '[{"eventId":"603"}]'::jsonb;
+  ASSERT public.get_public_player_upcoming_fixtures(3)->'fixtures' @> '[{"eventId":"601","playerTeam":2}]'::jsonb;
+  ASSERT NOT public.get_public_player_upcoming_fixtures(7)->'fixtures' @> '[{"eventId":"601"}]'::jsonb;
+END $$;
+RESET ROLE;
+SELECT set_config('pool_test.email','athlete@example.invalid',true);
+SET LOCAL ROLE authenticated;
+DO $$ DECLARE entries jsonb;
+BEGIN
+  entries:=public.get_my_calendar_participation()->'events';
+  ASSERT entries @> '[{"eventId":"601","kind":"league","status":"registered","teamName":"Equal Label / Other Side"}]'::jsonb;
+  ASSERT NOT entries @> '[{"eventId":"602"}]'::jsonb AND NOT entries @> '[{"eventId":"603"}]'::jsonb;
+END $$;
+RESET ROLE;
+SELECT set_config('pool_test.email','platform@example.invalid',true);
+SELECT public.manage_native_club_league(601,4,'complete','{"allowUnplayed":true}') IS NOT NULL AS completed;
+SET LOCAL ROLE anon;
+DO $$ BEGIN
+  ASSERT NOT public.get_public_player_upcoming_fixtures(1)->'fixtures' @> '[{"eventId":"601"}]'::jsonb;
+END $$;
+RESET ROLE;
 rollback;

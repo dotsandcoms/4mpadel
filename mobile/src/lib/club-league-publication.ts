@@ -1,8 +1,11 @@
-export type ClubLeagueEntry = { id: string; name: string; players: { name: string; providerId?: string }[] };
-export type ClubLeagueStanding = { entryId: string; position: number; wins?: number; draws?: number; losses?: number };
+export type ClubLeagueEntry = { id: string; name: string; players: { name: string; providerId?: string; id?: string }[] };
+export type ClubLeagueStanding = {
+  entryId: string; position: number; wins?: number; draws?: number; losses?: number; played?: number;
+  setsFor?: number; setsAgainst?: number; gamesFor?: number; gamesAgainst?: number;
+};
 export type ClubLeagueFixture = {
   id: string; homeId: string; awayId: string; status: 'played' | 'unplayed';
-  sets?: { home: number; away: number }[]; scoreSummary?: { home: number; away: number }; dateLabel?: string; court?: string;
+  sets?: { home: number; away: number }[]; scoreSummary?: { home: number; away: number }; dateLabel?: string; court?: string; startsAt?: string; durationMinutes?: number;
 };
 export type ClubLeaguePool = {
   id: string; name: string; entries: ClubLeagueEntry[]; standings: ClubLeagueStanding[]; fixtures: ClubLeagueFixture[];
@@ -17,7 +20,7 @@ export type ClubLeagueRound = {
 
 type CalendarLink = {
   id?: string | number; rankedin_id?: string | number | null; rankedin_url?: string | null;
-  is_league?: boolean | null; is_quick_event?: boolean | null; is_visible?: boolean | null;
+  is_manual?: boolean | null; is_weekly?: boolean | null; is_league?: boolean | null; is_quick_event?: boolean | null; is_visible?: boolean | null;
   registration_access?: string | null; sanction_status?: string | null; event_status?: string | null;
 };
 type ClubLeagueScope = { eventId: string; providerId: string; url: string };
@@ -183,4 +186,133 @@ export function clubLeagueFixtureScore(fixture: ClubLeagueFixture) {
 export function clubLeaguePointsLabel(round: ClubLeagueRound) {
   return round.publication.pointsStatus === 'not_linked'
     ? 'No ranking points are linked to this round.' : 'Ranking points are unverified for this round.';
+}
+
+export type NativeClubLeagueSeason = {
+  source: 'native'; eventId: string; revision: number; promoteCount: number;
+  rounds: { number: number; state: 'published' | 'completed'; pools: ClubLeaguePool[] }[];
+};
+export type PublicClubLeague = ClubLeagueRound | NativeClubLeagueSeason;
+type NativeClient = { rpc(name: 'get_public_native_club_league', args: { p_event: string }): Request };
+
+export function publicNativeClubLeagueEventId(event?: CalendarLink | null) {
+  return event?.is_manual === true && event.is_league === true && event.is_weekly !== true
+    && event.is_quick_event !== true && event.is_visible !== false && event.event_status !== 'cancelled'
+    && !String(event.rankedin_id ?? '').trim() && !event.rankedin_url?.trim()
+    && (event.sanction_status == null || event.sanction_status === 'approved')
+    && (event.registration_access ?? 'public') === 'public' ? id(event.id) : null;
+}
+
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+function nativeId(value: unknown) {
+  if (typeof value !== 'string' || !uuid.test(value)) throw new Error('Invalid Club League identity.');
+  return value;
+}
+
+function nativeClubPool(raw: unknown, fixtureIds: Set<string>): ClubLeaguePool {
+  const source = object(raw);
+  const entries = array(source.entries).map(value => {
+    const entry = object(value);
+    const players = array(entry.players).map(value => {
+      const player = object(value);
+      return { id: exactId(player.id), name: text(player.name, 150) };
+    });
+    if (players.length < 1 || players.length > 2 || new Set(players.map(player => player.id)).size !== players.length) {
+      throw new Error('Invalid Club League pair.');
+    }
+    return { id: nativeId(entry.id), name: text(entry.name, 303), players };
+  });
+  const entryIds = new Set(entries.map(entry => entry.id));
+  if (entryIds.size !== entries.length || entries.length < 2 || entries.length > 24) throw new Error('Invalid Club League pool.');
+  const standings = array(source.standings).map(value => {
+    const row = object(value);
+    const wins = integer(row.wins, 0, entries.length - 1), losses = integer(row.losses, 0, entries.length - 1);
+    const played = integer(row.played, 0, entries.length - 1);
+    if (wins + losses !== played) throw new Error('Invalid Club League standing.');
+    return {
+      entryId: nativeId(row.entryId), position: integer(row.position, 1, entries.length), wins, losses, played,
+      setsFor: integer(row.setsFor, 0, 9999), setsAgainst: integer(row.setsAgainst, 0, 9999),
+      gamesFor: integer(row.gamesFor, 0, 99999), gamesAgainst: integer(row.gamesAgainst, 0, 99999),
+    };
+  });
+  if (standings.length !== entries.length || new Set(standings.map(row => row.entryId)).size !== entries.length
+    || standings.some(row => !entryIds.has(row.entryId))) throw new Error('Invalid Club League standings scope.');
+  const pairs = new Set<string>();
+  const fixtures = array(source.fixtures).map((value): ClubLeagueFixture => {
+    const row = object(value), id = nativeId(row.id), homeId = nativeId(row.homeId), awayId = nativeId(row.awayId);
+    const pair = [homeId, awayId].sort().join(':');
+    const { status } = row;
+    if (fixtureIds.has(id) || pairs.has(pair) || homeId === awayId || !entryIds.has(homeId) || !entryIds.has(awayId)
+      || (status !== 'played' && status !== 'unplayed') || (status === 'played') !== (row.sets != null)
+      || row.scoreSummary != null || row.dateLabel != null) throw new Error('Invalid Club League fixture scope.');
+    fixtureIds.add(id);
+    pairs.add(pair);
+    const sets = row.sets == null ? undefined : array(row.sets).map(value => {
+      const score = object(value);
+      return { home: integer(score.home, 0, 999), away: integer(score.away, 0, 999) };
+    });
+    if (sets && (sets.length < 1 || sets.length > 9)) throw new Error('Invalid Club League set scores.');
+    const { startsAt, court, durationMinutes } = row;
+    const hasBooking = startsAt != null || court != null || durationMinutes != null;
+    if (hasBooking && (typeof startsAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(startsAt)
+      || !Number.isFinite(Date.parse(startsAt)))) throw new Error('Invalid Club League booking.');
+    const booking = hasBooking ? { startsAt: startsAt as string, court: text(court, 120), durationMinutes: integer(durationMinutes, 1, 1440) } : {};
+    return { id, homeId, awayId, status, ...(sets && { sets }), ...booking };
+  });
+  if (fixtures.length !== entries.length * (entries.length - 1) / 2) throw new Error('Incomplete Club League fixtures.');
+  return { id: nativeId(source.id), name: text(source.name, 120), entries, standings, fixtures };
+}
+
+export async function readPublicNativeClubLeague(client: NativeClient, eventId: string | null, signal?: AbortSignal): Promise<NativeClubLeagueSeason | null> {
+  if (!eventId || id(eventId) !== eventId || signal?.aborted) return null;
+  try {
+    const request = client.rpc('get_public_native_club_league', { p_event: eventId });
+    const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);
+    if (error || data == null || signal?.aborted) return null;
+    const source = object(data);
+    if (source.source !== 'native' || source.eventId !== eventId) return null;
+    const revision = integer(source.revision, 1, Number.MAX_SAFE_INTEGER);
+    const promoteCount = integer(source.promoteCount, 0, 3);
+    const fixtureIds = new Set<string>();
+    const rounds = array(source.rounds).map((value): NativeClubLeagueSeason['rounds'][number] => {
+      const round = object(value);
+      if (round.state !== 'published' && round.state !== 'completed') throw new Error('Club League round is not published.');
+      const poolRows = array(round.pools);
+      if (!poolRows.length || poolRows.length > 16) throw new Error('Invalid Club League round pools.');
+      const pools = poolRows.map(pool => nativeClubPool(pool, fixtureIds));
+      if (new Set(pools.map(pool => pool.id)).size !== pools.length) throw new Error('Duplicate Club League pool.');
+      return { number: integer(round.number, 1, Number.MAX_SAFE_INTEGER), state: round.state, pools };
+    }).sort((a, b) => b.number - a.number);
+    if (!rounds.length || new Set(rounds.map(round => round.number)).size !== rounds.length) return null;
+    return { source: 'native', eventId, revision, promoteCount, rounds };
+  } catch {
+    return null;
+  }
+}
+
+export type ClubLeagueLink = { round?: string | null; pool?: string | null; match?: string | null };
+
+export function clubLeagueSelection(season: PublicClubLeague, link: ClubLeagueLink = {}) {
+  const { round: roundId, pool: poolId, match: matchId } = link;
+  const linked = (pool: ClubLeaguePool) => pool.fixtures.some(fixture => fixture.id === matchId);
+  const round = season.source === 'native'
+    ? season.rounds.find(round => round.pools.some(linked)) ?? season.rounds.find(round => String(round.number) === roundId) ?? season.rounds[0]
+    : null;
+  const pools = season.source === 'archive' ? season.publication.pools : round!.pools;
+  const pool = pools.find(linked) ?? pools.find(pool => pool.id === poolId) ?? pools[0];
+  return { roundNumber: round?.number ?? null, pool, pools };
+}
+
+export function clubLeagueHasFixture(season: PublicClubLeague | null | undefined, matchId?: string | null) {
+  if (!season || !matchId) return false;
+  return clubLeagueSelection(season, { match: matchId }).pool.fixtures.some(fixture => fixture.id === matchId);
+}
+
+const leagueDate = new Intl.DateTimeFormat('en-ZA', {
+  timeZone: 'Africa/Johannesburg', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+});
+
+export function clubLeagueFixtureBooking(fixture: ClubLeagueFixture) {
+  const dateLabel = fixture.startsAt ? `${leagueDate.format(new Date(fixture.startsAt))} SAST` : fixture.dateLabel;
+  return [dateLabel || 'Date not published', fixture.court, fixture.durationMinutes ? `${fixture.durationMinutes} min` : null].filter(Boolean).join(' · ');
 }
