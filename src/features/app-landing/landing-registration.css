@@ -56,7 +56,6 @@
   align-items: center;
   gap: .5rem;
   margin-top: auto;
-  scroll-margin-top: var(--landing-anchor-offset);
   font-size: .9375rem;
   font-weight: 750;
   text-align: start;
@@ -73,25 +72,56 @@
   text-decoration-thickness: .125rem;
 }
 
-.landing-registration-form {
+html:has(.landing-registration-overlay) {
+  overflow: hidden;
+}
+
+.landing-registration-overlay {
+  --registration-dialog-inset: clamp(.5rem, 3vw, 1.5rem);
   --registration-form-gutter: clamp(1rem, 4vw, 2rem);
+  position: fixed;
+  z-index: 1100;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--registration-dialog-inset);
+  color: var(--landing-ink);
+  font: 400 1rem/1.6 Manrope, system-ui, sans-serif;
+  font-synthesis: none;
+}
+
+.landing-registration-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(24 47 39 / .58);
+}
+
+.landing-registration-form {
   position: relative;
+  display: flex;
   width: min(100%, 42rem);
-  margin: clamp(1.25rem, 3vw, 2.5rem) auto 0;
+  max-height: calc(100dvh - 2 * var(--registration-dialog-inset));
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--landing-rule);
   border-radius: .75rem;
+  background: var(--landing-sage);
+  box-shadow: 0 1.25rem 4rem rgb(24 47 39 / .22);
+}
+
+.landing-registration-form :focus-visible {
+  outline: .1875rem solid var(--landing-clay);
+  outline-offset: .25rem;
 }
 
 .landing-registration-form-header {
-  position: sticky;
-  z-index: 35;
-  top: calc(var(--landing-anchor-offset) - .75rem);
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
   padding: .75rem var(--registration-form-gutter);
-  border-radius: .7rem .7rem 0 0;
+  border-bottom: 1px solid var(--landing-rule);
   background: var(--landing-paper);
 }
 
@@ -126,10 +156,10 @@
   --color-amber-300: #79502d;
   --color-amber-400: #79502d;
   --color-amber-500: #79502d;
+  min-height: 0;
   padding: var(--registration-form-gutter);
-  border-top: 1px solid var(--landing-rule);
-  border-radius: 0 0 .7rem .7rem;
-  background: var(--landing-sage);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .landing-registration-form-body .bg-padel-green {
@@ -166,36 +196,36 @@
 }
 
 /* Places suggestions and Sonner toasts render outside the registration panel. */
-body:has(.landing-registration-form:not([hidden])) .pac-container {
+body:has(.landing-registration-overlay) .pac-container {
   border-color: var(--landing-rule) !important;
   background: var(--landing-paper) !important;
   box-shadow: 0 .5rem 1.25rem rgb(32 61 53 / .16) !important;
 }
 
-body:has(.landing-registration-form:not([hidden])) .pac-item {
+body:has(.landing-registration-overlay) .pac-item {
   border-top-color: var(--landing-rule) !important;
   color: var(--landing-muted) !important;
 }
 
-body:has(.landing-registration-form:not([hidden])) :is(.pac-item-query, .pac-matched) {
+body:has(.landing-registration-overlay) :is(.pac-item-query, .pac-matched) {
   color: var(--landing-ink) !important;
 }
 
-body:has(.landing-registration-form:not([hidden])) :is(.pac-item:hover, .pac-item-selected) {
+body:has(.landing-registration-overlay) :is(.pac-item:hover, .pac-item-selected) {
   background: var(--landing-sage) !important;
 }
 
-body:has(.landing-registration-form:not([hidden])) .pac-logo::after {
+body:has(.landing-registration-overlay) .pac-logo::after {
   filter: none;
 }
 
-body:has(.landing-registration-form:not([hidden])) [data-sonner-toast] {
+body:has(.landing-registration-overlay) [data-sonner-toast] {
   border: 1px solid var(--landing-rule) !important;
   background: var(--landing-paper) !important;
   color: var(--landing-ink) !important;
 }
 
-body:has(.landing-registration-form:not([hidden])) [data-sonner-toast][data-type="error"] [data-icon] {
+body:has(.landing-registration-overlay) [data-sonner-toast][data-type="error"] [data-icon] {
   color: #913e38;
 }
 
@@ -211,6 +241,10 @@ body:has(.landing-registration-form:not([hidden])) [data-sonner-toast][data-type
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .landing-registration-overlay {
+    animation: landing-registration-fade-in 180ms ease-out;
+  }
+
   .landing-registration-option {
     --registration-enter-delay: 0ms;
   }
@@ -230,6 +264,11 @@ body:has(.landing-registration-form:not([hidden])) [data-sonner-toast][data-type
   @keyframes landing-registration-settle {
     from { transform: translateY(.5rem); }
     to { transform: translateY(0); }
+  }
+
+  @keyframes landing-registration-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
 }
 

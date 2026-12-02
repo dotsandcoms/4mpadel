@@ -7,6 +7,7 @@ html:has(.app-landing) {
   --landing-clay: #9d5845;
   background: var(--landing-paper);
   color-scheme: light;
+  scrollbar-gutter: stable;
 }
 
 body:has(.app-landing) {
@@ -30,25 +31,25 @@ body:has(.app-landing) {
   box-sizing: border-box;
 }
 
-.app-landing :where(h1, h2, h3, p, ul, figure):not(:where(.landing-registration-form-body *)) {
+.app-landing :where(h1, h2, h3, p, ul, figure) {
   margin: 0;
 }
 
-.app-landing :where(h1, h2, h3, h4, h5, h6):not(:where(.landing-registration-form-body *)) {
+.app-landing :where(h1, h2, h3, h4, h5, h6) {
   font-family: inherit;
 }
 
-.app-landing :where(button, a):not(:where(.landing-registration-form-body *)) {
+.app-landing :where(button, a) {
   color: inherit;
 }
 
-.app-landing a:not(:where(.landing-registration-form-body *)) {
+.app-landing a {
   color: inherit;
   text-decoration-line: underline;
   text-underline-offset: .23em;
 }
 
-.app-landing a:not(:where(.landing-registration-form-body *)):hover {
+.app-landing a:hover {
   color: inherit;
   text-decoration-thickness: .125rem;
 }

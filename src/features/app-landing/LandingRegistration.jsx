@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MotionConfig } from 'framer-motion';
 import { ArrowRight, Building2, GraduationCap, MapPin, X } from 'lucide-react';
 import ClubCreateWizard from '../../components/clubs/ClubCreateWizard.jsx';
@@ -33,28 +34,60 @@ const options = [
   },
 ];
 
+const focusableControls = 'a[href], button, input, select, textarea, iframe, [tabindex]';
+
 export default function LandingRegistration() {
   const [activeOption, setActiveOption] = useState(null);
   const triggerRef = useRef(null);
-  const formRef = useRef(null);
+  const formBodyRef = useRef(null);
   const formTitleRef = useRef(null);
 
   const focusForm = useCallback(() => {
+    formBodyRef.current.scrollTop = 0;
     formTitleRef.current.focus({ preventScroll: true });
-    formRef.current.scrollIntoView({ block: 'start', behavior: 'instant' });
   }, []);
 
   useLayoutEffect(() => {
-    if (activeOption) {
-      focusForm();
-    } else if (triggerRef.current) {
-      triggerRef.current.focus({ preventScroll: true });
-      triggerRef.current.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-    }
+    if (!activeOption) return;
+
+    const landing = triggerRef.current.closest('.app-landing');
+    const trigger = triggerRef.current;
+    const wasInert = landing.inert;
+    landing.inert = true;
+    focusForm();
+
+    return () => {
+      landing.inert = wasInert;
+      trigger.focus({ preventScroll: true });
+    };
   }, [activeOption, focusForm]);
 
   function closeForm() {
     setActiveOption(null);
+  }
+
+  function handleDialogKeyDown(event) {
+    if (event.defaultPrevented) return;
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      closeForm();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+
+    const controls = [...event.currentTarget.querySelectorAll(focusableControls)].filter(control =>
+      control.tabIndex >= 0 && !control.matches(':disabled') &&
+      control.getClientRects().length && getComputedStyle(control).visibility === 'visible',
+    );
+    const first = controls[0];
+    const last = controls.at(-1);
+    if (event.shiftKey && (event.target === first || event.target === formTitleRef.current)) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault();
+      first?.focus();
+    }
   }
 
   return (
@@ -69,11 +102,10 @@ export default function LandingRegistration() {
             <button
               className="landing-registration-action"
               type="button"
-              aria-expanded={activeOption === option}
-              aria-controls="landing-registration-form"
+              aria-haspopup="dialog"
               onClick={event => {
                 triggerRef.current = event.currentTarget;
-                setActiveOption(activeOption === option ? null : option);
+                setActiveOption(option);
               }}
             >
               {option.action} <ArrowRight size={17} aria-hidden="true" />
@@ -82,31 +114,34 @@ export default function LandingRegistration() {
         ))}
       </div>
 
-      <section
-        className="landing-registration-form"
-        id="landing-registration-form"
-        aria-labelledby="landing-registration-form-title"
-        ref={formRef}
-        hidden={!activeOption}
-      >
-        {activeOption && (
-          <>
+      {activeOption && createPortal(
+        <div className="landing-registration-overlay">
+          <div className="landing-registration-backdrop" aria-hidden="true" onClick={closeForm} />
+          <div
+            className="landing-registration-form"
+            id="landing-registration-form"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="landing-registration-form-title"
+            onKeyDown={handleDialogKeyDown}
+          >
             <header className="landing-registration-form-header">
               <h3 id="landing-registration-form-title" tabIndex={-1} ref={formTitleRef}>{activeOption.formTitle}</h3>
               <button type="button" onClick={closeForm} aria-label="Close registration form">
                 <X size={21} aria-hidden="true" />
               </button>
             </header>
-            <div className="landing-registration-form-body">
+            <div className="landing-registration-form-body" ref={formBodyRef}>
               <MotionConfig reducedMotion="user">
                 {activeOption.id === 'organisation' && <RegisterOrganisationForm onClose={closeForm} onStepChange={focusForm} />}
                 {activeOption.id === 'coach' && <RegisterCoachForm onClose={closeForm} onStepChange={focusForm} />}
-                {activeOption.id === 'club' && <ClubCreateWizard mode="public" embedded onComplete={closeForm} />}
+                {activeOption.id === 'club' && <ClubCreateWizard mode="public" embedded onComplete={closeForm} onStepChange={focusForm} />}
               </MotionConfig>
             </div>
-          </>
-        )}
-      </section>
+          </div>
+        </div>,
+        document.body,
+      )}
     </section>
   );
 }
