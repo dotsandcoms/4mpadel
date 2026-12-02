@@ -227,6 +227,7 @@ const ClubCreateWizard = ({
     onCancel,
     onComplete,
     onOpenExisting,
+    onStepChange,
     contactEmail = '',
     initialClubClaim = null,
     embedded = false,
@@ -262,8 +263,13 @@ const ClubCreateWizard = ({
 
     // Keep the wizard header in view when moving between steps.
     useEffect(() => {
-        containerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, [stepIndex, phase]);
+        if (onStepChange) {
+            onStepChange();
+            return;
+        }
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        containerRef.current?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' });
+    }, [stepIndex, phase, onStepChange]);
     const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
     // Public flow: pick up the signed-in user's player profile for the contact step.
