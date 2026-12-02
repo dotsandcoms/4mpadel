@@ -89,6 +89,76 @@ export async function discoverAdminLeague(context) {
 }
 
 const fixtureRows = round => round.pools.flatMap(pool => pool.fixtures);
+const scoreReportsChanged = () => new Error('The Club League changed. Refresh the round to show current score reports.', { cause: 'club-season-changed' });
+const reportsUnavailable = error => ['PGRST202', '42883'].includes(error?.code);
+const pendingReport = report => validUuid(report?.id) && validUuid(report.fixtureId)
+  && Number.isSafeInteger(report.revision) && report.revision >= 1 && report.status === 'pending'
+  && named(report.playerName) && getTeamLeagueGameResult(report.sets);
+
+export async function loadClubScoreSubmissions(context, season) {
+  const check = await verifyNativeLeagueActor(context);
+  const { client, event, signal } = context;
+  const round = season.rounds.at(-1);
+  if (round?.state !== 'published' || season.eventId !== String(event.id)) throw scoreReportsChanged();
+  let request = client.rpc('get_native_club_score_submissions', { p_event: event.id });
+  if (signal) request = request.abortSignal(signal);
+  const { data, error } = await request;
+  check();
+  if (reportsUnavailable(error)) return null;
+  if (error?.code === '40001') throw scoreReportsChanged();
+  if (error) throw new Error(error.message || 'Score reports could not be loaded.');
+  if (data?.eventId !== season.eventId || !Number.isSafeInteger(data.revision)
+      || !Array.isArray(data.submissions)) throw new Error('The score reports could not be verified for this event.');
+  if (data.revision !== season.revision) throw scoreReportsChanged();
+  if (data.round === null && data.submissions.length === 0) return null;
+  if (data.round !== round.number) throw scoreReportsChanged();
+  const unplayed = new Set(fixtureRows(round).filter(fixture => fixture.status === 'unplayed').map(fixture => fixture.id));
+  const ids = new Set();
+  for (const report of data.submissions) {
+    if (!pendingReport(report) || ids.has(report.id) || !unplayed.has(report.fixtureId)) {
+      throw new Error('A score report could not be verified for a fixture in this round.');
+    }
+    ids.add(report.id);
+  }
+  return data.submissions;
+}
+
+export async function reviewClubScoreSubmission(context, season, report, decision, onAttempt) {
+  const check = await verifyNativeLeagueActor(context);
+  const { client, event } = context;
+  const round = season.rounds.at(-1);
+  const approved = decision === 'approve';
+  if ((!approved && decision !== 'decline') || !pendingReport(report) || season.eventId !== String(event.id)
+      || round?.state !== 'published' || !fixtureRows(round).some(fixture => fixture.id === report.fixtureId && fixture.status === 'unplayed')) {
+    throw scoreReportsChanged();
+  }
+  onAttempt();
+  const { data, error } = await client.rpc('review_native_club_score_submission', {
+    p_event: event.id, p_submission: report.id, p_expected_revision: report.revision,
+    p_expected_season_revision: season.revision, p_decision: decision,
+  });
+  check();
+  if (error?.code === '40001') throw scoreReportsChanged();
+  if (error) throw new Error(error.message || 'The score review could not be confirmed.');
+  const receipt = data?.submission;
+  const revision = season.revision + (approved ? 1 : 0);
+  if (data?.eventId !== season.eventId || data.seasonRevision !== revision || receipt?.id !== report.id
+      || receipt.fixtureId !== report.fixtureId || receipt.revision !== report.revision + 1
+      || receipt.status !== (approved ? 'approved' : 'declined') || !same(receipt.sets, report.sets)) {
+    throw new Error('The score review receipt could not be verified.');
+  }
+  const { season: refreshed } = await loadClubLeague(context);
+  const refreshedRound = refreshed?.rounds.find(item => item.number === round.number);
+  const fixture = refreshedRound && fixtureRows(refreshedRound).find(item => item.id === report.fixtureId);
+  if (!fixture || refreshed.revision < revision
+      || (refreshed.revision === revision && (approved
+        ? fixture.status !== 'played' || !same(setsOf(fixture), report.sets)
+        : fixture.status !== 'unplayed'))) {
+    throw new Error('The official round could not be refreshed after review.');
+  }
+  return refreshed;
+}
+
 const setupOf = round => round.pools.map(pool => ({ id: pool.id, name: pool.name,
   entries: pool.entries.map(entry => ({ id: entry.id, playerIds: entry.players.map(player => player.id) })) }));
 

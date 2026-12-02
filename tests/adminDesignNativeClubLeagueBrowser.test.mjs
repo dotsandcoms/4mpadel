@@ -22,6 +22,7 @@ before(async () => {
             const people = [{ id: 101, name: 'Player Alpha' }, { id: 102, name: 'Player Bravo' },
                 { id: 103, name: 'Player Charlie' }, { id: 104, name: 'Player Delta' }];
             const id = '00000000-0000-4000-8000-000000000063';
+            const testId = number => '00000000-0000-4000-8000-' + String(number).padStart(12, '0');
             const read = value => {
                 const result = Promise.resolve(value);
                 return Object.assign(result, { abortSignal: () => result });
@@ -32,11 +33,34 @@ before(async () => {
                 const players = entry.playerIds.map(id => ({ id, name: people.find(player => String(player.id) === id).name }));
                 return { id: entry.id, name: players.map(player => player.name).join(' / '), players };
             }) }));
-            let stored, mode, event;
+            let stored, mode, event, reports;
+            function recordScore(round, fixtureId, sets) {
+                const pool = round.pools.find(item => item.fixtures.some(fixture => fixture.id === fixtureId));
+                Object.assign(pool.fixtures.find(fixture => fixture.id === fixtureId), {
+                    status: 'played', sets: sets.map(([home, away]) => ({ home, away })),
+                });
+                const home = sets.reduce((sum, set) => sum + set[0], 0);
+                const away = sets.reduce((sum, set) => sum + set[1], 0);
+                Object.assign(pool.standings[0], { wins: 1, played: 1, setsFor: 2, gamesFor: home, gamesAgainst: away });
+                Object.assign(pool.standings[1], { losses: 1, played: 1, setsAgainst: 2, gamesFor: away, gamesAgainst: home });
+            }
+            function reportRound() {
+                return { number: 1, state: 'published', pools: [0,1].map(index => {
+                    const [pool] = roster([{ id: testId(600+index), name: index ? 'East' : 'West',
+                        entries: [0,1].map(offset => {
+                            const entry = index*2+offset;
+                            return { id: testId(620+entry), playerIds: [String(people[entry].id)] };
+                        }) }]);
+                    pool.fixtures = [{ id: testId(640+index), homeId: pool.entries[0].id, awayId: pool.entries[1].id, status: 'unplayed' }];
+                    pool.standings = pool.entries.map((entry, offset) => ({ entryId: entry.id, position: offset+1,
+                        wins: 0, losses: 0, played: 0, setsFor: 0, setsAgainst: 0, gamesFor: 0, gamesAgainst: 0 }));
+                    return pool;
+                }) };
+            }
             const emptyTeam = { eventId: 63, revision: 0, state: 'draft', teams: [], fixtures: [],
                 rules: { gamesPerFixture: 4, winPoints: 2, drawPoints: 1, lossPoints: 0 } };
             const client = {
-                auth: { getUser: async () => ({ data: { user: session.user } }) },
+                auth: { getUser: async () => ({ data: { user: window.actorChanged ? { ...session.user, id: 'different-user' } : session.user } }) },
                 from(table) {
                     const query = {
                         select: () => query, in: () => query, eq: () => query, order: () => query,
@@ -55,6 +79,40 @@ before(async () => {
                         if (mode === 'missing') return read({ error: { code: 'PGRST202' } });
                         const result = mode === 'foreign' ? { ...stored, eventId: '45' } : stored;
                         return read({ data: structuredClone(result) });
+                    }
+                    if (name === 'get_native_club_score_submissions') {
+                        if (!mode.startsWith('reports-')) return read({ error: { code: 'PGRST202' } });
+                        const latest = stored.rounds.at(-1);
+                        const submissions = reports.filter(report => report.status === 'pending'
+                            && flatten(latest).some(fixture => fixture.id === report.fixtureId && fixture.status === 'unplayed'));
+                        const state = { eventId: stored.eventId, round: latest.number, revision: stored.revision, submissions };
+                        if (window.readFault === 'foreign') state.eventId = '62';
+                        if (window.readFault === 'foreign-fixture') state.submissions = [{ ...reports[0], fixtureId: testId(999) }];
+                        if (window.readFault === 'stale') state.revision--;
+                        if (mode === 'reports-hidden') Object.assign(state, { round: null, submissions: [] });
+                        return read({ data: structuredClone(state) });
+                    }
+                    if (name === 'review_native_club_score_submission') {
+                        const report = reports.find(row => row.id === args.p_submission);
+                        if (!report || args.p_event !== 63 || args.p_expected_revision !== report.revision
+                            || args.p_expected_season_revision !== stored.revision || report.status !== 'pending') {
+                            return read({ error: { code: '40001' } });
+                        }
+                        if (window.reportStale) {
+                            window.reportStale = false;
+                            report.revision++;
+                            report.sets = [[6,2],[6,3]];
+                            return read({ error: { code: '40001' } });
+                        }
+                        report.status = args.p_decision === 'approve' ? 'approved' : 'declined';
+                        report.revision++;
+                        if (report.status === 'approved') {
+                            recordScore(stored.rounds.at(-1), report.fixtureId, report.sets);
+                            stored.revision++;
+                        }
+                        const { playerName: _name, ...submission } = report;
+                        return read({ data: structuredClone({ eventId: window.foreignReceipt ? '62' : stored.eventId,
+                            seasonRevision: stored.revision, submission }) });
                     }
                     if (name !== 'manage_native_club_league') return read({ data: null });
                     if (args.p_event !== 63 || args.p_expected_revision !== stored.revision) return read({ error: { code: '40001' } });
@@ -82,9 +140,7 @@ before(async () => {
                             break;
                         case 'publish': round.state = 'published'; break;
                         case 'save_result':
-                            Object.assign(flatten(round).find(f => f.id === data.fixtureId), { status: 'played', sets: data.sets.map(([home, away]) => ({ home, away })) });
-                            Object.assign(round.pools[0].standings[0], { wins: 1, played: 1, setsFor: 2, gamesFor: 12, gamesAgainst: 3 });
-                            Object.assign(round.pools[0].standings[1], { losses: 1, played: 1, setsAgainst: 2, gamesFor: 3, gamesAgainst: 12 });
+                            recordScore(round, data.fixtureId, data.sets);
                             break;
                         case 'complete': round.state = 'completed'; break;
                         case 'next_round': stored.rounds.push({ number: 2, state: 'draft',
@@ -105,6 +161,20 @@ before(async () => {
                     stored.rounds = [{ number: 1, state: 'draft', pools: roster([{ id, name: 'West',
                         entries: [{ id: '00000000-0000-4000-8000-000000000101', playerIds: ['101'] },
                             { id: '00000000-0000-4000-8000-000000000102', playerIds: ['102'] }] }]) }];
+                }
+                if (kind.startsWith('reports-')) {
+                    stored.revision = 4;
+                    stored.rounds = [reportRound()];
+                    reports = [
+                        { id: testId(651), fixtureId: testId(640), revision: 2, status: 'pending', sets: [[6,1],[6,2]], playerName: 'Player Alpha' },
+                        { id: testId(652), fixtureId: testId(640), revision: 1, status: 'pending', sets: [[6,0],[6,2]], playerName: 'Player Bravo' },
+                        { id: testId(653), fixtureId: testId(641), revision: 1, status: 'pending', sets: [[6,1],[6,2]], playerName: 'Player Charlie' },
+                    ];
+                    if (kind === 'reports-past') {
+                        stored.rounds[0].state = 'completed';
+                        stored.rounds.push({ ...reportRound(), number: 2, state: 'draft' });
+                    }
+                    window.readFault = kind === 'reports-foreign' ? 'foreign-fixture' : null;
                 }
                 window.calls = [];
                 root.render(<MemoryRouter><div className="ap-root" style={{ display: 'block' }}><div className="ap-main">
@@ -159,6 +229,7 @@ const writes = (page) => page.evaluate(() => window.calls.filter(([rpc]) => rpc 
 async function approve(page, label) {
     await click(page, label, 'dialog button');
     await click(page, 'Done', 'dialog button');
+    await page.waitForSelector('dialog[open]', { hidden: true });
 }
 
 async function enterScore(page) {
@@ -208,6 +279,8 @@ test('a scoped organiser sets up, books, publishes, scores and rolls over the Cl
         await click(page, 'Publish round');
         await approve(page, 'Publish round');
         await visibleText(page, 'Round 1 · Published');
+        await page.waitForFunction(() => window.calls.some(([name]) => name === 'get_native_club_score_submissions')
+            && !document.querySelector('.ap-club-score-reports'));
         await page.evaluate(() => { window.failNext = 'save_result'; });
         await enterScore(page);
         await click(page, 'Save result', 'dialog button');
@@ -270,4 +343,134 @@ test('ownership, unavailable rollout and scopes route to the exact permitted edi
             assert.deepEqual(await writes(page), []);
         } finally { await page.close(); }
     }
+});
+
+const reportsSection = '[aria-label="Pending score reports"]';
+const reportedBy = name => `${reportsSection} button[aria-label$="reported by ${name}"]`;
+const reportWrites = page => page.evaluate(() => window.calls.filter(([rpc]) => rpc === 'review_native_club_score_submission').map(([, args]) => args));
+const clubReads = page => page.evaluate(() => window.calls.filter(([rpc]) => rpc === 'get_native_club_league').length);
+
+async function openReport(page, player) {
+    await click(page, 'Review report', reportedBy(player));
+    await visibleText(page, `Reported by ${player}`, 'dialog[open]');
+}
+
+async function closeAndRefreshReport(page) {
+    const workspace = await page.$('.ap-club-league');
+    await click(page, 'Close and refresh', 'dialog[open] button');
+    await page.waitForFunction(original => !original.isConnected, {}, workspace);
+}
+
+test('organiser reviews reports across pools and refreshes official results after both decisions', async () => {
+    const page = await open('reports-ready', 'club-league');
+    try {
+        await visibleText(page, 'East · Reported by Player Charlie', reportsSection);
+        const pictures = process.env.FOURM_CLUB_LEAGUE_SCREENSHOTS;
+        if (pictures) await page.screenshot({ path: path.join(pictures, 'club-score-reports-desktop.png'), fullPage: true });
+        await page.setViewport({ width: 390, height: 900 });
+        assert.equal(await page.$eval(reportsSection, node => node.scrollWidth <= node.clientWidth), true);
+        await openReport(page, 'Player Bravo');
+        await visibleText(page, '6–0, 6–2', 'dialog[open]');
+        if (pictures) await page.screenshot({ path: path.join(pictures, 'club-score-review-phone.png') });
+        await click(page, 'Cancel', 'dialog[open] button');
+        await page.waitForSelector('dialog[open]', { hidden: true });
+        assert.deepEqual(await reportWrites(page), []);
+        await openReport(page, 'Player Bravo');
+        await click(page, 'Decline report', 'dialog[open] button');
+        await visibleText(page, 'Report declined.', 'dialog[open]');
+        await click(page, 'Done', 'dialog[open] button');
+        await page.waitForSelector('dialog[open]', { hidden: true });
+        await page.waitForSelector(reportedBy('Player Bravo'), { hidden: true });
+        await visibleText(page, '0 of 2 fixtures played', 'section[aria-label="Results and standings"]');
+        await openReport(page, 'Player Alpha');
+        await approve(page, 'Approve score');
+        await visibleText(page, '1 of 2 fixtures played', 'section[aria-label="Results and standings"]');
+        await visibleText(page, '6–1, 6–2', '.ap-club-pool-layout');
+        await visibleText(page, '12–3', '.ap-club-standings');
+        assert.equal(await clubReads(page), 3);
+        assert.equal(await page.$(reportedBy('Player Alpha')), null);
+        assert.deepEqual(await reportWrites(page), [{
+            p_event: 63, p_submission: '00000000-0000-4000-8000-000000000652',
+            p_expected_revision: 1, p_expected_season_revision: 4, p_decision: 'decline',
+        }, {
+            p_event: 63, p_submission: '00000000-0000-4000-8000-000000000651',
+            p_expected_revision: 2, p_expected_season_revision: 4, p_decision: 'approve',
+        }]);
+    } finally { await page.close(); }
+});
+
+test('a stale score report restarts from the current report and official revision', async () => {
+    const page = await open('reports-ready', 'club-league');
+    try {
+        await openReport(page, 'Player Alpha');
+        await page.evaluate(() => { window.reportStale = true; });
+        await click(page, 'Approve score', 'dialog[open] button');
+        await visibleText(page, 'Club League changed', 'dialog[open] [role=alert]');
+        await closeAndRefreshReport(page);
+        await openReport(page, 'Player Alpha');
+        await visibleText(page, '6–2, 6–3', 'dialog[open]');
+        await approve(page, 'Approve score');
+        await visibleText(page, '6–2, 6–3', '.ap-club-pool-layout');
+        assert.deepEqual((await reportWrites(page)).map(row => [row.p_event, row.p_expected_revision, row.p_expected_season_revision]), [[63,2,4],[63,3,4]]);
+    } finally { await page.close(); }
+});
+
+test('invalid report reads stay private and a changed signed-in actor cannot decide', async () => {
+    const page = await open('reports-foreign', 'club-league');
+    try {
+        await visibleText(page, 'could not be verified', `${reportsSection} [role=alert]`);
+        assert.equal(await page.$(reportedBy('Player Alpha')), null);
+        assert.ok(await page.$('button[aria-label^="Enter score"]'));
+        await page.evaluate(() => { window.readFault = 'foreign'; });
+        await click(page, 'Retry score reports');
+        await visibleText(page, 'could not be verified for this event', `${reportsSection} [role=alert]`);
+        await page.evaluate(() => { window.readFault = 'stale'; });
+        await click(page, 'Retry score reports');
+        await visibleText(page, 'Refresh the round', `${reportsSection} [role=alert]`);
+        await page.evaluate(() => { window.readFault = null; });
+        await click(page, 'Refresh round');
+        await openReport(page, 'Player Charlie');
+        await page.evaluate(() => { window.actorChanged = true; });
+        await click(page, 'Approve score', 'dialog[open] button');
+        await visibleText(page, 'signed-in account changed', 'dialog[open] [role=alert]');
+        assert.deepEqual(await reportWrites(page), []);
+    } finally { await page.close(); }
+});
+
+test('an unverified decision receipt stays unconfirmed until exact results are reloaded', async () => {
+    const page = await open('reports-ready', 'club-league');
+    try {
+        await openReport(page, 'Player Alpha');
+        await page.evaluate(() => { window.foreignReceipt = true; });
+        await click(page, 'Approve score', 'dialog[open] button');
+        await visibleText(page, 'receipt could not be verified', 'dialog[open] [role=alert]');
+        assert.equal(await clubReads(page), 1);
+        assert.equal(await page.$('dialog[open] [role=status]'), null);
+        await closeAndRefreshReport(page);
+        await visibleText(page, '1 of 2 fixtures played', 'section[aria-label="Results and standings"]');
+        await visibleText(page, '6–1, 6–2', '.ap-club-pool-layout');
+        assert.equal((await reportWrites(page)).length, 1);
+    } finally { await page.close(); }
+});
+
+test('score reports are absent when browsing a completed round', async () => {
+    const page = await open('reports-past', 'club-league');
+    try {
+        await page.waitForSelector('.ap-club-round-select select');
+        await page.select('.ap-club-round-select select', '1');
+        await visibleText(page, 'Round 1 · Completed');
+        assert.equal(await page.$(reportsSection), null);
+        assert.deepEqual(await page.evaluate(() => window.calls.filter(([rpc]) => rpc === 'get_native_club_score_submissions')), []);
+    } finally { await page.close(); }
+});
+
+test('a hidden event with the same official revision keeps manual score entry available', async () => {
+    const page = await open('reports-hidden', 'club-league');
+    try {
+        await page.waitForFunction(() => window.calls.some(([rpc]) => rpc === 'get_native_club_score_submissions')
+            && !document.querySelector('.ap-club-league [role=status]')
+            && document.querySelector('button[aria-label^="Enter score"]'));
+        assert.equal(await page.$(reportsSection), null);
+        assert.deepEqual(await reportWrites(page), []);
+    } finally { await page.close(); }
 });

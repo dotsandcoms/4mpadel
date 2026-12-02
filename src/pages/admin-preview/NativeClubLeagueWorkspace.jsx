@@ -1,8 +1,9 @@
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import EventPlayerSearch from './EventPlayerSearch.jsx';
 import { findTeamLeaguePlayers, leagueScheduleRow } from './nativeTeamLeague.js';
-import { fillClubBookings, reviewClubBookings, reviewClubScore, reviewClubSetup, saveClubLeague } from './nativeClubLeague.js';
+import { fillClubBookings, loadClubScoreSubmissions, reviewClubBookings, reviewClubScore,
+  reviewClubScoreSubmission, reviewClubSetup, saveClubLeague } from './nativeClubLeague.js';
 import { useEventOperation } from './useEventOperation.js';
 import './NativeTeamLeagueWorkspace.css';
 import './NativeClubLeagueWorkspace.css';
@@ -217,13 +218,58 @@ function ClubFixtures({ round, event, rows, setRows, dirty, setupDirty, current,
   </section>;
 }
 
-function ClubResults({ round, current, pool, onSelect, review }) {
+const scoreLabel = sets => sets.map(set => set.join('–')).join(', ');
+
+function ClubScoreReports({ context, season, round, review, onReload }) {
+  const [request, setRequest] = useState(0);
+  const [view, setView] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const show = next => { if (!controller.signal.aborted) setView({ context, season, request, ...next }); };
+    loadClubScoreSubmissions({ ...context, signal: controller.signal }, season)
+      .then(reports => show({ reports }))
+      .catch(error => show({ error }));
+    return () => controller.abort();
+  }, [context, season, request]);
+  const loaded = view?.season === season && view.context === context && view.request === request ? view : null;
+  if (!loaded) return <p role="status">Checking score reports…</p>;
+  if (loaded.reports === null) return null;
+  const reloadRound = loaded.error?.cause === 'club-season-changed';
+  const fixtures = new Map(round.pools.flatMap(pool => {
+    const names = new Map(pool.entries.map(entry => [entry.id, entry.name]));
+    return pool.fixtures.map(fixture => [fixture.id, {
+      match: `${names.get(fixture.homeId)} vs ${names.get(fixture.awayId)}`, pool: pool.name,
+    }]);
+  }));
+  return <section className="ap-league-planner ap-club-score-reports" aria-label="Pending score reports">
+    <div className="ap-club-report-heading"><h4>Pending score reports</h4>
+      <button type="button" className="ap-secondary" onClick={reloadRound ? onReload : () => setRequest(value => value + 1)}>
+        {reloadRound ? 'Refresh round' : loaded.error ? 'Retry score reports' : 'Refresh reports'}
+      </button>
+    </div>
+    {loaded.error ? <p role="alert">{loaded.error.message}</p>
+      : !loaded.reports.length ? <p>No scores waiting for review.</p>
+        : <ul className="ap-club-entries">{loaded.reports.map(report => {
+          const { match, pool } = fixtures.get(report.fixtureId);
+          return <li key={report.id}>
+            <div><strong>{match}</strong><p>{scoreLabel(report.sets)}</p><small>{pool} · Reported by {report.playerName}</small></div>
+            <button type="button" className="ap-secondary" aria-label={`Review score for ${match}, reported by ${report.playerName}`}
+              onClick={() => review({ action: 'review_submission', title: 'Review reported score', submission: report, match })}>
+              Review report
+            </button>
+          </li>;
+        })}</ul>}
+  </section>;
+}
+
+function ClubResults({ context, season, round, current, pool, onSelect, review, onReload }) {
   const [unplayedAllowed, setUnplayedAllowed] = useState(false);
   const names = new Map(pool?.entries.map(entry => [entry.id, entry.name]));
   const all = fixturesOf(round), unplayed = all.filter(fixture => fixture.status === 'unplayed').length;
   const canScore = current && round.state === 'published';
   return <section className="ap-section ap-league-panel" aria-label="Results and standings">
     <header><div><h3>Results and standings</h3><p>{round.state === 'draft' ? 'Publish the round to record scores.' : `${all.length - unplayed} of ${all.length} fixtures played in round ${round.number}.`}</p></div></header>
+    {canScore && <ClubScoreReports context={context} season={season} round={round} review={review} onReload={onReload}/>}
     {round.state !== 'draft' && pool && <div className="ap-club-pool-layout">
       <PoolSelector pools={round.pools} selected={pool.id} onSelect={onSelect}/>
       <div className="ap-club-work-area">
@@ -266,12 +312,17 @@ function ClubReview({ context, session, season, review, onSaved, onClose }) {
   const titleId = useId(), saved = useRef(false);
   const [scores, setScores] = useState(() => review.fixture?.sets?.map(set => [String(set.home), String(set.away)]) ?? [['', ''], ['', '']]);
   const [validated, setValidated] = useState(null), [validation, setValidation] = useState('');
+  const [decision, setDecision] = useState(null);
   const { bindDialog, busy, error, result, close, run } = useEventOperation({
     ...context, session, onSaved: value => { saved.current = true; onSaved(value, review.action); },
     onClose: change => onClose(change.refresh && !saved.current),
   });
   function submit(event) {
     event.preventDefault();
+    if (review.submission) {
+      reviewReport('approve');
+      return;
+    }
     if (review.fixture && !validated) {
       try { setValidated(reviewClubScore(scores)); setValidation(''); }
       catch (problem) { setValidation(problem.message); }
@@ -280,12 +331,23 @@ function ClubReview({ context, session, season, review, onSaved, onClose }) {
     const data = review.fixture ? { fixtureId: review.fixture.id, sets: validated } : review.data ?? {};
     run(({ isCurrent, onAttempt }) => saveClubLeague({ ...context, isCurrent }, season, review.action, data, onAttempt));
   }
+  function reviewReport(choice) {
+    setDecision(choice);
+    run(({ isCurrent, onAttempt }) => reviewClubScoreSubmission({ ...context, isCurrent }, season, review.submission, choice, onAttempt));
+  }
+  const confirmation = review.submission
+    ? (decision === 'approve' ? 'Score approved and standings updated.' : 'Report declined.')
+    : review.fixture ? 'Fixture result saved.' : 'Club League updated.';
   return <dialog className="ap-payment-dialog ap-league-dialog" ref={bindDialog} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); close(); }}>
     <header><div><p>{context.event.event_name}</p><h2 id={titleId}>{review.title}</h2></div>
       <button type="button" className="ap-icon-button" aria-label="Close league review" disabled={busy} onClick={close}>×</button></header>
     <form onSubmit={submit}>
-      {result ? <p role="status">{review.fixture ? 'Fixture result saved.' : 'Club League updated.'}</p> : review.fixture ? <>
+      {result ? <p role="status">{confirmation}</p> : review.submission ? <>
+        <div className="ap-club-report-summary"><strong>{review.match}</strong><strong>{scoreLabel(review.submission.sets)}</strong>
+          <p>Reported by {review.submission.playerName}</p></div>
+        <p>Approve to record the score and update standings. Decline to let the player submit a correction.</p>
+      </> : review.fixture ? <>
         <p>{review.match}</p>
         {validated ? <p>{validated.map(set => set.join('–')).join(', ')}</p> : <>
           {scores.map((set, index) => <div className="ap-league-grid" key={index}>
@@ -305,8 +367,10 @@ function ClubReview({ context, session, season, review, onSaved, onClose }) {
       <footer>
         <button type="button" className="ap-secondary" disabled={busy} onClick={close}>{result ? 'Done' : error ? 'Close and refresh' : 'Cancel'}</button>
         {validated && !result && !error && <button type="button" className="ap-secondary" disabled={busy} onClick={() => setValidated(null)}>Edit score</button>}
+        {review.submission && !result && <button type="button" className="ap-secondary" disabled={busy || Boolean(error)}
+          onClick={() => reviewReport('decline')}>Decline report</button>}
         {!result && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>
-          {busy ? 'Saving…' : review.fixture && !validated ? 'Review score' : review.title}
+          {busy ? 'Saving…' : review.submission ? 'Approve score' : review.fixture && !validated ? 'Review score' : review.title}
         </button>}
       </footer>
     </form>
@@ -365,8 +429,8 @@ export default function NativeClubLeagueWorkspace({ client, session, scopeId, ev
     {panel === 'fixtures' && <ClubFixtures key={round.number} round={round} event={event} rows={displayedRows}
       setRows={setRows} dirty={rowsDirty} setupDirty={current && setupDirty} current={current} pool={pool}
       onSelect={setPoolId} review={setDialog} onSetup={() => setPanel('setup')}/>}
-    {panel === 'results' && <ClubResults key={round.number} round={round} current={current} pool={pool}
-      onSelect={setPoolId} review={setDialog}/>}
+    {panel === 'results' && <ClubResults key={round.number} context={context} season={season} round={round} current={current} pool={pool}
+      onSelect={setPoolId} review={setDialog} onReload={onReload}/>}
     {dialog && <ClubReview context={context} session={session} season={season} review={dialog} onSaved={accept}
       onClose={refresh => { setDialog(null); if (refresh) onReload(); }}/>}
   </div>;

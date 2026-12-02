@@ -249,7 +249,7 @@ function nativeClubPool(raw: unknown, fixtureIds: Set<string>): ClubLeaguePool {
     pairs.add(pair);
     const sets = row.sets == null ? undefined : array(row.sets).map(value => {
       const score = object(value);
-      return { home: integer(score.home, 0, 999), away: integer(score.away, 0, 999) };
+      return { home: integer(score.home, 0, 32767), away: integer(score.away, 0, 32767) };
     });
     if (sets && (sets.length < 1 || sets.length > 9)) throw new Error('Invalid Club League set scores.');
     const { startsAt, court, durationMinutes } = row;

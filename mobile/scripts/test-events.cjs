@@ -834,11 +834,15 @@ test('mobile Club League screens keep the chosen pool and distinguish summary sc
   const element = (type, props) => ({ type, props });
   let selection = null;
   const { ClubLeagueRoundView } = load('src/components/events/club-league-round.tsx', {
-    react: { useState: () => [selection, value => { selection = value; }] },
+    react: { useState: () => [selection, value => { selection = value; }], useCallback: fn => fn, useRef: () => ({ current: null }) },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
     'react-native': { View: 'View', StyleSheet: { create: value => value } },
+    'expo-router': { useFocusEffect: () => {} },
     '@/components/select-field': { SelectField: 'pool-selector' },
     '@/lib/club-league-publication': data,
+    '@/lib/club-league-score-submissions': {},
+    '@/lib/supabase': {},
+    './event-ui': {},
     './website-ui': { EventText: 'Text' },
     '@/theme/tokens': { lightBrand: {} },
   });
@@ -873,6 +877,168 @@ test('mobile Club League screens keep the chosen pool and distinguish summary sc
   assert.match(text(past), /Played 1 · Won 1 · Lost 0/);
   assert.doesNotMatch(text(past), /ranking points/);
   assert.equal(past.props.children.find(child => child?.props?.label === 'Club League round').props.value, '1');
+});
+
+
+test('native Club League submits and corrects scores for the exact linked fixture, privately', async () => {
+  const { nativeReceipt, receipt: archived } = require('./fixtures/club-league-round.cjs');
+  const base = load('src/lib/club-league-publication.ts', {}, { URL });
+  const api = load('src/lib/club-league-score-submissions.ts', { './native-team-league-standings': leagueStandings });
+  const season = await base.readPublicNativeClubLeague({ rpc: async () => ({ data: nativeReceipt }) }, '615');
+  const active = season.rounds[0];
+  const current = active.pools[0].fixtures[0];
+  const historic = season.rounds[1].pools[0].fixtures[0];
+  const unrelatedId = '00000000-0000-4000-8000-000000000279';
+  active.pools[0].fixtures.push({ ...current, id: unrelatedId });
+  const actorId = 'first-player';
+  let actor = actorId, authChange, receipt = null, olderBackend = false, stale = false;
+  const reads = [], writes = [];
+  const roundHost = nativeHookHost(), scopeHost = nativeHookHost();
+  let formHost = nativeHookHost(), selected = roundHost.hooks;
+  const hooks = Object.fromEntries(Object.keys(selected).map(name => [name, (...args) => selected[name](...args)]));
+  const { ClubLeagueRoundView } = load('src/components/events/club-league-round.tsx', {
+    react: hooks,
+    'react/jsx-runtime': { jsx: nativeJsx, jsxs: nativeJsx, Fragment: 'Fragment' },
+    'react-native': { View: 'View', TextInput: 'TextInput', StyleSheet: { create: value => value } },
+    'expo-router': { useFocusEffect: fn => hooks.useEffect(fn, [fn]) },
+    '@/components/select-field': { SelectField: 'SelectField' },
+    '@/lib/club-league-publication': base,
+    '@/lib/club-league-score-submissions': {
+      ...api,
+      readOwnClubScoreSubmissions: async (_client, eventId, session, signal) => {
+        reads.push({ eventId, session, signal });
+        return olderBackend ? null : session === actorId
+          ? { eventId, round: 2, fixtures: [{ fixtureId: current.id, submission: receipt }] }
+          : { eventId, round: null, fixtures: [] };
+      },
+      saveOwnClubScoreSubmission: async (_client, eventId, session, fixtureId, expected, sets, signal) => {
+        writes.push([eventId, session, fixtureId, expected, JSON.parse(JSON.stringify(sets)), signal.aborted]);
+        if (stale) throw new api.ClubScoreSubmissionConflict();
+        receipt = { id: '00000000-0000-4000-8000-000000000604', fixtureId, status: 'pending', revision: expected + 1, sets };
+        return receipt;
+      },
+    },
+    '@/lib/supabase': { supabase: { auth: {
+      getSession: async () => ({ data: { session: actor && { user: { id: actor } } } }),
+      onAuthStateChange: listener => {
+        authChange = id => { actor = id; listener('SIGNED_IN', id && { user: { id } }); };
+        return { data: { subscription: { unsubscribe() {} } } };
+      },
+    } } },
+    '@/theme/tokens': { lightBrand: {} },
+    './event-ui': { ActionButton: 'ActionButton' },
+    './website-ui': { EventText: 'Text' },
+  });
+
+  const draw = async (input = { round: season, tab: 'Draws', roundId: '1', matchId: current.id }) => {
+    selected = roundHost.hooks;
+    return roundHost.render(() => ClubLeagueRoundView(input));
+  };
+  const root = await draw();
+  const scopeNode = root.props.children.find(node => node?.type?.name === 'ClubScoreFixtures');
+  assert.equal(scopeNode.props.matchId, current.id);
+  const viewScope = async () => {
+    selected = scopeHost.hooks;
+    return scopeHost.render(() => scopeNode.type(scopeNode.props));
+  };
+  const cards = async () => {
+    const scopeTree = await viewScope();
+    const fixtureList = scopeTree.props.children.find(node => node?.type?.name === 'Fixtures');
+    return fixtureList.type(fixtureList.props).props.children;
+  };
+  const editor = async () => {
+    const fixtureCards = await cards();
+    assert.equal(fixtureCards[1].props.children.at(-1), null);
+    const ownScore = fixtureCards[0].props.children.at(-1);
+    if (!ownScore) return null;
+    selected = formHost.hooks;
+    return formHost.render(() => ownScore.type(ownScore.props));
+  };
+  const button = (tree, label) => find(tree, 'ActionButton', props => props.label === label);
+  const input = (tree, label) => find(tree, 'TextInput', props => props.accessibilityLabel === label);
+  const contains = (tree, label) => !!find(tree, 'Text', props => [props.children].flat().includes(label));
+
+  let tree = await editor();
+  assert.deepEqual(reads.map(({ eventId, session }) => [eventId, session]), [['615', actorId]]);
+  button(tree, 'Submit match score').onPress();
+  tree = await editor();
+  button(tree, 'Review score').onPress();
+  tree = await editor();
+  assert.ok(contains(tree, 'Enter both scores for each set played.'));
+  assert.equal(writes.length, 0);
+  for (const [label, value] of [
+    ['Set 1, home score for North', '2'], ['Set 1, away score for East', '6'],
+    ['Set 2, home score for North', '3'], ['Set 2, away score for East', '6'],
+  ]) input(tree, label).onChangeText(value);
+  tree = await editor();
+  button(tree, 'Review score').onPress();
+  tree = await editor();
+  assert.ok(contains(tree, 'Review match score'));
+  assert.equal(writes.length, 0);
+  button(tree, 'Send for review').onPress();
+  await flushNativeEffects();
+  tree = await editor();
+  assert.deepEqual(writes, [['615', actorId, current.id, 0, [[2, 6], [3, 6]], false]]);
+  assert.ok(contains(tree, 'Awaiting organiser review'));
+  assert.ok(contains((await cards())[0], 'No result published'));
+  assert.ok(contains((await cards())[0], base.clubLeagueFixtureBooking(current)));
+
+  button(tree, 'Correct score').onPress();
+  tree = await editor();
+  const north = input(tree, 'Set 1, home score for North');
+  assert.equal(north.value, '2');
+  north.onChangeText('4');
+  tree = await editor();
+  button(tree, 'Review score').onPress();
+  stale = true;
+  tree = await editor();
+  button(tree, 'Send for review').onPress();
+  await flushNativeEffects();
+  tree = await editor();
+  assert.deepEqual(writes.at(-1), ['615', actorId, current.id, 1, [[4, 6], [3, 6]], false]);
+  assert.equal(button(tree, 'Send for review'), undefined);
+  assert.ok(button(tree, 'Reload score submissions'));
+  assert.ok(contains(tree, new api.ClubScoreSubmissionConflict().message));
+
+  receipt = { ...receipt, status: 'declined', revision: 2 };
+  stale = false;
+  button(tree, 'Reload score submissions').onPress();
+  formHost.unmount();
+  formHost = nativeHookHost();
+  tree = await editor();
+  assert.ok(contains(tree, 'Returned by the organiser'));
+  button(tree, 'Correct score').onPress();
+  tree = await editor();
+  assert.equal(input(tree, 'Set 2, away score for East').value, '6');
+  button(tree, 'Review score').onPress();
+  tree = await editor();
+  button(tree, 'Send for review').onPress();
+  await flushNativeEffects();
+  assert.deepEqual(writes.at(-1), ['615', actorId, current.id, 2, [[2, 6], [3, 6]], false]);
+  assert.ok(contains(await editor(), 'Awaiting organiser review'));
+
+  const old = reads.at(-1).signal;
+  authChange('different-player');
+  assert.equal(old.aborted, true);
+  await flushNativeEffects();
+  assert.equal(await editor(), null);
+  assert.deepEqual(reads.map(({ session }) => session), [actorId, actorId, 'different-player']);
+
+  olderBackend = true;
+  authChange(actorId);
+  await flushNativeEffects();
+  assert.equal(await editor(), null);
+  scopeHost.unmount();
+  assert.equal(reads.at(-1).signal.aborted, true);
+
+  for (const input of [
+    { round: season, tab: 'Draws', matchId: historic.id },
+    { round: season, tab: 'Results' },
+    { round: archived, tab: 'Draws' },
+  ]) {
+    const view = await draw(input);
+    assert.equal(view.props.children.some(node => node?.type?.name === 'ClubScoreFixtures'), false);
+  }
 });
 
 

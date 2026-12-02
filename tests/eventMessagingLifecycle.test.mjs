@@ -58,6 +58,7 @@ test('selecting an event retains verified access and opens its messages',async()
 test('Admin does not read a foreign event after its manager grant is revoked',async()=>{
  const page=await open();try{
   await click(page,'Open First event');await messages(page,'100-announcements');
+  await page.waitForFunction(()=>window.__calls.some(call=>call.action==='audience'&&call.data.conversationId==='100-announcements'));
   await page.evaluate(()=>{window.__deniedEvent=100;window.__calls=[];});await click(page,'Refresh');
   await page.waitForFunction(()=>document.querySelector('[role="alert"]')?.textContent.includes('Event messaging access denied.'));
   assert.doesNotMatch(await page.$eval('[data-testid="event-messages"]',node=>node.textContent),/100-announcements/);

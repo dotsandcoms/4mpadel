@@ -36,6 +36,10 @@
 .ap-club-league .ap-club-checkbox { display: flex; align-items: center; gap: 8px; }
 .ap-club-checkbox input[type=checkbox] { width: 18px; min-height: 18px; accent-color: var(--ap-ink); }
 .ap-club-league input[type=number] { min-width: 56px; }
+.ap-club-score-reports > .ap-club-report-heading { margin-top: 0; }
+.ap-club-report-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ap-club-report-summary { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.ap-club-report-summary p { margin: 0; }
 .ap-club-short-heading { display: none; }
 @media (max-width: 720px) {
   .ap-club-pool-layout { grid-template-columns: minmax(0, 1fr); }

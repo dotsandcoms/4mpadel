@@ -240,7 +240,7 @@ function EventContent() {
   return <EventAccent value={accent}><View style={{ flex: 1, backgroundColor: '#F5F6F3', paddingTop: insets.top }}>
     <WebsiteHeader />
     {event && <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><TourTarget id="event.messages"><EventMessagesButton eventId={event.id} /></TourTarget></View>}
-    <TourScrollScope scroll={tourScroll} content={tourContent}><ScrollView ref={tourScroll} innerViewRef={tourContent} stickyHeaderIndices={event ? [1] : []} refreshControl={<RefreshControl colors={[loadingBlue]} refreshing={loading && !!event} onRefresh={load} tintColor={loadingBlue} />} contentContainerStyle={{ paddingBottom: tabPadding, backgroundColor: '#f9fafb' }}>
+    <TourScrollScope scroll={tourScroll} content={tourContent}><ScrollView ref={tourScroll} innerViewRef={tourContent} keyboardShouldPersistTaps="handled" stickyHeaderIndices={event ? [1] : []} refreshControl={<RefreshControl colors={[loadingBlue]} refreshing={loading && !!event} onRefresh={load} tintColor={loadingBlue} />} contentContainerStyle={{ paddingBottom: tabPadding, backgroundColor: '#f9fafb' }}>
       {event ? <View style={{ backgroundColor: '#F5F6F3' }}>
         <View style={{ paddingHorizontal: 20, paddingTop: 16, flexDirection: 'row', justifyContent: 'space-between' }}>
           <CircleAction name="arrow.left" label="Back to calendar" onPress={back} />

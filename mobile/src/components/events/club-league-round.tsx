@@ -1,17 +1,195 @@
-import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { StyleSheet, TextInput, View } from 'react-native';
 import { SelectField } from '@/components/select-field';
-import { clubLeagueFixtureBooking, clubLeagueFixtureScore, clubLeaguePointsLabel, clubLeagueSelection, type ClubLeagueLink, type PublicClubLeague, type ClubLeagueFixture } from '@/lib/club-league-publication';
+import { clubLeagueFixtureBooking, clubLeagueFixtureScore, clubLeaguePointsLabel, clubLeagueSelection, type ClubLeagueLink, type PublicClubLeague, type ClubLeagueFixture, type NativeClubLeagueSeason } from '@/lib/club-league-publication';
+import { ClubScoreSubmissionConflict, clubScoreSets, clubScoreSubmissionStatus, readOwnClubScoreSubmissions, saveOwnClubScoreSubmission,
+  type ClubScoreSubmission, type ClubScoreSubmissions } from '@/lib/club-league-score-submissions';
+import { supabase } from '@/lib/supabase';
+import { ActionButton } from './event-ui';
 import { EventText as Text } from './website-ui';
 import { lightBrand as brand } from '@/theme/tokens';
 
-function Fixtures({ fixtures, entries, matchId }: { fixtures: ClubLeagueFixture[]; entries: Map<string, string>; matchId?: string | null }) {
+type FixtureCards = { fixtures: ClubLeagueFixture[]; entries: Map<string, string>; matchId?: string | null };
+
+function Fixtures({ fixtures, entries, matchId, scoreAction }: FixtureCards & { scoreAction?: (fixture: ClubLeagueFixture) => ReactNode }) {
   if (!fixtures.length) return <Text style={styles.detail}>No fixtures were published for this pool.</Text>;
   return <>{fixtures.map(fixture => <View key={fixture.id} style={[styles.card, fixture.id === matchId && styles.selected]}>
     <Text style={styles.name}>{entries.get(fixture.homeId)} vs {entries.get(fixture.awayId)}</Text>
     <Text style={styles.detail}>{clubLeagueFixtureBooking(fixture)}</Text>
     <Text style={styles.detail}>{fixture.status === 'played' ? clubLeagueFixtureScore(fixture) || 'Set scores not published' : 'No result published'}</Text>
+    {scoreAction?.(fixture)}
   </View>)}</>;
+}
+
+type ScoreScope = { actor: string; controller: AbortController };
+type ScoreRead = { scope: ScoreScope; receipt: ClubScoreSubmissions | null; failed: boolean };
+
+function ClubScoreFixtures({ season, ...props }: FixtureCards & { season: NativeClubLeagueSeason }) {
+  const [read, setRead] = useState<ScoreRead | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const scope = useRef<ScoreScope | null>(null);
+  const isCurrent = useCallback((value: ScoreScope) => scope.current === value && !value.controller.signal.aborted, []);
+  useFocusEffect(useCallback(() => {
+    let focused = true, observed = false;
+    let actor: string | null | undefined;
+    const update = (id: string | null) => {
+      if (!focused) return;
+      observed = true;
+      if (actor === id) return;
+      actor = id;
+      scope.current?.controller.abort();
+      scope.current = null;
+      setRead(null);
+      if (!id) return;
+      const next = { actor: id, controller: new AbortController() };
+      scope.current = next;
+      // Supabase auth callbacks run under the auth lock. Read after they return.
+      void Promise.resolve().then(() => readOwnClubScoreSubmissions(supabase, season.eventId, id, next.controller.signal))
+        .then(receipt => { if (isCurrent(next)) setRead({ scope: next, receipt, failed: false }); })
+        .catch(() => { if (isCurrent(next)) setRead({ scope: next, receipt: null, failed: true }); });
+    };
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => update(session?.user.id ?? null));
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!observed && !error) update(data.session?.user.id ?? null);
+    }).catch(() => {});
+    return () => {
+      focused = false;
+      scope.current?.controller.abort();
+      scope.current = null;
+      setRead(null);
+      data.subscription.unsubscribe();
+    };
+  }, [season, attempt, isCurrent]));
+
+  const retry = () => {
+    scope.current?.controller.abort();
+    setRead(null);
+    setAttempt(value => value + 1);
+  };
+  const current = read && isCurrent(read.scope) ? read : null;
+  const activeRound = season.rounds[0];
+  const receipts = new Map(current?.receipt?.round === activeRound.number
+    ? current.receipt.fixtures.map(row => [row.fixtureId, row.submission]) : []);
+  return <>
+    {current?.failed && <View style={styles.card}>
+      <Text accessibilityRole="alert" style={styles.error}>Could not check your score submissions.</Text>
+      <ActionButton label="Retry score submissions" secondary onPress={retry} />
+    </View>}
+    <Fixtures {...props} scoreAction={fixture => {
+      if (!current || !receipts.has(fixture.id)) return null;
+      const submission = receipts.get(fixture.id) ?? null;
+      const editable = activeRound.state === 'published' && fixture.status === 'unplayed'
+        && (!submission || submission.status === 'pending' || submission.status === 'declined');
+      if (!editable && !submission) return null;
+      const owner = current.scope;
+      return <FixtureScoreSubmission key={owner.actor + ':' + fixture.id}
+        home={props.entries.get(fixture.homeId) ?? 'Home'} away={props.entries.get(fixture.awayId) ?? 'Away'}
+        submission={submission} editable={editable} scopeSignal={owner.controller.signal} onReload={retry}
+        onSave={async (sets, signal) => {
+          const saved = await saveOwnClubScoreSubmission(supabase, season.eventId, owner.actor, fixture.id, submission?.revision ?? 0, sets, signal);
+          if (signal.aborted || !isCurrent(owner)) return;
+          setRead(previous => previous?.scope === owner && previous.receipt ? {
+            ...previous,
+            receipt: { ...previous.receipt, fixtures: previous.receipt.fixtures.map(row =>
+              row.fixtureId === saved.fixtureId ? { ...row, submission: saved } : row) },
+          } : previous);
+        }} />;
+    }} />
+  </>;
+}
+
+const scoreText = (sets: number[][]) => sets.map(([home, away]) => `${home}–${away}`).join(' · ');
+const emptySet = () => ['', ''];
+
+function FixtureScoreSubmission({ home, away, submission, editable, scopeSignal, onSave, onReload }: {
+  home: string;
+  away: string;
+  submission: ClubScoreSubmission | null;
+  editable: boolean;
+  scopeSignal: AbortSignal;
+  onSave: (sets: number[][], signal: AbortSignal) => Promise<void>;
+  onReload: () => void;
+}) {
+  const [draft, setDraft] = useState<string[][] | null>(null);
+  const [reviewed, setReviewed] = useState<number[][] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [needsReload, setNeedsReload] = useState(false);
+  const [error, setError] = useState('');
+  const operation = useRef<AbortController | null>(null);
+  useEffect(() => () => operation.current?.abort(), []);
+
+  const open = () => {
+    if (scopeSignal.aborted) return;
+    const values = submission?.sets.map(row => row.map(String)) ?? [];
+    while (values.length < 3) values.push(emptySet());
+    setDraft(values);
+    setReviewed(null);
+    setError('');
+  };
+  const send = async () => {
+    if (scopeSignal.aborted || operation.current || !editable || !draft || needsReload) return;
+    if (!reviewed) {
+      try { setReviewed(clubScoreSets(draft)); setError(''); }
+      catch (failure) { setError(failure instanceof Error ? failure.message : 'Check the completed sets.'); }
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    scopeSignal.addEventListener('abort', abort, { once: true });
+    operation.current = controller;
+    setBusy(true);
+    try {
+      await onSave(reviewed, controller.signal);
+      if (!controller.signal.aborted) { setDraft(null); setReviewed(null); }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        setNeedsReload(true);
+        setError(failure instanceof ClubScoreSubmissionConflict ? failure.message
+          : 'Could not confirm your submission. Reload to check whether the score was saved.');
+      }
+    } finally {
+      scopeSignal.removeEventListener('abort', abort);
+      operation.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  };
+
+  return <View style={styles.submission}>
+    {submission && <View accessibilityLiveRegion="polite">
+      <Text style={styles.name}>{clubScoreSubmissionStatus(submission.status)}</Text>
+      <Text style={styles.detail}>Your submission · {scoreText(submission.sets)}</Text>
+    </View>}
+    {editable && (draft ? <>
+      <Text accessibilityRole="header" style={styles.name}>{reviewed ? 'Review match score' : 'Enter completed sets'}</Text>
+      <View style={styles.scoreRow}>
+        <Text style={styles.setLabel}>Set</Text>
+        <Text style={styles.scoreSide}>Home · {home}</Text>
+        <Text style={styles.scoreSide}>Away · {away}</Text>
+      </View>
+      {(reviewed ?? draft).map((set, index) => <View key={index} style={styles.scoreRow}>
+        <Text style={styles.setLabel}>{index + 1}</Text>
+        {[home, away].map((name, side) => reviewed ? <Text key={side} style={styles.scoreValue}>{set[side]}</Text>
+          : <TextInput key={side} style={styles.scoreInput} value={String(set[side])} inputMode="numeric"
+            accessibilityLabel={`Set ${index + 1}, ${side === 0 ? 'home' : 'away'} score for ${name}`}
+            editable={!busy && !needsReload} maxLength={5}
+            onChangeText={value => {
+              setDraft(current => current?.map((row, rowIndex) => index === rowIndex
+                ? row.map((previous, sideIndex) => sideIndex === side ? value : previous) : row) ?? null);
+              setError('');
+            }} />)}
+      </View>)}
+      {!reviewed && <Text style={styles.detail}>Leave the third set blank if it was unnecessary.</Text>}
+      {reviewed && <Text style={styles.detail}>The organiser will review these scores before publishing the result.</Text>}
+      {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+      {needsReload ? <ActionButton label="Reload score submissions" busy={busy} onPress={onReload} /> : <>
+        <ActionButton label={reviewed ? 'Send for review' : 'Review score'} busy={busy} onPress={() => void send()} />
+        {reviewed && <ActionButton label="Edit score" secondary disabled={busy} onPress={() => setReviewed(null)} />}
+      </>}
+      <ActionButton label="Cancel" secondary disabled={busy} onPress={() => { setDraft(null); setReviewed(null); }} />
+    </> : needsReload ? <ActionButton label="Reload score submissions" secondary onPress={onReload} />
+      : <ActionButton secondary label={submission ? 'Correct score' : 'Submit match score'} onPress={open} />)}
+  </View>;
 }
 
 export function ClubLeagueRoundView({ round, tab, poolId, roundId, matchId }: {
@@ -40,7 +218,9 @@ export function ClubLeagueRoundView({ round, tab, poolId, roundId, matchId }: {
       <Text style={styles.name}>{entry.name}</Text>
       {entry.players.map((player, index) => <Text key={player.id ?? player.providerId ?? index} style={styles.detail}>{player.name}</Text>)}
     </View>)}
-    {tab === 'Draws' && <Fixtures fixtures={pool.fixtures} entries={entries} matchId={highlighted} />}
+    {tab === 'Draws' && (round.source === 'native' && round.rounds[0].number === roundNumber
+      ? <ClubScoreFixtures season={round} fixtures={pool.fixtures} entries={entries} matchId={highlighted} />
+      : <Fixtures fixtures={pool.fixtures} entries={entries} matchId={highlighted} />)}
     {tab === 'Results' && <>
       {[...pool.standings].sort((a, b) => a.position - b.position).map(row => {
         const record = [row.played != null && `Played ${row.played}`, row.wins != null && `Won ${row.wins}`, row.draws != null && `Drawn ${row.draws}`, row.losses != null && `Lost ${row.losses}`].filter(Boolean).join(' · ');
@@ -63,4 +243,11 @@ const styles = StyleSheet.create({
   heading: { color: brand.premium, fontSize: 18, fontWeight: '700' },
   name: { color: brand.premium, fontSize: 15, fontWeight: '600' },
   detail: { color: brand.muted, fontSize: 13, lineHeight: 19 },
+  submission: { borderTopWidth: 1, borderColor: brand.edge, marginTop: 10, paddingTop: 10, gap: 8 },
+  scoreRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  setLabel: { color: brand.muted, width: 27, fontSize: 13, textAlign: 'center' },
+  scoreSide: { color: brand.muted, flex: 1, fontSize: 12, textAlign: 'center' },
+  scoreValue: { color: brand.premium, flex: 1, fontSize: 16, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  scoreInput: { flex: 1, minHeight: 46, borderWidth: 1, borderColor: brand.edge, borderRadius: 8, color: brand.premium, textAlign: 'center', fontSize: 16 },
+  error: { color: brand.danger, fontSize: 13, lineHeight: 19 },
 });

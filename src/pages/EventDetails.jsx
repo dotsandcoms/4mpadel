@@ -4370,6 +4370,7 @@ const EventDetails = () => {
                             {showClubCompetition && ['players', 'draws', 'results'].includes(currentTab) && (
                                 clubCompetition ? <PublicClubLeagueRound round={clubCompetition} tab={currentTab}
                                     selectedRoundId={clubLink.round} selectedPoolId={clubLink.pool} matchId={clubLink.match}
+                                    client={supabase} actorId={leagueActorId}
                                     onSelectRound={number => selectClubView(number)} onSelectPool={(pool, number) => selectClubView(number, pool)} />
                                 : <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5" aria-live="polite">
                                     <h2 className="font-semibold text-slate-950">{clubRegistration ? 'Club League round awaiting publication'
