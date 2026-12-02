@@ -6,6 +6,7 @@ import sapaLogo from '../../assets/sapa-logo.svg';
 import AppFeatureShowcase from './AppFeatureShowcase.jsx';
 import CourtModel from './CourtModel.jsx';
 import PrivacyPolicyDialog from './PrivacyPolicyDialog.jsx';
+import LandingRegistration from './LandingRegistration.jsx';
 import SampleSchedule from './SampleSchedule.jsx';
 import appStoreBadge from './assets/app-store-badge.svg';
 import appStoreQr from './assets/app-store-qr.png';
@@ -97,7 +98,7 @@ export default function AppLanding() {
         return;
       }
       if (target instanceof HTMLDetailsElement) target.open = true;
-      target.scrollIntoView({ block: 'start' });
+      target.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
 
     function revealSchedule() {
@@ -114,7 +115,8 @@ export default function AppLanding() {
     if (!landing || !window.IntersectionObserver ||
         window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    const targets = landing.querySelectorAll('.landing-download-inner');
+    const entranceSelector = '.landing-download-inner, .landing-registration-option';
+    const targets = landing.querySelectorAll(entranceSelector);
     const threshold = 0.18;
     const timers = new Set();
     const settled = new WeakSet();
@@ -135,7 +137,7 @@ export default function AppLanding() {
 
     function settleOnKeyboardFocus(event) {
       if (!event.target.matches(':focus-visible')) return;
-      const target = event.target.closest('.landing-download-inner');
+      const target = event.target.closest(entranceSelector);
       if (!target) return;
 
       settled.add(target);
@@ -207,7 +209,10 @@ export default function AppLanding() {
             </h1>
             <p className="landing-intro">Discover tournaments, enter with your partner and follow draws and results in the 4M Padel app.</p>
             <StoreLinks />
-            <a className="landing-organiser-link" href="#organisers">Running a tournament?</a>
+            <div className="landing-hero-actions">
+              <a className="landing-organiser-link" href="#organisers">Running a tournament?</a>
+              <a className="landing-organiser-link" href="#register">Register with 4M</a>
+            </div>
             <aside className="landing-sapa" aria-labelledby="landing-sapa-title">
               <img src={sapaLogo} alt="" width="56" height="56" />
               <h2 id="landing-sapa-title">4M powers SAPA, the South African Padel Association.</h2>
@@ -248,6 +253,8 @@ export default function AppLanding() {
           </div>
           <img className="landing-object landing-object--trophy" src={padelTrophy} width="649" height="520" alt="" loading="lazy" decoding="async" />
         </section>
+
+        <LandingRegistration />
 
         <section className="landing-download" id="download" aria-labelledby="landing-download-title" tabIndex={-1}>
           <div className="landing-wrap landing-download-inner">

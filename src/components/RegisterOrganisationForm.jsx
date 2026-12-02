@@ -104,6 +104,7 @@ const RegisterOrganisationForm = ({
     onBack,
     onClose,
     onSuccess,
+    onStepChange,
     playerProfile = null,
     contactEmail = '',
     contactPhone = '',
@@ -116,6 +117,11 @@ const RegisterOrganisationForm = ({
     const [step, setStep] = useState(1);
     const [submitted, setSubmitted] = useState(false);
     const [acceptedTerms, setAcceptedTerms] = useState(false);
+
+    useEffect(() => {
+        onStepChange?.();
+    }, [step, submitted, onStepChange]);
+
 
     const [formData, setFormData] = useState({
         name: '',

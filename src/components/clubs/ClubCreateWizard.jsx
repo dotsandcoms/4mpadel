@@ -262,7 +262,8 @@ const ClubCreateWizard = ({
 
     // Keep the wizard header in view when moving between steps.
     useEffect(() => {
-        containerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        containerRef.current?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' });
     }, [stepIndex, phase]);
     const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 

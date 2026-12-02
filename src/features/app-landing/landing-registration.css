@@ -1,0 +1,244 @@
+.app-landing .landing-registration {
+  padding-block: clamp(1.75rem, 4vw, 3.5rem) clamp(2.75rem, 6vw, 5.5rem);
+  border-top: 1px solid var(--landing-rule);
+}
+
+.app-landing .landing-registration > h2 {
+  margin-bottom: clamp(1.25rem, 2.6vw, 2rem);
+  font-size: clamp(1.85rem, 4.2vw, 3.75rem);
+  letter-spacing: -.04em;
+}
+
+.landing-registration-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--landing-rule);
+  border-radius: .75rem;
+  background: var(--landing-sage);
+}
+
+.landing-registration-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: clamp(1rem, 2.6vw, 2.375rem);
+}
+
+.landing-registration-option + .landing-registration-option {
+  border-inline-start: 1px solid var(--landing-rule);
+}
+
+.landing-registration-icon {
+  margin-bottom: 1rem;
+  color: var(--landing-clay);
+}
+
+.landing-registration-option h3,
+.landing-registration-form-header h3 {
+  font-size: clamp(1.25rem, 2.25vw, 1.875rem);
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+
+.app-landing .landing-registration-option p {
+  max-width: 31ch;
+  margin-block: .65rem .85rem;
+  color: var(--landing-muted);
+  font-size: .9375rem;
+  text-wrap: pretty;
+}
+
+.landing-registration-action {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: .5rem;
+  margin-top: auto;
+  scroll-margin-top: var(--landing-anchor-offset);
+  font-size: .9375rem;
+  font-weight: 750;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: .23em;
+  cursor: pointer;
+}
+
+.landing-registration-action svg {
+  flex: none;
+}
+
+.landing-registration-action:hover {
+  text-decoration-thickness: .125rem;
+}
+
+.landing-registration-form {
+  --registration-form-gutter: clamp(1rem, 4vw, 2rem);
+  position: relative;
+  width: min(100%, 42rem);
+  margin: clamp(1.25rem, 3vw, 2.5rem) auto 0;
+  border: 1px solid var(--landing-rule);
+  border-radius: .75rem;
+}
+
+.landing-registration-form-header {
+  position: sticky;
+  z-index: 35;
+  top: calc(var(--landing-anchor-offset) - .75rem);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .75rem var(--registration-form-gutter);
+  border-radius: .7rem .7rem 0 0;
+  background: var(--landing-paper);
+}
+
+.landing-registration-form-header button {
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--landing-rule);
+  border-radius: .5rem;
+  cursor: pointer;
+}
+
+.landing-registration-form-header button:hover {
+  background: var(--landing-sage);
+}
+
+/* Theme the shared form components only when rendered on the landing page. */
+.landing-registration-form-body {
+  --color-white: var(--landing-ink);
+  --color-black: var(--landing-paper);
+  --color-gray-200: var(--landing-ink);
+  --color-gray-300: var(--landing-ink);
+  --color-gray-400: var(--landing-muted);
+  --color-gray-500: var(--landing-muted);
+  --color-gray-600: var(--landing-muted);
+  --color-padel-green: var(--landing-ink);
+  --color-red-300: #913e38;
+  --color-red-400: #913e38;
+  --color-red-500: #913e38;
+  --color-amber-300: #79502d;
+  --color-amber-400: #79502d;
+  --color-amber-500: #79502d;
+  padding: var(--registration-form-gutter);
+  border-top: 1px solid var(--landing-rule);
+  border-radius: 0 0 .7rem .7rem;
+  background: var(--landing-sage);
+}
+
+.landing-registration-form-body .bg-padel-green {
+  background-color: var(--landing-ink);
+  color: var(--landing-paper);
+}
+
+.landing-registration-form-body :is(button, a).bg-padel-green:hover {
+  background-color: #315348;
+  box-shadow: none;
+}
+
+.landing-registration-form-body .text-padel-green {
+  color: var(--landing-ink);
+}
+
+.landing-registration-form-body :is(.bg-white, .bg-\[\#1a1a1a\], .bg-\[\#111\]) {
+  background-color: var(--landing-paper);
+}
+
+.landing-registration-form-body :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) {
+  border-color: #7a8e80;
+  background: var(--landing-paper);
+  font-size: 1rem;
+}
+
+.landing-registration-form-body :is(input, select, textarea):focus {
+  border-color: var(--landing-ink);
+}
+
+.landing-registration-form-body :is(input, textarea)::placeholder {
+  color: var(--landing-muted);
+  opacity: 1;
+}
+
+/* Places suggestions and Sonner toasts render outside the registration panel. */
+body:has(.landing-registration-form:not([hidden])) .pac-container {
+  border-color: var(--landing-rule) !important;
+  background: var(--landing-paper) !important;
+  box-shadow: 0 .5rem 1.25rem rgb(32 61 53 / .16) !important;
+}
+
+body:has(.landing-registration-form:not([hidden])) .pac-item {
+  border-top-color: var(--landing-rule) !important;
+  color: var(--landing-muted) !important;
+}
+
+body:has(.landing-registration-form:not([hidden])) :is(.pac-item-query, .pac-matched) {
+  color: var(--landing-ink) !important;
+}
+
+body:has(.landing-registration-form:not([hidden])) :is(.pac-item:hover, .pac-item-selected) {
+  background: var(--landing-sage) !important;
+}
+
+body:has(.landing-registration-form:not([hidden])) .pac-logo::after {
+  filter: none;
+}
+
+body:has(.landing-registration-form:not([hidden])) [data-sonner-toast] {
+  border: 1px solid var(--landing-rule) !important;
+  background: var(--landing-paper) !important;
+  color: var(--landing-ink) !important;
+}
+
+body:has(.landing-registration-form:not([hidden])) [data-sonner-toast][data-type="error"] [data-icon] {
+  color: #913e38;
+}
+
+@media (max-width: 43rem) {
+  .landing-registration-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .landing-registration-option + .landing-registration-option {
+    border-inline-start: 0;
+    border-top: 1px solid var(--landing-rule);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing-registration-option {
+    --registration-enter-delay: 0ms;
+  }
+
+  .landing-registration-option[data-landing-entered] > * {
+    animation: landing-registration-settle 410ms cubic-bezier(.18, .73, .27, 1) var(--registration-enter-delay) both;
+  }
+
+  .landing-registration-action svg {
+    transition: translate .15s ease-out;
+  }
+
+  .landing-registration-action:hover svg {
+    translate: .2rem;
+  }
+
+  @keyframes landing-registration-settle {
+    from { transform: translateY(.5rem); }
+    to { transform: translateY(0); }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (min-width: 43.01rem) {
+  .landing-registration-option:nth-child(2) {
+    --registration-enter-delay: 70ms;
+  }
+
+  .landing-registration-option:nth-child(3) {
+    --registration-enter-delay: 140ms;
+  }
+}
