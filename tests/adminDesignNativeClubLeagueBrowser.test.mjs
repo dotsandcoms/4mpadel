@@ -152,6 +152,13 @@ before(async () => {
                 },
             };
             const root = createRoot(document.getElementById('root'));
+            window.confirmAsOpponent = id => {
+                const report = reports.find(item => item.id === testId(id));
+                recordScore(stored.rounds.at(-1), report.fixtureId, report.sets);
+                report.status = 'approved';
+                report.revision++;
+                stored.revision++;
+            };
             window.renderFixture = (kind, tab) => {
                 mode = kind;
                 stored = blank();
@@ -412,6 +419,25 @@ test('a stale score report restarts from the current report and official revisio
         await approve(page, 'Approve score');
         await visibleText(page, '6–2, 6–3', '.ap-club-pool-layout');
         assert.deepEqual((await reportWrites(page)).map(row => [row.p_event, row.p_expected_revision, row.p_expected_season_revision]), [[63,2,4],[63,3,4]]);
+    } finally { await page.close(); }
+});
+
+test('an opponent-confirmed result replaces stale review actions and keeps organiser correction available', async () => {
+    const page = await open('reports-ready', 'club-league');
+    try {
+        await openReport(page, 'Player Alpha');
+        await page.evaluate(() => window.confirmAsOpponent(652));
+        await click(page, 'Approve score', 'dialog[open] button');
+        await visibleText(page, 'Club League changed', 'dialog[open] [role=alert]');
+        await closeAndRefreshReport(page);
+        await visibleText(page, '1 of 2 fixtures played', 'section[aria-label="Results and standings"]');
+        await visibleText(page, '6–0, 6–2', '.ap-club-pool-layout');
+        await page.waitForSelector(reportedBy('Player Charlie'));
+        assert.equal(await page.$(reportedBy('Player Alpha')), null);
+        assert.equal(await page.$(reportedBy('Player Bravo')), null);
+        assert.ok(await page.$('button[aria-label="Edit score for Player Alpha vs Player Bravo"]'));
+        assert.deepEqual((await reportWrites(page)).map(row => row.p_expected_season_revision), [4]);
+        assert.deepEqual(await writes(page), []);
     } finally { await page.close(); }
 });
 

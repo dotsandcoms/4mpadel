@@ -63,6 +63,7 @@ import VideoModal from '../components/VideoModal';
 import EventMediaGallery from '../components/EventMediaGallery';
 import PublicNativeTeamLeague from '../components/PublicNativeTeamLeague.jsx';
 import PublicClubLeagueRound from '../components/PublicClubLeagueRound.jsx';
+import { isConfirmedClubScorePublished } from '../../mobile/src/lib/club-league-score-submissions.ts';
 import { clubLeagueCalendarScope, clubLeagueHasFixture, clubLeagueSelection, isRankedinClubLeague, publicNativeClubLeagueEventId, readPublicClubLeagueRound, readPublicNativeClubLeague } from '../../mobile/src/lib/club-league-publication.ts';
 import { eventCompetitionTab, publicTeamLeagueEventId, readPublicNativeTeamLeague } from '../utils/publicNativeTeamLeague.js';
 import TeamLeagueRegistration from '../components/TeamLeagueRegistration.jsx';
@@ -740,6 +741,8 @@ const EventDetails = () => {
     const [teamLeague, setTeamLeague] = useState(null);
     const [clubArchiveRead, setClubArchiveRead] = useState(null);
     const [nativeClubRead, setNativeClubRead] = useState(null);
+    const [nativeClubRefresh, setNativeClubRefresh] = useState(null);
+    const [unconfirmedClubRefresh, setUnconfirmedClubRefresh] = useState(null);
     const [clubChoice, setClubChoice] = useState(null);
     const clubScope = useMemo(() => clubLeagueCalendarScope(event), [event]);
     const teamLeagueEventId = publicTeamLeagueEventId(event);
@@ -795,6 +798,8 @@ const EventDetails = () => {
     useEffect(() => {
         if (!teamLeagueEventId) return;
         const controller = new AbortController();
+        const confirmation = nativeClubRefresh?.eventId === nativeClubEventId ? nativeClubRefresh.confirmation : null;
+        let checkConfirmation = Boolean(confirmation);
         let pending = false;
         const refresh = async () => {
             if (pending || document.visibilityState === 'hidden') return;
@@ -805,7 +810,13 @@ const EventDetails = () => {
             ]);
             if (!controller.signal.aborted) {
                 setTeamLeague(publication);
-                setNativeClubRead({ eventId: nativeClubEventId, season: club });
+                const verified = !confirmation || isConfirmedClubScorePublished(club, confirmation);
+                if (checkConfirmation && !verified) {
+                    setUnconfirmedClubRefresh(nativeClubRefresh);
+                } else if (!club || verified) {
+                    setNativeClubRead({ eventId: nativeClubEventId, season: club });
+                }
+                checkConfirmation = false;
             }
             pending = false;
         };
@@ -817,7 +828,7 @@ const EventDetails = () => {
             window.clearInterval(timer);
             document.removeEventListener('visibilitychange', refresh);
         };
-    }, [teamLeagueEventId, nativeClubEventId]);
+    }, [teamLeagueEventId, nativeClubEventId, nativeClubRefresh]);
 
     useEffect(() => {
         if (!teamLeagueEventId) return;
@@ -4371,6 +4382,8 @@ const EventDetails = () => {
                                 clubCompetition ? <PublicClubLeagueRound round={clubCompetition} tab={currentTab}
                                     selectedRoundId={clubLink.round} selectedPoolId={clubLink.pool} matchId={clubLink.match}
                                     client={supabase} actorId={leagueActorId}
+                                    onRefreshPublic={confirmation => setNativeClubRefresh({ eventId: nativeClubEventId, confirmation })}
+                                    publicRefreshFailed={nativeClubRefresh?.eventId === nativeClubEventId && unconfirmedClubRefresh === nativeClubRefresh}
                                     onSelectRound={number => selectClubView(number)} onSelectPool={(pool, number) => selectClubView(number, pool)} />
                                 : <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5" aria-live="polite">
                                     <h2 className="font-semibold text-slate-950">{clubRegistration ? 'Club League round awaiting publication'

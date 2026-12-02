@@ -31,6 +31,7 @@ import { clubLeagueCalendarScope, clubLeagueSelection, isRankedinClubLeague, pub
 import { eventDetailTabs, fetchPublicNativeTeamLeague, nativeLeagueSection, requestedEventDetailTab, type EventDetailTab } from '@/lib/native-team-league';
 import type { LeagueSeason } from '@/lib/native-team-league-standings';
 import { readPublicLeagueRegistration, type LeagueSignupCheck } from '@/lib/team-league-registration';
+import { isConfirmedClubScorePublished, type ClubScoreConfirmationReceipt } from '@/lib/club-league-score-submissions';
 import { supabase } from '@/lib/supabase';
 import { buildEventTeams, type RankedPlayer } from '@/lib/event-teams';
 import { TeamDivisionCard, TopSeedRows } from '@/components/events/event-teams';
@@ -147,7 +148,8 @@ function EventContent() {
       setLeaguePublication({ routeId: id, season: publishedLeague });
       setLeagueSignup(signup);
       setClubRound(archivedClub);
-      setNativeClubRead(publishedClub);
+      setNativeClubRead(previous => publishedClub && previous?.eventId === publishedClub.eventId
+        && previous.revision > publishedClub.revision ? previous : publishedClub);
       const showClub = club || !!publishedClub || signup.kind === 'club';
       const publicResults = await Promise.allSettled([row.is_manual && !showClub ? fetchPublicEntries(row.id) : Promise.resolve([]), fetchEventOrganisation(row.organisation_id),
         publishedLeague || showClub ? Promise.resolve(noTournamentDraw) : fetchDrawStatus(row, requestedDrawSource), showClub ? Promise.resolve([]) : fetchEventPlayerRankings()]);
@@ -186,6 +188,11 @@ function EventContent() {
     });
     return () => { active = false; request.current++; sub.remove(); data.subscription.unsubscribe(); };
   }, [load]));
+  const refreshClubScore = useCallback(async (confirmation: ClubScoreConfirmationReceipt, signal: AbortSignal) => {
+    const fresh = await readPublicNativeClubLeague(supabase, confirmation.eventId, signal);
+    if (signal.aborted || !fresh || !isConfirmedClubScorePublished(fresh, confirmation)) return;
+    setNativeClubRead(previous => previous?.eventId === confirmation.eventId && previous.revision < fresh.revision ? fresh : previous);
+  }, []);
   useEffect(() => { if (event?.id) void trackEvent('content_view', { content_type: 'events', content_id: `event:${event.id}` }); }, [event?.id]);
   const runAction = async (action: () => Promise<unknown>) => {
     setActionError('');
@@ -326,7 +333,8 @@ function EventContent() {
         </>}
         {league && leagueSection && <NativeTeamLeague key={event.id} season={league} section={leagueSection} matchId={matchId} />}
         {showClubCompetition && clubSection && (clubCompetition
-          ? <ClubLeagueRoundView key={clubCompetition.eventId} round={clubCompetition} tab={tab} poolId={pool} roundId={roundId} matchId={matchId} />
+          ? <ClubLeagueRoundView key={clubCompetition.eventId} round={clubCompetition} tab={tab} poolId={pool} roundId={roundId} matchId={matchId}
+            onRefreshResult={refreshClubScore} />
           : loading ? <ActivityIndicator accessibilityLabel="Loading Club League" color={loadingBlue} />
             : <><Notice title={clubRegistration ? 'Club League round awaiting publication' : 'Club League archive unavailable'} />
               {clubScope && <LightButton label="View on RankedIn" onPress={() => void runAction(() => Linking.openURL(clubScope.url))} />}</>)}

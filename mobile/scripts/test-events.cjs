@@ -880,7 +880,7 @@ test('mobile Club League screens keep the chosen pool and distinguish summary sc
 });
 
 
-test('native Club League submits and corrects scores for the exact linked fixture, privately', async () => {
+test('native Club League submits, corrects, and confirms scores for the exact linked fixture', async () => {
   const { nativeReceipt, receipt: archived } = require('./fixtures/club-league-round.cjs');
   const base = load('src/lib/club-league-publication.ts', {}, { URL });
   const api = load('src/lib/club-league-score-submissions.ts', { './native-team-league-standings': leagueStandings });
@@ -892,7 +892,8 @@ test('native Club League submits and corrects scores for the exact linked fixtur
   active.pools[0].fixtures.push({ ...current, id: unrelatedId });
   const actorId = 'first-player';
   let actor = actorId, authChange, receipt = null, olderBackend = false, stale = false;
-  const reads = [], writes = [];
+  let opponentProposals = null, holdConfirmation = false, releaseConfirmation;
+  const reads = [], writes = [], confirmations = [], publicRefreshes = [];
   const roundHost = nativeHookHost(), scopeHost = nativeHookHost();
   let formHost = nativeHookHost(), selected = roundHost.hooks;
   const hooks = Object.fromEntries(Object.keys(selected).map(name => [name, (...args) => selected[name](...args)]));
@@ -910,6 +911,15 @@ test('native Club League submits and corrects scores for the exact linked fixtur
         return olderBackend ? null : session === actorId
           ? { eventId, round: 2, fixtures: [{ fixtureId: current.id, submission: receipt }] }
           : { eventId, round: null, fixtures: [] };
+      },
+      readClubScoreConfirmations: async (_client, eventId, session) => opponentProposals === null ? null
+        : { eventId, round: 2, submissions: session === actorId ? opponentProposals : [] },
+      confirmClubScoreSubmission: async (_client, eventId, session, round, proposal, signal) => {
+        confirmations.push({ eventId, session, round, proposal, signal });
+        if (stale) throw new api.ClubScoreSubmissionConflict();
+        const accepted = { eventId, round, seasonRevision: 5, submission: { ...proposal, revision: proposal.revision + 1, status: 'approved' } };
+        if (holdConfirmation) return new Promise(resolve => { releaseConfirmation = () => resolve(accepted); });
+        return accepted;
       },
       saveOwnClubScoreSubmission: async (_client, eventId, session, fixtureId, expected, sets, signal) => {
         writes.push([eventId, session, fixtureId, expected, JSON.parse(JSON.stringify(sets)), signal.aborted]);
@@ -930,7 +940,11 @@ test('native Club League submits and corrects scores for the exact linked fixtur
     './website-ui': { EventText: 'Text' },
   });
 
-  const draw = async (input = { round: season, tab: 'Draws', roundId: '1', matchId: current.id }) => {
+  const onRefreshResult = async (confirmation, signal) => {
+    publicRefreshes.push({ confirmation, signal });
+    if (publicRefreshes.length === 1) throw new Error('Public snapshot unavailable');
+  };
+  const draw = async (input = { round: season, tab: 'Draws', roundId: '1', matchId: current.id, onRefreshResult }) => {
     selected = roundHost.hooks;
     return roundHost.render(() => ClubLeagueRoundView(input));
   };
@@ -979,7 +993,8 @@ test('native Club League submits and corrects scores for the exact linked fixtur
   await flushNativeEffects();
   tree = await editor();
   assert.deepEqual(writes, [['615', actorId, current.id, 0, [[2, 6], [3, 6]], false]]);
-  assert.ok(contains(tree, 'Awaiting organiser review'));
+  assert.ok(contains(tree, 'Awaiting confirmation'));
+  assert.equal(button(tree, 'Review opponent score'), undefined);
   assert.ok(contains((await cards())[0], 'No result published'));
   assert.ok(contains((await cards())[0], base.clubLeagueFixtureBooking(current)));
 
@@ -1015,18 +1030,92 @@ test('native Club League submits and corrects scores for the exact linked fixtur
   button(tree, 'Send for review').onPress();
   await flushNativeEffects();
   assert.deepEqual(writes.at(-1), ['615', actorId, current.id, 2, [[2, 6], [3, 6]], false]);
-  assert.ok(contains(await editor(), 'Awaiting organiser review'));
+  assert.ok(contains(await editor(), 'Awaiting confirmation'));
 
-  const old = reads.at(-1).signal;
-  authChange('different-player');
-  assert.equal(old.aborted, true);
-  await flushNativeEffects();
+  const switchTo = async id => {
+    const old = reads.at(-1).signal;
+    authChange(id);
+    assert.equal(old.aborted, true);
+    await flushNativeEffects();
+    formHost.unmount();
+    formHost = nativeHookHost();
+  };
+  await switchTo('different-player');
   assert.equal(await editor(), null);
   assert.deepEqual(reads.map(({ session }) => session), [actorId, actorId, 'different-player']);
 
-  olderBackend = true;
-  authChange(actorId);
+  const first = { id: 'report-one', fixtureId: current.id, revision: 2, sets: [[6, 1], [6, 2]] };
+  const second = { id: 'report-two', fixtureId: current.id, revision: 1, sets: [[2, 6], [3, 6]] };
+  opponentProposals = [first, second];
+  await switchTo(actorId);
+  tree = await editor();
+  assert.ok(button(tree, 'Review opponent score 1'));
+  assert.ok(button(tree, 'Review opponent score 2'));
+  button(tree, 'Review opponent score 2').onPress();
+  tree = await editor();
+  assert.ok(contains(tree, 'Home · '));
+  assert.ok(contains(tree, 'North'));
+  assert.ok(contains(tree, 'East'));
+  button(tree, 'Enter a different score').onPress();
+  tree = await editor();
+  assert.ok(input(tree, 'Set 1, home score for North'));
+  assert.equal(confirmations.length, 0);
+  button(tree, 'Cancel').onPress();
+
+  tree = await editor();
+  button(tree, 'Review opponent score 2').onPress();
+  tree = await editor();
+  assert.ok(contains(tree, 'Confirming publishes this result and updates the standings.'));
+  stale = true;
+  button(tree, 'Confirm and publish score').onPress();
   await flushNativeEffects();
+  tree = await editor();
+  assert.equal(confirmations[0].proposal, second);
+  assert.equal(button(tree, 'Confirm and publish score'), undefined);
+  assert.ok(contains(tree, new api.ClubScoreSubmissionConflict().message));
+  assert.equal(publicRefreshes.length, 0);
+
+  stale = false;
+  const revised = { ...second, revision: 2, sets: [[3, 6], [4, 6]] };
+  opponentProposals = [revised];
+  button(tree, 'Reload score submissions').onPress();
+  formHost.unmount();
+  formHost = nativeHookHost();
+  tree = await editor();
+  button(tree, 'Review opponent score').onPress();
+  tree = await editor();
+  button(tree, 'Confirm and publish score').onPress();
+  await flushNativeEffects();
+  tree = await editor();
+  assert.deepEqual([confirmations[1].eventId, confirmations[1].session, confirmations[1].round], ['615', actorId, 2]);
+  assert.equal(confirmations[1].proposal, revised);
+  assert.ok(contains(tree, 'Score confirmed'));
+  assert.equal(button(tree, 'Confirm and publish score'), undefined);
+  assert.equal(publicRefreshes[0].confirmation.submission.fixtureId, current.id);
+  assert.equal(publicRefreshes[0].confirmation.seasonRevision, 5);
+  button(tree, 'Refresh result').onPress();
+  await flushNativeEffects();
+  assert.equal(publicRefreshes[1].confirmation, publicRefreshes[0].confirmation);
+  assert.ok(contains((await cards())[0], 'No result published'));
+
+  await switchTo('different-player');
+  await switchTo(actorId);
+  holdConfirmation = true;
+  tree = await editor();
+  button(tree, 'Review opponent score').onPress();
+  tree = await editor();
+  button(tree, 'Confirm and publish score').onPress();
+  await flushNativeEffects();
+  await switchTo('different-player');
+  assert.equal(confirmations[2].signal.aborted, true);
+  releaseConfirmation();
+  await flushNativeEffects();
+  assert.equal(publicRefreshes.length, 2);
+  assert.equal(await editor(), null);
+
+  olderBackend = true;
+  opponentProposals = null;
+  await switchTo(actorId);
   assert.equal(await editor(), null);
   scopeHost.unmount();
   assert.equal(reads.at(-1).signal.aborted, true);
@@ -1092,5 +1181,6 @@ test('native Club League releases stay bound to the exact Calendar event and onl
   assert.match(screen, /readPublicNativeClubLeague\(supabase, publicNativeClubLeagueEventId\(row\)\)/);
   assert.match(screen, /const clubCompetition = nativeClub \?\? archivedClubRound/);
   assert.match(screen, /roundId=\{roundId\} matchId=\{matchId\}/);
+  assert.match(screen, /isConfirmedClubScorePublished\(fresh, confirmation\)/);
   assert.match(screen, /teams: 'Players'/);
 });

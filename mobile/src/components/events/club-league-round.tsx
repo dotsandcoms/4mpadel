@@ -3,8 +3,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { StyleSheet, TextInput, View } from 'react-native';
 import { SelectField } from '@/components/select-field';
 import { clubLeagueFixtureBooking, clubLeagueFixtureScore, clubLeaguePointsLabel, clubLeagueSelection, type ClubLeagueLink, type PublicClubLeague, type ClubLeagueFixture, type NativeClubLeagueSeason } from '@/lib/club-league-publication';
-import { ClubScoreSubmissionConflict, clubScoreSets, clubScoreSubmissionStatus, readOwnClubScoreSubmissions, saveOwnClubScoreSubmission,
-  type ClubScoreSubmission, type ClubScoreSubmissions } from '@/lib/club-league-score-submissions';
+import { ClubScoreSubmissionConflict, clubScoreSets, clubScoreSubmissionStatus, confirmClubScoreSubmission,
+  readClubScoreConfirmations, readOwnClubScoreSubmissions, saveOwnClubScoreSubmission,
+  type ClubScoreConfirmationReceipt, type ClubScoreProposal, type ClubScoreSubmission, type ClubScoreSubmissions } from '@/lib/club-league-score-submissions';
 import { supabase } from '@/lib/supabase';
 import { ActionButton } from './event-ui';
 import { EventText as Text } from './website-ui';
@@ -23,9 +24,18 @@ function Fixtures({ fixtures, entries, matchId, scoreAction }: FixtureCards & { 
 }
 
 type ScoreScope = { actor: string; controller: AbortController };
-type ScoreRead = { scope: ScoreScope; receipt: ClubScoreSubmissions | null; failed: boolean };
+type ScoreRead = {
+  scope: ScoreScope;
+  receipt: ClubScoreSubmissions | null;
+  confirmation: Awaited<ReturnType<typeof readClubScoreConfirmations>>;
+  ownFailed: boolean;
+  confirmationFailed: boolean;
+};
+type RefreshResult = (confirmation: ClubScoreConfirmationReceipt, signal: AbortSignal) => Promise<void>;
 
-function ClubScoreFixtures({ season, ...props }: FixtureCards & { season: NativeClubLeagueSeason }) {
+function ClubScoreFixtures({ season, onRefreshResult, ...props }: FixtureCards & {
+  season: NativeClubLeagueSeason; onRefreshResult?: RefreshResult;
+}) {
   const [read, setRead] = useState<ScoreRead | null>(null);
   const [attempt, setAttempt] = useState(0);
   const scope = useRef<ScoreScope | null>(null);
@@ -45,9 +55,19 @@ function ClubScoreFixtures({ season, ...props }: FixtureCards & { season: Native
       const next = { actor: id, controller: new AbortController() };
       scope.current = next;
       // Supabase auth callbacks run under the auth lock. Read after they return.
-      void Promise.resolve().then(() => readOwnClubScoreSubmissions(supabase, season.eventId, id, next.controller.signal))
-        .then(receipt => { if (isCurrent(next)) setRead({ scope: next, receipt, failed: false }); })
-        .catch(() => { if (isCurrent(next)) setRead({ scope: next, receipt: null, failed: true }); });
+      void Promise.resolve().then(() => Promise.allSettled([
+        readOwnClubScoreSubmissions(supabase, season.eventId, id, next.controller.signal),
+        readClubScoreConfirmations(supabase, season.eventId, id, next.controller.signal),
+      ])).then(([own, confirmation]) => {
+        if (!isCurrent(next)) return;
+        setRead({
+          scope: next,
+          receipt: own.status === 'fulfilled' ? own.value : null,
+          confirmation: confirmation.status === 'fulfilled' ? confirmation.value : null,
+          ownFailed: own.status === 'rejected',
+          confirmationFailed: confirmation.status === 'rejected',
+        });
+      });
     };
     const { data } = supabase.auth.onAuthStateChange((_event, session) => update(session?.user.id ?? null));
     void supabase.auth.getSession().then(({ data, error }) => {
@@ -71,21 +91,27 @@ function ClubScoreFixtures({ season, ...props }: FixtureCards & { season: Native
   const activeRound = season.rounds[0];
   const receipts = new Map(current?.receipt?.round === activeRound.number
     ? current.receipt.fixtures.map(row => [row.fixtureId, row.submission]) : []);
+  const proposals = current?.confirmation?.round === activeRound.number ? current.confirmation.submissions : [];
   return <>
-    {current?.failed && <View style={styles.card}>
-      <Text accessibilityRole="alert" style={styles.error}>Could not check your score submissions.</Text>
-      <ActionButton label="Retry score submissions" secondary onPress={retry} />
+    {(current?.ownFailed || current?.confirmationFailed) && <View style={styles.card}>
+      {current.ownFailed && <Text accessibilityRole="alert" style={styles.error}>Could not check your score submissions.</Text>}
+      {current.confirmationFailed && <Text accessibilityRole="alert" style={styles.error}>Could not check opponent scores.</Text>}
+      <ActionButton label="Retry match scores" secondary onPress={retry} />
     </View>}
     <Fixtures {...props} scoreAction={fixture => {
-      if (!current || !receipts.has(fixture.id)) return null;
+      if (!current) return null;
       const submission = receipts.get(fixture.id) ?? null;
-      const editable = activeRound.state === 'published' && fixture.status === 'unplayed'
+      const currentFixture = activeRound.state === 'published' && fixture.status === 'unplayed';
+      const editable = currentFixture && receipts.has(fixture.id)
         && (!submission || submission.status === 'pending' || submission.status === 'declined');
-      if (!editable && !submission) return null;
+      const offered = currentFixture ? proposals.filter(proposal => proposal.fixtureId === fixture.id) : [];
+      if (!editable && !submission && !offered.length) return null;
       const owner = current.scope;
       return <FixtureScoreSubmission key={owner.actor + ':' + fixture.id}
         home={props.entries.get(fixture.homeId) ?? 'Home'} away={props.entries.get(fixture.awayId) ?? 'Away'}
-        submission={submission} editable={editable} scopeSignal={owner.controller.signal} onReload={retry}
+        submission={submission} editable={editable} proposals={offered} scopeSignal={owner.controller.signal} onReload={retry}
+        onConfirm={(proposal, signal) => confirmClubScoreSubmission(supabase, season.eventId, owner.actor, activeRound.number, proposal, signal)}
+        onRefreshResult={onRefreshResult}
         onSave={async (sets, signal) => {
           const saved = await saveOwnClubScoreSubmission(supabase, season.eventId, owner.actor, fixture.id, submission?.revision ?? 0, sets, signal);
           if (signal.aborted || !isCurrent(owner)) return;
@@ -102,17 +128,22 @@ function ClubScoreFixtures({ season, ...props }: FixtureCards & { season: Native
 const scoreText = (sets: number[][]) => sets.map(([home, away]) => `${home}–${away}`).join(' · ');
 const emptySet = () => ['', ''];
 
-function FixtureScoreSubmission({ home, away, submission, editable, scopeSignal, onSave, onReload }: {
+function FixtureScoreSubmission({ home, away, submission, editable, proposals, scopeSignal, onSave, onReload, onConfirm, onRefreshResult }: {
   home: string;
   away: string;
   submission: ClubScoreSubmission | null;
   editable: boolean;
+  proposals: ClubScoreProposal[];
   scopeSignal: AbortSignal;
   onSave: (sets: number[][], signal: AbortSignal) => Promise<void>;
   onReload: () => void;
+  onConfirm: (proposal: ClubScoreProposal, signal: AbortSignal) => Promise<ClubScoreConfirmationReceipt>;
+  onRefreshResult?: RefreshResult;
 }) {
   const [draft, setDraft] = useState<string[][] | null>(null);
   const [reviewed, setReviewed] = useState<number[][] | null>(null);
+  const [selected, setSelected] = useState<ClubScoreProposal | null>(null);
+  const [confirmed, setConfirmed] = useState<ClubScoreConfirmationReceipt | null>(null);
   const [busy, setBusy] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
   const [error, setError] = useState('');
@@ -120,33 +151,28 @@ function FixtureScoreSubmission({ home, away, submission, editable, scopeSignal,
   useEffect(() => () => operation.current?.abort(), []);
 
   const open = () => {
-    if (scopeSignal.aborted) return;
+    if (scopeSignal.aborted || !editable || operation.current || needsReload) return;
+    setSelected(null);
     const values = submission?.sets.map(row => row.map(String)) ?? [];
     while (values.length < 3) values.push(emptySet());
     setDraft(values);
     setReviewed(null);
     setError('');
   };
-  const send = async () => {
-    if (scopeSignal.aborted || operation.current || !editable || !draft || needsReload) return;
-    if (!reviewed) {
-      try { setReviewed(clubScoreSets(draft)); setError(''); }
-      catch (failure) { setError(failure instanceof Error ? failure.message : 'Check the completed sets.'); }
-      return;
-    }
+  const run = async (action: (signal: AbortSignal) => Promise<void>) => {
+    if (scopeSignal.aborted || operation.current) return;
     const controller = new AbortController();
     const abort = () => controller.abort();
     scopeSignal.addEventListener('abort', abort, { once: true });
     operation.current = controller;
     setBusy(true);
     try {
-      await onSave(reviewed, controller.signal);
-      if (!controller.signal.aborted) { setDraft(null); setReviewed(null); }
+      await action(controller.signal);
     } catch (failure) {
       if (!controller.signal.aborted) {
         setNeedsReload(true);
         setError(failure instanceof ClubScoreSubmissionConflict ? failure.message
-          : 'Could not confirm your submission. Reload to check whether the score was saved.');
+          : 'Could not verify the action. Reload to check whether the score was saved.');
       }
     } finally {
       scopeSignal.removeEventListener('abort', abort);
@@ -155,21 +181,61 @@ function FixtureScoreSubmission({ home, away, submission, editable, scopeSignal,
     }
   };
 
+  const refresh = async (confirmation: ClubScoreConfirmationReceipt, signal: AbortSignal) => {
+    // The score is already official. A failed refresh must not offer to confirm it again.
+    try { await onRefreshResult?.(confirmation, signal); } catch { /* The player can retry the public reload. */ }
+  };
+  const save = () => {
+    if (scopeSignal.aborted || operation.current || needsReload || !editable || !draft) return;
+    if (!reviewed) {
+      try { setReviewed(clubScoreSets(draft)); setError(''); }
+      catch (failure) { setError(failure instanceof Error ? failure.message : 'Check the completed sets.'); }
+      return;
+    }
+    void run(async signal => {
+      await onSave(reviewed, signal);
+      if (!signal.aborted) { setDraft(null); setReviewed(null); }
+    });
+  };
+  const confirm = () => {
+    if (needsReload || !selected || !proposals.includes(selected)) return;
+    void run(async signal => {
+      const receipt = await onConfirm(selected, signal);
+      if (signal.aborted) return;
+      setConfirmed(receipt);
+      setSelected(null);
+      await refresh(receipt, signal);
+    });
+  };
+  const choose = (proposal: ClubScoreProposal) => {
+    if (scopeSignal.aborted || operation.current || needsReload) return;
+    setSelected(proposal);
+    setError('');
+  };
+  const cancel = () => {
+    setSelected(null); setDraft(null); setReviewed(null); setError('');
+  };
+  const form = selected?.sets ?? (editable ? reviewed ?? draft : null);
+  const check = !!(reviewed || selected);
+
   return <View style={styles.submission}>
-    {submission && <View accessibilityLiveRegion="polite">
+    {submission && !confirmed && <View accessibilityLiveRegion="polite">
       <Text style={styles.name}>{clubScoreSubmissionStatus(submission.status)}</Text>
       <Text style={styles.detail}>Your submission · {scoreText(submission.sets)}</Text>
     </View>}
-    {editable && (draft ? <>
-      <Text accessibilityRole="header" style={styles.name}>{reviewed ? 'Review match score' : 'Enter completed sets'}</Text>
+    {confirmed ? <>
+      <Text accessibilityLiveRegion="polite" style={styles.name}>Score confirmed</Text>
+      <ActionButton label="Refresh result" secondary busy={busy} onPress={() => void run(signal => refresh(confirmed, signal))} />
+    </> : form ? <>
+      <Text accessibilityRole="header" style={styles.name}>{selected ? 'Review opponent score' : check ? 'Review match score' : 'Enter completed sets'}</Text>
       <View style={styles.scoreRow}>
         <Text style={styles.setLabel}>Set</Text>
         <Text style={styles.scoreSide}>Home · {home}</Text>
         <Text style={styles.scoreSide}>Away · {away}</Text>
       </View>
-      {(reviewed ?? draft).map((set, index) => <View key={index} style={styles.scoreRow}>
+      {form.map((set, index) => <View key={index} style={styles.scoreRow}>
         <Text style={styles.setLabel}>{index + 1}</Text>
-        {[home, away].map((name, side) => reviewed ? <Text key={side} style={styles.scoreValue}>{set[side]}</Text>
+        {[home, away].map((name, side) => check ? <Text key={side} style={styles.scoreValue}>{set[side]}</Text>
           : <TextInput key={side} style={styles.scoreInput} value={String(set[side])} inputMode="numeric"
             accessibilityLabel={`Set ${index + 1}, ${side === 0 ? 'home' : 'away'} score for ${name}`}
             editable={!busy && !needsReload} maxLength={5}
@@ -179,21 +245,32 @@ function FixtureScoreSubmission({ home, away, submission, editable, scopeSignal,
               setError('');
             }} />)}
       </View>)}
-      {!reviewed && <Text style={styles.detail}>Leave the third set blank if it was unnecessary.</Text>}
-      {reviewed && <Text style={styles.detail}>The organiser will review these scores before publishing the result.</Text>}
+      {!check && <Text style={styles.detail}>Leave the third set blank if it was unnecessary.</Text>}
+      {reviewed && <Text style={styles.detail}>Your submission will be checked before this result is published.</Text>}
+      {selected && <Text style={styles.detail}>Confirming publishes this result and updates the standings.</Text>}
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-      {needsReload ? <ActionButton label="Reload score submissions" busy={busy} onPress={onReload} /> : <>
-        <ActionButton label={reviewed ? 'Send for review' : 'Review score'} busy={busy} onPress={() => void send()} />
+      {needsReload ? <ActionButton label="Reload score submissions" busy={busy} onPress={onReload} /> : selected ? <>
+        <ActionButton label="Confirm and publish score" busy={busy} onPress={confirm} />
+        {editable && <ActionButton label="Enter a different score" secondary disabled={busy} onPress={open} />}
+      </> : <>
+        <ActionButton label={reviewed ? 'Send for review' : 'Review score'} busy={busy} onPress={save} />
         {reviewed && <ActionButton label="Edit score" secondary disabled={busy} onPress={() => setReviewed(null)} />}
       </>}
-      <ActionButton label="Cancel" secondary disabled={busy} onPress={() => { setDraft(null); setReviewed(null); }} />
-    </> : needsReload ? <ActionButton label="Reload score submissions" secondary onPress={onReload} />
-      : <ActionButton secondary label={submission ? 'Correct score' : 'Submit match score'} onPress={open} />)}
+      <ActionButton label="Cancel" secondary disabled={busy} onPress={cancel} />
+    </> : needsReload ? <ActionButton label="Reload score submissions" secondary onPress={onReload} /> : <>
+      {proposals.map((proposal, index) => <View key={proposal.id} style={styles.proposal}>
+        <Text style={styles.detail}>Opponent report · {scoreText(proposal.sets)}</Text>
+        <ActionButton label={proposals.length === 1 ? 'Review opponent score' : `Review opponent score ${index + 1}`}
+          secondary onPress={() => choose(proposal)} />
+      </View>)}
+      {editable && <ActionButton secondary label={submission ? 'Correct score' : 'Submit match score'} onPress={open} />}
+    </>}
   </View>;
 }
 
-export function ClubLeagueRoundView({ round, tab, poolId, roundId, matchId }: {
+export function ClubLeagueRoundView({ round, tab, poolId, roundId, matchId, onRefreshResult }: {
   round: PublicClubLeague; tab: 'Players' | 'Draws' | 'Results'; poolId?: string; roundId?: string; matchId?: string;
+  onRefreshResult?: RefreshResult;
 }) {
   const request = JSON.stringify([roundId, poolId, matchId]);
   const [choice, setChoice] = useState<{ request: string; round?: string; pool?: string } | null>(null);
@@ -219,7 +296,7 @@ export function ClubLeagueRoundView({ round, tab, poolId, roundId, matchId }: {
       {entry.players.map((player, index) => <Text key={player.id ?? player.providerId ?? index} style={styles.detail}>{player.name}</Text>)}
     </View>)}
     {tab === 'Draws' && (round.source === 'native' && round.rounds[0].number === roundNumber
-      ? <ClubScoreFixtures season={round} fixtures={pool.fixtures} entries={entries} matchId={highlighted} />
+      ? <ClubScoreFixtures season={round} fixtures={pool.fixtures} entries={entries} matchId={highlighted} onRefreshResult={onRefreshResult} />
       : <Fixtures fixtures={pool.fixtures} entries={entries} matchId={highlighted} />)}
     {tab === 'Results' && <>
       {[...pool.standings].sort((a, b) => a.position - b.position).map(row => {
@@ -244,6 +321,7 @@ const styles = StyleSheet.create({
   name: { color: brand.premium, fontSize: 15, fontWeight: '600' },
   detail: { color: brand.muted, fontSize: 13, lineHeight: 19 },
   submission: { borderTopWidth: 1, borderColor: brand.edge, marginTop: 10, paddingTop: 10, gap: 8 },
+  proposal: { gap: 4 },
   scoreRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   setLabel: { color: brand.muted, width: 27, fontSize: 13, textAlign: 'center' },
   scoreSide: { color: brand.muted, flex: 1, fontSize: 12, textAlign: 'center' },

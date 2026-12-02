@@ -212,11 +212,13 @@ The isolated rehearsal generated 60 fixtures from 24 pairs across four pools. Po
 
 ### Player score reports
 
-Rostered players can submit completed sets for their own fixture on the website or app, including when they arrive from My Schedule. They can correct a pending or returned report. New Admin shows pending reports across the current round’s pools under Results and standings. An authorised organiser can approve the reviewed score to publish the result and update standings, or return it for correction. The existing manual scoring route remains available. A manual result or a completed round closes the pending reports for that fixture. The reports are private to the submitting player and the authorised organiser, and the existing public fixture displays only its official result. [RankedIn player score reporting](https://rankedin.ladesk.com/939096-5101-How-players-can-enter-results-for-Club-League)
+Rostered players can submit completed sets for their own fixture on the website or app, including when they arrive from My Schedule. They can correct a pending or returned report. A player on the opposing side can review and confirm an exact report to publish the official result and update standings. If the score differs, they can submit their own. Members of the reporting side cannot confirm their own side’s reports. Opponents see the scores offered for their fixture, and New Admin shows the named reports across the current round’s pools. Organisers can approve, return, or record and correct an official score directly. Posting an official result or completing the round closes competing pending reports. Public results show the official score. [RankedIn player score reporting](https://rankedin.ladesk.com/939096-5101-How-players-can-enter-results-for-Club-League)
 
 Disposable PostgreSQL verified fixture and organisation scope, concurrent reports, correction and approval revisions, and an official result being recorded once. Chromium checked the player form and organiser queue, changed accounts, completed rounds, and the published result at phone width. The tournament rehearsal and push audience and receipt checks also passed. The full suites passed 1,483 web tests and 946 app tests. Website and New Admin builds and iOS and Android bundles succeeded.
 
-Opponent confirmation, player-proposed match times and self-service entry requests remain cutover work.
+The opponent-confirmation rehearsal verified competing scores, opposing-entry permissions, booking preservation, and concurrent confirmations from players and organisers. The first verified decision recorded one official result. The website and app can refresh a delayed public result with a read-only request. The full suites passed 1,490 web tests and 946 app tests, and all four local builds succeeded.
+
+Player-proposed match times and self-service entry requests remain cutover work.
 
 ## Open work before cutover
 
