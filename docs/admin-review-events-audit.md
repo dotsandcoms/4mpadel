@@ -110,11 +110,19 @@ New Admin reads both versions of the verified receipt-transfer records. Registra
 
 ## Historical team leagues
 
-The public KitKat league page can serve the full 2026 season from 4M, including its rosters, standings, fixture aggregates and individual set scores. The pilot checks the released league and pool, all seven rounds, exact team identities, every fixture and all released games. The read-only source run produced eight teams and standings, 99 roster entries, 28 fixtures and 112 games. A disposable PostgreSQL transaction saved and read that exact edition through the worker lease and public API, then rolled it back. Chromium exercised both the saved route without provider calls and the fallback before an edition exists. Native league creation, team and captain management, line-ups, schedule publication, score entry and league awards remain open. [RankedIn team league workflow](https://rankedin.ladesk.com/640247-6-Team-League-)
+The public KitKat league page can serve the full 2026 season from 4M, including its rosters, standings, fixture aggregates and individual set scores. The pilot checks the released league and pool, all seven rounds, exact team identities, every fixture and all released games. The read-only source run produced eight teams and standings, 99 roster entries, 28 fixtures and 112 games. A disposable PostgreSQL transaction saved and read that exact edition through the worker lease and public API, then rolled it back. Chromium exercised both the saved route without provider calls and the fallback before an edition exists. [RankedIn team league workflow](https://rankedin.ladesk.com/640247-6-Team-League-)
 
 ```sh
 RANKEDIN_HISTORY_DRY_RUN=true RANKEDIN_HISTORY_PILOT_TARGETS=team-league-publication:940:12616 node scripts/syncRankedinHistory.mjs
 ```
+
+## Running a new team league in 4M
+
+The organisation host list can start a team league in the existing event builder and reopen its own draft in the Team league workspace. A season uses one round robin. Approved organisation owners and admins or platform Calendar administrators can manage exact approved 4M rosters and captains, choose the number of doubles games and configure league table points. The organiser can fill the draft from the first round, round interval and available courts, edit individual slots, then review and publish. Fixtures, schedules, line-ups and scores use the selected event and reviewed season revision.
+
+The public Calendar event opens Teams, Fixtures and Standings after a league is published. Visitors can review court and SAST start times and expand a result to see the line-ups and set scores. A completed season displays its final standings. The public API withholds drafts, hidden or cancelled events and events with restricted registration.
+
+The disposable native league rehearsal completed 8 teams, 7 rounds, 28 fixtures and 112 doubles games. It checked roster authority, stale revisions, same-time court and team conflicts, score correction before completion and the final anonymous receipt. Chromium exercised the organiser creation shortcut, the setup-to-completion workflow, hidden organisation drafts, cross-organisation denial and the public event sections at phone width.
 
 ## Push broadcast delivery
 
@@ -122,9 +130,11 @@ On 1 December 2026, read-only production telemetry showed that the minute schedu
 
 The local worker continues to process queued broadcasts after a tournament refresh error and retains the reviewed event destination in the provider payload. The database now matches recipient addresses during queue expansion the same way it does in audience review. It serialises terminal receipts for the same notification so the Admin history updates once all relevant devices finish. Fresh broadcasts about completed events appear unread in current and legacy inboxes and count toward the app badge under the existing 14-day announcement policy. Synthetic browser, worker, app and PostgreSQL checks cover the workflow through the provider receipt and opening the reviewed destination.
 
+Unfiltered event broadcasts can now select approved players from a published native league roster. The resolver uses the same public calendar checks as the league page, deduplicates with existing audience sources and rechecks the audience at send time. The disposable test created four inbox entries and queued two eligible recipients. Draft, restricted and unapproved records were excluded.
+
 The hosted worker and the three additive push migrations need a coordinated release and an authorised device check. No test broadcast went to a real account.
 
-The latest local run passed 1,353 web tests and 904 mobile tests. The dedicated Admin Vite entry built locally. iOS and Android bundle exports passed on the preceding revision of the unchanged mobile source. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, player and team league archives, data API grants, broadcast audience selection and concurrent receipts. The browser run used Chromium Headless Shell with a test-only Web Crypto setup on synthetic fixture origins.
+The current source passed all 1,363 web cases across the full run and browser retries, plus 904 mobile tests. The first web run had 16 Chromium protocol or selector timeouts. Fourteen passed on the serial retry and the remaining two passed in isolation. The dedicated Admin Vite entry built locally. iOS and Android bundle exports passed on the preceding revision of the unchanged mobile source. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, database access, push audience selection and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
 
 ## Open work before cutover
 
@@ -134,4 +144,5 @@ The latest local run passed 1,353 web tests and 904 mobile tests. The dedicated 
 | Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placement and ranking records by provider ID and verify the public points sheet across web and mobile. |
 | Finance and registrations | Verify transferred receipt attribution, the current-main partner checkout, saved-banking review and subaccount routing against approved test services before release. |
 | Other admin modules | Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
-| Provider migration | Populate and reconcile verified publications and entry lists event by event in an approved environment. Rehearse a complete native event with web and app participants. Reconcile player-history coverage against the original source. Archive Club League separately, bring future team league operations into 4M, and continue migrating upcoming player activity and live ranking feeds. |
+| Provider migration | Populate and reconcile verified publications and entry lists event by event in an approved environment. Rehearse a complete native event with web and app participants. Reconcile player-history coverage against the original source. Archive Club League separately and continue migrating upcoming player activity and live ranking feeds. |
+| Team leagues | Add player self-registration, delegated captain line-ups before matches, multi-pool leagues, overlapping time-block checks, official SAPA ranking awards and dedicated mobile app league sections. Rehearse the hosted organiser and public flow after deployment. |
