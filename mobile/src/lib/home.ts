@@ -449,6 +449,7 @@ export async function fetchHappeningNow(strict = false): Promise<CalendarEvent[]
       .select(CALENDAR_FIELDS)
       .neq('is_visible', false)
       .or('sanction_status.eq.approved,sanction_status.is.null')
+      .or('event_status.is.null,event_status.not.in.(cancelled,canceled)')
       .lte('start_date', date)
       .or(`end_date.gte.${date},and(end_date.is.null,start_date.gte.${date})`)
       .order('start_date', { ascending: false })
