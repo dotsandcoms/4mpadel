@@ -90,7 +90,7 @@ export async function discoverAdminLeague(context) {
 
 const fixtureRows = round => round.pools.flatMap(pool => pool.fixtures);
 const scoreReportsChanged = () => new Error('The Club League changed. Refresh the round to show current score reports.', { cause: 'club-season-changed' });
-const reportsUnavailable = error => ['PGRST202', '42883'].includes(error?.code);
+const endpointUnavailable = error => ['PGRST202', '42883'].includes(error?.code);
 const pendingReport = report => validUuid(report?.id) && validUuid(report.fixtureId)
   && Number.isSafeInteger(report.revision) && report.revision >= 1 && report.status === 'pending'
   && named(report.playerName) && getTeamLeagueGameResult(report.sets);
@@ -104,7 +104,7 @@ export async function loadClubScoreSubmissions(context, season) {
   if (signal) request = request.abortSignal(signal);
   const { data, error } = await request;
   check();
-  if (reportsUnavailable(error)) return null;
+  if (endpointUnavailable(error)) return null;
   if (error?.code === '40001') throw scoreReportsChanged();
   if (error) throw new Error(error.message || 'Score reports could not be loaded.');
   if (data?.eventId !== season.eventId || !Number.isSafeInteger(data.revision)
@@ -155,6 +155,84 @@ export async function reviewClubScoreSubmission(context, season, report, decisio
         ? fixture.status !== 'played' || !same(setsOf(fixture), report.sets)
         : fixture.status !== 'unplayed'))) {
     throw new Error('The official round could not be refreshed after review.');
+  }
+  return refreshed;
+}
+
+const proposalsChanged = () => new Error('The Club League booking or proposed time changed. Refresh the round.', { cause: 'club-season-changed' });
+const validProposal = proposal => validUuid(proposal?.fixtureId) && Number.isSafeInteger(proposal.revision) && proposal.revision > 0
+  && ['pending', 'agreed'].includes(proposal.status) && ['home', 'away'].includes(proposal.side)
+  && typeof proposal.startsAt === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:\d\d)$/.test(proposal.startsAt)
+  && Number.isFinite(Date.parse(proposal.startsAt));
+
+export async function loadClubTimeProposals(context, season) {
+  const check = await verifyNativeLeagueActor(context);
+  const { client, event, signal } = context;
+  const round = season.rounds.at(-1);
+  if (round?.state !== 'published' || season.eventId !== String(event.id)) throw proposalsChanged();
+  let request = client.rpc('get_native_club_time_proposals', { p_event: event.id });
+  if (signal) request = request.abortSignal(signal);
+  const { data, error } = await request;
+  check();
+  if (endpointUnavailable(error)) return null;
+  if (error?.code === '40001') throw proposalsChanged();
+  if (error) throw new Error(error.message || 'Proposed match times could not be loaded.');
+  if (data?.eventId !== season.eventId || !Number.isSafeInteger(data.seasonRevision) || !Array.isArray(data.proposals)) {
+    throw new Error('The proposed match times could not be verified for this event.');
+  }
+  if (data.seasonRevision !== season.revision) throw proposalsChanged();
+  if (data.round === null && data.proposals.length === 0) return null;
+  if (data.round !== round.number) throw proposalsChanged();
+  const eligible = new Set(fixtureRows(round).filter(fixture => fixture.status === 'unplayed').map(fixture => fixture.id));
+  const seen = new Set();
+  for (const proposal of data.proposals) {
+    if (!validProposal(proposal) || !eligible.has(proposal.fixtureId) || seen.has(proposal.fixtureId)) {
+      throw new Error('A proposed match time could not be verified for a fixture in this round.');
+    }
+    seen.add(proposal.fixtureId);
+  }
+  return data.proposals;
+}
+
+export function reviewClubProposedBooking(input, round, event) {
+  if (!input.starts || !input.court.trim() || !input.duration) throw new Error('Enter a start time, court and duration.');
+  const rows = fixtureRows(round).map(fixture => fixture.id === input.id ? input : leagueScheduleRow(fixture));
+  const booking = checkedClubBookings(rows, round, event).find(item => item.id === input.id);
+  if (!booking) throw proposalsChanged();
+  return booking;
+}
+
+export async function bookClubTimeProposal(context, season, proposal, input, onAttempt) {
+  const check = await verifyNativeLeagueActor(context);
+  const { client, event } = context;
+  const round = season.rounds.at(-1);
+  const original = round?.state === 'published' && fixtureRows(round).find(fixture => fixture.id === proposal?.fixtureId && fixture.status === 'unplayed');
+  if (!validProposal(proposal) || proposal.fixtureId !== input.id || season.eventId !== String(event.id) || round?.state !== 'published'
+      || !original) {
+    throw proposalsChanged();
+  }
+  const booking = reviewClubProposedBooking(input, round, event);
+  const matchesBooking = receipt => receipt?.court === booking.court && receipt.durationMinutes === booking.durationMinutes
+    && Date.parse(receipt.startsAt) === Date.parse(booking.startsAt);
+  const revision = season.revision + Number(!matchesBooking(original));
+  onAttempt();
+  const { data, error } = await client.rpc('book_native_club_time_proposal', {
+    p_event: event.id, p_fixture: proposal.fixtureId, p_expected_revision: proposal.revision,
+    p_expected_season_revision: season.revision, p_starts_at: booking.startsAt,
+    p_court: booking.court, p_duration_minutes: booking.durationMinutes,
+  });
+  check();
+  if (error?.code === '40001') throw proposalsChanged();
+  if (error) throw new Error(error.message || 'The court booking could not be confirmed.');
+  if (data?.eventId !== season.eventId || data.round !== round.number || data.fixtureId !== proposal.fixtureId
+      || data.seasonRevision !== revision || data.proposalRevision !== proposal.revision + 1 || !matchesBooking(data)) {
+    throw new Error('The court booking receipt could not be verified.');
+  }
+  const { season: refreshed } = await loadClubLeague(context);
+  const refreshedRound = refreshed?.rounds.find(item => item.number === round.number);
+  const fixture = refreshedRound && fixtureRows(refreshedRound).find(item => item.id === proposal.fixtureId);
+  if (!fixture || refreshed.revision < data.seasonRevision || (refreshed.revision === data.seasonRevision && !matchesBooking(fixture))) {
+    throw new Error('The official round could not be refreshed after booking.');
   }
   return refreshed;
 }
@@ -219,18 +297,20 @@ export function reviewClubSetup(pools, promote, playersPerEntry) {
   return { promoteCount, pools: setupOf({ pools: pools.map(pool => ({ ...pool, name: pool.name.trim() })) }) };
 }
 
-export function reviewClubBookings(rows, round, event) {
-  const fixtures = fixtureRows(round);
-  const byId = new Map(fixtures.map(fixture => [fixture.id, fixture]));
-  const checked = reviewedFixtureSchedule(rows, {
-    fixtures: fixtures.map(fixture => ({ ...fixture, homeTeamId: fixture.homeId, awayTeamId: fixture.awayId })),
+function checkedClubBookings(rows, round, event) {
+  return reviewedFixtureSchedule(rows, {
+    fixtures: fixtureRows(round).map(fixture => ({ ...fixture, homeTeamId: fixture.homeId, awayTeamId: fixture.awayId })),
     teams: round.pools.flatMap(pool => pool.entries),
-  }, { ...event, end_date: event.end_date || event.start_date });
-  return checked.filter(row => {
+  }, { ...event, end_date: event.end_date || event.start_date }).map(row => ({ ...row, durationMinutes: row.durationMinutes ?? null }));
+}
+
+export function reviewClubBookings(rows, round, event) {
+  const byId = new Map(fixtureRows(round).map(fixture => [fixture.id, fixture]));
+  return checkedClubBookings(rows, round, event).filter(row => {
     const original = byId.get(row.id);
     return (row.startsAt ? Date.parse(row.startsAt) !== Date.parse(original.startsAt) : original.startsAt)
       || (row.court ?? null) !== (original.court ?? null) || (row.durationMinutes ?? null) !== (original.durationMinutes ?? null);
-  }).map(row => ({ ...row, durationMinutes: row.durationMinutes ?? null }));
+  });
 }
 
 export function fillClubBookings(fixtures, rows, { date, time, court, minutes }) {

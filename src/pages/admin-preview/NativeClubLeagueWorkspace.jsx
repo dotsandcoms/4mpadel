@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Plus } from 'lucide-react';
 import EventPlayerSearch from './EventPlayerSearch.jsx';
 import { findTeamLeaguePlayers, leagueScheduleRow } from './nativeTeamLeague.js';
-import { fillClubBookings, loadClubScoreSubmissions, reviewClubBookings, reviewClubScore,
+import { bookClubTimeProposal, fillClubBookings, loadClubScoreSubmissions, loadClubTimeProposals, reviewClubBookings, reviewClubProposedBooking, reviewClubScore,
   reviewClubScoreSubmission, reviewClubSetup, saveClubLeague } from './nativeClubLeague.js';
 import { useEventOperation } from './useEventOperation.js';
 import './NativeTeamLeagueWorkspace.css';
@@ -14,6 +14,12 @@ const southAfricaTime = new Intl.DateTimeFormat('en-ZA', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg',
 });
 const fixturesOf = round => round.pools.flatMap(pool => pool.fixtures);
+const fixtureDetailsFor = round => new Map(round.pools.flatMap(pool => {
+  const names = new Map(pool.entries.map(entry => [entry.id, entry.name]));
+  return pool.fixtures.map(fixture => [fixture.id, {
+    match: `${names.get(fixture.homeId)} vs ${names.get(fixture.awayId)}`, pool: pool.name,
+  }]);
+}));
 const roundDefaults = { number: 1, state: 'draft', pools: [] };
 const panelFor = (season, action) => {
   if (action === 'save_setup') return 'fixtures';
@@ -143,7 +149,45 @@ function BatchBooking({ event, pool, rows, apply }) {
   </details>;
 }
 
-function ClubFixtures({ round, event, rows, setRows, dirty, setupDirty, current, pool, onSelect, review, onSetup }) {
+function ClubTimeProposals({ context, season, round, review, onReload }) {
+  const [request, setRequest] = useState(0);
+  const [view, setView] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const show = state => { if (!controller.signal.aborted) setView({ context, season, request, ...state }); };
+    loadClubTimeProposals({ ...context, signal: controller.signal }, season)
+      .then(proposals => show({ proposals }))
+      .catch(error => show({ error }));
+    return () => controller.abort();
+  }, [context, season, request]);
+  const loaded = view?.season === season && view.context === context && view.request === request ? view : null;
+  if (!loaded) return <p role="status">Checking proposed match times…</p>;
+  if (loaded.proposals === null) return null;
+  const reloadRound = loaded.error?.cause === 'club-season-changed';
+  const fixtures = fixtureDetailsFor(round);
+  return <section className="ap-league-planner" aria-label="Proposed match times">
+    <div className="ap-club-report-heading"><h4>Proposed match times</h4>
+      <button type="button" className="ap-secondary" onClick={reloadRound ? onReload : () => setRequest(value => value + 1)}>
+        {reloadRound ? 'Refresh round' : loaded.error ? 'Retry proposed times' : 'Refresh proposed times'}
+      </button>
+    </div>
+    {loaded.error ? <p role="alert">{loaded.error.message}</p>
+      : !loaded.proposals.length ? <p>No proposed times waiting for a court.</p>
+        : <ul className="ap-club-entries">{loaded.proposals.map(proposal => {
+          const { match, pool } = fixtures.get(proposal.fixtureId);
+          return <li key={proposal.fixtureId}>
+            <div><strong>{match}</strong><p>{southAfricaTime.format(new Date(proposal.startsAt))} SAST</p>
+              <small>{pool} · {proposal.status === 'agreed' ? 'Time agreed · court pending' : 'Awaiting opponents'}</small></div>
+            <button type="button" className="ap-secondary" aria-label={`Review booking for ${match}`}
+              onClick={() => review({ action: 'book_time_proposal', title: 'Review proposed booking', proposal, match, pool })}>
+              Review booking
+            </button>
+          </li>;
+        })}</ul>}
+  </section>;
+}
+
+function ClubFixtures({ context, season, round, event, rows, setRows, dirty, setupDirty, current, pool, onSelect, review, onSetup, onReload }) {
   const [error, setError] = useState('');
   const allFixtures = fixturesOf(round), hasFixtures = allFixtures.length > 0;
   const editable = current && round.state !== 'completed';
@@ -173,6 +217,8 @@ function ClubFixtures({ round, event, rows, setRows, dirty, setupDirty, current,
   }
   return <section className="ap-section ap-league-panel" aria-label="Fixtures and schedule">
     <header><div><h3>Fixtures and schedule</h3><p>{hasFixtures ? 'Book courts in South Africa time, or leave fixtures open for players to arrange.' : 'Generate one round robin in each saved pool.'}</p></div></header>
+    {current && round.state === 'published' && <ClubTimeProposals context={context} season={season} round={round}
+      review={review} onReload={onReload}/>}
     {setupDirty && <p>Review and save pool setup before generating fixtures.</p>}
     {hasFixtures && <div className="ap-club-pool-layout">
       <PoolSelector pools={round.pools} selected={pool?.id} onSelect={onSelect}/>
@@ -235,12 +281,7 @@ function ClubScoreReports({ context, season, round, review, onReload }) {
   if (!loaded) return <p role="status">Checking score reports…</p>;
   if (loaded.reports === null) return null;
   const reloadRound = loaded.error?.cause === 'club-season-changed';
-  const fixtures = new Map(round.pools.flatMap(pool => {
-    const names = new Map(pool.entries.map(entry => [entry.id, entry.name]));
-    return pool.fixtures.map(fixture => [fixture.id, {
-      match: `${names.get(fixture.homeId)} vs ${names.get(fixture.awayId)}`, pool: pool.name,
-    }]);
-  }));
+  const fixtures = fixtureDetailsFor(round);
   return <section className="ap-league-planner ap-club-score-reports" aria-label="Pending score reports">
     <div className="ap-club-report-heading"><h4>Pending score reports</h4>
       <button type="button" className="ap-secondary" onClick={reloadRound ? onReload : () => setRequest(value => value + 1)}>
@@ -311,16 +352,27 @@ function ClubResults({ context, season, round, current, pool, onSelect, review, 
 function ClubReview({ context, session, season, review, onSaved, onClose }) {
   const titleId = useId(), saved = useRef(false);
   const [scores, setScores] = useState(() => review.fixture?.sets?.map(set => [String(set.home), String(set.away)]) ?? [['', ''], ['', '']]);
+  const [booking, setBooking] = useState(() => {
+    if (!review.proposal) return null;
+    const fixture = fixturesOf(season.rounds.at(-1)).find(item => item.id === review.proposal.fixtureId);
+    return leagueScheduleRow({ ...fixture, id: review.proposal.fixtureId, startsAt: review.proposal.startsAt, durationMinutes: fixture?.durationMinutes ?? 60 });
+  });
   const [validated, setValidated] = useState(null), [validation, setValidation] = useState('');
   const [decision, setDecision] = useState(null);
   const { bindDialog, busy, error, result, close, run } = useEventOperation({
-    ...context, session, onSaved: value => { saved.current = true; onSaved(value, review.action); },
+    ...context, session, onSaved: value => { saved.current = true; onSaved(value, review.action, review.proposal?.fixtureId); },
     onClose: change => onClose(change.refresh && !saved.current),
   });
   function submit(event) {
     event.preventDefault();
     if (review.submission) {
       reviewReport('approve');
+      return;
+    }
+    if (review.proposal) {
+      try { reviewClubProposedBooking(booking, season.rounds.at(-1), context.event); setValidation(''); }
+      catch (problem) { setValidation(problem.message); return; }
+      run(({ isCurrent, onAttempt }) => bookClubTimeProposal({ ...context, isCurrent }, season, review.proposal, booking, onAttempt));
       return;
     }
     if (review.fixture && !validated) {
@@ -337,7 +389,11 @@ function ClubReview({ context, session, season, review, onSaved, onClose }) {
   }
   const confirmation = review.submission
     ? (decision === 'approve' ? 'Score approved and standings updated.' : 'Report declined.')
-    : review.fixture ? 'Fixture result saved.' : 'Club League updated.';
+    : review.proposal ? 'Court booking saved.' : review.fixture ? 'Fixture result saved.' : 'Club League updated.';
+  const bookingField = key => ({ value: booking[key], disabled: busy || Boolean(error), onChange: event => {
+    setValidation('');
+    setBooking(current => ({ ...current, [key]: event.target.value }));
+  } });
   return <dialog className="ap-payment-dialog ap-league-dialog" ref={bindDialog} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); close(); }}>
     <header><div><p>{context.event.event_name}</p><h2 id={titleId}>{review.title}</h2></div>
@@ -347,6 +403,15 @@ function ClubReview({ context, session, season, review, onSaved, onClose }) {
         <div className="ap-club-report-summary"><strong>{review.match}</strong><strong>{scoreLabel(review.submission.sets)}</strong>
           <p>Reported by {review.submission.playerName}</p></div>
         <p>Approve to record the score and update standings. Decline to let the player submit a correction.</p>
+      </> : review.proposal ? <>
+        <div className="ap-club-report-summary"><strong>{review.match}</strong>
+          <p>{review.pool} · Proposed {southAfricaTime.format(new Date(review.proposal.startsAt))} SAST</p></div>
+        <p>The saved court and time will appear in the public fixtures.</p>
+        <div className="ap-league-grid">
+          <label>Start (SAST)<input type="datetime-local" step="60" required {...bookingField('starts')}/></label>
+          <label>Court<input maxLength={120} required {...bookingField('court')}/></label>
+          <label>Minutes<input type="number" min={1} max={1440} required {...bookingField('duration')}/></label>
+        </div>
       </> : review.fixture ? <>
         <p>{review.match}</p>
         {validated ? <p>{validated.map(set => set.join('–')).join(', ')}</p> : <>
@@ -370,7 +435,8 @@ function ClubReview({ context, session, season, review, onSaved, onClose }) {
         {review.submission && !result && <button type="button" className="ap-secondary" disabled={busy || Boolean(error)}
           onClick={() => reviewReport('decline')}>Decline report</button>}
         {!result && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>
-          {busy ? 'Saving…' : review.submission ? 'Approve score' : review.fixture && !validated ? 'Review score' : review.title}
+          {busy ? 'Saving…' : review.submission ? 'Approve score' : review.proposal ? 'Save court booking'
+            : review.fixture && !validated ? 'Review score' : review.title}
         </button>}
       </footer>
     </form>
@@ -400,14 +466,22 @@ export default function NativeClubLeagueWorkspace({ client, session, scopeId, ev
   });
   const pool = round.pools.find(item => item.id === poolId) ?? round.pools[0];
   const displayedRows = current ? rows : fixturesOf(round).map(leagueScheduleRow);
-  function accept(saved, action) {
+  function accept(saved, action, bookedFixtureId) {
     setSeason(saved);
     setPools(saved.rounds.at(-1).pools);
     setSize(firstEntrySize(saved));
     setPromote(String(saved.promoteCount));
-    setRows(resetRows(saved));
+    const savedRows = resetRows(saved);
+    if (bookedFixtureId) {
+      const previousBookings = new Map(resetRows(season).map(item => [item.id, item]));
+      setRows(local => {
+        const unsaved = new Map(local.map(item => [item.id, item]));
+        return savedRows.map(row => row.id !== bookedFixtureId && JSON.stringify(previousBookings.get(row.id)) === JSON.stringify(row)
+          ? unsaved.get(row.id) ?? row : row);
+      });
+    } else setRows(savedRows);
     setRoundNumber(null);
-    setPanel(['save_schedule', 'save_result'].includes(action) ? panel : panelFor(saved, action));
+    setPanel(['save_schedule', 'save_result', 'book_time_proposal'].includes(action) ? panel : panelFor(saved, action));
     onSaved(saved);
   }
   return <div className="ap-team-league ap-club-league">
@@ -426,9 +500,9 @@ export default function NativeClubLeagueWorkspace({ client, session, scopeId, ev
     {panel === 'setup' && <ClubSetup season={season} round={round} pools={editable ? pools : round.pools}
       setPools={setPools} context={context} size={size} setSize={setSize} promote={promote} setPromote={setPromote}
       dirty={editable && setupDirty} editable={editable} selected={poolId} onSelect={setPoolId} review={setDialog} onNext={() => setPanel('fixtures')}/>}
-    {panel === 'fixtures' && <ClubFixtures key={round.number} round={round} event={event} rows={displayedRows}
+    {panel === 'fixtures' && <ClubFixtures key={round.number} context={context} season={season} round={round} event={event} rows={displayedRows}
       setRows={setRows} dirty={rowsDirty} setupDirty={current && setupDirty} current={current} pool={pool}
-      onSelect={setPoolId} review={setDialog} onSetup={() => setPanel('setup')}/>}
+      onSelect={setPoolId} review={setDialog} onSetup={() => setPanel('setup')} onReload={onReload}/>}
     {panel === 'results' && <ClubResults key={round.number} context={context} season={season} round={round} current={current} pool={pool}
       onSelect={setPoolId} review={setDialog} onReload={onReload}/>}
     {dialog && <ClubReview context={context} session={session} season={season} review={dialog} onSaved={accept}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { clubLeagueFixtureBooking, clubLeagueFixtureScore, clubLeaguePointsLabel, clubLeagueSelection } from '../../mobile/src/lib/club-league-publication.ts';
 import { clubScoreSubmissionStatus, readClubScoreConfirmations, readOwnClubScoreSubmissions } from '../../mobile/src/lib/club-league-score-submissions.ts';
 import ClubLeagueScoreSubmissionForm, { ClubLeagueOpponentScoreDialog } from './ClubLeagueScoreSubmissionForm.jsx';
+import { ClubLeagueTimeProposalDialog, ClubLeagueTimeProposalSummary, useClubLeagueTimeProposals } from './ClubLeagueTimeProposal.jsx';
 
 const card = 'rounded-2xl border border-slate-200 bg-white';
 const heading = 'text-xl font-semibold text-slate-950';
@@ -19,6 +20,7 @@ function Fixtures({ fixtures, entries, matchId, scoreAccess, onRefreshPublic, pu
     const [editing, setEditing] = useState(null);
     const [reviewing, setReviewing] = useState(null);
     const [reload, setReload] = useState(0);
+    const times = useClubLeagueTimeProposals(scoreAccess, checksOpponentScores);
 
     useEffect(() => {
         if (!client || editing || reviewing) return;
@@ -61,6 +63,14 @@ function Fixtures({ fixtures, entries, matchId, scoreAccess, onRefreshPublic, pu
             Scores reported by opponents could not be loaded.
             <button type="button" className="min-h-11 font-semibold underline" onClick={() => setReload(value => value + 1)}>Retry reported scores</button>
         </p>}
+        {times.error && <p role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
+            {times.error === 'stale' ? 'The round has changed. Refresh the published fixtures to review match times.'
+                : 'Match-time proposals could not be loaded.'}
+            <button type="button" className="min-h-11 font-semibold underline" onClick={() => {
+                times.refresh();
+                if (times.error === 'stale') onRefreshPublic?.();
+            }}>{times.error === 'stale' ? 'Refresh fixtures' : 'Retry match times'}</button>
+        </p>}
         {notice && <p role="status" className="text-sm font-semibold text-emerald-800">{notice}</p>}
         {confirmedReceipt && <div className="flex flex-wrap items-center gap-2 text-sm">
             <p role="status" className="font-semibold text-emerald-800">{publicRefreshFailed
@@ -75,15 +85,25 @@ function Fixtures({ fixtures, entries, matchId, scoreAccess, onRefreshPublic, pu
             const names = [entries.get(fixture.homeId), entries.get(fixture.awayId)];
             const reported = checksOpponentScores && fixture.status === 'unplayed' && !confirmedFixtures.has(fixture.id)
                 ? proposals.filter(row => row.fixtureId === fixture.id) : [];
+            const time = checksOpponentScores && fixture.status === 'unplayed' && !confirmedFixtures.has(fixture.id)
+                ? times.rows.get(fixture.id) : null;
+            const timeAction = time?.proposal?.status === 'pending' && !time.proposal.fromMySide
+                ? 'Review proposed time' : time?.proposal ? 'Suggest another time' : 'Suggest match time';
             return <li key={fixture.id} aria-current={linked ? 'true' : undefined}
             className={`${card} flex flex-wrap items-center justify-between gap-2 px-4 py-3 ${linked ? 'ring-2 ring-inset ring-slate-700' : ''}`}>
                 <div className="min-w-0">
                     <p className="break-words font-semibold text-slate-950">{names[0]} vs {names[1]}</p>
                     <p className="mt-1 text-sm text-slate-600">{clubLeagueFixtureBooking(fixture)}</p>
                     {submission && <p className="mt-1 text-sm text-slate-700">{clubScoreSubmissionStatus(submission.status)}</p>}
+                    {time?.proposal && <ClubLeagueTimeProposalSummary proposal={time.proposal} />}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium text-slate-700">{fixture.status === 'played' ? score || 'Set scores not published' : 'No result published'}</span>
+                    {time && <button type="button" className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-950"
+                        aria-label={`${timeAction} for ${names.join(' vs ')}`}
+                        onClick={() => times.setReview({ fixture, names, row: time })}>
+                        {timeAction}
+                    </button>}
                     {reported.length > 0 && <button type="button" className="min-h-11 rounded-xl bg-slate-950 px-3 text-sm font-semibold text-white"
                         aria-label={`Review reported score for ${names.join(' vs ')}`}
                         onClick={() => { setNotice(''); setReviewing({ fixture, names, proposals: reported }); }}>
@@ -120,6 +140,8 @@ function Fixtures({ fixtures, entries, matchId, scoreAccess, onRefreshPublic, pu
                 setReviewing(null);
                 onRefreshPublic?.(receipt);
             }} />}
+        {times.review && <ClubLeagueTimeProposalDialog access={scoreAccess} {...times.review} onClose={() => times.setReview(null)}
+            onReload={() => { times.refresh(); onRefreshPublic?.(); }} onSaved={times.saved} />}
     </>;
 }
 
@@ -129,7 +151,7 @@ export default function PublicClubLeagueRound({ round, tab, selectedPoolId, sele
     const firstParty = round.source === 'native';
     const latest = firstParty ? round.rounds[0] : null;
     const scoreAccess = latest && client && actorId && roundNumber === latest.number
-        ? { client, actorId, eventId: round.eventId, round: roundNumber, editable: latest.state === 'published' } : null;
+        ? { client, actorId, eventId: round.eventId, round: roundNumber, seasonRevision: round.revision, editable: latest.state === 'published' } : null;
     const fixtureScope = scoreAccess ? `${round.eventId}:${actorId}:${round.revision}:${roundNumber}:${pool.id}` : null;
     const entries = new Map(pool.entries.map(entry => [entry.id, entry.name]));
     const columns = firstParty

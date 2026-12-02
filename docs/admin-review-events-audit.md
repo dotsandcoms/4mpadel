@@ -218,7 +218,15 @@ Disposable PostgreSQL verified fixture and organisation scope, concurrent report
 
 The opponent-confirmation rehearsal verified competing scores, opposing-entry permissions, booking preservation, and concurrent confirmations from players and organisers. The first verified decision recorded one official result. The website and app can refresh a delayed public result with a read-only request. The full suites passed 1,490 web tests and 946 app tests, and all four local builds succeeded.
 
-Player-proposed match times and self-service entry requests remain cutover work.
+### Player-proposed match times
+
+Rostered players can suggest a South African date and time on the website or app for an unplayed fixture in the current published round. Opponents can review the exact time, agree, or suggest another time. New Admin lists proposals across all pools under Fixtures and schedule. The organiser reviews the proposal, enters a court and duration, and can adjust the start time before saving. Public fixtures and My Schedule show the official court booking.
+
+An official booking change, result, or completed round closes the proposal. The booking uses the same court and player overlap checks as the ordinary scheduler. Disposable PostgreSQL verified proposal visibility, stale decisions, an unchanged booking, adjusted bookings, and competing organiser and player actions. [RankedIn player scheduling workflow](https://rankedin.ladesk.com/939096-5101-How-players-can-enter-results-for-Club-League)
+
+The full suites passed 1,495 web tests and 947 app tests. The website and New Admin built from the Vercel upload inputs, and Expo generated iOS and Android bundles. The local Nationals-scale rehearsal finished 113 scheduled and scored matches and allocated 94 Major awards. Broadcast audience and delivery receipt fixtures also passed.
+
+Self-service Club League entry requests remain cutover work.
 
 ## Open work before cutover
 

@@ -33,7 +33,7 @@ before(async () => {
                 const players = entry.playerIds.map(id => ({ id, name: people.find(player => String(player.id) === id).name }));
                 return { id: entry.id, name: players.map(player => player.name).join(' / '), players };
             }) }));
-            let stored, mode, event, reports;
+            let stored, mode, event, reports, proposals;
             function recordScore(round, fixtureId, sets) {
                 const pool = round.pools.find(item => item.fixtures.some(fixture => fixture.id === fixtureId));
                 Object.assign(pool.fixtures.find(fixture => fixture.id === fixtureId), {
@@ -79,6 +79,27 @@ before(async () => {
                         if (mode === 'missing') return read({ error: { code: 'PGRST202' } });
                         const result = mode === 'foreign' ? { ...stored, eventId: '45' } : stored;
                         return read({ data: structuredClone(result) });
+                    }
+                    if (name === 'get_native_club_time_proposals') {
+                        if (!mode.startsWith('time-') || mode === 'time-legacy') return read({ error: { code: 'PGRST202' } });
+                        return read({ data: structuredClone({ eventId: stored.eventId, round: stored.rounds.at(-1).number,
+                            seasonRevision: stored.revision, proposals }) });
+                    }
+                    if (name === 'book_native_club_time_proposal') {
+                        const proposal = proposals.find(item => item.fixtureId === args.p_fixture);
+                        if (args.p_event !== 63 || args.p_expected_season_revision !== stored.revision || !proposal
+                            || args.p_expected_revision !== proposal.revision) return read({ error: { code: '40001' } });
+                        if (window.bookingFailure) return read({ error: { code: window.bookingFailure, message: 'This court has an overlapping booking.' } });
+                        const current = stored.rounds.at(-1);
+                        const fixture = flatten(current).find(item => item.id === proposal.fixtureId);
+                        const booking = { startsAt: args.p_starts_at, court: args.p_court, durationMinutes: args.p_duration_minutes };
+                        if (fixture.startsAt !== booking.startsAt || fixture.court !== booking.court || fixture.durationMinutes !== booking.durationMinutes) {
+                            Object.assign(fixture, booking);
+                            stored.revision++;
+                        }
+                        proposals = proposals.filter(item => item !== proposal);
+                        return read({ data: { eventId: stored.eventId, round: current.number, seasonRevision: stored.revision,
+                            fixtureId: fixture.id, proposalRevision: proposal.revision + 1, ...booking } });
                     }
                     if (name === 'get_native_club_score_submissions') {
                         if (!mode.startsWith('reports-')) return read({ error: { code: 'PGRST202' } });
@@ -182,6 +203,23 @@ before(async () => {
                         stored.rounds.push({ ...reportRound(), number: 2, state: 'draft' });
                     }
                     window.readFault = kind === 'reports-foreign' ? 'foreign-fixture' : null;
+                }
+                if (kind.startsWith('time-')) {
+                    stored.revision = 4;
+                    stored.rounds = [reportRound()];
+                    proposals = [
+                        { fixtureId: testId(640), revision: 1, status: 'pending', startsAt: '2035-02-07T08:30:00Z', side: 'away' },
+                        { fixtureId: testId(641), revision: 3, status: 'agreed', startsAt: '2035-02-08T11:30:00Z', side: 'home' },
+                    ];
+                    if (kind === 'time-conflict') {
+                        Object.assign(stored.rounds[0].pools[0].fixtures[0], {
+                            startsAt: '2035-02-06T09:00:00Z', court: 'Existing Court', durationMinutes: 45,
+                        });
+                        proposals = proposals.slice(1);
+                    }
+                    if (kind === 'time-identical') Object.assign(stored.rounds[0].pools[1].fixtures[0], {
+                        startsAt: proposals[1].startsAt, court: 'East Court', durationMinutes: 60,
+                    });
                 }
                 window.calls = [];
                 root.render(<MemoryRouter><div className="ap-root" style={{ display: 'block' }}><div className="ap-main">
@@ -498,5 +536,110 @@ test('a hidden event with the same official revision keeps manual score entry av
             && document.querySelector('button[aria-label^="Enter score"]'));
         assert.equal(await page.$(reportsSection), null);
         assert.deepEqual(await reportWrites(page), []);
+    } finally { await page.close(); }
+});
+
+const timeQueue = '[aria-label="Proposed match times"]';
+const eastBooking = 'button[aria-label="Review booking for Player Charlie vs Player Delta"]';
+const bookingWrites = page => page.evaluate(() => window.calls.filter(([rpc]) => rpc === 'book_native_club_time_proposal').map(([, args]) => args));
+
+async function setBookingInput(page, selector, value) {
+    await page.waitForSelector(selector, { visible: true });
+    await page.$eval(selector, (input, next) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, next);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, value);
+}
+
+async function openEastBooking(page) {
+    await click(page, 'Review booking', eastBooking);
+    await page.waitForSelector('dialog[open] input[type=datetime-local]', { visible: true });
+}
+
+test('organiser reviews proposed times across pools and publishes the adjusted court booking', async () => {
+    const page = await open('time-ready', 'club-league');
+    try {
+        await click(page, 'Fixtures & schedule');
+        await visibleText(page, 'West · Awaiting opponents', timeQueue);
+        await visibleText(page, 'East · Time agreed · court pending', timeQueue);
+        await visibleText(page, '13:30 SAST', timeQueue);
+        await page.waitForSelector('input[aria-label="Fixture 1 court"]', { visible: true });
+        await page.type('input[aria-label="Fixture 1 court"]', 'Unsaved West Court');
+        await openEastBooking(page);
+        assert.equal(await page.$eval('dialog input[type=datetime-local]', input => input.value), '2035-02-08T13:30');
+        assert.equal(await page.$eval('dialog input[type=number]', input => input.value), '60');
+        assert.deepEqual(await bookingWrites(page), []);
+        await setBookingInput(page, 'dialog input[type=datetime-local]', '2035-02-08T14:00');
+        await setBookingInput(page, 'dialog input[maxlength="120"]', 'East Court');
+        await setBookingInput(page, 'dialog input[type=number]', '75');
+        const pictures = process.env.FOURM_CLUB_LEAGUE_SCREENSHOTS;
+        if (pictures) {
+            await page.setViewport({ width: 390, height: 900 });
+            await page.screenshot({ path: path.join(pictures, 'club-time-booking-phone.png') });
+        }
+        await click(page, 'Save court booking', 'dialog[open] button');
+        await visibleText(page, 'Court booking saved.', 'dialog[open]');
+        await click(page, 'Done', 'dialog[open] button');
+        await page.waitForSelector('dialog[open]', { hidden: true });
+        await page.waitForSelector(eastBooking, { hidden: true });
+        await visibleText(page, 'West · Awaiting opponents', timeQueue);
+        assert.equal(await page.$eval('input[aria-label="Fixture 1 court"]', input => input.value), 'Unsaved West Court');
+        await page.click('.ap-club-pools button[aria-pressed="false"]');
+        await page.waitForFunction(() => document.querySelector('input[aria-label="Fixture 1 court"]')?.value === 'East Court');
+        assert.equal(await page.$eval('input[aria-label="Fixture 1 starts (SAST)"]', input => input.value), '2035-02-08T14:00');
+        assert.equal(await page.$eval('input[aria-label="Fixture 1 duration"]', input => input.value), '75');
+        assert.deepEqual(await bookingWrites(page), [{
+            p_event: 63, p_fixture: '00000000-0000-4000-8000-000000000641', p_expected_revision: 3,
+            p_expected_season_revision: 4, p_starts_at: '2035-02-08T12:00:00.000Z', p_court: 'East Court', p_duration_minutes: 75,
+        }]);
+        assert.deepEqual(await writes(page), []);
+    } finally { await page.close(); }
+});
+
+test('a court conflict keeps the existing booking and leaves the proposal for review', async () => {
+    const page = await open('time-conflict', 'club-league');
+    try {
+        await click(page, 'Fixtures & schedule');
+        await openEastBooking(page);
+        await setBookingInput(page, 'dialog input[maxlength="120"]', 'East Court');
+        await page.evaluate(() => { window.bookingFailure = 'P0001'; });
+        await click(page, 'Save court booking', 'dialog[open] button');
+        await visibleText(page, 'This court has an overlapping booking.', 'dialog[open] [role=alert]');
+        await closeAndRefreshReport(page);
+        await click(page, 'Fixtures & schedule');
+        await page.waitForSelector(eastBooking);
+        assert.equal(await page.$eval('input[aria-label="Fixture 1 court"]', input => input.value), 'Existing Court');
+        assert.equal(await page.$eval('input[aria-label="Fixture 1 starts (SAST)"]', input => input.value), '2035-02-06T11:00');
+        assert.equal((await bookingWrites(page)).length, 1);
+        assert.deepEqual(await writes(page), []);
+    } finally { await page.close(); }
+});
+
+test('adopting an identical court booking resolves the proposal without advancing the season', async () => {
+    const page = await open('time-identical', 'club-league');
+    try {
+        await click(page, 'Fixtures & schedule');
+        await openEastBooking(page);
+        assert.equal(await page.$eval('dialog input[maxlength="120"]', input => input.value), 'East Court');
+        await approve(page, 'Save court booking');
+        await page.waitForSelector(eastBooking, { hidden: true });
+        assert.equal((await bookingWrites(page))[0].p_expected_season_revision, 4);
+    } finally { await page.close(); }
+});
+
+test('an older backend still saves the manual schedule when the proposal RPC is unavailable', async () => {
+    const page = await open('time-legacy', 'club-league');
+    try {
+        await click(page, 'Fixtures & schedule');
+        await page.waitForFunction(() => window.calls.some(([rpc]) => rpc === 'get_native_club_time_proposals')
+            && !document.querySelector('section[aria-label="Fixtures and schedule"] [role=status]'));
+        assert.equal(await page.$(timeQueue), null);
+        await setBookingInput(page, 'input[aria-label="Fixture 1 starts (SAST)"]', '2035-02-08T11:15');
+        await setBookingInput(page, 'input[aria-label="Fixture 1 court"]', 'Manual Court');
+        await click(page, 'Review bookings');
+        await approve(page, 'Save fixture bookings');
+        assert.deepEqual((await writes(page)).map(item => item.p_action), ['save_schedule']);
+        assert.deepEqual(await bookingWrites(page), []);
     } finally { await page.close(); }
 });

@@ -834,7 +834,7 @@ test('mobile Club League screens keep the chosen pool and distinguish summary sc
   const element = (type, props) => ({ type, props });
   let selection = null;
   const { ClubLeagueRoundView } = load('src/components/events/club-league-round.tsx', {
-    react: { useState: () => [selection, value => { selection = value; }], useCallback: fn => fn, useRef: () => ({ current: null }) },
+    react: { useState: () => [selection, value => { selection = value; }], useCallback: fn => fn, useRef: () => ({ current: null }), useEffect: () => {} },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
     'react-native': { View: 'View', StyleSheet: { create: value => value } },
     'expo-router': { useFocusEffect: () => {} },
@@ -842,6 +842,7 @@ test('mobile Club League screens keep the chosen pool and distinguish summary sc
     '@/lib/club-league-publication': data,
     '@/lib/club-league-score-submissions': {},
     '@/lib/supabase': {},
+    './club-league-time-proposal': { useClubTimeActions: () => ({}) },
     './event-ui': {},
     './website-ui': { EventText: 'Text' },
     '@/theme/tokens': { lightBrand: {} },
@@ -904,6 +905,7 @@ test('native Club League submits, corrects, and confirms scores for the exact li
     'expo-router': { useFocusEffect: fn => hooks.useEffect(fn, [fn]) },
     '@/components/select-field': { SelectField: 'SelectField' },
     '@/lib/club-league-publication': base,
+    './club-league-time-proposal': { useClubTimeActions: () => ({}) },
     '@/lib/club-league-score-submissions': {
       ...api,
       readOwnClubScoreSubmissions: async (_client, eventId, session, signal) => {
@@ -1128,6 +1130,149 @@ test('native Club League submits, corrects, and confirms scores for the exact li
     const view = await draw(input);
     assert.equal(view.props.children.some(node => node?.type?.name === 'ClubScoreFixtures'), false);
   }
+});
+
+
+test('native Club time review proposes and agrees at the exact fixture and revision', async () => {
+  const api = load('src/lib/club-league-time-proposals.ts', {}, { Intl });
+  const { nativeReceipt } = require('./fixtures/club-league-round.cjs');
+  const fixture = nativeReceipt.rounds[1].pools[0].fixtures[0];
+  const proposalFixture = fixture.id;
+  const official = fixture.startsAt;
+  const reads = [], writes = [];
+  let scope = null, round = 2, failed = null, legacy = false, remoteRevision = 4;
+  let refreshes = 0;
+  let latest = { fixtureId: proposalFixture, revision: 0, proposal: null };
+  const scopeHost = nativeHookHost();
+  let formHost = nativeHookHost(), selected = scopeHost.hooks;
+  const hooks = Object.fromEntries(Object.keys(selected).map(name => [name, (...args) => selected[name](...args)]));
+  const { useClubTimeActions } = load('src/components/events/club-league-time-proposal.tsx', {
+    react: hooks,
+    'react/jsx-runtime': { jsx: nativeJsx, jsxs: nativeJsx, Fragment: 'Fragment' },
+    'react-native': { View: 'View', TextInput: 'TextInput', StyleSheet: { create: value => value } },
+    '@/lib/supabase': { supabase: {} },
+    '@/lib/club-league-time-proposals': {
+      ...api,
+      readClubTimeProposals: async (_client, eventId, actor, signal) => {
+        reads.push({ eventId, actor, signal });
+        return legacy ? null : { eventId, round: 2, seasonRevision: remoteRevision, fixtures: actor === 'player' ? [latest] : [] };
+      },
+      saveClubTimeProposal: async (_client, eventId, actor, matchRound, seasonRevision, fixtureId, revision, action, startsAt, signal) => {
+        writes.push([eventId, actor, matchRound, seasonRevision, fixtureId, revision, action, startsAt, signal.aborted]);
+        if (failed) throw failed;
+        const proposal = { fixtureId, revision: revision + 1, startsAt: startsAt ? startsAt.replace('.000Z', '.000000Z') : latest.proposal.startsAt,
+          status: action === 'agree' ? 'agreed' : 'pending', fromMySide: action === 'propose' };
+        latest = { fixtureId, revision: proposal.revision, proposal };
+        return { eventId, round: matchRound, seasonRevision, proposal };
+      },
+    },
+    '@/theme/tokens': { lightBrand: {} },
+    './event-ui': { ActionButton: 'ActionButton' },
+    './website-ui': { EventText: 'Text' },
+  });
+  const renderScope = async () => {
+    selected = scopeHost.hooks;
+    return scopeHost.render(() => useClubTimeActions('615', round, 4, scope, () => { refreshes += 1; }));
+  };
+  const form = async () => {
+    const actions = await renderScope();
+    assert.equal(actions.timeAction({ ...fixture, id: 'other-fixture' }), null);
+    assert.equal(actions.timeAction({ ...fixture, status: 'played' }), null);
+    const editor = actions.timeAction(fixture);
+    if (!editor) return null;
+    selected = formHost.hooks;
+    return formHost.render(() => editor.type(editor.props));
+  };
+  const changeActor = actor => {
+    scope?.controller.abort();
+    formHost.unmount();
+    formHost = nativeHookHost();
+    scope = { actor, controller: new AbortController() };
+  };
+  const button = (tree, label) => find(tree, 'ActionButton', props => props.label === label);
+  const input = (tree, label) => find(tree, 'TextInput', props => props.accessibilityLabel.startsWith(label));
+  const text = (tree, copy) => find(tree, 'Text', props => props.children === copy);
+  const press = async (tree, label) => {
+    button(tree, label).onPress();
+    await flushNativeEffects();
+    return form();
+  };
+
+  assert.equal(await form(), null);
+  assert.equal(reads.length, 0);
+  changeActor('player');
+  let tree = await form();
+  assert.deepEqual(reads.map(({ eventId, actor }) => [eventId, actor]), [['615', 'player']]);
+  tree = await press(tree, 'Suggest another time');
+  assert.equal(input(tree, 'Match date').value, '2026-12-08');
+  assert.equal(input(tree, 'Match time').value, '18:30');
+  input(tree, 'Match date').onChangeText('20261209');
+  input(tree, 'Match time').onChangeText('1915');
+  tree = await form();
+  tree = await press(tree, 'Review proposed time');
+  const proposed = '2026-12-09T17:15:00.000Z';
+  assert.ok(text(tree, api.clubProposalTime(proposed)));
+  assert.equal(writes.length, 0);
+
+  failed = new api.ClubTimeProposalDateError();
+  tree = await press(tree, 'Send time proposal');
+  assert.ok(text(tree, 'Choose a date within this Club League event.'));
+  assert.equal(input(tree, 'Match time').value, '19:15');
+  assert.equal(reads.length, 1);
+  failed = null;
+  tree = await press(tree, 'Review proposed time');
+  tree = await press(tree, 'Send time proposal');
+  assert.deepEqual(writes.at(-1), ['615', 'player', 2, 4, proposalFixture, 0, 'propose', proposed, false]);
+  assert.ok(text(tree, 'Awaiting opponents'));
+  assert.ok(text(tree, api.clubProposalTime(proposed)));
+  assert.equal(button(tree, 'Review opponent time'), undefined);
+
+  const previousStart = '2026-12-08T15:30:00.000Z';
+  latest = { fixtureId: proposalFixture, revision: 2,
+    proposal: { fixtureId: proposalFixture, revision: 2, status: 'pending', fromMySide: false, startsAt: previousStart } };
+  changeActor('player');
+  tree = await form();
+  tree = await press(tree, 'Review opponent time');
+  assert.ok(text(tree, api.clubProposalTime(previousStart)));
+  failed = new Error('This match or proposed time changed. Reload the match time and review it again.');
+  tree = await press(tree, 'Agree to this time');
+  assert.deepEqual(writes.at(-1), ['615', 'player', 2, 4, proposalFixture, 2, 'agree', null, false]);
+  assert.equal(button(tree, 'Agree to this time'), undefined);
+  assert.ok(text(tree, failed.message));
+
+  const currentStart = '2026-12-08T17:30:00.000Z';
+  latest = { ...latest, revision: 3, proposal: { ...latest.proposal, revision: 3, startsAt: currentStart } };
+  failed = null;
+  button(tree, 'Reload match time').onPress();
+  formHost.unmount();
+  formHost = nativeHookHost();
+  tree = await form();
+  tree = await press(tree, 'Review opponent time');
+  assert.ok(text(tree, api.clubProposalTime(currentStart)));
+  tree = await press(tree, 'Agree to this time');
+  assert.deepEqual(writes.at(-1), ['615', 'player', 2, 4, proposalFixture, 3, 'agree', null, false]);
+  assert.ok(text(tree, 'Time agreed · court pending'));
+  assert.equal(fixture.startsAt, official);
+
+  changeActor('spectator');
+  assert.equal(await form(), null);
+  assert.equal(reads.at(-2).signal.aborted, true);
+  round = null;
+  const attempts = reads.length;
+  assert.equal(await form(), null);
+  assert.equal(reads.length, attempts);
+  round = 2;
+  remoteRevision = 5;
+  changeActor('player');
+  assert.equal(await form(), null);
+  const mismatch = (await renderScope()).timeNotice;
+  assert.ok(text(mismatch, 'The published fixtures changed.'));
+  button(mismatch, 'Refresh fixtures').onPress();
+  assert.equal(refreshes, 1);
+  legacy = true;
+  changeActor('player');
+  assert.equal(await form(), null);
+  assert.equal((await renderScope()).timeNotice, null);
 });
 
 

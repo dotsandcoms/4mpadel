@@ -161,7 +161,7 @@ test('a Club League player submits and corrects the exact score, with public Res
                 if (args.p_event !== '615') throw Error('Wrong event identity');
                 if (name === 'get_public_native_club_league') return { data: window.raw };
                 window.calls.push({ name, args, actor });
-                if (name === 'get_my_native_club_score_confirmations') return { error: { code: 'PGRST202' } };
+                if (['get_my_native_club_score_confirmations', 'get_my_native_club_time_proposals'].includes(name)) return { error: { code: 'PGRST202' } };
                 if (name === 'get_my_native_club_score_submissions') {
                     if (actor === 'older-backend') return { error: { code: 'PGRST202' } };
                     if (actor !== 'player-one') return { data: { eventId: '615', round: null, fixtures: [] } };
@@ -322,6 +322,7 @@ test('an opponent reviews the exact report and waits for the public result befor
                     return { data: { eventId: '615', round: canConfirm ? 2 : null,
                         submissions: canConfirm && !reported ? [first, second, otherFixture] : [] } };
                 }
+                if (name === 'get_my_native_club_time_proposals') return { error: { code: 'PGRST202' } };
                 if (name !== 'confirm_my_native_club_score_submission' || actor !== 'opponent' || args.p_fixture !== id
                     || args.p_submission !== second.id || args.p_expected_revision !== second.revision) throw Error('Wrong confirmation');
                 if (window.stale) {
@@ -461,4 +462,167 @@ test('an opponent reviews the exact report and waits for the public result befor
     assert.equal(await page.$eval('tbody th', cell => cell.textContent), 'East');
     assert.equal(await page.$(review), null);
     assert.equal((await calls()).length, 2);
+});
+
+test('Club League players suggest, counter, and agree match times before an organiser publishes a court booking', async t => {
+    const bundle = await build({ stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
+        import React, { useState } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import PublicClubLeagueRound from './src/components/PublicClubLeagueRound.jsx';
+        import { readPublicNativeClubLeague } from './mobile/src/lib/club-league-publication.ts';
+
+        const eventId = '615', round = 2;
+        const fixture = window.raw.rounds[1].pools[0].fixtures[0];
+        let actor = 'home', proposal = null, revision = 0;
+        const snapshot = () => proposal && { fixtureId: fixture.id, revision, startsAt: proposal.startsAt, status: proposal.status,
+            fromMySide: proposal.actor === actor };
+        window.saves = [];
+        window.readers = [];
+        const client = {
+            auth: { getSession: async () => ({ data: { session: actor ? { user: { id: actor } } : null } }) },
+            rpc: async (name, args) => {
+                if (args.p_event !== eventId) throw new Error('Wrong event');
+                if (name === 'get_public_native_club_league') return { data: structuredClone(window.raw) };
+                if (name === 'get_my_native_club_score_submissions') {
+                    return { data: { eventId, round, fixtures: [{ fixtureId: fixture.id, submission: null }] } };
+                }
+                if (name === 'get_my_native_club_score_confirmations') return { error: { code: 'PGRST202' } };
+                const context = { eventId, round, seasonRevision: window.raw.revision };
+                if (name === 'get_my_native_club_time_proposals') {
+                    window.readers.push(actor);
+                    if (actor === 'old-backend') return { error: { code: 'PGRST202' } };
+                    if (actor === 'visitor') return { data: { eventId, round: null, seasonRevision: 0, fixtures: [] } };
+                    return { data: { ...context, fixtures: [{ fixtureId: fixture.id, revision, proposal: snapshot() }] } };
+                }
+                if (name !== 'save_my_native_club_time_proposal' || !['home', 'away'].includes(actor)
+                    || args.p_fixture !== fixture.id || args.p_expected_season_revision !== window.raw.revision) throw new Error('Wrong write');
+                window.saves.push(args);
+                if (args.p_expected_revision !== revision) return { error: { code: '40001' } };
+                if (args.p_starts_at?.startsWith('2026-12-31')) return { error: { code: '22023', message: 'Choose a date within this Club League event.' } };
+                if (args.p_action === 'agree') {
+                    if (actor === proposal.actor || args.p_starts_at !== null) throw new Error('Wrong agreement');
+                    proposal.status = 'agreed';
+                } else {
+                    proposal = { actor, startsAt: args.p_starts_at.replace('.000Z', '.000000Z'), status: 'pending' };
+                }
+                revision++;
+                return { data: { ...context, proposal: snapshot() } };
+            },
+        };
+        function Page({ initial }) {
+            const [season, setSeason] = useState(initial);
+            const [viewer, setViewer] = useState(actor);
+            const [selectedRoundId, setRound] = useState(null);
+            window.switchActor = next => { actor = next; setViewer(next); };
+            window.replaceProposal = () => { revision++; proposal.startsAt = '2026-12-10T16:30:00Z'; };
+            async function refresh() { setSeason(await readPublicNativeClubLeague(client, eventId)); }
+            window.book = async () => {
+                fixture.startsAt = proposal.startsAt;
+                fixture.court = 'Show Court';
+                proposal = null;
+                revision++;
+                window.raw.revision++;
+                await refresh();
+            };
+            return <PublicClubLeagueRound tab="draws" round={season} actorId={viewer} client={client}
+                selectedRoundId={selectedRoundId} onSelectRound={setRound} onRefreshPublic={refresh} />;
+        }
+        readPublicNativeClubLeague(client, eventId).then(initial => createRoot(document.getElementById('app')).render(<Page initial={initial} />));
+    ` }, jsx: 'automatic', bundle: true, write: false });
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.setViewport({ width: 390, height: 740, isMobile: true });
+    await page.setContent('<meta name="viewport" content="width=device-width,initial-scale=1"><main id="app"></main>');
+    if (process.env.FOURM_CLUB_SCORE_CSS) await page.addStyleTag({ path: process.env.FOURM_CLUB_SCORE_CSS });
+    await page.evaluate(raw => { window.raw = raw; }, fixtures.nativeReceipt);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const waitText = (value, selector = '#app') =>
+        page.waitForFunction((text, scope) => document.querySelector(scope)?.textContent.includes(text), {}, value, selector);
+    async function click(label, selector = 'button') {
+        await page.evaluate((text, scope) => {
+            const button = [...document.querySelectorAll(scope)].find(node => node.textContent.trim() === text);
+            if (!button) throw new Error('Missing button ' + text);
+            button.focus();
+            button.click();
+        }, label, selector);
+    }
+    async function editDate(date, time) {
+        await page.evaluate((...values) => {
+            const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            Array.from(document.querySelectorAll('dialog input')).forEach((input, index) => {
+                set.call(input, values[index]);
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+        }, date, time);
+    }
+    const fixtureText = () => page.$eval('ul li', node => node.textContent);
+
+    await waitText('Suggest match time');
+    await click('Suggest match time');
+    await waitText('Suggest a match time', 'dialog[open]');
+    assert.deepEqual(await page.$$eval('dialog input', fields => fields.map(input => input.value)), ['2026-12-08', '18:30']);
+    await editDate('2027-01-01', '00:30');
+    await click('Send proposed time');
+    await waitText('Choose a date within this Club League event.', 'dialog[open]');
+    await editDate('2026-12-10', '00:30');
+    await click('Send proposed time');
+    await waitText('Awaiting opponents');
+    assert.match(await fixtureText(), /Main Court/);
+    assert.equal(await page.$('dialog[open]'), null);
+    assert.equal(await page.$eval(':focus', node => node.textContent.trim()), 'Suggest another time');
+    await page.evaluate(() => window.switchActor('away'));
+    await waitText('Review proposed time');
+    await click('Review proposed time');
+    await waitText('00:30 SAST', 'dialog[open]');
+    if (process.env.FOURM_CLUB_SCORE_SCREENSHOTS) await page.screenshot({
+        path: path.join(process.env.FOURM_CLUB_SCORE_SCREENSHOTS, 'club-time-review.png'),
+    });
+    await page.evaluate(() => window.replaceProposal());
+    await click('Agree to this time');
+    await waitText('This match or proposed time changed.', 'dialog[open]');
+    await click('Reload match time');
+    await waitText('Review proposed time');
+    await click('Review proposed time');
+    await waitText('18:30 SAST', 'dialog[open]');
+    await click('Suggest another time', 'dialog[open] button');
+    await editDate('2026-12-10', '19:00');
+    await click('Send proposed time');
+    await waitText('Awaiting opponents');
+    await page.evaluate(() => window.switchActor('home'));
+    await waitText('Review proposed time');
+    await click('Review proposed time');
+    await waitText('19:00 SAST', 'dialog[open]');
+    await click('Agree to this time');
+    await waitText('Time agreed · court pending');
+    assert.match(await fixtureText(), /Main Court/);
+    assert.match(await fixtureText(), /Submit score/);
+
+    for (const actor of ['visitor', 'old-backend']) {
+        await page.evaluate(value => window.switchActor(value), actor);
+        await page.waitForFunction(value => window.readers.includes(value), {}, actor);
+        assert.doesNotMatch(await fixtureText(), /proposed time|Time agreed|Awaiting opponents|Suggest/i);
+    }
+    await page.evaluate(() => window.switchActor('home'));
+    await waitText('Time agreed · court pending');
+    await page.select('select[aria-label="Club League round"]', '1');
+    await waitText('Atlantic Pool');
+    assert.doesNotMatch(await fixtureText(), /Time agreed/);
+    await page.select('select[aria-label="Club League round"]', '2');
+    await waitText('Time agreed · court pending');
+    await page.evaluate(() => window.book());
+    await waitText('19:00 SAST · Show Court');
+    assert.doesNotMatch(await fixtureText(), /Time agreed|Awaiting opponents/);
+    const id = fixtures.nativeReceipt.rounds[1].pools[0].fixtures[0].id;
+    assert.deepEqual(await page.evaluate(() => window.saves), [
+        [0, 'propose', '2026-12-31T22:30:00.000Z'],
+        [0, 'propose', '2026-12-09T22:30:00.000Z'],
+        [1, 'agree', null],
+        [2, 'propose', '2026-12-10T17:00:00.000Z'],
+        [3, 'agree', null],
+    ].map(([revision, action, startsAt]) => ({
+        p_event: '615', p_fixture: id, p_expected_revision: revision, p_expected_season_revision: 4,
+        p_action: action, p_starts_at: startsAt,
+    })));
 });

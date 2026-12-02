@@ -334,7 +334,7 @@ function EventContent() {
         {league && leagueSection && <NativeTeamLeague key={event.id} season={league} section={leagueSection} matchId={matchId} />}
         {showClubCompetition && clubSection && (clubCompetition
           ? <ClubLeagueRoundView key={clubCompetition.eventId} round={clubCompetition} tab={tab} poolId={pool} roundId={roundId} matchId={matchId}
-            onRefreshResult={refreshClubScore} />
+            onRefreshResult={refreshClubScore} onRefreshPublic={load} />
           : loading ? <ActivityIndicator accessibilityLabel="Loading Club League" color={loadingBlue} />
             : <><Notice title={clubRegistration ? 'Club League round awaiting publication' : 'Club League archive unavailable'} />
               {clubScope && <LightButton label="View on RankedIn" onPress={() => void runAction(() => Linking.openURL(clubScope.url))} />}</>)}
