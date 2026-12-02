@@ -1,6 +1,13 @@
 html:has(.app-landing) {
-  background: #f8f9f5;
+  --landing-paper: #f8f9f5;
+  --landing-ink: #203d35;
+  --landing-muted: #50645a;
+  --landing-rule: #d5ded5;
+  --landing-sage: #edf2ec;
+  --landing-clay: #9d5845;
+  background: var(--landing-paper);
   color-scheme: light;
+  scrollbar-gutter: stable;
 }
 
 body:has(.app-landing) {
@@ -8,12 +15,6 @@ body:has(.app-landing) {
 }
 
 .app-landing {
-  --landing-paper: #f8f9f5;
-  --landing-ink: #203d35;
-  --landing-muted: #50645a;
-  --landing-rule: #d5ded5;
-  --landing-sage: #edf2ec;
-  --landing-clay: #9d5845;
   --landing-gutter: clamp(1.125rem, 4.7vw, 5rem);
   --landing-anchor-offset: 5.75rem;
   min-height: 100vh;
@@ -279,13 +280,19 @@ body:has(.app-landing) {
   box-shadow: 0 0 0 .125rem var(--landing-ink);
 }
 
+.app-landing .landing-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.375rem;
+  margin-top: .75rem;
+}
+
 .app-landing .landing-organiser-link,
 .app-landing .landing-enquiry {
   display: inline-flex;
   min-height: 2.75rem;
   align-items: center;
   gap: .45rem;
-  margin-top: .75rem;
   font-size: .9375rem;
   font-weight: 750;
 }

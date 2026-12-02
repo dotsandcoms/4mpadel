@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     UploadCloud, CheckCircle2, ChevronRight, ChevronLeft, Loader2,
@@ -35,7 +35,7 @@ const resizeImage = (file, maxWidth = 800, quality = 0.8) => new Promise((resolv
     reader.onerror = reject;
 });
 
-const RegisterCoachForm = ({ onBack, onClose }) => {
+const RegisterCoachForm = ({ onBack, onClose, onStepChange }) => {
     const [currentStep, setCurrentStep] = useState(1);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isSuccess, setIsSuccess] = useState(false);
@@ -54,6 +54,10 @@ const RegisterCoachForm = ({ onBack, onClose }) => {
     const [selectedClubs, setSelectedClubs] = useState([]);
     const [profilePic, setProfilePic] = useState(null);
     const [profilePicPreview, setProfilePicPreview] = useState(null);
+
+    useEffect(() => {
+        onStepChange?.();
+    }, [currentStep, isSuccess, onStepChange]);
 
     const handleInputChange = (e) => {
         const { name, value } = e.target;
