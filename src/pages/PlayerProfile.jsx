@@ -18,6 +18,8 @@ import { useRankedin } from '../hooks/useRankedin';
 import { loadProfileMatchSources, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { resultRankingKey } from '../utils/rankedinResults';
+import { formatSapaRankingEditionDate } from '../utils/sapaRankingEditionDisplay.js';
+import { isSapaRankingDate } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import { usePendingPayments } from '../hooks/usePendingPayments';
 import { useClubs } from '../hooks/useClubs';
 import SearchableSelect from '../components/SearchableSelect';
@@ -2490,6 +2492,9 @@ const PlayerProfile = () => {
 
                                     {selectedRankingForBreakdown ? (
                                         <div className="space-y-4">
+                                            {isSapaRankingDate(displayedBreakdown.verifiedResultEdition) && <p className="text-xs text-gray-400">
+                                                Verified results edition <time dateTime={displayedBreakdown.verifiedResultEdition}>{formatSapaRankingEditionDate(displayedBreakdown.verifiedResultEdition)}</time>
+                                            </p>}
                                             {/* Standings Grid Cards */}
                                             <div className="grid grid-cols-3 gap-2">
                                                 <div className="bg-white/[0.03] backdrop-blur-md border border-white/10 rounded-2xl p-3.5 text-center">
@@ -4403,10 +4408,13 @@ const PlayerProfile = () => {
 
                                                     {selectedRankingForBreakdown ? (
                                                         <div className="relative z-10 space-y-6">
+                                                            {isSapaRankingDate(displayedBreakdown.verifiedResultEdition) && <p className="text-xs text-gray-400">
+                                                                Verified results edition <time dateTime={displayedBreakdown.verifiedResultEdition}>{formatSapaRankingEditionDate(displayedBreakdown.verifiedResultEdition)}</time>
+                                                            </p>}
                                                             {/* Header Stats */}
                                                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                                                 <div className="bg-white/[0.03] backdrop-blur-md border border-white/10 rounded-2xl p-4 text-center hover:bg-white/[0.06] transition-all duration-300">
-                                                                    <p className="text-[9px] font-black text-gray-500 uppercase tracking-widest mb-1">Current Standing</p>
+                                                                    <p className="text-[9px] font-black text-gray-500 uppercase tracking-widest mb-1">{displayedBreakdown.verifiedResultEdition ? 'Standing' : 'Current Standing'}</p>
                                                                     <p className="text-2xl font-black text-padel-green">#{displayedBreakdown.rank}</p>
                                                                 </div>
                                                                 <div className="bg-white/[0.03] backdrop-blur-md border border-white/10 rounded-2xl p-4 text-center hover:bg-white/[0.06] transition-all duration-300">

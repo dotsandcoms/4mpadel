@@ -881,7 +881,7 @@ const Rankings = () => {
   }, [rankingsLoading]);
 
   // Format rankings using useMemo to ensure latest localProfileMap is used
-  const formatRankings = (snapshot, profileMap, ageGroup) => {
+  const formatRankings = (snapshot, profileMap, { ageGroup, rankingType }) => {
     if (!snapshot) return [];
     return snapshot.rows.map(item => {
       const verified = snapshot.source === 'saved';
@@ -891,6 +891,8 @@ const Rankings = () => {
       return {
         id: item.Participant?.Id || item.RankedinId,
         rankingParticipantId: item.Participant?.Id || item.ParticipantPoints?.RankingParticipantId || null,
+        rankedinId: item.RankedinId,
+        rankingType,
         ageGroup: ageGroup || null,
         name: item.Name,
         verifiedEdition: verified,
@@ -910,7 +912,7 @@ const Rankings = () => {
     const categories = ORG_CATEGORIES[selectedOrgId] || ORG_CATEGORIES[15809];
     const formatted = {};
     categories.forEach(cat => {
-      formatted[cat.id] = formatRankings(rankings[cat.id], localProfileMap, cat.ageGroup);
+      formatted[cat.id] = formatRankings(rankings[cat.id], localProfileMap, cat);
     });
     return formatted;
   }, [rankings, localProfileMap, selectedOrgId]);

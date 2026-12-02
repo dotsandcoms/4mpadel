@@ -2,7 +2,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Share2, Trophy } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { fetchRankedinPointSnapshot, fetchTrophyHistories, countTournamentWins } from '../utils/rankedinResults';
+import { readPlayerRankingResultViews, fetchTrophyHistories, countTournamentWins, resultArchiveScope, resultProviderId } from '../utils/rankedinResults';
+import { formatSapaRankingEditionDate } from '../utils/sapaRankingEditionDisplay.js';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 
 const AGE_GROUP_FROM_LABEL = (label) => {
@@ -42,13 +43,8 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   const [showBest8, setShowBest8] = useState(true);
   const [calendarEvents, setCalendarEvents] = useState(null);
   const [calendarError, setCalendarError] = useState(false);
-  const [countedDetails, setCountedDetails] = useState(null);
-  const [allDetails, setAllDetails] = useState(null);
-  const [detailsLoading, setDetailsLoading] = useState(false);
-  const [detailsError, setDetailsError] = useState('');
-  const [detailsSnapshot, setDetailsSnapshot] = useState(null);
-  const [trophyHistories, setTrophyHistories] = useState(null);
-  const [trophyError, setTrophyError] = useState(false);
+  const [results, setResults] = useState(null);
+  const [trophies, setTrophies] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,43 +68,51 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   }, [refresh]);
 
   const rankingParticipantId = resolveRankingParticipantId(player, playerRecord);
-  const resolvedAgeGroup = ageGroup || player?.ageGroup || AGE_GROUP_FROM_LABEL(categoryLabel);
-
-  useEffect(() => {
-    if (!rankingParticipantId || !resolvedAgeGroup) return undefined;
-    let cancelled = false;
-    const load = async () => {
-      setDetailsLoading(true); setDetailsError(''); setCountedDetails(null); setAllDetails(null); setDetailsSnapshot(null);
-      try {
-        const [counted, all] = await Promise.all([
-          fetchRankedinPointSnapshot(rankingParticipantId, resolvedAgeGroup, false),
-          fetchRankedinPointSnapshot(rankingParticipantId, resolvedAgeGroup, true),
-        ]);
-        if (!cancelled) {
-          setCountedDetails(counted.details);
-          setAllDetails(all.details);
-          setDetailsSnapshot(counted);
-        }
-      } catch (err) {
-        console.error('Error fetching ranking points:', err);
-        if (!cancelled) setDetailsError('Could not refresh results. Best 8 shows saved results; All is unavailable.');
-      } finally {
-        if (!cancelled) setDetailsLoading(false);
-      }
-    };
-    load();
-    return () => { cancelled = true; };
-  }, [rankingParticipantId, resolvedAgeGroup, refresh]);
+  const resolvedAgeGroup = player?.ageGroup || ageGroup || AGE_GROUP_FROM_LABEL(categoryLabel);
+  const explicitParticipant = player?.rankingParticipantId || player?.Participant?.Id;
+  const providerFromBoard = resultProviderId(player?.rankedinId);
+  const providerFromProfile = resultProviderId(playerRecord?.rankedin_id);
+  const providerId = providerFromBoard || providerFromProfile;
+  const sameProfile = !providerFromBoard || providerFromBoard === providerFromProfile;
+  const localId = providerFromProfile && sameProfile ? playerRecord.id : null;
+  const storedRankings = sameProfile && Array.isArray(playerRecord?.rankings) ? playerRecord.rankings : [];
+  const selectionKey = JSON.stringify({
+    providerId, localId, storedRankings, refresh,
+    exactParticipant: String(explicitParticipant ?? '') === rankingParticipantId,
+    selection: rankingParticipantId ? { ranking_id: selectedOrgId, ranking_type: player?.rankingType,
+      ranking_participant_id: rankingParticipantId, age_group_id: resolvedAgeGroup } : null,
+  });
 
   useEffect(() => {
     let cancelled = false;
-    setTrophyError(false); setTrophyHistories(null);
-    fetchTrophyHistories(playerRecord?.rankings, playerRecord?.rankedin_id)
-      .then(rows => { if (!cancelled) setTrophyHistories(rows); })
-      .catch(() => { if (!cancelled) setTrophyError(true); });
-    return () => { cancelled = true; };
-  }, [playerRecord?.rankings, playerRecord?.rankedin_id, refresh]);
+    const { providerId, localId, selection, storedRankings, exactParticipant } = JSON.parse(selectionKey);
+    const options = { client: supabase, playerId: localId, archiveReads: new Map() };
+    const activeScope = exactParticipant ? resultArchiveScope(selection, providerId, localId) : null;
+    const isSelectedScope = row => activeScope && JSON.stringify(resultArchiveScope(row, providerId, localId)) === JSON.stringify(activeScope);
+    const active = selection ? readPlayerRankingResultViews(selection, providerId, undefined, exactParticipant ? options : undefined) : Promise.resolve(null);
+    active.then(snapshot => { if (!cancelled) setResults({ selectionKey, snapshot }); })
+      .catch(() => { if (!cancelled) setResults({ selectionKey, error: 'Could not refresh results. Best 8 shows saved results; All is unavailable.' }); });
 
+    const otherTrophies = fetchTrophyHistories(storedRankings.filter(row => !isSelectedScope(row)), providerId, undefined, options);
+    const matchingStored = storedRankings.some(isSelectedScope);
+    Promise.all([otherTrophies, active.catch(error => { if (matchingStored) throw error; return null; })])
+      .then(([histories, snapshot]) => {
+        if (cancelled) return;
+        const rows = snapshot && (snapshot.edition || matchingStored) ? [...histories, { details: snapshot.all }] : histories;
+        setTrophies({ selectionKey, rows });
+      })
+      .catch(() => { if (!cancelled) setTrophies({ selectionKey, error: true }); });
+    return () => { cancelled = true; };
+  }, [selectionKey]);
+
+  const currentResults = results?.selectionKey === selectionKey ? results : null;
+  const detailsSnapshot = currentResults?.snapshot;
+  const countedDetails = detailsSnapshot?.counted ?? null;
+  const allDetails = detailsSnapshot?.all ?? null;
+  const detailsLoading = Boolean(rankingParticipantId && !currentResults);
+  const detailsError = currentResults?.error;
+  const trophyHistories = trophies?.selectionKey === selectionKey ? trophies.rows : null;
+  const trophyError = trophies?.selectionKey === selectionKey && trophies.error;
   const uniqueWins = useMemo(() => calendarEvents && trophyHistories
     ? countTournamentWins(trophyHistories, calendarEvents) : {}, [trophyHistories, calendarEvents]);
 
@@ -128,8 +132,8 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   // narrow down to the one matching the category/tab the player was clicked from
   // (e.g. "Men - Main") rather than blindly taking the first org match.
   let rankingData = null;
-  if (playerRecord.rankings && Array.isArray(playerRecord.rankings)) {
-    const orgCandidates = playerRecord.rankings.filter((r) => {
+  if (storedRankings.length) {
+    const orgCandidates = storedRankings.filter((r) => {
       const org = (r.org || '').toUpperCase();
       if (!org) return false;
       if (activeOrgLabel === 'SAPA') return org.includes('SAPA');
@@ -301,6 +305,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
             </button>
           </div>
 
+          {detailsSnapshot?.edition && <p className="px-6 pt-4 text-xs text-gray-400">Verified results edition <time dateTime={detailsSnapshot.edition}>{formatSapaRankingEditionDate(detailsSnapshot.edition)}</time></p>}
           {detailsError && <div role="alert" className="px-6 pt-4 text-xs text-amber-300">{detailsError} <button type="button" onClick={retry} className="underline">Retry results</button></div>}
 
           {/* Tab Content */}
@@ -410,7 +415,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
                               {item.name} {item.class ? `| Class: ${item.class}` : ''}
                             </div>
                           </td>
-                          <td className="py-4 px-4 text-xs font-medium text-gray-300 text-center">{String(item.place || '').replace(/\D/g,'') || '-'}</td>
+                          <td className="py-4 px-4 text-xs font-medium text-gray-300 text-center">{(detailsSnapshot?.edition ? item.place : String(item.place || '').replace(/\D/g,'')) || '-'}</td>
                           <td className="py-4 px-4 text-center">
                             <span className={`inline-block text-white text-[9px] font-black italic uppercase px-2 py-0.5 rounded shadow-sm ${item.event_type === 'team league' ? 'bg-slate-600' : 'bg-[#7C3AED]'}`}>
                               {item.event_type === 'team league' ? 'Team league' : 'Tournament'}

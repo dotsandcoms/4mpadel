@@ -6,11 +6,12 @@ function source(path) {
 }
 const editionModule = {};
 vm.runInNewContext(source('src/lib/sapa-main-ranking-edition.ts'), { exports: editionModule, Date });
-function load(cache, live, calendar = { data: [] }, rpc = async () => ({ error: { code: 'PGRST202' } })) {
+function load(cache, live, calendar = { data: [] }, rpc = async () => ({ error: { code: 'PGRST202' } }), archive = async () => null) {
  const module = { exports: {} };
  const query = { select() { return this; }, eq() { return this; }, async maybeSingle() { return { data: cache }; } };
  const modules = {
   './sapa-main-ranking-edition': editionModule,
+  './player-ranking-results-archive': { readArchivedPlayerRankingResults: (_client, scope) => archive(scope) },
   '@/lib/supabase': { supabase: { rpc, from: table => table === 'calendar' ? { select: async () => calendar } : query } },
  };
  vm.runInNewContext(source('src/lib/rankings.ts'), {
@@ -162,6 +163,39 @@ test('trophies use full live history, deduplicate cross-organisation wins and pr
   assert.equal(groups.find(g=>g.tier==='Gold').count,1);
   assert.equal(groups.flatMap(g=>g.events).find(w=>w.name==='Nationals').results.length,1);
   assert.ok(!groups.flatMap(g=>g.events).some(w=>w.name==='Stale winner'));
+});
+
+test('trophies prefer archived full histories and suppress league wins', async () => {
+ const scopes = [];
+ const profile = { id: '72', rankings: [{ org: 'SAPA ranking', ranking_participant_id: '4242', age_group_id: 82 }] };
+ const saved = { allResults: [
+  { date: '17/11/2026', name: 'Archived Gold', class: 'Open', place: '1', event_type: 'tournament', points: 500, eventId: '331' },
+  { date: '18/11/2026', name: 'Team Cup', class: 'Group A', place: '1', event_type: 'team league', points: 200, eventId: '332' },
+ ] };
+ const api = load(null, async () => assert.fail('unexpected live history'), undefined, undefined, async scope => {
+  scopes.push({ ...scope });
+  return saved;
+ });
+ const groups = await api.fetchTournamentWins({ rankedinId: 'R000000123', profile });
+ assert.equal(groups.length, 1);
+ assert.equal(groups[0].tier, 'Gold');
+ assert.equal(groups[0].events[0].name, 'Archived Gold');
+ assert.equal(groups[0].events[0].results[0].eventId, '331');
+ assert.deepEqual(scopes, [{ providerId: 'R000000123', participantId: '4242', organisationId: '15809', ageGroup: 82, rankingType: 3, playerId: '72' }]);
+ const official = await api.fetchTournamentWins({ rankedinId: 'R000000123' }, {
+  ranking_id: 15809, ranking_type: 3, age_group_id: 82, ranking_participant_id: '4242',
+ });
+ assert.equal(official[0].count, 1);
+ assert.equal(scopes[1].playerId, null);
+});
+
+test('legacy saved trophy rows without an event type remain readable', async () => {
+ const api = load(null, async () => assert.fail('unexpected live history'));
+ const groups = await api.fetchTournamentWins({ profile: { rankings: [
+  { details: [{ name: 'Legacy Bronze', date: '01/10/2025', place: '1', class: 'Open', points: 100 }] },
+ ] } });
+ assert.equal(groups[0].tier, 'Bronze');
+ assert.equal(groups[0].count, 1);
 });
 
 test('calendar failure cannot turn known trophies into misleading Other trophies', async()=>{

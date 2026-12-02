@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchRankedinPointSnapshot, resolveResultIdentity, fetchTrophyHistories, countTournamentWins, refreshResultRanking } from '../src/utils/rankedinResults.js';
+import { fetchRankedinPointSnapshot, resolveResultIdentity, fetchTrophyHistories, countTournamentWins, refreshResultRanking, readPlayerRankingResultViews } from '../src/utils/rankedinResults.js';
 
 const event = (name, date, points, id, place = 1, type = 4) => ({ EventName: name, EventUrl: `/en/tournament/${id}/event`, EventPoint: { Date: date, EventName: `${name} | Class: Men's Open`, Points: points, Standing: place, EventType: type } });
 const rows = [
@@ -63,4 +63,45 @@ test('refreshing a saved ranking updates its total and details without changing 
   const saved={org:'SAPA ranking',ranking_participant_id:201351,age_group_id:82,points:'12620',details:[]};
   const fresh=await refreshResultRanking(saved,'R000258011',false,async()=>response(payload()));
   assert.equal(fresh.points,14320);assert.equal(fresh.details[1].date,'20/09/2026');assert.equal(saved.points,'12620');assert.equal(saved.details.length,0);
+});
+
+const archivedScope = {org:'SAPA ranking',ranking_participant_id:201351,age_group_id:82,ranking_type:3,points:100};
+const countedGame = {date:'2026-11-01',name:'Verified Major',class:'Open',place:'1',event_type:'tournament',points:300,eventId:'77'};
+const extraGame = {date:'2026-10-25',name:'Verified Silver',class:'Advanced',place:'1',event_type:'tournament',points:200,eventId:'66'};
+const edition = {version:1,coverage:'complete-provider-feed',edition:'2026-11-30',providerId:'R000258011',participantId:'201351',organisationId:'15809',
+  ageGroup:82,rankingType:3,rank:4,points:300,bestCount:1,allCount:2,best8:[countedGame],allResults:[countedGame,extraGame]};
+
+test('the web views and trophy history share one exact verified player edition', async () => {
+  const reads = [];
+  const options = {playerId:42,archiveReads:new Map(),client:{async rpc(name,args){reads.push([name,args]);return {data:edition};}}};
+  const provider = () => assert.fail('A verified edition must not request provider results');
+  const [views, ranking, history] = await Promise.all([
+    readPlayerRankingResultViews(archivedScope,'R000258011',provider,options),
+    refreshResultRanking(archivedScope,'R000258011',false,provider,options),
+    fetchTrophyHistories([archivedScope],'R000258011',provider,options),
+  ]);
+  assert.deepEqual(reads,[['get_public_player_ranking_results',{p_provider_id:'R000258011',p_participant_id:'201351',p_organisation_id:'15809',
+    p_age_group:82,p_ranking_type:3,p_player_id:'42'}]]);
+  assert.deepEqual(views,{edition:'2026-11-30',points:300,rank:4,counted:[countedGame],all:[countedGame,extraGame]});
+  assert.equal(ranking.verifiedResultEdition,views.edition);
+  assert.deepEqual(ranking.details,views.counted);
+  assert.deepEqual(history[0].details,views.all);
+  assert.deepEqual(countTournamentWins(history,[]),{Major:1,Silver:1});
+});
+
+test('missing archive coverage uses the provider and a rejected receipt stops the read', async () => {
+  const provider = async () => response(payload());
+  for (const archive of [{data:null},{data:null,error:{code:'PGRST202'}}]) {
+    const legacy = await readPlayerRankingResultViews(archivedScope,'R000258011',provider,{client:{async rpc(){return archive;}}});
+    assert.equal(legacy.edition,null);
+    assert.equal(legacy.points,14320);
+    assert.equal(legacy.all.length,8);
+  }
+  const disabledProvider = () => assert.fail('Denied or invalid receipts must not use the provider');
+  for (const invalid of [{data:{...edition,ageGroup:83}},{data:null,error:{code:'42501'}}]) {
+    await assert.rejects(readPlayerRankingResultViews(archivedScope,'R000258011',disabledProvider,{client:{async rpc(){return invalid;}}}),/ranking results/);
+  }
+  const broll = {...archivedScope,org:'Broll Pro Tour'};
+  const result = await refreshResultRanking(broll,'R000258011',false,provider,{client:{async rpc(){assert.fail('Unlinked non-SAPA scope is ineligible');}}});
+  assert.equal(result.points,14320);
 });

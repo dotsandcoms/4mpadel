@@ -146,7 +146,7 @@ The composer can target an event's overview, draws or results. The queue keeps t
 
 The hosted worker and the three additive push migrations need a coordinated release and an authorised device check. No test broadcast went to a real account.
 
-The current source passed all 1,405 web tests and 922 mobile tests, the website and dedicated Admin builds, and the offline iOS and Android bundle exports. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, recruitment into empty teams, uneven pools, overlapping bookings, date changes before publication, exact captain submissions across events, concurrent line-up and scoring updates, completed player participation across pages, SAPA Main editions and exact player lookups, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
+The current source passed all 1,416 web tests and 926 mobile tests, the website and dedicated Admin builds, and the offline iOS and Android bundle exports. Disposable PostgreSQL checks passed for Nationals draw-to-awards, organisation roles, native league completion, recruitment into empty teams, uneven pools, overlapping bookings, date changes before publication, exact captain submissions across events, concurrent line-up and scoring updates, completed player participation across pages, SAPA Main editions, exact player lookups, archived results, database access, push audience selection, exact destination and concurrent receipts. The browser used Chromium Headless Shell with Web Crypto support limited to synthetic fixture origins.
 
 ## Official player ranking awards for team leagues
 
@@ -160,7 +160,13 @@ The ranking sync validates the complete source count, edition date, organisation
 
 The website and app ranking lists can show the full saved edition and its published date. SAPA federation previews read the first 40 rows. Home checks the dated ranking and both player IDs against one saved row before showing movement. The website and app retain their pre-migration reads when the relevant edition endpoint is missing.
 
-The hosted migration and first verified refresh are pending. RankedIn still supplies the imported national editions. Individual Best 8, All results and trophy histories need comparable records for their own cutover.
+## Saved player ranking results
+
+The archive worker verifies the exact player, ranking, category, published date, rank and points across all source pages. Best 8 must reconcile with the counted rows and points in the full results. The worker saves both lists together under that edition date. Four live, read-only SAPA samples matched the source. The sample with eight counted results and 20 total also passed an anonymous read from a disposable PostgreSQL database, which rolled back the imported records.
+
+The website and app use a verified archive for Best 8, full results and trophy history when it covers the selected player and ranking. Linked profiles must have a unique public 4M identity. A player without a linked public profile can use an archive that matches the current verified SAPA Main standing exactly. The worker can queue those public histories from the saved national sheets and pauses jobs for hidden or ambiguous 4M identities without interrupting an active lease.
+
+The hosted migrations, first national refresh and archived player-history backfill are pending. Existing fallbacks cover gaps in the archive until the hosted backfill has been reconciled. RankedIn still supplies the imported editions and histories.
 
 ## Open work before cutover
 

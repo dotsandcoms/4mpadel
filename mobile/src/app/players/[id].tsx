@@ -78,11 +78,11 @@ export default function PlayerProfile() {
   const savedSapaRanking = player ? sapaMainRanking(player) : null;
   useEffect(() => {
     let active = true;
-    if (savedSapaRanking) void fetchPlayerRankingSnapshot(savedSapaRanking, player?.rankedin_id)
+    if (savedSapaRanking) void fetchPlayerRankingSnapshot(savedSapaRanking, player?.rankedin_id, player?.id)
       .then(value => { if (active) { setLiveRanking(value); setRankingRefreshError(false); } })
       .catch(() => { if (active) { setLiveRanking(null); setRankingRefreshError(true); } });
     return () => { active = false; };
-  }, [savedSapaRanking, player?.rankedin_id, refreshKey]);
+  }, [savedSapaRanking, player?.rankedin_id, player?.id, refreshKey]);
   const sapaRanking = liveRanking || savedSapaRanking;
   const displayedPlayer = useMemo(() => player && liveRanking ? { ...player, rankings: player.rankings.map(row => row === savedSapaRanking ? liveRanking : row) } : player, [player, liveRanking, savedSapaRanking]);
   const currentFipRank = fipLive?.rank || officialFip?.rank || fipLink?.fip_rank || null;

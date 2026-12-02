@@ -3,9 +3,8 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { TrophyBreakdown } from '@/components/rankings/trophy-breakdown';
 
-import { fetchPlayerTournamentResults, savedRankingResults } from '@/lib/player-results';
+import { fetchPlayerTournamentResults, savedRankingResults, type PlayerTournamentRankingResults } from '@/lib/player-results';
 import { playerPoints, sapaMainRanking, type PublicPlayer, type PublicRanking } from '@/lib/players';
-import type { PointResult } from '@/lib/rankings';
 import type { PlayerTrophies } from '@/hooks/use-player-trophies';
 import { lightSapaTone } from '@/theme/sapa';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
@@ -40,8 +39,8 @@ function TrophyCabinet({ player, trophies }: { player: PublicPlayer; trophies: P
   </View>;
 }
 
-function TournamentResults({ ranking, rankedinId, refreshKey }: { ranking: PublicRanking; rankedinId?: string; refreshKey: number }) {
-  const [results, setResults] = useState<{ counted: PointResult[]; all: PointResult[] } | null>(null);
+function TournamentResults({ ranking, rankedinId, playerId, refreshKey }: { ranking: PublicRanking; rankedinId?: string; playerId: string; refreshKey: number }) {
+  const [results, setResults] = useState<PlayerTournamentRankingResults | null>(null);
   const [best, setBest] = useState(true);
   const [limit, setLimit] = useState(12);
   const [loading, setLoading] = useState(true);
@@ -50,11 +49,11 @@ function TournamentResults({ ranking, rankedinId, refreshKey }: { ranking: Publi
   useEffect(() => {
     let live = true;
     setLoading(true); setError('');
-    fetchPlayerTournamentResults(ranking, rankedinId).then(value => { if (live) setResults(value); })
+    fetchPlayerTournamentResults(ranking, rankedinId, playerId).then(value => { if (live) setResults(value); })
       .catch(() => { if (live) { setResults(null); setError('Could not refresh results. Showing saved Best 8 results; these may be out of date.'); } })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [ranking, rankedinId, retry, refreshKey]);
+  }, [ranking, rankedinId, playerId, retry, refreshKey]);
   const rows = best ? results?.counted ?? savedRankingResults(ranking) : results?.all ?? [];
   return <View style={{ gap: 12 }}>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -67,6 +66,7 @@ function TournamentResults({ ranking, rankedinId, refreshKey }: { ranking: Publi
         </Pressable>)}
       </View>
     </View>
+    {results?.edition && <Text style={body}>SAPA edition {results.edition}</Text>}
     {loading && <ActivityIndicator accessibilityLabel="Loading tournament results" color={loadingBlue} />}
     {!!error && <View style={{ gap: 4 }}><Text accessibilityRole="alert" style={{ ...body, color: b.danger }}>{error}</Text><Pressable accessibilityRole="button" onPress={() => setRetry(value => value + 1)} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: b.accent, fontWeight: '600' }}>Retry results</Text></Pressable></View>}
     {!loading && !rows.length && <View style={profileCard}><Text style={body}>{error && !best ? 'All results are currently unavailable.' : 'No tournament results published for this ranking yet.'}</Text></View>}
@@ -88,7 +88,7 @@ export function PlayerTournamentResults({ player, trophies }: { player: PublicPl
   const refreshKey = useForegroundClock(5 * 60 * 1000);
   return <>
     <TrophyCabinet player={player} trophies={trophies} />
-    {ranking ? <TournamentResults key={player.id} ranking={ranking} rankedinId={player.rankedin_id} refreshKey={refreshKey} />
+    {ranking ? <TournamentResults key={player.id} ranking={ranking} rankedinId={player.rankedin_id} playerId={player.id} refreshKey={refreshKey} />
       : <View style={profileCard}><Text style={body}>No published SAPA tournament results for this player yet.</Text></View>}
   </>;
 }

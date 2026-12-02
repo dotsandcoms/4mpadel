@@ -195,6 +195,10 @@ jobs:
         run: |
           createdb fourm_sapa_main_ranking_editions_test
           psql -X -q -d fourm_sapa_main_ranking_editions_test -f tests/sapaMainRankingEditions.sql
+          createdb fourm_sapa_points_jobs_test
+          psql -X -q -d fourm_sapa_points_jobs_test -f tests/seedRankedinSapaPointsJobs.sql
+          createdb fourm_verified_player_ranking_results_test
+          psql -X -q -d fourm_verified_player_ranking_results_test -f tests/verifiedPlayerRankingResults.sql
       - name: Verify native league rosters, captain submissions and signup
         run: |
           createdb fourm_native_team_league_test

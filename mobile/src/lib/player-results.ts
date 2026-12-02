@@ -1,5 +1,5 @@
 import type { PublicPlayer, PublicRanking } from './players';
-import { fetchPoints, fetchPointSnapshot, fetchTournamentWins, resolveResultIdentity, type PointResult, type RankingPlayer, type TrophyGroup } from './rankings';
+import { fetchPoints, fetchPointSnapshot, fetchTournamentWins, resolveRankingResultSource, type PointResult, type RankingPlayer, type TrophyGroup } from './rankings';
 
 export const trophyTiers = ['Major', 'Super Gold', 'Gold', 'Silver', 'Bronze', 'Other'];
 
@@ -27,25 +27,32 @@ export function savedRankingResults(ranking: PublicRanking): PointResult[] {
   return (ranking.details || []).map(result => ({
     name: result.name || '', date: result.date || '', class: result.class || '',
     place: String(result.place ?? ''), points: Number(result.points || 0),
-    event_type: result.event_type || 'Tournament',
+    event_type: result.event_type || 'Tournament', eventId: result.eventId,
   }));
 }
 
-/** A ranking participant ID identifies this player within this exact organisation. */
-export async function fetchPlayerTournamentResults(ranking: PublicRanking, rankedinId?: string) {
-  const { participant, age } = await resolveResultIdentity(ranking as Parameters<typeof resolveResultIdentity>[0], rankedinId);
+export type PlayerTournamentRankingResults = {
+  counted: PointResult[]; all: PointResult[];
+  edition?: string; rank?: number; points?: number;
+};
+
+/** Read counted and full results from one verified edition. */
+export async function fetchPlayerTournamentResults(ranking: PublicRanking, rankedinId?: string, playerId?: string): Promise<PlayerTournamentRankingResults> {
+  const { participant, age, archive } = await resolveRankingResultSource(ranking, rankedinId, playerId);
+  if (archive) return { counted: archive.best8, all: archive.allResults,
+    edition: archive.edition, rank: archive.rank, points: archive.points };
   const [counted, all] = await Promise.all([
     fetchPoints(participant, age, false),
     fetchPoints(participant, age, true),
   ]);
-  // RankedIn orders its counted results newest first. Keep that order so
-  // Best 8 matches the source instead of moving recent lower-point events down.
   return { counted, all };
 }
 
 /** Keep the profile summary and saved ranking expansion on the same provider edition. */
-export async function fetchPlayerRankingSnapshot(ranking: PublicRanking, rankedinId?: string): Promise<PublicRanking> {
-  const { participant, age } = await resolveResultIdentity(ranking as Parameters<typeof resolveResultIdentity>[0], rankedinId);
+export async function fetchPlayerRankingSnapshot(ranking: PublicRanking, rankedinId?: string, playerId?: string): Promise<PublicRanking> {
+  const { participant, age, archive } = await resolveRankingResultSource(ranking, rankedinId, playerId);
+  if (archive) return { ...ranking, ranking_participant_id: participant, age_group_id: age,
+    ranking_date: archive.edition, points: archive.points, rank: archive.rank, details: archive.best8 };
   const snapshot = await fetchPointSnapshot(participant, age, false);
   return { ...ranking, ranking_participant_id: participant, age_group_id: age,
     points: snapshot.points ?? ranking.points, rank: snapshot.rank ?? ranking.rank, details: snapshot.results };

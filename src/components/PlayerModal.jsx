@@ -3,6 +3,8 @@ import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import { loadProfileMatchSources } from '../utils/playerProfileMatchSources.js';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
+import { formatSapaRankingEditionDate } from '../utils/sapaRankingEditionDisplay.js';
+import { isSapaRankingDate } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trophy, MapPin, Instagram, Download, Share2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import * as htmlToImage from 'html-to-image';
@@ -478,6 +480,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                                         className="mt-4 pt-4 border-t border-white/10 overflow-hidden"
                                                                         onClick={(e) => e.stopPropagation()}
                                                                     >
+                                                                        {isSapaRankingDate(r.verifiedResultEdition) && <p className="mb-2 text-xs text-gray-400">
+                                                                            Verified results edition <time dateTime={r.verifiedResultEdition}>{formatSapaRankingEditionDate(r.verifiedResultEdition)}</time>
+                                                                        </p>}
                                                                         {r.details && r.details.length > 0 ? (
                                                                             <div className="space-y-2 max-h-[160px] overflow-y-auto no-scrollbar">
                                                                                 {r.details.map((item, idx) => (

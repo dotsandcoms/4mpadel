@@ -94,6 +94,10 @@ export async function syncArchive(database, { targets = [], deadline = Date.now(
     const publicationKeys = targets.filter(task => task.args.publication === true).map(task => task.key);
     if (publicationKeys.length && publicationKeys.length !== targets.length) throw new Error('Run publication pilots separately from other history targets.');
     const report = { links: await database.seed(targets.length === 0, targets), pages: 0, saved: {}, issues: {} };
+    if (!targets.length && database.seedSapaPoints) {
+        report.sapa_points = await database.seedSapaPoints();
+        report.player_ranking_publications = 0;
+    }
     while (report.pages < maxPages && Date.now() < deadline - 20000) {
         const task = publicationKeys.length ? await database.claimPublications(publicationKeys) : await database.claim();
         if (!task) break;
@@ -106,7 +110,12 @@ export async function syncArchive(database, { targets = [], deadline = Date.now(
         const saved = await database.finish(task, result);
         if (!saved) throw new Error('Archive job lease expired before the page could be saved.');
         report.pages++;
-        for (const r of result.records ?? []) count(report.saved, r.kind);
+        for (const r of result.records ?? []) {
+            count(report.saved, r.kind);
+            if (report.player_ranking_publications !== undefined && r.key.startsWith('published-player-points:')) {
+                report.player_ranking_publications++;
+            }
+        }
         if (result.issue) count(report.issues, result.issue);
         if (result.issue === 'rate_limited' || result.nextSeconds === 0 && !result.cursor?.skip) break;
     }

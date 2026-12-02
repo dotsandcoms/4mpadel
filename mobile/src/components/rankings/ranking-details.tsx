@@ -1,5 +1,5 @@
 import { trackEvent } from '@/lib/analytics';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, Share, View } from 'react-native';
 import { LocalFollowButton } from '@/components/players/local-follow-button';
 import { TrophyBreakdown } from './trophy-breakdown';
@@ -7,21 +7,39 @@ import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EventText as Text, EventIcon } from '@/components/events/website-ui';
-import { fetchTournamentWins, type TrophyGroup, type PointResult, type RankingPlayer } from '@/lib/rankings';
-import { fetchPlayerTournamentResults } from '@/lib/player-results';
+import { fetchTournamentWins, type TrophyGroup, type RankingPlayer } from '@/lib/rankings';
+import { fetchPlayerTournamentResults, type PlayerTournamentRankingResults } from '@/lib/player-results';
 import { lightSapaTone as sapaTone } from '@/theme/sapa';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { siteUrl } from '@/lib/site';
-export function RankingDetails({player,age,onClose}:{player:RankingPlayer;age:number;onClose:()=>void}){
- const router=useRouter();const safe=useSafeAreaInsets();const [tab,setTab]=useState('Ranking Overview');const [best,setBest]=useState(true);const [all,setAll]=useState<PointResult[]>([]);const [counted,setCounted]=useState<PointResult[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [retry,setRetry]=useState(0);
- const refreshKey=useForegroundClock(5*60*1000);
- useEffect(()=>{let active=true;setLoading(true);setError('');fetchPlayerTournamentResults({ranking_participant_id:player.participantId,age_group_id:age}).then(results=>{if(active){setCounted(results.counted);setAll(results.all);}}).catch(()=>{if(active)setError('Could not load ranking details. Tap to retry.');}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[player.participantId,age,retry,refreshKey]);
+export function RankingDetails({ player, age, organisationId, rankingType, onClose }: {
+ player: RankingPlayer; age: number; organisationId: number; rankingType: number; onClose: () => void;
+}) {
+ const router=useRouter();const safe=useSafeAreaInsets();const [tab,setTab]=useState('Ranking Overview');const [best,setBest]=useState(true);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [retry,setRetry]=useState(0);
+ const [results, setResults] = useState<PlayerTournamentRankingResults | null>(null);
+ const refreshKey = useForegroundClock(5 * 60 * 1000);
+ const ranking = useMemo(() => ({ ranking_participant_id: player.participantId, ranking_id: organisationId,
+  ranking_type: rankingType, age_group_id: age }), [player.participantId, organisationId, rankingType, age]);
+ const linkedId = player.profile?.id;
+ useEffect(() => {
+  let active = true;
+  setLoading(true);
+  setError('');
+  fetchPlayerTournamentResults(ranking, player.rankedinId, linkedId)
+   .then(value => { if (active) setResults(value); })
+   .catch(() => { if (active) { setResults(null); setError('Could not load ranking details. Tap to retry.'); } })
+   .finally(() => { if (active) setLoading(false); });
+  return () => { active = false; };
+ }, [ranking, player.rankedinId, linkedId, retry, refreshKey]);
+ const all = results?.all ?? [], counted = results?.counted ?? [];
+ const rank = results?.rank ?? player.rank;
+ const points = results?.points ?? player.points;
  const [selectedTrophy,setSelectedTrophy]=useState<string|null>(null);
  const [wins,setWins]=useState<TrophyGroup[]>([]);
  const [winsError,setWinsError]=useState(false);
- useEffect(()=>{let active=true;setWinsError(false);fetchTournamentWins(player).then(rows=>{if(active)setWins(rows);}).catch(()=>{if(active)setWinsError(true);});return()=>{active=false;};},[player,retry,refreshKey]);
+ useEffect(()=>{let active=true;setWinsError(false);fetchTournamentWins(player, ranking).then(rows=>{if(active)setWins(rows);}).catch(()=>{if(active)setWinsError(true);});return()=>{active=false;};},[player,ranking,retry,refreshKey]);
  const share = () => {
-   const message = `${player.name} — #${player.rank}, ${player.points.toLocaleString()} points`;
+   const message = `${player.name} — #${rank}, ${points.toLocaleString()} points`;
    const url = siteUrl(player.profile?.id ? `/players?id=${player.profile.id}` : '/rankings');
    void Share.share(Platform.OS === 'ios' ? { message, url } : { message: `${message}\n${url}` })
      .then(result => { if (result.action === Share.sharedAction) void trackEvent('share', { content_type: 'local_player', method: 'native' }); })
@@ -29,7 +47,7 @@ export function RankingDetails({player,age,onClose}:{player:RankingPlayer;age:nu
  };
  return <Modal visible animationType="slide" onRequestClose={onClose}><View style={{flex:1,backgroundColor:'#F5F6F3',paddingTop:safe.top,paddingBottom:safe.bottom}}>
  <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',padding:16,borderBottomWidth:1,borderColor:'#16251f10'}}><Pressable accessibilityLabel="Close ranking details" onPress={onClose} style={{minWidth:44,minHeight:44,alignItems:'center',justifyContent:'center'}}><EventIcon name="arrow.left" color="#16251F" size={24}/></Pressable><Text style={{fontSize:13,letterSpacing:1}}>RANKING DETAILS</Text><Pressable accessibilityLabel="Share ranking" onPress={share} style={{minWidth:44,minHeight:44,alignItems:'center',justifyContent:'center'}}><EventIcon name="square.and.arrow.up" color="#16251F" size={20}/></Pressable></View>
- <View style={{padding:24,flexDirection:'row',gap:16,alignItems:'center'}}><Avatar player={player} size={80}/><View style={{flex:1,gap:5}}><Text style={{fontSize:20}}>{player.name.toUpperCase()}</Text>{!!player.profile?.nationality&&<Text style={{color:'#65726B',fontSize:12}}>{player.profile.nationality}</Text>}{!!player.profile?.home_club&&<Text style={{color:'#65726B',fontSize:12}}>{player.profile.home_club}</Text>}</View></View>
+ <View style={{padding:24,flexDirection:'row',gap:16,alignItems:'center'}}><Avatar player={player} size={80}/><View style={{flex:1,gap:5}}><Text style={{fontSize:20}}>{player.name.toUpperCase()}</Text>{results?.edition && <Text style={{color:'#65726B',fontSize:12}}>Ranking edition {results.edition}</Text>}{!!player.profile?.nationality&&<Text style={{color:'#65726B',fontSize:12}}>{player.profile.nationality}</Text>}{!!player.profile?.home_club&&<Text style={{color:'#65726B',fontSize:12}}>{player.profile.home_club}</Text>}</View></View>
  {player.profile?.id && <View style={{marginHorizontal:24,marginBottom:16,flexDirection:'row',gap:10,alignItems:'flex-start'}}>
    <Pressable accessibilityRole="button" onPress={()=>{onClose();router.push({pathname:'/players/[id]',params:{id:String(player.profile!.id)}});}} style={{flex:1,minHeight:44,paddingHorizontal:12,borderRadius:12,backgroundColor:'#EAF0FF',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:13,color:'#2449D8'}}>View player profile</Text></Pressable>
    <LocalFollowButton playerId={String(player.profile.id)} name={player.name} iconOnly onSignIn={onClose} />
@@ -51,14 +69,14 @@ export function RankingDetails({player,age,onClose}:{player:RankingPlayer;age:nu
 
  </View>}
 
- <View style={{flexDirection:'row',gap:10}}>{[['National',player.rank],['Points',player.points.toLocaleString()],['Tournaments',all.length]].map(([label,value])=><View key={label} style={{flex:1,backgroundColor:'#FFFFFF',paddingVertical:18,borderRadius:16,alignItems:'center',gap:6}}><Text style={{fontSize:9,color:'#65726B',textTransform:'uppercase'}}>{label}</Text><Text style={{fontSize:21}}>{value}</Text></View>)}</View>
+ <View style={{flexDirection:'row',gap:10}}>{[['National',rank],['Points',points.toLocaleString()],['Tournaments',all.length]].map(([label,value])=><View key={label} style={{flex:1,backgroundColor:'#FFFFFF',paddingVertical:18,borderRadius:16,alignItems:'center',gap:6}}><Text style={{fontSize:9,color:'#65726B',textTransform:'uppercase'}}>{label}</Text><Text style={{fontSize:21}}>{value}</Text></View>)}</View>
  <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}><Text style={{fontSize:11,color:'#386018'}}>POINTS BREAKDOWN</Text><View style={{flexDirection:'row',backgroundColor:'#16251f10',padding:3,borderRadius:8}}>{['Best 8','All'].map((label,i)=><Pressable key={label} onPress={()=>setBest(i===0)} accessibilityRole="button" accessibilityState={{selected:best===(i===0)}} style={{minWidth:44,minHeight:44,justifyContent:'center',alignItems:'center',padding:9,borderRadius:6,backgroundColor:best===(i===0)?'#2449D8':'transparent'}}><Text style={{fontSize:10,color:best===(i===0)?'#FFFFFF':'#65726B'}}>{label}</Text></Pressable>)}</View></View>
  <View style={{borderRadius:16,overflow:'hidden',backgroundColor:'#FFFFFF'}}>{(best?counted:all).map((r,i)=><View key={i} style={{padding:16,flexDirection:'row',gap:12,borderBottomWidth:1,borderColor:'#16251f10'}}><View style={{flex:1,gap:6}}><Text style={{fontSize:14,color:'#52625A'}}>{r.name}</Text>{!best&&<Text style={{fontSize:10,color:'#6D4495'}}>{r.event_type}</Text>}</View><Text>{r.points.toLocaleString()}</Text></View>)}</View>{!(best?counted:all).length&&<Text style={{color:'#65726B'}}>No points breakdown available.</Text>}
  </> : <View style={{ gap: 10 }}>
    {all.map((r,i) => <View key={`${r.date}-${r.name}-${i}`} style={{ padding: 14, backgroundColor: '#FFFFFF', borderRadius: 14, borderWidth: 1, borderColor: '#16251f12', gap: 9 }}>
      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
        <Text style={{ fontSize: 11, color: '#65726B' }}>{r.date || 'Date unavailable'}</Text>
-       <View style={{ borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, backgroundColor: r.event_type === 'Team league' ? '#16251f0d' : '#a78bfa14' }}><Text style={{ fontSize: 9, color: r.event_type === 'Team league' ? '#65726B' : '#6D4495' }}>{r.event_type || 'Tournament'}</Text></View>
+       <View style={{ borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, backgroundColor: r.event_type.toLowerCase() === 'team league' ? '#16251f0d' : '#a78bfa14' }}><Text style={{ fontSize: 9, color: r.event_type.toLowerCase() === 'team league' ? '#65726B' : '#6D4495' }}>{r.event_type || 'Tournament'}</Text></View>
      </View>
      <Text style={{ fontSize: 14, lineHeight: 19 }}>{r.name}</Text>
      {!!r.class && <Text style={{ fontSize: 11, lineHeight: 16, color: '#65726B' }}>{r.class}</Text>}

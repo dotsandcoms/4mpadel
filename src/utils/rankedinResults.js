@@ -1,8 +1,38 @@
+import { readArchivedPlayerRankingResults } from '../../mobile/src/lib/player-ranking-results-archive.ts';
+import { sapaMainRankingCategory } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+
 const API = 'https://api.rankedin.com/v1';
 const pendingByFetcher = new WeakMap();
 const numericId = value => /^[1-9]\d*$/.test(String(value ?? ''));
 const normalize = value => String(value || '').trim().toLowerCase();
 export const resultRankingKey = row => [row?.org, row?.age_group, row?.match_type].map(normalize).join('|');
+export const resultProviderId = value => typeof value === 'string' && /^R\d+$/i.test(value.trim()) ? value.trim().toUpperCase() : null;
+
+const organisationOf = ranking => ranking.ranking_id || { 'sapa ranking': 15809, 'broll pro tour': 16317, 'sa grand tour': 16482 }[normalize(ranking.org)];
+const archiveTypeOf = ranking => Number(ranking.ranking_type ?? { 82: 3, 83: 4, 84: 5 }[ranking.age_group_id]);
+
+export function resultArchiveScope(ranking, rankedinId, playerId) {
+  const providerId = resultProviderId(rankedinId);
+  const participantId = String(ranking?.ranking_participant_id ?? '');
+  if (!providerId || !numericId(participantId)) return null;
+  const organisationId = String(organisationOf(ranking) ?? '');
+  const ageGroup = Number(ranking.age_group_id);
+  const rankingType = archiveTypeOf(ranking);
+  if (!numericId(organisationId) || !Number.isSafeInteger(ageGroup) || ageGroup < 1 || ![3, 4, 5].includes(rankingType)) return null;
+  const localId = numericId(playerId) ? String(playerId) : null;
+  if (!localId && !sapaMainRankingCategory(organisationId, rankingType, ageGroup)) return null;
+  return { providerId, participantId, organisationId, ageGroup, rankingType, playerId: localId };
+}
+
+async function savedRankingResults(ranking, rankedinId, { client, playerId, archiveReads } = {}) {
+  const scope = client && resultArchiveScope(ranking, rankedinId, playerId);
+  if (!scope) return null;
+  const key = JSON.stringify(scope);
+  if (archiveReads?.has(key)) return archiveReads.get(key);
+  const request = readArchivedPlayerRankingResults(client, scope);
+  archiveReads?.set(key, request);
+  return request;
+}
 
 async function liveJson(path, fetchImpl) {
   let pending = pendingByFetcher.get(fetchImpl);
@@ -52,7 +82,7 @@ export async function resolveResultIdentity(ranking, rankedinId, fetchImpl = fet
   const age = Number(ranking.age_group_id);
   if (!numericId(age)) throw new Error('Results are not linked to this category.');
   if (numericId(ranking.ranking_participant_id)) return { participant: String(ranking.ranking_participant_id), age };
-  const org = ranking.ranking_id || { 'sapa ranking': 15809, 'broll pro tour': 16317, 'sa grand tour': 16482 }[normalize(ranking.org)];
+  const org = organisationOf(ranking);
   if (!org || !rankedinId) throw new Error('Results are not linked to this ranking.');
   const type = ranking.ranking_type || (/women|ladies/i.test(ranking.age_group || '') ? 4 : 3);
   for (let skip = 0; ; skip += 1000) {
@@ -66,17 +96,34 @@ export async function resolveResultIdentity(ranking, rankedinId, fetchImpl = fet
   throw new Error('Results are not linked to this player.');
 }
 
-export async function refreshResultRanking(ranking, rankedinId, all = false, fetchImpl = fetch) {
+export async function readPlayerRankingResultViews(ranking, rankedinId, fetchImpl = fetch, options) {
+  const archived = await savedRankingResults(ranking, rankedinId, options);
+  if (archived) return {
+    edition: archived.edition, points: archived.points, rank: archived.rank,
+    counted: archived.best8, all: archived.allResults,
+  };
+  const identity = await resolveResultIdentity(ranking, rankedinId, fetchImpl);
+  const [counted, all] = await Promise.all([
+    fetchRankedinPointSnapshot(identity.participant, identity.age, false, fetchImpl),
+    fetchRankedinPointSnapshot(identity.participant, identity.age, true, fetchImpl),
+  ]);
+  return { edition: null, points: counted.points, rank: counted.rank, counted: counted.details, all: all.details };
+}
+
+export async function refreshResultRanking(ranking, rankedinId, all = false, fetchImpl = fetch, options) {
+  const archived = await savedRankingResults(ranking, rankedinId, options);
+  if (archived) return { ...ranking, ranking_participant_id: archived.participantId, age_group_id: archived.ageGroup,
+    points: archived.points, rank: archived.rank, details: all ? archived.allResults : archived.best8, verifiedResultEdition: archived.edition };
   const identity = await resolveResultIdentity(ranking, rankedinId, fetchImpl);
   const snapshot = await fetchRankedinPointSnapshot(identity.participant, identity.age, all, fetchImpl);
   return { ...ranking, ranking_participant_id: identity.participant, age_group_id: identity.age,
     points: snapshot.points ?? ranking.points, rank: snapshot.rank ?? ranking.rank, details: snapshot.details };
 }
 
-export async function fetchTrophyHistories(rankings, rankedinId, fetchImpl = fetch) {
+export async function fetchTrophyHistories(rankings, rankedinId, fetchImpl = fetch, options) {
   return Promise.all((rankings || []).map(row => {
     if (!row.ranking_participant_id && !(rankedinId && row.age_group_id)) return row;
-    return refreshResultRanking(row, rankedinId, true, fetchImpl);
+    return refreshResultRanking(row, rankedinId, true, fetchImpl, options);
   }));
 }
 

@@ -7,7 +7,7 @@ const projects = {
 };
 
 function createDatabase(url, key) {
-    async function rpc(operation, parameters = {}) {
+    async function rpc(operation, parameters = {}, mayBeMissing = false) {
         const headers = { apikey: key, 'content-type': 'application/json' };
         if (key.startsWith('eyJ')) headers.Authorization = 'Bearer ' + key;
         let response;
@@ -18,12 +18,17 @@ function createDatabase(url, key) {
         } catch {
             throw new Error('Supabase connection failed for ' + operation);
         }
+        if (mayBeMissing && response.status === 404) {
+            const result = await response.json();
+            if (result.code === 'PGRST202' || result.code === '42883') return null;
+        }
         if (!response.ok) throw new Error('Supabase ' + operation + ' returned HTTP ' + response.status);
         return response.json();
     }
     return {
         status: () => rpc('status'),
         seed: (includeTargets, targets) => rpc('seed', { p_targets: includeTargets, p_pilot: targets }),
+        seedSapaPoints: () => rpc('seed_sapa_points', {}, true),
         claim: () => rpc('claim'),
         claimPublications: keys => rpc('claim_publications', { p_keys: keys }),
         finish: (task, page) => rpc('finish', {

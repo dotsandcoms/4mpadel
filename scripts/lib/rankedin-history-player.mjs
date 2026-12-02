@@ -3,6 +3,7 @@ import {
     playerId, record, rows, SourceIssue,
 } from './rankedin-history-source.mjs';
 import { addPlayerMatchPublication } from './rankedin-history-player-publication.mjs';
+import { addPlayerPointsPublication } from './rankedin-history-points-publication.mjs';
 
 export const publicPlayer = (id, name, url, internalId) => ({
     id: playerId(id) ?? playerId(label(url)?.match(/\/player\/(R[0-9]{9})(?:[/?#]|$)/i)?.[1]),
@@ -157,7 +158,7 @@ async function playerRankings(task, source) {
             player_ids: [owner], ranking_id: rid, participant_id: participantId, age_group: age,
             name, points: item.Points, position: item.Position,
         }));
-        jobs.push(job('points', key, { player_id: owner, participant_id: participantId, age_group: age }));
+        jobs.push(job('points', key, { player_id: owner, participant_id: participantId, age_group: age, ranking_id: rid }));
     }
     if (items.length && !records.length) return done([], [], 7, 'player_ranking_feed_placeholder');
     const issue = items.length !== records.length ? 'player_ranking_identity_unavailable' : undefined;
@@ -165,7 +166,8 @@ async function playerRankings(task, source) {
 }
 
 async function points(task, source) {
-    const { player_id: owner, participant_id: id, age_group: age } = task.args;
+    const { player_id, provider_id, participant_id: id, age_group: age } = task.args;
+    const owner = player_id ?? provider_id;
     const response = await source.get('ranking/getparticipantpointsdetailsasync', {
         id, agegroup: age, weekfromnow: 0, showAll: true, language: 'en', ...pageParameters(task),
     });
@@ -185,7 +187,8 @@ async function points(task, source) {
             points: point.Points, counted: point.IsInCalculation, source_event_type: point.EventType,
         }, event?.key);
     });
-    return pageResult(task, envelope, items, records.map(r => r.key), done(records, [], 7));
+    const result = pageResult(task, envelope, items, records.map(r => r.key), done(player_id ? records : [], [], 7));
+    return addPlayerPointsPublication(task, source, response, result);
 }
 
 export const playerTasks = {

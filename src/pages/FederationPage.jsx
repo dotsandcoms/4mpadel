@@ -116,6 +116,8 @@ const formatFederationRankings = (data, profileMap, options = {}) => {
         return {
             id: item.Participant?.Id || item.RankedinId || `${name}-${index}`,
             rankingParticipantId: item.Participant?.Id || item.ParticipantPoints?.RankingParticipantId || null,
+            rankedinId: item.RankedinId,
+            rankingType: gender === 'women' ? 4 : 3,
             ageGroup: gender === 'women' ? 83 : 82,
             playerId: profile?.id || null,
             name,

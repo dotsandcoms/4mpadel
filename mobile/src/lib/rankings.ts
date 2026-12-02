@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { readArchivedPlayerRankingResults } from './player-ranking-results-archive';
 import { resolveSapaMainRanking, type SapaPlayer } from './sapa-main-ranking';
 import { isSapaRankingDate, readSapaMainRankingEdition, readSapaMainRankingPlayer, SapaMainRankingRpcUnavailable,
  SAPA_MAIN_RANKING_LIMIT, SAPA_MAIN_RANKINGS, sapaMainRankingCategory } from './sapa-main-ranking-edition';
@@ -104,17 +105,37 @@ export async function fetchPoints(id:string,age:number,all:boolean):Promise<Poin
  return (await fetchPointSnapshot(id, age, all)).results;
 }
 
+type ResultScope = Omit<ResultRanking, 'details'>;
+
+const rankingOrganisationByName: Record<string, number> = {
+ 'sapa': 15809, 'sapa ranking': 15809, 'broll pro tour': 16317, 'sa grand tour': 16482,
+};
+
+function resultOrganisation(ranking: ResultScope) {
+ const value = ranking.ranking_id != null ? Number(ranking.ranking_id)
+  : rankingOrganisationByName[ranking.org?.trim().toLowerCase() ?? ''];
+ return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+function savedResultRankingType(ranking: ResultScope, organisation: number, age: number) {
+ if (ranking.ranking_type == null && organisation === 15809) {
+  if (age === SAPA_MAIN_RANKINGS.men.ageGroup) return SAPA_MAIN_RANKINGS.men.rankingType;
+  if (age === SAPA_MAIN_RANKINGS.women.ageGroup) return SAPA_MAIN_RANKINGS.women.rankingType;
+ }
+ const type = Number(ranking.ranking_type);
+ return Number.isSafeInteger(type) && type > 0 ? type : null;
+}
+
 /** Daily repairs in older sync versions omit participant IDs. Recover only by
  * the exact public RankedIn identity within the same organisation and category. */
-export async function resolveResultIdentity(ranking: ResultRanking, rankedinId?: string) {
+export async function resolveResultIdentity(ranking: ResultScope, rankedinId?: string) {
  const participant = String(ranking.ranking_participant_id ?? '');
  const age = Number(ranking.age_group_id);
  if (/^[1-9]\d*$/.test(participant) && Number.isInteger(age) && age > 0) return { participant, age };
  if (!rankedinId || !Number.isInteger(age) || age <= 0) throw new Error('Full results are not linked to this ranking yet.');
- const organisationsByName: Record<string, number> = { 'sapa ranking': 15809, 'broll pro tour': 16317, 'sa grand tour': 16482 };
- const org = ranking.ranking_id ?? organisationsByName[ranking.org?.trim().toLowerCase() ?? ''];
+ const org = resultOrganisation(ranking);
  if (!org) throw new Error('Full results are not linked to this ranking yet.');
- const type = ranking.ranking_type ?? (/women|ladies/i.test(ranking.age_group || '') ? 4 : 3);
+ const type = savedResultRankingType(ranking, org, age) ?? (/women|ladies/i.test(ranking.age_group || '') ? 4 : 3);
  const rows = await fetchRankings(org, { id: 'results', label: 'Results', type, age });
  const rowsForPlayer = rows.filter(player => player.rankedinId?.trim().toUpperCase() === rankedinId.trim().toUpperCase());
  const [row] = rowsForPlayer;
@@ -122,22 +143,46 @@ export async function resolveResultIdentity(ranking: ResultRanking, rankedinId?:
  return { participant: row.participantId, age };
 }
 
+const archiveRequests = new Map<string, ReturnType<typeof readArchivedPlayerRankingResults>>();
+
+export async function resolveRankingResultSource(ranking: ResultScope, rankedinId?: string, playerId?: string | number | null) {
+ const { participant, age } = await resolveResultIdentity(ranking, rankedinId);
+ const providerId = rankedinId?.trim().toUpperCase();
+ const organisation = resultOrganisation(ranking);
+ const rankingType = organisation && savedResultRankingType(ranking, organisation, age);
+ const localId = playerId == null ? null : String(playerId);
+ if (localId !== null && !/^[1-9]\d{0,18}$/.test(localId)) throw new Error('Invalid linked player for ranking results.');
+ if (!providerId || !/^R\d{9}$/.test(providerId) || !organisation || !rankingType
+  || (!localId && !sapaMainRankingCategory(organisation, rankingType, age))) {
+  return { participant, age, archive: null };
+ }
+ const scope = { providerId, participantId: participant, organisationId: String(organisation), ageGroup: age, rankingType, playerId: localId };
+ const key = JSON.stringify(scope);
+ let pending = archiveRequests.get(key);
+ if (!pending) {
+  pending = readArchivedPlayerRankingResults(supabase, scope).finally(() => archiveRequests.delete(key));
+  archiveRequests.set(key, pending);
+ }
+ return { participant, age, archive: await pending };
+}
+
 export type TrophyWin = { name: string; date: string; results: (PointResult & { rankingLabel?: string })[] };
 export type TrophyGroup = { tier: string; count: number; events: TrophyWin[] };
 
-export async function fetchTournamentWins(player: RankingPlayer): Promise<TrophyGroup[]> {
+export async function fetchTournamentWins(player: RankingPlayer, selectedRanking?: ResultRanking): Promise<TrophyGroup[]> {
  const wins = new Map<string, TrophyWin>();
- const rankings = player.profile?.rankings || [];
+ const profileRankings = player.profile?.rankings ?? [];
+ const rankings = profileRankings.length ? profileRankings : selectedRanking ? [selectedRanking] : [];
  const histories = await Promise.all(rankings.map(async ranking => {
-  // Legacy club rankings without any provider identity retain their saved
-  // results. Linked rankings always use the full published result history.
+  // Legacy club rankings without provider identities retain their saved results.
   if (!ranking.ranking_participant_id && !(player.rankedinId && ranking.age_group_id)) return ranking.details || [];
-  const identity = await resolveResultIdentity(ranking, player.rankedinId);
-  return fetchPoints(identity.participant, identity.age, true);
+  const { participant, age, archive } = await resolveRankingResultSource(ranking, player.rankedinId, player.profile?.id);
+  if (archive) return archive.allResults;
+  return profileRankings.length ? fetchPoints(participant, age, true) : [];
  }));
  for (const [index, ranking] of rankings.entries()) {
   for (const result of histories[index]) {
-   if (String(result.place) !== '1' || result.event_type === 'Team league') continue;
+   if (String(result.place) !== '1' || result.event_type?.trim().toLowerCase() === 'team league') continue;
    const key = result.eventId ? `event:${result.eventId}` : `${result.date}-${result.name.trim().toLowerCase()}`;
    let win = wins.get(key);
    if (!win) {

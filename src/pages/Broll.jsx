@@ -98,6 +98,8 @@ const Broll = () => {
             return {
                 id: item.Participant?.Id || item.RankedinId,
                 rankingParticipantId: item.Participant?.Id || item.ParticipantPoints?.RankingParticipantId || null,
+                rankedinId: item.RankedinId,
+                rankingType: ageGroup === 83 ? 4 : 3,
                 ageGroup: ageGroup || null,
                 name: item.Name,
                 rawRank: item.Standing,
