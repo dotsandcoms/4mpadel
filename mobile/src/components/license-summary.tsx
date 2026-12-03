@@ -1,5 +1,6 @@
+import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
 import { licenseDate, type License, type LicenseBundle } from '@/lib/licenses';
@@ -13,6 +14,12 @@ const summaryTone = {
   divider: '#3C4F45',
 };
 const sapaStripe = ['#FFB81C', '#E03C31', '#007749', '#001489'] as const;
+const styles = StyleSheet.create({
+  heading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  name: { flex: 1, color: summaryTone.text, fontSize: 17, lineHeight: 23, fontWeight: '700' },
+  logo: { width: 54, height: 54, flexShrink: 0, borderRadius: 10, backgroundColor: '#FFFFFF' },
+  loadingLogo: { position: 'absolute', end: 0, top: 0, opacity: 0 },
+});
 
 const title = (licence: License) => licence.license_type === 'full'
   ? `${licence.season_year} Full licence`
@@ -35,15 +42,25 @@ function Status({ licence }: { licence: License }) {
 }
 
 /** Current coverage stays visible; purchase dates and past licences are on demand. */
-export function LicenseSummary({ bundle }: { bundle: LicenseBundle }) {
+export function LicenseSummary({ bundle, logoUrl }: { bundle: LicenseBundle; logoUrl: string | null }) {
   const [expanded, setExpanded] = useState(false);
+  const [loadedLogo, setLoadedLogo] = useState<string | null>(null);
   const current = bundle.licenses.filter(licence => licence.status === 'active' || licence.status === 'upcoming');
 
   return <View style={{ borderRadius: 16, overflow: 'hidden', backgroundColor: summaryTone.background }}>
     <View style={{ paddingHorizontal: 16, paddingTop: 14 }}>
-      <Text accessibilityRole="header" style={{ color: summaryTone.text, fontSize: 17, lineHeight: 23, fontWeight: '700' }}>
-        {bundle.name}
-      </Text>
+      <View style={styles.heading}>
+        <Text accessibilityRole="header" style={styles.name}>{bundle.name}</Text>
+        {logoUrl && <Image
+          key={logoUrl}
+          source={{ uri: logoUrl }}
+          contentFit="contain"
+          cachePolicy="memory-disk"
+          accessible={false}
+          style={[styles.logo, loadedLogo !== logoUrl && styles.loadingLogo]}
+          onLoad={() => setLoadedLogo(logoUrl)}
+        />}
+      </View>
 
       <View style={{ gap: 10, marginTop: 12, marginBottom: 8 }}>
         {current.length ? current.map(licence => <View key={licence.id} style={{ gap: 3 }}>
