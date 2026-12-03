@@ -1,6 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),React=require('react'),{create,act}=require('react-test-renderer');global.IS_REACT_ACT_ENVIRONMENT=true;
 function load(file,deps={}){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{module:m,exports:m.exports,require:id=>id==='react'?React:id==='react/jsx-runtime'?require(id):deps[id]||{},__DEV__:false,console,Date,Intl,atob,Promise,Map,Set});return m.exports;}
 const settle=async()=>{for(let i=0;i<4;i++)await new Promise(r=>setTimeout(r,0));};
+const bannerTheme = load('src/theme/tokens.ts');
 function updateBannerFixture(state, calls) {
   const native = {
     AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
@@ -25,7 +26,7 @@ function updateBannerFixture(state, calls) {
       async reloadAsync() { calls.push('restart'); throw new Error('Simulated restart failure'); },
     },
     '@expo/vector-icons': { Ionicons: 'Icon' },
-    '@/theme/tokens': { lightBrand: {}, motion: { duration: { base: 280, fast: 200 } } },
+    '@/theme/tokens': bannerTheme,
   });
 }
 
@@ -65,6 +66,11 @@ test('Home restarts only on request and allows retry after a restart error', asy
   try {
     await act(async () => { renderer = create(React.createElement(HomeUpdateBanner, { visible: true, top: 67 })); });
     const banner = () => renderer.root.findByType(UpdateReadyBanner);
+    const action = renderer.root.findByProps({ onPress: banner().props.onRestart });
+    const actionStyles = Object.assign({}, ...action.props.style({ pressed: false }));
+    const label = renderer.root.findByProps({ children: 'Restart now' });
+    assert.equal(actionStyles.backgroundColor, bannerTheme.lightBrand.elevated);
+    assert.equal(label.props.style.color, bannerTheme.lightBrand.messagingAction);
     assert.deepEqual(calls, []);
     await act(async () => { banner().props.onRestart(); banner().props.onRestart(); await settle(); });
     assert.equal(banner().props.error, true);
