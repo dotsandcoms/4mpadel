@@ -5,6 +5,8 @@ import { ArrowRight, Building2, GraduationCap, MapPin, X } from 'lucide-react';
 import ClubCreateWizard from '../../components/clubs/ClubCreateWizard.jsx';
 import RegisterCoachForm from '../../components/RegisterCoachForm.jsx';
 import RegisterOrganisationForm from '../../components/RegisterOrganisationForm.jsx';
+import whatsappMark from './assets/whatsapp.svg';
+import { getWhatsAppLink } from './whatsapp.js';
 import './landing-registration.css';
 
 const options = [
@@ -14,6 +16,7 @@ const options = [
     description: 'Host padel tournaments and manage entries, draws and results with 4M.',
     action: 'Apply as an organisation',
     formTitle: 'Organisation registration',
+    helpMessage: 'Hi, I’d like help registering my organisation on 4M Padel so we can host tournaments.',
     Icon: Building2,
   },
   {
@@ -22,6 +25,7 @@ const options = [
     description: 'Join the approved coach network so players can find you and see where you coach.',
     action: 'Apply as a coach',
     formTitle: 'Coach registration',
+    helpMessage: 'Hi, I’d like help registering as a coach on 4M Padel.',
     Icon: GraduationCap,
   },
   {
@@ -30,6 +34,7 @@ const options = [
     description: 'List your padel venue on 4M or claim an existing club profile to manage its details.',
     action: 'Register your club',
     formTitle: 'Club registration',
+    helpMessage: 'Hi, I’d like help registering my club or claiming its existing profile on 4M Padel.',
     Icon: MapPin,
   },
 ];
@@ -99,17 +104,27 @@ export default function LandingRegistration() {
             <option.Icon className="landing-registration-icon" size={24} strokeWidth={1.65} aria-hidden="true" />
             <h3>{option.heading}</h3>
             <p>{option.description}</p>
-            <button
-              className="landing-registration-action"
-              type="button"
-              aria-haspopup="dialog"
-              onClick={event => {
-                triggerRef.current = event.currentTarget;
-                setActiveOption(option);
-              }}
-            >
-              {option.action} <ArrowRight size={17} aria-hidden="true" />
-            </button>
+            <div className="landing-registration-actions">
+              <button
+                className="landing-registration-action"
+                type="button"
+                aria-haspopup="dialog"
+                onClick={event => {
+                  triggerRef.current = event.currentTarget;
+                  setActiveOption(option);
+                }}
+              >
+                {option.action} <ArrowRight size={17} aria-hidden="true" />
+              </button>
+              <a
+                className="landing-whatsapp landing-registration-help"
+                href={getWhatsAppLink(option.helpMessage)}
+                aria-label={`Need help with registration? Ask about ${option.formTitle.toLowerCase()} on WhatsApp.`}
+              >
+                <img src={whatsappMark} alt="" width="16" height="16" />
+                Need help with registration?
+              </a>
+            </div>
           </section>
         ))}
       </div>
