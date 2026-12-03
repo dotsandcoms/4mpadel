@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { Dialog } from './PlayersWorkspace';
 import { PUSH_DESTINATIONS, PUSH_EVENT_SECTIONS, pushAudience, pushMessage, pushHistoryDate, pushBroadcastRead, previewPushAudience, searchPushPlayers, pushBroadcastHistory, reviewPushTest, queuePushBroadcast } from './pushBroadcastData.js';
@@ -7,6 +8,67 @@ import './PushBroadcastWorkspace.css';
 // Remount the controller for client/identity/scope changes: old async work cannot
 // publish data into a different account, even when a transport ignores abort.
 let generation=0;
+const historyStatuses = [
+  ['pending', 'Pending'],
+  ['sent', 'Provider accepted'],
+  ['skipped', 'Skipped'],
+  ['failed', 'Failed'],
+];
+
+function PushHistory({ history, page, onPage, onRefresh }) {
+  return <section className="ap-push-history-panel">
+    <details open>
+      <summary className="ap-push-history-heading">
+        <h2>Broadcast history <ChevronDown size={18} aria-hidden="true" /></h2>
+      </summary>
+      {history.loading && <p role="status">Loading history…</p>}
+      {history.error && <p role="alert">{history.error}</p>}
+      {history.items?.length === 0 && <p>No broadcasts have been recorded.</p>}
+      {history.items?.length > 0 && <ul className="ap-push-history">
+        {history.items.map(item => {
+          const activeStatuses = historyStatuses.filter(([key]) => item[key] > 0);
+          return <li key={item.id}>
+            <details className="ap-push-history-item">
+              <summary className="ap-push-history-row">
+                <span className="ap-push-history-identity">
+                  <strong>{item.title}</strong>
+                  <span className="ap-push-history-meta">
+                    <time dateTime={item.created_at}>{pushHistoryDate(item.created_at)} SAST</time>
+                    <span>{item.recipient_count} {item.recipient_count === 1 ? 'recipient' : 'recipients'}</span>
+                  </span>
+                </span>
+                <span className="ap-push-history-statuses">
+                  {activeStatuses.length ? activeStatuses.map(([key, label]) =>
+                    <span className={`ap-push-history-status is-${key}`} key={key}>{item[key]} {label.toLowerCase()}</span>)
+                    : <span className="ap-push-history-status">No delivery activity</span>}
+                </span>
+                <ChevronDown size={16} aria-hidden="true" />
+              </summary>
+              <div className="ap-push-history-detail">
+                <div><h3>Message</h3><p>{item.body}</p></div>
+                <div>
+                  <h3>Delivery breakdown</h3>
+                  <dl>{historyStatuses.map(([key, label]) =>
+                    <div key={key}><dt>{label}</dt><dd>{item[key]}</dd></div>)}</dl>
+                </div>
+              </div>
+            </details>
+          </li>;
+        })}
+      </ul>}
+      <nav className="ap-comms-actions" aria-label="Broadcast history pages">
+        <button className="ap-secondary" type="button" disabled={!history.page || history.page <= 1}
+          onClick={() => onPage(history.page - 1)}>Previous</button>
+        <span>{history.page || page} of {history.pages || 1}</span>
+        <button className="ap-secondary" type="button" disabled={!history.page || history.page >= history.pages}
+          onClick={() => onPage(history.page + 1)}>Next</button>
+        <button className="ap-secondary" type="button" disabled={history.loading} onClick={onRefresh}>Refresh history</button>
+      </nav>
+      <p className="ap-push-history-note">Provider accepted means the push service accepted the notification. Opens are untracked.</p>
+    </details>
+  </section>;
+}
+
 export default function PushBroadcastWorkspace(props) {
   const context=useMemo(()=>({key:++generation,client:props.client,userId:props.session?.user?.id,email:props.session?.user?.email,scopeId:props.scopeId}),[props.client,props.session?.user?.id,props.session?.user?.email,props.scopeId]);
   return <PushController key={context.key} {...props}/>;
@@ -116,22 +178,7 @@ function PushController({client,session,scopeId='all',refreshRevision=0}) {
         <p>Push respects notification preferences and quiet hours. Selected recipients also receive an app-inbox entry.</p>
         {error&&!review&&<p role="alert">{error}</p>}{status&&<p role="status">{status}</p>}<button className="ap-primary" disabled={!current?.ready||audience.loading||busy} onClick={buildReview}>Review broadcast</button>
       </section></aside></fieldset>
-    <section>
-      <h2>Broadcast history</h2>
-      {history.loading&&<p role="status">Loading history…</p>}
-      {history.error&&<p role="alert">{history.error}</p>}
-      {history.items?.length===0&&<p>No broadcasts have been recorded.</p>}
-      <ul className="ap-push-history">{history.items?.map(item=><li key={item.id}><h3>{item.title}</h3><p>{item.body}</p>
-        <small>{pushHistoryDate(item.created_at)} SAST</small><p>{item.recipient_count} recipients · {item.pending} pending · {item.sent} provider accepted · {item.skipped} skipped · {item.failed} failed</p>
-      </li>)}</ul>
-      <nav className="ap-comms-actions" aria-label="Broadcast history pages">
-        <button className="ap-secondary" type="button" disabled={!history.page||history.page<=1} onClick={()=>setHistoryPage(history.page-1)}>Previous</button>
-        <span>{history.page||historyPage} of {history.pages||1}</span>
-        <button className="ap-secondary" type="button" disabled={!history.page||history.page>=history.pages} onClick={()=>setHistoryPage(history.page+1)}>Next</button>
-        <button className="ap-secondary" type="button" disabled={history.loading} onClick={()=>setRevision(value=>value+1)}>Refresh history</button>
-      </nav>
-      <p>Provider acceptance does not confirm that a player opened the message.</p>
-    </section>
+    <PushHistory history={history} page={historyPage} onPage={setHistoryPage} onRefresh={() => setRevision(value => value + 1)} />
     {review&&<Dialog title={review.kind==='test'?'Review test notification':'Review push broadcast'} kicker="Push broadcasts" busy={busy} onClose={()=>{if(!busy)setReview(null);}}>
       <div className="ap-push-review">
         <h3>{review.message.p_title}</h3><p>{review.message.p_body}</p>

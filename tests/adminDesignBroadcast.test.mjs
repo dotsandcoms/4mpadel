@@ -103,7 +103,8 @@ const fixture = `
       }
       if (name === 'list_push_broadcasts_page') return result({
         items: [{ id: 'history-' + args.p_page, title: 'Campaign page ' + args.p_page, body: 'Synthetic history', path: '/calendar',
-          created_at: '2026-11-17T12:00:00Z', recipient_count: 1, pending: 0, sent: 1, skipped: 0, failed: 0 }],
+          created_at: '2026-11-17T12:00:00Z', recipient_count: args.p_page === 1 ? 2 : 1,
+          pending: args.p_page === 1 ? 1 : 0, sent: 1, skipped: 0, failed: 0 }],
         page: args.p_page, pages: 2, total: 8,
       });
       if (name === 'send_push_broadcast') {
@@ -146,6 +147,46 @@ async function enter(page, selector, text) {
     field.dispatchEvent(new Event('input', { bubbles: true }));
   }, text);
 }
+test('Broadcast history and messages collapse independently with visible delivery statuses and keyboard access', async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7000);
+  try {
+    await page.setViewport({ width: 390, height: 840 });
+    await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div>');
+    await page.addStyleTag({ path: join(directory, 'fixture.css') });
+    await page.addScriptTag({ path: bundle });
+    const history = '.ap-push-history-panel > details';
+    const row = '.ap-push-history-item > summary';
+    const detail = '.ap-push-history-detail';
+    await page.waitForSelector(row, { visible: true });
+    assert.equal(await page.$eval(row + ' strong', title => title.textContent), 'Campaign page 1');
+    assert.match(await page.$eval(row + ' time', time => time.textContent), /14:00 SAST/);
+    assert.deepEqual(await page.$$eval(row + ' .ap-push-history-status', nodes => nodes.map(node => node.textContent)),
+      ['1 pending', '1 provider accepted']);
+    await page.waitForSelector(detail, { hidden: true });
+    await page.focus(row);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(detail, { visible: true });
+    assert.equal(await page.$eval(detail + ' p', body => body.textContent), 'Synthetic history');
+    assert.deepEqual(await page.$$eval(detail + ' dl > div', rows => rows.map(node => [...node.children].map(item => item.textContent))),
+      [['Pending', '1'], ['Provider accepted', '1'], ['Skipped', '0'], ['Failed', '0']]);
+    assert.equal(await page.$eval(history, node => node.scrollWidth <= node.clientWidth), true);
+    if (process.env.FOURM_BROADCAST_HISTORY_SHOT) {
+      await (await page.$('.ap-push-history-panel')).screenshot({ path: process.env.FOURM_BROADCAST_HISTORY_SHOT });
+    }
+    await page.focus(history + ' > summary');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(row, { hidden: true });
+    assert.equal(await page.$eval(history, node => node.open), false);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(detail, { visible: true });
+    await page.focus(row);
+    await page.keyboard.press('Space');
+    await page.waitForSelector(detail, { hidden: true });
+    assert.equal(await page.evaluate(() => window.calls.some(call => call.name === 'send_push_broadcast')), false);
+  } finally { await page.close(); }
+});
+
 test('New Admin Push retains history paging, self-test confirmation and idempotent broadcast retry', async () => {
   const page = await browser.newPage();
   page.setDefaultTimeout(7000);
