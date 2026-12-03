@@ -4,8 +4,8 @@ import { publishedNativeDrawUrl } from './publicNativeDrawLink.js';
 import { canEnableSilverPlate, prepareLinkedPlate } from './nativeLinkedPlate.js';
 import { organisationDrawScope } from './nativeOrganisationDraw.js';
 import { canCompleteNativeDraw, nativeCompletionReview } from './nativeDrawLifecycle.js';
-import { canReviewNativeRanking } from './nativeDrawRanking.js';
-import NativeDrawRankingReview, { NativeDrawAwardReceiptReview } from './NativeDrawRankingReview.jsx';
+import { canReviewNativeRanking, reviewedAwardDetails } from './nativeDrawRanking.js';
+import NativeDrawRankingReview, { NativeDrawAwardReceiptReview, NativeDrawAwardsSaved } from './NativeDrawRankingReview.jsx';
 import NativeDrawPlayPlan, { NativeDrawPlayPlanReview } from './NativeDrawPlayPlan.jsx';
 import NativeDrawCourtSetup, { NativeDrawCourtReview } from './NativeDrawCourtSetup.jsx';
 import NativeMatchResult, { NativeMatchResultReview } from './NativeMatchResult.jsx';
@@ -13,7 +13,7 @@ import { useEventOperation } from './useEventOperation.js';
 import {
   canReadPublishedNativeDraw, canReopenNativeDraw, canScheduleNativeDraw, canScoreNativeDraw, canScoreNativeMatch,
   canUpdateNativeMatches, hasNativeMatchResult, listNativeDrawOperations, loadNativeDrawOperations,
-  saveNativeDrawOperation, saveNativeEventCalendarPlan, validNativeLiveMatch,
+  saveNativeDrawOperation, saveNativeDrawRanking, saveNativeEventCalendarPlan, validNativeLiveMatch,
 } from './nativeDrawOperations.js';
 import './EventPaymentDialog.css';
 
@@ -42,6 +42,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
   const [calendarReview, setCalendarReview] = useState(null);
   const [rankingOpen, setRankingOpen] = useState(false);
   const [rankingOverrides, setRankingOverrides] = useState({});
+  const [rankingStale, setRankingStale] = useState('');
   const [scoreDraft, setScoreDraft] = useState(null);
 
   useEffect(() => {
@@ -83,6 +84,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
     setCourtReview(null);
     setRankingOpen(false);
     setRankingOverrides({});
+    setRankingStale('');
     setStored(null);
     setLoadError('');
   };
@@ -94,6 +96,13 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
       return;
     }
     if (!selected) return;
+    if (review.type === 'rank') {
+      if (rankingStale) return;
+      run(checks => saveNativeDrawRanking({
+        client, event, draw: selected.draw, operation: review, expectedUserId: userId, scopeId, ...checks,
+      }, setRankingStale));
+      return;
+    }
     run(checks => saveNativeDrawOperation({
       client, event, draw: selected.draw, operation: review, expectedUserId: userId, scopeId, ...checks,
     }));
@@ -104,6 +113,10 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
     setScoreDraft(null);
   };
   const back = () => {
+    if (review.type === 'rank' && rankingStale) {
+      setRankingOverrides({});
+      setRankingStale('');
+    }
     if (review.type === 'schedule') setCourtReview(review);
     if (planActions.includes(review.type)) setCalendarReview(review.type === 'automatic-courts' ? null : review);
     if (review.type === 'match-result') setScoreDraft({ draft: review.draft });
@@ -116,18 +129,18 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
   return <dialog ref={bindDialog} className="ap-payment-dialog" aria-labelledby={title} onCancel={event => { event.preventDefault(); close(); }}>
     <header><div><p>{event.event_name}</p><h2 id={title}>Native draw operations</h2></div><button type="button" className="ap-icon-button" disabled={busy} aria-label="Close native draw operations" onClick={close}>×</button></header>
     <form onSubmit={confirm}>
-      {result ? <p role="status">{result}</p> : review ? <>
+      {result ? result.type === 'rank' ? <NativeDrawAwardsSaved receipt={result} /> : <p role="status">{result}</p> : review ? <>
         <h3>{review.heading}</h3><p>{review.summary}</p>
         {planActions.includes(review.type) && <NativeDrawPlayPlanReview action={review} />}
         {review.type === 'enable-silver' && <p className="ap-payment-live-note">Confirmation enables Silver for this main draw. When the opening results are complete, use Create Silver plate to review and publish the new bracket.</p>}
         {review.type === 'plate' && <><p role="status">The new plate will be published after confirmation.</p><ul>{review.plate.teams.map((team, index) => <li key={index}>{team}</li>)}</ul></>}
         {review.type === 'match-result' && <NativeMatchResultReview action={review} entries={selected?.entries || []} />}
-        {review.type === 'rank' && <NativeDrawAwardReceiptReview rows={review.rows} />}
+        {review.type === 'rank' && <NativeDrawAwardReceiptReview rows={reviewedAwardDetails(review.proposal.rows)} />}
         {review.type === 'complete' && <p className="ap-payment-live-note">Complete this draw to confirm final placements and restrict changes to recorded scores.</p>}
         {review.type === 'schedule' && <NativeDrawCourtReview plan={review.plan} />}
         {review.type === 'reopen' && <p className="ap-payment-live-note">The draw returns to a draft and stays private until it is published again. Recorded play can prevent reopening.</p>}
         {review.type === 'announce' && <p className="ap-payment-live-note">{announcementScope[review.scope]}{review.pinned ? ' · Pinned announcement' : ''}. Confirming publishes this message on the public draw.</p>}
-        {error && <p role="alert">{error}</p>}
+        {(error || rankingStale) && <p role="alert">{error || rankingStale}</p>}
       </> : <>
         {loadError && <p role="alert">{loadError}</p>}
         {!loadError && !draws && <p role="status">Loading event draws…</p>}
@@ -191,9 +204,9 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
         </>}
       </>}
       <footer>
-        {review && !result && <button type="button" className="ap-secondary" disabled={busy || Boolean(error)} onClick={back}>Back</button>}
+        {review && !result && <button type="button" className="ap-secondary" disabled={busy || Boolean(error)} onClick={back}>{rankingStale ? 'Reload points review' : 'Back'}</button>}
         <button type="button" className="ap-secondary" onClick={close} disabled={busy}>{result ? 'Done' : 'Close'}</button>
-        {review && !result && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>{busy ? 'Saving…' : 'Confirm draw action'}</button>}
+        {review && !result && <button type="submit" className="ap-primary" disabled={busy || Boolean(error || rankingStale)}>{busy ? 'Saving…' : review.type === 'rank' ? 'Award ranking points' : 'Confirm draw action'}</button>}
       </footer>
     </form>
   </dialog>;

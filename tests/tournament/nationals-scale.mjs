@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { canReviewNativeRanking, planNativeRankingAwards } from '../../src/pages/admin-preview/nativeDrawRanking.js';
+import { canReviewNativeRanking, planNativeRankingAwards } from '../fixtures/nativeRankingAwardPlanning.mjs';
 import { divisionEntries, generateDivisionDraw } from '../../src/pages/admin-preview/tournament/utils/tournament/draws.js';
 import { generateTournamentSchedule } from '../../src/pages/admin-preview/tournament/utils/tournament/scheduling.js';
 import { resolveDrawRoutes } from '../../src/utils/drawBackplates.js';
@@ -372,19 +372,52 @@ DO $$ BEGIN
 END $$;
 SELECT pg_temp.expect_denied($$INSERT INTO player_ranking_points(player_id,event_id,division_id,round_code,points)
   VALUES(${award.rows[0].player_id},${eventId},'${ranked.division.id}','winner',2600)$$);
+SELECT pg_temp.expect_denied($$SELECT review_admin_native_ranking_awards(${eventId},'${ranked.division.id}','${ranked.draw.id}')$$);
+SELECT pg_temp.expect_denied($$SELECT confirm_admin_native_ranking_awards(${eventId},'${ranked.division.id}','${ranked.draw.id}',gen_random_uuid())$$);
 SELECT set_config('request.jwt.claim.sub', '${admin}', false);
-INSERT INTO player_ranking_points(player_id,event_id,division_id,points_table_id,round_code,points,event_date,date_awarded,config_snapshot)
-SELECT a.player_id,a.event_id,a.division_id,r.id,a.round_code,a.points,a.event_date,a.date_awarded,
-  jsonb_set(jsonb_set(a.config_snapshot,'{ranking_tier,id}',to_jsonb(v.ranking_tier_id)), '{points_rule,id}', to_jsonb(r.id))
-FROM jsonb_to_recordset(${literal(award.rows)}) AS a(player_id bigint,event_id bigint,division_id uuid,round_code text,points integer,event_date date,date_awarded date,config_snapshot jsonb)
-JOIN tournament_divisions v ON v.id=a.division_id AND v.event_id=a.event_id
-JOIN ranking_points_table r ON r.tier_id=v.ranking_tier_id AND r.category=v.ranking_category AND r.round_code=a.round_code AND r.points=a.points;
-DO $$ BEGIN
+DO $$ DECLARE
+  review jsonb;
+  receipt jsonb;
+  token uuid;
+BEGIN
+  review:=review_admin_native_ranking_awards(${eventId},'${ranked.division.id}','${ranked.draw.id}');
+  IF review->>'state' IS DISTINCT FROM 'blocked' OR review->>'reviewToken' IS NOT NULL THEN
+    RAISE EXCEPTION 'The large-bracket exits must have a reviewed rule before awards are authorised';
+  END IF;
+  review:=review_admin_native_ranking_awards(${eventId},'${ranked.division.id}','${ranked.draw.id}',${literal(overrides)});
+  token:=(review->>'reviewToken')::uuid;
+  IF review->>'state' IS DISTINCT FROM 'ready' OR token IS NULL
+    OR EXISTS (SELECT 1 FROM player_ranking_points WHERE event_id=${eventId}) THEN
+    RAISE EXCEPTION 'The authoritative Nationals review should prepare a token without recording points';
+  END IF;
+  receipt:=confirm_admin_native_ranking_awards(${eventId},'${ranked.division.id}','${ranked.draw.id}',token);
+  IF (receipt->>'awardCount')::integer IS DISTINCT FROM ${award.rows.length}
+    OR receipt->'eventId' IS DISTINCT FROM to_jsonb('${eventId}'::text)
+    OR receipt->>'divisionId' IS DISTINCT FROM '${ranked.division.id}'
+    OR receipt->>'drawId' IS DISTINCT FROM '${ranked.draw.id}'
+    OR jsonb_array_length(receipt->'awards') IS DISTINCT FROM ${award.rows.length}
+    OR receipt IS DISTINCT FROM confirm_admin_native_ranking_awards(${eventId},'${ranked.division.id}','${ranked.draw.id}',token) THEN
+    RAISE EXCEPTION 'The server did not confirm every reviewed award or replay the matching receipt';
+  END IF;
   IF jsonb_array_length(tm_snapshot(${eventId})->'finalisations') <> ${divisionsAtNationals.length}
     OR (SELECT count(*) FROM player_ranking_points WHERE event_id=${eventId}) <> ${award.rows.length}
     OR (SELECT count(*) FROM player_ranking_points WHERE event_id=${eventId} AND points=2600) <> 2
     OR EXISTS (SELECT 1 FROM player_ranking_points WHERE event_id<>${eventId}) THEN
     RAISE EXCEPTION 'Nationals rehearsal finalisation or Major points did not match the reviewed ledger';
+  END IF;
+  IF EXISTS (
+    SELECT 1
+      FROM jsonb_to_recordset(${literal(award.rows)}) AS expected(player_id bigint,event_id bigint,division_id uuid,round_code text,points integer,event_date date,config_snapshot jsonb)
+      LEFT JOIN player_ranking_points saved USING(player_id,event_id,division_id)
+      LEFT JOIN ranking_points_table rule ON rule.id=saved.points_table_id
+     WHERE (saved.round_code,saved.points,saved.event_date,rule.round_code,rule.points)
+       IS DISTINCT FROM (expected.round_code,expected.points,expected.event_date,expected.round_code,expected.points)
+       OR (saved.config_snapshot->>'source',saved.config_snapshot->>'draw_id',saved.config_snapshot->>'entry_id',
+           saved.config_snapshot->>'final_placement',saved.config_snapshot#>>'{points_rule,selection}')
+       IS DISTINCT FROM (expected.config_snapshot->>'source',expected.config_snapshot->>'draw_id',expected.config_snapshot->>'entry_id',
+           expected.config_snapshot->>'final_placement',expected.config_snapshot#>>'{points_rule,selection}')
+  ) THEN
+    RAISE EXCEPTION 'An authoritative player award differs from the independent Nationals placement calculation';
   END IF;
   BEGIN
     INSERT INTO player_ranking_points(player_id,event_id,division_id,round_code,points)
@@ -427,6 +460,7 @@ END $$;
 SET LOCAL ROLE anon;
 DO $$ DECLARE
   winner jsonb:=get_public_native_ranking_breakdown('men','${award.rows.find(row => row.points === 2600).player_id}',2);
+  sheet jsonb:=get_event_points_sheet(${eventId});
 BEGIN
   IF winner->>'rank' IS DISTINCT FROM '1' OR winner->>'points' IS DISTINCT FROM '2600'
     OR winner#>>'{rows,0,eventId}' IS DISTINCT FROM '${eventId}'
@@ -435,6 +469,12 @@ BEGIN
     OR winner#>'{rows,0,counted}' IS DISTINCT FROM 'true'::jsonb
     OR get_public_native_ranking_breakdown('men','${award.rows.find(row => row.points === 2600).player_id}',1) IS NOT NULL THEN
     RAISE EXCEPTION 'The public winner breakdown lost the exact competition, award or standings revision';
+  END IF;
+  IF jsonb_array_length(sheet->'divisions') IS DISTINCT FROM 1
+    OR jsonb_array_length(sheet#>'{divisions,0,rows}') IS DISTINCT FROM ${award.rows.length}
+    OR (SELECT count(*) FROM jsonb_array_elements(sheet#>'{divisions,0,rows}') AS entry
+       WHERE entry->>'position'='Winner (1st)' AND entry->'points'='2600'::jsonb) <> 2 THEN
+    RAISE EXCEPTION 'The shared web and app points sheet lost recorded Nationals awards';
   END IF;
 END $$;
 RESET ROLE;

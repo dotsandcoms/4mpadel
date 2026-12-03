@@ -5,7 +5,7 @@ import { readNativeDivisionSchedule, readNativeEventPlayPlan, writeNativeDivisio
 import { readAll } from './playersData.js';
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
 import { completeReviewedNativeDraw } from './nativeDrawLifecycle.js';
-import { insertReviewedNativeAwards, readNativeRankingReview } from './nativeDrawRanking.js';
+import { confirmServerNativeAwards, reviewServerNativeAwards } from './nativeDrawRanking.js';
 import { organisationDrawScope, saveOrganisationDrawOperation, verifyOrganisationDrawScope } from './nativeOrganisationDraw.js';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
 
@@ -206,11 +206,20 @@ export async function saveNativeEventCalendarPlan({ client, event, operation, on
   return data ? 'Playing hours and courts saved.' : 'Playing hours and courts are already current.';
 }
 
-export async function loadNativeDrawRanking({ client, event, draw, ...access }) {
+export async function loadNativeDrawRanking({ client, event, draw, overrides, ...access }) {
   await verifyPlatformNativeEvent({ client, event, ...access });
-  const current = await readNativeDraw(client, event, draw.id);
-  if (current.updated_at !== draw.updated_at || !access.isCurrent()) throw new Error('The draw changed. Reopen it before reviewing points.');
-  return readNativeRankingReview({ client, event, draw: current, signal: access.signal });
+  return reviewServerNativeAwards({ client, event, draw, overrides, ...access });
+}
+
+export async function saveNativeDrawRanking(context, onStale) {
+  await verifyPlatformNativeEvent(context);
+  try {
+    return await confirmServerNativeAwards(context);
+  } catch (issue) {
+    if (issue.code !== '40001' || !context.isCurrent()) throw issue;
+    onStale(issue.message || 'The ranking review changed. Reload points review before confirming.');
+    return null;
+  }
 }
 
 export async function saveReviewedPlate({ client, event, draw, operation, onAttempt, scopeId, isCurrent }) {
@@ -269,10 +278,6 @@ export async function saveNativeDrawOperation({ client, event, draw, operation, 
   if (operation.type === 'complete') {
     const matches = await nativeMatches(client, fresh, access.signal);
     return completeReviewedNativeDraw({ client, event, draw: fresh, reviewed: operation.matches, matches, onAttempt, ...access });
-  }
-
-  if (operation.type === 'rank') {
-    return insertReviewedNativeAwards({ client, event, draw: fresh, operation, onAttempt, ...access });
   }
 
   if (operation.type === 'schedule') {

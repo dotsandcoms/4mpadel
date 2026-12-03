@@ -66,6 +66,9 @@ CREATE TABLE private.native_team_leagues(event_id bigint PRIMARY KEY,state text,
 CREATE FUNCTION public.get_public_native_team_league_with_pools(bigint) RETURNS jsonb
 LANGUAGE sql STABLE AS $$ SELECT NULL::jsonb $$;
 \ir ../../supabase/migrations/20261202160000_public_player_upcoming_fixtures.sql
+\ir ../../mobile/supabase/migrations/20261201142649_preserve_published_event_points_award_labels.sql
 \ir ../../supabase/migrations/20261203104104_native_player_ranking_breakdowns.sql
+\ir ../../supabase/migrations/20261203110807_admin_native_ranking_award_planner.sql
+\ir ../../supabase/migrations/20261203110833_admin_native_ranking_award_confirmation.sql
 \ir nationals.generated.sql
 ROLLBACK;

@@ -10,6 +10,10 @@ import puppeteer from 'puppeteer';
 const root = process.cwd();
 const fixtureDir = await mkdtemp(path.join(tmpdir(), '4m-design-events-'));
 const output = path.join(fixtureDir, 'fixture.js');
+const awardReviewRpc = 'review_admin_native_ranking_awards';
+const awardConfirmRpc = 'confirm_admin_native_ranking_awards';
+const awardScope = { p_event:'11', p_division:'51', p_draw:'draw-a' };
+const firstAwardToken = '90000000-aaaa-4aaa-8aaa-000000000001';
 let browser;
 
 before(async () => {
@@ -118,7 +122,9 @@ before(async () => {
                 { ...tournament.entries[0], player_one_id:1, player_one_name:'Avery', player_two_id:2, player_two_name:'Morgan' },
                 { ...tournament.entries[1], player_one_id:3, player_one_name:'Jordan', player_two_id:4, player_two_name:'Riley' },
             ];
-            const rankingLedger = [{id:'already-recorded',event_id:11,division_id:51,player_id:1,points:90}];
+            const rankingLedger = [{id:'already-recorded',playerId:'1',name:'Avery',points:90,placement:null,rule:null,roundCode:null}];
+            let rankingReviewVersion=0;
+            const rankingReviewTokens=new Map();
             const courtMatches = [
                 { ...nativeMatch, id:'court-a', stage:'group', round_label:'Group 1', round_number:1, bracket_position:1, status:'pending',
                     court_name:'Court 4', scheduled_start:null, scheduled_end:null },
@@ -157,6 +163,52 @@ before(async () => {
                 rpc(name,args) {
                     window.calls.push([name,args]);
                     const request = (async()=>{
+                    if (['review_admin_native_ranking_awards','confirm_admin_native_ranking_awards'].includes(name)) {
+                        if (window.rankingUnavailable) return {error:{code:'PGRST202'}};
+                        if (args.p_event!=='11' || args.p_division!=='51' || args.p_draw!==nativeDraw.id || nativeDraw.status!=='completed') {
+                            return {error:{message:'The fixture event, division or draw did not match.'}};
+                        }
+                        const scope={version:1,eventId:'11',divisionId:'51',drawId:nativeDraw.id};
+                        if (name==='review_admin_native_ranking_awards') {
+                            const winner={round_code:'winner',round_label:'Winner',points:window.changeRankingRule?120:100};
+                            const finalist={round_code:'finalist',round_label:'Finalist',points:65};
+                            const group=window.manualRankingGroup;
+                            const exactPlacement=group?{round_code:'r32_17',round_label:'17th+',points:15}:{round_code:'r16_11_12',round_label:'11th–12th',points:25};
+                            const manualId='77777777-7777-4777-8777-777777777777';
+                            const rows=rankingEntries.map((entry,index)=>{
+                                const manualEntry=Boolean(group) || window.manualRanking===true && index===1;
+                                const id=manualEntry?index===0?'66666666-6666-4666-8666-666666666666':manualId:entry.id;
+                                const mode=manualEntry && args.p_overrides[id]===exactPlacement.round_code;
+                                const rule=manualEntry?(mode?exactPlacement:null):index===0?winner:finalist;
+                                const placementBand=group ? group==='split' && index===0?{low:65,high:128}:{low:33,high:64}
+                                    : manualEntry ? {low:9,high:16} : {low:index+1,high:index+1};
+                                const players=[{id:String(entry.player_one_id),name:entry.player_one_name},{id:String(entry.player_two_id),name:entry.player_two_name}]
+                                    .filter(player=>!rankingLedger.some(saved=>saved.playerId===player.id));
+                                return {entry_id:id,entry:{id,team_name:entry.team_name},placementBand,
+                                    placement:group?'Placement not configured':manualEntry?'9th–16th':index===0?'1st':'2nd',
+                                    roundCode:manualEntry?null:rule.round_code,selectedRoundCode:rule?.round_code||'',requiresManualPlacement:manualEntry,
+                                    pointsRule:rule,players,overrideRules:manualEntry?[exactPlacement]:[],note:manualEntry?'Use the official placement band.':null};
+                            }).filter(row=>row.players.length);
+                            const state=rows.length===0?'recorded':rows.some(row=>!row.pointsRule)?'blocked':'ready';
+                            const reviewToken=state==='ready'?'90000000-aaaa-4aaa-8aaa-'+String(++rankingReviewVersion).padStart(12,'0'):null;
+                            if (reviewToken) rankingReviewTokens.set(reviewToken,{rows,winnerPoints:winner.points});
+                            return {data:{...scope,eventId:window.rankingWrongScope?'12':scope.eventId,state,reviewToken,
+                                expiresAt:reviewToken?'2035-01-21T09:20:00Z':null,rows,existing:rankingLedger.map(row=>({...row})),rules:[winner,finalist,exactPlacement],
+                                issue:state==='blocked'?'Review a points rule for every placement.':null}};
+                        }
+                        const saved=rankingReviewTokens.get(args.p_review_token);
+                        if (!saved || (window.changeRankingRule?120:100)!==saved.winnerPoints) {
+                            return {error:{code:'40001',message:'The reviewed placements, rules or award ledger changed. Review the draw again.'}};
+                        }
+                        const awards=saved.rows.flatMap(row=>row.players.map(player=>{
+                            const receipt={id:'award-'+player.id,playerId:player.id,points:row.pointsRule.points,roundCode:row.selectedRoundCode};
+                            rankingLedger.push({...receipt,name:player.name,placement:row.placement,rule:row.pointsRule.round_label});
+                            return receipt;
+                        }));
+                        if (window.rankingBadReceipt) awards[0].points+=1;
+                        window.rankingAwardReceipts=awards;
+                        return {data:{...scope,reviewToken:args.p_review_token,confirmedAt:'2035-01-21T09:05:00Z',awardCount:awards.length,awards}};
+                    }
                     if (cancellationFixture()) {
                         if (name==='account_is_active') return {data:true};
                         if (name==='is_super_admin') return {data:cancellationPlatform() && args.user_email===cancelSession.user.email};
@@ -396,7 +448,7 @@ before(async () => {
                     if (name==='can_manage_event') return { data: args.p_event_id===11 };
                     if (name==='correct_manual_event_payment') return {data:{paymentId:receipt.id,method:args.p_method,recipient:args.p_recipient}};
                     if (name==='reopen_native_draw_for_corrections') { nativeDraw.status='draft'; return { data:null }; }
-                    if (name==='account_is_active' || name==='is_super_admin') return { data:true };
+                    if (name==='account_is_active' || name==='is_super_admin') return { data:!window.rankingRevoked };
                     if (name==='tm_host_rotation_schedule' && args.p_action==='read_draft_rotation_schedule') {
                         return {data:{organisationId:'org-a',eventId:505,drawId:args.p_payload.p_draw,action:args.p_action,bookings:[],review:''}};
                     }
@@ -581,7 +633,9 @@ before(async () => {
                         {id:'rule-winner',tier_id:'tier-a',category:1,round_code:'winner',round_label:'Winner',points:window.changeRankingRule?120:100},
                         {id:'rule-finalist',tier_id:'tier-a',category:1,round_code:'finalist',round_label:'Finalist',points:65},
                     ];
-                    if (table==='player_ranking_points') rows=rankingLedger;
+                    if (table==='player_ranking_points' && ['draw-ranking','tournament-ranking'].includes(window.kind)) {
+                        throw new Error('The New Admin must use the server ranking award RPC');
+                    }
                     if (table==='event_play_days') rows=[{event_id:11,play_date:'2035-01-21',match_duration_minutes:45,is_active:true}];
                     if (table==='draw_entries') rows=(['draw-ranking','tournament-ranking'].includes(window.kind)?rankingEntries:tournament.entries).map(row=>({...row,draw_id:draw.id}));
                     if (window.kind.startsWith('special-') && table==='draws') {
@@ -660,10 +714,7 @@ before(async () => {
                         },maybeSingle(){const request=query.single();request.abortSignal=()=>request;return request;},
                         update(fields){write={kind:'update',fields};return query;},delete(){write={kind:'delete'};return query;},
                         insert(payload){window.calls.push(['insert',table,payload]);
-                            if (table==='player_ranking_points') {
-                                rows=payload.map(row=>({ ...row, id:'award-'+row.player_id }));
-                                rankingLedger.push(...rows);
-                            } else rows=[{id:99}];
+                            rows=[{id:99}];
                             return query;},
                         upsert(payload){window.calls.push(['upsert',table,payload]);return Promise.resolve({data:[]});},
                         then(resolve){return Promise.resolve({data:bounds?rows.slice(bounds[0],bounds[1]+1):rows}).then(resolve);} };
@@ -2072,19 +2123,18 @@ test('Tournament Results finalises a division and lets a platform admin review a
         assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'insert')), false);
         await clickText(page, 'Award ranking points', 'dialog button');
         await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === '3 player awards recorded.', { polling: 50 });
-        const writes = await page.evaluate(() => window.calls.filter(call => ['tm_finalise','insert'].includes(call[0])));
+        const writes = await page.evaluate(rpc => window.calls.filter(call => ['tm_finalise',rpc].includes(call[0])), awardConfirmRpc);
         assert.deepEqual(writes[0], ['tm_finalise', { p_event:11, p_division:51 }]);
+        assert.deepEqual(writes[1], [awardConfirmRpc, { ...awardScope, p_review_token:firstAwardToken }]);
         assert.equal(writes.length, 2);
-        assert.equal(writes[1][1], 'player_ranking_points');
-        assert.deepEqual(writes[1][2].map(row => [row.player_id,row.event_id,row.division_id,row.points]), [
-            [2,11,51,100],[3,11,51,65],[4,11,51,65],
-        ]);
+        assert.match(await page.$eval('dialog [aria-label="Recorded ranking awards"]', node => node.textContent), /Morgan.*1st.*Winner.*100 recorded points/);
         await clickText(page, 'Done', 'dialog button');
         await page.waitForSelector('dialog[open]', { hidden: true });
         await clickText(page, 'Review ranking points');
         await page.waitForFunction(() => document.querySelector('dialog [aria-label="Final placements and points"]')
             ?.textContent.includes('Points for these players are already recorded.'), { polling: 50 });
-        assert.equal(await page.evaluate(() => window.calls.filter(call => call[0] === 'insert').length), 1);
+        assert.equal(await page.evaluate(rpc => window.calls.filter(call => call[0] === rpc).length, awardConfirmRpc), 1);
+        assert.equal(await page.evaluate(() => window.calls.filter(call => call[0] === 'insert').length), 0);
     } finally { await page.close(); }
 
     const delegated = await open('tournament-ranking-delegated');
@@ -2569,7 +2619,7 @@ test('marking a native draw complete checks exact reviewed match states, draw ve
     } finally { await page.close(); }
 });
 
-test('ranking awards review inserts exact finalists and winners into the scoped ledger without replacing prior awards', async () => {
+test('ranking awards review uses the exact server review and records new awards once', async () => {
     const page = await open('draw-ranking');
     try {
         await clickText(page, 'Review ranking points');
@@ -2577,13 +2627,14 @@ test('ranking awards review inserts exact finalists and winners into the scoped 
         await clickText(page, 'Review points to award');
         await page.waitForFunction(() => document.querySelector('.ap-native-court-review')?.textContent.includes('Morgan'), { polling: 50 });
         assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'insert')), false);
-        await clickText(page, 'Confirm draw action');
+        const checked = await page.evaluate(rpc => window.calls.filter(call => call[0] === rpc), awardReviewRpc);
+        assert.deepEqual(checked, [[awardReviewRpc, { ...awardScope, p_overrides:{} }]]);
+        await clickText(page, 'Award ranking points');
         await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === '3 player awards recorded.', { polling: 50 });
-        const writes = await page.evaluate(() => window.calls.filter(call => call[0] === 'insert'));
-        assert.equal(writes.length, 1);
-        assert.equal(writes[0][1], 'player_ranking_points');
-        const awards = writes[0][2].map(row => [row.player_id,row.event_id,row.division_id,row.round_code,row.points,row.config_snapshot.draw_id]);
-        assert.deepEqual(awards, [[2,11,51,'winner',100,'draw-a'],[3,11,51,'finalist',65,'draw-a'],[4,11,51,'finalist',65,'draw-a']]);
+        const writes = await page.evaluate(rpc => window.calls.filter(call => ['insert',rpc].includes(call[0])), awardConfirmRpc);
+        assert.deepEqual(writes, [[awardConfirmRpc, { ...awardScope, p_review_token:firstAwardToken }]]);
+        const awards = await page.evaluate(() => window.rankingAwardReceipts.map(row => [row.playerId,row.roundCode,row.points]));
+        assert.deepEqual(awards, [['2','winner',100],['3','finalist',65],['4','finalist',65]]);
     } finally { await page.close(); }
 });
 
@@ -2602,10 +2653,93 @@ test('native draw completion and ranking awards reject stale reviewed data witho
         await clickText(ranking, 'Review ranking points');
         await clickText(ranking, 'Review points to award');
         await ranking.evaluate(() => { window.changeRankingRule=true; });
-        await clickText(ranking, 'Confirm draw action');
+        await clickText(ranking, 'Award ranking points');
         await ranking.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('placements, rules or award ledger changed'), { polling: 50 });
         assert.equal(await ranking.evaluate(() => window.calls.some(call => call[0] === 'insert')), false);
+        assert.equal(await ranking.evaluate(() => window.rankingAwardReceipts), undefined);
+        assert.equal(await ranking.$eval('dialog button[type=submit]', button => button.disabled), true);
+        await clickText(ranking, 'Reload points review');
+        await ranking.waitForFunction(() => document.querySelector('[aria-label="Final placements and points"]')?.textContent.includes('120 proposed points'), { polling: 50 });
+        await clickText(ranking, 'Review points to award');
+        await clickText(ranking, 'Award ranking points');
+        await ranking.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === '3 player awards recorded.', { polling: 50 });
+        assert.match(await ranking.$eval('dialog [aria-label="Recorded ranking awards"]', node => node.textContent), /120 recorded points/);
     } finally { await ranking.close(); }
+});
+
+test('manual knockout awards send only the offered placement choice and confirm the exact server review', async () => {
+    const page = await open('draw-ranking');
+    try {
+        await page.evaluate(() => { window.manualRanking=true; });
+        await clickText(page, 'Review ranking points');
+        const menu = 'dialog [aria-label="Final placements and points"] select';
+        await page.waitForSelector(menu);
+        assert.deepEqual(await page.$eval(menu, select => [...select.options].map(option => option.value)), ['', 'r16_11_12']);
+        assert.equal(await page.$('dialog button[type=submit]'), null);
+        await page.select(menu, 'r16_11_12');
+        await clickText(page, 'Review points to award');
+        await page.waitForFunction(() => document.querySelector('dialog h3')?.textContent === 'Review ranking awards');
+        assert.match(await page.$eval('dialog ol', node => node.textContent), /Jordan.*9th–16th.*11th–12th.*25 points/);
+        const latestReview = await page.evaluate(rpc => window.calls.filter(call => call[0] === rpc).at(-1), awardReviewRpc);
+        assert.deepEqual(latestReview, [awardReviewRpc, { ...awardScope, p_overrides:{'77777777-7777-4777-8777-777777777777':'r16_11_12'} }]);
+        assert.equal(await page.evaluate(rpc => window.calls.some(call => call[0] === rpc), awardConfirmRpc), false);
+        await clickText(page, 'Award ranking points');
+        await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === '3 player awards recorded.');
+        assert.match(await page.$eval('dialog [aria-label="Recorded ranking awards"]', node => node.textContent), /Jordan.*9th–16th.*11th–12th.*25 recorded points/);
+    } finally { await page.close(); }
+});
+
+test('ranking awards group one offered rule for the same exact placement band after an explicit choice', async () => {
+    const page = await open('draw-ranking');
+    try {
+        await page.evaluate(() => { window.manualRankingGroup='same'; });
+        await clickText(page, 'Review ranking points');
+        const menus='dialog [aria-label="Final placements and points"] select';
+        await page.waitForFunction(selector => document.querySelectorAll(selector).length === 2, {}, menus);
+        assert.deepEqual(await page.$$eval(menus, fields => fields.map(field => field.value)), ['', '']);
+        assert.equal(await page.$('dialog button[type=submit]'), null);
+        await clickText(page, 'Apply rule to 2 teams');
+        assert.deepEqual(await page.$$eval(menus, fields => fields.map(field => field.value)), ['r32_17', 'r32_17']);
+        assert.equal(await page.evaluate(rpc => window.calls.some(call => call[0] === rpc), awardConfirmRpc), false);
+        await clickText(page, 'Review points to award');
+        await page.waitForFunction(() => document.querySelector('dialog h3')?.textContent === 'Review ranking awards');
+        assert.deepEqual(await page.evaluate(rpc => window.calls.filter(call => call[0] === rpc).at(-1), awardReviewRpc), [awardReviewRpc, {
+            ...awardScope, p_overrides:{'66666666-6666-4666-8666-666666666666':'r32_17','77777777-7777-4777-8777-777777777777':'r32_17'},
+        }]);
+    } finally { await page.close(); }
+
+    const split = await open('draw-ranking');
+    try {
+        await split.evaluate(() => { window.manualRankingGroup='split'; });
+        await clickText(split, 'Review ranking points');
+        await split.waitForFunction(() => document.querySelectorAll('dialog [aria-label="Final placements and points"] select').length === 2);
+        assert.equal(await split.evaluate(() => [...document.querySelectorAll('dialog button')].some(button => button.textContent.startsWith('Apply rule to'))), false);
+    } finally { await split.close(); }
+});
+
+test('ranking awards require verified scope and platform access and report an unavailable server without writing', async () => {
+    const fixtures = [
+        ['rankingUnavailable','Server ranking review is unavailable'],
+        ['rankingWrongScope','Could not verify the ranking review'],
+        ['rankingRevoked','A verified super-admin account is required'],
+        ['rankingBadReceipt','4M could not verify every recorded award'],
+    ];
+    for (const [flag, message] of fixtures) {
+        const page = await open('draw-ranking');
+        try {
+            if (flag === 'rankingUnavailable' || flag === 'rankingWrongScope') await page.evaluate(key => { window[key]=true; }, flag);
+            await clickText(page, 'Review ranking points');
+            if (flag === 'rankingRevoked' || flag === 'rankingBadReceipt') {
+                await clickText(page, 'Review points to award');
+                await page.evaluate(key => { window[key]=true; }, flag);
+                await clickText(page, 'Award ranking points');
+            }
+            await page.waitForFunction(expected => [...document.querySelectorAll('dialog [role=alert]')].some(node => node.textContent.includes(expected)), {}, message);
+            assert.equal(await page.evaluate(rpc => window.calls.filter(call => call[0] === rpc).length, awardConfirmRpc), flag === 'rankingBadReceipt' ? 1 : 0);
+            assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'insert')), false);
+            assert.equal(await page.$('dialog [aria-label="Recorded ranking awards"]'), null);
+        } finally { await page.close(); }
+    }
 });
 
 test('linked Silver and Bronze plate reviews show only opening-round losers and submit exact revisions', async () => {

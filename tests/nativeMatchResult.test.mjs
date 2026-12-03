@@ -4,7 +4,7 @@ import { prepareMatchResult, matchScoreText, pricePlacement } from '../src/utils
 import { generateKnockoutDraft } from '../src/utils/nativeDrawGenerator.js';
 import { resolveDrawRoutes, routeIds } from '../src/utils/drawBackplates.js';
 import { deriveKnockoutPlacementProposals } from '../src/utils/nativeDrawPlacements.js';
-import { planNativeRankingAwards, readNativeRankingReview } from '../src/pages/admin-preview/nativeDrawRanking.js';
+import { planNativeRankingAwards, readNativeRankingReview } from './fixtures/nativeRankingAwardPlanning.mjs';
 
 const set = (a, b, tiebreak = null, duration = '') => ({ games: [a, b], tiebreak, duration });
 test('game scores choose the second team automatically and preserve bracket order', () => {
