@@ -13,8 +13,10 @@ const pending = makeEvent(701, 'pending-team-fixture', 'Pending league request',
 const confirmed = makeEvent(702, 'confirmed-team-fixture', 'Confirmed league roster', '13', true);
 const released = makeEvent(703, 'released-draw-fixture', 'Released tournament roster', '14');
 const paid = { ...makeEvent(704, 'paid-tournament-fixture', 'Paid tournament entry', '15'), entry_fee: 450, allow_payments: true };
+const invitation = makeEvent(705, 'club-invitation-fixture', 'Doubles Club League', '16', true);
+const clubRoster = makeEvent(706, 'club-roster-fixture', 'Released Club League', '17', true);
 const scenario = {
-    player, calendar: [pending, confirmed, released, paid],
+    player, calendar: [pending, confirmed, released, paid, invitation, clubRoster],
     scheduled: [{ event_id: confirmed.id, calendar: confirmed }, { event_id: paid.id, calendar: paid }],
     registrations: [{ event_id: paid.id, email: player.email, status: 'confirmed', payment_status: 'paid', calendar: paid }],
     participation: [
@@ -22,6 +24,8 @@ const scenario = {
         { eventId: '702', kind: 'league', status: 'registered', teamName: 'Confirmed Club' },
         { eventId: '703', kind: 'tournament', status: 'registered', paid: false },
         { eventId: '704', kind: 'tournament', status: 'registered', paid: true },
+        { eventId: '705', kind: 'league', status: 'pending', clubStatus: 'invitation_received' },
+        { eventId: '706', kind: 'league', status: 'registered', clubStatus: 'rostered' },
     ],
 };
 
@@ -43,7 +47,7 @@ const fixtureModules = {
         } });`,
 };
 
-test('Home My Schedule keeps exact 4M participation and opens a pending team request while RankedIn is down', async t => {
+test('Home My Schedule keeps exact 4M participation and opens a Club League invitation while RankedIn is down', async t => {
     const bundle = await build({
         stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
             import {createRoot} from 'react-dom/client';
@@ -137,6 +141,8 @@ test('Home My Schedule keeps exact 4M participation and opens a pending team req
             [confirmed.event_name, 'View team'],
             [released.event_name, 'View event'],
             [paid.event_name, 'Manage Entry'],
+            [invitation.event_name, 'Review invitation'],
+            [clubRoster.event_name, 'View Club League fixtures'],
         ];
         await page.waitForFunction(names => names.every(name => [...document.querySelectorAll('[role="button"] p')].some(node => node.textContent.trim() === name)),
             {}, expected.map(([name]) => name));
@@ -158,12 +164,13 @@ test('Home My Schedule keeps exact 4M participation and opens a pending team req
         assert.ok(calendarReads.every(({steps}) => steps.some(([verb,column]) => verb === 'in' && column === 'id')));
         const lookedUp = new Set(calendarReads.flatMap(({steps}) => steps
             .filter(([verb,column]) => verb === 'in' && column === 'id').flatMap(([, , ids]) => ids.map(String))));
-        assert.deepEqual([...lookedUp].sort(), ['701', '703']);
+        assert.deepEqual([...lookedUp].sort(), ['701', '703', '705', '706']);
+        assert.match(await page.$eval('#root', node => node.textContent), /Doubles invitation received/);
 
-        await page.evaluate(() => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === 'Check team request').click());
+        await page.evaluate(() => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === 'Review invitation').click());
         await page.waitForFunction(() => document.querySelector('output')?.textContent === 'Opened calendar event');
         const result = new URL(page.url());
-        assert.equal(result.pathname + result.search, '/calendar/pending-team-fixture?section=signup');
+        assert.equal(result.pathname + result.search, '/calendar/club-invitation-fixture?section=signup');
         assert.deepEqual(errors, []);
     } catch (error) {
         if (errors.length) throw new AggregateError([error, ...errors.map(message => new Error(message))], 'Home rendered with browser errors');

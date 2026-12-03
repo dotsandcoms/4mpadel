@@ -188,6 +188,30 @@ test('installed backends without the participation RPC retain bookmarked and leg
   assert(!api.calls.some(([method, table]) => method === 'from' && table === 'calendar'));
 });
 
+test('Club League entry cards open private signup and released fixtures with existing payment precedence', async () => {
+  const nativeClub = (id, patch = {}) => event(id, true, { is_manual: true, ...patch });
+  const calendar = [nativeClub(401), nativeClub(402), nativeClub(403), nativeClub(404), nativeClub(405),
+    nativeClub(406, { rankedin_url: 'https://www.rankedin.com/en/clubleague/406' }), nativeClub(407, { is_visible: false })];
+  const states = ['invitation_received', 'invitation_sent', 'pending', 'approved', 'rostered', 'approved', 'invitation_received'];
+  const api = scheduleFixture({
+    publicRows: calendar,
+    registrations: [{ event_id: 402, email: 'me@example.com', payment_status: 'pending', calendar: calendar[1] }],
+    response: { data: { events: states.map((clubStatus, index) => ({
+      eventId: String(401 + index), kind: 'league', status: clubStatus === 'rostered' ? 'registered' : 'pending', clubStatus,
+    })) } },
+  });
+  const result = await api.fetchSchedule('me@example.com', true);
+  const entries = result.upcoming.filter(api.isMyCalendarEntry);
+  assert.deepEqual(Array.from(entries, row => row.id), [402, 401, 403, 404, 405]);
+  assert.deepEqual(Array.from(entries, row => [api.calendarParticipationLabel(row), api.resolveScheduleEntryCta(row).label]), [
+    ['Awaiting partner', 'Pay Now'], ['Doubles invitation received', 'Review invitation'], ['Entry awaiting review', 'Check Club League entry'],
+    ['Entry approved', 'Check Club League entry'], ['Club League roster confirmed', 'View Club League fixtures'],
+  ]);
+  assert.deepEqual(Array.from(entries, row => ({ ...api.calendarParticipationParams(row) })), [
+    { id: '402' }, { id: '401', signup: '1' }, { id: '403', signup: '1' }, { id: '404', signup: '1' }, { id: '405', tab: 'Draws' },
+  ]);
+});
+
 test('permissions and account changes during the participation read cannot leak a team row or fall back to paid guesses', async () => {
   const fixtures = [
     { response: { data: null, error: { code: '42501' } } },

@@ -232,7 +232,11 @@ Organisers can open registration for a draft round from Club League → Registra
 
 Partner invitations use the existing push preference and delivery queue. Their destination is the exact event overview. Resolving an invitation supersedes its queued notice. The entry request itself is free to submit, and the existing checkout remains available for saved balances. Collecting fees for newly approved Club League entries remains cutover work.
 
-The local rehearsal verified exact partner identity, competing requests, stale organiser reviews, roster placement, compatibility with saved payments, and the queued invitation for a device with partner pushes enabled. All 1,499 web tests and 948 app tests passed. The website and New Admin built from the Vercel upload inputs, and Expo produced iOS and Android bundles. The Nationals fixture again reached 113 scheduled and scored matches and 94 simulated Major awards. The Event Manager header reports standard booking totals. The Club League Registration stage shows league requests and placements.
+The local rehearsal verified exact partner identity, competing requests, stale organiser reviews, roster placement, compatibility with saved payments, and the queued invitation for a device with partner pushes enabled. All 1,499 web tests and 948 app tests passed. The website and New Admin built from the Vercel upload inputs, and Expo produced iOS and Android bundles. The Nationals fixture again reached 113 scheduled and scored matches and 94 simulated Major awards.
+
+My Schedule and My Entries show a signed-in player's current doubles invitation, pending request or approval before the round is published. The card opens the exact event's registration. Once the roster is published, the card links to Club League fixtures. An existing verified booking balance keeps its payment action. Event Manager shows the latest saved round's entries, players and pools, with booking and payment totals labeled separately.
+
+The local checks covered actor scope, private draft details, same-event deduplication across rounds, existing payment precedence and agenda links with RankedIn unavailable. All 1,500 web tests and 950 app tests passed. The website and New Admin built from the Vercel upload inputs, and Expo produced iOS and Android bundles. The Nationals rehearsal and broadcast queue and receipt checks passed again.
 
 ## Open work before cutover
 

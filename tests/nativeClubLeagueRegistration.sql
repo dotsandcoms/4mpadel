@@ -27,7 +27,11 @@ create table public.calendar(
 );
 create table public.players(id bigint primary key,name text,email text,approved boolean,account_type text);
 create view public.players_public as select id,name,approved,account_type from public.players where approved;
-create table public.draws(event_id bigint,status text);
+create table public.draws(id uuid primary key,event_id bigint,division_id uuid,status text);
+create table public.tournament_divisions(id uuid primary key,event_id bigint,is_active boolean,cancelled_at timestamptz);
+create table public.draw_entries(draw_id uuid,player_one_id bigint,player_two_id bigint,status text,source_registration_id uuid);
+create table public.event_registrations(id uuid primary key,event_id bigint,email text,partner_email text,player_id bigint,status text);
+create table public.tournament_participants(event_id bigint,profile_id bigint,email text,is_paid boolean,is_test boolean,metadata jsonb);
 \ir ../supabase/migrations/20261123114507_rankedin_history_archive.sql
 \ir ../supabase/migrations/20261201160000_native_team_league.sql
 \ir ../supabase/migrations/20261202083000_native_team_league_registration.sql
@@ -40,10 +44,12 @@ $$;
 \ir ../supabase/migrations/20261202210000_serve_verified_club_league_round.sql
 \ir ../supabase/migrations/20261202230000_native_club_league_rules.sql
 \ir ../supabase/migrations/20261203000000_native_club_league.sql
+\ir ../supabase/migrations/20261203020000_native_club_league_player_calendar.sql
 \ir ../supabase/migrations/20261203050000_native_club_league_score_submissions.sql
 \ir ../supabase/migrations/20261203060000_native_club_score_opponent_confirmation.sql
 \ir ../supabase/migrations/20261203070000_native_club_league_time_proposals.sql
 \ir ../supabase/migrations/20261203080000_native_club_league_registration.sql
+\ir ../supabase/migrations/20261203090000_native_club_league_calendar_signup.sql
 
 insert into public.organisations values
  ('aaaaaaaa-1111-4111-8111-111111111111','approved'),('bbbbbbbb-2222-4222-8222-222222222222','approved');
@@ -98,6 +104,10 @@ end $$;
 create function pg_temp.signup_request_key(p_request jsonb) returns jsonb language sql as $$
   select jsonb_build_object('id',p_request->'id','revision',p_request->'revision')
 $$;
+create function pg_temp.calendar_participation_entry(p_event bigint) returns jsonb language sql as $$
+  select (select entry from jsonb_array_elements(public.get_my_calendar_participation()->'events') entry
+    where entry->>'eventId'=p_event::text)
+$$;
 create function pg_temp.set_signup_email(p_player bigint,p_email text) returns void
 language sql security definer set search_path='' as $$
   update public.players set email=p_email where id=p_player
@@ -111,6 +121,9 @@ do $$begin
   assert has_function_privilege('anon','public.get_public_native_club_league_registration(bigint)','execute');
   assert not has_function_privilege('anon','public.search_native_club_league_partners(bigint,integer,text)','execute');
   assert not has_function_privilege('anon','public.get_my_native_club_league_registration(bigint)','execute');
+  assert not has_function_privilege('anon','public.get_my_calendar_participation()','execute');
+  assert not has_function_privilege('service_role','public.get_my_calendar_participation()','execute');
+  assert has_function_privilege('authenticated','public.get_my_calendar_participation()','execute');
 end $$;
 
 begin;
@@ -166,17 +179,23 @@ begin
   invitation:=pg_temp.signup_player(901,'request',2)->'request';
   assert invitation->>'status'='invited' and invitation->'revision'='1'::jsonb and invitation->>'inviterId'='1';
   assert invitation->'players'='[{"id":"1","name":"Fixture Player 1"},{"id":"2","name":"Fixture Player 2"}]'::jsonb;
+  assert pg_temp.calendar_participation_entry(901) is not distinct from
+    '{"eventId":"901","kind":"league","status":"pending","clubStatus":"invitation_sent"}'::jsonb;
   perform pg_temp.expect_signup_error($q$select pg_temp.signup_player(901,'accept')$q$,'42501');
   perform set_config('club_score.email','player-3@example.invalid',true);
   assert public.get_my_native_club_league_registration(901)->'request'='null'::jsonb;
+  assert pg_temp.calendar_participation_entry(901) is null;
   assert public.search_native_club_league_partners(901,1,'Player 2')='[]'::jsonb;
   perform pg_temp.expect_signup_error($q$select pg_temp.signup_player(901,'request',2)$q$,'40001');
   seeking_b:=pg_temp.signup_player(901,'request')->'request';
   perform set_config('club_score.email','player-2@example.invalid',true);
   assert public.get_my_native_club_league_registration(901)->'request'=invitation;
+  assert pg_temp.calendar_participation_entry(901) is not distinct from
+    '{"eventId":"901","kind":"league","status":"pending","clubStatus":"invitation_received"}'::jsonb;
   perform pg_temp.expect_signup_error($q$select pg_temp.signup_player(901,'withdraw')$q$,'42501');
   a:=pg_temp.signup_player(901,'decline')->'request';
   assert a->'id'=invitation->'id' and a->'revision'='2'::jsonb and a->>'status'='declined';
+  assert pg_temp.calendar_participation_entry(901) is null;
   seeking_a:=pg_temp.signup_player(901,'request')->'request';
   assert seeking_a->'id'<>a->'id' and seeking_a->'revision'='1'::jsonb and seeking_a->>'status'='pending';
   perform set_config('club_score.email','player-1@example.invalid',true);
@@ -200,8 +219,11 @@ begin
   perform pg_temp.set_signup_email(14,' ');
   a:=pg_temp.signup_player(901,'accept')->'request';
   assert a->'id'=invitation->'id' and a->'revision'='2'::jsonb and a->>'status'='pending';
+  assert pg_temp.calendar_participation_entry(901) is not distinct from
+    '{"eventId":"901","kind":"league","status":"pending","clubStatus":"pending"}'::jsonb;
   a:=pg_temp.signup_player(901,'withdraw')->'request';
   assert a->'revision'='3'::jsonb and a->>'status'='withdrawn';
+  assert pg_temp.calendar_participation_entry(901) is null;
   perform pg_temp.expect_signup_error($q$select pg_temp.signup_player(901,'request')$q$,'42501');
 
   perform set_config('club_score.email','owner@example.invalid',true);
@@ -216,6 +238,8 @@ begin
   perform set_config('club_score.email','player-3@example.invalid',true);
   paired:=public.get_my_native_club_league_registration(901)->'request';
   assert paired->'id'=seeking_a->'id' and paired->>'status'='pending' and paired->'revision'='2'::jsonb;
+  assert pg_temp.calendar_participation_entry(901) is not distinct from
+    '{"eventId":"901","kind":"league","status":"pending","clubStatus":"pending"}'::jsonb;
   perform pg_temp.expect_signup_error(format('select public.save_my_native_club_league_registration(901,1,2,%L,1,%L,null)',
     seeking_b->>'id','withdraw'),'40001');
 
@@ -239,11 +263,19 @@ begin
     'P0001','%draft roster%');
   perform public.manage_native_club_league(901,4,'generate');
   assert public.get_native_club_league_registration(901)->'editable'='false'::jsonb;
+  perform set_config('club_score.email','player-3@example.invalid',true);
+  assert pg_temp.calendar_participation_entry(901) is not distinct from
+    '{"eventId":"901","kind":"league","status":"pending","clubStatus":"approved"}'::jsonb;
+  perform set_config('club_score.email','player-8@example.invalid',true);
+  assert pg_temp.calendar_participation_entry(901) is null;
+  perform set_config('club_score.email','owner@example.invalid',true);
   perform public.manage_native_club_league(901,5,'publish');
   assert public.get_public_native_club_league(901)#>'{rounds,0,pools,0,entries,0,players}' @> '[{"id":"2"},{"id":"3"}]'::jsonb;
   perform set_config('club_score.email','player-3@example.invalid',true);
   app:=public.get_my_native_club_league_registration(901);
   assert app->'rostered'='true'::jsonb and app#>>'{request,status}'='approved';
+  assert pg_temp.calendar_participation_entry(901) is not distinct from
+    '{"eventId":"901","kind":"league","status":"registered","clubStatus":"rostered","teamName":"Fixture Player 3 / Fixture Player 2"}'::jsonb;
   perform set_config('club_score.email','owner@example.invalid',true);
   perform public.manage_native_club_league(901,6,'complete','{"allowUnplayed":true}');
   perform public.manage_native_club_league(901,7,'next_round');
@@ -252,6 +284,15 @@ begin
   perform set_config('club_score.email','player-3@example.invalid',true);
   app:=public.get_my_native_club_league_registration(901);
   assert app->'round'='2'::jsonb and app->'rostered'='true'::jsonb and app->'request'='null'::jsonb;
+  assert pg_temp.calendar_participation_entry(901)->>'clubStatus' is not distinct from 'rostered';
+  perform set_config('club_score.email','owner@example.invalid',true);
+  perform public.manage_native_club_league(901,8,'save_setup',pg_temp.club_roster('[["4","5"],["8","9"]]'));
+  perform set_config('club_score.email','player-3@example.invalid',true);
+  perform pg_temp.signup_player(901,'request',10);
+  assert pg_temp.calendar_participation_entry(901) is not distinct from
+    '{"eventId":"901","kind":"league","status":"pending","clubStatus":"invitation_sent"}'::jsonb;
+  perform pg_temp.signup_player(901,'withdraw');
+  assert pg_temp.calendar_participation_entry(901)->>'clubStatus' is not distinct from 'rostered';
 
   perform set_config('club_score.email','owner@example.invalid',true);
   perform pg_temp.signup_admin(902,'configure','{"entrySize":1,"open":true}');
@@ -273,6 +314,52 @@ begin
   season:=public.manage_native_club_league(909,1,'generate');
   assert season#>>'{rounds,0,pools,0,fixtures,0,status}'='unplayed';
   assert public.get_public_native_club_league_registration(909) is null;
+end $$;
+rollback;
+
+-- Match the existing Calendar audience and date rules, while retaining legacy receipts.
+begin;
+insert into public.calendar(id,organisation_id) select id,'aaaaaaaa-1111-4111-8111-111111111111'
+  from generate_series(911,920) id;
+update public.calendar set is_league=false where id in (919,920);
+insert into private.native_team_leagues(event_id,revision,state,teams,signup_configured) values
+  (918,1,'draft','[{"id":"a0000000-0000-4000-8000-000000000010","name":"Home Team","players":[]}]',true);
+insert into private.native_team_league_registration_requests(event_id,player_id,player_name,team_id,team_name)
+values(918,1,'Private request name','a0000000-0000-4000-8000-000000000010','Old Team Name');
+insert into public.tournament_participants values
+  (919,1,null,true,false,null),(920,1,null,true,false,null);
+insert into public.event_registrations values
+  (gen_random_uuid(),920,'payer@example.invalid',' PLAYER-1@EXAMPLE.INVALID ',null,'registered');
+set local role authenticated;
+do $$begin
+  for event in 911..917 loop
+    perform set_config('club_score.email','owner@example.invalid',true);
+    perform pg_temp.signup_admin(event,'configure','{"entrySize":1,"open":true}');
+    perform set_config('club_score.email','player-1@example.invalid',true);
+    perform pg_temp.signup_player(event,'request');
+  end loop;
+end $$;
+reset role;
+update public.calendar set is_visible=false where id=911;
+update public.calendar set registration_access='code' where id=912;
+update public.calendar set sanction_status='pending' where id=913;
+update public.calendar set event_status='cancelled' where id=914;
+update public.calendar set rankedin_url='https://www.rankedin.com/en/clubleague/100' where id=915;
+update public.calendar set end_date=(now() at time zone 'Africa/Johannesburg')::date-1 where id=916;
+update public.calendar set registration_closes_at=now()-interval '1 hour' where id=917;
+set local role authenticated;
+do $$declare actor text;
+begin
+  perform set_config('club_score.email',' PLAYER-1@EXAMPLE.INVALID ',true);
+  assert public.get_my_calendar_participation() is not distinct from '{"events":[
+    {"eventId":"917","kind":"league","status":"pending","clubStatus":"pending"},
+    {"eventId":"918","kind":"league","status":"pending","teamName":"Home Team"},
+    {"eventId":"919","kind":"tournament","status":"registered","paid":true}
+  ]}'::jsonb;
+  foreach actor in array array['','unknown@example.invalid','player-13@example.invalid','player-16@example.invalid','expired@example.invalid'] loop
+    perform set_config('club_score.email',actor,true);
+    assert public.get_my_calendar_participation() is not distinct from '{"events":[]}'::jsonb;
+  end loop;
 end $$;
 rollback;
 

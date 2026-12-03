@@ -28,7 +28,7 @@ import { User, Phone, Save, AlertCircle, CheckCircle, CheckCircle2, Image as Pho
 import { clubStatusLabel, isManageableClubStatus, isInReviewClubStatus } from '../utils/club';
 import { SCHEDULE_CHANGED_EVENT } from '../utils/playerSchedule';
 import { loadPlayerCalendar, playerEventProviderLink, splitPlayerCalendar } from '../utils/playerCalendar.js';
-import { resolveScheduleEntryCta, navigateToEntryCta } from '../utils/eventCta';
+import { resolveScheduleEntryCta, navigateToEntryCta, scheduleParticipationLabel } from '../utils/eventCta';
 import { getEventStatusColors, getContrastTextForAccent } from '../utils/eventStatus';
 
 const REFUND_REASON_LABELS = {
@@ -2016,7 +2016,7 @@ const PlayerProfile = () => {
                                                                     )}
                                                                 </div>
                                                                 <h5 className="font-extrabold text-xs text-white uppercase tracking-tight truncate leading-tight group-hover:text-padel-green transition-colors">{event.name || event.event_name}</h5>
-                                                                {event.participationTeamName && <p className="truncate text-xs text-gray-300">{event.participationTeamName}</p>}
+                                                                {(event.participationClubStatus || event.participationTeamName) && <p className="truncate text-xs text-gray-300">{scheduleParticipationLabel(event)}</p>}
                                                                 <div className="flex items-center gap-1 text-[8px] text-gray-500 font-bold uppercase tracking-wider">
                                                                     <MapPin size={9} className="text-gray-600 shrink-0" />
                                                                     <span className="truncate">{event.venue || 'Club Arena'}</span>
@@ -4682,7 +4682,7 @@ const PlayerProfile = () => {
                                                                                         {event.name || event.event_name}
                                                                                     </h4>
 
-                                                                                    {event.participationTeamName && <p className="mb-2 truncate text-xs text-gray-300">{event.participationTeamName}</p>}
+                                                                                    {(event.participationClubStatus || event.participationTeamName) && <p className="mb-2 truncate text-xs text-gray-300">{scheduleParticipationLabel(event)}</p>}
                                                                                     {cta && (
                                                                                         <motion.button
                                                                                             whileHover={{ scale: 1.02 }}

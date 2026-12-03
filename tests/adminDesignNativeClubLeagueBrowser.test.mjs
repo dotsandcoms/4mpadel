@@ -280,9 +280,11 @@ before(async () => {
                     });
                 }
                 window.calls = [];
+                const registrations = kind === 'signup-new' ? [{ id: 'ordinary-booking', event_id: base.id,
+                    full_name: 'Previous booking', email: 'booked@example.invalid', status: 'registered', payment_status: 'pending' }] : [];
                 root.render(<MemoryRouter><div className="ap-root" style={{ display: 'block' }}><div className="ap-main">
                     <LiveEventCommandCentre client={client} event={event} session={session} scopeId={kind === 'wrong-scope' ? 'org:other' : 'org:club-west'}
-                        registrations={[]} divisions={[]} payments={[]} activity={[]} go={()=>{}} initialTab={tab} canManageTeamLeague/>
+                        registrations={registrations} divisions={[]} payments={[]} activity={[]} go={()=>{}} initialTab={tab} canManageTeamLeague/>
                 </div></div></MemoryRouter>);
             };` },
         bundle: true, jsx: 'automatic', loader: { '.png': 'dataurl', '.jpg': 'dataurl', '.jpeg': 'dataurl', '.svg': 'dataurl' },
@@ -400,6 +402,7 @@ test('a scoped organiser sets up, books, publishes, scores and rolls over the Cl
         await click(page, 'Create next round');
         await approve(page, 'Create next round');
         await visibleText(page, 'Round 2 · Private draft');
+        await visibleText(page, '2 players', '[aria-label="Round 2 roster"]');
         const requests = await writes(page);
         assert.deepEqual(requests.map(row => [row.p_event, row.p_expected_revision, row.p_action]), [
             [63,0,'save_setup'], [63,1,'generate'], [63,2,'save_schedule'], [63,3,'publish'],
@@ -413,6 +416,7 @@ test('a scoped organiser sets up, books, publishes, scores and rolls over the Cl
         assert.deepEqual(requests[6].p_data, { allowUnplayed: false });
         await page.select('.ap-club-round-select select', '1');
         await visibleText(page, 'Round 1 · Completed');
+        await visibleText(page, '2 entries', '[aria-label="Round 2 roster"]');
         assert.equal(await page.$$('button[aria-label^="Edit score"]').then(list => list.length), 0);
         if (process.env.FOURM_CLUB_LEAGUE_SCREENSHOTS) await page.screenshot({
             path: path.join(process.env.FOURM_CLUB_LEAGUE_SCREENSHOTS, 'club-league-admin-desktop.png'), fullPage: true,
@@ -443,12 +447,15 @@ test('ownership, unavailable rollout and scopes route to the exact permitted edi
             assert.deepEqual(called, rpcNames.map(name => [name, { p_event: 63 }]), kind);
             const selected = await page.$$eval('[role=tab][aria-selected=true]', tabs => tabs.map(tab => tab.textContent.trim()));
             assert.deepEqual(selected, [title === 'Club League' ? 'Club league' : title === 'Team league' ? 'Team league' : 'League'], kind);
+            assert.equal(await page.$('[aria-label="Booking finances"]').then(group => !!group), kind === 'owned');
             assert.deepEqual(await writes(page), []);
         } finally { await page.close(); }
     }
 });
 
 const signupSection = '[aria-label="Club League registration"]';
+const firstRoundRoster = '[aria-label="Round 1 roster"]';
+const bookingFinances = '[aria-label="Booking finances"]';
 const signupWrites = page => page.evaluate(() => window.calls
     .filter(([rpc]) => rpc === 'manage_native_club_league_registration').map(([, args]) => args));
 
@@ -463,6 +470,8 @@ test('organiser claims an empty Club League, resolves doubles requests and assig
         await click(page, 'Save closed setup', `${signupSection} button`);
         await approve(page, 'Save closed registration');
         await visibleText(page, 'Registration is closed.', signupSection);
+        await visibleText(page, '0 entries', firstRoundRoster);
+        await visibleText(page, '1 total', bookingFinances);
         assert.equal(await page.$eval(`${signupSection} select`, select => select.value), '1');
         await page.select(`${signupSection} select`, '2');
         await click(page, 'Open registration', `${signupSection} button`);
@@ -504,6 +513,7 @@ test('organiser claims an empty Club League, resolves doubles requests and assig
         assert.equal(await page.$eval(signupSection, panel => panel.scrollWidth <= panel.clientWidth), true);
         await click(page, 'Create pool and add approved entries', `${signupSection} button`);
         await visibleText(page, 'Added 2 approved entries to Pool 1.', '[aria-label="Pools and players"]');
+        assert.match(await page.$eval(firstRoundRoster, summary => summary.innerText), /0 players/);
         await click(page, 'Registration', 'nav[aria-label="Club League stages"] button');
         await click(page, 'Refresh requests', `${signupSection} button`);
         await visibleText(page, 'Reviewed requests (2)', signupSection);
@@ -511,6 +521,10 @@ test('organiser claims an empty Club League, resolves doubles requests and assig
         await visibleText(page, 'Player Charlie / Player Delta', '[aria-label="Pools and players"]');
         await click(page, 'Review pool setup');
         await approve(page, 'Save pool setup');
+        await visibleText(page, '2 pairs', firstRoundRoster);
+        await visibleText(page, '4 players', firstRoundRoster);
+        await visibleText(page, '0 paid', bookingFinances);
+        assert.equal(await page.$eval('.ap-event-demo-meta', summary => summary.scrollWidth <= summary.clientWidth), true);
         await click(page, 'Registration', 'nav[aria-label="Club League stages"] button');
         await page.click(`${signupSection} details summary`);
         await visibleText(page, 'Pool 1', `${signupSection} details`);
@@ -518,6 +532,13 @@ test('organiser claims an empty Club League, resolves doubles requests and assig
         await click(page, 'Fixtures & schedule');
         await click(page, 'Generate fixtures');
         await approve(page, 'Generate fixtures');
+        await click(page, 'Overview', '[role="tab"]');
+        await visibleText(page, '2 saved pairs', '.ap-live-summary');
+        await visibleText(page, 'Round 1 pools', '.ap-live-divisions');
+        await visibleText(page, 'Pool 1', '.ap-live-divisions');
+        await visibleText(page, 'Net booking income', '.ap-live-summary');
+        await click(page, 'Open Club League', '.ap-live-divisions button');
+        await visibleText(page, 'Club League', '.ap-club-league h2');
         assert.deepEqual((await writes(page)).map(row => [row.p_expected_revision, row.p_action]), [[1, 'save_setup'], [2, 'generate']]);
         assert.deepEqual((await writes(page))[0].p_data.pools[0].entries.map(entry => entry.playerIds), [['101','102'], ['103','104']]);
         assert.deepEqual((await signupWrites(page)).map(row => [row.p_event, row.p_round, row.p_expected_season_revision,

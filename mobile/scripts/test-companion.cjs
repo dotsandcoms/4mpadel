@@ -5,8 +5,12 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const presentation = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/player-fixture-presentation.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { module: presentation, exports: presentation.exports });
+const participation = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/calendar-participation.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { module: participation, exports: participation.exports });
 const moduleUnderTest = { exports: {} };
-vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/companion-schedule.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { module: moduleUnderTest, exports: moduleUnderTest.exports, Date, require: () => presentation.exports });
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/companion-schedule.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+  { module: moduleUnderTest, exports: moduleUnderTest.exports, Date, require: name =>
+    name === './calendar-participation' ? participation.exports : presentation.exports });
 const { companionDate, makeCompanionSchedule } = moduleUnderTest.exports;
 const now = Date.parse('2026-09-18T08:00:00Z');
 const base = { upcomingMatches: [], upcomingSchedule: [], pending: [] };
@@ -83,5 +87,17 @@ test('league participation reaches the companion with exact signup and team stat
   assert.deepEqual(Array.from(result.items, event => [event.status, event.path]), [
     ['Team confirmed', '/events/10'],
     ['Team request pending', '/events/9?signup=1'],
+  ]);
+});
+
+test('Club League participation reaches the Watch with exact signup and published fixture links', () => {
+  const statuses = ['invitation_received', 'approved', 'rostered', 'pending'];
+  const items = statuses.map((clubStatus, index) => event(11 + index, {
+    participation: { eventId: String(11 + index), kind: 'league', clubStatus, status: clubStatus === 'rostered' ? 'registered' : 'pending' },
+  }));
+  const snapshot = makeCompanionSchedule({ ...base, upcomingSchedule: items, pending: [{ kind: 'payment', eventId: 14, path: '/events/pay-balance' }] }, now);
+  assert.deepEqual(Array.from(snapshot.items, item => [item.status, item.path]), [
+    ['Doubles invitation received', '/events/11?signup=1'], ['Entry approved', '/events/12?signup=1'],
+    ['Club League roster confirmed', '/events/13?tab=Draws'], ['Payment pending', '/events/14'],
   ]);
 });

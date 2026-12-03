@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { readMyCalendarParticipation } from '../mobile/src/lib/calendar-participation.ts';
-import { resolveScheduleEntryCta } from '../src/utils/eventCta.js';
+import { navigateToEntryCta, resolveScheduleEntryCta, scheduleParticipationLabel } from '../src/utils/eventCta.js';
 
 const bundle = await build({ entryPoints: ['src/utils/playerCalendar.js'], bundle: true, write: false, format: 'esm', plugins: [{
     name: 'isolated-calendar', setup(plugin) {
@@ -29,7 +29,35 @@ test('the account participation reader sends no caller-selected identity and rej
     assert.deepEqual(await read({ data: { events: [{ ...pending, contact: 'extra' }] } }), [pending]);
     await assert.rejects(read({ data: { events: [pending, pending] } }), /Duplicate/);
     await assert.rejects(read({ data: { events: [{ ...pending, kind: 'tournament' }] } }), /Invalid/);
+    const invited = { ...pending, clubStatus: 'invitation_received' };
+    assert.deepEqual(await read({ data: { events: [invited] } }), [invited]);
+    await assert.rejects(read({ data: { events: [{ ...invited, status: 'registered' }] } }), /Invalid/);
+    await assert.rejects(read({ data: { events: [{ ...invited, clubStatus: 'unknown' }] } }), /Invalid/);
     await assert.rejects(read({ error: { code: '42501' } }), /could not be loaded/);
+});
+
+test('Club League cards route exact invitations and published fixtures while a verified booking balance takes priority', () => {
+    const native = id => calendar(id, { is_manual: true, is_league: true, entry_fee: 300, allow_payments: true });
+    const inviteStatuses = ['invitation_received', 'invitation_sent', 'pending', 'approved', 'rostered'];
+    const calendars = inviteStatuses.map((_, index) => native(41 + index));
+    const linkedEvent = { ...native(46), rankedin_url: 'https://www.rankedin.com/en/clubleague/46' };
+    const hidden = { ...native(47), is_visible: false };
+    const participation = [...inviteStatuses, 'approved', 'invitation_received'].map((clubStatus, index) => ({
+        eventId: String(index + 41), kind: 'league', status: clubStatus === 'rostered' ? 'registered' : 'pending', clubStatus,
+    }));
+    const rows = mergePlayerCalendar({ email, calendars: [...calendars, linkedEvent, hidden], participation,
+        registrations: [{ calendar: calendars[1], email, status: 'confirmed', payment_status: 'pending' }] });
+    const routes = [];
+    assert.deepEqual(rows.map(row => row.db_id), [42, 41, 43, 44, 45]);
+    assert.deepEqual(rows.map(row => [scheduleParticipationLabel(row), resolveScheduleEntryCta(row).label]), [
+        ['Awaiting partner', 'Pay Now'], ['Doubles invitation received', 'Review invitation'], ['Entry awaiting review', 'Check Club League entry'],
+        ['Entry approved', 'Check Club League entry'], ['Club League roster confirmed', 'View Club League fixtures'],
+    ]);
+    for (const row of rows) navigateToEntryCta((...args) => routes.push(args), row, resolveScheduleEntryCta(row));
+    assert.deepEqual(routes, [
+        ['/calendar/event-42', { state: { eventCta: 'pay' } }], ['/calendar/event-41?section=signup'],
+        ['/calendar/event-43?section=signup'], ['/calendar/event-44?section=signup'], ['/calendar/event-45?tab=fixtures'],
+    ]);
 });
 
 test('exact provider type and ID select one calendar event without merging a different format or prefix', () => {

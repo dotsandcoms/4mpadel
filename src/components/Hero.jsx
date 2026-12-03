@@ -13,7 +13,7 @@ import { usePendingPayments } from '../hooks/usePendingPayments';
 import HappeningNowWidget from './HappeningNowWidget';
 import { SCHEDULE_CHANGED_EVENT } from '../utils/playerSchedule';
 import { loadPlayerCalendar, playerEventProviderLink, splitPlayerCalendar } from '../utils/playerCalendar.js';
-import { navigateToEntryCta, resolveScheduleEntryCta } from '../utils/eventCta';
+import { navigateToEntryCta, resolveScheduleEntryCta, scheduleParticipationLabel } from '../utils/eventCta';
 import { getEventStatusColors, getContrastTextForAccent } from '../utils/eventStatus';
 
 const parseMatchDate = (dateStr) => {
@@ -636,7 +636,7 @@ const Hero = () => {
                                         {event.sapa_status || 'SAPA'}
                                     </span>
                                 </div>
-                                {event.participationTeamName && <p className="mt-1 truncate text-xs text-white/65">{event.participationTeamName}</p>}
+                                {(event.participationClubStatus || event.participationTeamName) && <p className="mt-1 truncate text-xs text-white/65">{scheduleParticipationLabel(event)}</p>}
                                 {location && (
                                     <p className="text-[11px] text-white/50 mt-1 flex items-center gap-1 min-w-0">
                                         <MapPin size={12} className="text-white/40 shrink-0" />

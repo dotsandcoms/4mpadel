@@ -80,9 +80,11 @@ export function mergePlayerCalendar({ email, provider = [], calendars = [], sche
     for (const item of participation) {
         const calendar = byId.get(item.eventId);
         if (!calendar || !publicForParticipation(calendar) || (item.kind === 'league') !== (calendar.is_league === true)) continue;
+        if (item.clubStatus && (calendar.is_manual !== true || calendar.rankedin_id || calendar.rankedin_url)) continue;
         const event = savedEntry(item.eventId);
         event.participationKind = item.kind;
         event.participationStatus = item.status;
+        if (item.clubStatus) event.participationClubStatus = item.clubStatus;
         if (item.teamName) event.participationTeamName = item.teamName;
         if (!anyRegistrations.has(item.eventId)) {
             if (item.status === 'registered') event.isRegistered = true;

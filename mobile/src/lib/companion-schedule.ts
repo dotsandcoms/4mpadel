@@ -1,4 +1,5 @@
 import type { HomeBundle } from './home';
+import { clubCalendarStatusLabel } from './calendar-participation';
 import { nativePlayerFixtureLabel, nativePlayerFixturePath } from './player-fixture-presentation';
 
 export type CompanionItem = {
@@ -33,15 +34,19 @@ export function makeCompanionSchedule(bundle: HomeBundle, now = Date.now()): Com
     const participation = e.participation;
     const token = participation?.eventId || String(e.slug || e.id);
     const pending = bundle.pending.some(p => p.kind === 'payment' && (p.eventId === e.id || p.path.split(/[/?#]/).includes(token)));
+    const clubStatus = participation?.clubStatus;
+    const opensSignup = participation?.status === 'pending' && (!clubStatus || !pending);
+    const status = participation?.status === 'pending' && !clubStatus ? 'Team request pending'
+      : pending ? 'Payment pending' : clubCalendarStatusLabel(clubStatus)
+        ?? (e.isPaid ? 'Entry paid' : participation?.kind === 'league' ? 'Team confirmed' : e.isRegistered ? 'Registered' : 'Saved event');
     return { id: `event-${e.id}`, kind: 'event', title: e.event_name || 'Padel event', subtitle: e.city || '',
       imageUrl: e.custom_image_url || e.poster_image_url || e.image_url || null,
       registrationOpensAt: companionDate(e.registration_opens_at).time,
       registrationClosesAt: companionDate(e.registration_closes_at).time,
       venue: e.venue || '', court: '', startAt: date.time, allDay: date.allDay,
       expiresAt: endOfDay(companionDate(e.end_date || e.start_date).time),
-      status: participation?.status === 'pending' ? 'Team request pending'
-        : pending ? 'Payment pending' : e.isPaid ? 'Entry paid' : participation?.kind === 'league' ? 'Team confirmed' : e.isRegistered ? 'Registered' : 'Saved event',
-      path: `/events/${encodeURIComponent(token)}${participation?.status === 'pending' ? '?signup=1' : ''}` };
+      status,
+      path: `/events/${encodeURIComponent(token)}${opensSignup ? '?signup=1' : clubStatus === 'rostered' && !pending ? '?tab=Draws' : ''}` };
   });
   const matches: CompanionItem[] = bundle.upcomingMatches.map(m => {
     const info = m.Info || {};

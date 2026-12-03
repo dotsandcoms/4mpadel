@@ -1,4 +1,5 @@
-import { calendarParticipationId, readMyCalendarParticipation, type CalendarParticipation } from './calendar-participation';
+import { calendarParticipationId, clubCalendarCtaLabel, clubCalendarStatusLabel, readMyCalendarParticipation,
+  type CalendarParticipation } from './calendar-participation';
 import { withSapaMainRanking } from './sapa-main-ranking';
 import { fetchHomeRankingChange } from '@/lib/rankings';
 import { joinedOne } from './query-result';
@@ -307,12 +308,19 @@ export function isMyCalendarEntry(event: CalendarEvent) {
 export function calendarParticipationParams(event: CalendarEvent) {
   const entry = event.participation;
   if (!entry || entry.eventId !== calendarParticipationId(event.id)) return null;
+  if (entry.clubStatus) {
+    if (event.hasEntryBalance || event.hasOutstandingPayment) return { id: entry.eventId };
+    return entry.clubStatus === 'rostered'
+      ? { id: entry.eventId, tab: 'Draws' }
+      : { id: entry.eventId, signup: '1' };
+  }
   return { id: entry.eventId, ...(entry.kind === 'league' && entry.status === 'pending' && { signup: '1' }) };
 }
 
 export function calendarParticipationLabel(event: CalendarEvent) {
   const entry = event.participation;
   if (!entry) return null;
+  if (entry.clubStatus) return [clubCalendarStatusLabel(entry.clubStatus), entry.teamName].filter(Boolean).join(' · ');
   if (entry.status === 'pending') return entry.teamName ? `Team request pending · ${entry.teamName}` : 'Team request pending';
   if (entry.kind === 'league') return entry.teamName ? `Team confirmed · ${entry.teamName}` : 'Team confirmed';
   return event.participationOnly ? event.isPaid ? 'Entry paid' : 'Entry confirmed' : null;
@@ -321,6 +329,9 @@ export function calendarParticipationLabel(event: CalendarEvent) {
 /** Same rules as website `resolveScheduleEntryCta`. */
 export function resolveScheduleEntryCta(event: CalendarEvent): ScheduleEntryCta {
   if (event.hasEntryBalance) return { label: 'Pay balance', action: 'manage' };
+  if (event.participation?.clubStatus && !event.hasOutstandingPayment) {
+    return { label: clubCalendarCtaLabel(event.participation.clubStatus), action: 'view' };
+  }
   if (event.participationOnly) return { label: event.participation?.status === 'pending' ? 'View team request' : 'View event', action: 'view' };
   if (event.fromSchedule && !event.isRegistered) return { label: 'Register', action: 'register' };
   const hasFee =
@@ -656,7 +667,7 @@ export function registrationStates(rows: Array<{ event_id: number; email?: strin
 export function resolveFeaturedCta(event: CalendarEvent): ScheduleEntryCta {
   if (event.hasEntryBalance) return { label: 'Pay balance', action: 'manage' };
   if (isEventFinished(event)) return { label: 'View results', action: 'view' };
-  if (event.participationOnly) return resolveScheduleEntryCta(event);
+  if (event.participationOnly || (event.participation?.clubStatus && !event.hasOutstandingPayment)) return resolveScheduleEntryCta(event);
   if (event.registrationKnown !== true) return { label: 'View event', action: 'view' };
   if (event.isRegistered) {
     if (event.hasOutstandingPayment && event.allow_payments === true) return { label: 'Complete payment', action: 'pay' };
@@ -683,7 +694,8 @@ async function readScheduleParticipation(email: string, signal?: AbortSignal) {
 function isPublicParticipationEvent(event: CalendarEvent, entry: CalendarParticipation) {
   return event.is_visible !== false && (!event.sanction_status || event.sanction_status === 'approved')
     && (!event.registration_access || event.registration_access === 'public') && event.event_status !== 'cancelled'
-    && (event.is_league == null || event.is_league === (entry.kind === 'league'));
+    && (event.is_league == null || event.is_league === (entry.kind === 'league'))
+    && (!entry.clubStatus || (event.is_manual === true && !event.rankedin_id && !event.rankedin_url));
 }
 
 export async function fetchSchedule(email: string, strict = false, signal?: AbortSignal) {
@@ -745,7 +757,7 @@ export async function fetchSchedule(email: string, strict = false, signal?: Abor
       if (!event || !isPublicParticipationEvent(event, entry)) continue;
       if (registeredIds.has(id)) {
         const legacy = legacyStates.get(id);
-        if (legacy && entry.status === 'registered') participantStates.set(id, { ...legacy, participation: entry });
+        if (legacy && (entry.status === 'registered' || entry.clubStatus)) participantStates.set(id, { ...legacy, participation: entry });
         continue;
       }
       participantStates.set(id, {

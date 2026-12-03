@@ -1,8 +1,18 @@
+import { clubCalendarCtaLabel, clubCalendarStatusLabel } from '../../mobile/src/lib/calendar-participation.ts';
+
+export const scheduleParticipationLabel = event => (
+    [clubCalendarStatusLabel(event.participationClubStatus), event.participationTeamName].filter(Boolean).join(' · ')
+);
+
 /** Mirror EventDetails / FeaturedSections: outstanding fee → Pay Now; otherwise Manage Entry.
  *  Curated schedule-only events the user hasn't registered for get a Register CTA
  *  (same as FeaturedSections) — it just opens the event page to start registration. */
 export const resolveScheduleEntryCta = (event) => {
     if (!event?.db_id && !event?.slug && event?.providerUrl) return { label: 'View event', action: 'view' };
+    if (event?.participationClubStatus && !event.hasOutstandingPayment) return {
+        label: clubCalendarCtaLabel(event.participationClubStatus),
+        action: event.participationClubStatus === 'rostered' ? 'club-fixtures' : 'league-signup',
+    };
     if (event?.hasCalendarRegistration !== true) {
         if (event?.participationStatus === 'pending') return { label: 'Check team request', action: 'league-signup' };
         if (event?.participationKind === 'league') return { label: 'View team', action: 'league-team' };
@@ -27,6 +37,10 @@ export const navigateToEntryCta = (navigate, event, cta) => {
         : null;
     if (!path) return;
     const action = cta?.action;
+    if (action === 'club-fixtures') {
+        navigate(`${path}?tab=fixtures`);
+        return;
+    }
     if (action === 'league-signup' || action === 'league-team') {
         navigate(`${path}${action === 'league-signup' ? '?section=signup' : '?tab=teams'}`);
         return;
