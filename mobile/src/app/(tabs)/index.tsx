@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorBanner } from '@/components/error-banner';
 import { HomeAction } from '@/components/home-action';
 import { HomeHeader } from '@/components/home-header';
+import { HomeUpdateBanner } from '@/components/home-update-banner';
 import { HomeSky } from '@/components/home-sky';
 import { PremierNewsRail } from '@/components/home-premier-news';
 import { TourTarget, ContextualTip, useGuidedTour } from '@/components/guided-tour';
@@ -193,6 +194,7 @@ export default function HomeScreen() {
       </View>;
 
   return <View style={s.page}>
+    <HomeUpdateBanner visible={!showProfilePrompt} top={insets.top + 8} />
     {showProfilePrompt && <ProfileCompletionPrompt onEdit={openProfileCompletion} />}
     <HomeSky night={hour < 6 || hour >= 18} top={insets.top - 12} scrollY={scrollY} />
     <ObserveReady ready={following ? !feed.profile.loading : local ? !feed.spotlight.loading : !feed.tour.loading} />
