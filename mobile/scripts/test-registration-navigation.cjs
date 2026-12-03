@@ -14,7 +14,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/event-rules.ts', 
 // This checks its button handlers and conditional branches without a native device.
 async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError = null, profileOptions = {}) {
   const values = [], effects = [], focusEffects = [], navigation = [], requests = [], cancelled = [], removed = [];
-  const effectDependencies = [], analytics = [], browserVisits = [];
+  const effectDependencies = [], analytics = [], browserVisits = [], profileReads = [];
   const player = { id: '1', name: 'Mark', email: 'mark@example.com', contact_number: '0123', license_type: 'full', paid_registration: true, points: 1729, rankedin_id: 'R1', ...profileOptions };
   let savedLevel = profileOptions.playtomic_level ?? null;
   let leagueSignup = eventOptions.leagueSignup ?? { kind: 'legacy' };
@@ -67,7 +67,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     '@/lib/notifications': { requestPushPermission: async () => true },
     '@/lib/profile-details': { fetchProfileDetails: async () => { if (profileOptions.levelError) throw new Error('Unavailable'); return { playtomic_level: savedLevel, playtomic_no_profile: profileOptions.playtomic_no_profile }; } },
     '@/lib/supabase': { supabase: {
-      from: table => { const q = { select: () => q, eq: () => q, ilike: () => q, maybeSingle: async () => ({ data: table === 'players' ? player : {} }) }; return q; },
+      from: table => { const q = { select: fields => { if (table === 'players') profileReads.push(fields); return q; }, eq: () => q, ilike: () => q, maybeSingle: async () => ({ data: table === 'players' ? player : {} }) }; return q; },
       rpc: async () => ({ data: [partner] }),
     } },
   };
@@ -82,13 +82,15 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     const visit = node => { if (!node || typeof node !== 'object') return; if (Array.isArray(node)) { for (const child of node) { const found = visit(child); if (found) return found; } } else { if ((node.type === type || node.type?.name === type) && predicate(node.props)) return node; return visit(node.props?.children); } };
     return visit(render());
   }
-  return { find, navigation, requests, cancelled, removed, analytics, browserVisits, flushEffects, setLeagueSignup: value => { leagueSignup = value; }, updateProfile: patch => { Object.assign(player, patch); if ('playtomic_level' in patch) savedLevel = patch.playtomic_level; }, focus: async () => { render(); focusEffects.forEach(fn => fn()); await flush(); }, flush };
+  return { find, navigation, requests, cancelled, removed, analytics, browserVisits, profileReads, flushEffects, setLeagueSignup: value => { leagueSignup = value; }, updateProfile: patch => { Object.assign(player, patch); if ('playtomic_level' in patch) savedLevel = patch.playtomic_level; }, focus: async () => { render(); focusEffects.forEach(fn => fn()); await flush(); }, flush };
 }
 test('only 4M registration activity enters the registration funnel', async () => {
   const rankedinUrl = 'https://www.rankedin.com/en/tournament/524';
   const external = await screen(undefined, { is_manual: false, rankedin_url: rankedinUrl });
   await external.flushEffects();
   assert.deepEqual(external.analytics, []);
+  assert.ok(external.find('Text', props => /^You may need to sign in to your RankedIn account\./.test(props.children)));
+  assert.equal(external.find('ActionButton', props => props.label === 'Continue to Division'), undefined);
   await external.find('ActionButton', props => props.label === 'Continue to RankedIn ↗').props.onPress();
   assert.deepEqual(external.browserVisits, [rankedinUrl]);
   assert.deepEqual(external.analytics, []);
@@ -104,17 +106,34 @@ test('saved Playtomic level is loaded from private profile details, including ze
     assert.equal(app.find('Field', p => p.label === 'Playtomic level').props.editable, false);
   }
 });
-test('RankedIn No and an optional missing or unavailable rating do not block Continue', async () => {
+test('an optional missing or unavailable rating does not block Continue', async () => {
   for (const detail of [{}, { levelError: true }, { playtomic_no_profile: true, playtomic_level: 3.25 }]) {
     const app = await screen(undefined, {}, null, null, { ...detail, rankedin_id: null });
-    app.find('Choices').props.onChange('no');
     assert.equal(app.find('ActionButton', p => p.label === 'Continue to Division').props.disabled, false);
     assert.equal(app.find('Field', p => p.label === 'Playtomic level').props.value, '');
   }
 });
+test('a 4M-only profile can review doubles entry and payment directly in the app', async () => {
+  const rankedinUrl = 'https://www.rankedin.com/en/tournament/524';
+  const app = await screen(undefined, { rankedin_url: rankedinUrl }, null, null, { rankedin_id: null });
+  assert.equal(app.find('Choices'), undefined);
+  assert.ok(app.profileReads.length > 0);
+  assert.ok(app.profileReads.every(fields => !fields.includes('rankedin_id')));
+  const next = app.find('ActionButton', p => p.label === 'Continue to Division');
+  assert.equal(next.props.disabled, false);
+  next.props.onPress();
+  app.find('DivisionOptions').props.onToggle('men40');
+  app.find('DivisionOptions').props.onChange('men40', { partnerEmail: 'brad@example.com', partnerName: 'Brad', payForPartner: true });
+  app.find('ActionButton', p => p.label === 'Continue to Review & Pay').props.onPress();
+  await app.flush();
+  assert.ok(app.find('ActionButton', p => p.label === 'Pay & Complete Registration'));
+  assert.equal(app.requests.at(-1).selections[0].partnerEmail, 'brad@example.com');
+  assert.equal(app.requests.at(-1).selections[0].payForPartner, true);
+  assert.doesNotMatch(JSON.stringify(app.requests), /rankedin/i);
+  assert.deepEqual(app.browserVisits, []);
+});
 test('missing phone is explained and saving the profile enables Continue on return', async () => {
   const app = await screen(undefined, {}, null, null, { contact_number: ' ', rankedin_id: null });
-  app.find('Choices').props.onChange('no');
   assert.equal(app.find('ActionButton', p => p.label === 'Continue to Division').props.disabled, true);
   assert.ok(app.find('Text', p => p.accessibilityRole === 'alert' && p.children.join('').includes('mobile number')));
   app.find('ActionButton', p => p.label === 'Edit my profile').props.onPress();
@@ -206,7 +225,6 @@ test('paying only a partner selects only their fee for review', async () => {
 });
 test('new registration preserves each division partner when returning from review', async () => {
   const app = await screen();
-  assert.ok(app.find('Choices'));
   app.find('ActionButton', p => p.label === 'Continue to Division').props.onPress();
   app.find('DivisionOptions').props.onToggle('men40');
   app.find('DivisionOptions').props.onChange('men40', { partnerEmail: 'brad@example.com', partnerName: 'Brad', payForPartner: true });

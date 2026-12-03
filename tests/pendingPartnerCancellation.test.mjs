@@ -44,7 +44,7 @@ const scenario = window.__scenario || {};
 const viewerEmail = scenario.invitee ? '${partnerEmail}' : '${ownerEmail}';
 const event = { id: 101, is_manual: true, event_name: 'Test tournament', start_date: '2099-11-01',
     registration_closes_at: scenario.closed ? '2020-01-01' : '2099-10-31' };
-const registrations = ${JSON.stringify(rows)};
+const registrations = scenario.newEntry ? [] : ${JSON.stringify(rows)};
 if (scenario.paid) for (const row of registrations) row.payment_status = 'paid';
 if (scenario.organiserAdded) for (const row of registrations) row.registered_by = 'organiser@example.com';
 if (scenario.paymentsClosed) {
@@ -52,7 +52,8 @@ if (scenario.paymentsClosed) {
     event.allow_payments_after_close = false;
 }
 const tables = { event_registrations: registrations, payments: [], tournament_divisions: ${JSON.stringify(divisions)},
-    players: [{ id: 1, email: viewerEmail, name: scenario.invitee ? 'Finlay Ferguson' : 'Zeke Roulstone' }] };
+    players: [{ id: 1, email: viewerEmail, name: scenario.invitee ? 'Finlay Ferguson' : 'Zeke Roulstone',
+        ...(scenario.linkedProfile ? { rankedin_id: 'R123456789' } : {}) }] };
 window.__tables = tables;
 window.__calls = [];
 export const fixtureEvent = event;
@@ -146,11 +147,45 @@ const loadRegistration = async (page, scenario = {}) => {
     const css = fs.readdirSync(path.join(root, 'dist/assets')).find(name => /^index-.*\.css$/.test(name));
     if (css) await page.addStyleTag({ path: path.join(root, 'dist/assets', css) });
     await page.addScriptTag({ path: output });
-    await page.waitForFunction(() => window.__status?.entries?.length === 2);
+    await page.waitForFunction(count => window.__status?.entries?.length === count, {}, scenario.newEntry ? 0 : 2);
     await page.evaluate(() => window.__actions.current.openManageEntry());
 };
 
 after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+
+test('4M entry advances from the player profile to division and payment review without a RankedIn question', async () => {
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    try {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(10000);
+        await page.setViewport({ width: 390, height: 844 });
+        for (const linkedProfile of [false, true]) {
+            await loadRegistration(page, { newEntry: true, linkedProfile });
+            await clickText(page, 'Register');
+            await page.waitForFunction(() => document.body.textContent.includes('My 4M Profile'));
+            const profile = await page.evaluate(() => ({
+                text: document.body.textContent,
+                ready: [...document.querySelectorAll('button:enabled')].some(button => button.textContent.trim() === 'Continue to Division'),
+            }));
+            assert.match(profile.text, /Zeke Roulstone/);
+            assert.match(profile.text, /SAPA license status/);
+            assert.doesNotMatch(profile.text, /rankedin/i);
+            assert.equal(profile.ready, true);
+            await clickText(page, 'Continue to Division');
+            await page.waitForFunction(() => document.body.textContent.includes('Choose your division(s)'));
+            await page.click('button[aria-label="Select Men\'s Advanced"]');
+            await page.waitForFunction(() => document.body.textContent.includes('Entering solo'));
+            await clickText(page, 'Continue to Review & Pay');
+            await page.waitForFunction(() => [...document.querySelectorAll('h2')].some(heading => heading.textContent === 'Review & Pay'));
+            assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].find(button =>
+                button.textContent.trim() === 'Pay & Complete Registration')?.disabled), true);
+            assert.deepEqual(await page.evaluate(() => ({ operations: window.__calls, payments: window.__tables.payments, checkout: !!window.__checkout })),
+                { operations: [], payments: [], checkout: false });
+        }
+    } finally {
+        await browser.close();
+    }
+});
 
 test('pending partner cancellation keeps the paid entry and enables adding another partner', async () => {
     const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });

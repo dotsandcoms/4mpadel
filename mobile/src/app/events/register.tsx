@@ -30,7 +30,7 @@ import { fetchProfileDetails } from '@/lib/profile-details';
 import { readPublicLeagueRegistration, type LeagueSignupCheck } from '@/lib/team-league-registration';
 
 async function registrationProfile(email: string) {
-  const { data: player, error } = await supabase.from('players').select('id,name,email,contact_number,license_type,paid_registration,points,rankings,gender,category,image_url,rankedin_id,temporary_licenses(event_id,event_date)').ilike('email', email).maybeSingle();
+  const { data: player, error } = await supabase.from('players').select('id,name,email,contact_number,license_type,paid_registration,points,rankings,gender,category,image_url,temporary_licenses(event_id,event_date)').ilike('email', email).maybeSingle();
   if (error) throw error;
   let details = null;
   let levelUnavailable = false;
@@ -71,11 +71,10 @@ function RegistrationFlow() {
   const [levelUnavailable, setLevelUnavailable] = useState(false);
   const editingProfile = useRef(false);
   const [refreshingProfile, setRefreshingProfile] = useState(false);
-  const [rankedinAccount, setRankedinAccount] = useState<boolean | null>(null);
   const [licences, setLicences] = useState<LicenceOption[]>([]);
   const [licenseChoice, setLicenseChoice] = useState<'temporary' | 'full'>();
   const [hasLicence, setHasLicence] = useState(false);
-  const [profile, setProfile] = useState<{ id: string; rankedin_id?: string; name: string; email: string; contact_number: string; license_type: string; points: number | null; image_url: string | null } | null>(null);
+  const [profile, setProfile] = useState<{ id: string; name: string; email: string; contact_number: string; license_type: string; points: number | null; image_url: string | null } | null>(null);
   const [existingDivisionIds, setExistingDivisionIds] = useState<string[]>([]);
   const scroll = useRef<ScrollView>(null);
   const goStep = (value: number) => { setStep(value); scroll.current?.scrollTo({ y: 0, animated: true }); };
@@ -137,7 +136,6 @@ function RegistrationFlow() {
       const { player, level, levelUnavailable } = await registrationProfile(email);
       if (!active) return;
       setProfile(player ? withSapaMainRanking(player) : null); setPlaytomic(level); setLevelUnavailable(levelUnavailable);
-      if (player?.rankedin_id) setRankedinAccount(true);
     })().catch(failure => { if (active) showError(failure instanceof Error ? failure.message : 'Could not refresh your profile. Reopen registration to try again.'); })
       .finally(() => { if (active) setRefreshingProfile(false); });
     return () => { active = false; };
@@ -168,7 +166,6 @@ function RegistrationFlow() {
         const { data: eligibility, error: licenseError } = await supabase.rpc('player_license_eligibility', { p_player_id: player?.id, p_event_id: row.id });
         if (licenseError) throw licenseError;
         setHasLicence(!!(eligibility?.full || eligibility?.temporary));
-        if (player?.rankedin_id) setRankedinAccount(true);
         const { data: commerce, error: pricingError } = await supabase.from('commerce_config').select('*').eq('id', 'default').maybeSingle();
         if (pricingError) throw pricingError;
         const { data: season, error: seasonError } = await supabase.from('license_seasons').select('*').eq('year', eligibility?.purchase_year || Number(String(row.start_date).slice(0,4))).maybeSingle();
@@ -507,16 +504,8 @@ function RegistrationFlow() {
               <Text style={{ color: brand.muted, lineHeight: 21 }}>{levelUnavailable ? 'Your Playtomic level could not be loaded. You can continue without it or reopen registration to try again.' : playtomic ? 'Saved in your profile. Use Edit my profile to update it.' : 'No level saved. You can continue without one.'}</Text>
             </View>
             <Notice title="SAPA licence status">{hasLicence ? '✓ Your SAPA licence is active.' : 'You do not have an active SAPA licence. If one is required for this tournament, add a temporary or annual licence when sales are open.'}</Notice>
-            {!event.is_weekly && <View style={{ padding: 18, gap: 12, backgroundColor: brand.elevated, borderRadius: 16 }}>
-              <Text style={{ color: brand.premium, fontSize: 18, fontWeight: '600' }}>RankedIn Account</Text>
-              <Text style={{ color: brand.muted }}>Do you have a RankedIn account?</Text>
-              <Choices value={rankedinAccount === null ? '' : rankedinAccount ? 'yes' : 'no'} onChange={value => setRankedinAccount(value === 'yes')} options={[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]} />
-              {rankedinAccount === false && <Text style={{ color: brand.muted, lineHeight: 21 }}>If you do not have a RankedIn account, please create one if you want ranking points.</Text>}
-              {rankedinAccount && profile?.rankedin_id && <Text style={{ color: brand.accent, fontSize: 12 }}>RankedIn ID linked to your 4M profile: {profile.rankedin_id}</Text>}
-            </View>}
             {missingProfileFields.length > 0 && <Text accessibilityRole="alert" style={{ color: brand.danger, lineHeight: 22 }}>Add your {missingProfileFields.join(' and ')} in Edit my profile to continue.</Text>}
-            {!event.is_weekly && rankedinAccount === null && <Text style={{ color: brand.muted, lineHeight: 22 }}>Choose Yes or No for RankedIn to continue. An account is not required.</Text>}
-            <ActionButton label="Continue to Division" busy={refreshingProfile} disabled={missingProfileFields.length > 0 || (!event.is_weekly && rankedinAccount === null)} onPress={() => goStep(2)} />
+            <ActionButton label="Continue to Division" busy={refreshingProfile} disabled={missingProfileFields.length > 0} onPress={() => goStep(2)} />
             <ActionButton label="Edit my profile" secondary disabled={refreshingProfile} onPress={() => { editingProfile.current = true; router.push('/edit-profile'); }} />
           </>}
           {payOnly && step === 2 && <>
