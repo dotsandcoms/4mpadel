@@ -1,6 +1,79 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),React=require('react'),{create,act}=require('react-test-renderer');global.IS_REACT_ACT_ENVIRONMENT=true;
-function load(file,deps={}){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{module:m,exports:m.exports,require:id=>id==='react'?React:id==='react/jsx-runtime'?require(id):deps[id]||{},console,Date,Intl,atob,Promise,Map,Set});return m.exports;}
+function load(file,deps={}){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{module:m,exports:m.exports,require:id=>id==='react'?React:id==='react/jsx-runtime'?require(id):deps[id]||{},__DEV__:false,console,Date,Intl,atob,Promise,Map,Set});return m.exports;}
 const settle=async()=>{for(let i=0;i<4;i++)await new Promise(r=>setTimeout(r,0));};
+function updateBannerFixture(state, calls) {
+  const native = {
+    AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+    AccessibilityInfo: { announceForAccessibility() {} },
+    Platform: { OS: 'ios' },
+    StyleSheet: { create: styles => styles },
+    Pressable: 'Pressable', Text: 'Text', View: 'View',
+  };
+  const animation = { duration: () => animation, reduceMotion: () => animation };
+  return load('src/components/home-update-banner.tsx', {
+    'react-native': native,
+    'react-native-reanimated': {
+      __esModule: true, default: { View: 'AnimatedView' },
+      FadeInDown: animation, FadeOutUp: animation, ReduceMotion: { System: 'system' },
+    },
+    'expo-router': { useIsFocused: () => true },
+    'expo-updates': {
+      isEnabled: true,
+      useUpdates: () => state,
+      async checkForUpdateAsync() { calls.push('check'); return { isAvailable: true }; },
+      async fetchUpdateAsync() { calls.push('download'); },
+      async reloadAsync() { calls.push('restart'); throw new Error('Simulated restart failure'); },
+    },
+    '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@/theme/tokens': { lightBrand: {}, motion: { duration: { base: 280, fast: 200 } } },
+  });
+}
+
+test('Home waits for a downloaded Expo update and Later dismisses only that update', async () => {
+  const state = { isStartupProcedureRunning: true, isUpdatePending: false };
+  const calls = [];
+  const { HomeUpdateBanner, UpdateReadyBanner } = updateBannerFixture(state, calls);
+  const screen = () => React.createElement(HomeUpdateBanner, { visible: true, top: 67 });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(screen()); });
+    assert.deepEqual(calls, []);
+    await act(async () => { state.isStartupProcedureRunning = false; renderer.update(screen()); });
+    assert.deepEqual(calls, ['check', 'download']);
+    assert.equal(renderer.root.findAllByType(UpdateReadyBanner).length, 0);
+    await act(async () => {
+      state.isUpdatePending = true;
+      state.downloadedUpdate = { updateId: 'first' };
+      renderer.update(screen());
+    });
+    const { style } = renderer.root.findByProps({ pointerEvents: 'box-none' }).props;
+    assert.equal(style[0].position, 'absolute');
+    assert.equal(style[1].top, 67);
+    await act(async () => renderer.root.findByType(UpdateReadyBanner).props.onLater());
+    assert.equal(renderer.root.findAllByType(UpdateReadyBanner).length, 0);
+    await act(async () => { state.downloadedUpdate = { updateId: 'second' }; renderer.update(screen()); });
+    assert.equal(renderer.root.findAllByType(UpdateReadyBanner).length, 1);
+    assert.deepEqual(calls, ['check', 'download']);
+  } finally { if (renderer) await act(async () => renderer.unmount()); }
+});
+
+test('Home restarts only on request and allows retry after a restart error', async () => {
+  const state = { isUpdatePending: true, downloadedUpdate: { updateId: 'first' } };
+  const calls = [];
+  const { HomeUpdateBanner, UpdateReadyBanner } = updateBannerFixture(state, calls);
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(HomeUpdateBanner, { visible: true, top: 67 })); });
+    const banner = () => renderer.root.findByType(UpdateReadyBanner);
+    assert.deepEqual(calls, []);
+    await act(async () => { banner().props.onRestart(); banner().props.onRestart(); await settle(); });
+    assert.equal(banner().props.error, true);
+    assert.deepEqual(calls, ['restart']);
+    await act(async () => { banner().props.onRestart(); await settle(); });
+    assert.deepEqual(calls, ['restart', 'restart']);
+  } finally { if (renderer) await act(async () => renderer.unmount()); }
+});
+
 const profile=load('src/lib/profile-completion.ts');
 const token=(id,extra='')=>'header.'+Buffer.from(JSON.stringify({session_id:id,extra})).toString('base64url')+'.signature';
 const session=(id,user='first',extra='')=>({user:{id:user},access_token:token(id,extra)});

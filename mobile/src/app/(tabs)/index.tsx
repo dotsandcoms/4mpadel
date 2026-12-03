@@ -11,6 +11,7 @@ import { ErrorBanner } from '@/components/error-banner';
 import { HomeAction } from '@/components/home-action';
 import { HomeHeader } from '@/components/home-header';
 import { HomeSky, useHomeSkyAnimation } from '@/components/home-sky';
+import { HomeUpdateBanner } from '@/components/home-update-banner';
 import { PremierNewsRail } from '@/components/home-premier-news';
 import { TourTarget, ContextualTip, useGuidedTour } from '@/components/guided-tour';
 import { HomeSourcePicker, type HomeFeedTab } from '@/components/home-source-picker';
@@ -194,6 +195,7 @@ export default function HomeScreen() {
       </View>;
 
   return <View style={s.page}>
+    <HomeUpdateBanner visible={!showProfilePrompt} top={insets.top + 8} />
     {showProfilePrompt && <ProfileCompletionPrompt onEdit={openProfileCompletion} />}
     <HomeSky top={insets.top - 12} animation={skyAnimation} />
     <ObserveReady ready={following ? !feed.profile.loading : local ? !feed.spotlight.loading : !feed.tour.loading} />
