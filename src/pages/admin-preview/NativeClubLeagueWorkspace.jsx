@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import EventPlayerSearch from './EventPlayerSearch.jsx';
+import NativeClubLeagueFees from './NativeClubLeagueFees.jsx';
 import NativeClubLeagueRegistration from './NativeClubLeagueRegistration.jsx';
 import { findTeamLeaguePlayers, leagueScheduleRow } from './nativeTeamLeague.js';
 import { bookClubTimeProposal, clubRequestName, clubSignupBlocker, fillClubBookings, loadClubRegistration, loadClubScoreSubmissions, loadClubTimeProposals,
@@ -614,9 +615,13 @@ export default function NativeClubLeagueWorkspace({ client, session, scopeId, ev
       setPools={setPools} context={context} size={entrySize} setSize={setSize} promote={promote} setPromote={setPromote}
       dirty={editable && setupDirty} editable={editable} selected={poolId} onSelect={setPoolId} review={setDialog} onNext={() => setPanel('fixtures')}
       signupSize={signupSize} notice={signupNotice}/>}
-    {activePanel === 'registration' && <NativeClubLeagueRegistration key={round.number} view={registration} event={event} pools={pools}
-      savedPools={round.pools} size={entrySize} selected={poolId} onSelect={setPoolId} setupDirty={setupDirty}
-      onReview={reviewSignup} onConfigure={configureSignup} onRetry={retrySignup} onReload={reloadSignup} onAdd={addApprovedEntries}/>}
+    {activePanel === 'registration' && <>
+      <NativeClubLeagueRegistration key={round.number} view={registration} event={event} pools={pools}
+        savedPools={round.pools} size={entrySize} selected={poolId} onSelect={setPoolId} setupDirty={setupDirty}
+        onReview={reviewSignup} onConfigure={configureSignup} onRetry={retrySignup} onReload={reloadSignup} onAdd={addApprovedEntries}/>
+      {season.revision > 0 && <NativeClubLeagueFees key={`fees:${round.number}`} client={client} session={session} scopeId={scopeId}
+        event={event} signup={registration?.receipt} mayIssue={round.state === 'draft'} onReloadSignup={retrySignup}/>}
+    </>}
     {activePanel === 'fixtures' && <ClubFixtures key={round.number} context={context} season={season} round={round} event={event} rows={displayedRows}
       setRows={setRows} dirty={rowsDirty} setupDirty={current && setupDirty} current={current} pool={pool}
       onSelect={setPoolId} review={setDialog} onSetup={() => setPanel('setup')} onReload={onReload}

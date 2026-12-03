@@ -15,7 +15,7 @@ const downloadWorkbook = async (payload, options) => {
 };
 
 export default function EventIncomeStatement({
-    client, session, scopeId, eventId, onRequestPayout, onRegistration,
+    client, session, scopeId, eventId, onRequestPayout, onRegistration, includeClubFees = false,
     read = loadEventIncomeStatement, prepare = prepareEventIncomeWorkbook, download = downloadWorkbook,
 }) {
     const userId = session?.user?.id;
@@ -25,7 +25,7 @@ export default function EventIncomeStatement({
     const [feedback, setFeedback] = useState(null);
     const pending = useRef(null);
     const operation = useRef(null);
-    operation.current = { client, userId, scopeId, eventId };
+    operation.current = { client, userId, scopeId, eventId, includeClubFees };
     const key = JSON.stringify([userId, scopeId, eventId, revision]);
     const current = response?.key === key && response.client === client ? response : null;
     const data = current?.data;
@@ -52,7 +52,7 @@ export default function EventIncomeStatement({
         setExporting(true);
         setFeedback(null);
         try {
-            const report = await prepare({ client, session, scopeId, eventId, signal: controller.signal, reportType });
+            const report = await prepare({ client, session, scopeId, eventId, signal: controller.signal, reportType, includeClubFees });
             if (!isCurrent()) return;
             setResponse({ key, client, data: report.data });
             await download(report.payload, { isCurrent });

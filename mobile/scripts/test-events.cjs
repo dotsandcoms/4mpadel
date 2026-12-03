@@ -635,6 +635,7 @@ test('native Club signup reviews exact doubles players and keeps pending request
   const hooks = Object.fromEntries(Object.keys(selected).map(name => [name, (...args) => selected[name](...args)]));
   const { ClubLeagueRegistration } = load('src/components/events/club-league-registration.tsx', {
     react: hooks,
+    './club-league-fee-card': { ClubLeagueFeeCard: 'FeeCard' },
     'react/jsx-runtime': { jsx: nativeJsx, jsxs: nativeJsx, Fragment: 'Fragment' },
     'react-native': { View: 'View', TextInput: 'TextInput', Pressable: 'Pressable', ActivityIndicator: 'Spinner', StyleSheet: { create: rules => rules } },
     'expo-router': { useFocusEffect: fn => hooks.useEffect(fn, [fn]), useRouter: () => ({ push: path => navigation.push(path) }) },
@@ -941,6 +942,43 @@ test('native captain reviews and reloads an exact fixture, with read-only scores
   assert.equal(reads.at(-1).signal.aborted, true);
 });
 
+
+test('native Club League fee controls open verified checkout and retain the exact pending payment check', async () => {
+  const opened = [], operations = [];
+  const feeApi = load('src/lib/club-league-fee.ts');
+  const payer = { eventId: '614', amountCents: 12500, canPay: true, status: 'due' };
+  const submit = async (action, platform, open) => {
+    operations.push([action, platform]);
+    if (open) await open('https://checkout.paystack.com/synthetic-mobile-checkout');
+  };
+  let state = { fee: payer, submit };
+  const { ClubLeagueFeeCard } = load('src/components/events/club-league-fee-card.tsx', {
+    react: {},
+    'react/jsx-runtime': { jsx: nativeJsx, jsxs: nativeJsx, Fragment: 'Fragment' },
+    'react-native': { View: 'View', StyleSheet: { create: value => value } },
+    'expo-web-browser': { openBrowserAsync: async url => opened.push(url) },
+    '@/lib/club-league-fee': feeApi,
+    '@/lib/use-club-league-fee': { useClubLeagueFee: (_react, _client, eventId, actorId) => {
+      assert.deepEqual([eventId, actorId], ['614', 'payer']);
+      return state;
+    } },
+    '@/lib/supabase': { supabase: {} },
+    '@/theme/tokens': { lightBrand: {} },
+    './event-ui': { ActionButton: 'ActionButton' },
+    './website-ui': { EventText: 'Text' },
+  });
+  const button = label => find(ClubLeagueFeeCard({ eventId: '614', actorId: 'payer' }), 'ActionButton', props => props.label === label);
+  button('Pay entry fee').onPress();
+  await flushNativeEffects();
+  state = { fee: { ...payer, canPay: false, status: 'pending', reference: 'CLUB-test' }, submit };
+  assert.equal(button('Pay entry fee'), undefined);
+  button('Check payment').onPress();
+  await flushNativeEffects();
+  state = { fee: { ...payer, canPay: false, status: 'paid' }, submit };
+  assert.equal(button('Check payment'), undefined);
+  assert.deepEqual(operations, [['start', 'native'], ['verify', 'native']]);
+  assert.deepEqual(opened, ['https://checkout.paystack.com/synthetic-mobile-checkout']);
+});
 
 test('My Schedule and My Entries keep exact pending entries separate from saved event toggles and open the Signup card', () => {
   const calendar = fs.readFileSync('src/app/(tabs)/(calendar)/calendar.tsx', 'utf8');

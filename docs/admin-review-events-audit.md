@@ -230,13 +230,21 @@ The full suites passed 1,495 web tests and 947 app tests. The website and New Ad
 
 Organisers can open registration for a draft round from Club League → Registration, before adding the first pool. Players can request a singles place, invite a doubles partner, or ask the organiser to pair them with another player. The invited partner can accept or decline from the event page. The organiser reviews requests, can pair two players looking for partners, and adds approved singles or pairs to the selected pool. The round checks that registration is closed and every approved entry has its exact players in a saved pool before generating fixtures. The next round keeps the promoted roster and can open its own intake. [RankedIn Club League entry workflow](https://rankedin.ladesk.com/672363-563-How-to-Join-Club-League)
 
-Partner invitations use the existing push preference and delivery queue. Their destination is the exact event overview. Resolving an invitation supersedes its queued notice. The entry request itself is free to submit, and the existing checkout remains available for saved balances. Collecting fees for newly approved Club League entries remains cutover work.
+Partner invitations use the existing push preference and delivery queue. Their destination is the exact event overview. Resolving an invitation supersedes its queued notice. Submitting an entry request is free, and the existing checkout handles saved balances.
 
 The local rehearsal verified exact partner identity, competing requests, stale organiser reviews, roster placement, compatibility with saved payments, and the queued invitation for a device with partner pushes enabled. All 1,499 web tests and 948 app tests passed. The website and New Admin built from the Vercel upload inputs, and Expo produced iOS and Android bundles. The Nationals fixture again reached 113 scheduled and scored matches and 94 simulated Major awards.
 
 My Schedule and My Entries show a signed-in player's current doubles invitation, pending request or approval before the round is published. The card opens the exact event's registration. Once the roster is published, the card links to Club League fixtures. An existing verified booking balance keeps its payment action. Event Manager shows the latest saved round's entries, players and pools, with booking and payment totals labeled separately.
 
 The local checks covered actor scope, private draft details, same-event deduplication across rounds, existing payment precedence and agenda links with RankedIn unavailable. All 1,500 web tests and 950 app tests passed. The website and New Admin built from the Vercel upload inputs, and Expo produced iOS and Android bundles. The Nationals rehearsal and broadcast queue and receipt checks passed again.
+
+### Club League entry fees
+
+An organiser with event finance access can review a one-off charge for an approved entry before publishing its round. They choose the payer from the entry and confirm the total amount in rand. The event needs a verified organiser Paystack route. The website and app give the payer access to checkout from the event page. The Income Statement and event export include Club League fee history and receipt references.
+
+4M settles only a Paystack confirmation that matches the entry fee, reference, amount, currency, environment and saved organiser split. An interrupted initialization keeps its original reference for reconciliation. A provider payment received after the entry becomes ineligible appears for review. Collecting Club fees through 4M-held settlement and reconciling Club League refunds remain cutover work. [Paystack payment verification](https://paystack.com/docs/payments/verify-payments/)
+
+The local checks covered competing checkout claims, replayed receipts, late provider confirmation, fee waivers and saved legacy balances. All 951 app tests passed, and Expo built both iOS and Android bundles. The synthetic Nationals rehearsal finalised four divisions, scheduled and scored 113 matches, and allocated 94 simulated Major points awards.
 
 ## Open work before cutover
 

@@ -33,7 +33,7 @@ before(async () => {
                 const players = entry.playerIds.map(id => ({ id, name: people.find(player => String(player.id) === id).name }));
                 return { id: entry.id, name: players.map(player => player.name).join(' / '), players };
             }) }));
-            let stored, mode, event, reports, proposals, signup;
+            let stored, mode, event, reports, proposals, signup, fees;
             function currentSignup() {
                 const latest = stored.rounds.at(-1);
                 const status = { eventId: stored.eventId, round: latest?.number ?? 1, seasonRevision: stored.revision,
@@ -77,12 +77,16 @@ before(async () => {
                     const query = {
                         select: () => query, in: () => query, eq: () => query, order: () => query,
                         abortSignal: () => read({ data: table === 'players_public' ? people : [] }),
+                        single: () => read({ data: table === 'calendar' ? event : null }),
                         then: resolve => read({ data: [] }).then(resolve),
                     };
                     return query;
                 },
                 rpc(name, args) {
                     window.calls.push([name, args]);
+                    if (name === 'account_is_active' || name === 'is_organisation_admin') return read({ data: true });
+                    if (name === 'is_super_admin') return read({ data: false });
+                    if (name === 'event_finance_overview_source') return read({ data: { events: [event], registrations: [], payments: [], divisions: [] } });
                     if (name === 'find_registration_partner') return read({ data: people.filter(p => p.name.toLowerCase().includes(args.p_search.toLowerCase())) });
                     if (name === 'get_native_team_league') return read({ data: mode === 'team' ? { ...emptyTeam, revision: 3 } : emptyTeam });
                     if (name === 'get_native_team_league_registration') return read({ error: { code: 'PGRST202' } });
@@ -94,6 +98,32 @@ before(async () => {
                     }
                     if (name === 'get_native_club_league_registration') {
                         return signup ? read({ data: currentSignup() }) : read({ error: { code: 'PGRST202' } });
+                    }
+                    if (name === 'get_native_club_league_fees') {
+                        if (!mode.startsWith('fee-') || mode === 'fee-legacy') return read({ error: { code: 'PGRST202' } });
+                        if (mode === 'fee-denied') return read({ error: { code: '42501' } });
+                        return read({ data: { eventId: window.feeReadForeign ? '62' : '63', fees: structuredClone(fees) } });
+                    }
+                    if (name === 'issue_native_club_league_fee') {
+                        const request = signup.requests.find(item => item.id === args.p_request);
+                        if (window.staleFee) { window.staleFee = false; request.revision++; }
+                        const payer = request.players.find(item => item.id === args.p_payer);
+                        if (args.p_event !== 63 || request.revision !== args.p_expected_revision || !payer) {
+                            return read({ error: { code: '40001' } });
+                        }
+                        const fee = { eventId: '63', id: testId(810 + fees.length), requestId: request.id, round: 1, payerId: payer.id,
+                            payerName: payer.name, entryName: request.players.map(player => player.name).join(' / '),
+                            amountCents: args.p_amount_cents, status: 'due', canVoid: true };
+                        fees.push(fee);
+                        return read({ data: { ...fee, ...(window.foreignFeeReceipt && { payerId: '999' }) } });
+                    }
+                    if (name === 'void_native_club_league_fee') {
+                        const fee = fees.find(item => item.id === args.p_fee);
+                        if (!fee?.canVoid || args.p_event !== 63) return read({ error: { code: '40001' } });
+                        fee.status = 'void';
+                        fee.canVoid = false;
+                        delete fee.paymentReference;
+                        return read({ data: structuredClone(fee) });
                     }
                     if (name === 'manage_native_club_league_registration') {
                         const action = args.p_action, payload = args.p_data;
@@ -236,12 +266,22 @@ before(async () => {
                 report.revision++;
                 stored.revision++;
             };
+            window.changeFeeStatus = (id, status, canVoid = false) => {
+                Object.assign(fees.find(fee => fee.id === testId(id)), { status, canVoid, paymentReference: 'CLUB-fixture-' + id });
+            };
             window.renderFixture = (kind, tab) => {
                 mode = kind;
                 stored = blank();
                 signup = kind.startsWith('signup-') && kind !== 'signup-legacy'
                     ? { signupRevision: 0, configured: false, open: false, entrySize: null, requests: [] } : null;
                 event = kind === 'imported' ? { ...base, rankedin_id: '4322' } : base;
+                if (kind.startsWith('fee-')) {
+                    stored = { ...stored, revision: 1, rounds: [{ number: 1, state: 'draft', pools: [] }] };
+                    signup = { signupRevision: 1, configured: true, open: true, entrySize: 2,
+                        requests: [incomingRequest(721, [101,102], 'approved'), incomingRequest(723, [103,104], 'approved')] };
+                    event = { ...base, allow_payments: true, paystack_subaccount_checkout: kind !== 'fee-no-route' };
+                    fees = [];
+                }
                 if (kind === 'owned') {
                     stored.revision = 1;
                     stored.rounds = [{ number: 1, state: 'draft', pools: roster([{ id, name: 'West',
@@ -284,7 +324,8 @@ before(async () => {
                     full_name: 'Previous booking', email: 'booked@example.invalid', status: 'registered', payment_status: 'pending' }] : [];
                 root.render(<MemoryRouter><div className="ap-root" style={{ display: 'block' }}><div className="ap-main">
                     <LiveEventCommandCentre client={client} event={event} session={session} scopeId={kind === 'wrong-scope' ? 'org:other' : 'org:club-west'}
-                        registrations={registrations} divisions={[]} payments={[]} activity={[]} go={()=>{}} initialTab={tab} canManageTeamLeague/>
+                        registrations={registrations} divisions={[]} payments={[]} activity={[]} go={()=>{}} initialTab={tab}
+                        canReadEventStatement={kind.startsWith('fee-')} canManageTeamLeague/>
                 </div></div></MemoryRouter>);
             };` },
         bundle: true, jsx: 'automatic', loader: { '.png': 'dataurl', '.jpg': 'dataurl', '.jpeg': 'dataurl', '.svg': 'dataurl' },
@@ -344,6 +385,105 @@ async function enterScore(page) {
     for (const [index, value] of ['6','1','6','2'].entries()) await fields[index].type(value);
     await click(page, 'Review score', 'dialog button');
 }
+
+const feePanel = 'section[aria-label="Club League fees"]';
+const feeHistory = '[aria-label="Club League fee history"]';
+const feeWrites = page => page.evaluate(() => window.calls.filter(([name]) =>
+    ['issue_native_club_league_fee', 'void_native_club_league_fee'].includes(name)));
+const feeId = number => '00000000-0000-4000-8000-' + String(number).padStart(12, '0');
+
+async function chooseFee(page, request, payer, amount) {
+    await page.waitForSelector(`${feePanel} select`, { visible: true });
+    await page.select(`${feePanel} select`, feeId(request));
+    await page.select(`${feePanel} label:nth-child(2) select`, String(payer));
+    await page.$eval(`${feePanel} input`, input => { input.focus(); input.select(); });
+    await page.type(`${feePanel} input`, amount);
+    await click(page, 'Review fee', `${feePanel} button`);
+}
+
+test('a Club League organiser issues, tracks and waives one-off fees apart from booking income', async () => {
+    const page = await open('fee-live');
+    try {
+        await click(page, 'Registration');
+        await visibleText(page, 'No Club League fees have been issued.', feePanel);
+        await chooseFee(page, 721, 102, '125,50');
+        await visibleText(page, 'Review Club League fee', 'dialog[open]');
+        await visibleText(page, 'Player Alpha / Player Bravo', 'dialog[open]');
+        await visibleText(page, 'Round 1 · Player Bravo', 'dialog[open]');
+        assert.deepEqual(await feeWrites(page), []);
+        await click(page, 'Issue fee', 'dialog button');
+        await visibleText(page, 'Fee issued.', 'dialog[open]');
+        await click(page, 'Done', 'dialog button');
+        await visibleText(page, 'Due', feeHistory);
+        assert.deepEqual(await feeWrites(page), [['issue_native_club_league_fee', {
+            p_event: 63, p_request: feeId(721), p_expected_revision: 1, p_payer: '102', p_amount_cents: 12550,
+        }]]);
+        await page.evaluate(() => window.changeFeeStatus(810, 'pending'));
+        await click(page, 'Refresh fees', `${feePanel} button`);
+        await visibleText(page, 'Checkout pending', feeHistory);
+        assert.equal(await page.$(`${feePanel} [aria-label="Waive fee for Player Alpha / Player Bravo"]`), null);
+        await page.evaluate(() => window.changeFeeStatus(810, 'paid'));
+        await chooseFee(page, 723, 103, '65');
+        await approve(page, 'Issue fee');
+        await visibleText(page, 'Due', feeHistory);
+        await page.evaluate(() => window.changeFeeStatus(811, 'pending', true));
+        await click(page, 'Refresh fees', `${feePanel} button`);
+        await visibleText(page, 'CLUB-fixture-811', feeHistory);
+        await click(page, 'Waive fee', `${feePanel} button`);
+        await approve(page, 'Confirm waiver');
+        await visibleText(page, 'Waived', feeHistory);
+        assert.deepEqual((await feeWrites(page)).at(-1), ['void_native_club_league_fee', { p_event: 63, p_fee: feeId(811) }]);
+
+        await click(page, 'Income statement', 'button[role="tab"]');
+        await page.waitForSelector(`${feePanel} form`, { hidden: true });
+        await visibleText(page, 'CLUB-fixture-810', feeHistory);
+        await visibleText(page, 'Paid', feeHistory);
+        await visibleText(page, 'Waived', feeHistory);
+        assert.equal(await page.$(`${feePanel} form`), null);
+        assert.equal(await page.$(`${feePanel} [aria-label^="Waive fee for"]`), null);
+    } finally { await page.close(); }
+});
+
+test('stale fee reviews and changed accounts cannot issue a fee for the wrong entrant', async () => {
+    const page = await open('fee-live');
+    try {
+        await click(page, 'Registration');
+        await chooseFee(page, 721, 102, '250');
+        await page.evaluate(() => { window.actorChanged = true; });
+        await click(page, 'Issue fee', 'dialog button');
+        await visibleText(page, 'Your signed-in account changed.', 'dialog[open] [role="alert"]');
+        assert.deepEqual(await feeWrites(page), []);
+        await click(page, 'Close and refresh', 'dialog button');
+        await page.evaluate(() => { window.actorChanged = false; });
+        await chooseFee(page, 721, 102, '250');
+        await page.evaluate(() => { window.staleFee = true; });
+        await click(page, 'Issue fee', 'dialog button');
+        await visibleText(page, 'entry or fee changed', 'dialog[open] [role="alert"]');
+        await click(page, 'Close and refresh', 'dialog button');
+        await visibleText(page, 'No Club League fees have been issued.', feePanel);
+        await chooseFee(page, 721, 102, '250');
+        await approve(page, 'Issue fee');
+        await visibleText(page, 'Due', feeHistory);
+        assert.deepEqual((await feeWrites(page)).map(([, args]) => args.p_expected_revision), [1, 2]);
+    } finally { await page.close(); }
+});
+
+test('fee history fails closed for foreign records and leaves old and unconfigured checkouts available', async () => {
+    for (const mode of ['fee-legacy', 'fee-denied', 'fee-no-route', 'fee-live']) {
+        const page = await open(mode);
+        try {
+            if (mode === 'fee-live') await page.evaluate(() => { window.feeReadForeign = true; });
+            await click(page, 'Registration');
+            await visibleText(page, 'Reviewed requests (2)', 'section[aria-label="Club League registration"]');
+            await page.waitForFunction(() => window.calls.some(([rpc]) => rpc === 'get_native_club_league_fees'));
+            if (mode === 'fee-live') await visibleText(page, 'fee history could not be verified', `${feePanel} [role="alert"]`);
+            else if (mode === 'fee-no-route') await visibleText(page, 'link an organiser Paystack subaccount', feePanel);
+            else await page.waitForSelector(feePanel, { hidden: true });
+            assert.equal(await page.$(`${feePanel} form`), null);
+            assert.deepEqual(await feeWrites(page), []);
+        } finally { await page.close(); }
+    }
+});
 
 test('a scoped organiser sets up, books, publishes, scores and rolls over the Club League', async () => {
     const page = await open('new');

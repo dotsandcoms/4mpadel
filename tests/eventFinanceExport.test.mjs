@@ -35,6 +35,19 @@ test('full export retains the raw registration, payment and refund ledgers', () 
     assert.equal(wb.getWorksheet('Refunds ledger').getCell('D2').value, -200);
 });
 
+test('Club League fee history has an exact Excel ledger outside the booking payout summary', async () => {
+    const fee = { round: 2, entryName: 'Player Alpha / Player Bravo', payerName: 'Player Bravo',
+        amountCents: 12550, status: 'paid', paymentReference: 'CLUB-test', id: 'fee-1', requestId: 'request-1' };
+    const source = buildEventFinanceWorkbook({ ...payload, clubLeagueFees: [fee] });
+    const result = new ExcelJS.Workbook(); await result.xlsx.load(await source.xlsx.writeBuffer());
+    const sheet = result.getWorksheet('Club League fees');
+    assert.deepEqual(sheet.getRow(2).values.slice(1), [
+        2, fee.entryName, fee.payerName, 125.5, 'paid', fee.paymentReference, fee.id, fee.requestId,
+    ]);
+    const summary = result.getWorksheet('Summary');
+    assert.equal(summary.getRow(summary.rowCount).getCell(3).result, 570);
+});
+
 test('registration exports preserve partner payer, club recipient, paid amounts and the 4M-only fee explanation', async () => {
     const wb = buildEventFinanceWorkbook({ ...payload, reportType: 'full', activeRegistrationIds: ['partner'], registrations: [{
         registrationId: 'partner', name: 'Jason', paymentStatus: 'Paid by Partner Faiyaad', channel: 'Partner (Faiyaad)',

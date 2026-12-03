@@ -5,6 +5,7 @@ import { buildEventIncomeWorkbookPayload, formatEventIncomePaymentStatus, getEve
 import { formatRegistrationLicenseLabel } from '../../utils/registrationLicense.js';
 import { resolveRegistrationDivision } from '../../utils/registrationDivision.js';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
+import { loadClubFees } from './nativeClubLeagueFees.js';
 
 const normalEmail = value => String(value || '').trim().toLowerCase();
 
@@ -32,7 +33,7 @@ export async function loadEventIncomeStatement({ client, session, scopeId, event
     const id = Number(eventId);
     const [record, result] = await Promise.all([
         scopeCalendarQuery(client.from('calendar')
-            .select('id,event_name,organiser_name,organiser_email,start_date,end_date,is_manual,organisation_id,club_id').eq('id', id), scopeId).single(),
+            .select('id,event_name,organiser_name,organiser_email,start_date,end_date,is_manual,is_league,organisation_id,club_id').eq('id', id), scopeId).single(),
         client.rpc('event_finance_overview_source', { p_event_ids: [id] }),
     ]);
     signal?.throwIfAborted();
@@ -52,12 +53,15 @@ export async function loadEventIncomeStatement({ client, session, scopeId, event
     return { platform, event, registrations, divisions, payments, refunds, settlement, licenses: data.licenses || [] };
 }
 
-export async function prepareEventIncomeWorkbook({ client, session, scopeId, eventId, signal, reportType }) {
+export async function prepareEventIncomeWorkbook({ client, session, scopeId, eventId, signal, reportType, includeClubFees = false }) {
     if (!['full', 'organiser'].includes(reportType)) throw new Error('Choose an event report.');
     const current = await loadEventIncomeStatement({ client, session, scopeId, eventId, signal });
     if (reportType === 'full' && !current.platform) throw new Error('Only platform super admins can download the full event report.');
     const { event, registrations, divisions, payments, refunds, licenses } = current;
-    const verification = await loadEventCashVerification(client, event.id);
+    const [verification, clubLeagueFees] = await Promise.all([
+        loadEventCashVerification(client, event.id),
+        includeClubFees ? loadClubFees({ client, event, scopeId, actorId: session.user.id, signal }) : null,
+    ]);
     signal?.throwIfAborted();
     if (!verification.complete) throw new Error('Payment verification is incomplete. Refresh and try the export again.');
     const { platform } = await verifyStatementAccess({ client, session, scopeId, eventId, signal });
@@ -82,5 +86,5 @@ export async function prepareEventIncomeWorkbook({ client, session, scopeId, eve
         getPaymentDetails: row => getEventIncomePaymentDetails(row, { registrations, payments, refunds, refundByReg }),
         divFee: row => Number(resolveRegistrationDivision(row, divisions)?.entry_fee ?? event.category_fees?.[row.division] ?? event.entry_fee ?? 0),
     });
-    return { payload, data: { ...current, platform, settlement: reportStats } };
+    return { payload: { ...payload, ...(clubLeagueFees && { clubLeagueFees }) }, data: { ...current, platform, settlement: reportStats } };
 }

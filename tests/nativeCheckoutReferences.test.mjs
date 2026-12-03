@@ -46,13 +46,14 @@ async function compileHandler(file) {
   };
 }
 
-const [nativeHandler, confirmHandler, refundHandler, mobileRefundHandler, refundWebhook, organisationHandler] = await Promise.all([
+const [nativeHandler, confirmHandler, refundHandler, mobileRefundHandler, refundWebhook, organisationHandler, clubHandler] = await Promise.all([
   compileHandler('../mobile/supabase/functions/native-event-checkout/index.ts'),
   compileHandler('../supabase/functions/confirm-manual-payment/index.ts'),
   compileHandler('../supabase/functions/paystack-refund/index.ts'),
   compileHandler('../mobile/supabase/functions/paystack-refund/index.ts'),
   compileHandler('../supabase/functions/paystack-webhook/index.ts'),
   compileHandler('../supabase/functions/paystack-organisation-settlement/index.ts'),
+  compileHandler('../supabase/functions/club-league-checkout/index.ts'),
 ]);
 const appSource = await readFile(new URL('../mobile/src/lib/payment-return.ts', import.meta.url), 'utf8');
 const parser = await transform(appSource, { loader: 'ts', format: 'esm' });
@@ -407,6 +408,91 @@ test('signed Paystack webhook accepts an exact reviewed reference and preserves 
   const legacyByReference = await handler(webhook({ transaction_reference: fixture.reference, amount: 30000 }));
   assert.equal((await legacyByReference.json()).updated, true);
   assert.equal(fixture.refund.status, 'processed');
+});
+
+test('signed Club League fee webhook resolves the pinned checkout before any legacy inference', async () => {
+  const reference = 'CLUB-b6000000-0000-4000-8000-000000000001';
+  const row = {
+    eventId: '517', id: 'b6000000-0000-4000-8000-000000000002', requestId: 'b6000000-0000-4000-8000-000000000003',
+    round: 1, payerId: '8', payerEmail: null, amountCents: 45000, status: 'pending', reference, isTest: false,
+    authorizationUrl: 'https://checkout.paystack.com/fee-fixture', initialize: false,
+  };
+  const transaction = {
+    reference, status: 'success', amount: 45000, currency: 'ZAR', domain: 'live',
+    fees_split: { integration: 2500, paystack: 500, subaccount: 42000 }, subaccount: { subaccount_code: 'ACCT_fixture' },
+  };
+  const calls = [];
+  const handler = refundWebhook(() => ({
+    async rpc(name, args) {
+      calls.push(name);
+      if (name === 'get_native_club_league_checkout_by_reference') return ok(args.p_reference === reference ? row : null);
+      assert.equal(name, 'confirm_native_club_league_checkout');
+      assert.deepEqual(args, { p_reference: reference, p_gateway: transaction });
+      row.status = 'review';
+      return ok(row);
+    },
+    from() { throw new Error('Club fee cannot enter legacy payment inference.'); },
+  }), async (url, request) => {
+    calls.push('Paystack verify');
+    assert.equal(url, 'https://api.paystack.co/transaction/verify/' + reference);
+    assert.equal(request.headers.Authorization, 'Bearer mock-paystack-key');
+    return Response.json({ status: true, data: transaction });
+  });
+  const send = (value, signed = true) => {
+    const body = JSON.stringify({ event: 'charge.success', data: { reference: value, amount: 45000, metadata: { source: 'web_license_modal' } } });
+    const signature = signed ? createHmac('sha512', 'mock-paystack-key').update(body).digest('hex') : 'invalid';
+    return new Request(`${endpoint}/paystack-webhook`, { method: 'POST', headers: { 'x-paystack-signature': signature }, body });
+  };
+  assert.equal((await handler(send(reference, false))).status, 401);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await (await handler(send('CLUB-b6000000-0000-4000-8000-000000000008'))).json(), { received: true, skipped: true });
+  assert.equal((await (await handler(send(reference))).json()).status, 'needs_review');
+  assert.equal((await (await handler(send(reference))).json()).status, 'needs_review');
+  assert.deepEqual(calls, ['get_native_club_league_checkout_by_reference', 'get_native_club_league_checkout_by_reference',
+    'Paystack verify', 'confirm_native_club_league_checkout', 'get_native_club_league_checkout_by_reference']);
+});
+
+test('deployed Club League checkout wrapper validates Auth before calling the worker and validates its provider return', async () => {
+  const config = await readFile(new URL('../supabase/config.toml', import.meta.url), 'utf8');
+  assert.match(config, /\[functions\.club-league-checkout\]\s+enabled = true\s+#[^\n]*\s+verify_jwt = false\s+entrypoint = "\.\/functions\/club-league-checkout\/index\.ts"/);
+  const feeId = 'b6000000-0000-4000-8000-000000000002';
+  const reference = 'CLUB-b6000000-0000-4000-8000-000000000001';
+  const fee = {
+    id: feeId, requestId: 'b6000000-0000-4000-8000-000000000003', eventId: '517', status: 'pending',
+    payerId: '8', payerEmail: user.email, reference, amountCents: 45000, isTest: true,
+    authorizationUrl: checkoutUrl, initialize: false, split: { code: 'ACCT_fixture', retainedCents: 2500, providerId: 41 },
+  };
+  const calls = [];
+  let authenticated = false;
+  const handler = clubHandler((_url, key, options) => {
+    assert.equal(_url, 'https://supabase.example.test');
+    if (key === 'service') return { async rpc(name, args) {
+      calls.push(name);
+      if (name === 'get_native_club_league_checkout_by_reference') {
+        assert.deepEqual(args, { p_reference: reference });
+        return ok(fee);
+      }
+      assert.equal(name, 'prepare_native_club_league_checkout');
+      assert.deepEqual(args, { p_fee: feeId, p_actor: user.id, p_email: user.email, p_is_test: true });
+      return ok(fee);
+    } };
+    assert.equal(key, 'anon');
+    assert.equal(options.global.headers.Authorization, 'Bearer fixture');
+    return { auth: { async getUser() { return ok({ user: authenticated ? user : null }); } } };
+  }, () => { throw new Error('A stored checkout should not initialize again.'); }, {
+    CLUB_LEAGUE_PAYSTACK_MODE: 'test', PAYSTACK_ORGANISATION_SETTLEMENT_MODE: 'test', PAYSTACK_SECRET_KEY_TEST: 'sk_test_fixture',
+  });
+  const start = () => post('club-league-checkout', { action: 'start', feeId, platform: 'web' });
+  assert.equal((await handler(start())).status, 401);
+  assert.deepEqual(calls, []);
+  authenticated = true;
+  const result = await handler(start());
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).authorizationUrl, checkoutUrl);
+  const callback = await handler(new Request(`${endpoint}/club-league-checkout/return?event=517&fee=${feeId}&platform=web&reference=${reference}`));
+  assert.equal(callback.status, 302);
+  assert.equal(callback.headers.get('location'), 'https://4mpadel.co.za/calendar/517?section=signup&clubFee=' + feeId);
+  assert.deepEqual(calls, ['prepare_native_club_league_checkout', 'get_native_club_league_checkout_by_reference']);
 });
 
 for (const reference of [oldToken, namedReference]) {

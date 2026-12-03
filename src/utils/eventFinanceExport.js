@@ -106,6 +106,7 @@ export function buildEventFinanceWorkbook(payload) {
         payments = [],
         refunds = [],
         receiptReport = null,
+        clubLeagueFees = [],
         activeRegistrationIds = null,
         reportType = 'full',
         interimPaid = 0,
@@ -418,6 +419,21 @@ export function buildEventFinanceWorkbook(payload) {
     };
     wsRefunds.views = [{ state: 'frozen', ySplit: 1 }];
     autosize(wsRefunds, 12, 36);
+    }
+
+    if (clubLeagueFees.length) {
+        const wsFees = workbook.addWorksheet('Club League fees');
+        const headers = ['Round', 'Entry', 'Payer', 'Amount (ZAR)', 'Status', 'Paystack reference', 'Fee ID', 'Signup request ID'];
+        styleHeader(wsFees.addRow(headers));
+        for (const fee of clubLeagueFees) {
+            const row = wsFees.addRow([fee.round, fee.entryName, fee.payerName, fee.amountCents / 100,
+                fee.status, fee.paymentReference || '', fee.id, fee.requestId]);
+            row.getCell(4).numFmt = MONEY_FMT;
+            styleStatus(row.getCell(5), fee.status);
+        }
+        wsFees.autoFilter = { from: { row: 1, column: 1 }, to: { row: clubLeagueFees.length + 1, column: headers.length } };
+        wsFees.views = [{ state: 'frozen', ySplit: 1 }];
+        autosize(wsFees, 12, 45);
     }
 
     workbook.eachSheet((sheet) => {

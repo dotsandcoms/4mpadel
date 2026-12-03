@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { clubLeagueFeeLabel, formatClubLeagueFee } from '../../mobile/src/lib/club-league-fee.ts';
+import { useClubLeagueFee } from '../../mobile/src/lib/use-club-league-fee.ts';
 import {
     clubRegistrationActions, clubRegistrationStatus, findClubRegistrationPartners, readMyClubRegistration,
     readPublicClubRegistration, saveClubRegistration,
@@ -6,6 +8,31 @@ import {
 
 const primary = 'min-h-11 rounded-xl bg-slate-950 px-4 text-sm font-semibold text-white disabled:opacity-50';
 const secondary = 'min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-900 disabled:opacity-50';
+
+function EntryFee({ client, eventId, actorId }) {
+    const { fee, error, busy, refresh, submit } = useClubLeagueFee(React, client, eventId, actorId);
+    if (!fee && !error) return null;
+    return <section aria-label="Club League entry fee" className="grid gap-3 rounded-xl border border-slate-200 px-3 py-3">
+        {fee && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-950" role="status">
+            <p className="font-semibold">{clubLeagueFeeLabel(fee)}</p>
+            <p className="tabular-nums">{formatClubLeagueFee(fee.amountCents)}</p>
+        </div>}
+        {fee?.status === 'review' && <p className="text-sm text-slate-700">The organiser can check your payment.</p>}
+        {error ? <div className="flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-sm text-red-800">{error}</p>
+            <button type="button" className={secondary} onClick={refresh}>Reload payment</button>
+        </div> : <div className="flex flex-wrap gap-2">
+            {fee?.canPay && <button type="button" className={primary} disabled={Boolean(busy)}
+                onClick={() => void submit('start', 'web', url => window.location.assign(url))}>
+                {busy === 'start' ? 'Opening Paystack…' : fee.status === 'due' ? 'Pay entry fee' : 'Resume checkout'}
+            </button>}
+            {fee?.status === 'pending' && fee.reference && <button type="button" className={secondary} disabled={Boolean(busy)}
+                onClick={() => void submit('verify', 'web')}>
+                {busy === 'verify' ? 'Checking…' : 'Check payment'}
+            </button>}
+        </div>}
+    </section>;
+}
 
 function PartnerPicker({ client, registration, actorId, selected, select, disabled }) {
     const [query, setQuery] = useState('');
@@ -227,5 +254,7 @@ export default function ClubLeagueRegistration({ client, eventId, actorId, onSig
                     : <button type="button" className={primary} onClick={onSignIn}>
                         {registration.open ? 'Sign in to request a place' : 'Sign in to check your entry'}
                     </button>}
+        {current && !current.failed && actorId && <EntryFee key={`${eventId}:${actorId}`}
+            client={client} eventId={eventId} actorId={actorId} />}
     </section>;
 }

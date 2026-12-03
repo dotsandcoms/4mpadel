@@ -24,6 +24,10 @@ function isLicensePaymentRow(payment) {
   const covers = meta.covers;
   return Array.isArray(covers) && covers.length > 0 && covers.every((c) => c.type === "license");
 }
+function isNativeClubLeagueFeePayment(payment) {
+  const meta = normalizePaymentMetadata(payment?.metadata);
+  return norm(payment?.payment_type) === "club_league_entry_fee" || ["native_club_league_fee", "native_club_league"].includes(norm(meta.source)) || Boolean(meta.native_club_fee_id || meta.club_fee_id);
+}
 function isLicenseRefund(refund, payment = null) {
   if (!refund) return false;
   const cover = String(refund.metadata?.cover_type || "").toLowerCase();
@@ -35,7 +39,7 @@ function isLicenseRefund(refund, payment = null) {
 }
 function isEntryFeeRefund(refund, payment = null) {
   if (!refund || refund.status === "failed") return false;
-  return !isLicenseRefund(refund, payment);
+  return !isNativeClubLeagueFeePayment(payment) && !isLicenseRefund(refund, payment);
 }
 function getPaymentMetadataLayers(metadata = {}) {
   const top = normalizePaymentMetadata(metadata);
@@ -145,7 +149,7 @@ function entryCoverMatchesRegistration(cover, reg, meta = {}) {
   return namesMatch(snap.full_name, reg.full_name);
 }
 function paymentMatchesRegistration(payment, reg) {
-  if (!payment || payment.status !== "success") return false;
+  if (!payment || payment.status !== "success" || isNativeClubLeagueFeePayment(payment)) return false;
   if (isLicensePaymentRow(payment)) return false;
   if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg) > 0;
   const meta = normalizePaymentMetadata(payment.metadata);
@@ -168,7 +172,7 @@ function paymentMatchesRegistration(payment, reg) {
 }
 function paymentHasEntryCoverForRegistration(payment, reg, opts = {}) {
   const { requireDivision = true } = opts;
-  if (!payment || payment.status !== "success" || isLicensePaymentRow(payment)) return false;
+  if (!payment || payment.status !== "success" || isNativeClubLeagueFeePayment(payment) || isLicensePaymentRow(payment)) return false;
   if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg) > 0;
   const meta = normalizePaymentMetadata(payment.metadata);
   const email = norm(reg.email);
@@ -199,7 +203,7 @@ var isLicenseLineItem = (item) => {
 function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
   const fallback = Number(fallbackFee) || 0;
   if (!reg) return fallback;
-  if (!payment || String(payment.status || "").toLowerCase() !== "success") return fallback;
+  if (!payment || String(payment.status || "").toLowerCase() !== "success" || isNativeClubLeagueFeePayment(payment)) return fallback;
   if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg);
   const meta = normalizePaymentMetadata(payment.metadata);
   const paymentWithMeta = { ...payment, metadata: meta };
@@ -310,7 +314,7 @@ function findParentEntryPayment(payments, licensePayment) {
   const parentRef = String(meta.parent_reference || "").trim();
   if (!parentRef) return null;
   return (payments || []).find(
-    (p) => p.status === "success" && !isLicensePaymentRow(p) && String(p.reference || "") === parentRef
+    (p) => p.status === "success" && !isLicensePaymentRow(p) && !isNativeClubLeagueFeePayment(p) && String(p.reference || "") === parentRef
   ) || null;
 }
 function findPaymentForRegistration(payments, reg) {
@@ -357,7 +361,7 @@ function isCompedEntryPayment(payment) {
 function registrationIsCompedEntry(reg, payments) {
   if (!reg) return false;
   const candidates = (payments || []).filter((p) => {
-    if (p.status !== "success" || isDivisionSwitchPayment(p)) return false;
+    if (p.status !== "success" || isDivisionSwitchPayment(p) || isNativeClubLeagueFeePayment(p)) return false;
     if (!isCompedEntryPayment(p)) return true;
     const meta = normalizePaymentMetadata(p.metadata);
     if (meta.registration_id && meta.registration_id !== reg.id) return paymentStrictlyCoversRegistration(p, reg);
@@ -369,7 +373,7 @@ function registrationIsCompedEntry(reg, payments) {
   return isCompedEntryPayment(payment);
 }
 function findExpectedEntryPayment(payments, reg) {
-  return (payments || []).find((payment) => payment.status === "pending" && payment.payment_type === "event_entry_fee" && normalizePaymentMetadata(payment.metadata).payment_expected === true && normalizePaymentMetadata(payment.metadata).registration_id === reg?.id) || null;
+  return (payments || []).find((payment) => payment.status === "pending" && payment.payment_type === "event_entry_fee" && !isNativeClubLeagueFeePayment(payment) && normalizePaymentMetadata(payment.metadata).payment_expected === true && normalizePaymentMetadata(payment.metadata).registration_id === reg?.id) || null;
 }
 
 // src/utils/registrationDivision.js
@@ -396,7 +400,7 @@ var fullyRefundedForAnotherRegistration = (payment, reg, refunds) => {
 };
 function findWithdrawnOriginalPayment(payments, reg, refunds) {
   if (reg.status !== "withdrawn") return null;
-  const originals = new Map(payments.filter((payment) => !isDivisionSwitchPayment(payment) && !isLicensePaymentRow(payment)).map((payment) => [payment.id, payment]));
+  const originals = new Map(payments.filter((payment) => !isDivisionSwitchPayment(payment) && !isNativeClubLeagueFeePayment(payment) && !isLicensePaymentRow(payment)).map((payment) => [payment.id, payment]));
   const refund = refunds.find((row) => row.event_registration_id === reg.id && row.status !== "failed" && normalizePaymentMetadata(row.metadata).cover_type !== "license" && originals.has(row.payment_id));
   return refund ? originals.get(refund.payment_id) : null;
 }
@@ -405,7 +409,7 @@ function findFinancePayment(payments, reg, refunds = [], registrations = []) {
   if (withdrawnOriginal) return withdrawnOriginal;
   const candidates = (payments || []).filter((p) => {
     const meta = normalizePaymentMetadata(p.metadata);
-    return p.status === "success" && !isLicensePaymentRow(p) && !isDivisionSwitchPayment(p) && (!meta.registration_id || meta.registration_id === reg.id || hasVerifiedEntryTransfer(p, reg)) && !(Number(meta.unallocated_credit_amount) > 0 && Number(meta.unallocated_credit_amount) >= Number(p.amount)) && !fullyRefundedForAnotherRegistration(p, reg, refunds);
+    return p.status === "success" && !isLicensePaymentRow(p) && !isDivisionSwitchPayment(p) && !isNativeClubLeagueFeePayment(p) && (!meta.registration_id || meta.registration_id === reg.id || hasVerifiedEntryTransfer(p, reg)) && !(Number(meta.unallocated_credit_amount) > 0 && Number(meta.unallocated_credit_amount) >= Number(p.amount)) && !fullyRefundedForAnotherRegistration(p, reg, refunds);
   });
   const latest = (rows) => [...rows].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0] || null;
   if ((payments || []).some((payment) => verifiedDivisionSwitchAmount(payment, reg) > 0)) {
@@ -514,10 +518,13 @@ function completedOrganiserPayouts(rows = []) {
   });
 }
 function calculateEventSettlement({ event = {}, registrations = [], divisions = [], payments = [], refunds = [], verification = null, entryFeeForRegistration, interimPayments = event.organiser_interim_payments || [] } = {}) {
-  refunds = refunds.map((r) => ({ ...r, metadata: normalizePaymentMetadata(r.metadata) }));
+  const clubFees = payments.filter(isNativeClubLeagueFeePayment);
+  const clubFeeIds = new Set(clubFees.map((payment) => payment.id).filter(Boolean));
+  const clubFeeReferences = new Set(clubFees.map((payment) => payment.reference).filter(Boolean));
+  refunds = refunds.filter((r) => !clubFeeIds.has(r.payment_id) && !clubFeeReferences.has(r.paystack_reference)).map((r) => ({ ...r, metadata: normalizePaymentMetadata(r.metadata) }));
   const issues = [];
   const referenceLinks = event.organiser_settlement_confirmation?.receipt_links || [];
-  const eligible = payments.filter((p) => !p.is_test && !normalizePaymentMetadata(p.metadata).is_test && norm3(p.payment_type) === "event_entry_fee" && !isLicensePaymentRow(p) && !isCompedEntryPayment(p)).map((p) => {
+  const eligible = payments.filter((p) => !p.is_test && !normalizePaymentMetadata(p.metadata).is_test && !isNativeClubLeagueFeePayment(p) && norm3(p.payment_type) === "event_entry_fee" && !isLicensePaymentRow(p) && !isCompedEntryPayment(p)).map((p) => {
     const link = referenceLinks.find((link2) => link2.payment_id === p.id);
     return { ...p, metadata: { ...normalizePaymentMetadata(p.metadata), ...link ? { paystack_ref: link.reference } : {} } };
   });

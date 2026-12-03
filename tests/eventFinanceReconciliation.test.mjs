@@ -10,6 +10,27 @@ test('replacement EFT wins over the older same-division Paystack checkout',()=>{
  const current=pay('new',600,{registration_id:'new-reg'},'eft');
  assert.equal(findFinancePayment([old,current],reg('new-reg')).id,'new');
 });
+test('native Club League fees never match, credit or replace an ordinary booking', () => {
+ const booking = { ...reg('a'), event_id: 70 };
+ const ordinary = { ...pay('ordinary', 600, { registration_id: booking.id }), event_id: booking.event_id };
+ const metadata = { source: 'native_club_league_fee', registrant_email: booking.email, registration_id: booking.id,
+     covers: [{ type: 'entry', email: booking.email, division: booking.division }] };
+ const clubFee = { ...pay('club', 250, metadata), event_id: booking.event_id, reference: 'CLUB-test', payment_type: 'club_league_entry_fee' };
+ const clubRefund = { id: 'club-refund', payment_id: clubFee.id, event_registration_id: booking.id, amount: 250, status: 'processed' };
+ for (const payment of [clubFee, { ...clubFee, payment_type: 'event_entry_fee' },
+     { ...clubFee, payment_type: 'event_entry_fee', metadata: { ...metadata, source: 'native_club_league' } }]) {
+     assert.equal(paymentMatchesRegistration(payment, booking), false);
+     assert.equal(paymentHasEntryCoverForRegistration(payment, booking), false);
+     assert.equal(findFinancePayment([payment], booking, [clubRefund]), null);
+     assert.deepEqual(buildFinanceAllocations([booking], [payment, ordinary], [clubRefund]).map(row => row.payment.id), ['ordinary']);
+     const settlement = calculateEventSettlement({ event: { id: booking.event_id, entry_fee: 600 }, registrations: [booking],
+         payments: [payment, ordinary], refunds: [clubRefund] });
+     assert.equal(settlement.grossEntryFees, 600);
+     assert.equal(settlement.entryFeesRefunded, 0);
+     assert.equal(settlement.dueToOrg, 570);
+     assert.deepEqual(settlement.issues, []);
+ }
+});
 test('explicit payment IDs do not match archived registrations by email',()=>{
  assert.equal(findFinancePayment([pay('p',600,{registration_id:'current'})],reg('archived','__archived__/old','withdrawn','pending')),null);
 });

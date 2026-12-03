@@ -24,6 +24,7 @@ test('Club League entry reviews the exact doubles invitation and keeps account a
                 if (args.p_event !== eventId) throw new Error('Wrong event');
                 if (name === 'get_public_native_club_league_registration') return window.older
                     ? { error:{ code:'PGRST202' } } : { data:structuredClone(season) };
+                if (name === 'get_my_native_club_league_fee') return { error:{ code:'PGRST202' } };
                 if (name === 'get_my_native_club_league_registration') {
                     window.reads.push(actor);
                     return { data: eligible[actor] ? receipt() : null };

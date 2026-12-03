@@ -3,7 +3,7 @@ import { buildEventReceiptReport } from './eventReceiptReport.js';
 import { collectionBucket } from './eventSettlement.js';
 import {
     findExpectedEntryPayment, findParentEntryPayment, getRegistrationEntryFeePaid, isCompedEntryPayment, isDivisionSwitchPayment,
-    isExplicitAdminMarkedPayment, isLicensePaymentRow, isLicenseRefund, isPaystackPaymentMethod, normalizePaymentMetadata,
+    isExplicitAdminMarkedPayment, isLicensePaymentRow, isLicenseRefund, isNativeClubLeagueFeePayment, isPaystackPaymentMethod, normalizePaymentMetadata,
     paymentMatchesRegistration, registrationCountsAsPaid, registrationHasPaystackEntryPayment, registrationIsCompedEntry,
     resolveRegistrationPayer, resolveRegistrationPaymentMethod,
 } from './paymentRegistrationMatch.js';
@@ -155,7 +155,7 @@ export function buildEventIncomeLines({ event, registrations, payments, refunds,
 
     (payments || []).forEach((p) => {
         if (usedPaymentIds.has(p.id)) return;
-        if (isLicensePaymentRow(p)) return;
+        if (isLicensePaymentRow(p) || isNativeClubLeagueFeePayment(p)) return;
         const status = String(p.status || '').toLowerCase();
         if (status === 'abandoned') return;
         const meta = p.metadata && typeof p.metadata === 'object' ? p.metadata : {};
@@ -358,18 +358,20 @@ export function buildEventIncomeWorkbookPayload({
         subaccountPayouts: reportStats.subaccountPayouts,
         receiptReport: buildEventReceiptReport({ registrations, divisions, refunds, settlement: reportStats }),
         payments: normalizedReportType === 'full'
-            ? (payments || []).map((p) => ({
+            ? (payments || []).filter(p => !isNativeClubLeagueFeePayment(p)).map((p) => ({
                 ...p,
                 metadata: normalizePaymentMetadata(p.metadata),
             }))
             : [],
         refunds: normalizedReportType === 'full'
-            ? refunds.map((rf) => {
-                const linked = (payments || []).find((p) => p.id === rf.payment_id);
-                return {
+            ? refunds.flatMap((rf) => {
+                const linked = (payments || []).find(p => p.id === rf.payment_id
+                  || (rf.paystack_reference && isNativeClubLeagueFeePayment(p) && p.reference === rf.paystack_reference));
+                if (isNativeClubLeagueFeePayment(linked)) return [];
+                return [{
                     ...rf,
                     cover: isLicenseRefund(rf, linked) ? 'license' : 'entry',
-                };
+                }];
             })
             : [],
         reportType: normalizedReportType,

@@ -26,6 +26,12 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/paystack-webhook/index.ts"
 
+[functions.club-league-checkout]
+enabled = true
+# The provider return uses GET. POST handlers verify the player's Auth session.
+verify_jwt = false
+entrypoint = "./functions/club-league-checkout/index.ts"
+
 [functions.confirm-manual-payment]
 enabled = true
 verify_jwt = true

@@ -14,7 +14,8 @@ import { canReadPublishedNativeDraw, canScoreNativeDraw } from './admin-preview/
 import EventDrawWorkspace, { currentDrawForDivision } from './admin-preview/EventDrawWorkspace.jsx';
 import NativeTeamLeagueWorkspace from './admin-preview/NativeTeamLeagueWorkspace.jsx';
 import NativeClubLeagueWorkspace from './admin-preview/NativeClubLeagueWorkspace.jsx';
-import { discoverAdminLeague } from './admin-preview/nativeClubLeague.js';
+import NativeClubLeagueFees from './admin-preview/NativeClubLeagueFees.jsx';
+import { canOfferClubLeague, discoverAdminLeague } from './admin-preview/nativeClubLeague.js';
 import { isAvailableSolo } from "../utils/pairEventEntries.js";
 import EventRemovalDialog from "./admin-preview/EventRemovalDialog.jsx";
 import EventMoveDialog from "./admin-preview/EventMoveDialog.jsx";
@@ -616,6 +617,7 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
   const showTeamLeague = canManageLeague && ['team', 'choice'].includes(league?.mode);
   const showClubLeague = canManageLeague && ['club', 'choice'].includes(league?.mode);
   const clubRound = canManageLeague && league?.mode === 'club' ? league.club.rounds.at(-1) : null;
+  const canReadClubFees = Boolean(session?.user?.id && event.is_manual && event.is_league && canOfferClubLeague(event));
   const clubEntries = clubRound?.pools.flatMap(pool => pool.entries) ?? [];
   const clubPlayerCount = clubEntries.reduce((count, entry) => count + entry.players.length, 0);
   const clubEntryLabels = clubEntries[0]?.players.length === 2 ? ['pair', 'pairs'] : ['entry', 'entries'];
@@ -830,9 +832,13 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
     onNativeOperations={canOperateNativeDraw ? () => setDrawOperations(true) : undefined}
     onRehearsal={openRehearsal} onRankedinSync={canSyncRankedin ? () => setAction({ type: 'sync' }) : undefined} />;
 
-  const incomeStatement = canReadEventStatement ? <EventIncomeStatement key={`${scopeId}:${event.id}:${session?.user?.id}`}
-    client={client} session={session} scopeId={scopeId} eventId={event.id} onRequestPayout={onOpenPayouts}
-    onRegistration={row => { const registration = registrations.find(candidate => candidate.id === row.id) || row; setAction({ type: 'team', registration, team: teamFor(registration) }); }}/>
+  const incomeStatement = canReadEventStatement ? <>
+    {canReadClubFees && <NativeClubLeagueFees client={client} session={session} scopeId={scopeId} event={event} readOnly />}
+    <EventIncomeStatement key={`${scopeId}:${event.id}:${session?.user?.id}`}
+      client={client} session={session} scopeId={scopeId} eventId={event.id} onRequestPayout={onOpenPayouts}
+      includeClubFees={canReadClubFees}
+      onRegistration={row => { const registration = registrations.find(candidate => candidate.id === row.id) || row; setAction({ type: 'team', registration, team: teamFor(registration) }); }}/>
+  </>
     : <section className="ap-section ap-live-loading"><h2>Income statement access is required</h2>
       {onOpenFinance && <button className="ap-secondary" onClick={onOpenFinance}>Open finance reports</button>}</section>;
 

@@ -25,6 +25,13 @@ export function isLicensePaymentRow(payment) {
     return Array.isArray(covers) && covers.length > 0 && covers.every((c) => c.type === 'license');
 }
 
+export function isNativeClubLeagueFeePayment(payment) {
+    const meta = normalizePaymentMetadata(payment?.metadata);
+    return norm(payment?.payment_type) === 'club_league_entry_fee'
+        || ['native_club_league_fee', 'native_club_league'].includes(norm(meta.source))
+        || Boolean(meta.native_club_fee_id || meta.club_fee_id);
+}
+
 /**
  * True when a refund is for a SAPA license (temp/full) or membership — not an entry fee.
  * Licenses stay with 4M; organiser settlement must exclude these amounts.
@@ -42,7 +49,7 @@ export function isLicenseRefund(refund, payment = null) {
 /** Non-failed refund that reduces the organiser entry-fee pot. */
 export function isEntryFeeRefund(refund, payment = null) {
     if (!refund || refund.status === 'failed') return false;
-    return !isLicenseRefund(refund, payment);
+    return !isNativeClubLeagueFeePayment(payment) && !isLicenseRefund(refund, payment);
 }
 
 export function getPaymentMetadataLayers(metadata = {}) {
@@ -202,7 +209,7 @@ export function entryCoverMatchesRegistration(cover, reg, meta = {}) {
 }
 
 export function paymentMatchesRegistration(payment, reg) {
-    if (!payment || payment.status !== 'success') return false;
+    if (!payment || payment.status !== 'success' || isNativeClubLeagueFeePayment(payment)) return false;
     // License ledger splits (LIC-* from bundled checkout) must never stand in
     // for an entry-fee payment — they only cover SAPA license and carry the
     // "License portion split from REGEV-…" note that was leaking into Manual.
@@ -249,7 +256,7 @@ export function paymentMatchesRegistration(payment, reg) {
  */
 export function paymentHasEntryCoverForRegistration(payment, reg, opts = {}) {
     const { requireDivision = true } = opts;
-    if (!payment || payment.status !== 'success' || isLicensePaymentRow(payment)) return false;
+    if (!payment || payment.status !== 'success' || isNativeClubLeagueFeePayment(payment) || isLicensePaymentRow(payment)) return false;
     if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg) > 0;
 
     const meta = normalizePaymentMetadata(payment.metadata);
@@ -293,7 +300,7 @@ const isLicenseLineItem = (item) => {
 export function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
     const fallback = Number(fallbackFee) || 0;
     if (!reg) return fallback;
-    if (!payment || String(payment.status || '').toLowerCase() !== 'success') return fallback;
+    if (!payment || String(payment.status || '').toLowerCase() !== 'success' || isNativeClubLeagueFeePayment(payment)) return fallback;
     if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg);
 
     const meta = normalizePaymentMetadata(payment.metadata);
@@ -455,6 +462,7 @@ export function findParentEntryPayment(payments, licensePayment) {
     return (payments || []).find(
         (p) => p.status === 'success'
             && !isLicensePaymentRow(p)
+            && !isNativeClubLeagueFeePayment(p)
             && String(p.reference || '') === parentRef,
     ) || null;
 }
@@ -532,7 +540,7 @@ export function isCompedEntryPayment(payment) {
 export function registrationIsCompedEntry(reg, payments) {
     if (!reg) return false;
     const candidates = (payments || []).filter((p) => {
-        if (p.status !== 'success' || isDivisionSwitchPayment(p)) return false;
+        if (p.status !== 'success' || isDivisionSwitchPayment(p) || isNativeClubLeagueFeePayment(p)) return false;
         if (!isCompedEntryPayment(p)) return true;
         const meta = normalizePaymentMetadata(p.metadata);
         if (meta.registration_id && meta.registration_id !== reg.id) return paymentStrictlyCoversRegistration(p, reg);
@@ -552,6 +560,7 @@ export function registrationIsCompedEntry(reg, payments) {
 export function findExpectedEntryPayment(payments, reg) {
     return (payments || []).find(payment => payment.status === 'pending'
         && payment.payment_type === 'event_entry_fee'
+        && !isNativeClubLeagueFeePayment(payment)
         && normalizePaymentMetadata(payment.metadata).payment_expected === true
         && normalizePaymentMetadata(payment.metadata).registration_id === reg?.id) || null;
 }

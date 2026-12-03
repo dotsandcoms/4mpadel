@@ -7,6 +7,7 @@ import { clubRegistrationActions, clubRegistrationStatus, findClubRegistrationPa
 import { supabase } from '@/lib/supabase';
 import { lightBrand as brand, loadingBlue } from '@/theme/tokens';
 import { ActionButton } from './event-ui';
+import { ClubLeagueFeeCard } from './club-league-fee-card';
 import { EventText as Text } from './website-ui';
 
 type SignupScope = { eventId: string; actor: string | null; controller: AbortController };
@@ -90,6 +91,8 @@ export function ClubLeagueRegistration({ eventId, refreshKey }: { eventId: strin
               if (isCurrent(current.scope)) setLookup({ ...current, receipt });
             }} />}
       </>}
+    {current?.state === 'ready' && current.scope.actor && <ClubLeagueFeeCard key={`${eventId}:${current.scope.actor}`}
+      eventId={eventId} actorId={current.scope.actor} refreshKey={refreshKey} />}
   </View>;
 }
 

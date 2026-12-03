@@ -2,7 +2,7 @@ import {
     getRegistrationEntryFeePaid, isCompedEntryPayment,
     isExplicitAdminMarkedPayment, isLicensePaymentRow, isLicenseRefund,
     normalizePaymentMetadata, paymentMatchesRegistration, hasVerifiedEntryTransfer, paymentHasEntryCoverForRegistration,
-    registrationIsCompedEntry, findExpectedEntryPayment, isDivisionSwitchPayment, verifiedDivisionSwitchAmount,
+    registrationIsCompedEntry, findExpectedEntryPayment, isDivisionSwitchPayment, isNativeClubLeagueFeePayment, verifiedDivisionSwitchAmount,
 } from './paymentRegistrationMatch.js';
 import { registrationDivisionKey, resolveRegistrationDivision } from './registrationDivision.js';
 import { findFinancePayment } from './eventFinanceReconciliation.js';
@@ -66,10 +66,14 @@ export function completedOrganiserPayouts(rows = []) {
  * allocated entry funds held by 4M - 5% fee - completed payouts = balance due.
  * Canonical receipt history remains available for reconciliation. */
 export function calculateEventSettlement({ event = {}, registrations = [], divisions = [], payments = [], refunds = [], verification = null, entryFeeForRegistration, interimPayments = event.organiser_interim_payments || [] } = {}) {
-    refunds = refunds.map(r => ({ ...r, metadata: normalizePaymentMetadata(r.metadata) }));
+    const clubFees = payments.filter(isNativeClubLeagueFeePayment);
+    const clubFeeIds = new Set(clubFees.map(payment => payment.id).filter(Boolean));
+    const clubFeeReferences = new Set(clubFees.map(payment => payment.reference).filter(Boolean));
+    refunds = refunds.filter(r => !clubFeeIds.has(r.payment_id) && !clubFeeReferences.has(r.paystack_reference))
+        .map(r => ({ ...r, metadata: normalizePaymentMetadata(r.metadata) }));
     const issues = [];
     const referenceLinks = event.organiser_settlement_confirmation?.receipt_links || [];
-    const eligible = payments.filter(p => !p.is_test && !normalizePaymentMetadata(p.metadata).is_test
+    const eligible = payments.filter(p => !p.is_test && !normalizePaymentMetadata(p.metadata).is_test && !isNativeClubLeagueFeePayment(p)
         && norm(p.payment_type) === 'event_entry_fee' && !isLicensePaymentRow(p) && !isCompedEntryPayment(p)).map(p => {
         const link = referenceLinks.find(link => link.payment_id === p.id);
         return { ...p, metadata: { ...normalizePaymentMetadata(p.metadata), ...(link ? { paystack_ref: link.reference } : {}) } };

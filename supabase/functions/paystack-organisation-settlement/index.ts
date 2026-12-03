@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { readPaystackSubaccount } from '../_shared/paystack-subaccount.mjs';
 
 const url = Deno.env.get('SUPABASE_URL') || '';
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
@@ -32,34 +33,7 @@ async function getSubaccount(code: unknown, domain: string, requireVerified: boo
     if (typeof code !== 'string' || !/^ACCT_[a-z0-9]{6,60}$/i.test(code)) {
         throw new Error('Enter a Paystack subaccount code starting with ACCT_.');
     }
-    const secret = paystackSecret(domain);
-    const response = await fetch(`https://api.paystack.co/subaccount/${encodeURIComponent(code)}`, {
-        headers: { Authorization: `Bearer ${secret}` },
-        signal: AbortSignal.timeout(10000),
-    });
-    const result = await response.json();
-    const a = result?.data;
-    if (!response.ok || !result.status || a?.subaccount_code !== code || a?.domain !== domain) {
-        throw new Error('This subaccount was not found in the current Paystack environment.');
-    }
-    if (![true, 1].includes(a.active) || a.currency !== 'ZAR'
-        || a.percentage_charge == null || Number(a.percentage_charge) !== 0 || !a.account_name
-        || !Number.isSafeInteger(Number(a.id)) || Number(a.id) <= 0) {
-        throw new Error('Use an active ZAR subaccount with the 4M share set to 0%.');
-    }
-    if (requireVerified && domain === 'live' && a.is_verified !== true) {
-        throw new Error('Verify this payout subaccount in Paystack before enabling routing.');
-    }
-    return {
-        code,
-        providerId: Number(a.id),
-        domain,
-        businessName: String(a.business_name || a.account_name),
-        accountHolder: String(a.account_name),
-        bankName: String(a.settlement_bank || ''),
-        lastFour: String(a.account_number || '').match(/\d{4}$/)?.[0] || null,
-        verified: a.is_verified === true,
-    };
+    return readPaystackSubaccount({ code, domain, secret: paystackSecret(domain), requireVerified });
 }
 
 async function initialize(admin: SupabaseClient, paymentId: string, nativeMode?: 'register' | 'pay') {

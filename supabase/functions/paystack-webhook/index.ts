@@ -5,6 +5,7 @@ import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supa
 import { assertPaystackPayment, parseMetadata, requiresOrganisationPaystack, resolvePaystackVerifySecrets, verifyOrganisationPayment, verifyPaystackReference, verifyPaystackWebhookSignature } from './paystack.ts';
 import { persistManualEventRegistrations, recordLicensePaymentSplit } from './manual-event-payment.ts';
 import { fetchCommerceConfig, matchLicenseTypeByAmount } from './commerce.ts';
+import { confirmClubLeagueWebhook, isClubLeagueReference } from '../_shared/club-league-checkout.mjs';
 
 async function sendEmailViaEdge(payload: {
     to: string;
@@ -480,6 +481,23 @@ serve(traceEdgeRequest('paystack-webhook', async (req: Request) => {
     }
 
     try {
+        // The signature alone grants access to this branch. The reference then
+        // resolves a server-issued fee and is verified independently by Paystack.
+        if (isClubLeagueReference(reference)) {
+            const result = await confirmClubLeagueWebhook(reference, {
+                async rpc(name: string, args: Record<string, unknown>) {
+                    const { data, error } = await supabaseAdmin.rpc(name, args);
+                    if (error) throw error;
+                    return data;
+                },
+                getSecrets: resolvePaystackVerifySecrets,
+                verifyGateway: verifyPaystackReference,
+                assertBinding: assertPaystackPayment,
+            });
+            return new Response(JSON.stringify({ received: true, ...result, ...(!result && { skipped: true }) }), {
+                status: 200, headers: corsHeaders,
+            });
+        }
         let { data: payment } = await supabaseAdmin
             .from('payments')
             .select('*')
