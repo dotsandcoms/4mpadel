@@ -17,6 +17,7 @@ import padelBallCan from './assets/padel-ball-can.webp';
 import padelRacket from './assets/padel-racket.webp';
 import padelTrophy from './assets/padel-trophy.webp';
 import whatsappMark from './assets/whatsapp.svg';
+import { getWhatsAppLink, whatsappUrl } from './whatsapp.js';
 import './fonts/fonts.css';
 import './app-landing.css';
 
@@ -38,11 +39,10 @@ const stores = [
 ];
 
 const supportEmail = 'info@4mpadel.co.za';
-const whatsappUrl = 'https://wa.me/27837909091';
 const tournamentEnquiryMessage = 'Hi, Id like to find out more about using 4M to run my Padel Tournaments';
-const tournamentEnquiryUrl = `${whatsappUrl}?text=${encodeURIComponent(tournamentEnquiryMessage)}`;
+const tournamentEnquiryUrl = getWhatsAppLink(tournamentEnquiryMessage);
 const sapaEnquiryMessage = 'Hi, I’d like to find out more about getting my padel tournament sanctioned by SAPA.';
-const sapaEnquiryUrl = `${whatsappUrl}?text=${encodeURIComponent(sapaEnquiryMessage)}`;
+const sapaEnquiryUrl = getWhatsAppLink(sapaEnquiryMessage);
 
 function followSectionLink(event, navigate) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
