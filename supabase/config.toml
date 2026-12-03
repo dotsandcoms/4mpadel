@@ -68,3 +68,9 @@ enabled = true
 # Verify users through Auth so the endpoint accepts the project's signed-in sessions.
 verify_jwt = false
 entrypoint = "./functions/paystack-organisation-settlement/index.ts"
+
+[functions.deliver-annual-license-emails]
+enabled = true
+# Authenticates the server scheduler in the handler. Requests carry no recipients.
+verify_jwt = false
+entrypoint = "./functions/deliver-annual-license-emails/index.ts"

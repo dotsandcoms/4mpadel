@@ -16,7 +16,7 @@ try {
   run('createdb', [...connection, 'fourm_license_dashboard_test']);
   const result = run('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', ...connection, '-d', 'fourm_license_dashboard_test', '-f', 'tests/licenses/dashboard.sql']);
   console.log(result.trim().split('\n').slice(-3).join('\n'));
-  for (const fixture of ['sales', 'payment-history', 'renewal-pricing', 'start-dates', 'archived-seasons', 'temporary-assignment']) {
+  for (const fixture of ['sales', 'payment-history', 'renewal-pricing', 'start-dates', 'archived-seasons', 'temporary-assignment', 'confirmation-email']) {
     run('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', ...connection, '-d', 'fourm_license_dashboard_test', '-f', `tests/licenses/${fixture}.sql`]);
     console.log(`${fixture}: passed`);
   }
