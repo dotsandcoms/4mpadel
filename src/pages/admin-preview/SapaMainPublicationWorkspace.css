@@ -40,6 +40,7 @@
 .ap-sapa-wide { grid-column: 1 / -1; min-width: 0; }
 .ap-sapa-csv { display: grid; gap: 11px; }
 .ap-sapa-csv p { margin: 0; }
+.ap-sapa-csv code { overflow-wrap: anywhere; }
 .ap-sapa-fields :is(input, textarea), .ap-sapa-category select, .ap-sapa-search input {
   width: 100%;
   min-width: 0;
@@ -62,6 +63,15 @@
 .ap-sapa-table th[scope=row] small { font-weight: 400; }
 .ap-sapa-table :is(th, td):nth-child(3) { text-align: right; }
 .ap-sapa-table :is(th, td):last-child { width: 1%; }
+.ap-sapa-breakdown-review { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--ap-line, #d8dcd5); }
+.ap-sapa-breakdown-review h3 { font-size: 16px; margin: 0; }
+.ap-sapa-breakdown-review p { margin: 8px 0 0; }
+.ap-sapa-breakdown-table { max-width: 100%; overflow-x: auto; }
+.ap-sapa-breakdown-table:focus-visible { outline: 2px solid var(--ap-payment, #557300); outline-offset: 2px; }
+.ap-sapa-breakdown-table table { min-width: 680px; font-variant-numeric: tabular-nums; }
+.ap-sapa-breakdown-table table :is(th, td) { padding: 8px; vertical-align: top; }
+.ap-sapa-breakdown-table small { display: block; font-weight: 400; }
+.ap-sapa-breakdown-table :is(th, td):nth-child(n+3) { text-align: right; }
 
 @media (max-width: 600px) {
   .ap-sapa-current { grid-template-columns: 1fr; }

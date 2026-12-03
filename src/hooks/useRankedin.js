@@ -432,6 +432,7 @@ export const useRankedin = () => {
         if (authored) return {
             source: 'native',
             edition: authored.edition,
+            ...(authored.revision === undefined ? {} : { category: authored.category, revision: authored.revision }),
             rows: authored.rows.map(({ playerId, name, rank, points, change }) => ({
                 FourMPlayerId: playerId, Name: name, Standing: rank, StandingDiff: change,
                 ParticipantPoints: { Points: points },

@@ -394,6 +394,50 @@ DO $$ BEGIN
   END;
 END $$;
 RESET ROLE;
-SELECT 'Nationals-scale rehearsal passed: 201 registrations, 101 pairs, 4 finalised divisions, ${Object.keys(assignments).length} bookings, ${matchesScored} scored matches and 94 Major awards' AS result;`);
+-- The schedule checks above run before the simulated event. Project the completed
+-- Calendar dates into the past for the official standings publication phase.
+UPDATE calendar SET start_date='2026-11-24',end_date='2026-11-27',event_status='finished',sapa_status='Major' WHERE id=${eventId};
+SET ROLE authenticated;
+DO $$ DECLARE
+  edition date:=(now() at time zone 'Africa/Johannesburg')::date;
+  standings jsonb;
+  results jsonb;
+  review_key text;
+  edition_receipt jsonb;
+  result_receipt jsonb;
+BEGIN
+  SELECT jsonb_agg(jsonb_build_object('playerId',a.player_id::text,'rank',a.place,'points',a.points)
+    ORDER BY a.place,a.player_id) INTO standings
+  FROM (SELECT p.player_id,p.points,rank() over(order by p.points desc) place
+    FROM player_ranking_points p WHERE p.event_id=${eventId}) a;
+  SELECT jsonb_agg(jsonb_build_object('playerId',p.player_id::text,'eventId',p.event_id::text,
+    'divisionId',p.division_id::text,'points',p.points,'counted',true,
+    'position',case when p.round_code='winner' then '1'
+      else coalesce(nullif(p.config_snapshot->>'final_placement',''),p.round_code) end)
+    ORDER BY p.player_id) INTO results FROM player_ranking_points p WHERE p.event_id=${eventId};
+  review_key:=review_native_sapa_main_ranking_edition('men',edition,'Synthetic Nationals final standings',standings)->>'reviewKey';
+  edition_receipt:=publish_native_sapa_main_ranking_edition('men',edition,'Synthetic Nationals final standings',standings,review_key);
+  IF (edition_receipt->>'revision')::integer<>2 THEN RAISE EXCEPTION 'The final standings did not follow the frozen draw seeding edition'; END IF;
+  review_key:=review_native_ranking_breakdown('men',2,'Synthetic Nationals certified point awards',results)->>'reviewKey';
+  result_receipt:=publish_native_ranking_breakdown('men',2,'Synthetic Nationals certified point awards',results,review_key);
+  IF (result_receipt->>'playerCount')::integer<>94 OR (result_receipt->>'rowCount')::integer<>94 THEN
+    RAISE EXCEPTION 'The reviewed 4M results did not include all 94 award recipients';
+  END IF;
+END $$;
+SET LOCAL ROLE anon;
+DO $$ DECLARE
+  winner jsonb:=get_public_native_ranking_breakdown('men','${award.rows.find(row => row.points === 2600).player_id}',2);
+BEGIN
+  IF winner->>'rank' IS DISTINCT FROM '1' OR winner->>'points' IS DISTINCT FROM '2600'
+    OR winner#>>'{rows,0,eventId}' IS DISTINCT FROM '${eventId}'
+    OR winner#>>'{rows,0,position}' IS DISTINCT FROM '1'
+    OR winner#>>'{rows,0,tier}' IS DISTINCT FROM 'Major'
+    OR winner#>'{rows,0,counted}' IS DISTINCT FROM 'true'::jsonb
+    OR get_public_native_ranking_breakdown('men','${award.rows.find(row => row.points === 2600).player_id}',1) IS NOT NULL THEN
+    RAISE EXCEPTION 'The public winner breakdown lost the exact competition, award or standings revision';
+  END IF;
+END $$;
+RESET ROLE;
+SELECT 'Nationals-scale rehearsal passed: 201 registrations, 101 pairs, 4 finalised divisions, ${Object.keys(assignments).length} bookings, ${matchesScored} scored matches, 94 Major awards and 94 published 4M ranking breakdowns' AS result;`);
     return sql.join('\n');
 }

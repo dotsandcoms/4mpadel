@@ -196,6 +196,12 @@ The archive worker verifies the exact player, ranking, category, published date,
 
 The website and app use a verified archive for Best 8, full results and trophy history when it covers the selected player and ranking. Linked profiles must have a unique public 4M identity. A player without a linked public profile can use an archive that matches the current verified SAPA Main standing exactly. The worker can queue those public histories from the saved national sheets and pauses jobs for hidden or ambiguous 4M identities without interrupting an active lease.
 
+### Publishing ranking breakdowns in 4M
+
+Platform super admins open **Federations → Ranking editions → Manage points breakdown** for the current SAPA Main, Broll Pro Tour or SA Grand Tour edition. The reviewed CSV names the exact 4M player, calendar event and division or archived class, with the official place, points and counted flag. 4M reconciles counted points for each included player to their published total. The review uses completed native tournament or Team League results, or a verified historical publication, and is bound to the exact standings revision and administrator.
+
+The website and app open the published breakdown from the ranking and player profile. Players can view Best 8 for SAPA Main, counted circuit results, all results and tournament wins for that edition. Withdrawn evidence takes the linked player’s breakdown out of public view until it is reviewed again. A selected 4M edition reads from 4M, including when the result breakdown is unavailable. Older provider editions keep their existing archive and results views.
+
 The hosted migrations, first national refresh and archived player-history backfill are pending. Existing fallbacks cover gaps in the archive until the hosted backfill has been reconciled. RankedIn still supplies the imported editions and histories.
 
 ## Calendar migration review

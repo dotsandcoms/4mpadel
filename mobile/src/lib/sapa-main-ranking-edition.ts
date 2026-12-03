@@ -53,10 +53,11 @@ export type NativeSapaMainRankingRow = Pick<SapaMainRankingRow, 'name' | 'rank' 
 };
 
 export type NativeSapaMainRankingEdition = Omit<SapaMainRankingEdition, 'rows'> & {
+ revision?: number;
  rows: NativeSapaMainRankingRow[];
 };
 
-type NativeRankingPlayerEdition = { edition: string; row: NativeSapaMainRankingRow | null };
+type NativeRankingPlayerEdition = { edition: string; revision?: number; row: NativeSapaMainRankingRow | null };
 export type NativeSapaMainRankingPlayer = Record<SapaMainRankingCategory, NativeRankingPlayerEdition | null>;
 export type NativeCircuitRankingEdition = Omit<NativeSapaMainRankingEdition, 'category'> & { category: NativeCircuitRankingCategory };
 export type NativeCircuitRankingPlayer = Record<NativeCircuitRankingCategory, NativeRankingPlayerEdition | null>;
@@ -120,6 +121,15 @@ export function sapaMainRankingCategory(
  if (type === SAPA_MAIN_RANKINGS.men.rankingType && age === SAPA_MAIN_RANKINGS.men.ageGroup) return 'men';
  if (type === SAPA_MAIN_RANKINGS.women.rankingType && age === SAPA_MAIN_RANKINGS.women.ageGroup) return 'women';
  return null;
+}
+
+/** To match a published edition, use exact IDs even if a saved label has drifted. */
+export function nativeSapaMainRankingCategoryFromStoredIds(ranking: unknown): SapaMainRankingCategory | null {
+ const row = asRecord(ranking);
+ if (!row || /\bsingles?\b/.test(normalizedRankingLabel(row.match_type))) return null;
+ const type = rankingIdValue(row.ranking_type);
+ const age = rankingIdValue(row.age_group_id);
+ return type === null || age === null ? null : sapaMainRankingCategory(rankingIdValue(row.ranking_id), type, age);
 }
 
 export function nativeCircuitRankingCategory(
@@ -196,9 +206,20 @@ function normalizeSapaMainRankingRows(values: unknown[]): SapaMainRankingRow[] {
  });
 }
 
-function isRankingIdentity(value: unknown): value is string {
+export function isRankingIdentity(value: unknown): value is string {
  return typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value)
   && (value.length < 19 || value <= '9223372036854775807');
+}
+
+export function isRankingRevision(value: unknown): value is number {
+ return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 2147483647;
+}
+
+function nativeRevision(value: unknown, label: string) {
+ const revision = asRecord(value)?.revision;
+ if (revision === undefined) return {};
+ if (!isRankingRevision(revision)) throw new Error(`Invalid ${label} ranking revision.`);
+ return { revision };
 }
 
 function normalizeSapaMainRankingRow(value: unknown): SapaMainRankingRow {
@@ -303,7 +324,7 @@ export async function readNativeSapaMainRankingEdition(
  checkRankingRequest(signal);
  if (data === null) return null;
  const edition = rankingEditionFields(data, category, take, 0);
- return { ...edition, rows: normalizeNativeRankingRows(edition.rows, 'SAPA Main') };
+ return { ...edition, ...nativeRevision(data, 'SAPA Main'), rows: normalizeNativeRankingRows(edition.rows, 'SAPA Main') };
 }
 
 function normalizeNativeRankingRows(values: unknown[], label: string): NativeSapaMainRankingRow[] {
@@ -350,7 +371,7 @@ function normalizeNativePlayerEdition(value: unknown, playerId: string, label: s
  if (!edition || !isSapaRankingDate(edition.edition)) throw new Error(`Invalid ${label} ranking player response.`);
  const row = edition.row === null ? null : normalizeNativeRankingRow(edition.row, label);
  if (row && row.playerId !== playerId) throw new Error(`Invalid ${label} ranking player response.`);
- return { edition: edition.edition, row };
+ return { edition: edition.edition, ...nativeRevision(edition, label), row };
 }
 
 const CIRCUIT_RPC_UNAVAILABLE = Symbol();
@@ -386,7 +407,7 @@ export async function readNativeCircuitRankingEdition(
  }), CIRCUIT_EDITION_RPC, signal);
  if (data === CIRCUIT_RPC_UNAVAILABLE || data === null) return null;
  const edition = rankingEditionFields(data, category, take, 0, 'circuit');
- return { ...edition, rows: normalizeNativeRankingRows(edition.rows, 'circuit') };
+ return { ...edition, ...nativeRevision(data, 'circuit'), rows: normalizeNativeRankingRows(edition.rows, 'circuit') };
 }
 
 export async function readNativeCircuitRankingPlayer(

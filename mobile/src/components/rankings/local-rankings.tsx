@@ -51,7 +51,10 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
  const movePage=(n:number)=>{setPage(n);list.current?.scrollToOffset({offset:tableOffset.current,animated:true});};
  const openPlayer = (player: RankingPlayer) => {
   if (player.localPlayerId) {
-   const params = org === 15809 ? { id: player.localPlayerId } : { id: player.localPlayerId, section: 'rankings' };
+   const params = currentBoard?.source === '4m' && currentBoard.category
+    ? { id: player.localPlayerId, section: 'results', rankingCategory: currentBoard.category,
+      ...(currentBoard.revision !== undefined && { rankingRevision: String(currentBoard.revision) }) }
+    : org === 15809 ? { id: player.localPlayerId } : { id: player.localPlayerId, section: 'rankings' };
    router.push({ pathname: '/players/[id]', params });
    return;
   }

@@ -25,6 +25,7 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             import Broll from './src/pages/Broll.jsx';
             import FederationPage from './src/pages/FederationPage.jsx';
             import Players from './src/pages/Players.jsx';
+            import PublishedPlayerRankings from './src/components/PublishedPlayerRankings.jsx';
 
             const { path, men, women, nativeMen, nativeWomen, initialMode } = window.scenario;
             window.mode = initialMode;
@@ -33,6 +34,7 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             window.circuitEditionCalls = [];
             window.providerCalls = [];
             window.profileFilters = [];
+            window.breakdownCalls = [];
             const federations = [
                 {id:1,name:'SAPA Fixture Federation',slug:'sapa',status:'published',rankedin_rankings_org_id:'15809'},
                 {id:2,name:'Other Fixture Federation',slug:'other',status:'published',rankedin_rankings_org_id:'16317'},
@@ -54,6 +56,16 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
                     RankedinId:'R99911',Participant:{Id:11},ParticipantPoints:{Points:100},ParticipantUrl:'/en/player/R99911'}]}) };
             };
             window.fixtureClient = { auth:{getSession:async()=>({data:{session:null}})}, rpc(name,args) {
+                if (name === 'get_public_native_ranking_breakdown') {
+                    window.breakdownCalls.push(args);
+                    return Promise.resolve({error:null,data:args.p_player_id === nativeMen[1].playerId ? {
+                        version:1,category:'men',editionRevision:7,revision:2,edition:'2026-12-01',playerId:args.p_player_id,rank:2,points:100,
+                        rows:[{eventId:'61',divisionId:'00000000-0000-4000-8000-000000000001',eventName:'Synthetic Nationals',
+                               divisionName:'Open',eventDate:'2026-11-23',position:'1',points:100,counted:true,source:'native',tier:'Major',eventType:'tournament'},
+                              {eventId:'69',divisionId:'archive:24',eventName:'Synthetic archived event',divisionName:'Open',eventDate:'2026-11-06',
+                               position:'9th–16th',points:20,counted:false,source:'archive',tier:'Gold',eventType:'tournament'}],
+                    } : null});
+                }
                 if (name === 'get_public_native_circuit_ranking_edition') {
                     window.circuitEditionCalls.push([args.p_category,args.p_take]);
                     const rows = args.p_category === 'broll-men' ? nativeMen.slice(0,3)
@@ -72,8 +84,9 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
                     window.nativeEditionCalls.push([name,args]);
                     const rows = args.p_category === 'men' ? nativeMen : nativeWomen;
                     const data = {category:args.p_category, edition:'2026-12-01',
+                        ...(window.mode === 'native-results' ? {revision:7} : {}),
                         verifiedAt:'2026-12-02T13:00:00+00:00',sourceCount:rows.length,rows:rows.slice(0,args.p_take)};
-                    const result = window.mode === 'native' ? {data,error:null}
+                    const result = ['native','native-results'].includes(window.mode) ? {data,error:null}
                         : window.mode === 'native-error' ? {data:null,error:{code:'42501'}}
                         : window.mode === 'no-native-edition' ? {data:null,error:null} : {data:null,error:{code:'PGRST202'}};
                     const request = Promise.resolve(result);
@@ -110,6 +123,8 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
                 <Route path="/tournaments/broll" element={<Broll/>} />
                 <Route path="/federations/:slug" element={<FederationPage/>} />
                 <Route path="/players" element={<Players/>} />
+                <Route path="/fixture/published-player" element={<PublishedPlayerRankings player={{id:nativeMen[1].playerId}}
+                    editions={{men:{edition:'2026-12-01',revision:7,row:nativeMen[1]}}}/>} />
             </Routes></MemoryRouter>);
         ` },
         bundle: true, write: false, outfile: 'fixture.js', jsx: 'automatic',
@@ -255,6 +270,33 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
         await page.$eval(`tbody a[href="/players?id=${exactBigintPlayer}"]`, node => node.click());
         await text(page, 'output', `Opened 4M player ${exactBigintPlayer}`);
         assert.equal(await page.$('[role=dialog]'), null);
+        assert.deepEqual(await providerReads(page), []);
+    }));
+
+    await t.test('4M ranking details show Best 8, full results and trophies for the exact player and revision', () => withPage('/rankings', 'native-results', async page => {
+        await edition(page, 'body', '2026-12-01');
+        const action = 'tbody tr:nth-child(2) button[aria-label="View ranking results for Same Name"]';
+        await page.$eval(action, node => { node.focus(); node.click(); });
+        await text(page, 'dialog[open]', 'Synthetic Nationals');
+        assert.match(await page.$eval('dialog[open]', node => node.textContent), /Major 1/);
+        assert.equal(await page.$('dialog a[href="/calendar/69?tab=results"]'), null);
+        await button(page, 'dialog button', 'All results');
+        await text(page, 'dialog[open]', '9th–16th');
+        assert.equal(await page.$eval('dialog a[href="/calendar/69?tab=results"]', node => node.textContent), 'Synthetic archived event');
+        assert.deepEqual(await page.evaluate(() => window.breakdownCalls), [{p_category:'men',p_edition_revision:7,p_player_id:exactBigintPlayer}]);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('dialog[open]', { hidden:true });
+        assert.equal(await page.$eval(action, node => node === document.activeElement), true);
+        await page.$eval('tbody tr:first-child button[aria-label="View ranking results for Same Name"]', node => node.click());
+        await text(page, 'dialog', 'Result breakdown unavailable for this edition.');
+        assert.deepEqual(await providerReads(page), []);
+    }));
+
+    await t.test('published profile standings open the same 4M results by exact revision', () => withPage('/fixture/published-player', 'native-results', async page => {
+        await page.waitForSelector('button[aria-label="View SAPA Men-Main results"]');
+        await button(page, 'button', 'View results');
+        await text(page, 'dialog[open]', 'Synthetic Nationals');
+        assert.deepEqual(await page.evaluate(() => window.breakdownCalls), [{p_category:'men',p_edition_revision:7,p_player_id:exactBigintPlayer}]);
         assert.deepEqual(await providerReads(page), []);
     }));
 

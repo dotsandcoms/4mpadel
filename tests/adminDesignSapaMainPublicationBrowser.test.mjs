@@ -6,6 +6,12 @@ import puppeteer from 'puppeteer';
 const fixtureUrl = 'http://sapa-publication.fixture.invalid/';
 const playerId = '9007199254740993';
 const csv = `playerId,rank,points\n"${playerId}",1,1284.75\n42,2,0`;
+const divisionId = '11111111-1111-4111-8111-111111111111';
+const breakdownCsv = `playerId,eventId,divisionId,points,position,counted\n${playerId},9007199254740997,${divisionId},100.25,1st,true\n42,100,archive:12,30,9th–16th,false`;
+const breakdownRows = [
+  { playerId, eventId: '9007199254740997', divisionId, points: 100.25, position: '1', counted: true },
+  { playerId: '42', eventId: '100', divisionId: 'archive:12', points: 30, position: '9th–16th', counted: false },
+];
 
 const fixture = `
   import { createRoot } from 'react-dom/client';
@@ -24,7 +30,8 @@ const fixture = `
   });
   if (window.mode === 'partial-backend') editions['broll-men'] = null;
   const names = { '${playerId}': 'Grady Example', '42': 'Molly Player' };
-  let lastReview;
+  let lastReview, lastBreakdownReview, breakdownChecks = 0;
+  const breakdowns = {};
   const client = {
     auth: { getUser: async () => ({ data: { user } }) },
     from(name) {
@@ -68,6 +75,36 @@ const fixture = `
         editions[args.p_category] = receipt;
         return { data: receipt };
       }
+      if (['get_admin_native_ranking_breakdown_status', 'review_native_ranking_breakdown', 'publish_native_ranking_breakdown'].includes(name)) {
+        if (window.mode === 'breakdown-unsupported') return { error: { code: 'PGRST202' } };
+        const edition = editions[args.p_category];
+        if (args.p_edition_revision !== edition?.revision) return { error: { code: '40001', message: 'The ranking edition changed.' } };
+        const key = edition.category + ':' + edition.revision;
+        if (name === 'get_admin_native_ranking_breakdown_status') return { data: breakdowns[key] ?? null };
+        const receipt = { version: 1, category: edition.category, edition: edition.edition, editionRevision: edition.revision,
+          revision: (breakdowns[key]?.revision ?? 0) + 1, reference: args.p_reference, rowCount: args.p_rows.length,
+          playerCount: new Set(args.p_rows.map(row => row.playerId)).size };
+        if (name === 'review_native_ranking_breakdown') {
+          if (window.totalMismatch) return { error: { code: '22023', message: 'Counted points for player 42 do not match the ranking edition.' } };
+          const reviewKey = (++breakdownChecks).toString(16).padStart(64, '0');
+          window.latestBreakdownReviewKey = reviewKey;
+          lastBreakdownReview = { args, reviewKey };
+          return { data: { ...receipt, reviewKey,
+            rows: args.p_rows.map(row => ({ ...row, ...(window.malformedBreakdown ? { counted: !row.counted } : {}),
+              playerName: names[row.playerId] || 'Synthetic player ' + row.playerId, rankingPoints: row.counted ? row.points : 0,
+              eventName: row.divisionId.startsWith('archive:') ? 'Decade Cup' : 'National championship', divisionName: 'Open',
+              eventDate: '2026-10-10', eventType: 'tournament', tier: null, source: row.divisionId.startsWith('archive:') ? 'archive' : 'native' })) } };
+        }
+        const equal = Object.entries(lastBreakdownReview.args).every(([argument, value]) => JSON.stringify(value) === JSON.stringify(args[argument]));
+        if (!equal || lastBreakdownReview.reviewKey !== args.p_review_key) throw new Error('A different ranking breakdown escaped review');
+        if (window.staleBreakdown) {
+          editions[edition.category] = { ...edition, edition: '2026-11-19', revision: edition.revision + 1 };
+          return { error: { code: '40001', message: 'The ranking edition changed after review.' } };
+        }
+        const published = { ...receipt, publishedAt: '2026-11-28T11:00:00Z' };
+        breakdowns[key] = published;
+        return { data: published };
+      }
       throw new Error('Unexpected RPC ' + name);
     },
   };
@@ -92,6 +129,9 @@ async function fill(page, selector, value) {
 const calls = (page, method) => page.evaluate(method => window.calls.filter(([name]) => name === method).map(([,args]) => args), method);
 const reviewCall = 'review_native_sapa_main_ranking_edition';
 const publishCall = 'publish_native_sapa_main_ranking_edition';
+const breakdownStatus = 'get_admin_native_ranking_breakdown_status';
+const breakdownReview = 'review_native_ranking_breakdown';
+const breakdownPublish = 'publish_native_ranking_breakdown';
 
 test('Official ranking publication in Federations', async t => {
   const built = await build({
@@ -263,4 +303,100 @@ test('Official ranking publication in Federations', async t => {
       assert.deepEqual(await calls(page, reviewCall), []);
     });
   });
+
+  await t.test('review and publish a complete points breakdown against the exact current edition at phone width', () => withPage('admin', 320, async page => {
+    await click(page, 'Ranking editions');
+    await click(page, 'Manage points breakdown');
+    await wait(page, '.ap-sapa-breakdown', 'This edition has no published points breakdown.');
+    assert.deepEqual(await calls(page, breakdownStatus), [{ p_category: 'men', p_edition_revision: 1 }]);
+    assert.deepEqual(await calls(page, breakdownPublish), []);
+    await fill(page, 'input[name=breakdownReference]', 'Federation results sheet 11-17');
+    await fill(page, 'textarea', `${breakdownCsv}\n${breakdownCsv.split('\n')[1]}`);
+    await click(page, 'Review points breakdown');
+    await wait(page, '[role=alert]', 'Result row 3 repeats a result');
+    assert.deepEqual(await calls(page, breakdownReview), []);
+
+    await fill(page, 'textarea', breakdownCsv);
+    await page.evaluate(() => { window.totalMismatch = true; });
+    await click(page, 'Review points breakdown');
+    await wait(page, '[role=alert]', 'Counted points for player 42 do not match');
+    assert.equal(await page.$('.ap-sapa-breakdown-review'), null);
+    await page.evaluate(() => { window.totalMismatch = false; window.malformedBreakdown = true; });
+    await click(page, 'Review points breakdown');
+    await wait(page, '[role=alert]', 'Could not verify the ranking breakdown');
+    assert.equal(await page.$('.ap-sapa-breakdown-review'), null);
+    await page.evaluate(() => { window.malformedBreakdown = false; });
+    await click(page, 'Review points breakdown');
+    await wait(page, '.ap-sapa-breakdown-review', '2 results · 2 players');
+    await wait(page, 'tbody', 'National championship');
+    await wait(page, 'tbody', '9th–16th');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Review points breakdown');
+    assert.equal(await page.$eval('.ap-sapa-editions', node => node.clientWidth >= node.scrollWidth), true);
+    assert.equal(await page.$eval('.ap-sapa-breakdown-table', node => node.scrollWidth > node.clientWidth), true);
+    assert.deepEqual((await calls(page, breakdownReview)).at(-1), {
+      p_category: 'men', p_edition_revision: 1, p_reference: 'Federation results sheet 11-17', p_rows: breakdownRows,
+    });
+    assert.deepEqual(await calls(page, breakdownPublish), []);
+    await fill(page, 'input[type=search]', 'Decade');
+    await wait(page, '.ap-sapa-pagination', '1–1 of 1 results');
+    await click(page, 'Cancel review');
+    assert.equal(await page.$('.ap-sapa-breakdown-review'), null);
+    assert.equal(await page.$eval('textarea', input => input.value), breakdownCsv);
+    await fill(page, 'input[name=breakdownReference]', 'Signed federation results sheet');
+    await click(page, 'Review points breakdown');
+    await wait(page, '.ap-sapa-breakdown-review', 'Signed federation results sheet');
+    await click(page, 'Publish points breakdown');
+    await wait(page, '[role=status]', 'Points breakdown published.');
+    await wait(page, '.ap-sapa-reference', 'Last publication · 2 results for 2 players · Signed federation results sheet');
+    await wait(page, '.ap-sapa-breakdown', '4M hides a player’s breakdown while linked competition evidence needs review.');
+    assert.deepEqual(await calls(page, breakdownPublish), [{ ...(await calls(page, breakdownReview)).at(-1),
+      p_review_key: await page.evaluate(() => window.latestBreakdownReviewKey) }]);
+    assert.deepEqual(await calls(page, publishCall), []);
+    await click(page, 'Back to ranking editions');
+    await page.waitForFunction(() => document.activeElement.textContent.trim() === 'Manage points breakdown');
+  }));
+
+  await t.test('category switching, stale editions and revoked access require a new breakdown review', () => withPage('circuits', 1280, async page => {
+    await click(page, 'Ranking editions');
+    await page.waitForSelector('.ap-sapa-category select');
+    await page.select('.ap-sapa-category select', 'women');
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(button => button.textContent === 'Manage points breakdown')), false);
+    await page.select('.ap-sapa-category select', 'broll-men');
+    await click(page, 'Manage points breakdown');
+    await wait(page, '.ap-sapa-breakdown', 'Broll Pro Tour · Men');
+    assert.deepEqual(await calls(page, breakdownStatus), [{ p_category: 'broll-men', p_edition_revision: 3 }]);
+    const draft = async () => {
+      await page.waitForSelector('textarea');
+      await fill(page, 'input[name=breakdownReference]', 'Circuit approval sheet');
+      await fill(page, 'textarea', breakdownCsv);
+      await click(page, 'Review points breakdown');
+      await wait(page, '.ap-sapa-breakdown-review', 'Circuit approval sheet');
+    };
+    await draft();
+    await page.evaluate(() => { window.staleBreakdown = true; });
+    await click(page, 'Publish points breakdown');
+    await wait(page, '[role=alert]', 'The ranking edition changed after review.');
+    assert.equal(await page.$('.ap-sapa-breakdown-review'), null);
+    assert.equal(await page.$('textarea'), null);
+    await click(page, 'Reload current editions');
+    await wait(page, '.ap-sapa-current', '19 Nov 2026');
+    await click(page, 'Manage points breakdown');
+    await draft();
+    assert.deepEqual((await calls(page, breakdownReview)).map(args => [args.p_category, args.p_edition_revision]), [['broll-men', 3], ['broll-men', 4]]);
+    await page.evaluate(() => { window.revoked = true; });
+    await click(page, 'Publish points breakdown');
+    await wait(page, '[role=alert]', 'An active account is required.');
+    assert.equal((await calls(page, breakdownPublish)).length, 1);
+  }));
+
+  await t.test('an older connection can still publish standings while the breakdown editor is unavailable', () => withPage('breakdown-unsupported', 390, async page => {
+    await click(page, 'Ranking editions');
+    await click(page, 'Manage points breakdown');
+    await wait(page, '[role=alert]', 'Ranking breakdown publication is unavailable');
+    assert.equal(await page.$('textarea'), null);
+    assert.deepEqual(await calls(page, breakdownReview), []);
+    assert.deepEqual(await calls(page, breakdownPublish), []);
+    await click(page, 'Back to ranking editions');
+    await page.waitForSelector('textarea');
+  }));
 });

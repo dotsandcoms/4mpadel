@@ -5,6 +5,7 @@ import { Trophy, Target, TrendingUp, Star, ChevronDown, CheckCircle2, Users, Sea
 import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import RankingDetailsModal from '../components/RankingDetailsModal';
+import NativeRankingResultsDialog from '../components/NativeRankingResultsDialog';
 import { createRankingProfileIndex, formatSapaRankingEdition, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
 import { nativeCircuitRankingCategory, SAPA_MAIN_RANKING_LIMIT, sapaMainRankingCategory } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import sapaLogo from '../assets/sapa-logo.svg';
@@ -338,6 +339,7 @@ const FullRankingsTable = ({
   imageErrors,
   setImageErrors,
   setSelectedPlayer,
+  setNativeResults,
   getInitials,
   setSelectedOrgId,
   categories,
@@ -349,6 +351,9 @@ const FullRankingsTable = ({
     : rankingSnapshot?.source === 'saved' && !rankingSnapshot.edition ? 'No verified SAPA ranking edition is available.'
       : rankingSnapshot?.source === 'error' ? 'Rankings unavailable right now.'
         : searchTerm ? `No players found matching "${searchTerm}"` : 'No ranked players found.';
+  const resultsButton = player => player.nativeResults && <button type="button"
+    aria-label={`View ranking results for ${player.name}`} onClick={() => setNativeResults(player.nativeResults)}
+    className="min-h-11 rounded-lg px-2 text-xs font-semibold text-padel-green hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-padel-green">View results</button>;
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 xl:px-8 relative z-10 pb-4 md:pb-24">
@@ -455,6 +460,7 @@ const FullRankingsTable = ({
                       <span className="inline-block bg-white/10 border border-white/5 px-4 py-2 rounded-xl text-base font-black text-padel-green group-hover:bg-padel-green/10 group-hover:border-padel-green/30 transition-all duration-300">
                         {player.points.toLocaleString()}
                       </span>
+                      {player.nativeResults && <div>{resultsButton(player)}</div>}
                     </td>
                     <td className="py-4 px-6 text-center">
                       <span className={`inline-flex items-center gap-1 text-sm font-black ${player.change > 0 ? 'text-padel-green' : player.change < 0 ? 'text-red-500' : 'text-gray-500'}`}>
@@ -495,10 +501,10 @@ const FullRankingsTable = ({
                 const displayRank = player.verifiedEdition ? player.rawRank : (currentPage - 1) * itemsPerPage + index + 1;
                 const PlayerLink = player.profilePath ? Link : 'div';
                 return (
+                <div key={player.id} className="border-b border-white/5">
                 <PlayerLink
-                  key={player.id}
                   {...(player.profilePath ? { to: player.profilePath } : { onClick: () => setSelectedPlayer(player) })}
-                  className="grid grid-cols-[10%_45%_25%_20%] gap-2 px-4 py-3 items-center border-b border-white/5 hover:bg-white/[0.03] transition-colors cursor-pointer"
+                  className="grid grid-cols-[10%_45%_25%_20%] gap-2 px-4 py-3 items-center hover:bg-white/[0.03] transition-colors cursor-pointer"
                 >
                   <div className="text-sm font-black text-gray-300 text-center">{displayRank}</div>
                   <div className="flex items-center gap-2 min-w-0">
@@ -522,6 +528,8 @@ const FullRankingsTable = ({
                     </span>
                   </div>
                 </PlayerLink>
+                {player.nativeResults && <div className="flex justify-end px-4">{resultsButton(player)}</div>}
+                </div>
               );
             })
             ) : (
@@ -756,6 +764,7 @@ const Rankings = () => {
   const itemsPerPage = 20;
 
   const [selectedPlayer, setSelectedPlayer] = useState(null);
+  const [nativeResults, setNativeResults] = useState(null);
   const openRankingPlayer = player => {
     if (player.profilePath) navigate(player.profilePath);
     else setSelectedPlayer(player);
@@ -891,7 +900,7 @@ const Rankings = () => {
   }, [rankingsLoading]);
 
   // Format rankings using useMemo to ensure latest localProfileMap is used
-  const formatRankings = (snapshot, profileMap, { ageGroup, rankingType }) => {
+  const formatRankings = (snapshot, profileMap, { ageGroup, rankingType, label }) => {
     if (!snapshot) return [];
     return snapshot.rows.map(item => {
       const verified = snapshot.source === 'saved' || snapshot.source === 'native';
@@ -902,6 +911,10 @@ const Rankings = () => {
       return {
         id: profilePath ? `4m-${item.FourMPlayerId}` : item.Participant?.Id || item.RankedinId,
         profilePath,
+        nativeResults: snapshot.source === 'native' && snapshot.category && snapshot.revision ? {
+          scope: { category: snapshot.category, revision: snapshot.revision, playerId: item.FourMPlayerId },
+          edition: snapshot.edition, name: item.Name, categoryLabel: `${ORG_LABELS[selectedOrgId]} · ${label}`,
+        } : null,
         rankingParticipantId: item.Participant?.Id || item.ParticipantPoints?.RankingParticipantId || null,
         rankedinId: item.RankedinId,
         rankingType,
@@ -1291,6 +1304,7 @@ const Rankings = () => {
               imageErrors={imageErrors}
               setImageErrors={setImageErrors}
               setSelectedPlayer={openRankingPlayer}
+              setNativeResults={setNativeResults}
               getInitials={getInitials}
               selectedOrgId={selectedOrgId}
               setSelectedOrgId={setSelectedOrgId}
@@ -1303,6 +1317,7 @@ const Rankings = () => {
       </AnimatePresence>
 
       {/* Player Modal */}
+      {nativeResults && <NativeRankingResultsDialog {...nativeResults} onClose={() => setNativeResults(null)} />}
       <AnimatePresence>
         {selectedPlayer && (
           <RankingDetailsModal

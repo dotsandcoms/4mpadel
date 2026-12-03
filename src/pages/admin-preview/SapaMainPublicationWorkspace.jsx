@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import RankingBreakdownWorkspace from './RankingBreakdownWorkspace.jsx';
 import { rankingPublicationGroups, rankingPublicationLabels, readStandingsCsv, requestSapaMainPublication, standingsCsvLimit } from './sapaMainPublication.js';
 import './SapaMainPublicationWorkspace.css';
 
@@ -13,6 +14,7 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
   const [draft, setDraft] = useState(emptyDraft);
   const [editions, setEditions] = useState(null);
   const [review, setReview] = useState(null);
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
   const [inputError, setInputError] = useState('');
@@ -25,10 +27,12 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
   const editorTitle = useRef(null);
   const reviewTitle = useRef(null);
   const csvField = useRef(null);
+  const breakdownTrigger = useRef(null);
   const csvHelp = useId();
   const csvError = useId();
   const groups = editions ? rankingPublicationGroups.filter(group => Object.hasOwn(editions, group.categories[0][0])) : [];
   const currentGroup = groups.find(group => group.categories.some(([category]) => category === draft.category));
+  const currentEdition = editions?.[draft.category];
 
   const run = useCallback(async (action, payload, expectedRevision) => {
     if (operation.current) return;
@@ -141,11 +145,15 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
     setReview(null);
     requestAnimationFrame(() => editorTitle.current?.focus());
   };
+  const closeBreakdown = () => {
+    setShowBreakdown(false);
+    requestAnimationFrame(() => breakdownTrigger.current?.focus());
+  };
 
   return <div className="of-workspace ap-sapa-editions">
-    <button type="button" className="ap-back-button" disabled={Boolean(busy)} onClick={onBack}>
+    {!showBreakdown && <button type="button" className="ap-back-button" disabled={Boolean(busy)} onClick={onBack}>
       <ArrowLeft size={16} aria-hidden="true" /> Back to Federations
-    </button>
+    </button>}
     <header className="ap-page-heading"><div>
       <h1 ref={title} tabIndex={-1}>Ranking editions</h1>
       <p className="ap-lede">Publish an approved standings sheet to 4M.</p>
@@ -155,7 +163,7 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
       {busy === 'status' ? 'Loading current editions…' : busy === 'review' ? 'Checking the standings…' : busy === 'publish' ? 'Publishing the reviewed edition…' : notice}
     </div>
     {error && <p className="ap-sapa-error" role="alert">{error}</p>}
-    <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-current-editions">
+    {!showBreakdown && <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-current-editions">
       <div className="ap-sapa-heading">
         <h2 id="sapa-current-editions">Current 4M editions{currentGroup && ` · ${currentGroup.label}`}</h2>
         {!review && <button type="button" className="ap-secondary" disabled={Boolean(busy)} onClick={() => run('status')}>Reload current editions</button>}
@@ -181,10 +189,18 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
           </div>;
         })}
       </dl>}
+      {!review && currentEdition && !needsReload && <div className="ap-sapa-actions">
+        <button type="button" className="ap-secondary" ref={breakdownTrigger} disabled={Boolean(busy) || readingFile}
+          onClick={() => setShowBreakdown(true)}>Manage points breakdown</button>
+      </div>}
       {editions && !currentGroup && <p>The selected circuit is unavailable on this connection. Choose an available category to prepare an edition.</p>}
-    </section>
+    </section>}
 
-    {review ? <EditionReview review={review.proposal} titleRef={reviewTitle} busy={Boolean(busy)} onEdit={editEdition}
+    {showBreakdown && currentEdition && <RankingBreakdownWorkspace key={`${scopeId}:${userId}:${currentEdition.category}:${currentEdition.revision}`}
+      client={client} userId={userId} scopeId={scopeId} edition={currentEdition} onBack={closeBreakdown}
+      onReloadEdition={() => { closeBreakdown(); void run('status'); }} />}
+
+    {!showBreakdown && (review ? <EditionReview review={review.proposal} titleRef={reviewTitle} busy={Boolean(busy)} onEdit={editEdition}
       onPublish={() => run('publish', { ...review.payload, p_review_key: review.proposal.reviewKey })} /> : currentGroup && !needsReload &&
       <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-new-edition">
         <h2 ref={editorTitle} id="sapa-new-edition" tabIndex={-1}>Prepare an edition</h2>
@@ -204,7 +220,7 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
           </fieldset>
           <div className="ap-sapa-actions"><button type="submit" className="ap-primary" disabled={Boolean(busy) || readingFile}>Review standings</button></div>
         </form>
-      </section>}
+      </section>)}
   </div>;
 }
 

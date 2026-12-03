@@ -5,6 +5,7 @@ import { TrophyBreakdown } from '@/components/rankings/trophy-breakdown';
 
 import { fetchPlayerTournamentResults, savedRankingResults, type PlayerTournamentRankingResults } from '@/lib/player-results';
 import { playerPoints, sapaMainRanking, type PublicPlayer, type PublicRanking } from '@/lib/players';
+import { categoriesFor, organisations } from '@/lib/rankings';
 import type { PlayerTrophies } from '@/hooks/use-player-trophies';
 import { lightSapaTone } from '@/theme/sapa';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
@@ -50,23 +51,24 @@ function TournamentResults({ ranking, rankedinId, playerId, refreshKey }: { rank
     let live = true;
     setLoading(true); setError('');
     fetchPlayerTournamentResults(ranking, rankedinId, playerId).then(value => { if (live) setResults(value); })
-      .catch(() => { if (live) { setResults(null); setError('Could not refresh results. Showing saved Best 8 results; these may be out of date.'); } })
+      .catch(() => { if (live) { setResults(null); setError('Could not refresh results. Saved results may be out of date.'); } })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [ranking, rankedinId, playerId, retry, refreshKey]);
   const rows = best ? results?.counted ?? savedRankingResults(ranking) : results?.all ?? [];
+  const countedLabel = sapaMainRanking({ rankings: [ranking], category: null }) ? 'Best 8' : 'Counted results';
   return <View style={{ gap: 12 }}>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
       <Text accessibilityRole="header" style={{ color: b.accent, fontSize: 11, fontWeight: '700', letterSpacing: 0.5 }}>POINTS BREAKDOWN</Text>
       <View style={{ flexDirection: 'row', padding: 3, borderRadius: 10, backgroundColor: b.panel }}>
-        {['Best 8', 'All'].map((label, index) => <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: best === (index === 0) }}
+        {[countedLabel, 'All'].map((label, index) => <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: best === (index === 0) }}
           onPress={() => { setBest(index === 0); setLimit(12); }}
           style={{ minHeight: 44, minWidth: 48, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: best === (index === 0) ? '#2449D8' : 'transparent' }}>
           <Text style={{ color: best === (index === 0) ? '#FFF' : b.muted, fontSize: 12, fontWeight: '600' }}>{label}</Text>
         </Pressable>)}
       </View>
     </View>
-    {results?.edition && <Text style={body}>SAPA edition {results.edition}</Text>}
+    {results?.edition && <Text style={body}>Ranking edition {results.edition}</Text>}
     {loading && <ActivityIndicator accessibilityLabel="Loading tournament results" color={loadingBlue} />}
     {!!error && <View style={{ gap: 4 }}><Text accessibilityRole="alert" style={{ ...body, color: b.danger }}>{error}</Text><Pressable accessibilityRole="button" onPress={() => setRetry(value => value + 1)} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: b.accent, fontWeight: '600' }}>Retry results</Text></Pressable></View>}
     {!loading && !rows.length && <View style={profileCard}><Text style={body}>{error && !best ? 'All results are currently unavailable.' : 'No tournament results published for this ranking yet.'}</Text></View>}
@@ -84,11 +86,25 @@ function TournamentResults({ ranking, rankedinId, playerId, refreshKey }: { rank
 }
 
 export function PlayerTournamentResults({ player, trophies }: { player: PublicPlayer; trophies: PlayerTrophies }) {
-  const ranking = sapaMainRanking(player);
+  const [selected, setSelected] = useState<number | null>(null);
+  const ranking = (selected === null ? null : player.rankings[selected]) ?? sapaMainRanking(player) ?? player.rankings[0];
   const refreshKey = useForegroundClock(5 * 60 * 1000);
   return <>
     <TrophyCabinet player={player} trophies={trophies} />
-    {ranking ? <TournamentResults key={player.id} ranking={ranking} rankedinId={player.rankedin_id} playerId={player.id} refreshKey={refreshKey} />
-      : <View style={profileCard}><Text style={body}>No published SAPA tournament results for this player yet.</Text></View>}
+    {player.rankings.length > 1 && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {player.rankings.map((row, index) => {
+        const active = row === ranking;
+        const organisation = organisations.find(org => org.id === Number(row.ranking_id));
+        const category = organisation && categoriesFor(organisation.id).find(item => item.age === Number(row.age_group_id)
+          && (!row.ranking_type || item.type === Number(row.ranking_type)));
+        const label = [organisation?.label || row.org, category?.label || row.age_group || row.division].filter(Boolean).join(' · ');
+        return <Pressable key={index} accessibilityRole="tab" accessibilityState={{ selected: active }} onPress={() => setSelected(index)}
+          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 11, borderRadius: 12, backgroundColor: active ? b.premium : b.elevated, borderWidth: 1, borderColor: b.edge }}>
+          <Text style={{ color: active ? '#FFFFFF' : b.premium, fontSize: 13, fontWeight: '700' }}>{label || `Saved ranking ${index + 1}`}</Text>
+        </Pressable>;
+      })}
+    </View>}
+    {ranking ? <TournamentResults key={`${player.id}:${player.rankings.indexOf(ranking)}`} ranking={ranking} rankedinId={player.rankedin_id} playerId={player.id} refreshKey={refreshKey} />
+      : <View style={profileCard}><Text style={body}>No saved tournament results for this player yet.</Text></View>}
   </>;
 }

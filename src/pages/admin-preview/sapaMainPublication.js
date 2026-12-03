@@ -22,13 +22,17 @@ const playerIdPattern = /^[1-9]\d{0,18}$/;
 const maxPlayerId = '9223372036854775807';
 const issueUnavailable = new Set(['42883', 'PGRST202']);
 
-function decimalValue(value) {
+export function decimalValue(value) {
   const [mantissa, exponent = 0] = String(value).split('e');
   const [whole, fraction = ''] = mantissa.split('.');
   const raw = (whole + fraction).replace(/^0+/, '');
   if (!raw) return '0';
   const digits = raw.replace(/0+$/, '');
   return digits + 'e' + (Number(exponent) - fraction.length + raw.length - digits.length);
+}
+
+export function isRankingEntityId(value) {
+  return typeof value === 'string' && playerIdPattern.test(value) && (value.length < maxPlayerId.length || value <= maxPlayerId);
 }
 
 export function readStandingsCsv(text) {
@@ -51,7 +55,7 @@ export function readStandingsCsv(text) {
     const rank = Number(row.rank);
     const points = Number(row.points);
     const label = `Standings row ${index + 1}`;
-    if (!playerIdPattern.test(playerId) || playerId.length === maxPlayerId.length && playerId > maxPlayerId) {
+    if (!isRankingEntityId(playerId)) {
       throw new Error(`${label} needs a valid 4M player ID. Keep IDs as plain text when exporting the CSV.`);
     }
     if (players.has(playerId)) throw new Error(`${label} repeats a 4M player ID.`);
@@ -88,10 +92,14 @@ function readPublicationStatus(data) {
   return Object.fromEntries(categories.map(category => [category, data[category]]));
 }
 
-export async function requestSapaMainPublication(client, context, action, payload) {
+export async function verifyRankingPublicationScope(client, context) {
   if (context.scopeId !== 'all') throw new Error('Switch to All 4M Padel to manage ranking editions.');
   const access = await verifyEntityAccess(client, 'federations', context);
   if (!access.superAdmin || !context.isCurrent()) throw new Error('Current platform super-admin access is required.');
+}
+
+export async function requestSapaMainPublication(client, context, action, payload) {
+  await verifyRankingPublicationScope(client, context);
   if (action !== 'status' && !Object.hasOwn(rankingPublicationLabels, payload?.p_category)) {
     throw new Error('Choose a supported ranking category.');
   }

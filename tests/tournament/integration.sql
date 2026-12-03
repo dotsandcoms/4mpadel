@@ -36,6 +36,7 @@ ALTER TABLE public.players ADD COLUMN approved boolean DEFAULT true,ADD COLUMN a
 CREATE VIEW public.players_public AS SELECT id,name,approved,account_type FROM public.players WHERE approved AND account_type='player';
 \ir ../../supabase/migrations/20261202130000_sapa_main_ranking_editions.sql
 \ir ../../supabase/migrations/20261203072346_native_sapa_main_rankings.sql
+\ir ../../supabase/migrations/20261203082646_native_circuit_ranking_editions.sql
 \ir ../../supabase/migrations/20261203074024_native_sapa_draw_seeding.sql
 CREATE FUNCTION pg_temp.expect_denied(query text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -58,10 +59,13 @@ END $$;
 -- directory and league-projection interfaces used by the schedule reader.
 RESET ROLE;
 ALTER TABLE public.calendar ADD COLUMN rankedin_id text,ADD COLUMN is_league boolean,
-  ADD COLUMN registration_access text,ADD COLUMN sanction_status text;
-CREATE TABLE private.native_team_leagues(event_id bigint PRIMARY KEY,state text,teams jsonb);
+  ADD COLUMN registration_access text,ADD COLUMN sanction_status text,
+  ADD COLUMN rankedin_url text,ADD COLUMN cancelled_at timestamptz,ADD COLUMN is_quick_event boolean,
+  ADD COLUMN is_weekly boolean,ADD COLUMN sapa_status text;
+CREATE TABLE private.native_team_leagues(event_id bigint PRIMARY KEY,state text,teams jsonb,pools jsonb);
 CREATE FUNCTION public.get_public_native_team_league_with_pools(bigint) RETURNS jsonb
 LANGUAGE sql STABLE AS $$ SELECT NULL::jsonb $$;
 \ir ../../supabase/migrations/20261202160000_public_player_upcoming_fixtures.sql
+\ir ../../supabase/migrations/20261203104104_native_player_ranking_breakdowns.sql
 \ir nationals.generated.sql
 ROLLBACK;

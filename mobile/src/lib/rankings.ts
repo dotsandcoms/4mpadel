@@ -6,10 +6,12 @@ import { isSapaRankingDate, nativeCircuitRankingCategory, nativeCircuitRankingCa
  readNativeSapaMainRankingPlayer, readSapaMainRankingEdition, readSapaMainRankingPlayer, SapaMainRankingRpcUnavailable,
  SAPA_MAIN_RANKING_LIMIT, SAPA_MAIN_RANKINGS, sapaMainRankingCategory, type NativeCircuitRankingCategory,
  type NativeCircuitRankingPlayer } from './sapa-main-ranking-edition';
+import type { NativeRankingCategory } from './native-player-ranking-results';
 export const organisations = [{id:15809,label:'SAPA'},{id:16317,label:'Broll Pro Tour'},{id:16482,label:'SA Grand Tour'}];
 export const categoriesFor = (org:number) => org === 16482 ? [35,40,45,50,55].map((age,i)=>({id:`mo${age}`,label:`Men Over ${age}`,type:3,age:i+2})) : [{id:'men',label:'Men',type:3,age:82},{id:'ladies',label:'Women',type:4,age:83}];
 export type RankingPlayer = { rankedinId?:string; localPlayerId?:string; id:string; participantId:string; name:string; rank:number; points:number; change:number; changeKnown?:boolean; edition?:string; profile?:PlayerProfile };
-type RankingBoard = { rows: RankingPlayer[]; edition: string | null; source: '4m' | 'verified' | 'rankedin' };
+type RankingBoard = { rows: RankingPlayer[]; edition: string | null; source: '4m' | 'verified' | 'rankedin';
+ category?: NativeRankingCategory; revision?: number };
 export type ResultRanking = {org?:string;ranking_id?:number;ranking_participant_id?:number|string;ranking_type?:number;age_group_id?:number;age_group?:string;match_type?:string;details?:PointResult[]};
 type PlayerProfile = {id:string;name:string;rankedin_id?:string|null;image_url?:string;home_club?:string;nationality?:string;rankings?:ResultRanking[]};
 export type PointResult = {date:string;name:string;class:string;place:string;event_type:string;points:number;eventId?:string};
@@ -51,6 +53,8 @@ export async function fetchRankingBoard(org: number, category: ReturnType<typeof
   return {
    source: '4m',
    edition: saved.edition,
+   category: saved.category,
+   ...(saved.revision === undefined ? {} : { revision: saved.revision }),
    rows: saved.rows.map(row => ({
     localPlayerId: row.playerId, id: `4m:${row.playerId}`, participantId: '', name: row.name,
     rank: row.rank, points: row.points, change: row.change ?? 0, changeKnown: row.change !== null, edition: saved.edition,
@@ -64,13 +68,18 @@ export async function fetchRankings(org: number, category: ReturnType<typeof cat
  return (await fetchRankingBoard(org, category, signal)).rows;
 }
 
-export async function fetchNativeSapaPlayerStanding(player: SapaPlayer & { id: string | number }, signal?: AbortSignal) {
+export async function fetchNativeSapaPlayerRankings(player: SapaPlayer & { id: string | number }, signal?: AbortSignal) {
  if (typeof player.id === 'number' && !Number.isSafeInteger(player.id)) throw new Error('Choose an exact 4M player ID.');
  const published = await readNativeSapaMainRankingPlayer(supabase, String(player.id), signal);
- const entries = [published.women, published.men].filter(entry => entry?.row);
- if (entries.length === 1) return entries[0];
- const category = sapaPlayerGender(player) ?? resolveSapaMainRanking(player)?.gender;
- return category ? published[category] : null;
+ const covered = (['women', 'men'] as const).filter(category => published[category] !== null);
+ const rankedCategories = covered.filter(category => published[category]?.row);
+ const category = rankedCategories.length === 1 ? rankedCategories[0] : sapaPlayerGender(player) ?? resolveSapaMainRanking(player)?.gender;
+ const entry = category ? published[category] : null;
+ return { standing: entry && category ? { ...entry, category } : null, covered };
+}
+
+export async function fetchNativeSapaPlayerStanding(player: SapaPlayer & { id: string | number }, signal?: AbortSignal) {
+ return (await fetchNativeSapaPlayerRankings(player, signal)).standing;
 }
 
 export function fetchNativeCircuitPlayerStandings(playerId: string, signal?: AbortSignal) {

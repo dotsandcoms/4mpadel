@@ -14,6 +14,7 @@ const sharedWebFiles = new Set([
   'mobile/src/lib/native-team-league-standings.ts',
   'mobile/src/lib/player-match-archive.ts',
   'mobile/src/lib/player-ranking-results-archive.ts',
+  'mobile/src/lib/native-player-ranking-results.ts',
   'mobile/src/lib/player-upcoming-fixtures.ts',
   'mobile/src/lib/sapa-main-ranking-edition.ts',
   'mobile/src/lib/sapa-main-draw-seeds.ts',

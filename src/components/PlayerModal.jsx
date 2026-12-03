@@ -6,7 +6,7 @@ import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import usePublishedPlayerRankings from '../hooks/usePublishedPlayerRankings';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import { formatSapaRankingEditionDate } from '../utils/sapaRankingEditionDisplay.js';
-import { isSapaRankingDate, nativeCircuitRankingCategoryFromStoredRanking } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+import { isSapaRankingDate, nativeCircuitRankingCategoryFromStoredRanking, nativeSapaMainRankingCategoryFromStoredIds } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import { resolveSapaMainRanking } from '../../mobile/src/lib/sapa-main-ranking.ts';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trophy, MapPin, Instagram, Download, Share2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -23,8 +23,10 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
     const [lightboxImageIdx, setLightboxImageIdx] = useState(0);
     const [activeTab, setActiveTab] = useState('info');
     const nativeRanking = usePublishedPlayerRankings(player?.id, !hideSapaRankings);
-    const archivedBy4M = row => Boolean(nativeRanking.editions?.[resolveSapaMainRanking({ rankings: [row] })?.gender]
-        || nativeRanking.circuitEditions?.[nativeCircuitRankingCategoryFromStoredRanking(row)]);
+    const archivedBy4M = row => {
+        const mainCategory = nativeSapaMainRankingCategoryFromStoredIds(row) ?? resolveSapaMainRanking({ rankings: [row] })?.gender;
+        return Boolean(nativeRanking.editions?.[mainCategory] || nativeRanking.circuitEditions?.[nativeCircuitRankingCategoryFromStoredRanking(row)]);
+    };
     const storedRankings = Array.isArray(player?.rankings) ? player.rankings : [];
     const archivedRankings = storedRankings.filter(archivedBy4M);
     const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings({
@@ -742,7 +744,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                         )}
 
                         {/* Rankings in Print Template */}
-                        <PublishedPlayerRankings player={player} editions={nativeRanking.editions} circuitEditions={nativeRanking.circuitEditions} />
+                        <PublishedPlayerRankings player={player} editions={nativeRanking.editions} circuitEditions={nativeRanking.circuitEditions} readOnly />
                         {safeRankings && safeRankings.length > 0 && (
                             <div className="bg-white/5 rounded-[32px] p-8 border border-white/10">
                                 <h4 className="text-sm font-black text-gray-500 uppercase tracking-[0.3em] mb-8">{archivedRankings.length || nativeRanking.error || nativeRanking.loading ? 'Saved rankings and results' : 'Official rankings'}</h4>

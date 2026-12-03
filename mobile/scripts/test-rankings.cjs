@@ -194,11 +194,11 @@ test('all seven circuit boards request their exact published scope with RankedIn
  assert.deepEqual(calls, circuitKeys.map(category => ['get_public_native_circuit_ranking_edition', category, 10000]));
 });
 
-test('the app leaderboard opens the exact 4M player Rankings tab for a published circuit row', async () => {
+test('the app leaderboard opens the exact 4M player results edition for a published circuit row', async () => {
  const date = '2026-11-30', playerId = '9007199254740993';
  const row = { playerId, name: 'Circuit player', rank: 1, points: 312.75, change: 0 };
  const api = load(null, async () => assert.fail('no provider during board navigation'), undefined, async (_name, args) => ({
-  data: makeEdition(args.p_category, args.p_category === 'broll-men' ? [row] : []), error: null,
+  data: { ...makeEdition(args.p_category, args.p_category === 'broll-men' ? [row] : []), revision: 12 }, error: null,
  }));
  const values = [], dependencies = [], navigation = [];
  let cursor, effectCursor, effects;
@@ -262,7 +262,9 @@ test('the app leaderboard opens the exact 4M player Rankings tab for a published
  const item = list.props.data[0];
  assert.equal(item.points, row.points);
  list.props.renderItem({ item }).props.onPress();
- assert.deepEqual(JSON.parse(JSON.stringify(navigation)), [{ pathname: '/players/[id]', params: { id: playerId, section: 'rankings' } }]);
+ assert.deepEqual(JSON.parse(JSON.stringify(navigation)), [{ pathname: '/players/[id]', params: {
+  id: playerId, section: 'results', rankingCategory: 'broll-men', rankingRevision: '12',
+ } }]);
  assert.equal(find(render(), element => element.type === 'RankingDetails'), undefined);
 });
 
