@@ -7,6 +7,8 @@ import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 
 let browser, directory, bundle;
+const historyMessage = 'Court allocations have changed. Check the tournament schedule before leaving for the venue.\n'
+  + 'Bring your player pass and arrive 20 minutes before your match.';
 const fixture = `
   import { createRoot } from 'react-dom/client';
   import PushBroadcastWorkspace from './src/pages/admin-preview/PushBroadcastWorkspace.jsx';
@@ -102,9 +104,11 @@ const fixture = `
         return result({ total: ready, ready, disabled: 0, no_device: 0, fingerprint, recipients: ready ? [{ ...player, availability: 'ready' }] : [] });
       }
       if (name === 'list_push_broadcasts_page') return result({
-        items: [{ id: 'history-' + args.p_page, title: 'Campaign page ' + args.p_page, body: 'Synthetic history', path: '/calendar',
+        items: [{ id: 'history-' + args.p_page, title: 'Campaign page ' + args.p_page, body: ${JSON.stringify(historyMessage)}, path: '/calendar',
           created_at: '2026-11-17T12:00:00Z', recipient_count: args.p_page === 1 ? 2 : 1,
-          pending: args.p_page === 1 ? 1 : 0, sent: 1, skipped: 0, failed: 0 }],
+          pending: args.p_page === 1 ? 1 : 0, sent: 1, skipped: 0, failed: 0 },
+        { id: 'second-history-' + args.p_page, title: 'Saturday check-in', body: 'Check-in opens at 07:30 at the venue entrance.',
+          path: '/calendar', created_at: '2026-11-16T10:00:00Z', recipient_count: 25, pending: 0, sent: 24, skipped: 0, failed: 1 }],
         page: args.p_page, pages: 2, total: 8,
       });
       if (name === 'send_push_broadcast') {
@@ -151,15 +155,22 @@ test('Broadcast history and messages collapse independently with visible deliver
   const page = await browser.newPage();
   page.setDefaultTimeout(7000);
   try {
-    await page.setViewport({ width: 390, height: 840 });
-    await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div>');
+    await page.setViewport({ width: 320, height: 840 });
+    await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><div class="ap-root"><div class="ap-app"><main class="ap-main" id="root"></main></div></div>');
+    await page.addStyleTag({ path: join(process.cwd(), 'src/pages/AdminPreview.css') });
     await page.addStyleTag({ path: join(directory, 'fixture.css') });
     await page.addScriptTag({ path: bundle });
     const history = '.ap-push-history-panel > details';
-    const row = '.ap-push-history-item > summary';
-    const detail = '.ap-push-history-detail';
+    const row = '.ap-push-history > li:first-child summary';
+    const secondRow = '.ap-push-history > li:nth-child(2) summary';
+    const detail = '.ap-push-history > li:first-child .ap-push-history-detail';
+    const preview = row + ' .ap-push-history-preview';
     await page.waitForSelector(row, { visible: true });
+    await page.waitForSelector(history + ' .ap-push-history-hide', { visible: true });
     assert.equal(await page.$eval(row + ' strong', title => title.textContent), 'Campaign page 1');
+    await page.waitForSelector(preview, { visible: true });
+    assert.equal(await page.$eval(preview, message => message.textContent), historyMessage);
+    assert.equal(await page.$eval(preview, message => message.scrollWidth > message.clientWidth), true);
     assert.match(await page.$eval(row + ' time', time => time.textContent), /14:00 SAST/);
     assert.deepEqual(await page.$$eval(row + ' .ap-push-history-status', nodes => nodes.map(node => node.textContent)),
       ['1 pending', '1 provider accepted']);
@@ -167,22 +178,29 @@ test('Broadcast history and messages collapse independently with visible deliver
     await page.focus(row);
     await page.keyboard.press('Enter');
     await page.waitForSelector(detail, { visible: true });
-    assert.equal(await page.$eval(detail + ' p', body => body.textContent), 'Synthetic history');
+    await page.waitForSelector(preview, { hidden: true });
+    assert.equal(await page.$eval(detail + ' p', body => body.textContent), historyMessage);
     assert.deepEqual(await page.$$eval(detail + ' dl > div', rows => rows.map(node => [...node.children].map(item => item.textContent))),
       [['Pending', '1'], ['Provider accepted', '1'], ['Skipped', '0'], ['Failed', '0']]);
+    await page.waitForSelector(secondRow + ' .ap-push-history-preview', { visible: true });
+    assert.equal(await page.$eval(secondRow + ' .is-failed', status => status.textContent), '1 failed');
     assert.equal(await page.$eval(history, node => node.scrollWidth <= node.clientWidth), true);
     if (process.env.FOURM_BROADCAST_HISTORY_SHOT) {
+      await page.setViewport({ width: 1180, height: 840 });
+      await page.$eval(row, summary => summary.blur());
       await (await page.$('.ap-push-history-panel')).screenshot({ path: process.env.FOURM_BROADCAST_HISTORY_SHOT });
     }
     await page.focus(history + ' > summary');
     await page.keyboard.press('Enter');
     await page.waitForSelector(row, { hidden: true });
+    await page.waitForSelector(history + ' .ap-push-history-show', { visible: true });
     assert.equal(await page.$eval(history, node => node.open), false);
     await page.keyboard.press('Enter');
     await page.waitForSelector(detail, { visible: true });
     await page.focus(row);
     await page.keyboard.press('Space');
     await page.waitForSelector(detail, { hidden: true });
+    await page.waitForSelector(preview, { visible: true });
     assert.equal(await page.evaluate(() => window.calls.some(call => call.name === 'send_push_broadcast')), false);
   } finally { await page.close(); }
 });

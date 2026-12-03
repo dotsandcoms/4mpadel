@@ -6,22 +6,33 @@ fieldset.ap-push-columns { min-width: 0; border: 0; padding: 0; margin: 0; }
 .ap-push-history-heading::-webkit-details-marker,
 .ap-push-history-row::-webkit-details-marker { display: none; }
 .ap-push-history-panel > details:not([open]) > :not(summary),
-.ap-push-history-item:not([open]) > .ap-push-history-detail { display: none; }
-.ap-push-workspace .ap-push-history-heading { padding: 0; }
+.ap-push-history-item:not([open]) > .ap-push-history-detail,
+.ap-push-history-panel > details:not([open]) .ap-push-history-hide,
+.ap-push-history-panel > details[open] .ap-push-history-show,
+.ap-push-history-item[open] .ap-push-history-preview { display: none; }
+.ap-push-workspace .ap-push-history-heading { padding: 0 4px; border-radius: 6px; }
 .ap-push-workspace .ap-push-history-heading h2 {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; min-height: 44px; font-weight: 700;
+}
+.ap-push-history-toggle {
+  display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;
+  color: var(--ap-muted, #626b63); font-size: 13px; font-weight: 600;
 }
 .ap-push-history-heading svg, .ap-push-history-row > svg { flex-shrink: 0; color: var(--ap-muted, #626b63); }
 .ap-push-history-panel > details[open] > .ap-push-history-heading svg,
 .ap-push-history-item[open] > .ap-push-history-row > svg { transform: rotate(180deg); }
 .ap-push-history > li { padding: 0; }
 .ap-push-workspace .ap-push-history-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) fit-content(45%) 16px; align-items: center; gap: 12px;
-  min-height: 60px; padding: 10px 4px;
+  display: grid; grid-template-columns: minmax(0, 1fr) fit-content(45%) 16px; align-items: start; gap: 14px;
+  min-height: 60px; padding: 12px 4px;
 }
-.ap-push-history-row:hover { background: var(--ap-surface-2, #eff2eb); }
+.ap-push-history-heading:hover, .ap-push-history-row:hover { background: var(--ap-surface-2, #eff2eb); }
 .ap-push-history-identity { display: grid; gap: 4px; min-width: 0; }
-.ap-push-history-identity strong { font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.ap-push-history-identity strong { font-size: 16px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.ap-push-history-preview {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ap-muted, #626b63); font-size: 14px; line-height: 1.45;
+}
 .ap-push-history-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--ap-muted, #626b63); font-size: 12px; }
 .ap-push-history-meta time { font-variant-numeric: tabular-nums; }
 .ap-push-history-statuses { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 6px; }
@@ -31,6 +42,7 @@ fieldset.ap-push-columns { min-width: 0; border: 0; padding: 0; margin: 0; }
 .ap-push-history-status.is-pending { background: #f9efd6; color: #6d4800; }
 .ap-push-history-status.is-sent { background: #e8f2dc; color: #36511c; }
 .ap-push-history-status.is-failed { background: #f9e5e2; color: #8a2c23; }
+.ap-push-history-row > svg { margin-top: 3px; }
 .ap-push-history-detail {
   display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 18px;
   margin: 0 4px 12px; padding: 12px 14px; border: 1px solid var(--ap-border, #d6dcd5); border-radius: 8px;
@@ -42,8 +54,10 @@ fieldset.ap-push-columns { min-width: 0; border: 0; padding: 0; margin: 0; }
 .ap-push-workspace .ap-push-history-detail dl > div:last-child { border: 0; }
 .ap-push-history-note { margin-bottom: 0; font-size: 12px; }
 @media (max-width: 600px) {
+  .ap-push-workspace .ap-push-history-heading h2 { font-size: 18px; }
+  .ap-push-history-toggle { gap: 4px; }
   .ap-push-workspace .ap-push-history-row { grid-template-columns: minmax(0, 1fr) 16px; gap: 7px; }
-  .ap-push-history-row > svg { grid-column: 2; grid-row: 1; align-self: start; }
+  .ap-push-history-row > svg { grid-column: 2; grid-row: 1; }
   .ap-push-history-statuses { grid-column: 1 / -1; justify-content: flex-start; }
   .ap-push-history-detail { grid-template-columns: minmax(0, 1fr); gap: 14px; }
 }

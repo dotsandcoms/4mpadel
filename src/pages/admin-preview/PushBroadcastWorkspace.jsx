@@ -19,7 +19,11 @@ function PushHistory({ history, page, onPage, onRefresh }) {
   return <section className="ap-push-history-panel">
     <details open>
       <summary className="ap-push-history-heading">
-        <h2>Broadcast history <ChevronDown size={18} aria-hidden="true" /></h2>
+        <h2>Broadcast history <span className="ap-push-history-toggle" aria-hidden="true">
+          <span className="ap-push-history-show">Show history</span>
+          <span className="ap-push-history-hide">Hide history</span>
+          <ChevronDown size={18} />
+        </span></h2>
       </summary>
       {history.loading && <p role="status">Loading history…</p>}
       {history.error && <p role="alert">{history.error}</p>}
@@ -32,6 +36,7 @@ function PushHistory({ history, page, onPage, onRefresh }) {
               <summary className="ap-push-history-row">
                 <span className="ap-push-history-identity">
                   <strong>{item.title}</strong>
+                  <span className="ap-push-history-preview">{item.body}</span>
                   <span className="ap-push-history-meta">
                     <time dateTime={item.created_at}>{pushHistoryDate(item.created_at)} SAST</time>
                     <span>{item.recipient_count} {item.recipient_count === 1 ? 'recipient' : 'recipients'}</span>
