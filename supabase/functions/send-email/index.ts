@@ -1,5 +1,6 @@
 import { registrationEmailAllowed } from './registration-payment.ts';
 import { broadcastBatchSize, broadcastCapability, emailBroadcastAuthorized, reviewedBroadcastBatch } from './broadcast-authority.mjs';
+import { hostDivisionMoveNoticeScope, sendReviewedHostDivisionMoveNotices } from './host-division-move-notices.mjs';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -1281,6 +1282,22 @@ serve(async (req: Request) => {
     const trustedService = isTrustedServiceCaller(authHeader);
     const isBroadcast = template === 'broadcast';
     const verifiedSender = Deno.env.get('RESEND_VERIFIED_SENDER') || 'notifications.4mpadel.co.za';
+    if (action === 'host_division_move_notices') {
+      const scope = hostDivisionMoveNoticeScope(input);
+      const headers = { ...corsHeaders, 'Cache-Control': 'no-store' };
+      if (!authHeader || trustedService || !await getAuthenticatedUser(authHeader)) {
+        return Response.json({ error: 'Sign in to finish sending the division change.' }, { status: 401, headers });
+      }
+      if (!scope) return Response.json({ error: 'Choose the saved division move.' }, { status: 400, headers });
+      if (verifiedSender === 'onboarding@resend.dev') {
+        return Response.json({ error: 'Division-change email requires a verified sender.' }, { status: 503, headers });
+      }
+      const from = `4M Padel SA <${verifiedSender.includes('@') ? verifiedSender : `noreply@${verifiedSender}`}>`;
+      const result = await sendReviewedHostDivisionMoveNotices({
+        scope, caller: buildEmailCaller(authHeader), service: supabaseAdmin, from, apiKey: resendApiKey,
+      });
+      return Response.json(result.body ?? { error: 'The saved division-change emails could not be checked.' }, { status: result.status, headers });
+    }
     if (action === 'broadcast_capability' || isBroadcast) {
       const caller = authHeader && !trustedService ? buildEmailCaller(authHeader) : null;
       const allowed = trustedService || await emailBroadcastAuthorized(caller, supabaseAdmin);

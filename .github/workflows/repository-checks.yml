@@ -194,6 +194,10 @@ jobs:
           psql -X -q -d fourm_admin_registry_profile_test -f tests/adminRegistryProfileAndReceipt.sql
           createdb fourm_admin_organisation_host_test
           psql -X -q -d fourm_admin_organisation_host_test -f tests/adminOrganisationHostBuilder.sql
+          createdb fourm_admin_host_division_moves_test
+          psql -X -q -d fourm_admin_host_division_moves_test -f tests/adminHostDivisionMoves.sql
+          createdb fourm_host_division_move_receipts_test
+          psql -X -q -d fourm_host_division_move_receipts_test -f tests/hostDivisionMoveReceipts.sql
           createdb fourm_admin_organisation_attachments_test
           psql -X -q -d fourm_admin_organisation_attachments_test -f tests/adminOrganisationEventAttachments.sql
           createdb fourm_admin_verified_replacement_test
