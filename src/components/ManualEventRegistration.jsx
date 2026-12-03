@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import PaystackPop from '@paystack/inline-js';
 import { supabase } from '../supabaseClient';
+import { fetchPublishedFederationBranding } from '../../mobile/src/lib/federation-branding';
 import { sendEmail } from '../utils/emails';
 import { toPaystackAmount } from '../constants/fees';
 import { useCommerceConfig } from '../hooks/useCommerceConfig';
@@ -25,7 +26,6 @@ import {
     licenseQuote,
 } from '../utils/commerce';
 import { getEventImage } from '../utils/imageUtils';
-import sapaLogo from '../assets/sapa-logo.svg';
 
 import { isPaystackConfigured, isPaystackTestMode } from '../utils/paystackConfig';
 import { buildPaystackCheckoutConfig, isInAppBrowser } from '../utils/paystackCheckout';
@@ -449,6 +449,15 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     const [myRegs, setMyRegs] = useState([]);
     const [showWizard, setShowWizard] = useState(false);
     const [wizardStep, setWizardStep] = useState(1);
+    const [sapaLogoUrl, setSapaLogoUrl] = useState(null);
+    useEffect(() => {
+        if (!showWizard || wizardStep !== 1 || !userEmail) return undefined;
+        let cancelled = false;
+        fetchPublishedFederationBranding(supabase).catch(() => null).then((branding) => {
+            if (!cancelled) setSapaLogoUrl(branding?.logoUrl ?? null);
+        });
+        return () => { cancelled = true; };
+    }, [showWizard, wizardStep, userEmail]);
     const trackedWizard = useRef(null);
     const [processing, setProcessing] = useState(false);
     const [partnerPaymentEntryId, setPartnerPaymentEntryId] = useState(null);
@@ -3984,9 +3993,11 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                     <CardHeader title="SAPA license status" soft />
                                     <CardBody>
                                         <div className="flex items-center gap-4">
-                                            <div className="w-[5.5rem] h-[5.5rem] rounded-full bg-white border border-gray-100 flex items-center justify-center shrink-0">
-                                                <img src={sapaLogo} alt="SAPA" className="w-[4.5rem] h-[4.5rem] object-contain" />
-                                            </div>
+                                            {sapaLogoUrl && (
+                                                <div className="w-[5.5rem] h-[5.5rem] rounded-full bg-white border border-gray-100 flex items-center justify-center shrink-0">
+                                                    <img src={sapaLogoUrl} alt="SAPA" className="w-[4.5rem] h-[4.5rem] object-contain" />
+                                                </div>
+                                            )}
                                             {hasLicense ? (
                                                 <div className="flex items-start gap-2.5 text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs font-normal leading-snug flex-1 min-w-0">
                                                     <Check size={16} className="shrink-0 mt-0.5 text-emerald-600" />
