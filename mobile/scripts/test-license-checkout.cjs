@@ -100,7 +100,6 @@ function licenseBenefitsFixture(copy = async () => true) {
   const { act, create } = require('react-test-renderer');
   global.IS_REACT_ACT_ENVIRONMENT = true;
   const calls = [];
-  const mod = { exports: {} };
   const modules = {
     react: React,
     'react/jsx-runtime': require('react/jsx-runtime'),
@@ -110,6 +109,7 @@ function licenseBenefitsFixture(copy = async () => true) {
       Image: 'Image', Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: value => value },
     },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    'expo-image': { Image: 'FederationLogo' },
     'expo-router': { Link: 'RouterLink' },
     '@/assets/images/court-sport.png': 1,
     '@/assets/images/samir-salie-sports-performance.jpeg': 2,
@@ -118,15 +118,42 @@ function licenseBenefitsFixture(copy = async () => true) {
     '@/components/home-action': { HomeAction: 'HomeAction' },
     '@/theme/tokens': { lightBrand: {} },
   };
-  const source = ts.transpileModule(fs.readFileSync('src/components/license-benefits.tsx', 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
-  }).outputText;
-  vm.runInNewContext(source, { module: mod, exports: mod.exports, require: id => modules[id] });
-  return { Benefit: mod.exports.LicenseBenefits, React, act, create, calls };
+  const loadComponent = file => {
+    const mod = { exports: {} };
+    const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText;
+    vm.runInNewContext(source, { module: mod, exports: mod.exports, require: id => modules[id] });
+    return mod.exports;
+  };
+  return { Benefit: loadComponent('src/components/license-benefits.tsx').LicenseBenefits, loadComponent, React, act, create, calls };
 }
 
 const activeBenefitsLicence = { license_type: 'full', status: 'active' };
 const benefitBundle = (number, licenses = [activeBenefitsLicence]) => ({ license_number: number, licenses });
+
+test('Licence summary shows the published badge after the image has loaded', async () => {
+  const { loadComponent, React, act, create } = licenseBenefitsFixture();
+  const { LicenseSummary } = loadComponent('src/components/license-summary.tsx');
+  const bundle = { name: 'Jamie Taylor', licenses: [] };
+  const render = logoUrl => React.createElement(LicenseSummary, { bundle, logoUrl });
+  let screen;
+  try {
+    await act(async () => { screen = create(render('https://example.com/sapa.png')); });
+    const logo = () => screen.root.findByType('FederationLogo');
+    assert.equal(logo().props.source.uri, 'https://example.com/sapa.png');
+    assert.equal(logo().props.style[1].opacity, 0);
+    await act(async () => logo().props.onLoad());
+    assert.equal(logo().props.style[1], false);
+    assert.equal(logo().parent.findByProps({ children: 'Jamie Taylor' }).props.accessibilityRole, 'header');
+    await act(async () => screen.update(render('https://example.com/sapa-new.png')));
+    assert.equal(logo().props.style[1].opacity, 0);
+    await act(async () => screen.update(render(null)));
+    assert.equal(screen.root.findAllByType('FederationLogo').length, 0);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+  }
+});
 
 test('Benefits shows the assigned licence number and copies only that number', async () => {
   const { Benefit, React, act, create, calls } = licenseBenefitsFixture();
