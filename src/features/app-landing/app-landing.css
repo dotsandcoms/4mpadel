@@ -522,6 +522,69 @@ body:has(.app-landing) {
   grid-template-columns: 1fr auto;
 }
 
+.landing-error-page {
+  display: grid;
+  min-height: 100svh;
+  grid-template-rows: auto 1fr;
+}
+
+.app-landing.landing-error-page .landing-header-inner {
+  grid-template-columns: 1fr auto;
+}
+
+.app-landing.landing-error-page .landing-header-get {
+  display: inline-flex;
+}
+
+.app-landing .landing-error {
+  display: grid;
+  align-items: center;
+  background: var(--landing-sage);
+}
+
+.app-landing .landing-error-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(2rem, 7vw, 7rem);
+  max-width: 72rem;
+  padding-block: clamp(3rem, 8vw, 7rem);
+}
+
+.app-landing .landing-error h1 {
+  font-size: clamp(2.65rem, 5.3vw, 5.3rem);
+  font-weight: 765;
+  letter-spacing: -.04em;
+}
+
+.app-landing .landing-error .landing-copy {
+  margin-block: 1rem 1.6rem;
+}
+
+.app-landing .landing-error-home {
+  display: inline-flex;
+  min-height: 2.875rem;
+  align-items: center;
+  gap: .75rem;
+  padding-inline: 1.125rem;
+  border-radius: .4375rem;
+  background: var(--landing-ink);
+  color: var(--landing-paper);
+  font-size: .9375rem;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.app-landing .landing-error-home:hover {
+  background: #305348;
+  color: var(--landing-paper);
+}
+
+.app-landing .landing-error-art {
+  width: min(100%, 24rem);
+  justify-self: center;
+}
+
 .app-landing .landing-qr {
   min-width: 18rem;
   padding-inline-start: clamp(1rem, 4vw, 4rem);
@@ -735,8 +798,21 @@ html:has(.landing-privacy-dialog[open]) {
 
 @media (max-width: 46rem) {
   .app-landing .landing-hero,
-  .app-landing .landing-player-extras {
+  .app-landing .landing-player-extras,
+  .app-landing .landing-error-inner {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-landing .landing-error {
+    align-items: start;
+  }
+
+  .app-landing .landing-error-inner {
+    gap: 1.5rem;
+  }
+
+  .app-landing .landing-error-art {
+    width: min(68%, 14rem);
   }
 
   .app-landing .landing-hero {

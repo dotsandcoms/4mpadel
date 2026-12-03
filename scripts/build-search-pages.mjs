@@ -6,7 +6,7 @@ function escapeHtml(value) {
 }
 
 const index = await readFile('dist/index.html', 'utf8');
-await rename('dist/src/features/app-landing/app.html', 'dist/app.html');
+await Promise.all(['app', '404'].map(page => rename(`dist/src/features/app-landing/${page}.html`, `dist/${page}.html`)));
 await Promise.all(Object.entries(SEARCH_PAGES).map(([path, metadata]) => {
     let html = index
         .replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(metadata.title)}</title>`)
