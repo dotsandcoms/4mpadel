@@ -8,6 +8,7 @@ import { useNavigate, useParams, useLocation, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
+import { fetchEventFederationBranding } from '../../mobile/src/lib/federation-branding';
 import { fetchPublishedClubs } from '../utils/club';
 import { fetchAllRows } from '../utils/fetchAllRows';
 import { useRankedin } from '../hooks/useRankedin';
@@ -43,7 +44,6 @@ import { openEventPayment, prepareWebEventPayment } from '../utils/organisationP
 
 const tournamentHero = 'https://images.unsplash.com/photo-1554068865-24cecd4e34b8?auto=format&fit=crop&q=80';
 import logo4m from '../assets/logo_4m_lowercase.png';
-import sapaLogo from '../assets/sapa-logo.svg';
 import { getEventImage } from '../utils/imageUtils';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import { isRegistrationClosed } from '../utils/registrationClose';
@@ -467,6 +467,7 @@ const EventHeroBranding = ({
     locationLabel = null,
     brandLogoUrl = null,
     brandLogoAlt = '',
+    federation = null,
 }) => {
     const isWeekly = !!event?.is_weekly;
     const badgeText = event?.organiser_badge_text?.trim()
@@ -475,10 +476,10 @@ const EventHeroBranding = ({
             : '');
     const logoUrl = isWeekly
         ? (brandLogoUrl || event?.organiser_logo_url || '').trim() || null
-        : (badgeText ? sapaLogo : null);
+        : federation?.logoUrl;
     const logoAlt = isWeekly
         ? (brandLogoAlt || event?.organiser_name || 'Organiser')
-        : 'SAPA';
+        : federation?.name;
     const showLogo = Boolean(logoUrl);
     const showBadge = Boolean(badgeText);
     const dateRow = dateLabel ? (
@@ -520,7 +521,7 @@ const EventHeroBranding = ({
         );
     }
 
-    // Hero: brand logo left (org for weekly, SAPA for sanctioned), title + badge right.
+    // Hero: organisation or federation logo beside the event title and badge.
     return (
         <div className={`flex flex-col gap-2.5 min-w-0 ${centered ? 'items-center' : ''}`}>
             <div className={`flex items-center gap-3.5 sm:gap-4 min-w-0 ${centered ? 'justify-center' : ''}`}>
@@ -918,6 +919,16 @@ const EventDetails = () => {
     const [linkedOrgName, setLinkedOrgName] = useState('');
     const [linkedClubs, setLinkedClubs] = useState([]);
     const [posterModalUrl, setPosterModalUrl] = useState(null);
+    const [eventFederation, setEventFederation] = useState(null);
+
+    useEffect(() => {
+        if (!event) return undefined;
+        let cancelled = false;
+        fetchEventFederationBranding(supabase, event).catch(() => null).then((branding) => {
+            if (!cancelled) setEventFederation({ event, branding });
+        });
+        return () => { cancelled = true; };
+    }, [event]);
 
     useEffect(() => {
         let cancelled = false;
@@ -3979,6 +3990,7 @@ const EventDetails = () => {
                                     title={event.event_name}
                                     brandLogoUrl={linkedOrgLogoUrl}
                                     brandLogoAlt={linkedOrgName || event.organiser_name || ''}
+                                    federation={eventFederation?.event === event ? eventFederation?.branding : null}
                                     dateLabel={event.event_dates || (event.start_date ? new Date(event.start_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'TBC')}
                                     locationLabel={
                                         (() => {

@@ -21,6 +21,8 @@ import { TourTarget, TourScrollScope, ContextualTip } from '@/components/guided-
 import { fetchEntryBalances, currentEmail, fetchEventPlayerRankings, fetchDivisions, fetchDrawStatus, fetchEvent, fetchEventOrganisation, fetchMyEventRegistrations, fetchPublicEntries, fetchScheduledIds, setEventScheduled,
   type Division, type EventDetail, type EventOrganisation, type EventRegistration, type PublicEntry } from '@/lib/events';
 import { entryFee, formatMoney, plainText, registrationState } from '@/lib/event-rules';
+import { fetchEventFederationBranding, type FederationBranding } from '@/lib/federation-branding';
+import { supabase } from '@/lib/supabase';
 import { eventLocation, eventWebUrl, formatEventRange } from '@/lib/home';
 import { openSitePath } from '@/lib/site';
 import { type EventDrawStatus } from '@/lib/event-draws';
@@ -57,6 +59,7 @@ function EventContent() {
   const [entries, setEntries] = useState<PublicEntry[]>([]);
   const [profiles, setProfiles] = useState<RankedPlayer[]>([]);
   const [organisation, setOrganisation] = useState<EventOrganisation | null>(null);
+  const [eventFederation, setEventFederation] = useState<{ eventId: EventDetail['id']; branding: FederationBranding | null } | null>(null);
   const [drawStatus, setDrawStatus] = useState<EventDrawStatus>({ source: 'none', hasDraw: false, hasResults: false, isFinished: false, isLive: false });
   const [drawError, setDrawError] = useState('');
   const [publicError, setPublicError] = useState('');
@@ -83,6 +86,9 @@ function EventContent() {
       const divs = row.is_manual && !row.is_weekly ? await fetchDivisions(row.id) : [];
       if (current !== request.current) return;
       setEvent(row); setDivisions(divs);
+      void fetchEventFederationBranding(supabase, row).catch(() => null).then(branding => {
+        if (current === request.current) setEventFederation({ eventId: row.id, branding });
+      });
       const publicResults = await Promise.allSettled([row.is_manual ? fetchPublicEntries(row.id) : Promise.resolve([]), fetchEventOrganisation(row.organisation_id), fetchDrawStatus(row, preferNativeDraw), fetchEventPlayerRankings()]);
       if (current !== request.current) return;
       if (publicResults[0].status === 'fulfilled') setEntries(publicResults[0].value);
@@ -154,6 +160,7 @@ function EventContent() {
   const pendingPayment = registrations.some(r => r.payment_status !== 'paid' && Number(divisions.find(d => d.id === r.division_id)?.entry_fee || 0) > 0);
   const posterUrl = event?.poster_image_url || event?.custom_image_url;
   const hasSapa = !!event?.sapa_status && event.sapa_status !== 'None';
+  const federation = eventFederation?.eventId === event?.id ? eventFederation?.branding : null;
   const badgeStyle: TextStyle = { color: tone.text, fontSize: 9, fontWeight: '700', letterSpacing: 1, borderWidth: 1, borderColor: tone.border, borderRadius: 16, paddingHorizontal: 9, paddingVertical: 4 };
   const sponsors = event?.sponsor_logos?.filter(url => url && url !== organisation?.logo_url && url !== event.poster_image_url && url !== event.custom_image_url) || [];
   return <EventAccent value={accent}><View style={{ flex: 1, backgroundColor: '#F5F6F3', paddingTop: insets.top }}>
@@ -198,8 +205,13 @@ function EventContent() {
           <TourTarget id="event.stats" style={{ flexDirection: 'row', borderRadius: 16, borderColor: '#16251f1a', borderWidth: 1, overflow: 'hidden', backgroundColor: '#fff' }}>
             {stats.map((stat, i) => <View key={stat.label} style={{ flex: 1, paddingVertical: 16, paddingHorizontal: 1, alignItems: 'center', borderLeftWidth: i ? 1 : 0, borderColor: '#16251f1a', gap: 4 }}><EventIcon name={stat.icon} /><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 14, fontWeight: '700', textAlign: 'center', alignSelf: 'stretch' }}>{stat.value}</Text><Text style={{ fontSize: 9, color: '#16251f80', letterSpacing: 0.3 }}>{stat.label.toUpperCase()}</Text></View>)}
           </TourTarget>
-          {(hasSapa || organisation?.logo_url || sponsors.length > 0) && <View style={{ flexDirection: 'row', marginTop: 12, borderRadius: 16, borderColor: '#16251f1a', borderWidth: 1, backgroundColor: '#fff', overflow: 'hidden' }}>
-            {hasSapa && <View style={{ width: 92, paddingHorizontal: 8, paddingVertical: 12, alignItems: 'center', borderRightWidth: organisation?.logo_url || sponsors.length ? 1 : 0, borderColor: '#16251f1a', gap: 8 }}><Text style={{ fontSize: 9, color: '#386018' }}>SAPA</Text><Image source={require('@/assets/sapa-logo.svg')} accessibilityLabel="South African Padel Association" contentFit="contain" style={{ width: 48, height: 48 }} /></View>}
+          {(federation || organisation?.logo_url || sponsors.length > 0) && <View style={{ flexDirection: 'row', marginTop: 12, borderRadius: 16, borderColor: '#16251f1a', borderWidth: 1, backgroundColor: '#fff', overflow: 'hidden' }}>
+            {federation && (
+              <View style={{ width: 92, paddingHorizontal: 8, paddingVertical: 12, alignItems: 'center', borderRightWidth: organisation?.logo_url || sponsors.length ? 1 : 0, borderColor: '#16251f1a', gap: 8 }}>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 9, color: '#386018' }}>{federation.shortName}</Text>
+                <Image source={{ uri: federation.logoUrl }} accessibilityLabel={federation.name} contentFit="contain" style={{ width: 48, height: 48 }} />
+              </View>
+            )}
             {organisation?.logo_url && <Pressable accessibilityRole="button" accessibilityLabel={organisation.name} onPress={() => organisation.slug && void runAction(() => openSitePath(`/organisations/${organisation.slug}`))} style={{ width: 92, paddingHorizontal: 8, paddingVertical: 12, alignItems: 'center', borderRightWidth: sponsors.length ? 1 : 0, borderColor: '#16251f1a', gap: 8 }}><Text numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 9, color: "#386018" }}>ORGANISATION</Text><Image source={{ uri: organisation.logo_url }} style={{ width: 55, height: 32 }} contentFit="contain" /></Pressable>}
             {sponsors.length > 0 && <View style={{ flex: 1, padding: 12, gap: 8, alignItems: 'center' }}><Text style={{ fontSize: 9, color: "#386018" }}>SPONSORS</Text><ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} style={{ alignSelf: 'stretch' }} contentContainerStyle={{ alignItems: 'center', justifyContent: sponsors.length <= 3 ? 'space-evenly' : 'flex-start', flexGrow: 1, gap: 8 }}>{sponsors.map(url => <Image key={url} source={{ uri: url }} style={{ width: 40, height: 32 }} contentFit="contain" />)}</ScrollView></View>}
           </View>}
