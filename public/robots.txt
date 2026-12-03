@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://4mpadel.co.za/sitemap.xml
