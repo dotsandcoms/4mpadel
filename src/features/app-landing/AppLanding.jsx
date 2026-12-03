@@ -190,7 +190,7 @@ export default function AppLanding() {
             <a href="#organisers">For organisers</a>
             <a href="#support">Support</a>
           </nav>
-          <a className="landing-header-get" href="#download"><Smartphone size={17} aria-hidden="true" /> Get the app</a>
+          <a className="landing-header-get" href="/app"><Smartphone size={17} aria-hidden="true" /> Get the app</a>
         </div>
       </header>
 
@@ -198,7 +198,10 @@ export default function AppLanding() {
         <div className="landing-status">
           <div className="landing-wrap landing-status-inner">
             <p><HardHat size={21} strokeWidth={1.8} aria-hidden="true" /> <strong>New website under construction</strong></p>
-            <a href="#download">Get the 4M Padel app <ArrowRight size={17} aria-hidden="true" /></a>
+            <nav className="landing-status-links" aria-label="4M Padel shortcuts">
+              <a href="/app">4M Padel App <ArrowRight size={17} aria-hidden="true" /></a>
+              <Link to="/rankings">4M Padel Rankings <ArrowRight size={17} aria-hidden="true" /></Link>
+            </nav>
           </div>
         </div>
         <section className="landing-wrap landing-hero" aria-labelledby="landing-title">

@@ -3,7 +3,7 @@ import { PUBLIC_CLUB_STATUSES, PUBLIC_EVENT_SANCTIONS } from '../src/lib/public-
 import { SEARCH_PAGES, SITE_URL } from '../src/lib/search-metadata.js';
 
 const publicPages = [
-    '/', ...Object.keys(SEARCH_PAGES), '/clubs', '/federations', '/organisations',
+    '/', '/app', ...Object.keys(SEARCH_PAGES), '/clubs', '/federations', '/organisations',
     '/pro', '/pro/rankings', '/pro/results', '/pro/calendar',
     '/academy/coaches', '/academy/videos', '/contact', '/privacy-policy',
 ];

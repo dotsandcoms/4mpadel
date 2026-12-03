@@ -25,7 +25,7 @@
       "permanent": true
     },
     {
-      "source": "/:page(rankings|calendar).html",
+      "source": "/:page(app|rankings|calendar).html",
       "destination": "/:page",
       "permanent": true
     }
@@ -74,6 +74,10 @@
     {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
+    },
+    {
+      "source": "/app",
+      "destination": "/app.html"
     },
     {
       "source": "/rankings",

@@ -20,7 +20,15 @@ export default defineConfig({
       sourcemaps: { filesToDeleteAfterUpload: ['./dist/**/*.map'] },
     }),
   ],
-  build: { sourcemap: uploadSentrySourceMaps ? 'hidden' : false },
+  build: {
+    sourcemap: uploadSentrySourceMaps ? 'hidden' : false,
+    rollupOptions: {
+      input: {
+        index: path.resolve(projectDirectory, 'index.html'),
+        app: path.resolve(projectDirectory, 'src/features/app-landing/app.html'),
+      },
+    },
+  },
   // Shared API helpers also serve the native app. Web builds must not load
   // Expo's tsconfig or require mobile dependencies to transpile those files.
   esbuild: { tsconfigRaw: '{}' },
