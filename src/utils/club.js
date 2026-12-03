@@ -157,6 +157,27 @@ export async function fetchPublishedClubs() {
     return data || [];
 }
 
+/** Clubs without an owner or admin, using the public membership view. */
+export async function fetchUnclaimedClubs(signal) {
+    const pageSize = 200;
+    const clubs = [];
+    for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase
+            .from('clubs')
+            .select('id, name, short_name, city, province, logo_url, management:club_members_public()')
+            .in('status', CLAIMABLE_CLUB_STATUSES)
+            .in('management.role', ['owner', 'admin'])
+            .is('management', null)
+            .order('name')
+            .order('id')
+            .range(offset, offset + pageSize - 1)
+            .abortSignal(signal);
+        if (error) throw error;
+        clubs.push(...data);
+        if (data.length < pageSize) return clubs;
+    }
+}
+
 /**
  * Organisations linked to a club.
  * @param {string} clubId

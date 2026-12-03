@@ -215,6 +215,122 @@ html:has(.landing-registration-overlay) {
   opacity: 1;
 }
 
+.landing-club-lookup-intro {
+  max-width: 51ch;
+}
+
+.landing-club-lookup-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .75rem;
+  margin-block: 1.125rem;
+}
+
+.landing-club-lookup-search {
+  display: grid;
+  flex: 1 1 16rem;
+  min-width: 0;
+  gap: .25rem;
+  font-size: .875rem;
+  font-weight: 750;
+}
+
+.landing-club-lookup-search input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding-inline: .75rem;
+  border: 1px solid;
+  border-radius: .5rem;
+  font-weight: 400;
+}
+
+.landing-club-lookup-new,
+.landing-club-lookup-link {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: .5rem;
+  font-size: .875rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.landing-club-lookup-new {
+  padding-inline: .875rem;
+  border-radius: .5rem;
+  background: var(--landing-ink);
+  color: var(--landing-paper);
+}
+
+.landing-club-lookup-new:hover {
+  background: #315348;
+}
+
+.landing-club-lookup-link {
+  text-decoration: underline;
+  text-underline-offset: .23em;
+}
+
+.landing-club-lookup-back {
+  margin-bottom: .75rem;
+}
+
+.landing-club-lookup-status {
+  margin-bottom: .5rem;
+  color: var(--landing-muted);
+  font-size: .875rem;
+}
+
+.landing-club-lookup-list {
+  border: 1px solid var(--landing-rule);
+  border-radius: .5rem;
+  background: var(--landing-paper);
+}
+
+.landing-club-lookup-list li + li {
+  border-top: 1px solid var(--landing-rule);
+}
+
+.landing-club-lookup-row {
+  display: flex;
+  width: 100%;
+  min-height: 3.375rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: .625rem;
+  padding: .5rem .75rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.landing-club-lookup-row:hover {
+  background: var(--landing-sage);
+}
+
+.landing-club-lookup-row:focus-visible {
+  outline-offset: -.1875rem;
+}
+
+.landing-club-lookup-row strong {
+  overflow-wrap: anywhere;
+}
+
+.landing-club-lookup-row small {
+  display: block;
+  color: var(--landing-muted);
+  font-size: .8125rem;
+}
+
+.landing-club-lookup-claim {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: .25rem;
+  font-size: .8125rem;
+  font-weight: 750;
+}
+
 /* Places suggestions and Sonner toasts render outside the registration panel. */
 body:has(.landing-registration-overlay) .pac-container {
   border-color: var(--landing-rule) !important;

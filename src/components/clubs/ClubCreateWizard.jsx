@@ -228,6 +228,7 @@ const ClubCreateWizard = ({
     onComplete,
     onOpenExisting,
     onStepChange,
+    onChangeClaim,
     contactEmail = '',
     initialClubClaim = null,
     embedded = false,
@@ -979,10 +980,10 @@ const ClubCreateWizard = ({
                     </div>
                     <button
                         type="button"
-                        onClick={clearClaim}
+                        onClick={onChangeClaim || clearClaim}
                         className="shrink-0 text-[10px] font-black uppercase tracking-wider text-gray-400 hover:text-white"
                     >
-                        Change
+                        {onChangeClaim ? 'Change club' : 'Change'}
                     </button>
                 </div>
             ) : (

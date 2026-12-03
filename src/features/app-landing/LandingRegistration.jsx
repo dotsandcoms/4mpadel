@@ -2,9 +2,9 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MotionConfig } from 'framer-motion';
 import { ArrowRight, Building2, GraduationCap, MapPin, X } from 'lucide-react';
-import ClubCreateWizard from '../../components/clubs/ClubCreateWizard.jsx';
 import RegisterCoachForm from '../../components/RegisterCoachForm.jsx';
 import RegisterOrganisationForm from '../../components/RegisterOrganisationForm.jsx';
+import LandingClubRegistration from './LandingClubRegistration.jsx';
 import whatsappMark from './assets/whatsapp.svg';
 import { getWhatsAppLink } from './whatsapp.js';
 import './landing-registration.css';
@@ -150,7 +150,7 @@ export default function LandingRegistration() {
               <MotionConfig reducedMotion="user">
                 {activeOption.id === 'organisation' && <RegisterOrganisationForm onClose={closeForm} onStepChange={focusForm} />}
                 {activeOption.id === 'coach' && <RegisterCoachForm onClose={closeForm} onStepChange={focusForm} />}
-                {activeOption.id === 'club' && <ClubCreateWizard mode="public" embedded onComplete={closeForm} onStepChange={focusForm} />}
+                {activeOption.id === 'club' && <LandingClubRegistration onComplete={closeForm} onStepChange={focusForm} />}
               </MotionConfig>
             </div>
           </div>
