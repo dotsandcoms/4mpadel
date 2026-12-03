@@ -318,5 +318,37 @@ BEGIN
   PERFORM pg_temp.expect(evidence @> '{"state":"setup","eventType":"club_league","evidence":{"roster":"pending"}}'::jsonb,
     'a private native draft reports Club League setup without public roster evidence');
 END $$;
+-- The native Club League registration fixture verifies which writes can create
+-- an invitation. This test uses the installed queue and delivery preferences.
+CREATE TABLE private.native_club_signup_requests (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),event_id bigint,round_number integer,partner_id bigint,status text
+);
+ALTER TABLE public.push_outbox ADD COLUMN IF NOT EXISTS obsolete boolean NOT NULL DEFAULT false;
+\ir ../supabase/migrations/20261203081000_native_club_league_invitation_push.sql
+INSERT INTO private.native_club_signup_requests(event_id,round_number,partner_id,status) VALUES
+  (108,2,2,'invited'),(108,2,5,'invited'),(108,2,7,'invited'),(108,2,4,'pending');
+SELECT pg_temp.expect(
+  (SELECT count(*)=2 AND count(*) FILTER (WHERE email='bob@example.test' AND status='pending')=1
+    AND count(*) FILTER (WHERE email='erin@example.test' AND status='skipped')=1
+    AND bool_and(path='/events/108?tab=Overview' AND data @> '{"eventId":"108","round":2}'::jsonb)
+   FROM public.push_outbox WHERE type='partner_invite'),
+  'an exact Club League invitation is queued once for its approved partner and respects push preferences'
+);
+WITH claimed AS MATERIALIZED (
+  SELECT * FROM public.claim_push_deliveries(ARRAY['bob@example.test','erin@example.test'])
+)
+SELECT pg_temp.expect(
+  (SELECT count(*)=1 AND bool_and(o.email='bob@example.test' AND c.status='processing' AND t.token='ExponentPushToken[2]')
+   FROM claimed c JOIN public.push_outbox o ON o.id=c.outbox_id
+   JOIN public.player_push_tokens t ON t.id=c.token_id WHERE o.type='partner_invite'),
+  'the dispatch worker claims the invitation for the opted-in partner device'
+);
+SELECT public.enqueue_push('bob@example.test','partner_invite','Tournament invitation','Generic invite','/events/101','{}');
+UPDATE private.native_club_signup_requests SET status='pending' WHERE partner_id=2;
+SELECT pg_temp.expect((SELECT
+  count(*) FILTER (WHERE title='Club League partner invitation' AND obsolete)=1
+    AND count(*) FILTER (WHERE title='Tournament invitation' AND NOT obsolete)=1
+  FROM public.push_outbox WHERE type='partner_invite'),
+  'resolving an invitation supersedes only its exact queued notice, independent of ordinary partner pushes');
 SELECT 'Push broadcast integration checks passed' AS result;
 ROLLBACK;

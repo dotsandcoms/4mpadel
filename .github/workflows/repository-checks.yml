@@ -221,6 +221,8 @@ jobs:
           psql -X -q -d fourm_native_club_score_confirmations_test -f tests/nativeClubLeagueScoreConfirmations.sql
           createdb fourm_native_club_time_proposals_test
           psql -X -q -d fourm_native_club_time_proposals_test -f tests/nativeClubLeagueTimeProposals.sql
+          createdb fourm_native_club_league_registration_test
+          psql -X -q -d fourm_native_club_league_registration_test -f tests/nativeClubLeagueRegistration.sql
           createdb fourm_club_league_calendar_delete_test
           psql -X -q -d fourm_club_league_calendar_delete_test -f tests/nativeClubLeagueCalendarDeletion.sql
       - name: Verify public SAPA Main ranking editions and publication authority

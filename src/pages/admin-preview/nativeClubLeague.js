@@ -91,6 +91,137 @@ export async function discoverAdminLeague(context) {
 const fixtureRows = round => round.pools.flatMap(pool => pool.fixtures);
 const scoreReportsChanged = () => new Error('The Club League changed. Refresh the round to show current score reports.', { cause: 'club-season-changed' });
 const endpointUnavailable = error => ['PGRST202', '42883'].includes(error?.code);
+const signupChanged = () => new Error('The saved Club League or its registration requests changed. Refresh before continuing.', { cause: 'club-signup-changed' });
+const signupStatuses = ['invited', 'pending', 'approved', 'declined', 'withdrawn'];
+export const clubRequestName = request => request.players.map(player => player.name).join(' / ');
+
+function checkedClubSignup(data, season, revision = season.revision) {
+  const round = season.rounds.at(-1)?.number ?? 1;
+  if (data?.eventId !== season.eventId || !Number.isSafeInteger(data.seasonRevision)
+      || !Number.isSafeInteger(data.signupRevision) || data.signupRevision < 0
+      || typeof data.configured !== 'boolean' || typeof data.open !== 'boolean' || typeof data.editable !== 'boolean'
+      || (data.configured ? data.signupRevision < 1 || ![1, 2].includes(data.entrySize)
+        : data.signupRevision !== 0 || data.entrySize !== null || data.open)
+      || !Array.isArray(data.requests) || (!data.configured && data.requests.length > 0)) {
+    throw new Error('The Club League registration list could not be verified.');
+  }
+  if (data.round !== round || data.seasonRevision !== revision) throw signupChanged();
+  const seen = new Set(), activePlayers = new Set();
+  for (const request of data.requests) {
+    if (!validUuid(request?.id) || seen.has(request.id) || !Number.isSafeInteger(request.revision) || request.revision < 1
+        || !signupStatuses.includes(request.status) || !playerId(request.inviterId) || !Array.isArray(request.players)
+        || request.players.length < 1 || request.players.length > data.entrySize
+        || request.players.some(player => !playerId(player?.id) || !named(player.name))
+        || new Set(request.players.map(player => player.id)).size !== request.players.length
+        || !request.players.some(player => player.id === request.inviterId)
+        || (request.status === 'invited' && request.players.length !== 2)
+        || (request.status === 'approved' && request.players.length !== data.entrySize)) {
+      throw new Error('A Club League registration request could not be verified.');
+    }
+    seen.add(request.id);
+    if (['invited', 'pending', 'approved'].includes(request.status)) {
+      for (const player of request.players) {
+        if (activePlayers.has(player.id)) throw new Error('A player already has a request for this round.');
+        activePlayers.add(player.id);
+      }
+    }
+  }
+  return data;
+}
+
+export async function loadClubRegistration(context, season) {
+  const check = await verifyNativeLeagueActor(context);
+  const { client, event, signal } = context;
+  if (season.eventId !== String(event.id)) throw signupChanged();
+  let request = client.rpc('get_native_club_league_registration', { p_event: event.id });
+  if (signal) request = request.abortSignal(signal);
+  const { data, error } = await request;
+  check();
+  if (endpointUnavailable(error)) return null;
+  if (error?.code === '40001') throw signupChanged();
+  if (error) throw new Error(error.message || 'Club League registration could not be loaded.');
+  return checkedClubSignup(data, season);
+}
+
+const registrationPlayerIds = entry => entry.players.map(player => player.id).sort();
+
+function verifiesClubRegistrationChange(saved, previous, action, payload) {
+  if (action === 'configure') return saved.configured && saved.open === payload.open && saved.entrySize === payload.entrySize;
+  const request = saved.requests.find(item => item.id === payload.id);
+  const original = previous.requests.find(item => item.id === payload.id);
+  if (request?.revision !== payload.revision + 1 || original?.revision !== payload.revision
+      || request.inviterId !== original.inviterId) return false;
+  if (action === 'approve' || action === 'decline') return request.status === (action === 'approve' ? 'approved' : 'declined')
+    && same(registrationPlayerIds(request), registrationPlayerIds(original));
+  if (action !== 'pair' || request.status !== 'pending') return false;
+  const partner = previous.requests.find(item => item.id === payload.partnerRequestId);
+  return partner?.revision === payload.partnerRevision
+    && same(registrationPlayerIds(request), [original, partner].flatMap(registrationPlayerIds).sort())
+    && !saved.requests.some(item => item.id === partner.id);
+}
+
+export async function saveClubRegistration(context, season, signup, action, payload, onAttempt) {
+  const check = await verifyNativeLeagueActor(context);
+  const { client, event } = context;
+  if (!signup?.editable || signup.eventId !== String(event.id) || signup.seasonRevision !== season.revision
+      || signup.round !== (season.rounds.at(-1)?.number ?? 1) || !['configure', 'approve', 'decline', 'pair'].includes(action)) {
+    throw signupChanged();
+  }
+  onAttempt();
+  const { data, error } = await client.rpc('manage_native_club_league_registration', {
+    p_event: event.id, p_round: signup.round, p_expected_season_revision: season.revision,
+    p_expected_signup_revision: signup.signupRevision, p_action: action, p_data: payload,
+  });
+  check();
+  if (error?.code === '40001') throw signupChanged();
+  if (error) throw new Error(error.message || 'The registration change could not be confirmed.');
+  const claiming = season.revision === 0 && action === 'configure';
+  const expectedSeasonRevision = claiming ? 1 : season.revision;
+  const receipt = checkedClubSignup(data, season, expectedSeasonRevision);
+  if (receipt.signupRevision !== signup.signupRevision + Number(action === 'configure')
+      || !verifiesClubRegistrationChange(receipt, signup, action, payload)) {
+    throw new Error('The registration change receipt could not be verified.');
+  }
+  if (!claiming) return { receipt, season };
+  const { season: claimed } = await loadClubLeague(context);
+  const initial = claimed?.rounds[0];
+  if (claimed?.revision !== expectedSeasonRevision || initial?.number !== 1 || initial.state !== 'draft' || initial.pools.length) {
+    throw new Error('The first private Club League round could not be verified.');
+  }
+  return { receipt, season: claimed };
+}
+
+export function clubRegistrationPlacements(signup, pools) {
+  const existing = pools.flatMap(pool => pool.entries.map(entry => ({ playerIds: registrationPlayerIds(entry), pool })));
+  return (signup?.requests ?? []).filter(request => request.status === 'approved').map(request => {
+    const ids = registrationPlayerIds(request);
+    const exact = existing.find(entry => same(entry.playerIds, ids));
+    return { request, pool: exact?.pool, conflict: !exact && existing.some(entry => entry.playerIds.some(id => ids.includes(id))) };
+  });
+}
+
+export function clubSignupBlocker(signup, savedPools) {
+  if (!signup?.configured) return '';
+  if (signup.open) return 'Close registration before generating fixtures.';
+  if (signup.requests.some(request => ['invited', 'pending'].includes(request.status))) return 'Resolve the remaining registration requests before generating fixtures.';
+  if (clubRegistrationPlacements(signup, savedPools).some(item => !item.pool)) return 'Save every approved entry in a pool before generating fixtures.';
+  return '';
+}
+
+export async function refreshClubRegistration(context, before, preserveDraft) {
+  const { season } = await loadClubLeague(context);
+  if (!season) throw new Error('The saved Club League could not be refreshed.');
+  const oldRound = before.rounds.at(-1);
+  const round = season.rounds.at(-1);
+  if (preserveDraft && ((oldRound?.number ?? 1) !== (round?.number ?? 1)
+      || (round?.state ?? 'draft') !== 'draft' || !same(oldRound?.pools ?? [], round?.pools ?? [])
+      || before.promoteCount !== season.promoteCount)) {
+    throw new Error('The saved pool setup changed. Discard your local draft before loading the new setup.');
+  }
+  const receipt = await loadClubRegistration(context, season);
+  if (!receipt) throw new Error('The registration list could not be refreshed.');
+  return { receipt, season };
+}
 const pendingReport = report => validUuid(report?.id) && validUuid(report.fixtureId)
   && Number.isSafeInteger(report.revision) && report.revision >= 1 && report.status === 'pending'
   && named(report.playerName) && getTeamLeagueGameResult(report.sets);

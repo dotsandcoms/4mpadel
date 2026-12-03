@@ -226,7 +226,13 @@ An official booking change, result, or completed round closes the proposal. The 
 
 The full suites passed 1,495 web tests and 947 app tests. The website and New Admin built from the Vercel upload inputs, and Expo generated iOS and Android bundles. The local Nationals-scale rehearsal finished 113 scheduled and scored matches and allocated 94 Major awards. Broadcast audience and delivery receipt fixtures also passed.
 
-Self-service Club League entry requests remain cutover work.
+### Self-service Club League entries
+
+Organisers can open registration for a draft round from Club League → Registration, before adding the first pool. Players can request a singles place, invite a doubles partner, or ask the organiser to pair them with another player. The invited partner can accept or decline from the event page. The organiser reviews requests, can pair two players looking for partners, and adds approved singles or pairs to the selected pool. The round checks that registration is closed and every approved entry has its exact players in a saved pool before generating fixtures. The next round keeps the promoted roster and can open its own intake. [RankedIn Club League entry workflow](https://rankedin.ladesk.com/672363-563-How-to-Join-Club-League)
+
+Partner invitations use the existing push preference and delivery queue. Their destination is the exact event overview. Resolving an invitation supersedes its queued notice. The entry request itself is free to submit, and the existing checkout remains available for saved balances. Collecting fees for newly approved Club League entries remains cutover work.
+
+The local rehearsal verified exact partner identity, competing requests, stale organiser reviews, roster placement, compatibility with saved payments, and the queued invitation for a device with partner pushes enabled. All 1,499 web tests and 948 app tests passed. The website and New Admin built from the Vercel upload inputs, and Expo produced iOS and Android bundles. The Nationals fixture again reached 113 scheduled and scored matches and 94 simulated Major awards. The Event Manager header reports standard booking totals. The Club League Registration stage shows league requests and placements.
 
 ## Open work before cutover
 

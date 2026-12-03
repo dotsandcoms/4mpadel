@@ -67,6 +67,7 @@ import { isConfirmedClubScorePublished } from '../../mobile/src/lib/club-league-
 import { clubLeagueCalendarScope, clubLeagueHasFixture, clubLeagueSelection, isRankedinClubLeague, publicNativeClubLeagueEventId, readPublicClubLeagueRound, readPublicNativeClubLeague } from '../../mobile/src/lib/club-league-publication.ts';
 import { eventCompetitionTab, publicTeamLeagueEventId, readPublicNativeTeamLeague } from '../utils/publicNativeTeamLeague.js';
 import TeamLeagueRegistration from '../components/TeamLeagueRegistration.jsx';
+import ClubLeagueRegistration from '../components/ClubLeagueRegistration.jsx';
 import { readTeamLeagueRegistration } from '../utils/teamLeagueRegistration.js';
 import { divisionRankingSource, resolvePlayerRanking } from '../utils/playerRankingSelection';
 import { addPublicPlayerPaymentStatuses, directPaidDivisions, publicPlayerPaymentLabel } from '../utils/publicPlayerPayment';
@@ -4395,11 +4396,8 @@ const EventDetails = () => {
 
                             {currentTab === 'overview' && (
                                 <div className="flex flex-col gap-6">
-                                    {clubRegistration && <section id="league-registration" tabIndex={-1}
-                                        className="scroll-mt-28 space-y-1 rounded-2xl border border-slate-200 bg-white p-4">
-                                        <h2 className="font-semibold text-slate-950">Club League registration</h2>
-                                        <p className="text-sm text-slate-700">Contact the organiser about entries.</p>
-                                    </section>}
+                                    {clubRegistration && <ClubLeagueRegistration client={supabase} eventId={signupReceipt.eventId}
+                                        actorId={leagueActorId} onSignIn={promptMembersOnly} onChange={dispatchScheduleChanged} />}
                                     {!nativeClub && leagueRegistration && <TeamLeagueRegistration client={supabase} registration={leagueRegistration}
                                         actorId={leagueActorId} onSignIn={promptMembersOnly} onChange={dispatchScheduleChanged} />}
                                     {currentLeagueRegistration?.status === 'error' && <div id="league-registration" tabIndex={-1}

@@ -8,6 +8,7 @@ import { TournamentDraw } from '@/components/events/tournament-draw';
 import { ClubLeagueRoundView } from '@/components/events/club-league-round';
 import { NativeTeamLeague } from '@/components/events/native-team-league';
 import { TeamLeagueRegistration } from '@/components/events/team-league-registration';
+import { ClubLeagueRegistration } from '@/components/events/club-league-registration';
 import { addToCalendar } from '@/lib/device-calendar';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -306,7 +307,7 @@ function EventContent() {
             <TeamLeagueRegistration key={teamRegistration.eventId} registration={teamRegistration} published={Boolean(league)} />
           </View>}
           {clubRegistration && <View ref={signupAnchor} collapsable={false} onLayout={revealSignup}>
-            <Notice title="Club League registration">Contact the organiser about entries.</Notice>
+            <ClubLeagueRegistration eventId={String(event.id)} refreshKey={request.current} />
           </View>}
           {leagueSignup?.kind === 'unavailable' && <Notice title="League registration unavailable" onRetry={load}>Pull down or retry to check registration.</Notice>}
           {allowNewRegistration && event.registration_access === 'code' && state === 'open' && !registrations.length && <View style={{ padding: 16, borderRadius: 16, backgroundColor: '#fff7ed', borderColor: '#fed7aa', borderWidth: 1, gap: 18 }}>

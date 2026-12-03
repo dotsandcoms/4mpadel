@@ -217,6 +217,14 @@ test('the public event route opens team registration and pooled fixtures, and ke
                             if (payload.p_event === '67') window.clubTeamRegistrationRequested = true;
                             return { data:{ eventId:payload.p_event, status:'none', teamId:null, revision:0, ...window.myLeagueRequest } };
                         }
+                        if (name === 'get_public_native_club_league_registration') {
+                            return { data: payload.p_event === '67' ? window.clubSignup ?? null : null };
+                        }
+                        if (name === 'get_my_native_club_league_registration') {
+                            return { data: payload.p_event === '67' ? {
+                                eventId:'67', round:1, signupRevision:1, playerId:'17', rostered:false, request:null,
+                            } : null };
+                        }
                         return { data:null };
                     }
                 };
@@ -276,5 +284,15 @@ test('the public event route opens team registration and pooled fixtures, and ke
     assert.equal(await page.$('[data-division-bookings="67"]'), null);
     await page.$eval('a[href="/events/67"]', link => link.click());
     await page.waitForFunction(() => window.paidFromEvent === 67, { polling: 50 });
+    assert.equal(await page.$eval('[data-division-bookings="67"]', element => element.textContent), 'Existing bookings');
+
+    await page.evaluate(() => {
+        window.clubSignup = { eventId: '67', round: 1, entrySize: 1, open: true };
+    });
+    await page.$eval('a[href="/events/66"]', link => link.click());
+    await page.waitForSelector('[data-division-bookings="66"]');
+    await page.$eval('a[href="/events/67?section=signup"]', link => link.click());
+    await page.waitForFunction(() => document.activeElement?.id === 'league-registration'
+        && document.activeElement.textContent.includes('Request a singles place'), { polling: 50 });
     assert.equal(await page.$eval('[data-division-bookings="67"]', element => element.textContent), 'Existing bookings');
 });

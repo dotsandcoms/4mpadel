@@ -393,6 +393,7 @@ test('a claimed Club League receipt closes native signup without creating a Team
   const eventScreen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
   assert.match(eventScreen, /const isClubLeague = !!nativeClub \|\| clubRegistration/);
   assert.match(eventScreen, /clubRegistration \? 'Club League round awaiting publication'/);
+  assert.match(eventScreen, /clubRegistration && <View[^>]+onLayout=\{revealSignup\}>\s+<ClubLeagueRegistration eventId=\{String\(event.id\)\}/);
 });
 
 test('a team request and a pending withdrawal use the exact event, revision and team', async () => {
@@ -618,6 +619,197 @@ test('native team signup uses a compact searchable picker and requires a current
   assert.ok(view.text(last.name));
   assert.equal(view.pick, undefined);
 });
+
+test('native Club signup reviews exact doubles players and keeps pending requests scoped', async () => {
+  const api = load('src/lib/club-league-registration.ts');
+  const eventId = '615';
+  const alice = { id: '101', name: 'Alice' };
+  const partner = { id: '202', name: 'Jamie Smith' };
+  const mate = { id: '203', name: 'Jamie Smith' };
+  const registration = { eventId, round: 1, entrySize: 1, open: true };
+  let actor = null, authChange, publicConfig = registration, request = null, stale = false, deferredSearch;
+  let refreshKey = 0;
+  const lookups = [], searches = [], writes = [], navigation = [];
+  const viewHost = nativeHookHost();
+  let formHost = nativeHookHost(), selected = viewHost.hooks;
+  const hooks = Object.fromEntries(Object.keys(selected).map(name => [name, (...args) => selected[name](...args)]));
+  const { ClubLeagueRegistration } = load('src/components/events/club-league-registration.tsx', {
+    react: hooks,
+    'react/jsx-runtime': { jsx: nativeJsx, jsxs: nativeJsx, Fragment: 'Fragment' },
+    'react-native': { View: 'View', TextInput: 'TextInput', Pressable: 'Pressable', ActivityIndicator: 'Spinner', StyleSheet: { create: rules => rules } },
+    'expo-router': { useFocusEffect: fn => hooks.useEffect(fn, [fn]), useRouter: () => ({ push: path => navigation.push(path) }) },
+    '@/lib/supabase': { supabase: { auth: {
+      getSession: async () => ({ data: { session: actor && { user: { id: actor } } } }),
+      onAuthStateChange: fn => {
+        authChange = id => { actor = id; fn('AUTH', id && { user: { id } }); };
+        return { data: { subscription: { unsubscribe() {} } } };
+      },
+    } } },
+    '@/lib/club-league-registration': {
+      ...api,
+      readPublicClubRegistration: async (_client, event, signal) => {
+        assert.equal(event, eventId);
+        assert.equal(signal.aborted, false);
+        return publicConfig;
+      },
+      readMyClubRegistration: async (_client, event, session, signal) => {
+        lookups.push({ event, session, signal });
+        return { eventId: event, round: publicConfig.round, signupRevision: 3, playerId: session,
+          rostered: false, request: request?.players.some(player => player.id === session) ? request : null };
+      },
+      findClubRegistrationPartners: async (_client, config, session, name, signal) => {
+        searches.push({ eventId: config.eventId, round: config.round, session, name, signal });
+        if (name === 'Delayed') return new Promise(resolve => { deferredSearch = resolve; });
+        return [partner, mate];
+      },
+      saveClubRegistration: async (_client, config, receipt, session, action, partnerId, signal) => {
+        writes.push({ eventId: config.eventId, round: config.round, signupRevision: receipt.signupRevision,
+          session, request: receipt.request?.id ?? null, revision: receipt.request?.revision ?? 0, action, partnerId });
+        assert.equal(signal.aborted, false);
+        if (stale) throw new Error('Your request or round changed. Reload your request and review it again.');
+        const status = { request: partnerId ? 'invited' : 'pending', accept: 'pending', decline: 'declined', withdraw: 'withdrawn' }[action];
+        request = action === 'request' ? {
+          id: 'entry-' + writes.length, revision: 1, status, inviterId: session,
+          players: [alice, ...[partner, mate].filter(player => player.id === partnerId)],
+        } : { ...request, status, revision: request.revision + 1 };
+        return { ...receipt, request };
+      },
+    },
+    '@/theme/tokens': { lightBrand: {} },
+    './event-ui': { ActionButton: 'ActionButton' },
+    './website-ui': { EventText: 'Text' },
+  });
+
+  const screen = async () => {
+    selected = viewHost.hooks;
+    return viewHost.render(() => ClubLeagueRegistration({ eventId, refreshKey }));
+  };
+  const form = async () => {
+    const tree = await screen();
+    const content = tree.props.children[1]?.props.children?.[1];
+    if (content?.type?.name !== 'ClubSignupRequest') return tree;
+    selected = formHost.hooks;
+    return formHost.render(() => content.type(content.props));
+  };
+  const resetForm = () => {
+    formHost.unmount();
+    formHost = nativeHookHost();
+  };
+  const account = async id => {
+    authChange(id);
+    resetForm();
+    await flushNativeEffects();
+    return form();
+  };
+  const button = (tree, label) => find(tree, 'ActionButton', props => props.label === label);
+  const text = (tree, value) => find(tree, 'Text', props => props.children === value);
+  const checkPress = async (tree, label) => {
+    assert.ok(button(tree, label), label);
+    button(tree, label).onPress();
+    await flushNativeEffects();
+    return form();
+  };
+
+  let tree = await screen();
+  assert.equal(lookups.length, 0);
+  button(tree, 'Sign in to enter').onPress();
+  assert.deepEqual(navigation, ['/(auth)/sign-in']);
+  tree = await account(alice.id);
+  tree = await checkPress(tree, 'Request to enter singles');
+  assert.ok(text(tree, 'Awaiting organiser review.'));
+  assert.deepEqual(writes[0], { eventId, round: 1, signupRevision: 3, session: alice.id, request: null, revision: 0, action: 'request', partnerId: null });
+  tree = await checkPress(tree, 'Withdraw request');
+  assert.equal(writes.length, 1);
+  tree = await checkPress(tree, 'Confirm withdrawal');
+  assert.ok(text(tree, 'This entry request was withdrawn.'));
+
+  publicConfig = { ...registration, round: 2, entrySize: 2 };
+  request = null;
+  await account(null);
+  tree = await account(alice.id);
+  const input = tree => find(tree, 'TextInput', props => props.accessibilityLabel === 'Search doubles partners by name');
+  assert.equal(button(tree, 'Find a partner').disabled, true);
+  input(tree).onChangeText('Jamie');
+  tree = await form();
+  tree = await checkPress(tree, 'Find a partner');
+  assert.deepEqual([searches[0].eventId, searches[0].round, searches[0].session, searches[0].name], [eventId, 2, alice.id, 'Jamie']);
+  const select = find(tree, 'Pressable', props => props.accessibilityLabel === 'Select Jamie Smith, 4M player 202');
+  select.onPress();
+  tree = await form();
+  assert.ok(text(tree, 'Review doubles invitation'));
+  assert.ok(text(tree, '4M player 202'));
+  assert.ok(text(tree, partner.name));
+  assert.equal(writes.length, 2);
+  tree = await checkPress(tree, 'Send doubles invitation');
+  assert.equal(writes.at(-1).partnerId, partner.id);
+  assert.ok(text(tree, 'Waiting for your partner to accept.'));
+
+  publicConfig = { ...publicConfig, open: false };
+  const invitation = request;
+  tree = await account(partner.id);
+  assert.ok(text(tree, 'You’ve been invited to play doubles.'));
+  assert.ok(text(tree, alice.name));
+  assert.equal(button(tree, 'Request without a partner'), undefined);
+  stale = true;
+  tree = await checkPress(tree, 'Accept invitation');
+  assert.equal(button(tree, 'Accept invitation'), undefined);
+  assert.ok(text(tree, 'Your request or round changed. Reload your request and review it again.'));
+  stale = false;
+  request = { ...invitation, revision: 2 };
+  button(tree, 'Reload your request').onPress();
+  resetForm();
+  tree = await form();
+  tree = await checkPress(tree, 'Decline invitation');
+  assert.ok(text(tree, 'Decline this invitation?'));
+  tree = await checkPress(tree, 'Cancel review');
+  tree = await checkPress(tree, 'Accept invitation');
+  assert.deepEqual(writes.at(-1), { eventId, round: 2, signupRevision: 3, session: partner.id, request: invitation.id, revision: 2, action: 'accept', partnerId: null });
+  assert.ok(text(tree, 'Awaiting organiser review.'));
+  request = { ...request, status: 'approved', revision: 4 };
+  refreshKey += 1;
+  resetForm();
+  tree = await form();
+  assert.ok(text(tree, 'Approved. The organiser will place you in a pool.'));
+
+  request = { ...invitation, revision: 3 };
+  refreshKey += 1;
+  resetForm();
+  tree = await form();
+  tree = await checkPress(tree, 'Decline invitation');
+  tree = await checkPress(tree, 'Confirm decline');
+  assert.deepEqual(writes.at(-1), { eventId, round: 2, signupRevision: 3, session: partner.id, request: invitation.id, revision: 3, action: 'decline', partnerId: null });
+  assert.ok(text(tree, 'This entry request was declined.'));
+
+  publicConfig = { ...publicConfig, open: true, round: 3 };
+  request = null;
+  tree = await account(alice.id);
+  input(tree).onChangeText('Delayed');
+  tree = await form();
+  await checkPress(tree, 'Find a partner');
+  const scope = lookups.at(-1).signal;
+  const lastSearch = searches.at(-1).signal;
+  await account(null);
+  assert.equal(scope.aborted, true);
+  assert.equal(lastSearch.aborted, true);
+  deferredSearch([partner]);
+  await flushNativeEffects();
+  tree = await account(alice.id);
+  assert.equal(find(tree, 'Pressable', () => true), undefined);
+  tree = await checkPress(tree, 'Request without a partner');
+  tree = await checkPress(tree, 'Send entry request');
+  assert.equal(writes.at(-1).partnerId, null);
+  assert.ok(text(tree, 'The organiser will help find a partner.'));
+
+  publicConfig = null;
+  await account(null);
+  const before = lookups.length;
+  tree = await account(alice.id);
+  assert.equal(lookups.length, before);
+  assert.ok(text(tree, 'Contact the organiser about entries.'));
+  assert.equal(button(tree, 'Request to enter singles'), undefined);
+  viewHost.unmount();
+});
+
 
 test('native captain reviews and reloads an exact fixture, with read-only scores and account isolation', async () => {
   const screen = nativeHookHost(), form = nativeHookHost();

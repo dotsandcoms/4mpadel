@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import EventPlayerSearch from './EventPlayerSearch.jsx';
+import NativeClubLeagueRegistration from './NativeClubLeagueRegistration.jsx';
 import { findTeamLeaguePlayers, leagueScheduleRow } from './nativeTeamLeague.js';
-import { bookClubTimeProposal, fillClubBookings, loadClubScoreSubmissions, loadClubTimeProposals, reviewClubBookings, reviewClubProposedBooking, reviewClubScore,
-  reviewClubScoreSubmission, reviewClubSetup, saveClubLeague } from './nativeClubLeague.js';
+import { bookClubTimeProposal, clubRequestName, clubSignupBlocker, fillClubBookings, loadClubRegistration, loadClubScoreSubmissions, loadClubTimeProposals,
+  refreshClubRegistration, reviewClubBookings, reviewClubProposedBooking, reviewClubScore,
+  reviewClubScoreSubmission, reviewClubSetup, saveClubLeague, saveClubRegistration } from './nativeClubLeague.js';
 import { useEventOperation } from './useEventOperation.js';
 import './NativeTeamLeagueWorkspace.css';
 import './NativeClubLeagueWorkspace.css';
 
-const titles = { setup: 'Pools & players', fixtures: 'Fixtures & schedule', results: 'Results & standings' };
+const titles = { setup: 'Pools & players', registration: 'Registration', fixtures: 'Fixtures & schedule', results: 'Results & standings' };
 const statusNames = { draft: 'Private draft', published: 'Published', completed: 'Completed' };
 const southAfricaTime = new Intl.DateTimeFormat('en-ZA', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg',
@@ -84,7 +86,7 @@ function PoolEditor({ pool, pools, update, remove, context, size }) {
   </div>;
 }
 
-function ClubSetup({ season, round, pools, setPools, size, setSize, promote, setPromote, dirty, editable, context, selected, onSelect, review, onNext }) {
+function ClubSetup({ season, round, pools, setPools, size, setSize, promote, setPromote, dirty, editable, context, selected, onSelect, review, onNext, signupSize, notice }) {
   const [error, setError] = useState('');
   const pool = pools.find(item => item.id === selected) ?? pools[0];
   const entryCount = pools.reduce((total, item) => total + item.entries.length, 0);
@@ -100,7 +102,7 @@ function ClubSetup({ season, round, pools, setPools, size, setSize, promote, set
   return <section className="ap-section ap-league-panel" aria-label="Pools and players">
     <header><div><h3>Pools and players</h3><p>{editable ? 'Add players from the 4M directory. Each entry plays every other entry in its pool.' : `Saved entries for round ${round.number}.`}</p></div></header>
     {editable && <div className="ap-league-grid">
-      <label>Entry format<select value={size} disabled={entryCount > 0} onChange={event => setSize(Number(event.target.value))}>
+      <label>Entry format<select value={size} disabled={entryCount > 0 || Boolean(signupSize)} onChange={event => setSize(Number(event.target.value))}>
         <option value={2}>Doubles</option><option value={1}>Singles</option>
       </select></label>
       <label>Promotion and relegation<select value={promote} onChange={event => { setPromote(event.target.value); setError(''); }}>
@@ -108,6 +110,7 @@ function ClubSetup({ season, round, pools, setPools, size, setSize, promote, set
         {[1, 2, 3].map(count => <option key={count} value={count}>{count} {count === 1 ? 'entry moves' : 'entries move'} between adjacent pools</option>)}
       </select></label>
     </div>}
+    {notice && <p role="status">{notice}</p>}
     <div className="ap-club-pool-layout">
       <PoolSelector pools={pools} selected={pool?.id} onSelect={onSelect} addPool={editable && round.number === 1 ? () => {
         const id = crypto.randomUUID();
@@ -187,7 +190,8 @@ function ClubTimeProposals({ context, season, round, review, onReload }) {
   </section>;
 }
 
-function ClubFixtures({ context, season, round, event, rows, setRows, dirty, setupDirty, current, pool, onSelect, review, onSetup, onReload }) {
+function ClubFixtures({ context, season, round, event, rows, setRows, dirty, setupDirty, current, pool,
+  onSelect, review, onSetup, onReload, signupBlocker, onSignup }) {
   const [error, setError] = useState('');
   const allFixtures = fixturesOf(round), hasFixtures = allFixtures.length > 0;
   const editable = current && round.state !== 'completed';
@@ -220,6 +224,7 @@ function ClubFixtures({ context, season, round, event, rows, setRows, dirty, set
     {current && round.state === 'published' && <ClubTimeProposals context={context} season={season} round={round}
       review={review} onReload={onReload}/>}
     {setupDirty && <p>Review and save pool setup before generating fixtures.</p>}
+    {roundDraft && !hasFixtures && signupBlocker && <p>{signupBlocker}</p>}
     {hasFixtures && <div className="ap-club-pool-layout">
       <PoolSelector pools={round.pools} selected={pool?.id} onSelect={onSelect}/>
       <div className="ap-club-work-area">
@@ -250,7 +255,8 @@ function ClubFixtures({ context, season, round, event, rows, setRows, dirty, set
     {error && <p role="alert">{error}</p>}
     {roundDraft && hasFixtures && !canPublish && <p>Make the approved event public in Calendar to publish this round.</p>}
     <footer>
-      {roundDraft && !hasFixtures && (round.pools.length && !setupDirty ? <button type="button" className="ap-primary" onClick={() =>
+      {roundDraft && !hasFixtures && (signupBlocker ? <button type="button" className="ap-secondary" onClick={onSignup}>Review registration</button>
+        : round.pools.length && !setupDirty ? <button type="button" className="ap-primary" onClick={() =>
         review({ action: 'generate', title: 'Generate fixtures', detail: 'Create private fixtures for every pairing in the saved pools.' })}>Generate fixtures</button>
         : <button type="button" className="ap-secondary" onClick={onSetup}>Go to pool setup</button>)}
       {editable && dirty && <button type="button" className="ap-primary" onClick={reviewSchedule}>Review bookings</button>}
@@ -359,12 +365,27 @@ function ClubReview({ context, session, season, review, onSaved, onClose }) {
   });
   const [validated, setValidated] = useState(null), [validation, setValidation] = useState('');
   const [decision, setDecision] = useState(null);
+  const [partner, setPartner] = useState('');
   const { bindDialog, busy, error, result, close, run } = useEventOperation({
-    ...context, session, onSaved: value => { saved.current = true; onSaved(value, review.action, review.proposal?.fixtureId); },
+    ...context, session, onSaved: value => { saved.current = true; onSaved(value, review); },
     onClose: change => onClose(change.refresh && !saved.current),
   });
   function submit(event) {
     event.preventDefault();
+    if (review.action === 'refresh_registration') {
+      run(({ isCurrent }) => refreshClubRegistration({ ...context, isCurrent }, season, review.preserveDraft));
+      return;
+    }
+    if (review.signupAction) {
+      let data = review.data;
+      if (review.signupAction === 'pair') {
+        const selected = review.partners.find(request => request.id === partner);
+        if (!selected) return;
+        data = { ...data, partnerRequestId: selected.id, partnerRevision: selected.revision };
+      }
+      run(({ isCurrent, onAttempt }) => saveClubRegistration({ ...context, isCurrent }, season, review.signupReceipt, review.signupAction, data, onAttempt));
+      return;
+    }
     if (review.submission) {
       reviewReport('approve');
       return;
@@ -389,7 +410,8 @@ function ClubReview({ context, session, season, review, onSaved, onClose }) {
   }
   const confirmation = review.submission
     ? (decision === 'approve' ? 'Score approved and standings updated.' : 'Report declined.')
-    : review.proposal ? 'Court booking saved.' : review.fixture ? 'Fixture result saved.' : 'Club League updated.';
+    : review.signupAction || review.action === 'refresh_registration' ? 'Registration updated.'
+      : review.proposal ? 'Court booking saved.' : review.fixture ? 'Fixture result saved.' : 'Club League updated.';
   const bookingField = key => ({ value: booking[key], disabled: busy || Boolean(error), onChange: event => {
     setValidation('');
     setBooking(current => ({ ...current, [key]: event.target.value }));
@@ -427,14 +449,20 @@ function ClubReview({ context, session, season, review, onSaved, onClose }) {
             ? [...scores, ['', '']] : scores.slice(0, 2)); }}>{scores.length === 2 ? 'Add deciding set' : 'Remove deciding set'}</button>
         </>}
       </> : <><p>{review.detail}</p>{review.changes && <ul className="ap-league-review-list">{review.changes.map(change =>
-        <li key={change.id}><strong>{change.match}</strong><span>{change.label}</span></li>)}</ul>}</>}
+        <li key={change.id}><strong>{change.match}</strong><span>{change.label}</span></li>)}</ul>}
+        {review.partners && <div className="ap-league-grid"><label>Partner request<select value={partner} required
+          disabled={busy || Boolean(error)} onChange={event => setPartner(event.target.value)}>
+          <option value="">Choose a player</option>
+          {review.partners.map(item => <option value={item.id} key={item.id}>{clubRequestName(item)}</option>)}
+        </select></label></div>}
+      </>}
       {(error || validation) && <p role="alert">{error || validation}</p>}
       <footer>
         <button type="button" className="ap-secondary" disabled={busy} onClick={close}>{result ? 'Done' : error ? 'Close and refresh' : 'Cancel'}</button>
         {validated && !result && !error && <button type="button" className="ap-secondary" disabled={busy} onClick={() => setValidated(null)}>Edit score</button>}
         {review.submission && !result && <button type="button" className="ap-secondary" disabled={busy || Boolean(error)}
           onClick={() => reviewReport('decline')}>Decline report</button>}
-        {!result && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>
+        {!result && <button type="submit" className="ap-primary" disabled={busy || Boolean(error) || Boolean(review.partners && !partner)}>
           {busy ? 'Saving…' : review.submission ? 'Approve score' : review.proposal ? 'Save court booking'
             : review.fixture && !validated ? 'Review score' : review.title}
         </button>}
@@ -454,6 +482,9 @@ export default function NativeClubLeagueWorkspace({ client, session, scopeId, ev
   const [promote, setPromote] = useState(() => String(initialSeason.promoteCount));
   const [rows, setRows] = useState(() => resetRows(initialSeason));
   const [dialog, setDialog] = useState(null);
+  const [signupView, setSignupView] = useState(null);
+  const [signupRequest, setSignupRequest] = useState(0);
+  const [signupNotice, setSignupNotice] = useState('');
 
   const latest = season.rounds.at(-1) ?? roundDefaults;
   const round = season.rounds.find(row => row.number === roundNumber) ?? latest;
@@ -466,7 +497,87 @@ export default function NativeClubLeagueWorkspace({ client, session, scopeId, ev
   });
   const pool = round.pools.find(item => item.id === poolId) ?? round.pools[0];
   const displayedRows = current ? rows : fixturesOf(round).map(leagueScheduleRow);
-  function accept(saved, action, bookedFixtureId) {
+  const registration = signupView?.context === context && signupView?.season === season && signupView?.request === signupRequest ? signupView : null;
+  const showRegistration = current && registration?.receipt !== null && Boolean(registration || panel === 'registration');
+  const activePanel = panel === 'registration' && !showRegistration ? panelFor(season) : panel;
+  const signupSize = registration?.receipt?.entrySize;
+  const entrySize = signupSize ?? size;
+  useEffect(() => {
+    if (!current) return;
+    const controller = new AbortController();
+    const show = update => {
+      if (!controller.signal.aborted) setSignupView({ context, season, request: signupRequest, ...update });
+    };
+    loadClubRegistration({ ...context, signal: controller.signal }, season)
+      .then(receipt => show({ receipt })).catch(error => show({ error }));
+    return () => controller.abort();
+  }, [context, season, signupRequest, current]);
+
+  const retrySignup = () => setSignupRequest(value => value + 1);
+  function configureSignup(requestedSize, open) {
+    const closing = registration.receipt.open && !open;
+    setDialog({ signupAction: 'configure', signupReceipt: registration.receipt,
+      title: open ? 'Open registration' : closing ? 'Close registration' : 'Save closed registration',
+      detail: open ? `Open ${requestedSize === 1 ? 'singles' : 'doubles'} requests for this round during the event’s registration window.`
+        : closing ? 'Close new requests and finish reviewing the existing list.' : 'Save the format and review it before opening requests.',
+      data: { entrySize: requestedSize, open } });
+  }
+  function reviewSignup(action, request, partners) {
+    const name = clubRequestName(request);
+    setDialog({ signupAction: action, signupReceipt: registration.receipt, partners,
+      title: { approve: 'Approve request', decline: 'Decline request', pair: 'Pair requests' }[action],
+      detail: action === 'pair' ? `Choose a partner for ${name} from the unpaired requests.`
+        : action === 'approve' ? `Approve ${name} for pool assignment.` : `Decline the request from ${name}.`,
+      data: { id: request.id, revision: request.revision } });
+  }
+  function reloadSignup(discard) {
+    setDialog({ action: 'refresh_registration', preserveDraft: setupDirty && !discard,
+      title: discard ? 'Discard draft and refresh' : 'Refresh saved round',
+      detail: discard ? 'Discard your local pool edits and load the saved round and registration list.'
+        : 'Load the latest registration list and keep your compatible pool edits.' });
+  }
+  function addApprovedEntries(targetId, requests) {
+    if (!editable || !registration?.receipt?.editable) return;
+    const existing = pools.find(item => item.id === targetId);
+    const destination = existing ?? { id: crypto.randomUUID(), name: 'Pool 1', entries: [] };
+    const assigned = new Set(pools.flatMap(item => item.entries.flatMap(entry => entry.players.map(player => player.id))));
+    const approved = new Set(registration.receipt.requests.filter(item => item.status === 'approved'));
+    const entries = [];
+    for (const request of requests) {
+      if (!approved.has(request) || request.players.some(player => assigned.has(player.id))) continue;
+      request.players.forEach(player => assigned.add(player.id));
+      entries.push({ id: crypto.randomUUID(), players: request.players });
+    }
+    if (!entries.length) return;
+    const updated = { ...destination, entries: [...destination.entries, ...entries] };
+    setPools(existing ? pools.map(item => item.id === existing.id ? updated : item) : [updated]);
+    setSize(entrySize);
+    setPoolId(updated.id);
+    setSignupNotice(`Added ${entries.length} approved ${entries.length === 1 ? 'entry' : 'entries'} to ${updated.name}. Save pool setup to confirm.`);
+    setPanel('setup');
+  }
+  function acceptRegistration({ receipt, season: saved }, review) {
+    if (saved !== season) {
+      const preserveDraft = review.signupAction || review.preserveDraft;
+      if (!preserveDraft || !setupDirty) {
+        setPools(saved.rounds.at(-1)?.pools ?? roundDefaults.pools);
+        setPromote(String(saved.promoteCount));
+      }
+      setSeason(saved);
+      setRows(resetRows(saved));
+      setRoundNumber(null);
+      if (saved.revision) onSaved(saved);
+    }
+    if (receipt.entrySize) setSize(receipt.entrySize);
+    setSignupView({ context, season: saved, request: signupRequest, receipt });
+  }
+  function accept(saved, review) {
+    if (review.signupAction || review.action === 'refresh_registration') {
+      acceptRegistration(saved, review);
+      return;
+    }
+    const { action } = review;
+    const bookedFixtureId = review.proposal?.fixtureId;
     setSeason(saved);
     setPools(saved.rounds.at(-1).pools);
     setSize(firstEntrySize(saved));
@@ -481,6 +592,7 @@ export default function NativeClubLeagueWorkspace({ client, session, scopeId, ev
       });
     } else setRows(savedRows);
     setRoundNumber(null);
+    setSignupNotice('');
     setPanel(['save_schedule', 'save_result', 'book_time_proposal'].includes(action) ? panel : panelFor(saved, action));
     onSaved(saved);
   }
@@ -494,18 +606,24 @@ export default function NativeClubLeagueWorkspace({ client, session, scopeId, ev
       }}>{season.rounds.map(item => <option key={item.number} value={item.number}>Round {item.number} · {statusNames[item.state]}</option>)}</select></label>}
     </header>
     <nav className="ap-league-nav" aria-label="Club League stages">
-      {Object.entries(titles).map(([step, label]) => <button className={step === panel ? 'ap-primary' : 'ap-secondary'} key={step}
-        type="button" aria-pressed={step === panel} onClick={() => setPanel(step)}>{label}</button>)}
+      {Object.entries(titles).filter(([step]) => step !== 'registration' || showRegistration).map(([step, label]) =>
+        <button className={step === activePanel ? 'ap-primary' : 'ap-secondary'} key={step}
+          type="button" aria-pressed={step === activePanel} onClick={() => setPanel(step)}>{label}</button>)}
     </nav>
-    {panel === 'setup' && <ClubSetup season={season} round={round} pools={editable ? pools : round.pools}
-      setPools={setPools} context={context} size={size} setSize={setSize} promote={promote} setPromote={setPromote}
-      dirty={editable && setupDirty} editable={editable} selected={poolId} onSelect={setPoolId} review={setDialog} onNext={() => setPanel('fixtures')}/>}
-    {panel === 'fixtures' && <ClubFixtures key={round.number} context={context} season={season} round={round} event={event} rows={displayedRows}
+    {activePanel === 'setup' && <ClubSetup season={season} round={round} pools={editable ? pools : round.pools}
+      setPools={setPools} context={context} size={entrySize} setSize={setSize} promote={promote} setPromote={setPromote}
+      dirty={editable && setupDirty} editable={editable} selected={poolId} onSelect={setPoolId} review={setDialog} onNext={() => setPanel('fixtures')}
+      signupSize={signupSize} notice={signupNotice}/>}
+    {activePanel === 'registration' && <NativeClubLeagueRegistration key={round.number} view={registration} event={event} pools={pools}
+      savedPools={round.pools} size={entrySize} selected={poolId} onSelect={setPoolId} setupDirty={setupDirty}
+      onReview={reviewSignup} onConfigure={configureSignup} onRetry={retrySignup} onReload={reloadSignup} onAdd={addApprovedEntries}/>}
+    {activePanel === 'fixtures' && <ClubFixtures key={round.number} context={context} season={season} round={round} event={event} rows={displayedRows}
       setRows={setRows} dirty={rowsDirty} setupDirty={current && setupDirty} current={current} pool={pool}
-      onSelect={setPoolId} review={setDialog} onSetup={() => setPanel('setup')} onReload={onReload}/>}
-    {panel === 'results' && <ClubResults key={round.number} context={context} season={season} round={round} current={current} pool={pool}
+      onSelect={setPoolId} review={setDialog} onSetup={() => setPanel('setup')} onReload={onReload}
+      signupBlocker={clubSignupBlocker(registration?.receipt, round.pools)} onSignup={() => setPanel('registration')}/>}
+    {activePanel === 'results' && <ClubResults key={round.number} context={context} season={season} round={round} current={current} pool={pool}
       onSelect={setPoolId} review={setDialog} onReload={onReload}/>}
     {dialog && <ClubReview context={context} session={session} season={season} review={dialog} onSaved={accept}
-      onClose={refresh => { setDialog(null); if (refresh) onReload(); }}/>}
+      onClose={refresh => { setDialog(null); if (refresh) (dialog.signupAction ? retrySignup : onReload)(); }}/>}
   </div>;
 }

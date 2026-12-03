@@ -33,7 +33,19 @@ before(async () => {
                 const players = entry.playerIds.map(id => ({ id, name: people.find(player => String(player.id) === id).name }));
                 return { id: entry.id, name: players.map(player => player.name).join(' / '), players };
             }) }));
-            let stored, mode, event, reports, proposals;
+            let stored, mode, event, reports, proposals, signup;
+            function currentSignup() {
+                const latest = stored.rounds.at(-1);
+                const status = { eventId: stored.eventId, round: latest?.number ?? 1, seasonRevision: stored.revision,
+                    editable: !latest || (latest.state === 'draft' && !flatten(latest).length), ...signup };
+                if (window.signupFault === 'foreign') status.eventId = '62';
+                if (window.signupFault === 'foreign-round') status.round++;
+                return structuredClone(status);
+            }
+            function incomingRequest(id, ids, status = 'pending') {
+                return { id: testId(id), revision: 1, status, inviterId: String(ids[0]),
+                    players: ids.map(id => ({ id: String(id), name: people.find(person => person.id === id).name })) };
+            }
             function recordScore(round, fixtureId, sets) {
                 const pool = round.pools.find(item => item.fixtures.some(fixture => fixture.id === fixtureId));
                 Object.assign(pool.fixtures.find(fixture => fixture.id === fixtureId), {
@@ -79,6 +91,42 @@ before(async () => {
                         if (mode === 'missing') return read({ error: { code: 'PGRST202' } });
                         const result = mode === 'foreign' ? { ...stored, eventId: '45' } : stored;
                         return read({ data: structuredClone(result) });
+                    }
+                    if (name === 'get_native_club_league_registration') {
+                        return signup ? read({ data: currentSignup() }) : read({ error: { code: 'PGRST202' } });
+                    }
+                    if (name === 'manage_native_club_league_registration') {
+                        const action = args.p_action, payload = args.p_data;
+                        const current = currentSignup();
+                        if (args.p_event !== 63 || args.p_round !== current.round
+                            || args.p_expected_season_revision !== stored.revision || args.p_expected_signup_revision !== signup.signupRevision) {
+                            return read({ error: { code: '40001' } });
+                        }
+                        if (action === 'configure') {
+                            if (!stored.revision) {
+                                stored.rounds = [{ number: 1, state: 'draft', pools: [] }];
+                                stored.revision++;
+                            }
+                            Object.assign(signup, { signupRevision: signup.signupRevision + 1, configured: true,
+                                open: payload.open, entrySize: payload.entrySize });
+                        } else {
+                            const request = signup.requests.find(row => row.id === payload.id);
+                            if (window.staleSignup) {
+                                window.staleSignup = false;
+                                request.revision++;
+                            }
+                            if (request?.revision !== payload.revision) return read({ error: { code: '40001' } });
+                            if (action === 'pair') {
+                                const partner = signup.requests.find(row => row.id === payload.partnerRequestId);
+                                if (partner?.revision !== payload.partnerRevision) return read({ error: { code: '40001' } });
+                                request.players.push(...partner.players);
+                                signup.requests = signup.requests.filter(row => row.id !== partner.id);
+                            } else if (action === 'approve') request.status = 'approved';
+                            else if (action === 'decline') request.status = 'declined';
+                            else throw new Error('Unknown signup operation: ' + action);
+                            request.revision++;
+                        }
+                        return read({ data: currentSignup() });
                     }
                     if (name === 'get_native_club_time_proposals') {
                         if (!mode.startsWith('time-') || mode === 'time-legacy') return read({ error: { code: 'PGRST202' } });
@@ -173,6 +221,14 @@ before(async () => {
                 },
             };
             const root = createRoot(document.getElementById('root'));
+            window.receiveClubRequests = () => {
+                signup.requests = [incomingRequest(721, [101]), incomingRequest(722, [102]), incomingRequest(723, [103,104], 'invited')];
+            };
+            window.acceptClubInvitation = () => {
+                const pair = signup.requests.find(row => row.id === testId(723));
+                pair.status = 'pending';
+                pair.revision++;
+            };
             window.confirmAsOpponent = id => {
                 const report = reports.find(item => item.id === testId(id));
                 recordScore(stored.rounds.at(-1), report.fixtureId, report.sets);
@@ -183,6 +239,8 @@ before(async () => {
             window.renderFixture = (kind, tab) => {
                 mode = kind;
                 stored = blank();
+                signup = kind.startsWith('signup-') && kind !== 'signup-legacy'
+                    ? { signupRevision: 0, configured: false, open: false, entrySize: null, requests: [] } : null;
                 event = kind === 'imported' ? { ...base, rankedin_id: '4322' } : base;
                 if (kind === 'owned') {
                     stored.revision = 1;
@@ -388,6 +446,144 @@ test('ownership, unavailable rollout and scopes route to the exact permitted edi
             assert.deepEqual(await writes(page), []);
         } finally { await page.close(); }
     }
+});
+
+const signupSection = '[aria-label="Club League registration"]';
+const signupWrites = page => page.evaluate(() => window.calls
+    .filter(([rpc]) => rpc === 'manage_native_club_league_registration').map(([, args]) => args));
+
+test('organiser claims an empty Club League, resolves doubles requests and assigns approved entries before draws', async () => {
+    const page = await open('signup-new');
+    try {
+        await click(page, 'Set up Club League');
+        await click(page, 'Registration', 'nav[aria-label="Club League stages"] button');
+        await visibleText(page, 'Choose singles or doubles', signupSection);
+        assert.deepEqual(await signupWrites(page), []);
+        await page.select(`${signupSection} select`, '1');
+        await click(page, 'Save closed setup', `${signupSection} button`);
+        await approve(page, 'Save closed registration');
+        await visibleText(page, 'Registration is closed.', signupSection);
+        assert.equal(await page.$eval(`${signupSection} select`, select => select.value), '1');
+        await page.select(`${signupSection} select`, '2');
+        await click(page, 'Open registration', `${signupSection} button`);
+        await visibleText(page, 'Open doubles requests', 'dialog[open]');
+        await approve(page, 'Open registration');
+        await page.evaluate(() => window.receiveClubRequests());
+        await click(page, 'Refresh requests', `${signupSection} button`);
+        await visibleText(page, 'Invitation sent', signupSection);
+        await visibleText(page, 'Needs partner', signupSection);
+        assert.equal(await page.$(`${signupSection} button[aria-label^="Approve"]`), null);
+        await click(page, 'Fixtures & schedule');
+        await visibleText(page, 'Close registration before generating fixtures.');
+        await click(page, 'Review registration');
+        await click(page, 'Close registration', `${signupSection} button`);
+        await approve(page, 'Close registration');
+        await click(page, 'Fixtures & schedule');
+        await visibleText(page, 'Resolve the remaining registration requests');
+        await click(page, 'Review registration');
+        await click(page, 'Pair requests', 'button[aria-label="Pair Player Alpha"]');
+        await visibleText(page, 'Choose a partner for Player Alpha', 'dialog[open]');
+        assert.equal(await page.$eval('dialog[open] button[type="submit"]', button => button.disabled), true);
+        await page.select('dialog[open] select', '00000000-0000-4000-8000-000000000722');
+        await approve(page, 'Pair requests');
+        await visibleText(page, 'Player Alpha / Player Bravo', signupSection);
+        assert.equal(await page.$(`${signupSection} button[aria-label="Pair Player Bravo"]`), null);
+        await click(page, 'Approve', 'button[aria-label="Approve Player Alpha / Player Bravo"]');
+        await approve(page, 'Approve request');
+        await page.evaluate(() => window.acceptClubInvitation());
+        await click(page, 'Refresh requests', `${signupSection} button`);
+        await click(page, 'Approve', 'button[aria-label="Approve Player Charlie / Player Delta"]');
+        await approve(page, 'Approve request');
+        await click(page, 'Fixtures & schedule');
+        await visibleText(page, 'Save every approved entry in a pool');
+        await click(page, 'Review registration');
+        await page.setViewport({ width: 390, height: 900 });
+        if (process.env.FOURM_CLUB_LEAGUE_SCREENSHOTS) await page.screenshot({
+            path: path.join(process.env.FOURM_CLUB_LEAGUE_SCREENSHOTS, 'club-registration-phone.png'), fullPage: true,
+        });
+        assert.equal(await page.$eval(signupSection, panel => panel.scrollWidth <= panel.clientWidth), true);
+        await click(page, 'Create pool and add approved entries', `${signupSection} button`);
+        await visibleText(page, 'Added 2 approved entries to Pool 1.', '[aria-label="Pools and players"]');
+        await click(page, 'Registration', 'nav[aria-label="Club League stages"] button');
+        await click(page, 'Refresh requests', `${signupSection} button`);
+        await visibleText(page, 'Reviewed requests (2)', signupSection);
+        await click(page, 'Pools & players', 'nav[aria-label="Club League stages"] button');
+        await visibleText(page, 'Player Charlie / Player Delta', '[aria-label="Pools and players"]');
+        await click(page, 'Review pool setup');
+        await approve(page, 'Save pool setup');
+        await click(page, 'Registration', 'nav[aria-label="Club League stages"] button');
+        await page.click(`${signupSection} details summary`);
+        await visibleText(page, 'Pool 1', `${signupSection} details`);
+        assert.equal(await page.$(`${signupSection} button[aria-label="Decline Player Alpha / Player Bravo"]`), null);
+        await click(page, 'Fixtures & schedule');
+        await click(page, 'Generate fixtures');
+        await approve(page, 'Generate fixtures');
+        assert.deepEqual((await writes(page)).map(row => [row.p_expected_revision, row.p_action]), [[1, 'save_setup'], [2, 'generate']]);
+        assert.deepEqual((await writes(page))[0].p_data.pools[0].entries.map(entry => entry.playerIds), [['101','102'], ['103','104']]);
+        assert.deepEqual((await signupWrites(page)).map(row => [row.p_event, row.p_round, row.p_expected_season_revision,
+            row.p_expected_signup_revision, row.p_action]), [
+            [63,1,0,0,'configure'], [63,1,1,1,'configure'], [63,1,1,2,'configure'],
+            [63,1,1,3,'pair'], [63,1,1,3,'approve'], [63,1,1,3,'approve'],
+        ]);
+        assert.deepEqual((await signupWrites(page))[3].p_data, {
+            id: '00000000-0000-4000-8000-000000000721', revision: 1,
+            partnerRequestId: '00000000-0000-4000-8000-000000000722', partnerRevision: 1,
+        });
+    } finally { await page.close(); }
+});
+
+test('stale and foreign signup receipts require refresh and preserve local pool edits', async () => {
+    const page = await open('signup-scope');
+    try {
+        await click(page, 'Set up Club League');
+        await click(page, 'Add pool');
+        await page.type('.ap-club-work-area input', ' draft');
+        await click(page, 'Registration', 'nav[aria-label="Club League stages"] button');
+        await click(page, 'Open registration', `${signupSection} button`);
+        await approve(page, 'Open registration');
+        await page.evaluate(() => window.receiveClubRequests());
+        await click(page, 'Refresh requests', `${signupSection} button`);
+        await click(page, 'Decline', 'button[aria-label="Decline Player Alpha"]');
+        await page.evaluate(() => { window.staleSignup = true; });
+        await click(page, 'Decline request', 'dialog[open] button');
+        await visibleText(page, 'registration requests changed', 'dialog[open]');
+        await click(page, 'Close and refresh', 'dialog[open] button');
+        await click(page, 'Decline', 'button[aria-label="Decline Player Alpha"]');
+        await approve(page, 'Decline request');
+        assert.deepEqual((await signupWrites(page)).slice(1).map(row => row.p_data.revision), [1, 2]);
+        await page.evaluate(() => { window.signupFault = 'foreign'; });
+        await click(page, 'Refresh requests', `${signupSection} button`);
+        await visibleText(page, 'registration list could not be verified', signupSection);
+        assert.equal(await page.$(`${signupSection} button[aria-label="Decline Player Bravo"]`), null);
+        await page.evaluate(() => { window.signupFault = null; });
+        await click(page, 'Retry registration check', `${signupSection} button`);
+        await visibleText(page, 'Invitation sent', signupSection);
+        await page.evaluate(() => window.acceptClubInvitation());
+        await click(page, 'Refresh requests', `${signupSection} button`);
+        await click(page, 'Approve', 'button[aria-label="Approve Player Charlie / Player Delta"]');
+        await approve(page, 'Approve request');
+        await page.click(`${signupSection} details summary`);
+        await click(page, 'Decline', 'button[aria-label="Decline Player Charlie / Player Delta"]');
+        await approve(page, 'Decline request');
+        await page.waitForFunction(section => [...document.querySelectorAll(`${section} tr`)]
+            .some(row => row.innerText.includes('Player Charlie / Player Delta') && row.innerText.includes('Declined')), {}, signupSection);
+        assert.deepEqual((await signupWrites(page)).slice(-2).map(row => [row.p_action, row.p_data.revision]),
+            [['approve',2], ['decline',3]]);
+        await click(page, 'Pools & players', 'nav[aria-label="Club League stages"] button');
+        assert.equal(await page.$eval('.ap-club-work-area input', input => input.value), 'Pool 1 draft');
+    } finally { await page.close(); }
+});
+
+test('an older server keeps manual pool setup available without registration controls', async () => {
+    const page = await open('signup-legacy');
+    try {
+        await click(page, 'Set up Club League');
+        await page.waitForFunction(() => window.calls.some(([name]) => name === 'get_native_club_league_registration'));
+        assert.doesNotMatch(await page.$eval('nav[aria-label="Club League stages"]', nav => nav.innerText), /Registration/);
+        await click(page, 'Add pool');
+        await visibleText(page, 'Pool 1', '[aria-label="Pools and players"]');
+        assert.deepEqual(await signupWrites(page), []);
+    } finally { await page.close(); }
 });
 
 const reportsSection = '[aria-label="Pending score reports"]';
