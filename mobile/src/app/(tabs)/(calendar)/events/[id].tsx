@@ -224,7 +224,7 @@ function EventContent() {
             {venueClubs.length > 0 && (
               <View style={{ width: 92, flexShrink: 1, paddingVertical: 12, alignItems: 'center', borderRightWidth: sponsors.length ? 1 : 0, borderColor: '#16251f1a', gap: 8 }}>
                 <Text style={{ fontSize: 9, color: '#386018' }}>{venueClubs.length === 1 ? 'CLUB' : 'CLUBS'}</Text>
-                <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} style={{ alignSelf: 'stretch' }} contentContainerStyle={{ flexGrow: 1, justifyContent: venueClubs.length === 1 ? 'center' : 'flex-start', paddingHorizontal: 8, gap: 8 }}>
+                <ScrollView horizontal nestedScrollEnabled scrollEnabled={venueClubs.length > 1} showsHorizontalScrollIndicator={false} style={{ alignSelf: 'stretch', height: 48, flexGrow: 0 }} contentContainerStyle={{ flexGrow: 1, justifyContent: venueClubs.length === 1 ? 'center' : 'flex-start', paddingHorizontal: 8, gap: 8 }}>
                   {venueClubs.map(club => (
                     <Pressable key={club.id} accessibilityRole="button" accessibilityLabel={`View ${club.name} club`} onPress={() => router.push({ pathname: '/clubs/[slug]', params: { slug: club.slug } })}>
                       <Image source={{ uri: club.logo }} accessible={false} contentFit="contain" style={{ width: 48, height: 48 }} />
