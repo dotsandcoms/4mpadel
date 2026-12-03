@@ -8,6 +8,22 @@ import { isPublicRoute } from '../src/utils/routeAccess.js';
 const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url)));
 const robots = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8');
 
+test('www redirects the homepage and deep links to the canonical host', () => {
+    const [home, deepLinks] = config.redirects;
+    assert.deepEqual(home, {
+        source: '/',
+        has: [{ type: 'host', value: 'www.4mpadel.co.za' }],
+        destination: `${SITE_URL}/`,
+        permanent: true,
+    });
+    assert.deepEqual(deepLinks, {
+        source: '/:path*',
+        has: home.has,
+        destination: `${SITE_URL}/:path*`,
+        permanent: true,
+    });
+});
+
 test('search pages have separate canonicals and are exposed by exact build routes', () => {
     assert.equal(config.trailingSlash, false);
     for (const [path, metadata] of Object.entries(SEARCH_PAGES)) {
