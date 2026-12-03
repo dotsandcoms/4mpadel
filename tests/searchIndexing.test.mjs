@@ -9,6 +9,7 @@ const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url
 const robots = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8');
 
 test('search pages have separate canonicals and are exposed by exact build routes', () => {
+    assert.equal(config.trailingSlash, false);
     for (const [path, metadata] of Object.entries(SEARCH_PAGES)) {
         assert.equal(metadata.url, SITE_URL + path);
         assert.deepEqual(config.rewrites.find(rule => rule.source === path), {
@@ -19,6 +20,15 @@ test('search pages have separate canonicals and are exposed by exact build route
     const [rankings, calendar] = Object.values(SEARCH_PAGES);
     assert.notEqual(rankings.title, calendar.title);
     assert.notEqual(rankings.description, calendar.description);
+});
+
+test('publishing rules keep the privacy-policy route case insensitive', () => {
+    const policyRewrite = config.rewrites.find(rule => rule.source.startsWith('/:policy('));
+    const matcher = new RegExp(`^/${policyRewrite.source.slice('/:policy'.length)}$`);
+    assert.equal(policyRewrite.destination, '/index.html');
+    assert.ok(matcher.test('/privacy-policy'));
+    assert.ok(matcher.test('/Privacy-Policy'));
+    assert.ok(!matcher.test('/privacy-policy/private'));
 });
 
 test('sitemap reads only listed rows and includes canonical public URLs from every page', async () => {

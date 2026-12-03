@@ -1,5 +1,6 @@
 {
   "ignoreCommand": "node scripts/workflow-vercel-ignore.mjs",
+  "trailingSlash": false,
   "redirects": [
     {
       "source": "/:path*",
@@ -116,7 +117,11 @@
       "destination": "/api/seo-preview?path=:path"
     },
     {
-      "source": "/:page(reports|admin|players|pro|organisations|federations|clubs|groups|blog|gallery|contact|privacy-policy|profile|reset-password|claim-club)",
+      "source": "/:page(reports|admin|players|pro|organisations|federations|clubs|groups|blog|gallery|contact|profile|reset-password|claim-club)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/:policy([Pp][Rr][Ii][Vv][Aa][Cc][Yy]-[Pp][Oo][Ll][Ii][Cc][Yy])",
       "destination": "/index.html"
     },
     {
