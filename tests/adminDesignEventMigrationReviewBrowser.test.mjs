@@ -22,6 +22,15 @@ const events = [
     evidence: { draw: 'not_applicable', schedule: 'not_applicable', roster: 'pending', results: 'pending', points: 'not_applicable' } }),
   ...Array.from({ length: 21 }, (_, index) => event({ eventId: String(106 + index), eventName: `Draft event ${index + 1}`, state: 'setup' })),
 ];
+const bulkTournament = event({ eventId: '9007199254741003', eventName: 'Autumn Open tournament archive', providerId,
+  state: 'rankedin', queueEligible: true });
+const bulkClub = event({ eventId: '202', eventName: 'Club League End of Season Doubles Championship Archive', providerId: '4322',
+  eventType: 'club_league', state: 'rankedin', queueEligible: true });
+const bulkTeam = event({ eventId: '203', eventName: 'Regional team league archive', providerId: '8003',
+  eventType: 'team_league', state: 'rankedin', queueEligible: true });
+const bulkQueued = event({ eventId: '204', eventName: 'Summer Open archive', providerId: '8004', state: 'rankedin', queueEligible: true });
+const bulkAnotherPage = event({ eventId: '250', eventName: 'Second page archive', providerId: '8050', state: 'rankedin', queueEligible: true });
+const bulkFirstPage = [bulkTournament, bulkClub, bulkTeam, bulkQueued, events[0], events[4], ...events.slice(5, 24)];
 
 const fixture = `
   import React from 'react';
@@ -57,6 +66,25 @@ const fixture = `
           if(window.foreignReceipt)return {data:{eventId:'999',providerId:row.providerId,status:'queued',requestedAt:'2026-12-02T08:00:00Z'}};
           row.archiveStatus='queued';row.queueEligible=false;row.archiveUpdatedAt='2026-12-02T08:00:00Z';
           return {data:{eventId:row.eventId,providerId:row.providerId,eventType:row.eventType,status:'queued',requestedAt:row.archiveUpdatedAt}};
+        }
+        if(name==='request_admin_event_archives'){
+          if(window.batchRpcError)return {error:{code:window.batchRpcError}};
+          const requestedAt='2026-12-02T08:00:00Z';
+          const receipts=args.p_events.map(target=>{
+            const row=source.find(event=>event.eventId===target.eventId);
+            if(!row?.queueEligible||row.providerId!==target.providerId||row.eventType!==target.eventType)throw Error('Batch request escaped exact review');
+            if(window.foreignBatchTarget)return {...target,providerId:'999',status:'queued',requestedAt};
+            const status=window.batchOutcomes?.[row.eventId]||'queued';
+            if(status==='changed'){
+              row.providerId='8150';
+              return {...target,status,requestedAt:null};
+            }
+            row.archiveStatus=status==='running'?'running':'queued';
+            row.queueEligible=false;
+            row.archiveUpdatedAt=requestedAt;
+            return {...target,status,requestedAt};
+          });
+          return {data:{receipts}};
         }
         throw Error('Unexpected RPC '+name);
       })();
@@ -95,6 +123,14 @@ const review = (page, eventName) => page.evaluate(name => {
   [...document.querySelectorAll('dialog .emr-row-toggle')].find(node => node.querySelector('strong').textContent === name).click();
 }, eventName);
 const queueCalls = page => page.evaluate(() => window.calls.filter(([name]) => name === 'request_admin_event_archive').map(([,args]) => args));
+const batchCalls = page => page.evaluate(() => window.calls.filter(([name]) => name === 'request_admin_event_archives').map(([,args]) => args));
+const target = ({ eventId, providerId, eventType }) => ({ eventId, providerId, eventType });
+const archiveCheckbox = name => `dialog input[aria-label=${JSON.stringify('Select archive for ' + name)}]`;
+const checkArchive = async (page, name) => {
+  const checkbox = await page.waitForSelector(archiveCheckbox(name), { visible: true });
+  await checkbox.focus();
+  await page.keyboard.press('Space');
+};
 
 test('Calendar migration review shows authoritative evidence and queues only a deliberately confirmed exact event', async t => {
   const bundle = await build({
@@ -119,7 +155,7 @@ test('Calendar migration review shows authoritative evidence and queues only a d
       await page.setViewport({ width, height: 850 });
       await page.setRequestInterception(true);
       page.on('request', request => request.url() === fixtureUrl
-        ? request.respond({ contentType: 'text/html', body: '<main id="root"></main>' }) : request.abort());
+        ? request.respond({ contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1"><main id="root"></main>' }) : request.abort());
       await page.goto(fixtureUrl);
       await page.evaluate((mode, events) => { window.mode = mode; window.fixtureEvents = events; window.calls = []; }, mode, fixtureEvents);
       await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
@@ -217,6 +253,102 @@ test('Calendar migration review shows authoritative evidence and queues only a d
       assert.deepEqual(await queueCalls(page), [{ p_event: '302', p_expected_provider_id: '4323', p_expected_event_type: 'club_league' }]);
     }, [captured, pending]);
   });
+
+  await t.test('batch review confirms exact targets once and refreshes from a partial receipt on a phone', () => withPage('admin', 390, async page => {
+    await click(page, 'Migration review');
+    await wait(page, 'dialog .emr-events', bulkTournament.eventName);
+    assert.equal(await page.$(archiveCheckbox('Conflicting Quick Event')), null);
+    for (const row of [bulkQueued, bulkClub, bulkTournament, bulkTeam]) await checkArchive(page, row.eventName);
+    await wait(page, '.emr-batch-toolbar', '4 events selected');
+    await click(page, 'Review selected archives');
+    await page.waitForFunction(() => document.activeElement === document.querySelector('.emr-batch-review h3'));
+    await wait(page, '.emr-batch-review h3', 'Review 4 archive requests');
+    assert.deepEqual(await page.$$eval('.emr-batch-review li', nodes => nodes.map(node => [node.querySelector('strong').textContent, node.querySelector('small').textContent])), [
+      [bulkTournament.eventName, `Tournament · 4M #${bulkTournament.eventId} · RankedIn #${bulkTournament.providerId}`],
+      [bulkClub.eventName, 'Club league · 4M #202 · RankedIn #4322'],
+      [bulkTeam.eventName, 'Team league · 4M #203 · RankedIn #8003'],
+      [bulkQueued.eventName, 'Tournament · 4M #204 · RankedIn #8004'],
+    ]);
+    assert.deepEqual(await batchCalls(page), []);
+    assert.deepEqual(await queueCalls(page), []);
+    assert.equal(await page.$('dialog .emr-filters'), null);
+    assert.equal(await page.$('dialog nav'), null);
+    assert.equal(await page.$eval('dialog .emr-body', node => node.scrollWidth <= node.clientWidth), true);
+    await click(page, 'Back to events');
+    await page.waitForFunction(() => document.activeElement.textContent.trim() === 'Review selected archives');
+    await wait(page, '.emr-batch-toolbar', '4 events selected');
+    assert.deepEqual(await batchCalls(page), []);
+    await click(page, 'Review selected archives');
+    await page.evaluate(() => { window.batchOutcomes = { '202': 'running', '203': 'changed', '204': 'already_queued' }; });
+    await click(page, 'Queue selected archives');
+    await wait(page, '.emr-batch-result [role=status]', '3 archive requests confirmed · 1 event needs another review');
+    assert.deepEqual(await page.$$eval('.emr-batch-result li', nodes => nodes.map(node => [node.querySelector('strong').textContent, node.querySelector('.ap-status').textContent])), [
+      [bulkTournament.eventName, 'Archive queued'], [bulkClub.eventName, 'Archive capture already running'],
+      [bulkTeam.eventName, 'Source changed · review again'], [bulkQueued.eventName, 'Archive already queued'],
+    ]);
+    assert.deepEqual(await batchCalls(page), [{ p_events: [bulkTournament, bulkClub, bulkTeam, bulkQueued].map(target) }]);
+    assert.deepEqual(await queueCalls(page), []);
+    await page.waitForSelector(archiveCheckbox(bulkTeam.eventName));
+    assert.equal(await page.$eval(archiveCheckbox(bulkTeam.eventName), node => node.checked), false);
+    for (const row of [bulkTournament, bulkClub, bulkQueued]) assert.equal(await page.$(archiveCheckbox(row.eventName)), null);
+    await review(page, bulkTeam.eventName);
+    await wait(page, '.emr-detail-context', 'RankedIn #8150');
+  }, bulkFirstPage));
+
+  await t.test('paging, filtering and search clear the prior page selection', () => withPage('admin', 1280, async page => {
+    await click(page, 'Migration review');
+    await wait(page, 'dialog nav', '1–25 of 26 events');
+    await checkArchive(page, bulkTournament.eventName);
+    await wait(page, '.emr-batch-toolbar', '1 event selected');
+    await click(page, 'Next');
+    await wait(page, 'dialog nav', '26–26 of 26 events');
+    assert.equal(await page.$(archiveCheckbox(bulkTournament.eventName)), null);
+    await wait(page, '.emr-batch-toolbar', 'Select eligible events on this page');
+    await checkArchive(page, bulkAnotherPage.eventName);
+    await page.select('dialog select', 'rankedin');
+    await wait(page, 'dialog nav', '1–5 of 5 events');
+    assert.equal(await page.$eval(archiveCheckbox(bulkAnotherPage.eventName), checkbox => checkbox.checked), false);
+    await checkArchive(page, bulkClub.eventName);
+    await page.type('dialog input[type=search]', 'Regional');
+    await click(page, 'Search');
+    await wait(page, 'dialog nav', '1–1 of 1 events');
+    assert.equal(await page.$(archiveCheckbox(bulkClub.eventName)), null);
+    await checkArchive(page, bulkTeam.eventName);
+    await click(page, 'Review selected archives');
+    assert.deepEqual(await page.$$eval('.emr-batch-review li strong', nodes => nodes.map(node => node.textContent)), [bulkTeam.eventName]);
+    assert.deepEqual(await batchCalls(page), []);
+  }, [...bulkFirstPage, bulkAnotherPage]));
+
+  await t.test('batch confirmation rechecks access, rejects foreign receipts, and preserves explicit single requests', () => withPage('admin', 1280, async page => {
+    await click(page, 'Migration review');
+    await checkArchive(page, bulkTournament.eventName);
+    await click(page, 'Review selected archives');
+    await page.evaluate(() => { window.revoked = true; });
+    await click(page, 'Queue selected archives');
+    await wait(page, 'dialog [role=alert]', 'verified super-admin');
+    assert.deepEqual(await batchCalls(page), []);
+    await page.evaluate(() => { window.revoked = false; window.foreignBatchTarget = true; });
+    await checkArchive(page, bulkTournament.eventName);
+    await click(page, 'Review selected archives');
+    await click(page, 'Queue selected archives');
+    await wait(page, 'dialog [role=alert]', 'did not confirm the exact batch');
+    assert.equal(await page.$('.emr-batch-result'), null);
+    assert.deepEqual(await batchCalls(page), [{ p_events: [target(bulkTournament)] }]);
+    assert.deepEqual(await queueCalls(page), []);
+    await page.evaluate(() => { window.foreignBatchTarget = false; window.batchRpcError = 'PGRST202'; });
+    await checkArchive(page, bulkTournament.eventName);
+    await click(page, 'Review selected archives');
+    await click(page, 'Queue selected archives');
+    await wait(page, 'dialog [role=alert]', 'Batch archive requests are unavailable');
+    assert.deepEqual(await batchCalls(page), Array(2).fill({ p_events: [target(bulkTournament)] }));
+    assert.deepEqual(await queueCalls(page), []);
+    await page.waitForSelector('.emr-events');
+    await review(page, bulkTournament.eventName);
+    await click(page, 'Review archive request');
+    await click(page, 'Queue archive');
+    await wait(page, 'dialog [role=status]', 'Archive queued for Autumn Open tournament archive');
+    assert.deepEqual(await queueCalls(page), [{ p_event: bulkTournament.eventId, p_expected_provider_id: providerId, p_expected_event_type: 'tournament' }]);
+  }, [bulkTournament]));
 
   await t.test('missing backend and empty results differ, and narrow scopes cannot open the review', async () => {
     await withPage('admin', 1280, async page => {

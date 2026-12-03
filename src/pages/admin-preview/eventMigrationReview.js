@@ -6,6 +6,7 @@ const evidenceFields = ['draw', 'schedule', 'roster', 'results', 'points'];
 const evidenceStates = ['published', 'archived', 'provider', 'pending', 'not_applicable'];
 const archiveStates = ['idle', 'queued', 'running', 'retry', 'needs_review', 'complete'];
 const queueReceipts = ['queued', 'already_queued', 'running'];
+export const eventArchiveBatchLimit = 25;
 
 export class EventMigrationReviewUnavailable extends Error {
     constructor() {
@@ -84,9 +85,13 @@ export async function loadEventMigrationReview({ client, search = '', filter = '
     return { total: data.total, offset, limit, counts, events };
 }
 
+function canQueueArchive(event) {
+    return event?.queueEligible && !event.linkConflict && isExactId(event.eventId) && isExactId(event.providerId)
+        && ['tournament', 'team_league', 'club_league'].includes(event.eventType);
+}
+
 export async function requestReviewedEventArchive({ client, event, expectedUserId, scopeId, isCurrent }) {
-    if (!event?.queueEligible || event.linkConflict || !isExactId(event.eventId) || !isExactId(event.providerId)
-        || !['tournament', 'team_league', 'club_league'].includes(event.eventType)) {
+    if (!canQueueArchive(event)) {
         throw new Error('Reopen the migration review and choose an eligible event.');
     }
     await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
@@ -106,4 +111,26 @@ export async function requestReviewedEventArchive({ client, event, expectedUserI
         throw new Error('The server did not confirm this exact archive request. Refresh its status.');
     }
     return { eventId: data.eventId, providerId: data.providerId, status: data.status, requestedAt: data.requestedAt };
+}
+
+export async function requestReviewedEventArchives({ client, events, expectedUserId, scopeId, isCurrent }) {
+    if (!Array.isArray(events) || events.length < 1 || events.length > eventArchiveBatchLimit || !events.every(canQueueArchive)
+        || new Set(events.map(event => event.eventId)).size !== events.length) {
+        throw new Error('Review the current selection and choose eligible events.');
+    }
+    const targets = events.map(({ eventId, providerId, eventType }) => ({ eventId, providerId, eventType }));
+    await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
+    const { data, error } = await client.rpc('request_admin_event_archives', { p_events: targets });
+    if (!isCurrent()) throw new Error('The workspace changed. Refresh the migration review.');
+    if (missingFunction(error)) throw new Error('Batch archive requests are unavailable on this connection. You can review individual events.');
+    if (error?.code === '42501') throw new Error('You no longer have access to queue these archives.');
+    if (error) throw new Error('Could not confirm the batch request. Refresh archive status before trying again.');
+    if (!Array.isArray(data?.receipts) || data.receipts.length !== targets.length || !data.receipts.every((receipt, index) => {
+        const expected = targets[index];
+        return receipt?.eventId === expected.eventId && receipt.providerId === expected.providerId && receipt.eventType === expected.eventType
+            && (receipt.status === 'changed' ? receipt.requestedAt === null
+                : queueReceipts.includes(receipt.status) && isTimestamp(receipt.requestedAt));
+    })) throw new Error('The server did not confirm the exact batch. Refresh archive status before trying again.');
+
+    return data.receipts.map(({ eventId, status }) => ({ eventId, status }));
 }

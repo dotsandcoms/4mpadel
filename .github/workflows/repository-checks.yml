@@ -205,6 +205,8 @@ jobs:
           psql -X -q -d fourm_admin_event_migration_review_test -f tests/adminEventMigrationReview.sql
           createdb fourm_queue_reviewed_event_archives_test
           psql -X -q -d fourm_queue_reviewed_event_archives_test -f tests/queueReviewedEventArchives.sql
+          createdb fourm_admin_batch_event_archives_test
+          psql -X -q -d fourm_admin_batch_event_archives_test -f tests/adminBatchEventArchives.sql
       - name: Verify historic Club League publication and archive review
         run: |
           createdb fourm_club_league_round_test

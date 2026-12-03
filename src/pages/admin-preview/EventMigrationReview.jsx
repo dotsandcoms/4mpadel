@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, ChevronDown, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { Dialog } from './PlayersWorkspace';
 import RecordLoading from './RecordLoading.jsx';
-import { EventMigrationReviewUnavailable, loadEventMigrationReview, requestReviewedEventArchive } from './eventMigrationReview.js';
+import { EventMigrationReviewUnavailable, eventArchiveBatchLimit, loadEventMigrationReview,
+  requestReviewedEventArchive, requestReviewedEventArchives } from './eventMigrationReview.js';
 import './EventMigrationReview.css';
 
 const sourceStates = {
@@ -35,13 +36,17 @@ const eventTypes = { tournament: 'Tournament', team_league: 'Team league', club_
 const dateFormat = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeZone: 'Africa/Johannesburg' });
 const timestampFormat = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
 const numberFormat = new Intl.NumberFormat('en-ZA');
-const pageSize = 25;
+const pageSize = eventArchiveBatchLimit;
+const archiveReceiptLabels = {
+  queued: ['Archive queued', 'positive'], already_queued: ['Archive already queued', 'info'],
+  running: ['Archive capture already running', 'info'], changed: ['Source changed · review again', 'warning'],
+};
 
 function Status({ tone, children }) {
   return <span className={`ap-status ap-status--${tone}`}>{children}</span>;
 }
 
-function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfirm, onCancel, onQueue, links }) {
+function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfirm, onCancel, onQueue, links, selectArchive, selected }) {
   const detailId = useId();
   const queueButton = useRef(null);
   const cancelButton = useRef(null);
@@ -54,14 +59,20 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
   useEffect(() => { if (confirming) cancelButton.current?.focus(); }, [confirming]);
 
   return <li className="emr-row">
-    <button type="button" className="emr-row-toggle" aria-expanded={reviewing} aria-controls={detailId} onClick={onReview} disabled={busy}>
-      <span className="emr-event-name"><strong>{event.eventName}</strong><small>{[eventTypes[event.eventType], range, `4M #${event.eventId}`].filter(Boolean).join(' · ')}</small></span>
-      <span className="emr-row-status">
-        <Status tone={source.tone}>{source.label}</Status>
-        <Status tone={archiveTone}>{archiveLabel}</Status>
-      </span>
-      <ChevronDown size={17} aria-hidden="true" />
-    </button>
+    <div className={`emr-row-heading${selectArchive ? ' emr-row-heading--select' : ''}`}>
+      {selectArchive && (event.queueEligible
+        ? <label className="emr-select-archive"><input type="checkbox" aria-label={`Select archive for ${event.eventName}`}
+          checked={selected} disabled={busy} onChange={change => selectArchive(event, change.target.checked)} /></label>
+        : <span aria-hidden="true" />)}
+      <button type="button" className="emr-row-toggle" aria-expanded={reviewing} aria-controls={detailId} onClick={onReview} disabled={busy}>
+        <span className="emr-event-name"><strong>{event.eventName}</strong><small>{[eventTypes[event.eventType], range, `4M #${event.eventId}`].filter(Boolean).join(' · ')}</small></span>
+        <span className="emr-row-status">
+          <Status tone={source.tone}>{source.label}</Status>
+          <Status tone={archiveTone}>{archiveLabel}</Status>
+        </span>
+        <ChevronDown size={17} aria-hidden="true" />
+      </button>
+    </div>
     <div id={detailId} className="emr-detail" hidden={!reviewing}>
       {reviewing && <>
         <div className="emr-detail-context"><p>{clubArchive ? 'The published Club League round is captured in the 4M archive.' : source.detail}</p><div>
@@ -99,6 +110,37 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
   </li>;
 }
 
+function ArchiveBatchReview({ events, busy, onCancel, onQueue }) {
+  const heading = useRef(null);
+  const headingId = useId();
+  useEffect(() => { heading.current?.focus(); }, []);
+
+  return <section className="emr-confirm emr-batch-review" aria-labelledby={headingId}>
+    <h3 id={headingId} ref={heading} tabIndex={-1}>Review {events.length} archive {events.length === 1 ? 'request' : 'requests'}</h3>
+    <p>4M will check each source again, then queue eligible events for background capture.</p>
+    <ul className="emr-batch-records">{events.map(event => <li key={event.eventId}>
+      <strong>{event.eventName}</strong>
+      <small>{eventTypes[event.eventType]} · 4M #{event.eventId} · RankedIn #{event.providerId}</small>
+    </li>)}</ul>
+    <div className="emr-row-actions">
+      <button type="button" className="ap-secondary" disabled={busy} onClick={onCancel}>Back to events</button>
+      <button type="button" className="ap-primary" disabled={busy} onClick={onQueue}>{busy ? 'Queuing…' : 'Queue selected archives'}</button>
+    </div>
+  </section>;
+}
+
+function ArchiveBatchResult({ records }) {
+  const changed = records.filter(record => record.status === 'changed').length;
+  const summary = useRef(null);
+  useEffect(() => { summary.current?.focus(); }, []);
+  return <section className="emr-batch-result" aria-label="Archive request results">
+    <p role="status" ref={summary} tabIndex={-1} className={changed === records.length ? 'emr-warning' : 'emr-notice'}>{records.length - changed} {records.length - changed === 1 ? 'archive request confirmed' : 'archive requests confirmed'}{changed > 0 && ` · ${changed} ${changed === 1 ? 'event needs' : 'events need'} another review`}.</p>
+    <ul className="emr-batch-records">{records.map(({ eventId, eventName, status }) => <li key={eventId}>
+      <strong>{eventName}</strong><Status tone={archiveReceiptLabels[status][1]}>{archiveReceiptLabels[status][0]}</Status>
+    </li>)}</ul>
+  </section>;
+}
+
 export default function EventMigrationReview({ client, expectedUserId, scopeId, onClose, getLinks }) {
   const [draftSearch, setDraftSearch] = useState('');
   const [{ search, filter, offset }, setQuery] = useState({ search: '', filter: 'all', offset: 0 });
@@ -109,11 +151,18 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
   const [notice, setNotice] = useState('');
   const [archiveError, setArchiveError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [batchReview, setBatchReview] = useState(null);
+  const [batchResult, setBatchResult] = useState(null);
+  const batchButton = useRef(null);
   const activeRequest = useRef(null);
   const scopeKey = JSON.stringify([expectedUserId, scopeId]);
   const requestKey = JSON.stringify([scopeKey, search, filter, offset, revision]);
   const current = response?.key === requestKey ? response : null;
   const page = current?.data;
+  const pageHasEligible = page?.events.some(event => event.queueEligible);
+  const selectedEvents = page?.events.filter(event => event.queueEligible && selectedIds.includes(event.eventId)) || [];
+  const controlsLocked = busy || Boolean(batchReview);
   const counts = response?.scopeKey === scopeKey && response.search === search ? response.data?.counts : null;
 
   useEffect(() => {
@@ -138,29 +187,44 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
     setReviewingId(null);
     setConfirmingId(null);
     setArchiveError('');
+    setSelectedIds([]);
+    setBatchResult(null);
     setQuery({ search, filter, offset: 0, ...values });
   }
 
   function reload() {
     setConfirmingId(null);
+    setSelectedIds([]);
+    setBatchReview(null);
     setRevision(value => value + 1);
   }
 
-  async function queue(event) {
-    if (activeRequest.current || confirmingId !== event.eventId || !event.queueEligible || !page?.events.includes(event)) return;
+  function selectArchive(event, checked) {
+    if (controlsLocked || !page?.events.includes(event) || !event.queueEligible) return;
+    setConfirmingId(null);
+    setSelectedIds(previous => checked ? [...new Set([...previous, event.eventId])] : previous.filter(id => id !== event.eventId));
+  }
+
+  function cancelBatch() {
+    if (activeRequest.current) return;
+    setBatchReview(null);
+    requestAnimationFrame(() => batchButton.current?.focus());
+  }
+
+  async function runArchive(operation, onReceipt, failure) {
+    if (activeRequest.current) return;
     const request = {};
     activeRequest.current = request;
     const isCurrent = () => activeRequest.current === request;
     setBusy(true);
     setNotice('');
     setArchiveError('');
+    setBatchResult(null);
     try {
-      const receipt = await requestReviewedEventArchive({ client, event, expectedUserId, scopeId, isCurrent });
-      if (!isCurrent()) return;
-      const state = { queued: 'Archive queued', already_queued: 'Archive already queued', running: 'Archive capture already running' }[receipt.status];
-      setNotice(`${state} for ${event.eventName}.`);
+      const receipt = await operation({ client, expectedUserId, scopeId, isCurrent });
+      if (isCurrent()) onReceipt(receipt);
     } catch (error) {
-      if (isCurrent()) setArchiveError(error instanceof Error ? error.message : 'The archive request could not be confirmed.');
+      if (isCurrent()) setArchiveError(error instanceof Error ? error.message : failure);
     } finally {
       if (isCurrent()) {
         activeRequest.current = null;
@@ -170,9 +234,24 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
     }
   }
 
+  function queue(event) {
+    if (batchReview || confirmingId !== event.eventId || !event.queueEligible || !page?.events.includes(event)) return;
+    return runArchive(access => requestReviewedEventArchive({ ...access, event }), receipt => {
+      setNotice(`${archiveReceiptLabels[receipt.status][0]} for ${event.eventName}.`);
+    }, 'The archive request could not be confirmed.');
+  }
+
+  function queueBatch() {
+    if (!batchReview?.length || !batchReview.every(event => event.queueEligible && page?.events.includes(event))) return;
+    return runArchive(access => requestReviewedEventArchives({ ...access, events: batchReview }), receipts => {
+      setBatchResult(receipts.map((receipt, index) => ({ ...receipt, eventName: batchReview[index].eventName })));
+    }, 'The batch request could not be confirmed. Refresh archive status before trying again.');
+  }
+
   return <Dialog title="Migration review" kicker="4M Padel · Calendar" className="emr-dialog" busy={busy}
-    onClose={() => { if (!activeRequest.current) onClose(); }}>
+    onClose={() => { if (!activeRequest.current) { if (batchReview) cancelBatch(); else onClose(); } }}>
     <div className="emr-body">
+      {!batchReview && <>
       <div className="emr-intro">
         <p>See which events can run on 4M, which histories are captured in 4M, and where staff still need RankedIn.</p>
         <button type="button" className="ap-secondary" disabled={busy || !current} onClick={reload}><RefreshCw size={16} aria-hidden="true" /> Refresh status</button>
@@ -189,28 +268,45 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
         </select></label>
         <button type="submit" className="ap-secondary" disabled={busy}><Search size={16} aria-hidden="true" /> Search</button>
       </form>
+      </>}
       {notice && <p role="status" className="emr-notice">{notice}</p>}
       {archiveError && <p role="alert" className="emr-warning">{archiveError}</p>}
-      {!current ? <RecordLoading label="Loading migration review…" detail="Checking published event evidence and archive status." />
+      {batchResult && <ArchiveBatchResult records={batchResult} />}
+      {batchReview ? <ArchiveBatchReview events={batchReview} busy={busy} onCancel={cancelBatch} onQueue={queueBatch} />
+        : !current ? <RecordLoading label="Loading migration review…" detail="Checking published event evidence and archive status." />
         : current.error ? <div role="alert" className="emr-message">
           <strong>{current.error instanceof EventMigrationReviewUnavailable ? 'Migration review is unavailable in this environment.' : current.error.message || 'Migration review could not be loaded.'}</strong>
           <button type="button" className="ap-secondary" onClick={reload}>Try again</button>
-        </div> : page.events.length ? <ul className="emr-events" aria-label="Event migration status">{page.events.map(event => <EventReviewRow key={event.eventId}
+        </div> : page.events.length ? <>
+          {pageHasEligible && <div className="emr-batch-toolbar">
+            <p aria-live="polite">{selectedEvents.length
+              ? `${selectedEvents.length} ${selectedEvents.length === 1 ? 'event' : 'events'} selected`
+              : 'Select eligible events on this page to review together.'}</p>
+            <div className="emr-row-actions">
+              {selectedEvents.length > 0 && <button type="button" className="ap-secondary" disabled={busy} onClick={() => setSelectedIds([])}>Clear selection</button>}
+              <button type="button" className="ap-primary" ref={batchButton} disabled={busy || !selectedEvents.length}
+                onClick={() => { setConfirmingId(null); setArchiveError(''); setNotice(''); setBatchResult(null); setBatchReview(selectedEvents); }}>
+                Review selected archives
+              </button>
+            </div>
+          </div>}
+          <ul className="emr-events" aria-label="Event migration status">{page.events.map(event => <EventReviewRow key={event.eventId}
           event={event} reviewing={reviewingId === event.eventId} confirming={confirmingId === event.eventId} busy={busy}
+          selectArchive={pageHasEligible ? selectArchive : null} selected={selectedIds.includes(event.eventId)}
           onReview={() => { setReviewingId(reviewingId === event.eventId ? null : event.eventId); setConfirmingId(null); }}
           onConfirm={() => { setArchiveError(''); setConfirmingId(event.eventId); }} onCancel={() => setConfirmingId(null)}
-          onQueue={() => queue(event)} links={getLinks(event)} />)}</ul>
+          onQueue={() => queue(event)} links={getLinks(event)} />)}</ul></>
           : <p role="status" className="emr-message">{search || filter !== 'all' ? 'No events match this search and source status.' : 'No events are available for migration review.'}</p>}
     </div>
     <footer className="emr-footer">
-      {page?.total > 0 && <nav className="emr-pagination" aria-label="Migration review pages">
+      {!batchReview && page?.total > 0 && <nav className="emr-pagination" aria-label="Migration review pages">
         <span role="status">{numberFormat.format(offset + 1)}–{numberFormat.format(offset + page.events.length)} of {numberFormat.format(page.total)} events</span>
         <div className="cw-actions">
           <button type="button" className="ap-secondary" disabled={busy || offset === 0} onClick={() => changeQuery({ offset: Math.max(0, offset - pageSize) })}>Previous</button>
           <button type="button" className="ap-secondary" disabled={busy || offset + pageSize >= page.total} onClick={() => changeQuery({ offset: offset + pageSize })}>Next</button>
         </div>
       </nav>}
-      <button type="button" className="ap-secondary emr-done" disabled={busy} onClick={onClose}>Done</button>
+      {!batchReview && <button type="button" className="ap-secondary emr-done" disabled={controlsLocked} onClick={onClose}>Done</button>}
     </footer>
   </Dialog>;
 }

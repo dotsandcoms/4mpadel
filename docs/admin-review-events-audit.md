@@ -198,11 +198,15 @@ New Admin's Calendar shows the source and remaining evidence for each event. Act
 
 A reviewed archive request queues one confirmed public historical tournament or supported league publication. The worker still validates the full publication before replacing any saved record. Repeated requests reuse pending jobs, preserve active leases and respect the provider's existing retry delay. The scheduled worker needs its normal hosted configuration before a production request can run.
 
+Platform admins can select up to 25 eligible events on the current Calendar Migration review page and confirm one batch. The review shows each event's exact Calendar and RankedIn IDs. The server rechecks every source, reports changed records individually, and keeps the existing worker's leases and retry schedule. Results show each request's status so the organiser can review changed events before trying again.
+
 The public Growthpoint SA Nationals Open archive was captured read-only and passed through the queue, worker lease and verified report in disposable PostgreSQL. The report moved from RankedIn to archived and showed archived evidence for all five areas. The capture covered four published divisions, 206 match rows, 41 bracket sections, 99 roster pairs and 99 SAPA award rows. The temporary database and capture were removed after verification.
 
 ## Player entries before draws are published
 
 Home, the website profile and the app's My Schedule and My Entries now use the signed-in player's 4M participation. A pending league request opens its signup section. A rostered player can see the team name before the organiser publishes fixtures. Exact paid tournament records and released draw rosters can supply an entry when a current registration is absent. A direct registration remains the authority for entry management and payment, including partners and outstanding balances. The website can display 4M entries while its remaining RankedIn history request is pending.
+
+Players registering for a 4M-run tournament continue from their signed-in 4M profile to division selection, on both the website and app. They use the same flow with or without a linked RankedIn profile. Events whose registrations are still hosted externally retain their provider handoff.
 
 The disposable database rehearsal exercised account isolation, pending requests, roster changes, public event restrictions, and payment precedence. Chromium checked the public signup route and the schedule with RankedIn offline. The app fixtures checked the same entry states and actions, saved-event deduplication, older backend handling and actor changes during refresh. The full suites passed 1,441 web tests and 939 app tests. The app bundled for iOS and Android. The draw-to-awards and broadcast delivery database checks also passed.
 
