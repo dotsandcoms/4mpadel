@@ -134,6 +134,10 @@ jobs:
       - run: npm run test:data-api
       - run: npm run test:data-api:db
       - run: psql -X -q -v ON_ERROR_STOP=1 -d fourm_data_api_grant_test -f tests/refundReadAuthorization.sql
+      - name: Verify organiser cancellation and late checkout handling
+        run: |
+          createdb fourm_admin_event_cancellation_operation_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_cancellation_operation_test -f tests/adminEventCancellationOperation.sql
       - name: Verify native checkout reference compatibility
         run: |
           createdb fourm_native_checkout_test

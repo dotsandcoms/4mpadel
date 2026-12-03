@@ -51,6 +51,8 @@ type Action =
     | 'admin_remove'
     | 'cancel_event'
     | 'cancel_division'
+    | 'cancel_managed_event'
+    | 'cancel_managed_division'
     | 'switch_division'
     | 'switch_division_quote'
     | 'retry_failed'
@@ -59,8 +61,13 @@ type Action =
 
 const supportedActions = new Set<Action>([
     'withdraw', 'withdraw_all', 'remove_partner', 'admin_remove', 'cancel_event',
-    'cancel_division', 'switch_division', 'switch_division_quote', 'retry_failed', 'reviewed_retry_failed', 'reconcile_retry',
+    'cancel_division', 'cancel_managed_event', 'cancel_managed_division', 'switch_division',
+    'switch_division_quote', 'retry_failed', 'reviewed_retry_failed', 'reconcile_retry',
 ]);
+
+const uuidText = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const cancellationClaimErrors: Record<string, number> = { '42501': 403, '40001': 409, '22023': 400, '22P02': 400, P0002: 404 };
+const cancellationRefundStates = new Set(['complete', 'processing', 'needs_attention']);
 
 type RefundReason =
     | 'owner_withdraw'
@@ -339,16 +346,17 @@ async function processRegistration(
 
     let refundedTotal = 0;
     let anyPaystack = false;
-    const missingPaidEntry = ctx.reason === 'division_cancelled' && reg.payment_status === 'paid' && !items.some((item) => item.cover_type === 'entry');
+    const cancelling = ctx.reason === 'division_cancelled' || ctx.reason === 'event_cancelled';
+    const missingPaidEntry = cancelling && reg.payment_status === 'paid' && !items.some((item) => item.cover_type === 'entry');
     let aggregateStatus = missingPaidEntry ? 'needs_attention' : (items.length === 0 ? 'no_refund' : 'processing');
     const refundedReferences: string[] = [];
 
     for (const item of items) {
         let payment = ctx.paymentById.get(item.payment_id);
-        const method = String((payment as unknown as Record<string, unknown>)?.payment_method || 'paystack');
+        const method = String((payment as unknown as Record<string, unknown>)?.payment_method || 'paystack').trim().toLowerCase();
         const isCash = method === 'cash' || method === 'manual';
         const useCash = !requiresOrganisationPaystack(payment?.metadata) && (ctx.skipPaystack || isCash);
-        if (ctx.reason === 'division_cancelled' && useCash) {
+        if (cancelling && (useCash || method === 'eft' && !requiresOrganisationPaystack(payment?.metadata))) {
             aggregateStatus = 'needs_attention';
             continue;
         }
@@ -875,7 +883,7 @@ serve(async (req: Request) => {
             headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
 
-    let divisionFailureContext: { client: SupabaseClient; id: string; eventId: number } | null = null;
+    let cancellation: { client: SupabaseClient; operationId: string; eventId: number } | null = null;
     try {
         const authHeader = req.headers.get('Authorization');
         if (!authHeader) return json(401, { error: 'Unauthorized' });
@@ -883,7 +891,7 @@ serve(async (req: Request) => {
         const {
             registration_id,
             reviewed_registration_id,
-            action,
+            action: requestedAction,
             event_id,
             skip_paystack,
             no_refund,
@@ -893,6 +901,8 @@ serve(async (req: Request) => {
             payment_refund_id,
             cancellation_reason,
             division_id,
+            expected_organisation_id,
+            expected_division_name,
         } = await req.json() as {
             registration_id?: string;
             reviewed_registration_id?: string;
@@ -906,8 +916,13 @@ serve(async (req: Request) => {
             payment_refund_id?: string;
             cancellation_reason?: string;
             division_id?: string;
+            expected_organisation_id?: string;
+            expected_division_name?: string;
         };
-        if (!action || !supportedActions.has(action)) return json(400, { error: 'Unsupported action' });
+        if (!requestedAction || !supportedActions.has(requestedAction)) return json(400, { error: 'Unsupported action' });
+        const managedCancellation = requestedAction === 'cancel_managed_event' || requestedAction === 'cancel_managed_division';
+        const action = requestedAction === 'cancel_managed_event' ? 'cancel_event'
+            : requestedAction === 'cancel_managed_division' ? 'cancel_division' : requestedAction;
 
         const supabaseAdmin = createClient(supabaseUrl, serviceKey);
         const bearer = authHeader.replace(/^Bearer\s+/i, '').trim();
@@ -959,38 +974,61 @@ serve(async (req: Request) => {
             return permission.data === true;
         };
         let cancelledDivision: { id: string; name: string } | null = null;
+        let cancellationEntries: RegistrationRow[] | null = null;
         if (action === 'cancel_event' || action === 'cancel_division') {
             if (requestedEventId === null) return json(400, { error: 'event_id required for cancellation' });
+            if (managedCancellation && (typeof expected_organisation_id !== 'string' || !uuidText.test(expected_organisation_id))) {
+                return json(400, { error: 'Choose the organisation that hosts this event.' });
+            }
+            if (action === 'cancel_division' && (typeof division_id !== 'string' || !uuidText.test(division_id))) {
+                return json(400, { error: 'Choose a valid division.' });
+            }
+            if (managedCancellation && action === 'cancel_division' && typeof expected_division_name !== 'string') {
+                return json(400, { error: 'Review the current name of the division before cancelling it.' });
+            }
             eventId = requestedEventId;
             isAdmin = await canManageThisEvent(eventId);
             if (!isAdmin) return json(403, { error: 'Current event management access is required.' });
-            if (action === 'cancel_division') {
-                if (!division_id) return json(400, { error: 'division_id required' });
-                // Claim once before refunding: concurrent clicks cannot issue duplicate refunds.
-                const { data: division, error: divisionError } = await supabaseAdmin
-                    .from('tournament_divisions').select('id, name, cancelled_at, cancellation_refund_status')
-                    .eq('id', division_id).eq('event_id', eventId).maybeSingle();
-                if (divisionError) throw divisionError;
-                if (!division) return json(404, { error: 'Division not found in this event' });
-                if (division.cancelled_at) return json(409, { error: 'This division is already cancelled. Check refunds in the Income Statement; failed refunds must be retried individually.' });
-                const { data: claimed, error: claimError } = await supabaseAdmin
-                    .from('tournament_divisions').update({
-                        is_active: false, cancelled_at: new Date().toISOString(), cancelled_by: callerEmail,
-                        cancellation_reason: String(cancellation_reason || '').trim() || null,
-                        cancellation_refund_status: 'processing',
-                    }).eq('id', division_id).eq('event_id', eventId).is('cancelled_at', null).select('id, name').maybeSingle();
-                if (claimError) throw claimError;
-                if (!claimed) return json(409, { error: 'Division cancellation is already underway' });
-                cancelledDivision = claimed;
-                divisionFailureContext = { client: supabaseAdmin, id: claimed.id, eventId };
+            const reviewedEvent = eventContext?.data;
+            if (!reviewedEvent) return json(404, { error: 'Event not found.' });
+            if (managedCancellation && reviewedEvent.organisation_id !== expected_organisation_id?.toLowerCase()) {
+                return json(403, { error: 'The event is outside the reviewed organisation.' });
             }
-            const { data, error: registrationsError } = await supabaseAdmin
-                .from('event_registrations')
-                .select('*')
-                .eq('event_id', event_id)
-                .neq('status', 'withdrawn');
-            if (registrationsError) throw registrationsError;
-            targets = (cancelledDivision ? (data || []).filter((reg) => belongsToDivision(reg, cancelledDivision)) : (data || [])) as RegistrationRow[];
+            const { data: claim, error: claimError } = await supabaseAdmin.rpc('claim_event_cancellation_operation', {
+                p_event: eventId,
+                p_division: action === 'cancel_division' ? division_id?.toLowerCase() : null,
+                p_actor: callerEmail,
+                p_reason: String(cancellation_reason || '').trim() || null,
+                p_expected_organisation: reviewedEvent.organisation_id ?? null,
+                p_expected_split: reviewedEvent.paystack_subaccount_checkout === true,
+                p_require_scoped_host: managedCancellation,
+                p_expected_division_name: action === 'cancel_division' ? expected_division_name ?? null : null,
+            });
+            if (claimError) {
+                if (['PGRST202', '42883'].includes(claimError.code)) return json(503, { error: 'The cancellation service is temporarily unavailable.' });
+                const status = cancellationClaimErrors[claimError.code];
+                if (status) return json(status, { error: claimError.message });
+                throw claimError;
+            }
+            if (claim?.eventId !== String(eventId) || typeof claim.operationId !== 'string' || !uuidText.test(claim.operationId)
+                || (action === 'cancel_division' ? claim.divisionId !== division_id?.toLowerCase() || typeof claim.divisionName !== 'string'
+                    : claim.divisionId !== null)) {
+                throw new Error('The cancellation claim could not be confirmed. Review the current event.');
+            }
+            cancellation = { client: supabaseAdmin, operationId: claim.operationId, eventId };
+            if (action === 'cancel_division') cancelledDivision = { id: claim.divisionId, name: claim.divisionName };
+
+            cancellationEntries = [];
+            const pageSize = 1000;
+            for (let start = 0; ; start += pageSize) {
+                const { data: rows, error } = await supabaseAdmin.from('event_registrations').select('*')
+                    .eq('event_id', eventId).neq('status', 'withdrawn').order('id').range(start, start + pageSize - 1);
+                if (error) throw error;
+                cancellationEntries.push(...(rows || []));
+                if (!rows || rows.length < pageSize) break;
+            }
+            const division = cancelledDivision;
+            targets = division ? cancellationEntries.filter(reg => belongsToDivision(reg, division)) : cancellationEntries;
         } else if (action === 'withdraw_all') {
             if (requestedEventId === null) return json(400, { error: 'event_id required for withdraw_all' });
             eventId = requestedEventId;
@@ -1082,11 +1120,9 @@ serve(async (req: Request) => {
         // Pre-withdrawal snapshot of active registrations per player email, used
         // to decide whether a withdrawal removes the player's LAST active entry
         // (the temp license is per-event, so it's only refunded/cancelled then).
-        const { data: activeRegs, error: activeRegsError } = await supabaseAdmin
-            .from('event_registrations')
-            .select('id, email')
-            .eq('event_id', eventId)
-            .neq('status', 'withdrawn');
+        const { data: activeRegs, error: activeRegsError } = cancellationEntries
+            ? { data: cancellationEntries, error: null }
+            : await supabaseAdmin.from('event_registrations').select('id, email').eq('event_id', eventId).neq('status', 'withdrawn');
         if (activeRegsError) throw activeRegsError;
         const activeIdsByEmail = new Map<string, Set<string>>();
         for (const r of activeRegs || []) {
@@ -1214,42 +1250,22 @@ serve(async (req: Request) => {
         }
 
         const totalRefunded = roundRands(results.reduce((s, r) => s + r.refunded_rands, 0));
-        if (cancelledDivision) {
-            const refundStatus = cancellationRefundStatus(results);
-            const { error } = await supabaseAdmin.from('tournament_divisions')
-                .update({ cancellation_refund_status: refundStatus }).eq('id', cancelledDivision.id).eq('event_id', eventId);
+        if (cancellation) {
+            if (!cancelledDivision) {
+                const { error } = await supabaseAdmin.from('player_schedule_events').delete().eq('event_id', eventId);
+                if (error) throw error;
+            }
+            const { data: refundStatus, error } = await supabaseAdmin.rpc('finish_event_cancellation_operation', {
+                p_event: eventId, p_operation: cancellation.operationId, p_refund_status: cancellationRefundStatus(results),
+            });
             if (error) throw error;
-            return json(200, { processed: true, cancelled: true, division_id: cancelledDivision.id,
-                refund_status: refundStatus, registrations_processed: results.length,
-                total_refunded_rands: totalRefunded, refunds: results });
-        }
-        if (action === 'cancel_event') {
-            const needsAttention = results.some((r) => r.status === 'needs_attention' || r.status.startsWith('skipped:'));
-            const processing = results.some((r) => r.status === 'processing');
-            const refundStatus = needsAttention ? 'needs_attention' : (processing ? 'processing' : 'complete');
-            const now = new Date().toISOString();
-
-            const { error: cancelError } = await supabaseAdmin
-                .from('calendar')
-                .update({
-                    event_status: 'cancelled',
-                    cancelled_at: now,
-                    cancelled_by: callerEmail,
-                    cancellation_reason: String(cancellation_reason || '').trim() || null,
-                    cancellation_refund_status: refundStatus,
-                    featured_event: false,
-                    featured_result: false,
-                    is_spotlight: false,
-                    allow_payments: false,
-                })
-                .eq('id', eventId);
-            if (cancelError) return json(500, { error: `Refunds processed but event status update failed: ${cancelError.message}` });
-
-            await supabaseAdmin.from('player_schedule_events').delete().eq('event_id', eventId);
-
+            if (!cancellationRefundStates.has(refundStatus)) throw new Error('The cancellation outcome could not be confirmed.');
+            cancellation = null;
             return json(200, {
                 processed: true,
                 cancelled: true,
+                event_id: eventId,
+                ...(cancelledDivision ? { division_id: cancelledDivision.id } : {}),
                 refund_status: refundStatus,
                 registrations_processed: results.length,
                 total_refunded_rands: totalRefunded,
@@ -1259,9 +1275,15 @@ serve(async (req: Request) => {
 
         return json(200, { processed: true, total_refunded_rands: totalRefunded, refunds: results });
     } catch (error) {
-        if (divisionFailureContext) {
-            await divisionFailureContext.client.from('tournament_divisions')
-                .update({ cancellation_refund_status: 'needs_attention' }).eq('id', divisionFailureContext.id).eq('event_id', divisionFailureContext.eventId);
+        if (cancellation) {
+            try {
+                const { error: finishError } = await cancellation.client.rpc('finish_event_cancellation_operation', {
+                    p_event: cancellation.eventId, p_operation: cancellation.operationId, p_refund_status: 'needs_attention',
+                });
+                if (finishError) console.error('Could not record the cancellation for follow-up:', finishError.message);
+            } catch (finishError) {
+                console.error('Could not record the cancellation for follow-up:', finishError);
+            }
         }
         console.error('paystack-refund error:', error);
         return json(500, { error: (error as Error).message });

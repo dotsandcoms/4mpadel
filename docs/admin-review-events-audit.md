@@ -214,6 +214,12 @@ Platform administrators can start a handover from the Source tab of an upcoming 
 
 The handover keeps the Calendar event, entries and payments together. 4M becomes the source for the draw, schedule and results, and Source shows the original RankedIn reference in the handover receipt. Existing numeric 4M website draw and result links for the provider resolve to the same public event when it is available. Ordinary RankedIn imports skip the transferred tournament, and the Calendar rejects attempts to reattach its original link.
 
+## Organiser cancellation
+
+Approved organisation owners and admins can open Event Manager → Event options and review cancellation of their 4M event or one exact division. Reopening the review is required if the chosen division or staff authority changes. The cancellation closes the relevant entry scope before processing withdrawals or refunds and records an interrupted cancellation for administrator follow-up. Paystack settlement and cash or EFT follow-up are reported separately from the event or division status.
+
+Verified payments that arrive after cancellation stay in the finance ledger for review. Native Team League and Club League registrations and fees need a league-specific cancellation flow. The hosted rollout installs the cancellation migration before deploying the updated refund service and New Admin.
+
 ## Player entries before draws are published
 
 Home, the website profile and the app's My Schedule and My Entries now use the signed-in player's 4M participation. A pending league request opens its signup section. A rostered player can see the team name before the organiser publishes fixtures. Exact paid tournament records and released draw rosters can supply an entry when a current registration is absent. A direct registration remains the authority for entry management and payment, including partners and outstanding balances. The website can display 4M entries while its remaining RankedIn history request is pending.

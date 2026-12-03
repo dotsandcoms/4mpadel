@@ -52,6 +52,23 @@ before(async () => {
             const receipt = { id:'receipt-1', event_id:11, payment_type:'event_entry_fee', status:'success', payment_method:'eft', amount:700,
                 reference:'MANUAL-ADMIN-reg-1', metadata:{ registration_id:'reg-1', source:'manual_event_admin', collection_recipient:'organiser', payment_note:'Original note' } };
             const division = { id: 51, name: 'Open', entry_fee:500, is_active:true };
+            const cancelOrganisationId = '21aea330-a5af-4a59-ba10-a378e9052464';
+            const cancelOtherOrganisationId = '21aea330-a5af-4a59-ba10-a378e9052465';
+            const cancelClubId = '21aea330-a5af-4a59-ba10-a378e9052466';
+            const cancelSession = {user:{id:'21aea330-a5af-4a59-ba10-a378e9052467',email:'cancel-fixture@example.invalid'}};
+            const cancelEvent = {...event,id:601,organisation_id:cancelOrganisationId,club_id:cancelClubId,
+                event_name:'Coastal Cup',slug:'coastal-cup',event_status:'active'};
+            const cancelForeignEvent = {...cancelEvent,id:602,organisation_id:cancelOtherOrganisationId,club_id:null,event_name:'Foreign Cup'};
+            const cancellationDivisions = [
+                {...division,id:611,event_id:601,name:'Open'},
+                {...division,id:612,event_id:601,name:'Advanced'},
+                {...division,id:613,event_id:601,name:'Previously cancelled',is_active:false,cancelled_at:'2035-01-01T13:00:00Z'},
+                {...division,id:621,event_id:602,name:'Foreign division'},
+            ];
+            const cancellationFixture = () => window.kind.startsWith('event-cancellation-');
+            const cancellationPlatform = () => window.kind === 'event-cancellation-platform';
+            const cancellationRole = () => window.kind === 'event-cancellation-staff' || window.cancellationRevoked ? 'staff'
+                : window.kind === 'event-cancellation-admin' ? 'admin' : 'owner';
             const groupRows = [{ id:'ga', name:'Group A' }, { id:'gb', name:'Group B' }].map((group,index)=>({
                 ...group,entries:[0,1].map(offset=>({id:'team-'+(index*2+offset+1),team_name:'Team '+(index*2+offset+1),group_id: group.id,seed_number:index*2+offset+1}))
             }));
@@ -115,10 +132,43 @@ before(async () => {
             window.calls = [];
             const verifyAccess = async () => ({ event });
             const client = {
-                auth:{ getUser: async () => ({ data:{ user:window.hostResultSignedOut ? null : session.user } }) },
+                auth:{ getUser: async () => ({ data:{ user:window.hostResultSignedOut ? null : cancellationFixture() ? cancelSession.user : session.user } }) },
+                functions: {
+                    async invoke(name,{body}) {
+                        window.calls.push(['gateway',name,body]);
+                        if (!cancellationFixture() || name !== 'paystack-refund' || body.event_id !== cancelEvent.id || window.cancellationRevoked) {
+                            return {error:{message:'Fixture denied cancellation'}};
+                        }
+                        const eventAction=cancellationPlatform() ? 'cancel_event' : 'cancel_managed_event';
+                        const divisionAction=cancellationPlatform() ? 'cancel_division' : 'cancel_managed_division';
+                        if (!cancellationPlatform() && body.expected_organisation_id!==cancelOrganisationId) return {error:{message:'Fixture host scope mismatch'}};
+                        if (body.action === eventAction) {
+                            cancelEvent.event_status='cancelled';
+                            return {data:{processed:true,cancelled:true,event_id:601,registrations_processed:6,refund_status:'complete'}};
+                        }
+                        const division=cancellationDivisions.find(row=>row.id===body.division_id && row.event_id===body.event_id);
+                        if (body.action !== divisionAction || !division || division.cancelled_at ||
+                            (!cancellationPlatform() && body.expected_division_name!==division.name)) return {error:{message:'Fixture division scope mismatch'}};
+                        Object.assign(division,{is_active:false,cancelled_at:'2035-01-21T09:00:00Z',cancellation_refund_status:'needs_attention'});
+                        return {data:{processed:true,cancelled:true,event_id:window.cancellationWrongReceipt ? 602 : 601,
+                            division_id:division.id,registrations_processed:2,refund_status:'needs_attention'}};
+                    },
+                },
                 rpc(name,args) {
                     window.calls.push([name,args]);
                     const request = (async()=>{
+                    if (cancellationFixture()) {
+                        if (name==='account_is_active') return {data:true};
+                        if (name==='is_super_admin') return {data:cancellationPlatform() && args.user_email===cancelSession.user.email};
+                        if (name==='can_manage_event') return {data:Number(args.p_event_id)===cancelEvent.id};
+                        if (name==='admin_organisation_host_builder') {
+                            if (Number(args.p_event_id)!==cancelEvent.id || args.p_organisation_id!==cancelOrganisationId ||
+                                !['owner','admin'].includes(cancellationRole())) {
+                                return {error:{message:'Current owner or admin access to the host organisation is required.'}};
+                            }
+                            return {data:{organisation:{id:cancelOrganisationId,status:'approved'},event_id:cancelEvent.id}};
+                        }
+                    }
                     if (window.kind==='rankedin-import' && name==='get_public_event_competition_handover') {
                         return {data:args.p_provider_id==='8905' ? {status:'unavailable'} : null};
                     }
@@ -173,7 +223,9 @@ before(async () => {
                         leagueSeason.revision++;
                         return {data:signupSnapshot()};
                     }
-                    if (name==='get_native_club_league') return {error:{code:'PGRST202',message:'Club League is not installed'}};
+                    if (name==='get_native_club_league') return window.kind==='native-team-league-cancellation'
+                        ? {error:{code:'42501',message:'This event is a Team League'}}
+                        : {error:{code:'PGRST202',message:'Club League is not installed'}};
                     if (name==='get_native_team_league' || name==='manage_native_team_league') {
                         if (Number(args.p_event)!==leagueSeason.eventId) return {error:{message:'Choose a team league in your workspace.'}};
                         if (name==='get_native_team_league') return {data:structuredClone(leagueSeason)};
@@ -585,11 +637,15 @@ before(async () => {
                         {division_id:51,event_id:11,updated_at:'review-v1',state:{fingerprint:'retain-fingerprint',workflow:{format:'knockout', ...(window.kind==='special-automatic'?{schedule_days:{'2035-01-21':{start_time:'10:00',rounds:2}}}:{})}}},
                     ];
                     if (table==='native_draw_announcements') rows=[existingAnnouncement, {...existingAnnouncement,id:'other-announcement',event_id:13,message:'Other announcement'}];
+                    if (cancellationFixture()) {
+                        if (table==='calendar') rows=[cancelEvent,cancelForeignEvent];
+                        if (table==='tournament_divisions') rows=cancellationDivisions.map(row=>row.id===612 && window.cancellationDivisionMoved ? {...row,event_id:602} : row);
+                    }
                     let bounds=null;
                     let write=null;
                     const filters={};
                     const query={select(){return query;},order(){return query;},eq(key,value){filters[key]=value;rows=rows.filter(r=>
-                        window.kind.startsWith('native-team-league-') ? String(r[key])===String(value) : r[key]===value);return query;},
+                        window.kind.startsWith('native-team-league-') || cancellationFixture() ? String(r[key])===String(value) : r[key]===value);return query;},
                         ilike(key,value){rows=rows.filter(r=>String(r[key]??'').toLowerCase()===String(value).toLowerCase());return query;},
                         is(key,value){return query.eq(key,value);},
                         in(key,values){rows=rows.filter(r=>values.includes(r[key]));return query;},
@@ -658,13 +714,25 @@ before(async () => {
                         onOpenTournament={open} onDrawDetails={()=>{}} />}</>;
             }
             function Fixture({ kind }) {
+                if (kind.startsWith('event-cancellation-')) {
+                    const staff = kind === 'event-cancellation-staff';
+                    const permissions = cancellationPlatform() ? {role:'super_admin'} : {
+                        role:'org_owner',
+                        orgs:[{id:cancelOrganisationId,name:'Fixture Host',status:'approved',member_role:cancellationRole()}],
+                        ...(staff ? {clubs:[{id:cancelClubId,name:'Fixture Club',member_role:'admin'}]} : {}),
+                    };
+                    const eventId = kind === 'event-cancellation-foreign' ? '602' : '601';
+                    return <MemoryRouter initialEntries={['/admin-preview/event?event='+eventId]}>
+                        <AdminPreview session={cancelSession} permissions={permissions}/>
+                    </MemoryRouter>;
+                }
                 if (kind.startsWith('native-team-league-')) {
                     const host=['native-team-league-host','native-team-league-foreign','native-team-league-signup','native-team-league-signup-empty','native-team-league-lineups-refresh','native-team-league-pools','native-team-league-participation'].includes(kind);
                     const permissions=host ? { role:'org_owner', orgs:[{id:'org-a',name:'Fixture Club',member_role:'owner',status:'approved'}] }
                         : kind==='native-team-league-unassigned' ? { role:'custom',allowed_tabs:['event-mgmt'] } : {role:'super_admin'};
                     const route=kind==='native-team-league-platform' ? '/admin-preview/events'
                         : '/admin-preview/event?tab=team-league&event='+(kind==='native-team-league-foreign' ? 72 : kind==='native-team-league-knockout' ? 11 : 71);
-                    if (kind==='native-team-league-host' && !leagueSeason.fixtures.length) {
+                    if (['native-team-league-host','native-team-league-cancellation'].includes(kind) && !leagueSeason.fixtures.length) {
                         leagueSeason.teams=['West','East'].map((name,index)=>({id:name,name,captainId:String(leaguePlayers[index*2].id),
                             players:leaguePlayers.slice(index*2,index*2+2).map(player=>({...player,id:String(player.id)}))}));
                         leagueSeason.fixtures=[{id:'hidden-01',round:1,homeTeamId:'West',awayTeamId:'East',startsAt:'2035-01-21T08:00:00.000000Z',court:'Court 1',games:[]}];
@@ -991,8 +1059,9 @@ before(async () => {
             builder.onResolve({ filter: /\/googleMaps(?:\.js)?$/ }, () => ({ path: 'maps', namespace: 'fixture' }));
             builder.onResolve({ filter: /\/(?:AdvancedEventDetailsDialog|CreateEventDialog|CreateQuickEventDialog|QuickEventDetailsDialog)(?:\.jsx)?$/ }, () => ({ path: 'editor', namespace: 'fixture' }));
             builder.onLoad({ filter: /./, namespace: 'fixture' }, args => ({ contents: {
-                client: `const fixtureClient=()=>window.kind?.startsWith('native-team-league-') ? window.nativeLeagueClient : null;
+                client: `const fixtureClient=()=>['native-team-league-', 'event-cancellation-'].some(prefix=>window.kind?.startsWith(prefix)) ? window.nativeLeagueClient : null;
                     export const supabase={auth:{getUser:async()=>fixtureClient()?.auth.getUser() || ({data:{user:{id:'fixture-user',email:'owner@example.invalid'}}})},
+                    functions:{invoke(name,args){return fixtureClient().functions.invoke(name,args);}},
                     rpc(name,args){return fixtureClient().rpc(name,args);},
                     from(){const query={select(){return query},eq(){return query},in(){return query},order(){return query},limit(){return query},
                         maybeSingle(){return Promise.resolve({data:null})},then(resolve){return Promise.resolve({data:[]}).then(resolve)}};return fixtureClient()?.from(...arguments) || query}};
@@ -1060,6 +1129,176 @@ async function clickText(page, label, selector = 'button') {
     await page.evaluate((label, selector) => [...document.querySelectorAll(selector)].find(node =>
         node.getClientRects().length && !node.matches(':disabled') && node.textContent.trim() === label).click(), label, selector);
 }
+
+const cancellationGatewayCalls = page => page.evaluate(() => window.calls.filter(([type]) => type === 'gateway'));
+const cancellationOptions = 'button[aria-label="Event options"]';
+const cancellationSubmit = 'dialog[open] form button.ap-danger-button';
+const cancellationCheckbox = 'dialog[open] form input[type=checkbox]';
+const cancellationOrgId = '21aea330-a5af-4a59-ba10-a378e9052464';
+
+async function showCancellationOptions(page) {
+    await page.waitForSelector('[role=dialog], dialog[open]', { hidden:true });
+    await page.waitForSelector(cancellationOptions, { visible:true });
+    await page.click(cancellationOptions);
+    await page.waitForSelector('[role=dialog] a', { visible:true });
+}
+
+async function openCancellation(page, scope) {
+    await showCancellationOptions(page);
+    await clickText(page, 'Cancel ' + scope, '[role=dialog] button b');
+    await page.waitForSelector('dialog[open]');
+    assert.equal(await page.$eval('dialog[open] h2', heading => heading.textContent), 'Cancel ' + scope);
+}
+
+async function chooseCancellationDivision(page, name) {
+    await page.click('dialog[open] button[aria-haspopup=listbox]');
+    await clickText(page, name, 'dialog[open] [role=option]');
+}
+
+async function cancellationReceipt(page, title) {
+    const selector = 'dialog[open] form [role=status], dialog[open] form [role=alert]';
+    await page.waitForSelector(selector);
+    const receipt = await page.$eval(selector, node => node.textContent);
+    assert.ok(receipt.includes(title), receipt);
+    return receipt;
+}
+
+test('tournament cancellation stays hidden for an event using native league registrations', async () => {
+    const page = await open('native-team-league-cancellation');
+    try {
+        await page.waitForSelector('[aria-label="Team league workspace"]');
+        await showCancellationOptions(page);
+        assert.doesNotMatch(await page.$eval('[role=dialog]', menu => menu.textContent), /Cancel event|Cancel division/);
+        assert.deepEqual(await cancellationGatewayCalls(page), []);
+    } finally { await page.close(); }
+});
+
+test('organiser owner confirms only the selected local division and sees its refund receipt', async () => {
+    const page = await open('event-cancellation-owner');
+    try {
+        await openCancellation(page, 'division');
+        assert.equal(await page.$eval(cancellationSubmit, button => button.disabled), true);
+        assert.doesNotMatch(await page.$eval('dialog select', node => node.textContent), /Previously cancelled|Foreign division/);
+        await chooseCancellationDivision(page, 'Open');
+        await page.click(cancellationCheckbox);
+        assert.equal(await page.$eval(cancellationSubmit, button => button.disabled), false);
+        await chooseCancellationDivision(page, 'Advanced');
+        assert.equal(await page.$eval(cancellationSubmit, button => button.disabled), true, 'Changing scope must require checking the acknowledgement again');
+        await page.click(cancellationCheckbox);
+        await page.type('dialog textarea', '  Court unavailable  ');
+        assert.equal(await page.$eval(cancellationSubmit, button => button.disabled), true, 'Editing the reason must require reviewing the acknowledgement again');
+        assert.deepEqual(await cancellationGatewayCalls(page), []);
+        await page.click(cancellationCheckbox);
+        await page.click(cancellationSubmit);
+        assert.match(await cancellationReceipt(page,'Division cancelled'), /2 entries processed.*needs attention/);
+        assert.deepEqual(await cancellationGatewayCalls(page), [['gateway','paystack-refund',{
+            action:'cancel_managed_division',event_id:601,division_id:612,expected_organisation_id:cancellationOrgId,
+            expected_division_name:'Advanced',cancellation_reason:'Court unavailable',
+        }]]);
+        assert.ok(await page.evaluate(org => window.calls.some(([type,args]) => type==='admin_organisation_host_builder'
+            && args.p_organisation_id===org && Number(args.p_event_id)===601), cancellationOrgId));
+        assert.deepEqual(await page.evaluate(() => window.calls.filter(([type,table]) =>
+            ['update','insert','upsert','delete'].includes(type) && ['calendar','tournament_divisions'].includes(table))), []);
+        await page.$eval('dialog form', form => form.requestSubmit());
+        assert.equal((await cancellationGatewayCalls(page)).length, 1, 'A confirmed operation may only be submitted once');
+        await clickText(page, 'Close', 'dialog footer button');
+        await page.waitForSelector('dialog[open]', { hidden:true });
+        await openCancellation(page, 'division');
+        assert.match(await page.$eval('dialog select', node => node.textContent), /Open/);
+        assert.doesNotMatch(await page.$eval('dialog select', node => node.textContent), /Advanced|Foreign division/);
+    } finally { await page.close(); }
+});
+
+test('organiser admin can cancel only after confirmation and platform keeps its event cancellation', async () => {
+    for (const kind of ['event-cancellation-admin','event-cancellation-platform']) {
+        const page = await open(kind);
+        try {
+            await openCancellation(page, 'event');
+            assert.equal(await page.$eval(cancellationSubmit, button => button.disabled), true);
+            await page.$eval('dialog form', form => form.requestSubmit());
+            assert.deepEqual(await cancellationGatewayCalls(page), []);
+            await clickText(page, 'Keep unchanged', 'dialog footer button');
+            await page.waitForSelector('dialog[open]', { hidden:true });
+            await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, cancellationOptions);
+            assert.deepEqual(await cancellationGatewayCalls(page), []);
+            await openCancellation(page, 'event');
+            await page.click(cancellationCheckbox);
+            await page.click(cancellationSubmit);
+            assert.match(await cancellationReceipt(page,'Event cancelled'), /6 entries processed.*complete/);
+            assert.deepEqual(await cancellationGatewayCalls(page), [['gateway','paystack-refund',{
+                action:kind.endsWith('admin') ? 'cancel_managed_event' : 'cancel_event',event_id:601,
+                ...(kind.endsWith('admin') ? {expected_organisation_id:cancellationOrgId} : {}),
+            }]]);
+            await clickText(page, 'Close', 'dialog footer button');
+            await showCancellationOptions(page);
+            assert.doesNotMatch(await page.$eval('[role=dialog]', node => node.textContent), /Cancel division|Cancel event/);
+        } finally { await page.close(); }
+    }
+});
+
+test('organisation staff and a foreign organisation cannot start Event Manager cancellation', async () => {
+    const staff = await open('event-cancellation-staff');
+    try {
+        await showCancellationOptions(staff);
+        assert.doesNotMatch(await staff.$eval('[role=dialog]', node => node.textContent), /Cancel division|Cancel event/);
+        assert.deepEqual(await cancellationGatewayCalls(staff), []);
+    } finally { await staff.close(); }
+    const foreign = await open('event-cancellation-foreign');
+    try {
+        await foreign.waitForFunction(() => document.body.textContent.includes('This event is not available in your admin scope'));
+        assert.equal(await foreign.$(cancellationOptions), null);
+        assert.deepEqual(await cancellationGatewayCalls(foreign), []);
+    } finally { await foreign.close(); }
+});
+
+test('platform division cancellation keeps the existing gateway action', async () => {
+    const page = await open('event-cancellation-platform');
+    try {
+        await openCancellation(page, 'division');
+        await chooseCancellationDivision(page, 'Open');
+        assert.deepEqual(await cancellationGatewayCalls(page), []);
+        await page.click(cancellationCheckbox);
+        await page.click(cancellationSubmit);
+        await cancellationReceipt(page, 'Division cancelled');
+        assert.deepEqual(await cancellationGatewayCalls(page), [['gateway','paystack-refund',{
+            action:'cancel_division',event_id:601,division_id:611,expected_division_name:'Open',
+        }]]);
+    } finally { await page.close(); }
+});
+
+test('organiser cancellation rechecks revoked access and a division that moved after review', async () => {
+    for (const property of ['cancellationRevoked','cancellationDivisionMoved']) {
+        const page = await open('event-cancellation-owner');
+        try {
+            await openCancellation(page, 'division');
+            await chooseCancellationDivision(page, 'Advanced');
+            await page.click(cancellationCheckbox);
+            await page.evaluate(property => { window[property]=true; }, property);
+            await page.click(cancellationSubmit);
+            await page.waitForSelector('dialog [role=alert]');
+            const alert = await page.$eval('dialog [role=alert]', node => node.textContent);
+            assert.match(alert, property==='cancellationRevoked' ? /owner or admin access|organisation access|access is required/i : /selected division.*verified|division.*not found|division.*scope/i);
+            assert.deepEqual(await cancellationGatewayCalls(page), []);
+            assert.equal(await page.$eval(cancellationSubmit, button => button.disabled), true);
+        } finally { await page.close(); }
+    }
+});
+
+test('a foreign cancellation receipt leaves the organiser in review without allowing a repeat request', async () => {
+    const page = await open('event-cancellation-owner');
+    try {
+        await openCancellation(page, 'division');
+        await chooseCancellationDivision(page, 'Advanced');
+        await page.click(cancellationCheckbox);
+        await page.evaluate(() => { window.cancellationWrongReceipt=true; });
+        await page.click(cancellationSubmit);
+        await page.waitForSelector('dialog [role=alert]');
+        assert.match(await page.$eval('dialog [role=alert]', node => node.textContent), /cancellation (?:was not|could not be) confirmed/i);
+        assert.equal(await page.$('dialog [role=status]'), null);
+        await page.$eval('dialog form', form => form.requestSubmit());
+        assert.equal((await cancellationGatewayCalls(page)).length, 1);
+    } finally { await page.close(); }
+});
 
 const leagueCalls = page => page.evaluate(() => window.calls.filter(([name]) => name === 'manage_native_team_league'));
 
