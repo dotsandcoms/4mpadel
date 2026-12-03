@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { SEARCH_PAGES, SOCIAL_METADATA } from '../src/lib/search-metadata.js';
 
 function escapeHtml(value) {
@@ -6,6 +6,7 @@ function escapeHtml(value) {
 }
 
 const index = await readFile('dist/index.html', 'utf8');
+await rename('dist/src/features/app-landing/app.html', 'dist/app.html');
 await Promise.all(Object.entries(SEARCH_PAGES).map(([path, metadata]) => {
     let html = index
         .replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(metadata.title)}</title>`)

@@ -7,6 +7,7 @@ import { isPublicRoute } from '../src/utils/routeAccess.js';
 
 const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url)));
 const robots = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8');
+const appPage = readFileSync(new URL('../src/features/app-landing/app.html', import.meta.url), 'utf8');
 
 test('www redirects the homepage and deep links to the canonical host', () => {
     const [home, deepLinks] = config.redirects;
@@ -36,6 +37,13 @@ test('search pages have separate canonicals and are exposed by exact build route
     const [rankings, calendar] = Object.values(SEARCH_PAGES);
     assert.notEqual(rankings.title, calendar.title);
     assert.notEqual(rankings.description, calendar.description);
+});
+
+test('the app download URL serves crawlable store links and a canonical', () => {
+    assert.equal(config.rewrites.find(rule => rule.source === '/app')?.destination, '/app.html');
+    assert.match(appPage, /<link rel="canonical" href="https:\/\/4mpadel\.co\.za\/app">/);
+    assert.match(appPage, /href="https:\/\/apps\.apple\.com\/za\/app\/4m-padel\/id6820909181"/);
+    assert.match(appPage, /href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.fourmpadel\.app/);
 });
 
 test('publishing rules keep the privacy-policy route case insensitive', () => {
@@ -73,11 +81,12 @@ test('sitemap reads only listed rows and includes canonical public URLs from eve
 
     const xml = await buildSitemap(supabase);
     const urls = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(([, value]) => new URL(value));
-    assert.equal(urls.length, 516);
+    assert.equal(urls.length, 517);
     assert.ok(urls.every(url => url.origin === SITE_URL && isPublicRoute(url.pathname)));
     assert.ok(urls.some(url => url.pathname === '/calendar/event-0'));
     assert.ok(urls.some(url => url.pathname === '/calendar/last%20%26%20final'));
     assert.ok(urls.some(url => url.pathname === '/clubs/padel-club'));
+    assert.ok(urls.some(url => url.pathname === '/app'));
     assert.ok(calls.some(call => JSON.stringify(call) === '["calendar","neq","is_visible",false]'));
     assert.ok(calls.some(call => JSON.stringify(call) === '["calendar","or","sanction_status.eq.approved,sanction_status.is.null"]'));
     assert.ok(calls.some(call => JSON.stringify(call) === '["clubs","in","status",["published","4m_approved","4m_premium"]]'));
