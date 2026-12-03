@@ -415,7 +415,7 @@ test('signed Club League fee webhook resolves the pinned checkout before any leg
   const row = {
     eventId: '517', id: 'b6000000-0000-4000-8000-000000000002', requestId: 'b6000000-0000-4000-8000-000000000003',
     round: 1, payerId: '8', payerEmail: null, amountCents: 45000, status: 'pending', reference, isTest: false,
-    authorizationUrl: 'https://checkout.paystack.com/fee-fixture', initialize: false,
+    authorizationUrl: 'https://checkout.paystack.com/fee-fixture', initialize: false, verified: false,
   };
   const transaction = {
     reference, status: 'success', amount: 45000, currency: 'ZAR', domain: 'live',
@@ -429,6 +429,7 @@ test('signed Club League fee webhook resolves the pinned checkout before any leg
       assert.equal(name, 'confirm_native_club_league_checkout');
       assert.deepEqual(args, { p_reference: reference, p_gateway: transaction });
       row.status = 'review';
+      row.verified = true;
       return ok(row);
     },
     from() { throw new Error('Club fee cannot enter legacy payment inference.'); },
@@ -460,7 +461,7 @@ test('deployed Club League checkout wrapper validates Auth before calling the wo
   const fee = {
     id: feeId, requestId: 'b6000000-0000-4000-8000-000000000003', eventId: '517', status: 'pending',
     payerId: '8', payerEmail: user.email, reference, amountCents: 45000, isTest: true,
-    authorizationUrl: checkoutUrl, initialize: false, split: { code: 'ACCT_fixture', retainedCents: 2500, providerId: 41 },
+    authorizationUrl: checkoutUrl, initialize: false, verified: false, split: { code: 'ACCT_fixture', retainedCents: 2500, providerId: 41 },
   };
   const calls = [];
   let authenticated = false;
@@ -470,6 +471,10 @@ test('deployed Club League checkout wrapper validates Auth before calling the wo
       calls.push(name);
       if (name === 'get_native_club_league_checkout_by_reference') {
         assert.deepEqual(args, { p_reference: reference });
+        return ok(fee);
+      }
+      if (name === 'save_native_club_league_checkout_url') {
+        assert.deepEqual(args, { p_reference: reference, p_url: checkoutUrl });
         return ok(fee);
       }
       assert.equal(name, 'prepare_native_club_league_checkout');
@@ -492,7 +497,7 @@ test('deployed Club League checkout wrapper validates Auth before calling the wo
   const callback = await handler(new Request(`${endpoint}/club-league-checkout/return?event=517&fee=${feeId}&platform=web&reference=${reference}`));
   assert.equal(callback.status, 302);
   assert.equal(callback.headers.get('location'), 'https://4mpadel.co.za/calendar/517?section=signup&clubFee=' + feeId);
-  assert.deepEqual(calls, ['prepare_native_club_league_checkout', 'get_native_club_league_checkout_by_reference']);
+  assert.deepEqual(calls, ['prepare_native_club_league_checkout', 'save_native_club_league_checkout_url', 'get_native_club_league_checkout_by_reference']);
 });
 
 for (const reference of [oldToken, namedReference]) {

@@ -295,8 +295,9 @@ function FixtureScoreSubmission({ home, away, submission, editable, proposals, s
   </View>;
 }
 
-export function ClubLeagueRoundView({ round, tab, poolId, roundId, matchId, onRefreshResult, onRefreshPublic }: {
+export function ClubLeagueRoundView({ round, tab, poolId, roundId, matchId, readOnly = false, onRefreshResult, onRefreshPublic }: {
   round: PublicClubLeague; tab: 'Players' | 'Draws' | 'Results'; poolId?: string; roundId?: string; matchId?: string;
+  readOnly?: boolean;
   onRefreshResult?: RefreshResult;
   onRefreshPublic?: () => void;
 }) {
@@ -323,7 +324,7 @@ export function ClubLeagueRoundView({ round, tab, poolId, roundId, matchId, onRe
       <Text style={styles.name}>{entry.name}</Text>
       {entry.players.map((player, index) => <Text key={player.id ?? player.providerId ?? index} style={styles.detail}>{player.name}</Text>)}
     </View>)}
-    {tab === 'Draws' && (round.source === 'native' && round.rounds[0].number === roundNumber
+    {tab === 'Draws' && (!readOnly && round.source === 'native' && round.rounds[0].number === roundNumber
       ? <ClubScoreFixtures season={round} fixtures={pool.fixtures} entries={entries} matchId={highlighted}
         onRefreshResult={onRefreshResult} onRefreshPublic={onRefreshPublic} />
       : <Fixtures fixtures={pool.fixtures} entries={entries} matchId={highlighted} />)}

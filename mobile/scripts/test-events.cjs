@@ -1009,10 +1009,13 @@ test('native Club League fee controls open verified checkout and retain the exac
     './event-ui': { ActionButton: 'ActionButton' },
     './website-ui': { EventText: 'Text' },
   });
-  const button = label => find(ClubLeagueFeeCard({ eventId: '614', actorId: 'payer' }), 'ActionButton', props => props.label === label);
+  const card = cancelledOnly => ClubLeagueFeeCard({ eventId: '614', actorId: 'payer', cancelledOnly });
+  const text = (tree, value) => find(tree, 'Text', props => props.children === value);
+  const button = (label, cancelledOnly) => find(card(cancelledOnly), 'ActionButton', props => props.label === label);
   button('Pay entry fee').onPress();
   await flushNativeEffects();
-  state = { fee: { ...payer, canPay: false, status: 'pending', reference: 'CLUB-test' }, submit };
+  const reference = 'CLUB-00000000-0000-4000-8000-000000000019';
+  state = { fee: { ...payer, canPay: false, status: 'pending', reference }, submit };
   assert.equal(button('Pay entry fee'), undefined);
   button('Check payment').onPress();
   await flushNativeEffects();
@@ -1020,6 +1023,18 @@ test('native Club League fee controls open verified checkout and retain the exac
   assert.equal(button('Check payment'), undefined);
   assert.deepEqual(operations, [['start', 'native'], ['verify', 'native']]);
   assert.deepEqual(opened, ['https://checkout.paystack.com/synthetic-mobile-checkout']);
+
+  assert.equal(card(true), null);
+  state = { fee: { ...payer, canPay: false, status: 'pending', reference, cancelled: true, refundStatus: 'awaiting_payment' }, submit };
+  assert.equal(button('Resume checkout', true), undefined);
+  button('Check payment', true).onPress();
+  await flushNativeEffects();
+  state = { fee: { ...payer, canPay: false, status: 'paid', cancelled: true, refundStatus: 'refunded' }, submit };
+  assert.ok(text(card(true), 'Entry fee refunded'));
+  assert.equal(button('Check payment', true), undefined);
+  assert.equal(text(card(true), feeApi.formatClubLeagueFee(payer.amountCents)), undefined);
+  state = { fee: { ...payer, canPay: false, status: 'void', cancelled: true }, submit };
+  assert.ok(text(card(true), 'Entry fee cancelled'));
 });
 
 test('My Schedule and My Entries keep exact pending entries separate from saved event toggles and open the Signup card', () => {
@@ -1596,8 +1611,34 @@ test('native Club League releases stay bound to the exact Calendar event and onl
   }
   const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
   assert.match(screen, /readPublicNativeClubLeague\(supabase, publicNativeClubLeagueEventId\(row\)\)/);
-  assert.match(screen, /const clubCompetition = nativeClub \?\? archivedClubRound/);
+  assert.match(screen, /const clubCompetition = nativeClub \?\? cancelledClub \?\? archivedClubRound/);
   assert.match(screen, /roundId=\{roundId\} matchId=\{matchId\}/);
   assert.match(screen, /isConfirmedClubScorePublished\(fresh, confirmation\)/);
   assert.match(screen, /teams: 'Players'/);
+});
+
+test('cancelled Club League history uses its own exact read and rejects incomplete or foreign rounds', async () => {
+  const { nativeEvent, nativeReceipt } = require('./fixtures/club-league-round.cjs');
+  const api = load('src/lib/club-league-publication.ts');
+  const event = { ...nativeEvent, event_status: 'cancelled' };
+  assert.equal(api.publicNativeClubLeagueEventId(event), null);
+  assert.equal(api.cancelledNativeClubLeagueEventId(event), '615');
+  assert.equal(api.cancelledNativeClubLeagueEventId({ ...event, is_visible: false, registration_access: 'code' }), '615');
+  assert.equal(api.cancelledNativeClubLeagueEventId(nativeEvent), null);
+  assert.equal(api.cancelledNativeClubLeagueEventId({ ...event, id: 'not-an-event' }), null);
+  assert.equal(api.cancelledNativeClubLeagueEventId({ ...event, is_weekly: true }), null);
+  const read = data => api.readPublicCancelledNativeClubLeague({ rpc: async (method, args) => {
+    assert.deepEqual([method, args.p_event], ['get_public_cancelled_native_club_league', '615']);
+    return { data };
+  } }, '615');
+  const completed = await read({ ...nativeReceipt, rounds: nativeReceipt.rounds.slice(0, 1) });
+  assert.deepEqual(Array.from(completed.rounds, item => [item.number, item.state]), [[1, 'completed']]);
+  assert.equal(await read(nativeReceipt), null);
+  assert.equal(await read({ ...nativeReceipt, eventId: '616', rounds: nativeReceipt.rounds.slice(0, 1) }), null);
+  assert.equal(await read({ ...nativeReceipt, rounds: [] }), null);
+  assert.equal(await api.readPublicCancelledNativeClubLeague({ rpc: async () => ({ error: { code: 'PGRST202' } }) }, '615'), null);
+  const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
+  assert.match(screen, /readPublicCancelledNativeClubLeague\(supabase, cancelledNativeClubLeagueEventId\(row\)\)/);
+  assert.match(screen, /cancelledClubEventId && leagueActorId && <ClubLeagueFeeCard[^>]+cancelledOnly/);
+  assert.match(screen, /readOnly=\{Boolean\(cancelledClub\)\}/);
 });

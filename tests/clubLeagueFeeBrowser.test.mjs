@@ -43,18 +43,21 @@ test('authenticated event fee checks reconcile the exact pending payment and dis
     const bundle = await build({ stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
         import React, { useState } from 'react';
         import { createRoot } from 'react-dom/client';
-        import ClubLeagueRegistration from './src/components/ClubLeagueRegistration.jsx';
+        import ClubLeagueRegistration, { ClubLeagueEntryFee } from './src/components/ClubLeagueRegistration.jsx';
         const original = window.entry;
-        let actor = 'payer', status = 'due', ref = undefined;
+        let actor = 'payer', status = 'due', ref = undefined, cancelled = false;
         window.calls = [];
+        window.registrationReads = 0;
         const client = {
             auth: { getSession: async () => ({ data: { session: { user: { id: actor } } } }) },
             rpc: async (name, args) => {
                 if (args.p_event !== original.eventId) throw new Error('Wrong event');
-                if (name === 'get_public_native_club_league_registration') return { data: null };
+                if (name === 'get_public_native_club_league_registration') { window.registrationReads++; return { data: null }; }
                 if (name !== 'get_my_native_club_league_fee') throw new Error('Wrong read');
                 return { data: ['payer','partner'].includes(actor) ? {
-                    ...original, status, canPay: actor === 'payer' && status === 'due', ...(actor === 'payer' && ref ? { reference:ref } : {}),
+                    ...original, status, canPay: !cancelled && actor === 'payer' && status === 'due',
+                    ...(actor === 'payer' && ref && (!cancelled || status === 'pending') ? { reference:ref } : {}),
+                    ...(cancelled && { cancelled: true, refundStatus: status === 'pending' ? 'awaiting_payment' : 'queued' }),
                 } : null };
             },
             functions: { invoke: async (name, { body }) => {
@@ -70,8 +73,15 @@ test('authenticated event fee checks reconcile the exact pending payment and dis
         };
         function Page() {
             const [viewer, setViewer] = useState(actor);
+            const [history, setHistory] = useState(false);
             window.switchActor = next => { actor = next; setViewer(next); };
-            return <ClubLeagueRegistration client={client} eventId={original.eventId} actorId={viewer} />;
+            window.showCancelledFee = () => {
+                actor = 'payer'; status = 'pending'; ref = window.reference; cancelled = true;
+                setViewer(actor); setHistory(true);
+            };
+            return history ? <ClubLeagueEntryFee key={original.eventId + ':' + viewer} client={client}
+                eventId={original.eventId} actorId={viewer} cancelledOnly />
+                : <ClubLeagueRegistration client={client} eventId={original.eventId} actorId={viewer} />;
         }
         createRoot(document.getElementById('app')).render(<Page />);
     ` }, jsx: 'automatic', bundle: true, write: false });
@@ -109,4 +119,16 @@ test('authenticated event fee checks reconcile the exact pending payment and dis
     await page.waitForSelector('[aria-label="Club League entry fee"]', { hidden: true });
     assert.doesNotMatch(await status(), /Entry fee|125/);
     assert.deepEqual(await page.evaluate(() => window.calls), ['start', 'verify'].map(action => ({ action, feeId: entry.id, platform: 'web' })));
+
+    const registrationReads = await page.evaluate(() => window.registrationReads);
+    await page.evaluate(() => window.showCancelledFee());
+    await waitText('Payment awaiting confirmation');
+    assert.doesNotMatch(await status(), /Pay entry fee|Resume checkout|125/);
+    await click('Check payment');
+    await waitText('Refund queued');
+    assert.doesNotMatch(await status(), /Check payment|Entry fee paid|125/);
+    await page.evaluate(() => window.switchActor('outsider'));
+    await page.waitForSelector('[aria-label="Club League entry fee"]', { hidden: true });
+    assert.equal(await page.evaluate(() => window.registrationReads), registrationReads);
+    assert.deepEqual(await page.evaluate(() => window.calls), ['start', 'verify', 'verify'].map(action => ({ action, feeId: entry.id, platform: 'web' })));
 });

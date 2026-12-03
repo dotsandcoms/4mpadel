@@ -83,6 +83,17 @@ function checkoutBody(row, platform, functionOrigin) {
     };
 }
 
+async function releaseCheckoutLink(row, url, actor, rpc) {
+    const saved = requireCheckout(await rpc('save_native_club_league_checkout_url', {
+        p_reference: row.reference, p_url: url,
+    }), { feeId: row.id, reference: row.reference, actor });
+    if (saved.eventId !== row.eventId || saved.requestId !== row.requestId || saved.payerId !== row.payerId
+        || saved.amountCents !== row.amountCents || saved.isTest !== row.isTest) {
+        return playerReceipt(row);
+    }
+    return playerReceipt(saved, saved.authorizationUrl === url);
+}
+
 async function startCheckout(actor, feeId, platform, dependencies) {
     const { rpc, functionOrigin, checkoutMode, settlementMode, refundFundingConfirmed, getSecrets, fetchGateway } = dependencies;
     if (!['live', 'test'].includes(checkoutMode)) throw new Error('Club League checkout mode is unavailable.');
@@ -108,7 +119,8 @@ async function startCheckout(actor, feeId, platform, dependencies) {
         });
         if (account.providerId !== row.split.providerId) throw new Error('Club League settlement changed.');
     }
-    if (row.authorizationUrl || row.initialize !== true) return playerReceipt(row, true);
+    if (row.authorizationUrl) return releaseCheckoutLink(row, row.authorizationUrl, actor, rpc);
+    if (row.initialize !== true) return playerReceipt(row);
     if (await rpc('begin_native_club_league_checkout', { p_reference: row.reference }) !== true) return playerReceipt(row);
 
     // A network failure may happen after Paystack accepted the reference.
@@ -124,22 +136,15 @@ async function startCheckout(actor, feeId, platform, dependencies) {
         const url = result?.data?.authorization_url;
         if (!response.ok || result?.status !== true || result?.data?.reference !== row.reference
             || !isClubLeagueAuthorizationUrl(url)) return playerReceipt(row);
-        const saved = requireCheckout(await rpc('save_native_club_league_checkout_url', {
-            p_reference: row.reference, p_url: url,
-        }), { feeId, reference: row.reference, actor });
-        if (saved.eventId !== row.eventId || saved.requestId !== row.requestId || saved.payerId !== row.payerId
-            || saved.amountCents !== row.amountCents || saved.isTest !== row.isTest) {
-            return playerReceipt(row);
-        }
-        return playerReceipt(saved, saved.authorizationUrl === url);
+        return await releaseCheckoutLink(row, url, actor, rpc);
     } catch {
         return playerReceipt(row);
     }
 }
 
 async function confirmCheckout(row, { rpc, getSecrets, verifyGateway, assertBinding }) {
-    if (row.status === 'paid' || row.status === 'review') return { fee: row, verified: true };
-    if (!row.reference) return { fee: row, verified: false };
+    if (['paid', 'review'].includes(row.status) && row.verified === true) return { fee: row, verified: true };
+    if (!row.reference || row.status === 'void') return { fee: row, verified: false };
     const binding = { reference: row.reference, amount: row.amountCents / 100, currency: 'ZAR', is_test: row.isTest };
     const { secrets } = getSecrets(binding);
     if (secrets.length !== 1) throw new Error('Club League payment verification is unavailable.');
@@ -157,10 +162,11 @@ async function confirmCheckout(row, { rpc, getSecrets, verifyGateway, assertBind
         },
     }), { feeId: row.id, reference: row.reference });
     if (!['paid', 'review'].includes(settled.status) || settled.eventId !== row.eventId
-        || settled.requestId !== row.requestId || settled.payerId !== row.payerId || settled.amountCents !== row.amountCents) {
+        || settled.requestId !== row.requestId || settled.payerId !== row.payerId || settled.amountCents !== row.amountCents
+        || (settled.status === 'paid' && settled.verified !== true)) {
         throw new Error('Club League settlement receipt could not be verified.');
     }
-    return { fee: settled, verified: true };
+    return { fee: settled, verified: settled.verified === true };
 }
 
 export async function confirmClubLeagueWebhook(reference, dependencies) {

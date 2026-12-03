@@ -66,10 +66,10 @@ import EventMediaGallery from '../components/EventMediaGallery';
 import PublicNativeTeamLeague from '../components/PublicNativeTeamLeague.jsx';
 import PublicClubLeagueRound from '../components/PublicClubLeagueRound.jsx';
 import { isConfirmedClubScorePublished } from '../../mobile/src/lib/club-league-score-submissions.ts';
-import { clubLeagueCalendarScope, clubLeagueHasFixture, clubLeagueSelection, isRankedinClubLeague, publicNativeClubLeagueEventId, readPublicClubLeagueRound, readPublicNativeClubLeague } from '../../mobile/src/lib/club-league-publication.ts';
+import { cancelledNativeClubLeagueEventId, clubLeagueCalendarScope, clubLeagueHasFixture, clubLeagueSelection, isRankedinClubLeague, publicNativeClubLeagueEventId, readPublicCancelledNativeClubLeague, readPublicClubLeagueRound, readPublicNativeClubLeague } from '../../mobile/src/lib/club-league-publication.ts';
 import { eventCompetitionTab, publicTeamLeagueEventId, readPublicNativeTeamLeague } from '../utils/publicNativeTeamLeague.js';
 import TeamLeagueRegistration from '../components/TeamLeagueRegistration.jsx';
-import ClubLeagueRegistration from '../components/ClubLeagueRegistration.jsx';
+import ClubLeagueRegistration, { ClubLeagueEntryFee } from '../components/ClubLeagueRegistration.jsx';
 import { readTeamLeagueRegistration } from '../utils/teamLeagueRegistration.js';
 import { divisionRankingSource, resolvePlayerRanking } from '../utils/playerRankingSelection';
 import { addPublicPlayerPaymentStatuses, directPaidDivisions, publicPlayerPaymentLabel } from '../utils/publicPlayerPayment';
@@ -744,14 +744,17 @@ const EventDetails = () => {
     const [teamLeague, setTeamLeague] = useState(null);
     const [clubArchiveRead, setClubArchiveRead] = useState(null);
     const [nativeClubRead, setNativeClubRead] = useState(null);
+    const [cancelledClubRead, setCancelledClubRead] = useState(null);
     const [nativeClubRefresh, setNativeClubRefresh] = useState(null);
     const [unconfirmedClubRefresh, setUnconfirmedClubRefresh] = useState(null);
     const [clubChoice, setClubChoice] = useState(null);
     const clubScope = useMemo(() => clubLeagueCalendarScope(event), [event]);
     const teamLeagueEventId = publicTeamLeagueEventId(event);
     const nativeClubEventId = publicNativeClubLeagueEventId(event);
+    const cancelledClubEventId = cancelledNativeClubLeagueEventId(event);
     const waitingClubRead = !!nativeClubEventId && nativeClubRead?.eventId !== nativeClubEventId;
     const nativeClub = nativeClubRead?.eventId === nativeClubEventId ? nativeClubRead?.season : null;
+    const cancelledClub = cancelledClubEventId && cancelledClubRead?.eventId === cancelledClubEventId ? cancelledClubRead : null;
     const ownClubRead = clubArchiveRead?.eventId === clubScope?.eventId
         && clubArchiveRead?.providerId === clubScope?.providerId ? clubArchiveRead : null;
     const [leaguePoolChoice, setLeaguePoolChoice] = useState(null);
@@ -762,10 +765,10 @@ const EventDetails = () => {
     const signupReceipt = currentLeagueRegistration?.registration;
     const clubRegistration = signupReceipt?.format === 'club';
     const leagueRegistration = clubRegistration ? null : signupReceipt;
-    const isClubLeague = !!nativeClub || clubRegistration || isRankedinClubLeague(event);
+    const isClubLeague = !!nativeClub || clubRegistration || !!cancelledClub || isRankedinClubLeague(event);
     const publishedTeamLeague = teamLeagueEventId && String(teamLeague?.eventId) === teamLeagueEventId ? teamLeague : null;
     const showClubCompetition = isClubLeague && !publishedTeamLeague;
-    const clubCompetition = nativeClub ?? ownClubRead?.round;
+    const clubCompetition = nativeClub ?? cancelledClub ?? ownClubRead?.round;
     const leagueLink = useMemo(() => {
         const query = new URLSearchParams(location.search);
         const tab = query.get('tab')?.toLowerCase();
@@ -788,6 +791,15 @@ const EventDetails = () => {
     useEffect(() => {
         if (eventLinkedTab) setActiveTab(eventLinkedTab);
     }, [teamLeagueEventId, clubScope?.eventId, eventLinkedTab, location.search]);
+
+    useEffect(() => {
+        if (!cancelledClubEventId) return;
+        const controller = new AbortController();
+        void readPublicCancelledNativeClubLeague(supabase, cancelledClubEventId, controller.signal).then(season => {
+            if (!controller.signal.aborted) setCancelledClubRead(season);
+        });
+        return () => controller.abort();
+    }, [cancelledClubEventId]);
 
     useEffect(() => {
         if (!clubScope || publishedTeamLeague || nativeClub) return;
@@ -4325,7 +4337,7 @@ const EventDetails = () => {
                                 ) : showClubCompetition ? (
                                     <button type="button" onClick={() => setActiveTab('draws')}
                                         className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-slate-950">
-                                        <CalendarIcon aria-hidden="true" size={16} /> Club League fixtures <ArrowRight aria-hidden="true" size={16} />
+                                        <CalendarIcon aria-hidden="true" size={16} /> {cancelledClub ? 'Completed Club League rounds' : 'Club League fixtures'} <ArrowRight aria-hidden="true" size={16} />
                                     </button>
                                 ) : <TournamentProgressBar event={event} accentColor={theme.fill} drawPublished={hasDraw} />}
                             </div>
@@ -4389,8 +4401,8 @@ const EventDetails = () => {
                             {showClubCompetition && ['players', 'draws', 'results'].includes(currentTab) && (
                                 clubCompetition ? <PublicClubLeagueRound round={clubCompetition} tab={currentTab}
                                     selectedRoundId={clubLink.round} selectedPoolId={clubLink.pool} matchId={clubLink.match}
-                                    client={supabase} actorId={leagueActorId}
-                                    onRefreshPublic={confirmation => setNativeClubRefresh({ eventId: nativeClubEventId, confirmation })}
+                                    client={cancelledClub ? undefined : supabase} actorId={cancelledClub ? undefined : leagueActorId}
+                                    onRefreshPublic={cancelledClub ? undefined : confirmation => setNativeClubRefresh({ eventId: nativeClubEventId, confirmation })}
                                     publicRefreshFailed={nativeClubRefresh?.eventId === nativeClubEventId && unconfirmedClubRefresh === nativeClubRefresh}
                                     onSelectRound={number => selectClubView(number)} onSelectPool={(pool, number) => selectClubView(number, pool)} />
                                 : <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5" aria-live="polite">
@@ -4405,6 +4417,8 @@ const EventDetails = () => {
                                 <div className="flex flex-col gap-6">
                                     {clubRegistration && <ClubLeagueRegistration client={supabase} eventId={signupReceipt.eventId}
                                         actorId={leagueActorId} onSignIn={promptMembersOnly} onChange={dispatchScheduleChanged} />}
+                                    {cancelledClubEventId && leagueActorId && <ClubLeagueEntryFee key={`${cancelledClubEventId}:${leagueActorId}:cancelled`}
+                                        client={supabase} eventId={cancelledClubEventId} actorId={leagueActorId} cancelledOnly />}
                                     {!nativeClub && leagueRegistration && <TeamLeagueRegistration client={supabase} registration={leagueRegistration}
                                         actorId={leagueActorId} onSignIn={promptMembersOnly} onChange={dispatchScheduleChanged} />}
                                     {currentLeagueRegistration?.status === 'error' && <div id="league-registration" tabIndex={-1}

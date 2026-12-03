@@ -48,8 +48,8 @@ export function useClubLeagueFee({ useEffect, useRef, useState }: ReactHooks,
           || fee.payerId !== previous.payerId || fee.amountCents !== previous.amountCents) {
           throw new Error('The entry fee changed. Reload to check its current status.');
         }
-        if (fee.status === 'due' || (result.status === 'paid' && fee.status !== 'paid' && fee.status !== 'review')
-          || (result.status === 'needs_review' && fee.status !== 'review')) {
+        if (!fee.cancelled && (fee.status === 'due' || (result.status === 'paid' && fee.status !== 'paid' && fee.status !== 'review')
+          || (result.status === 'needs_review' && fee.status !== 'review'))) {
           throw new Error('The payment status is being reconciled. Reload before trying again.');
         }
         setSnapshot({ fee });

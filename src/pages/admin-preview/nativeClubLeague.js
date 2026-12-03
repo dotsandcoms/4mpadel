@@ -70,8 +70,13 @@ export async function loadClubLeague(context) {
 
 const teamClaimed = season => season.revision > 0 || season.teams.length > 0 || season.fixtures.length > 0 || season.state !== 'draft';
 
+async function fallbackTeamMode(context) {
+  const team = await loadNativeTeamLeague(context).catch(() => null);
+  return team ? { mode: 'team', team, teamClaimed: teamClaimed(team) } : { mode: 'team' };
+}
+
 export async function discoverAdminLeague(context) {
-  if (!canOfferClubLeague(context.event)) return { mode: 'team' };
+  if (!canOfferClubLeague(context.event)) return fallbackTeamMode(context);
   let club;
   try {
     club = await loadClubLeague(context);
@@ -81,7 +86,7 @@ export async function discoverAdminLeague(context) {
     if (!teamClaimed(team)) throw error;
     return { mode: 'team', team };
   }
-  if (!club.supported) return { mode: 'team' };
+  if (!club.supported) return fallbackTeamMode(context);
   if (club.season.rounds.length) return { mode: 'club', club: club.season };
   const team = await loadNativeTeamLeague(context);
   if (teamClaimed(team)) return { mode: 'team', team };

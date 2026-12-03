@@ -33,13 +33,14 @@ const actorRequest = (action, platform = 'native', values = {}) => new Request(e
 });
 const returnParams = (platform = 'native') => new URLSearchParams({ fee: feeId, event: fee.eventId, platform, reference });
 
-function fixture({ overrides, feeChanges, providerPatch, transactionPatch, initialized, stored, mismatch } = {}) {
+function fixture({ overrides, feeChanges, providerPatch, transactionPatch, initialized, stored, mismatch, review, closeOnSave } = {}) {
     const calls = [];
     const row = { ...fee, ...feeChanges };
     let started = Boolean(initialized || stored);
     let saved = stored ?? null;
     let status = row.status;
-    const snapshot = () => ({ ...row, status, authorizationUrl: saved, initialize: !started });
+    let verified = row.verified === true;
+    const snapshot = () => ({ ...row, status, authorizationUrl: saved, initialize: !started, verified });
     const dependencies = {
         functionOrigin: endpoint,
         checkoutMode: 'test',
@@ -56,11 +57,13 @@ function fixture({ overrides, feeChanges, providerPatch, transactionPatch, initi
                 return true;
             }
             if (name === 'save_native_club_league_checkout_url') {
+                if (closeOnSave) return { ...snapshot(), authorizationUrl: null };
                 saved = args.p_url;
                 return snapshot();
             }
             if (name === 'confirm_native_club_league_checkout') {
-                status = mismatch ? 'review' : 'paid';
+                status = mismatch || review ? 'review' : 'paid';
+                verified = !mismatch;
                 return snapshot();
             }
             throw new Error('Unexpected database call.');
@@ -106,6 +109,20 @@ test('checkout uses the server fee, verified organiser split and fixed callback,
     const replay = await handle(actorRequest('start', 'web'));
     assert.equal((await replay.json()).authorizationUrl, checkout);
     assert.equal(calls.filter(call => call[0] === 'provider').length, 2);
+    assert.equal(calls.filter(call => call[0] === 'save_native_club_league_checkout_url').length, 2);
+});
+
+test('a new or stored checkout link is withheld when cancellation wins the server recheck', async () => {
+    for (const platform of ['native', 'web']) {
+        for (const stored of [undefined, checkout]) {
+            const { calls, handle } = fixture({ stored, closeOnSave: true });
+            const response = await handle(actorRequest('start', platform));
+            assert.equal(response.status, 200);
+            assert.deepEqual(await response.json(), { status: 'pending', eventId: fee.eventId, feeId, reference });
+            assert.ok(calls.some(call => call[0] === 'save_native_club_league_checkout_url'));
+            assert.equal(calls.some(call => call[1] === 'https://api.paystack.co/transaction/initialize'), !stored);
+        }
+    }
 });
 
 test('concurrent requests initialize at most one gateway payment', async () => {
@@ -167,11 +184,22 @@ test('authenticated verification and signed-webhook dispatch settle the exact pr
     assert.equal(await confirmClubLeagueWebhook('CLUB-unknown', dependencies), null);
     assert.equal(isClubLeagueReference('CLUB-unknown'), true);
 
-    const late = fixture({ initialized: true, mismatch: true });
+    const late = fixture({ initialized: true, review: true });
     assert.equal((await confirmClubLeagueWebhook(reference, late.dependencies)).status, 'needs_review');
+    assert.equal((await confirmClubLeagueWebhook(reference, late.dependencies)).status, 'needs_review');
+    assert.equal(late.calls.filter(call => call[0] === 'verify').length, 1);
     const webhook = readFileSync(new URL('../supabase/functions/paystack-webhook/index.ts', import.meta.url), 'utf8');
     assert.ok(webhook.indexOf('await verifyPaystackWebhookSignature') < webhook.indexOf('if (isClubLeagueReference(reference))'));
     assert.ok(webhook.indexOf('if (isClubLeagueReference(reference))') < webhook.indexOf('const inferredLicense ='));
+});
+
+test('a fee marked for review retries gateway verification until the exact settlement is saved', async () => {
+    const provisional = fixture({ initialized: true, mismatch: true });
+    await assert.rejects(confirmClubLeagueWebhook(reference, provisional.dependencies), /awaiting gateway verification/);
+    await assert.rejects(confirmClubLeagueWebhook(reference, provisional.dependencies), /awaiting gateway verification/);
+    assert.equal((await (await provisional.handle(actorRequest('verify'))).json()).status, 'needs_review');
+    assert.equal(provisional.calls.filter(call => call[0] === 'verify').length, 3);
+    assert.equal(provisional.calls.filter(call => call[0] === 'confirm_native_club_league_checkout').length, 3);
 });
 
 test('mismatched or unconfirmed Paystack transactions leave the fee unsettled', async () => {

@@ -1,4 +1,5 @@
 import { refundOrganisationPayment } from './organisation-refund.ts';
+import { processClubLeagueCancellationRefunds } from './club-league-cancellation-refunds.ts';
 import { canReviewEventRefund, handleReviewedRefundRetry } from './reviewed-refund-retry.ts';
 import { completeVerifiedEntrySwitch, dispatchVerifiedSwitchRefund, reviewVerifiedEntrySwitch } from './verified-entry-switch.ts';
 import { belongsToDivision, cancellationRefundStatus } from './division-cancellation.js';
@@ -53,6 +54,7 @@ type Action =
     | 'cancel_division'
     | 'cancel_managed_event'
     | 'cancel_managed_division'
+    | 'process_club_league_cancellation_refunds'
     | 'switch_division'
     | 'switch_division_quote'
     | 'retry_failed'
@@ -61,7 +63,7 @@ type Action =
 
 const supportedActions = new Set<Action>([
     'withdraw', 'withdraw_all', 'remove_partner', 'admin_remove', 'cancel_event',
-    'cancel_division', 'cancel_managed_event', 'cancel_managed_division', 'switch_division',
+    'cancel_division', 'cancel_managed_event', 'cancel_managed_division', 'process_club_league_cancellation_refunds', 'switch_division',
     'switch_division_quote', 'retry_failed', 'reviewed_retry_failed', 'reconcile_retry',
 ]);
 
@@ -903,6 +905,7 @@ serve(async (req: Request) => {
             division_id,
             expected_organisation_id,
             expected_division_name,
+            round_number,
         } = await req.json() as {
             registration_id?: string;
             reviewed_registration_id?: string;
@@ -918,6 +921,7 @@ serve(async (req: Request) => {
             division_id?: string;
             expected_organisation_id?: string;
             expected_division_name?: string;
+            round_number?: number;
         };
         if (!requestedAction || !supportedActions.has(requestedAction)) return json(400, { error: 'Unsupported action' });
         const managedCancellation = requestedAction === 'cancel_managed_event' || requestedAction === 'cancel_managed_division';
@@ -930,6 +934,7 @@ serve(async (req: Request) => {
         const retryAction = action === 'retry_failed' || review;
         const servicesOwnRetry = retryAction && !!serviceKey && bearer === serviceKey;
         let callerEmail = 'service-role';
+        let callerId = '';
         let supabaseUser: SupabaseClient | undefined;
         if (!servicesOwnRetry) {
             supabaseUser = createClient(supabaseUrl, anonKey, {
@@ -938,6 +943,7 @@ serve(async (req: Request) => {
             const { data: { user }, error: userError } = await supabaseUser.auth.getUser();
             if (userError || !user?.email) return json(401, { error: 'Unauthorized' });
             callerEmail = normEmail(user.email);
+            callerId = user.id;
         }
         if (retryAction) {
             if (!await canReviewEventRefund({ bearer, serviceKey, actor: supabaseUser, email: callerEmail })) {
@@ -959,6 +965,12 @@ serve(async (req: Request) => {
         let eventId: number;
         let isAdmin = false;
         let targetRegistration: RegistrationRow | null = null;
+        if (action === 'process_club_league_cancellation_refunds') {
+            return await processClubLeagueCancellationRefunds({
+                service: supabaseAdmin, actorId: callerId, email: callerEmail, eventId: event_id,
+                roundNumber: round_number, organisationId: expected_organisation_id, json,
+            });
+        }
         const requestedEventId = refundEventId(event_id);
         if (event_id != null && requestedEventId === null) return json(400, { error: 'Choose a valid event.' });
 

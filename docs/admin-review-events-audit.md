@@ -218,7 +218,15 @@ The handover keeps the Calendar event, entries and payments together. 4M becomes
 
 Approved organisation owners and admins can open Event Manager → Event options and review cancellation of their 4M event or one exact division. Reopening the review is required if the chosen division or staff authority changes. The cancellation closes the relevant entry scope before processing withdrawals or refunds and records an interrupted cancellation for administrator follow-up. Paystack settlement and cash or EFT follow-up are reported separately from the event or division status.
 
-Verified payments that arrive after cancellation stay in the finance ledger for review. Native Team League and Club League registrations and fees need a league-specific cancellation flow. The hosted rollout installs the cancellation migration before deploying the updated refund service and New Admin.
+Verified payments that arrive after a tournament or division cancellation stay in the finance ledger for review. The hosted rollout installs the cancellation migrations before deploying the updated refund service and New Admin.
+
+### Native league cancellation
+
+Event Manager → Event options gives an approved host owner or admin a review of their exact Team or Club League. The Platform workspace can review a league across organisations. Confirmation closes new entries and removes the event from active player schedules. Previously published, completed Club rounds remain available in the event history as long as the event is public and approved. The cancelled round is excluded from the public archive. Team League results remain in the saved season for operational review.
+
+Cancellation queues the existing event-cancellation notification for eligible members of the affected native roster and signup list. The current Club round determines the participant audience. 4M deduplicates overlapping native, legacy and follower notices. The existing notification worker applies delivery preferences.
+
+Club League cancellation covers fees for the unfinished round. 4M closes fees whose checkout never started. It verifies payments that complete after cancellation against the original charge and organiser split before reserving their refunds. Paid fees stay in the payment ledger, and the refund keeps its own receipt. One organiser action advances funded refunds in batches. After an interruption, 4M checks the original Paystack refund reference and can retry once on that reference if the provider confirms absence and verifies the original payment. Finance reviews previously recorded exceptions, unverified settlements and legacy tournament bookings in the league. Eligible entrants can see their own cancellation and refund status on the website or in the app. [Paystack refund references](https://paystack.com/docs/payments/refunds/#use-your-own-refund-reference)
 
 ## Player entries before draws are published
 
@@ -280,7 +288,7 @@ The local checks covered actor scope, private draft details, same-event deduplic
 
 An organiser with event finance access can review a one-off charge for an approved entry before publishing its round. They choose the payer from the entry and confirm the total amount in rand. The event needs a verified organiser Paystack route. The website and app give the payer access to checkout from the event page. The Income Statement and event export include Club League fee history and receipt references.
 
-4M settles only a Paystack confirmation that matches the entry fee, reference, amount, currency, environment and saved organiser split. An interrupted initialization keeps its original reference for reconciliation. A provider payment received after the entry becomes ineligible appears for review. Collecting Club fees through 4M-held settlement and reconciling Club League refunds remain cutover work. [Paystack payment verification](https://paystack.com/docs/payments/verify-payments/)
+4M settles a Paystack confirmation only when it matches the entry fee, reference, amount, currency, environment and saved organiser split. An interrupted initialization keeps its original reference for reconciliation. A verified provider payment after cancellation enters the cancelled round's refund queue. Other ineligible payments go to Finance review. The approved organiser Paystack path remains the only Club League fee collection route. [Paystack payment verification](https://paystack.com/docs/payments/verify-payments/)
 
 The local checks covered competing checkout claims, replayed receipts, late provider confirmation, fee waivers and saved legacy balances. All 951 app tests passed, and Expo built both iOS and Android bundles. The synthetic Nationals rehearsal finalised four divisions, scheduled and scored 113 matches, and allocated 94 simulated Major points awards.
 

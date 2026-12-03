@@ -193,7 +193,8 @@ export type NativeClubLeagueSeason = {
   rounds: { number: number; state: 'published' | 'completed'; pools: ClubLeaguePool[] }[];
 };
 export type PublicClubLeague = ClubLeagueRound | NativeClubLeagueSeason;
-type NativeClient = { rpc(name: 'get_public_native_club_league', args: { p_event: string }): Request };
+type NativeMethod = 'get_public_native_club_league' | 'get_public_cancelled_native_club_league';
+type NativeClient = { rpc(name: NativeMethod, args: { p_event: string }): Request };
 
 export function publicNativeClubLeagueEventId(event?: CalendarLink | null) {
   return event?.is_manual === true && event.is_league === true && event.is_weekly !== true
@@ -201,6 +202,12 @@ export function publicNativeClubLeagueEventId(event?: CalendarLink | null) {
     && !String(event.rankedin_id ?? '').trim() && !event.rankedin_url?.trim()
     && (event.sanction_status == null || event.sanction_status === 'approved')
     && (event.registration_access ?? 'public') === 'public' ? id(event.id) : null;
+}
+
+export function cancelledNativeClubLeagueEventId(event?: CalendarLink | null) {
+  return event?.event_status === 'cancelled' && event.is_manual === true && event.is_league === true
+    && event.is_weekly !== true && event.is_quick_event !== true
+    && !String(event.rankedin_id ?? '').trim() && !event.rankedin_url?.trim() ? id(event.id) : null;
 }
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -263,10 +270,11 @@ function nativeClubPool(raw: unknown, fixtureIds: Set<string>): ClubLeaguePool {
   return { id: nativeId(source.id), name: text(source.name, 120), entries, standings, fixtures };
 }
 
-export async function readPublicNativeClubLeague(client: NativeClient, eventId: string | null, signal?: AbortSignal): Promise<NativeClubLeagueSeason | null> {
+async function readNativeClubLeague(client: NativeClient, eventId: string | null, method: NativeMethod,
+  signal?: AbortSignal): Promise<NativeClubLeagueSeason | null> {
   if (!eventId || id(eventId) !== eventId || signal?.aborted) return null;
   try {
-    const request = client.rpc('get_public_native_club_league', { p_event: eventId });
+    const request = client.rpc(method, { p_event: eventId });
     const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);
     if (error || data == null || signal?.aborted) return null;
     const source = object(data);
@@ -277,6 +285,7 @@ export async function readPublicNativeClubLeague(client: NativeClient, eventId: 
     const rounds = array(source.rounds).map((value): NativeClubLeagueSeason['rounds'][number] => {
       const round = object(value);
       if (round.state !== 'published' && round.state !== 'completed') throw new Error('Club League round is not published.');
+      if (method === 'get_public_cancelled_native_club_league' && round.state !== 'completed') throw new Error('The historical Club League round is incomplete.');
       const poolRows = array(round.pools);
       if (!poolRows.length || poolRows.length > 16) throw new Error('Invalid Club League round pools.');
       const pools = poolRows.map(pool => nativeClubPool(pool, fixtureIds));
@@ -288,6 +297,14 @@ export async function readPublicNativeClubLeague(client: NativeClient, eventId: 
   } catch {
     return null;
   }
+}
+
+export function readPublicNativeClubLeague(client: NativeClient, eventId: string | null, signal?: AbortSignal) {
+  return readNativeClubLeague(client, eventId, 'get_public_native_club_league', signal);
+}
+
+export function readPublicCancelledNativeClubLeague(client: NativeClient, eventId: string | null, signal?: AbortSignal) {
+  return readNativeClubLeague(client, eventId, 'get_public_cancelled_native_club_league', signal);
 }
 
 export type ClubLeagueLink = { round?: string | null; pool?: string | null; match?: string | null };

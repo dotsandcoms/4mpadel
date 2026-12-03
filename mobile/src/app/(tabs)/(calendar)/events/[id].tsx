@@ -9,6 +9,7 @@ import { ClubLeagueRoundView } from '@/components/events/club-league-round';
 import { NativeTeamLeague } from '@/components/events/native-team-league';
 import { TeamLeagueRegistration } from '@/components/events/team-league-registration';
 import { ClubLeagueRegistration } from '@/components/events/club-league-registration';
+import { ClubLeagueFeeCard } from '@/components/events/club-league-fee-card';
 import { addToCalendar } from '@/lib/device-calendar';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -28,7 +29,7 @@ import { entryFee, formatMoney, plainText, registrationState } from '@/lib/event
 import { eventLocation, eventWebUrl, formatEventRange } from '@/lib/home';
 import { openSitePath } from '@/lib/site';
 import { type EventDrawStatus } from '@/lib/event-draws';
-import { clubLeagueCalendarScope, clubLeagueSelection, isRankedinClubLeague, publicNativeClubLeagueEventId, readPublicClubLeagueRound, readPublicNativeClubLeague, type ClubLeagueRound, type NativeClubLeagueSeason } from '@/lib/club-league-publication';
+import { cancelledNativeClubLeagueEventId, clubLeagueCalendarScope, clubLeagueSelection, isRankedinClubLeague, publicNativeClubLeagueEventId, readPublicCancelledNativeClubLeague, readPublicClubLeagueRound, readPublicNativeClubLeague, type ClubLeagueRound, type NativeClubLeagueSeason } from '@/lib/club-league-publication';
 import { eventDetailTabs, fetchPublicNativeTeamLeague, nativeLeagueSection, requestedEventDetailTab, type EventDetailTab } from '@/lib/native-team-league';
 import type { LeagueSeason } from '@/lib/native-team-league-standings';
 import { readPublicLeagueRegistration, type LeagueSignupCheck } from '@/lib/team-league-registration';
@@ -89,7 +90,10 @@ function EventContent() {
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [clubRound, setClubRound] = useState<ClubLeagueRound | null>(null);
   const [nativeClubRead, setNativeClubRead] = useState<NativeClubLeagueSeason | null>(null);
+  const [cancelledClubRead, setCancelledClubRead] = useState<NativeClubLeagueSeason | null>(null);
   const nativeClub = nativeClubRead?.eventId === publicNativeClubLeagueEventId(event) ? nativeClubRead : null;
+  const cancelledClubEventId = cancelledNativeClubLeagueEventId(event);
+  const cancelledClub = cancelledClubRead?.eventId === cancelledClubEventId ? cancelledClubRead : null;
   const clubScope = clubLeagueCalendarScope(event);
   const archivedClubRound = clubRound?.eventId === clubScope?.eventId && clubRound?.providerId === clubScope?.providerId ? clubRound : null;
   const [divisions, setDivisions] = useState<Division[]>([]);
@@ -102,7 +106,7 @@ function EventContent() {
   const [leaguePublication, setLeaguePublication] = useState<{ routeId: string; season: LeagueSeason | null } | null>(null);
   const [leagueSignup, setLeagueSignup] = useState<LeagueSignupCheck | null>(null);
   const clubRegistration = leagueSignup?.kind === 'club' && leagueSignup.eventId === publicNativeClubLeagueEventId(event);
-  const isClubLeague = !!nativeClub || clubRegistration || isRankedinClubLeague(event);
+  const isClubLeague = !!nativeClub || clubRegistration || !!cancelledClub || isRankedinClubLeague(event);
   const [drawError, setDrawError] = useState('');
   const [publicError, setPublicError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -127,25 +131,27 @@ function EventContent() {
   const leagueSection = nativeLeagueSection(tab, league);
   const showClubCompetition = isClubLeague && !league;
   const clubSection = tab === 'Players' || tab === 'Draws' || tab === 'Results';
-  const clubCompetition = nativeClub ?? archivedClubRound;
+  const clubCompetition = nativeClub ?? cancelledClub ?? archivedClubRound;
   const clubEntries = clubCompetition
     ? clubLeagueSelection(clubCompetition, { round: roundId, pool, match: matchId }).pools.reduce((count, pool) => count + pool.entries.length, 0)
     : null;
   const [gender, setGender] = useState('Men');
   const request = useRef(0);
   const eventActor = useRef<string | null | undefined>(undefined);
+  const [leagueActorId, setLeagueActorId] = useState<string | null>(null);
   const load = useCallback(async () => {
     const current = ++request.current;
     setLoading(true); setError(''); setActionError(''); setAccountError(''); setPublicError(''); setDrawError('');
     try {
       const row = await fetchEvent(id);
       const club = isRankedinClubLeague(row), scope = clubLeagueCalendarScope(row);
-      const [divs, publishedLeague, signup, archivedClub, publishedClub] = await Promise.all([
+      const [divs, publishedLeague, signup, archivedClub, publishedClub, completedClub] = await Promise.all([
         row.is_manual && !row.is_weekly && !club ? fetchDivisions(row.id) : Promise.resolve([]),
         fetchPublicNativeTeamLeague(row),
         readPublicLeagueRegistration(row),
         scope ? readPublicClubLeagueRound(supabase, scope) : Promise.resolve(null),
         readPublicNativeClubLeague(supabase, publicNativeClubLeagueEventId(row)),
+        readPublicCancelledNativeClubLeague(supabase, cancelledNativeClubLeagueEventId(row)),
       ]);
       if (current !== request.current) return;
       setEvent(row); setDivisions(divs);
@@ -154,7 +160,8 @@ function EventContent() {
       setClubRound(archivedClub);
       setNativeClubRead(previous => publishedClub && previous?.eventId === publishedClub.eventId
         && previous.revision > publishedClub.revision ? previous : publishedClub);
-      const showClub = club || !!publishedClub || signup.kind === 'club';
+      setCancelledClubRead(completedClub);
+      const showClub = club || !!publishedClub || !!completedClub || signup.kind === 'club';
       const seedRead = row.is_manual && divs.length && !showClub && !publishedLeague
         ? readPublishedEventSeeds(supabase, row.id, divs.filter(division => nativeSapaSeedCategory(division.seeding_ranking_source)).map(division => division.id))
         : Promise.resolve(undefined);
@@ -190,6 +197,7 @@ function EventContent() {
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       const actor = session?.user.id ?? null, previous = eventActor.current;
       eventActor.current = actor;
+      setLeagueActorId(actor);
       if (previous === undefined || previous === actor) return;
       request.current++;
       setRegistrations([]); setSaved(false); setManageRequested(false);
@@ -318,6 +326,9 @@ function EventContent() {
           {clubRegistration && <View ref={signupAnchor} collapsable={false} onLayout={revealSignup}>
             <ClubLeagueRegistration eventId={String(event.id)} refreshKey={request.current} />
           </View>}
+          {cancelledClubEventId && leagueActorId && <ClubLeagueFeeCard key={`${cancelledClubEventId}:${leagueActorId}:cancelled`}
+            eventId={cancelledClubEventId} actorId={leagueActorId} refreshKey={request.current} cancelledOnly />}
+          {cancelledClub && <LightButton label="Completed Club League rounds" onPress={() => setTab('Results')} />}
           {leagueSignup?.kind === 'unavailable' && <Notice title="League registration unavailable" onRetry={load}>Pull down or retry to check registration.</Notice>}
           {allowNewRegistration && event.registration_access === 'code' && state === 'open' && !registrations.length && <View style={{ padding: 16, borderRadius: 16, backgroundColor: '#fff7ed', borderColor: '#fed7aa', borderWidth: 1, gap: 18 }}>
             <View style={{ flexDirection: 'row', gap: 12 }}><View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#ffedd5', alignItems: 'center', justifyContent: 'center' }}><EventIcon name="lock" size={20} color="#c2410c" /></View><View style={{ flex: 1, gap: 6 }}><Text style={{ fontSize: 16, fontWeight: '400', color: '#020617' }}>Access code required</Text><Text style={{ fontSize: 14, lineHeight: 20, color: '#475569' }}>This is a private event. Enter the code supplied by the organiser to register.</Text></View></View>
@@ -344,7 +355,7 @@ function EventContent() {
         {league && leagueSection && <NativeTeamLeague key={event.id} season={league} section={leagueSection} matchId={matchId} />}
         {showClubCompetition && clubSection && (clubCompetition
           ? <ClubLeagueRoundView key={clubCompetition.eventId} round={clubCompetition} tab={tab} poolId={pool} roundId={roundId} matchId={matchId}
-            onRefreshResult={refreshClubScore} onRefreshPublic={load} />
+            readOnly={Boolean(cancelledClub)} onRefreshResult={cancelledClub ? undefined : refreshClubScore} onRefreshPublic={cancelledClub ? undefined : load} />
           : loading ? <ActivityIndicator accessibilityLabel="Loading Club League" color={loadingBlue} />
             : <><Notice title={clubRegistration ? 'Club League round awaiting publication' : 'Club League archive unavailable'} />
               {clubScope && <LightButton label="View on RankedIn" onPress={() => void runAction(() => Linking.openURL(clubScope.url))} />}</>)}

@@ -5,6 +5,7 @@ import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 import { readMyTeamLeagueRegistration, readTeamLeagueRegistration, saveTeamLeagueRegistration } from '../src/utils/teamLeagueRegistration.js';
 import { rebaseLeagueSignupDraft } from '../src/pages/admin-preview/nativeTeamLeague.js';
+import clubRounds from '../mobile/scripts/fixtures/club-league-round.cjs';
 
 const eventId = '65';
 const teamId = '10000000-0000-4000-8000-000000000001';
@@ -170,6 +171,8 @@ test('the public event route opens team registration and pooled fixtures, and ke
                 <Link to="/events/67?section=signup">Club League registration</Link>
                 <Link to="/events/67?tab=fixtures">Unreleased Club League</Link>
                 <Link to="/events/67" state={{eventCta:'pay'}}>Pay valid Club League balances</Link>
+                <Link to="/events/68?tab=fixtures">Completed rounds from a cancelled league</Link>
+                <Link to="/events/69">Cancelled Club fee without completed rounds</Link>
                 <Routes><Route path="/events/:slug" element={<EventDetails />} /></Routes>
             </MemoryRouter></HelmetProvider>);
     ` }, bundle: true, write: false, jsx: 'automatic', loader: { '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty', '.css': 'empty' },
@@ -193,7 +196,9 @@ test('the public event route opens team registration and pooled fixtures, and ke
             if (args.path.endsWith('Navbar')) return { contents: 'export default () => null;' };
             return { contents: `
                 const item = id => ({ id: Number(id), slug: id, event_name: id === '65' ? 'League test event' : 'Division test event',
-                    is_manual: true, is_league: id !== '66', is_visible: true, venue: '4M Test Courts', start_date: '2034-07-01', end_date: '2034-07-08' });
+                    is_manual: true, is_league: id !== '66', is_visible: true, venue: '4M Test Courts', start_date: '2034-07-01', end_date: '2034-07-08',
+                    ...(['68','69'].includes(id) && { event_status:'cancelled' }),
+                    ...(id === '69' && { is_visible:false, registration_access:'code' }) });
                 const auth = { getSession: async () => ({ data: { session: { user: { id:'player', email:'player@example.invalid' } } } }),
                     getUser: async () => ({ data: { user: { id:'player' } } }), onAuthStateChange: () => ({ data: {} }) };
                 export const isSupabaseConfigured = () => true;
@@ -209,6 +214,12 @@ test('the public event route opens team registration and pooled fixtures, and ke
                         return query;
                     },
                     async rpc(name, payload) {
+                        if (['68','69'].includes(payload?.p_event)) window.cancelledReads.push([name, payload.p_event]);
+                        if (name === 'get_public_cancelled_native_club_league') return { data: payload.p_event === '68' ? window.clubHistory : null };
+                        if (name === 'get_my_native_club_league_fee' && payload.p_event === '69') return { data: {
+                            eventId:'69', id:'00000000-0000-4000-8000-000000000017', requestId:'00000000-0000-4000-8000-000000000018',
+                            round:1, payerId:'17', amountCents:12500, status:'void', canPay:false, cancelled:true,
+                        } };
                         if (name === 'get_public_native_team_league_with_pools') return { data: payload.p_event === '65' ? window.poolPublication ?? null : null };
                         if (name === 'get_public_native_team_league_registration') return {
                             data: payload.p_event === '67' ? { eventId:67, open:false, teams:[], format:'club' } : await window.verifiedLeague,
@@ -238,10 +249,12 @@ test('the public event route opens team registration and pooled fixtures, and ke
     page.on('request', request => (request.url() === 'http://league-registration.fixture.invalid/'
         ? request.respond({ status: 200, contentType: 'text/html', body: '<main id="root"></main>' }) : request.abort()).catch(() => {}));
     await page.goto('http://league-registration.fixture.invalid/');
-    await page.evaluate(match => {
+    await page.evaluate((match, nativeReceipt) => {
         window.linkedFixture = match;
         window.verifiedLeague = new Promise(resolve => { window.setVerifiedLeague = resolve; });
-    }, pooledSeason.fixtures[2].id);
+        window.cancelledReads = [];
+        window.clubHistory = { ...nativeReceipt, eventId:'68', rounds: nativeReceipt.rounds.slice(0, 1) };
+    }, pooledSeason.fixtures[2].id, clubRounds.nativeReceipt);
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     await page.waitForSelector('[data-division-bookings="65"]');
     assert.equal(await page.$eval('[data-division-bookings="65"]', element => element.textContent), 'Existing bookings');
@@ -295,4 +308,24 @@ test('the public event route opens team registration and pooled fixtures, and ke
     await page.waitForFunction(() => document.activeElement?.id === 'league-registration'
         && document.activeElement.textContent.includes('Request a singles place'), { polling: 50 });
     assert.equal(await page.$eval('[data-division-bookings="67"]', element => element.textContent), 'Existing bookings');
+
+    await page.$eval('a[href="/events/68?tab=fixtures"]', link => link.click());
+    await page.waitForFunction(() => document.querySelector('[aria-label="Club League"]')?.textContent.includes('North vs South'));
+    const completed = await page.$eval('[aria-label="Club League"]', section => section.textContent);
+    assert.match(completed, /6–2 · 6–2/);
+    assert.doesNotMatch(completed, /Championship Pool|Enter result|Propose time/);
+    assert.equal(await page.$('#league-registration'), null);
+
+    await page.$eval('a[href="/events/69"]', link => link.click());
+    await page.waitForFunction(() => window.cancelledReads.some(([method, id]) => id === '69' && method === 'get_public_cancelled_native_club_league'));
+    await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Overview')?.click());
+    await page.waitForFunction(() => document.querySelector('[aria-label="Club League entry fee"]')?.textContent.includes('Entry fee cancelled'));
+    assert.match(await page.$eval('body', node => node.textContent), /hidden from the public calendar/);
+    assert.equal(await page.$('#league-registration'), null);
+    assert.doesNotMatch(await page.$eval('[aria-label="Club League entry fee"]', section => section.textContent), /Pay entry fee|Resume checkout|125/);
+    assert.deepEqual(await page.evaluate(() => window.cancelledReads.filter(([name]) => /club_league/.test(name))), [
+        ['get_public_cancelled_native_club_league', '68'],
+        ['get_public_cancelled_native_club_league', '69'],
+        ['get_my_native_club_league_fee', '69'],
+    ]);
 });

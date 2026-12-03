@@ -5,10 +5,16 @@ export type ClubFeeAction = 'start' | 'verify';
 export type ClubFeePlatform = 'native' | 'web';
 const states = ['due', 'pending', 'paid', 'void', 'review'] as const;
 type FeeState = typeof states[number];
+const refundLabels = {
+  awaiting_payment: 'Payment awaiting confirmation', queued: 'Refund queued',
+  processing: 'Refund processing', refunded: 'Entry fee refunded', needs_review: 'Refund needs review',
+};
+type RefundStatus = keyof typeof refundLabels;
 
 export type ClubLeagueFee = {
   eventId: string; id: string; requestId: string; round: number; payerId: string;
   amountCents: number; status: FeeState; canPay: boolean; reference?: string;
+  cancelled?: true; refundStatus?: RefundStatus;
 };
 
 type CheckoutResult =
@@ -21,15 +27,25 @@ const uuid = (value: unknown): value is string => typeof value === 'string' && /
 const reference = (value: unknown): value is string => typeof value === 'string' && value.startsWith('CLUB-') && uuid(value.slice(5));
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const refundState = (value: unknown): value is RefundStatus => typeof value === 'string' && Object.hasOwn(refundLabels, value);
 
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
 export const formatClubLeagueFee = (amountCents: number) => money.format(amountCents / 100);
 export function clubLeagueFeeLabel(fee: ClubLeagueFee) {
+  if (fee.cancelled) {
+    if (fee.status === 'void') return 'Entry fee cancelled';
+    if (fee.refundStatus) return refundLabels[fee.refundStatus];
+  }
   if (fee.status === 'paid') return 'Entry fee paid';
   if (fee.status === 'void') return 'Entry fee waived';
   if (fee.status === 'review') return 'Payment under review';
   if (fee.status === 'pending') return 'Payment awaiting confirmation';
   return 'Entry fee due';
+}
+
+export function canCheckClubLeagueFee(fee?: ClubLeagueFee | null) {
+  return fee?.status === 'pending' && reference(fee.reference)
+    && (!fee.cancelled || !fee.refundStatus || fee.refundStatus === 'awaiting_payment');
 }
 
 async function checkActor(client: ClubFeeClient, actorId: string, signal?: AbortSignal) {
@@ -53,12 +69,16 @@ export async function readClubLeagueFee(client: ClubFeeClient, eventId: string, 
   if (!record(data) || data.eventId !== eventId || !uuid(data.id) || !uuid(data.requestId) || !eventKey(data.payerId)
     || !positive(data.round) || !positive(data.amountCents) || !states.includes(data.status as FeeState)
     || typeof data.canPay !== 'boolean' || (data.reference != null && !reference(data.reference))
-    || (data.canPay && data.status !== 'due' && data.status !== 'pending')) {
+    || (data.cancelled !== undefined && data.cancelled !== true)
+    || (data.refundStatus !== undefined && (data.cancelled !== true || !refundState(data.refundStatus)))
+    || (data.canPay && (data.cancelled === true || (data.status !== 'due' && data.status !== 'pending')))) {
     throw new Error('Your Club League fee could not be verified.');
   }
   return { eventId, id: data.id, requestId: data.requestId, round: data.round, payerId: data.payerId,
     amountCents: data.amountCents, status: data.status as FeeState, canPay: data.canPay,
-    ...(reference(data.reference) && { reference: data.reference }) };
+    ...(reference(data.reference) && { reference: data.reference }),
+    ...(data.cancelled === true && { cancelled: true }),
+    ...(refundState(data.refundStatus) && { refundStatus: data.refundStatus }) };
 }
 
 function checkedCheckoutUrl(value: unknown): string {
@@ -73,8 +93,8 @@ function checkedCheckoutUrl(value: unknown): string {
 
 export async function operateClubLeagueFee(client: ClubFeeClient, fee: ClubLeagueFee, actorId: string, action: ClubFeeAction,
   platform: ClubFeePlatform, signal?: AbortSignal): Promise<CheckoutResult> {
-  if (!uuid(fee.id) || !eventKey(fee.eventId) || (action === 'start' ? !fee.canPay
-    : action !== 'verify' || fee.status !== 'pending' || !reference(fee.reference))) {
+  if (!uuid(fee.id) || !eventKey(fee.eventId) || (action === 'start' ? !fee.canPay || fee.cancelled
+    : action !== 'verify' || !canCheckClubLeagueFee(fee))) {
     throw new Error('Reload your entry to check its current payment status.');
   }
   await checkActor(client, actorId, signal);

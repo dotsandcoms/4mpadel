@@ -1,11 +1,14 @@
 \set ON_ERROR_STOP on
 do $$begin
-  if current_database()<>'fourm_native_club_league_registration_test' or to_regclass('public.calendar') is not null then
-    raise exception 'Use the empty disposable fourm_native_club_league_registration_test database';
+  if current_database() not in ('fourm_native_club_league_registration_test','fourm_native_league_cancellation_test',
+      'fourm_native_club_league_refunds_test','fourm_native_club_league_checkout_guard_test',
+      'fourm_native_league_cancellation_push_test')
+    or to_regclass('public.calendar') is not null then
+    raise exception 'Use one of the explicitly named empty disposable Club League fixture databases';
   end if;
   if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if;
   if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if;
-  if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role; end if;
+  if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role bypassrls; end if;
 end $$;
 
 create schema auth;
