@@ -12,6 +12,10 @@ const metadata = (value: unknown): Record<string, any> => {
   if (typeof value === 'string') { try { return metadata(JSON.parse(value)); } catch { return {}; } }
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
 };
+const hostBalance = (value: unknown) => {
+  const meta = metadata(value);
+  return meta.source === 'native_entry_balance' && meta.host_move_balance === true;
+};
 
 // Read-only verification of external Paystack references already recorded by
 // an event administrator. This endpoint never changes payments or issues refunds.
@@ -50,10 +54,13 @@ export async function handleEventCashReceipts(req: Request) {
   const { data: payments, error } = await admin.from('payments').select('id,reference,amount,created_at,payment_method,payment_type,status,is_test,metadata').order('reference', { ascending: true }).eq('event_id', eventId);
   if (error) return json({ error: 'Could not load event payments' }, 500);
   const refs = new Set<string>();
+  const protectedBalances = new Map((payments || []).filter(payment => hostBalance(payment.metadata))
+    .map(payment => [payment.reference, payment]));
   const confirmationQuery = admin.from('calendar').select('organiser_settlement_confirmation').eq('id', eventId);
   const { data: calendarRows } = await confirmationQuery;
   for (const link of calendarRows?.[0]?.organiser_settlement_confirmation?.receipt_links || []) {
-    if ((payments || []).some(p => p.id === link.payment_id) && /^T\d{10,}$/.test(link.reference || '')) refs.add(link.reference);
+    if ((payments || []).some(p => p.id === link.payment_id && !hostBalance(p.metadata))
+      && /^T\d{10,}$/.test(link.reference || '')) refs.add(link.reference);
   }
   for (const payment of payments || []) {
     if (payment.is_test || payment.payment_type !== 'event_entry_fee') continue;
@@ -61,6 +68,7 @@ export async function handleEventCashReceipts(req: Request) {
     if (meta.is_test === true) continue;
     if (body.verify_all === true && payment.payment_method === 'paystack'
       && payment.reference && !/^MANUAL-ADMIN-/.test(payment.reference)) refs.add(payment.reference);
+    if (protectedBalances.has(payment.reference)) continue;
     if (!['success', 'refunded'].includes(payment.status)) continue;
     const text = `${meta.note || ''} ${meta.payment_note || ''}`;
     for (const ref of text.match(/\bT\d{10,}\b/g) || []) refs.add(ref);
@@ -110,6 +118,16 @@ export async function handleEventCashReceipts(req: Request) {
         if (!response.ok && response.status < 500 && payload?.message === 'Transaction reference not found.') {
           nonReceipts.push({ reference, status: 'not_found' });
           return;
+        }
+        const protectedBalance = protectedBalances.get(reference);
+        if (protectedBalance) {
+          const meta = metadata(protectedBalance.metadata);
+          if (!['success', 'refunded'].includes(protectedBalance.status)
+            || (meta.verified_balance !== true && meta.host_move_balance_review_required !== true)
+            || amount !== Number(protectedBalance.amount)) {
+            unresolved.push({ reference, reason: 'The division-move balance needs protected payment confirmation.' });
+            return;
+          }
         }
         if (bySplitReference.has(reference) && !bySplitReference.get(reference)) {
           unresolved.push({ reference, reason: 'The organisation subaccount split needs verification.' });

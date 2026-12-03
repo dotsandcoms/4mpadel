@@ -7,7 +7,7 @@ import { calculateEventSettlement } from '../src/utils/eventSettlement.js';
 import { findPaymentForRegistration, getRegistrationEntryFeePaid, paymentMatchesRegistration } from '../src/utils/paymentRegistrationMatch.js';
 import { entryBalance } from '../mobile/supabase/functions/native-entry-balance/balance.ts';
 import { pendingBadgeCount } from '../mobile/supabase/functions/_shared/app-badge.ts';
-import { resolveRefundableItems } from '../supabase/functions/_shared/refund-engine.ts';
+import { isLedgerSplitPayment, resolvePaystackGatewayReference, resolveRefundableItems } from '../supabase/functions/_shared/refund-engine.ts';
 
 const event = { id: 17, entry_fee: 425, start_date: '2035-03-01' };
 const source = { id: 'open', event_id: 17, name: 'Open', entry_fee: 425 };
@@ -29,8 +29,123 @@ const switched = { ...base, id: 'top-up', amount: 100, reference: 'MSWITCH-SUCCE
 const { verified_division_switch: allocation, ...legacyMetadata } = switched.metadata;
 const unapplied = { ...switched, id: 'unapplied', reference: 'MSWITCH-UNAPPLIED',
     metadata: { ...legacyMetadata, switch_completed: true } };
+const hostBalance = { ...switched, id: 'host-balance', amount: 125, reference: 'MBAL-FIXTURE',
+    metadata: { source: 'native_entry_balance', host_move_balance: true, verified_balance: true,
+        event_id: 17, registration_id: reg.id, division_id: target.id, email: reg.email,
+        organisation_paystack: { organisation_id: 'fictional-host', entry_cents: 12500, processing_cents: 375, net_cents: 12125 } } };
 const settle = (payments, refunds = [], registrations = [reg, partner]) =>
     calculateEventSettlement({ event, registrations, divisions: [source, target], payments, refunds });
+
+test('a reviewed organiser move preserves each original share and bills only the remaining balance', () => {
+    const pending = { ...reg, payment_status: 'pending' };
+    const result = settle([base], [], [pending, partner]);
+    const movedEntry = result.allocations.find(row => row.registration.id === reg.id);
+    assert.equal(movedEntry.amount, 525);
+    assert.equal(movedEntry.outstanding, 125);
+    assert.deepEqual(movedEntry.shares.map(row => [row.receipt.id, row.amount]), [[base.id, 400]]);
+    assert.equal(result.allocations.find(row => row.registration.id === partner.id).outstanding, 0);
+    assert.equal(result.pendingAmount, 125);
+
+    const payments = [hostBalance, base];
+    const paid = settle(payments);
+    const settledEntry = paid.allocations.find(row => row.registration.id === reg.id);
+    assert.equal(paid.pendingAmount, 0);
+    assert.equal(paid.totalAmountBilled, 925);
+    assert.equal(paid.collected4M, 800);
+    assert.equal(paid.collectedOrganiser, 125);
+    assert.equal(paid.subaccountSummary.net, 121.25);
+    assert.equal(paid.commission, 40);
+    assert.deepEqual(settledEntry.shares.map(row => [row.receipt.id, row.amount]), [[hostBalance.id, 125], [base.id, 400]]);
+    assert.equal(findFinancePayment(payments, reg), base);
+    assert.equal(findPaymentForRegistration(payments, reg), base);
+    assert.deepEqual(buildFinanceAllocations([reg, partner], payments).map(row => [row.payment.id, row.registration?.id, row.amount]),
+        [[hostBalance.id, reg.id, 125], [base.id, reg.id, 400], [base.id, partner.id, 400]]);
+    const refundItems = resolveRefundableItems(reg, payments, [], { refundLicense: false });
+    assert.deepEqual(refundItems.map(row => [row.reference, row.refund_amount_rands]), [[base.reference, 400], [hostBalance.reference, 125]]);
+    const report = buildEventReceiptReport({ registrations: [reg, partner], divisions: [source, target], settlement: paid });
+    assert.ok(report.receipts.every(row => row.reference !== hostBalance.reference));
+    const line = buildEventIncomeLines({ event, registrations: [reg, partner], payments, refunds: [], reportStats: paid })
+        .find(row => row.reference === hostBalance.reference);
+    assert.equal(line.registrationId, reg.id);
+    assert.equal(line.bucket, 'Paystack subaccount');
+    const advertisedLater = { ...target, entry_fee: 575 };
+    assert.deepEqual(entryBalance(event, advertisedLater, reg, payments), {
+        registrationId: reg.id, division: target.name, known: true, paid: 525, price: 525, due: 0,
+    });
+    const player = { email: reg.email, region: 'Gauteng', racket_brand: 'Fixture' };
+    assert.equal(pendingBadgeCount(player, [reg], [event], [advertisedLater], payments), 0);
+});
+
+test('a held organiser top-up stays in cash history without paying or refunding the active entry', () => {
+    const held = { ...hostBalance, metadata: { ...hostBalance.metadata, verified_balance: false, host_move_balance_review_required: true } };
+    const pending = { ...reg, payment_status: 'pending' };
+    const registrations = [pending, partner];
+    const payments = [held, base];
+    const result = settle(payments, [], registrations);
+    assert.equal(result.pendingAmount, 125);
+    assert.equal(result.collectedOrganiser, 0);
+    assert.equal(result.cashHistory.collectedOrganiser, 125);
+    assert.ok(result.cashHistory.issues.includes(`Review captured division-move balance ${held.reference}`));
+    assert.equal(buildFinanceAllocations(registrations, payments).find(row => row.payment.id === held.id).registration, null);
+    const lines = buildEventIncomeLines({ event, registrations, payments, refunds: [], reportStats: result });
+    assert.equal(lines.find(row => row.reference === held.reference).registrationId, null);
+
+    const rejected = [held, { ...hostBalance, event_id: 18 },
+        { ...hostBalance, metadata: { ...hostBalance.metadata, event_id: 18 } },
+        { ...hostBalance, metadata: { ...hostBalance.metadata, division_id: source.id } },
+        { ...hostBalance, metadata: { ...hostBalance.metadata, registration_id: partner.id } },
+        { ...hostBalance, metadata: { ...hostBalance.metadata, host_move_balance_review_required: true } },
+        { ...hostBalance, status: 'processing' }];
+    for (const receipt of rejected) {
+        assert.equal(paymentMatchesRegistration(receipt, reg), false);
+        assert.equal(paymentMatchesRegistration(receipt, partner), false);
+        const items = resolveRefundableItems(reg, [base, receipt], [], { refundLicense: false });
+        assert.deepEqual(items.map(row => row.reference), [base.reference]);
+        assert.equal(entryBalance(event, target, reg, [base, receipt]).due, 125);
+    }
+    const refund = { id: 'held-refund', payment_id: held.id, event_registration_id: reg.id,
+        amount: 125, status: 'processed', metadata: { cover_type: 'entry' } };
+    assert.equal(settle(payments, [refund], registrations).pendingAmount, 125);
+});
+
+test('a 4M platform top-up credits only its verified entry and appears separately in the 4M receipt report', () => {
+    const { organisation_paystack, ...metadata } = hostBalance.metadata;
+    const platformBalance = { ...hostBalance, metadata: { ...metadata, parent_reference: base.reference, paystack_ref: base.reference } };
+    assert.equal(resolvePaystackGatewayReference(platformBalance), platformBalance.reference);
+    assert.equal(isLedgerSplitPayment(platformBalance), false);
+    const paid = settle([platformBalance, base]);
+    assert.equal(paid.collected4M, 925);
+    assert.equal(paid.collectedOrganiser, 0);
+    assert.equal(paid.commission, 46.25);
+    const report = buildEventReceiptReport({ registrations: [reg, partner], divisions: [source, target], settlement: paid });
+    assert.equal(report.receipts.find(row => row.reference === platformBalance.reference).players, reg.full_name);
+
+    const held = { ...platformBalance, metadata: { ...metadata, verified_balance: false, host_move_balance_review_required: true } };
+    const registrations = [{ ...reg, payment_status: 'pending' }, partner];
+    const history = settle([held, base], [], registrations);
+    assert.equal(history.collected4M, 800);
+    assert.equal(history.unallocatedCash4M, 125);
+    assert.equal(history.cashHistory.collected4M, 925);
+    assert.equal(history.pendingAmount, 125);
+    const heldReport = buildEventReceiptReport({ registrations, divisions: [source, target], settlement: history });
+    assert.equal(heldReport.receipts.find(row => row.reference === held.reference).players, '');
+});
+
+test('a gateway success cannot promote an unconfirmed protected balance or override a confirmed amount', () => {
+    const { organisation_paystack, verified_balance, ...metadata } = hostBalance.metadata;
+    const unsettled = { ...hostBalance, status: 'processing', metadata };
+    const confirmed = { ...unsettled, status: 'success', metadata: { ...metadata, verified_balance } };
+    const gatewayReceipt = { reference: unsettled.reference, amount: 100, verified: true };
+    const verify = payment => calculateEventSettlement({ event, registrations: [reg, partner], divisions: [source, target],
+        payments: [base, payment], verification: { receipts: [gatewayReceipt] } });
+    const unconfirmed = verify(unsettled);
+    assert.equal(unconfirmed.cashHistory.collected4M, 800);
+    assert.ok(unconfirmed.receiptRows.every(receipt => receipt.reference !== unsettled.reference));
+    const posted = verify(confirmed);
+    assert.equal(posted.cashHistory.collected4M, 925);
+    assert.equal(posted.pendingAmount, 0);
+    assert.equal(posted.receiptRows.find(receipt => receipt.reference === confirmed.reference).gateway, undefined);
+});
 
 test('verified division charges add to the original entry and leave unapplied cash in receipt history', () => {
     const payments = [unapplied, switched, base];

@@ -6,6 +6,7 @@ import { assertPaystackPayment, parseMetadata, requiresOrganisationPaystack, res
 import { persistManualEventRegistrations, recordLicensePaymentSplit } from './manual-event-payment.ts';
 import { fetchCommerceConfig, matchLicenseTypeByAmount } from './commerce.ts';
 import { confirmClubLeagueWebhook, isClubLeagueReference } from '../_shared/club-league-checkout.mjs';
+import { confirmHostMoveBalance, findHostMoveBalance, isEntryBalanceReference } from '../_shared/host-move-balance.mjs';
 
 async function sendEmailViaEdge(payload: {
     to: string;
@@ -498,12 +499,32 @@ serve(traceEdgeRequest('paystack-webhook', async (req: Request) => {
                 status: 200, headers: corsHeaders,
             });
         }
+        if (isEntryBalanceReference(reference)) {
+            const rpc = async (name: string, args: Record<string, unknown>) => {
+                const { data, error } = await supabaseAdmin.rpc(name, args);
+                if (error) throw error;
+                return data;
+            };
+            const claim = await findHostMoveBalance(rpc, reference);
+            if (claim) {
+                const settled = await confirmHostMoveBalance(claim, {
+                    rpc, getSecrets: resolvePaystackVerifySecrets, verifyGateway: verifyPaystackReference,
+                    assertBinding: assertPaystackPayment, parseMetadata,
+                });
+                if (!settled) throw new Error('Entry balance is awaiting gateway verification.');
+                return new Response(JSON.stringify({ received: true, settled: settled.state === 'paid',
+                    ...(settled.state === 'review' ? { needsReview: true } : {}) }), { status: 200, headers: corsHeaders });
+            }
+        }
         let { data: payment } = await supabaseAdmin
             .from('payments')
             .select('*')
             .eq('reference', reference)
             .maybeSingle();
 
+        if (isEntryBalanceReference(reference) && parseMetadata(payment?.metadata).host_move_balance === true) {
+            throw new Error('The reviewed entry balance reservation is unavailable.');
+        }
         if (payment && requiresOrganisationPaystack(payment.metadata)) {
             const { secrets } = resolvePaystackVerifySecrets(payment);
             const verified = await verifyPaystackReference(reference, secrets);

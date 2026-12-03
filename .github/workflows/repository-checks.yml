@@ -198,6 +198,8 @@ jobs:
           psql -X -q -d fourm_admin_host_division_moves_test -f tests/adminHostDivisionMoves.sql
           createdb fourm_host_division_move_receipts_test
           psql -X -q -d fourm_host_division_move_receipts_test -f tests/hostDivisionMoveReceipts.sql
+          createdb fourm_host_division_move_balance_test
+          psql -X -q -d fourm_host_division_move_balance_test -f tests/hostDivisionMoveBalance.sql
           createdb fourm_admin_organisation_attachments_test
           psql -X -q -d fourm_admin_organisation_attachments_test -f tests/adminOrganisationEventAttachments.sql
           createdb fourm_admin_verified_replacement_test

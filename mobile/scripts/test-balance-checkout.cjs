@@ -5,6 +5,7 @@ const ts = require('typescript');
 const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 const helper = {}; vm.runInNewContext(ts.transpileModule(fs.readFileSync('supabase/functions/native-entry-balance/balance.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: helper });
+const moveBalance = require('../supabase/functions/_shared/host-move-balance.mjs');
 const source = ts.transpileModule(fs.readFileSync('supabase/functions/native-entry-balance/index.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const ref = 'MBAL-' + 'a'.repeat(48);
 function server(options = {}) {
@@ -18,7 +19,13 @@ function server(options = {}) {
   };
   const client = {
     auth: { getUser: async () => ({ data: { user: options.noUser ? null : { id: 'u1', email: 'me@example.com' } } }) },
-    rpc: async name => { assert.equal(name, 'assert_event_registration_payments_open'); return { data: null, error: null }; },
+    rpc: async name => {
+      if (['review_host_division_move_balance', 'get_host_division_move_balance_checkout'].includes(name)) return {
+        data: null, error: { code: 'PGRST202', message: `Could not find the function public.${name}(...) in the schema cache` },
+      };
+      assert.equal(name, 'assert_event_registration_payments_open');
+      return { data: null, error: null };
+    },
     from(table) {
       let filters = [], op, payload, single = false;
       const q = {
@@ -35,7 +42,13 @@ function server(options = {}) {
       }; return q;
     },
   };
-  vm.runInNewContext(source, { exports: {}, require: name => name === './balance.ts' ? helper : ({ createClient: () => client }), Request, Response, URL, TextEncoder, AbortSignal, crypto: webcrypto, console,
+  const modules = {
+    './balance.ts': helper,
+    '../_shared/host-move-balance.mjs': moveBalance,
+    '../paystack-refund/paystack.ts': { requiresOrganisationPaystack: metadata => metadata?.organisation_paystack_required === true },
+    '../_shared/paystack-subaccount.mjs': {},
+  };
+  vm.runInNewContext(source, { exports: {}, require: name => modules[name] || ({ createClient: () => client }), Request, Response, URL, TextEncoder, AbortSignal, crypto: webcrypto, console,
     Deno: { env: { get: n => n === 'PAYSTACK_SECRET_KEY' ? 'sk_live_mock' : 'https://example.test' }, serve: f => handler = f },
     fetch: async (url, init) => {
       calls.push({ url, body: init.body ? JSON.parse(init.body) : null });
@@ -56,5 +69,21 @@ test('payment must belong to the account and entry and be verified before credit
 test('pending payment never clears balance, verified retry credits it once',async()=>{const pending=server({payment:payment(),verification:{status:'abandoned'}});assert.equal((await pending.call({action:'confirm',reference:ref})).body.pending,true);assert.equal(pending.writes.length,0);const app=server({payment:payment()});for(let i=0;i<2;i++){const result=await app.call({action:'confirm',reference:ref});assert.equal(result.body.paid,true);assert.equal(result.body.balance.due,0);}assert.equal(app.tables.event_registrations[0].division_id,'d1');});
 test('unitemised historical paid entry cannot be charged again',async()=>{const app=server({noOriginal:true});assert.equal((await app.call({action:'checkout',acceptedTotal:1.5})).status,400);assert.equal(app.calls.length,0);});
 test('return only navigates to fixed native balance screen',async()=>{const app=server();const result=await app.get('https://example.test/native-entry-balance/return?reference='+ref+'&redirect=https://evil.test');assert.equal(result.status,302);assert.equal(result.headers.get('location'),'fourmpadel://events/pay-balance?reference='+ref);assert.equal(app.writes.length,0);});
+
+test('a legacy balance cannot release or initialize a primary checkout for an organiser-routed event', async () => {
+  for (const options of [{ event: { paystack_subaccount_checkout: true } }, {
+    payment: { ...payment(), metadata: { ...payment().metadata, organisation_paystack_required: true } },
+  }]) {
+    const app = server(options);
+    const quote = await app.call();
+    assert.equal(quote.status, 200);
+    assert.equal(quote.body.authorizationUrl, undefined);
+    const checkout = await app.call({ action: 'checkout', acceptedTotal: 0.50 });
+    assert.equal(checkout.status, 400);
+    assert.match(checkout.body.error, /secure checkout/);
+    assert.equal(app.calls.length, 0);
+    assert.equal(app.writes.length, 0);
+  }
+});
 
 test('sub-rand debt stays visible but cannot create an unsupported charge',async()=>{const app=server();assert.equal((await app.call()).body.quote.due,.5);const result=await app.call({action:'checkout',acceptedTotal:.5});assert.match(result.body.error,/R1.00 minimum/);assert.equal(app.calls.length,0);assert.equal(app.writes.length,0);});

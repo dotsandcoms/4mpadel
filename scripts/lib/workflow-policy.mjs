@@ -3,6 +3,7 @@ export const defaultBranch = 'main';
 const sharedWebFiles = new Set([
   'mobile/src/lib/telemetry-privacy.js',
   'mobile/src/lib/entry-analytics.js',
+  'mobile/src/lib/entry-balance-contract.ts',
   'mobile/src/lib/calendar-participation.ts',
   'mobile/src/lib/club-league-publication.ts',
   'mobile/src/lib/club-league-fee.ts',

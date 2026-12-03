@@ -62,6 +62,15 @@ export function isDivisionSwitchPayment(payment) {
     return normalizePaymentMetadata(payment?.metadata).source === 'division_switch';
 }
 
+export function isHostMoveBalancePayment(payment) {
+    const meta = normalizePaymentMetadata(payment?.metadata);
+    return meta.source === 'native_entry_balance' && meta.host_move_balance === true;
+}
+
+export function isEntryAdjustmentPayment(payment) {
+    return isDivisionSwitchPayment(payment) || isHostMoveBalancePayment(payment);
+}
+
 // The database projects this allocation only after the charged move commits.
 export function verifiedDivisionSwitchAmount(payment, reg) {
     const meta = normalizePaymentMetadata(payment?.metadata);
@@ -78,6 +87,19 @@ export function verifiedDivisionSwitchAmount(payment, reg) {
         || reg.id !== allocation.registration_id) return 0;
     const archived = reg.status === 'withdrawn' && !reg.division_id && reg.division === `__archived__/${reg.id}`;
     return reg.division_id === allocation.division_id || archived ? amount : 0;
+}
+
+export function verifiedEntryAdjustmentAmount(payment, reg) {
+    if (!isHostMoveBalancePayment(payment)) return verifiedDivisionSwitchAmount(payment, reg);
+    const meta = normalizePaymentMetadata(payment.metadata);
+    const amount = Number(payment.amount);
+    if (payment.status !== 'success' || payment.payment_type !== 'event_entry_fee' || payment.payment_method !== 'paystack'
+        || payment.is_test || meta.is_test || meta.verified_balance !== true || meta.host_move_balance_review_required === true
+        || !Number.isFinite(amount) || amount <= 0 || !reg?.id || reg.id !== meta.registration_id
+        || reg.event_id == null || meta.event_id == null || !meta.division_id
+        || String(payment.event_id) !== String(reg.event_id) || String(meta.event_id) !== String(reg.event_id)) return 0;
+    const archived = reg.status === 'withdrawn' && !reg.division_id && reg.division === `__archived__/${reg.id}`;
+    return reg.division_id === meta.division_id || archived ? amount : 0;
 }
 
 const verifiedEntryTransfer = Symbol('verified entry transfer');
@@ -131,6 +153,16 @@ function verifiedCoverMatches(cover, reg) {
 
 export function hasVerifiedEntryTransfer(payment, reg) {
     return paymentEntryCoversFor(payment?.metadata).some(cover => verifiedCoverMatches(cover, reg));
+}
+
+export function hasVerifiedEntryDivisionMove(payment, reg) {
+    return paymentEntryCoversFor(payment?.metadata).some(cover => {
+        const transfer = cover?.[verifiedEntryTransfer];
+        if (!verifiedCoverMatches(cover, reg) || !transfer.original_division) return false;
+        return transfer.original_division_id && transfer.division_id
+            ? transfer.original_division_id !== transfer.division_id
+            : transfer.original_division !== transfer.division;
+    });
 }
 
 function directlyMatchesRegistration(meta, reg) {
@@ -214,7 +246,7 @@ export function paymentMatchesRegistration(payment, reg) {
     // for an entry-fee payment — they only cover SAPA license and carry the
     // "License portion split from REGEV-…" note that was leaking into Manual.
     if (isLicensePaymentRow(payment)) return false;
-    if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg) > 0;
+    if (isEntryAdjustmentPayment(payment)) return verifiedEntryAdjustmentAmount(payment, reg) > 0;
 
     const meta = normalizePaymentMetadata(payment.metadata);
     const email = norm(reg.email);
@@ -257,7 +289,7 @@ export function paymentMatchesRegistration(payment, reg) {
 export function paymentHasEntryCoverForRegistration(payment, reg, opts = {}) {
     const { requireDivision = true } = opts;
     if (!payment || payment.status !== 'success' || isNativeClubLeagueFeePayment(payment) || isLicensePaymentRow(payment)) return false;
-    if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg) > 0;
+    if (isEntryAdjustmentPayment(payment)) return verifiedEntryAdjustmentAmount(payment, reg) > 0;
 
     const meta = normalizePaymentMetadata(payment.metadata);
     const email = norm(reg.email);
@@ -301,7 +333,7 @@ export function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
     const fallback = Number(fallbackFee) || 0;
     if (!reg) return fallback;
     if (!payment || String(payment.status || '').toLowerCase() !== 'success' || isNativeClubLeagueFeePayment(payment)) return fallback;
-    if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg);
+    if (isEntryAdjustmentPayment(payment)) return verifiedEntryAdjustmentAmount(payment, reg);
 
     const meta = normalizePaymentMetadata(payment.metadata);
     const paymentWithMeta = { ...payment, metadata: meta };
@@ -423,7 +455,7 @@ export function findStrictPaystackEntryPayment(payments, reg) {
 
     const exact = paystackEntries.filter((payment) => paymentStrictlyCoversRegistration(payment, reg));
     if (exact.length > 0) {
-        const original = exact.filter(payment => !isDivisionSwitchPayment(payment));
+        const original = exact.filter(payment => !isEntryAdjustmentPayment(payment));
         return (original.length ? original : exact).sort((a, b) => scorePayment(b) - scorePayment(a))[0];
     }
 
@@ -540,7 +572,7 @@ export function isCompedEntryPayment(payment) {
 export function registrationIsCompedEntry(reg, payments) {
     if (!reg) return false;
     const candidates = (payments || []).filter((p) => {
-        if (p.status !== 'success' || isDivisionSwitchPayment(p) || isNativeClubLeagueFeePayment(p)) return false;
+        if (p.status !== 'success' || isEntryAdjustmentPayment(p) || isNativeClubLeagueFeePayment(p)) return false;
         if (!isCompedEntryPayment(p)) return true;
         const meta = normalizePaymentMetadata(p.metadata);
         if (meta.registration_id && meta.registration_id !== reg.id) return paymentStrictlyCoversRegistration(p, reg);

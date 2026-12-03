@@ -1,4 +1,7 @@
-export function createSummaryHandler({ createClient, url, key, summarize, reportError = () => {} }) {
+/** @type {(stage: string, error: { code?: string, message?: string }) => void} */
+const ignoreSummaryError = () => {};
+
+export function createSummaryHandler({ createClient, url, key, summarize, reportError = ignoreSummaryError }) {
     const headers = { 'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
         'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Content-Type': 'application/json',

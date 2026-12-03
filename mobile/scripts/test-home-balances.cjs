@@ -5,6 +5,8 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const compile = file => ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const source = compile('src/lib/home.ts');
+const balancesContract = { exports: {} };
+vm.runInNewContext(compile('src/lib/entry-balance-contract.ts'), { module: balancesContract, exports: balancesContract.exports });
 const own = patch => ({ id: 'reg-1', event_id: 553, email: 'me@example.com', payment_status: 'paid', division: 'Open', calendar: { event_name: 'Brad Test', start_date: '2099-10-01' }, ...patch });
 function setup(rows, due = .5, fail = false) {
   const calls = [];
@@ -13,7 +15,8 @@ function setup(rows, due = .5, fail = false) {
   vm.runInNewContext(source, { module: mod, exports: mod.exports, Date, Map, Set, console, require: id => ({
     supabase: { from: () => query }, joinedOne: v => Array.isArray(v) ? v[0] : v,
     formatMoney: n => `R ${n.toFixed(2)}`,
-    fetchEntryBalances: async id => { calls.push(id); if (fail) throw Error('Offline'); return rows.filter(r => r.email === 'me@example.com').map(r => ({ registrationId: r.id, known: true, paid: 1, price: 1 + due, due })); },
+    ...balancesContract.exports,
+    fetchEntryBalances: async id => { calls.push(id); if (fail) throw Error('Offline'); return rows.filter(r => r.email === 'me@example.com' && r.event_id === id).map(r => ({ registrationId: r.id, known: true, paid: 1, price: 1 + due, due, ...r.balance })); },
   }) });
   return { ...mod.exports, calls };
 }
@@ -72,6 +75,21 @@ test('balance CTAs manage existing entry rather than charging full registration 
   const api = setup([]);
   const event = { hasEntryBalance: true, isRegistered: true, isPaid: false, allow_payments: true, entry_fee: 1.5 };
   assert.equal(api.resolveScheduleEntryCta(event).action, 'manage');
+  assert.equal(api.resolveFeaturedCta(event).action, 'manage');
+});
+test('reviewed division moves route exact payable entries and held balances away from full payment', async () => {
+  const api = setup([
+    own({ payment_status: 'pending', balance: { reviewedDivisionMove: true, canPayBalance: true, due: 100 } }),
+    own({ id: 'held-entry', payment_status: 'pending', balance: { reviewedDivisionMove: true, canPayBalance: false, known: false, paid: null, due: null } }),
+    own({ id: 'ordinary-entry', division: 'Other', payment_status: 'pending' }),
+  ]);
+  const [payable, held, ordinary] = await api.fetchPendingPayments('me@example.com');
+  assert.equal(payable.path, '/events/pay-balance?registrationId=reg-1');
+  assert.equal(held.path, '/calendar/553');
+  assert.equal(held.needsBalanceReview, true);
+  assert.equal(ordinary.path, '/calendar/553');
+  const event = { hasEntryBalanceReview: true, isRegistered: true, isPaid: false, allow_payments: true, entry_fee: 500 };
+  assert.equal(api.resolveScheduleEntryCta(event).label, 'Check entry balance');
   assert.equal(api.resolveFeaturedCta(event).action, 'manage');
 });
 test('pending balance links never open a browser', async () => {

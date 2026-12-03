@@ -1,7 +1,8 @@
 \set ON_ERROR_STOP on
 set client_min_messages=warning;
 do $$begin
-  if current_database() not in ('fourm_admin_host_division_moves_test','fourm_host_division_move_receipts_test')
+  if current_database() not in ('fourm_admin_host_division_moves_test','fourm_host_division_move_receipts_test',
+    'fourm_host_division_move_balance_test')
     or to_regclass('public.calendar') is not null then
     raise exception 'Use an explicitly named empty disposable host division move or receipt test database.';
   end if;

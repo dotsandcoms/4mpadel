@@ -103,7 +103,7 @@ export function HostDivisionMoveDialog({ client, event, session, scopeId, team, 
               {entry.paymentStatus !== entry.nextPaymentStatus && ` → ${displayPayment(entry.nextPaymentStatus)}`}</dd></div>)}
           </dl>
           {review.entries.some(entry => entry.paymentStatus === 'paid' && entry.nextPaymentStatus === 'pending') &&
-            <p className="ap-payment-live-note">Review the outstanding difference against the original payment before collecting it.</p>}
+            <p className="ap-payment-live-note">Players can pay a verified balance from the event page. Finance reviews balances without a verified payment.</p>}
         </section>
         <p className="ap-payment-live-note">{team.length > 1 && 'Both entries move together. '}
           Confirming moves the reviewed entries and queues a division-change notice. The organiser handles any refund separately.</p>

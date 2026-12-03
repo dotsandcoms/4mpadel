@@ -78,9 +78,11 @@ export type Division = {
   is_active?: boolean;
   seeding_ranking_source?: string | null;
 };
-export type EntryBalance = { registrationId: string; known: boolean; paid: number | null; price: number; due: number | null };
+export type { EntryBalanceResult as EntryBalance } from './entry-balance-contract';
+import type { EntryBalanceResult as EntryBalance } from './entry-balance-contract';
 export type EventRegistration = {
   balance?: EntryBalance;
+  balanceCheckFailed?: boolean;
   registered_by?: string | null;
   tshirt_size?: string | null;
   tshirt_logo_url?: string; tshirt_sponsor_name?: string;

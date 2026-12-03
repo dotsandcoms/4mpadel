@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP on
 do $$ begin
     if current_database() not in ('fourm_admin_verified_replacement_test','fourm_admin_host_division_moves_test',
-      'fourm_host_division_move_receipts_test')
+      'fourm_host_division_move_receipts_test','fourm_host_division_move_balance_test')
       or to_regclass('public.payments') is not null then
       raise exception 'Use an explicitly named empty disposable paid replacement or host division move fixture database.';
     end if;

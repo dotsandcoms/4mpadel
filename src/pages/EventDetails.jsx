@@ -70,6 +70,8 @@ import { cancelledNativeClubLeagueEventId, clubLeagueCalendarScope, clubLeagueHa
 import { eventCompetitionTab, publicTeamLeagueEventId, readPublicNativeTeamLeague } from '../utils/publicNativeTeamLeague.js';
 import TeamLeagueRegistration from '../components/TeamLeagueRegistration.jsx';
 import ClubLeagueRegistration, { ClubLeagueEntryFee } from '../components/ClubLeagueRegistration.jsx';
+import ReviewedDivisionBalances from '../components/ReviewedDivisionBalances.jsx';
+import { useReviewedDivisionBalances } from '../hooks/useReviewedDivisionBalances.js';
 import { readTeamLeagueRegistration } from '../utils/teamLeagueRegistration.js';
 import { divisionRankingSource, resolvePlayerRanking } from '../utils/playerRankingSelection';
 import { addPublicPlayerPaymentStatuses, directPaidDivisions, publicPlayerPaymentLabel } from '../utils/publicPlayerPayment';
@@ -759,6 +761,14 @@ const EventDetails = () => {
         && clubArchiveRead?.providerId === clubScope?.providerId ? clubArchiveRead : null;
     const [leaguePoolChoice, setLeaguePoolChoice] = useState(null);
     const [leagueActorId, setLeagueActorId] = useState(null);
+    const balanceEventId = event?.is_manual && !event.is_league ? event.id : null;
+    const divisionBalanceRead = useReviewedDivisionBalances(supabase, balanceEventId, leagueActorId);
+    const divisionBalanceReference = new URLSearchParams(location.search).get('balanceReference');
+    const guardedEntryIds = useMemo(() => new Set(divisionBalanceRead.entries.filter(balance => balance.reviewedDivisionMove)
+        .map(balance => balance.registrationId)), [divisionBalanceRead.entries]);
+    const canPayRegularEntryFee = useCallback(id => !balanceEventId || !leagueActorId
+        || (divisionBalanceRead.status === 'ready' && !guardedEntryIds.has(String(id))),
+    [balanceEventId, leagueActorId, divisionBalanceRead.status, guardedEntryIds]);
     const [leagueRegistrationRead, setLeagueRegistrationRead] = useState(null);
     const [leagueRegistrationRetry, setLeagueRegistrationRetry] = useState(0);
     const currentLeagueRegistration = leagueRegistrationRead?.eventId === teamLeagueEventId ? leagueRegistrationRead : null;
@@ -1357,6 +1367,8 @@ const EventDetails = () => {
                 || JSON.stringify(previousEntries) === JSON.stringify(nextEntries);
             const statusUnchanged = [
                 'hasPendingPayment',
+                'canPayPending',
+                'paymentsClosed',
                 'hasRegistrations',
                 'allRegistrationsPaid',
                 'hasAnyRegistration',
@@ -1368,6 +1380,7 @@ const EventDetails = () => {
         });
     }, []);
     const manualRegActionsRef = React.useRef({});
+    const refreshManualPaymentEntries = useCallback(() => manualRegActionsRef.current.refreshPaymentEntries?.(), []);
     const [participantsRefreshKey, setParticipantsRefreshKey] = useState(0);
     const [isOnSchedule, setIsOnSchedule] = useState(false);
     const [scheduleBusy, setScheduleBusy] = useState(false);
@@ -3604,6 +3617,15 @@ const EventDetails = () => {
         manualRegActionsRef.current?.openPayFlow?.();
     };
 
+    const openReviewedBalance = () => {
+        setActiveTab('overview');
+        requestAnimationFrame(() => {
+            const section = document.getElementById('reviewed-division-balance');
+            section?.focus({ preventScroll: true });
+            section?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+    };
+
     /** Open the "You are registered" accordion and scroll it into view. */
     const openManageEntry = () => {
         if (!manualUserEmail) {
@@ -4121,7 +4143,7 @@ const EventDetails = () => {
                                             if (!isEventPassed) {
                                                 if (manualRegStatus.allRegistrationsPaid && manualRegStatus.hasRegistrations) {
                                                     cta = null;
-                                                } else if (manualRegStatus.hasPendingPayment) {
+                                                } else if (manualRegStatus.canPayPending) {
                                                     cta = (
                                                         <button
                                                             type="button"
@@ -4288,8 +4310,10 @@ const EventDetails = () => {
                                         if (event.is_manual) {
                                             if (manualRegStatus.allRegistrationsPaid && manualRegStatus.hasRegistrations) {
                                                 countdownCta = { label: 'Manage Entry', onClick: openManageEntry };
-                                            } else if (manualRegStatus.hasPendingPayment) {
+                                            } else if (manualRegStatus.canPayPending) {
                                                 countdownCta = { label: 'Pay Now', onClick: openManualPayFlow };
+                                            } else if (manualRegStatus.hasPendingPayment && (guardedEntryIds.size || divisionBalanceRead.status === 'unavailable')) {
+                                                countdownCta = { label: 'Check entry balance', onClick: openReviewedBalance };
                                             } else if (manualRegStatus.hasPendingPayment || manualRegStatus.hasRegistrations || manualRegStatus.hasAnyRegistration) {
                                                 countdownCta = { label: 'Manage Entry', onClick: openManageEntry };
                                             } else if (leagueRegistration?.open) {
@@ -4419,6 +4443,9 @@ const EventDetails = () => {
                                         actorId={leagueActorId} onSignIn={promptMembersOnly} onChange={dispatchScheduleChanged} />}
                                     {cancelledClubEventId && leagueActorId && <ClubLeagueEntryFee key={`${cancelledClubEventId}:${leagueActorId}:cancelled`}
                                         client={supabase} eventId={cancelledClubEventId} actorId={leagueActorId} cancelledOnly />}
+                                    {balanceEventId && leagueActorId && <ReviewedDivisionBalances key={`${balanceEventId}:${leagueActorId}`}
+                                        client={supabase} eventId={balanceEventId} actorId={leagueActorId} balanceRead={divisionBalanceRead}
+                                        reference={divisionBalanceReference} onPaymentConfirmed={refreshManualPaymentEntries} />}
                                     {!nativeClub && leagueRegistration && <TeamLeagueRegistration client={supabase} registration={leagueRegistration}
                                         actorId={leagueActorId} onSignIn={promptMembersOnly} onChange={dispatchScheduleChanged} />}
                                     {currentLeagueRegistration?.status === 'error' && <div id="league-registration" tabIndex={-1}
@@ -4481,6 +4508,7 @@ const EventDetails = () => {
                                                 accessGrantId={accessGrantId}
                                                 onAccessRequired={requestRegistrationAccess}
                                                 existingEntriesOnly={holdGenericLeagueRegistration}
+                                                canPayRegularEntryFee={canPayRegularEntryFee}
                                             />
                                         </div>
                                     )}

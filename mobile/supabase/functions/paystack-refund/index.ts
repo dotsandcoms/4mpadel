@@ -18,6 +18,7 @@ import {
     cancelEventTempLicense,
     checkRefundEligibility,
     isLedgerSplitPayment,
+    isProtectedHostMoveBalancePayment,
     paymentCoversRefundEntry,
     paymentUsesVerifiedEntryTransfer,
     verifiedDivisionSwitchAmount,
@@ -223,6 +224,10 @@ async function resolvePaystackRefundTarget(
             message: 'The original subaccount payment needs Paystack review.' };
     }
     const paystackStatus = String(primary.status || '').toLowerCase();
+    if (isProtectedHostMoveBalancePayment(payment)) {
+        return { ok: false, payment_id: item.payment_id, reference: gatewayRef,
+            message: 'The original division balance payment needs Paystack review.' };
+    }
     if (item.cover_type === 'entry' && (paymentUsesVerifiedEntryTransfer(payment, reg) || verifiedDivisionSwitchAmount(payment, reg) > 0)) {
         return { ok: false, payment_id: item.payment_id, reference: gatewayRef,
             message: `The original checkout for this transferred entry is not refundable (${paystackStatus}). Review that receipt.` };

@@ -1,7 +1,7 @@
 import {
     findPaymentForRegistration, getRegistrationEntryFeePaid, isLicensePaymentRow,
     isCompedEntryPayment, isEntryFeeRefund, normalizePaymentMetadata, paymentMatchesRegistration, paymentStrictlyCoversRegistration,
-    hasVerifiedEntryTransfer, hasVerifiedPaymentEntryTransfers, isDivisionSwitchPayment, isNativeClubLeagueFeePayment, verifiedDivisionSwitchAmount,
+    hasVerifiedEntryTransfer, hasVerifiedPaymentEntryTransfers, isEntryAdjustmentPayment, isNativeClubLeagueFeePayment, verifiedEntryAdjustmentAmount,
 } from './paymentRegistrationMatch.js';
 import { fetchAllRows } from './fetchAllRows.js';
 
@@ -18,7 +18,7 @@ const fullyRefundedForAnotherRegistration = (payment, reg, refunds) => {
 function findWithdrawnOriginalPayment(payments, reg, refunds) {
     if (reg.status !== 'withdrawn') return null;
     const originals = new Map(payments.filter(payment =>
-        !isDivisionSwitchPayment(payment) && !isNativeClubLeagueFeePayment(payment) && !isLicensePaymentRow(payment))
+        !isEntryAdjustmentPayment(payment) && !isNativeClubLeagueFeePayment(payment) && !isLicensePaymentRow(payment))
         .map(payment => [payment.id, payment]));
     const refund = refunds.find(row => row.event_registration_id === reg.id && row.status !== 'failed'
         && normalizePaymentMetadata(row.metadata).cover_type !== 'license' && originals.has(row.payment_id));
@@ -31,7 +31,7 @@ export function findFinancePayment(payments, reg, refunds = [], registrations = 
     if (withdrawnOriginal) return withdrawnOriginal;
     const candidates = (payments || []).filter((p) => {
         const meta = normalizePaymentMetadata(p.metadata);
-        return p.status === 'success' && !isLicensePaymentRow(p) && !isDivisionSwitchPayment(p) && !isNativeClubLeagueFeePayment(p)
+        return p.status === 'success' && !isLicensePaymentRow(p) && !isEntryAdjustmentPayment(p) && !isNativeClubLeagueFeePayment(p)
             && (!meta.registration_id || meta.registration_id === reg.id || hasVerifiedEntryTransfer(p, reg))
             && !(Number(meta.unallocated_credit_amount) > 0 && Number(meta.unallocated_credit_amount) >= Number(p.amount))
             // Email + division also match a later re-entry. A fully refunded
@@ -39,7 +39,7 @@ export function findFinancePayment(payments, reg, refunds = [], registrations = 
             && !fullyRefundedForAnotherRegistration(p, reg, refunds);
     });
     const latest = (rows) => [...rows].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0] || null;
-    if ((payments || []).some(payment => verifiedDivisionSwitchAmount(payment, reg) > 0)) {
+    if ((payments || []).some(payment => verifiedEntryAdjustmentAmount(payment, reg) > 0)) {
         const originals = candidates.filter(payment => paymentStrictlyCoversRegistration(payment, reg));
         if (originals.length) return originals.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0))[0];
     }
@@ -70,7 +70,7 @@ export function buildFinanceAllocations(registrations, payments, refunds = []) {
     const byPayment = new Map();
     for (const reg of registrations) {
         const original = findWithdrawnOriginalPayment(payments, reg, refunds) || findFinancePayment(payments, reg, refunds, registrations);
-        const topUps = payments.filter(payment => verifiedDivisionSwitchAmount(payment, reg) > 0);
+        const topUps = payments.filter(payment => verifiedEntryAdjustmentAmount(payment, reg) > 0);
         for (const payment of [original, ...topUps]) {
             if (!payment || isLicensePaymentRow(payment) || isCompedEntryPayment(payment)) continue;
             const amount = getRegistrationEntryFeePaid(payment, reg, 0);

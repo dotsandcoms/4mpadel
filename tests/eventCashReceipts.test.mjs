@@ -128,3 +128,22 @@ test('partial reversal preserves the actual refund amount and only performs GET 
   assert.equal(result.body.unresolved.length, 0);
   assert.ok(f.calls.every(c => !c.options.method || c.options.method === 'GET'));
 });
+
+test('generic receipt verification waits for protected balance confirmation and the exact amount', async () => {
+  const reference = `MBAL-${'c'.repeat(48)}`;
+  const meta = { source: 'native_entry_balance', host_move_balance: true, paystack_ref: 'T396848386071945' };
+  const ledger = { reference, amount: 600, payment_method: 'paystack' };
+  for (const [record, expected] of [
+    [row(meta, { ...ledger, status: 'processing' }), false],
+    [row(meta, ledger), false],
+    [row({ ...meta, verified_balance: true }, { ...ledger, amount: 450 }), false],
+    [row({ ...meta, verified_balance: true }, ledger), true],
+    [row({ ...meta, host_move_balance_review_required: true }, ledger), true],
+  ]) {
+    const verifier = fixture({ rows: [record] });
+    const { body } = await verifier.request({ event_id: 479, verify_all: true });
+    assert.deepEqual(body.receipts.map(receipt => receipt.reference), expected ? [reference] : []);
+    assert.deepEqual(body.unresolved.map(entry => entry.reference), expected ? [] : [reference]);
+    assert.deepEqual(verifier.calls.map(call => call.url.split('/').at(-1)), [reference]);
+  }
+});

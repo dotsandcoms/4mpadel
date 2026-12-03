@@ -24,7 +24,11 @@ type PaymentMetadata = {
   source?: string;
   registration_id?: string;
   division?: string;
+  division_id?: string;
+  event_id?: number | string;
   verified_balance?: boolean;
+  host_move_balance?: boolean;
+  host_move_balance_review_required?: boolean;
 };
 
 function parseMetadata(value: unknown): PaymentMetadata {
@@ -64,7 +68,7 @@ function findEntryCover(metadata: PaymentMetadata, reg: BalanceRegistration, eve
 /** Entry credit only: never treat a partner's fee, licence or service fee as this player's payment. */
 export function entryBalance(event: any, division: any, reg: BalanceRegistration, payments: any[]) {
   let fee = Number(division?.entry_fee ?? event.entry_fee ?? 0);
-  let original: number | null = null, additions = 0, switchAdditions = 0, switchRefunds = 0;
+  let original: number | null = null, additions = 0, hostMoveAdditions = 0, switchAdditions = 0, switchRefunds = 0;
   const eventId = reg.event_id ?? event.id;
   for (const payment of payments) {
     if (payment.status !== 'success' || payment.is_test === true) continue;
@@ -80,8 +84,17 @@ export function entryBalance(event: any, division: any, reg: BalanceRegistration
       continue;
     }
     if (metadata.source === 'native_entry_balance') {
-      if (metadata.registration_id === reg.id && metadata.division === reg.division && metadata.verified_balance === true
-        && String(payment.event_id ?? eventId) === String(eventId)) additions += cents(payment.amount);
+      if (metadata.registration_id !== reg.id || metadata.verified_balance !== true) continue;
+      if (metadata.host_move_balance === true) {
+        const amount = cents(payment.amount);
+        if (payment.payment_type === 'event_entry_fee' && payment.payment_method === 'paystack' && !metadata.is_test
+          && metadata.host_move_balance_review_required !== true && eventId != null
+          && String(payment.event_id) === String(eventId) && String(metadata.event_id) === String(eventId)
+          && metadata.division_id && metadata.division_id === reg.division_id
+          && Number.isSafeInteger(amount) && amount > 0) hostMoveAdditions += amount;
+      } else if (metadata.division === reg.division && String(payment.event_id ?? eventId) === String(eventId)) {
+        additions += cents(payment.amount);
+      }
       continue;
     }
     const cover = findEntryCover(metadata, reg, eventId, payment.event_id);
@@ -96,12 +109,14 @@ export function entryBalance(event: any, division: any, reg: BalanceRegistration
     if (value != null && Number.isFinite(Number(value)) && Number(value) >= 0) original = Math.max(original ?? 0, cents(value));
   }
   // Expiry of an advertised early-bird offer must not create a retrospective debt.
-  if (event.early_bird_ends_at && event.early_bird_fee != null) {
+  if (original !== null && hostMoveAdditions > 0) {
+    fee = Math.max(0, original + hostMoveAdditions + switchAdditions - switchRefunds) / 100;
+  } else if (event.early_bird_ends_at && event.early_bird_fee != null) {
     if (new Date(event.early_bird_ends_at).getTime() > Date.now()) fee = Number(event.early_bird_fee);
     else if (original === cents(event.early_bird_fee)) fee = Math.max(0, original + switchAdditions - switchRefunds) / 100;
   }
   // Old/manual payments without an itemised allocation are not guessed.
   const known = original !== null || reg.payment_status !== 'paid' || fee === 0;
-  const paid = Math.max(0, (original ?? 0) + additions + switchAdditions - switchRefunds);
+  const paid = Math.max(0, (original ?? 0) + additions + hostMoveAdditions + switchAdditions - switchRefunds);
   return { registrationId: reg.id, division: reg.division, known, paid: known ? paid / 100 : null, price: fee, due: known ? Math.max(0, cents(fee) - paid) / 100 : null };
 }

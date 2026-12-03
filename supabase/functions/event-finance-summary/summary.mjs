@@ -49,6 +49,13 @@ function getPaymentMetadataLayers(metadata = {}) {
 function isDivisionSwitchPayment(payment) {
   return normalizePaymentMetadata(payment?.metadata).source === "division_switch";
 }
+function isHostMoveBalancePayment(payment) {
+  const meta = normalizePaymentMetadata(payment?.metadata);
+  return meta.source === "native_entry_balance" && meta.host_move_balance === true;
+}
+function isEntryAdjustmentPayment(payment) {
+  return isDivisionSwitchPayment(payment) || isHostMoveBalancePayment(payment);
+}
 function verifiedDivisionSwitchAmount(payment, reg) {
   const meta = normalizePaymentMetadata(payment?.metadata);
   const allocation = meta.verified_division_switch;
@@ -56,6 +63,14 @@ function verifiedDivisionSwitchAmount(payment, reg) {
   if (meta.source !== "division_switch" || payment.status !== "success" || payment.payment_type !== "event_entry_fee" || payment.payment_method !== "paystack" || payment.is_test || meta.is_test || !allocation || !reg?.id || !Number.isFinite(amount) || amount <= 0 || Number(allocation.amount) !== amount || !allocation.from_division_id || !allocation.division_id || !allocation.event_id || !reg.event_id || String(payment.event_id) !== String(allocation.event_id) || String(reg.event_id) !== String(allocation.event_id) || reg.id !== allocation.registration_id) return 0;
   const archived = reg.status === "withdrawn" && !reg.division_id && reg.division === `__archived__/${reg.id}`;
   return reg.division_id === allocation.division_id || archived ? amount : 0;
+}
+function verifiedEntryAdjustmentAmount(payment, reg) {
+  if (!isHostMoveBalancePayment(payment)) return verifiedDivisionSwitchAmount(payment, reg);
+  const meta = normalizePaymentMetadata(payment.metadata);
+  const amount = Number(payment.amount);
+  if (payment.status !== "success" || payment.payment_type !== "event_entry_fee" || payment.payment_method !== "paystack" || payment.is_test || meta.is_test || meta.verified_balance !== true || meta.host_move_balance_review_required === true || !Number.isFinite(amount) || amount <= 0 || !reg?.id || reg.id !== meta.registration_id || reg.event_id == null || meta.event_id == null || !meta.division_id || String(payment.event_id) !== String(reg.event_id) || String(meta.event_id) !== String(reg.event_id)) return 0;
+  const archived = reg.status === "withdrawn" && !reg.division_id && reg.division === `__archived__/${reg.id}`;
+  return reg.division_id === meta.division_id || archived ? amount : 0;
 }
 var verifiedEntryTransfer = /* @__PURE__ */ Symbol("verified entry transfer");
 function hasVerifiedPaymentEntryTransfers(payment) {
@@ -96,6 +111,13 @@ function verifiedCoverMatches(cover, reg) {
 }
 function hasVerifiedEntryTransfer(payment, reg) {
   return paymentEntryCoversFor(payment?.metadata).some((cover) => verifiedCoverMatches(cover, reg));
+}
+function hasVerifiedEntryDivisionMove(payment, reg) {
+  return paymentEntryCoversFor(payment?.metadata).some((cover) => {
+    const transfer = cover?.[verifiedEntryTransfer];
+    if (!verifiedCoverMatches(cover, reg) || !transfer.original_division) return false;
+    return transfer.original_division_id && transfer.division_id ? transfer.original_division_id !== transfer.division_id : transfer.original_division !== transfer.division;
+  });
 }
 function directlyMatchesRegistration(meta, reg) {
   if (meta.registration_id !== reg.id) return false;
@@ -151,7 +173,7 @@ function entryCoverMatchesRegistration(cover, reg, meta = {}) {
 function paymentMatchesRegistration(payment, reg) {
   if (!payment || payment.status !== "success" || isNativeClubLeagueFeePayment(payment)) return false;
   if (isLicensePaymentRow(payment)) return false;
-  if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg) > 0;
+  if (isEntryAdjustmentPayment(payment)) return verifiedEntryAdjustmentAmount(payment, reg) > 0;
   const meta = normalizePaymentMetadata(payment.metadata);
   const email = norm(reg.email);
   const division = reg.division || reg.class_name;
@@ -173,7 +195,7 @@ function paymentMatchesRegistration(payment, reg) {
 function paymentHasEntryCoverForRegistration(payment, reg, opts = {}) {
   const { requireDivision = true } = opts;
   if (!payment || payment.status !== "success" || isNativeClubLeagueFeePayment(payment) || isLicensePaymentRow(payment)) return false;
-  if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg) > 0;
+  if (isEntryAdjustmentPayment(payment)) return verifiedEntryAdjustmentAmount(payment, reg) > 0;
   const meta = normalizePaymentMetadata(payment.metadata);
   const email = norm(reg.email);
   const division = reg.division || reg.class_name;
@@ -204,7 +226,7 @@ function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
   const fallback = Number(fallbackFee) || 0;
   if (!reg) return fallback;
   if (!payment || String(payment.status || "").toLowerCase() !== "success" || isNativeClubLeagueFeePayment(payment)) return fallback;
-  if (isDivisionSwitchPayment(payment)) return verifiedDivisionSwitchAmount(payment, reg);
+  if (isEntryAdjustmentPayment(payment)) return verifiedEntryAdjustmentAmount(payment, reg);
   const meta = normalizePaymentMetadata(payment.metadata);
   const paymentWithMeta = { ...payment, metadata: meta };
   if (isCompedEntryPayment(paymentWithMeta)) return 0;
@@ -294,7 +316,7 @@ function findStrictPaystackEntryPayment(payments, reg) {
   );
   const exact = paystackEntries.filter((payment) => paymentStrictlyCoversRegistration(payment, reg));
   if (exact.length > 0) {
-    const original = exact.filter((payment) => !isDivisionSwitchPayment(payment));
+    const original = exact.filter((payment) => !isEntryAdjustmentPayment(payment));
     return (original.length ? original : exact).sort((a, b) => scorePayment(b) - scorePayment(a))[0];
   }
   const moved = paystackEntries.filter((payment) => paymentHasEntryCoverForRegistration(payment, reg, { requireDivision: false }));
@@ -361,7 +383,7 @@ function isCompedEntryPayment(payment) {
 function registrationIsCompedEntry(reg, payments) {
   if (!reg) return false;
   const candidates = (payments || []).filter((p) => {
-    if (p.status !== "success" || isDivisionSwitchPayment(p) || isNativeClubLeagueFeePayment(p)) return false;
+    if (p.status !== "success" || isEntryAdjustmentPayment(p) || isNativeClubLeagueFeePayment(p)) return false;
     if (!isCompedEntryPayment(p)) return true;
     const meta = normalizePaymentMetadata(p.metadata);
     if (meta.registration_id && meta.registration_id !== reg.id) return paymentStrictlyCoversRegistration(p, reg);
@@ -400,7 +422,7 @@ var fullyRefundedForAnotherRegistration = (payment, reg, refunds) => {
 };
 function findWithdrawnOriginalPayment(payments, reg, refunds) {
   if (reg.status !== "withdrawn") return null;
-  const originals = new Map(payments.filter((payment) => !isDivisionSwitchPayment(payment) && !isNativeClubLeagueFeePayment(payment) && !isLicensePaymentRow(payment)).map((payment) => [payment.id, payment]));
+  const originals = new Map(payments.filter((payment) => !isEntryAdjustmentPayment(payment) && !isNativeClubLeagueFeePayment(payment) && !isLicensePaymentRow(payment)).map((payment) => [payment.id, payment]));
   const refund = refunds.find((row) => row.event_registration_id === reg.id && row.status !== "failed" && normalizePaymentMetadata(row.metadata).cover_type !== "license" && originals.has(row.payment_id));
   return refund ? originals.get(refund.payment_id) : null;
 }
@@ -409,10 +431,10 @@ function findFinancePayment(payments, reg, refunds = [], registrations = []) {
   if (withdrawnOriginal) return withdrawnOriginal;
   const candidates = (payments || []).filter((p) => {
     const meta = normalizePaymentMetadata(p.metadata);
-    return p.status === "success" && !isLicensePaymentRow(p) && !isDivisionSwitchPayment(p) && !isNativeClubLeagueFeePayment(p) && (!meta.registration_id || meta.registration_id === reg.id || hasVerifiedEntryTransfer(p, reg)) && !(Number(meta.unallocated_credit_amount) > 0 && Number(meta.unallocated_credit_amount) >= Number(p.amount)) && !fullyRefundedForAnotherRegistration(p, reg, refunds);
+    return p.status === "success" && !isLicensePaymentRow(p) && !isEntryAdjustmentPayment(p) && !isNativeClubLeagueFeePayment(p) && (!meta.registration_id || meta.registration_id === reg.id || hasVerifiedEntryTransfer(p, reg)) && !(Number(meta.unallocated_credit_amount) > 0 && Number(meta.unallocated_credit_amount) >= Number(p.amount)) && !fullyRefundedForAnotherRegistration(p, reg, refunds);
   });
   const latest = (rows) => [...rows].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0] || null;
-  if ((payments || []).some((payment) => verifiedDivisionSwitchAmount(payment, reg) > 0)) {
+  if ((payments || []).some((payment) => verifiedEntryAdjustmentAmount(payment, reg) > 0)) {
     const originals = candidates.filter((payment) => paymentStrictlyCoversRegistration(payment, reg));
     if (originals.length) return originals.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0))[0];
   }
@@ -485,6 +507,7 @@ var money2 = (value) => Math.round(((Number(value) || 0) + Number.EPSILON) * 100
 var positive = (value) => Math.max(0, money2(value));
 var sum = (rows) => money2(rows.reduce((total2, row) => total2 + Number(row.amount || 0), 0));
 var refsFor = (payment) => {
+  if (isHostMoveBalancePayment(payment)) return /* @__PURE__ */ new Set([payment.reference]);
   const meta = normalizePaymentMetadata(payment.metadata);
   return new Set([payment.reference, meta.paystack_ref, ...`${meta.note || ""} ${meta.payment_note || ""}`.match(/\bT\d{10,}\b/g) || []].filter(Boolean));
 };
@@ -530,13 +553,17 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   });
   const verified = new Map([...verification?.receipts || [], ...verification?.reversals || []].map((r) => [r.reference, r]));
   const denied = new Set((verification?.non_receipts || []).map((r) => r.reference));
-  const success = eligible.filter((p) => (["success", "refunded"].includes(norm3(p.status)) || verified.has(p.reference)) && !denied.has(p.reference)).map((p) => ({ ...p, status: "success" }));
+  const success = eligible.filter((p) => {
+    const posted = ["success", "refunded"].includes(norm3(p.status));
+    if (isHostMoveBalancePayment(p)) return posted && (p.metadata.verified_balance === true || p.metadata.host_move_balance_review_required === true);
+    return (posted || verified.has(p.reference)) && !denied.has(p.reference);
+  }).map((p) => ({ ...p, status: "success" }));
   const groups = /* @__PURE__ */ new Map();
   for (const payment of success) {
     const aliases = [...refsFor(payment)].filter((ref) => ref !== payment.reference);
     let reference = aliases.find((ref) => verified.has(ref) || success.some((p) => p.reference === ref && !isExplicitAdminMarkedPayment(p))) || aliases.find((ref) => /^T\d{10,}$/.test(ref)) || payment.reference || payment.id;
     if (norm3(payment.payment_method) === "paystack" && isExplicitAdminMarkedPayment(payment) && reference === payment.reference) {
-      const original = success.find((p) => !isExplicitAdminMarkedPayment(p) && norm3(p.payment_method) === "paystack" && !isDivisionSwitchPayment(p) && registrations.some((reg) => paymentMatchesRegistration(payment, reg) && paymentMatchesRegistration(p, reg)));
+      const original = success.find((p) => !isExplicitAdminMarkedPayment(p) && norm3(p.payment_method) === "paystack" && !isEntryAdjustmentPayment(p) && registrations.some((reg) => paymentMatchesRegistration(payment, reg) && paymentMatchesRegistration(p, reg)));
       if (!original) {
         issues.push(`Link the original Paystack reference: ${payment.reference || payment.id}`);
         continue;
@@ -549,7 +576,8 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   }
   const receiptRows = [...groups].map(([reference, claims]) => {
     const primary = claims.find((p) => p.reference === reference && !isExplicitAdminMarkedPayment(p)) || claims[0];
-    const gateway = verified.get(reference);
+    const gatewayEvidence = verified.get(reference);
+    const gateway = !isHostMoveBalancePayment(primary) || Number(gatewayEvidence?.amount) === Number(primary.amount) ? gatewayEvidence : void 0;
     const external = reference !== primary.reference;
     const confirmedExternalEntries = external && /^T\d{10,}$/.test(reference) && claims.every((p) => isExplicitAdminMarkedPayment(p) && collectionRecipient(p) === "4m" && p.metadata.registration_id) && new Set(claims.map((p) => p.metadata.registration_id)).size === claims.length;
     const organisationPaystack = norm3(primary.payment_method) === "paystack" ? primary.metadata.organisation_paystack : null;
@@ -633,7 +661,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
     if (!usedRefunds.has(key)) issues.push(`Entry refund has no collected receipt: ${refund.id}`);
   }
   const active = activeSettlementRegistrations(registrations, divisions);
-  const switchPaymentRows = receiptRows.filter(isDivisionSwitchPayment);
+  const adjustmentPaymentRows = receiptRows.filter(isEntryAdjustmentPayment);
   const switchRebates = /* @__PURE__ */ new Map();
   for (const refund of [...processedRefundRows, ...reservedRefundRows]) {
     if (!refund.event_registration_id || normalizePaymentMetadata(refund.metadata).verified_switch_reservation !== true) continue;
@@ -645,35 +673,39 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
     const payment = findFinancePayment(success, reg, refunds, active);
     const fallback = entryFeeForRegistration ? entryFeeForRegistration(reg) : resolveRegistrationDivision(reg, divisions)?.entry_fee ?? reg.tournament_divisions?.entry_fee ?? event.category_fees?.[reg.division] ?? event.entry_fee ?? 0;
     const originalAmount = positive(getRegistrationEntryFeePaid(payment, reg, fallback));
-    const switchReceipts = /* @__PURE__ */ new Map();
-    for (const receipt of switchPaymentRows) {
-      const amount = verifiedDivisionSwitchAmount(receipt, reg);
-      if (amount > 0) switchReceipts.set(receipt.reference, amount);
+    const adjustmentReceipts = /* @__PURE__ */ new Map();
+    for (const receipt of adjustmentPaymentRows) {
+      const amount = verifiedEntryAdjustmentAmount(receipt, reg);
+      if (amount > 0) adjustmentReceipts.set(receipt.reference, amount);
     }
-    const topUps = payment ? [...switchReceipts.values()].reduce((total2, amount) => total2 + amount, 0) : 0;
+    const topUps = payment ? [...adjustmentReceipts.values()].reduce((total2, amount) => total2 + amount, 0) : 0;
+    const recordedFee = money2(originalAmount + topUps);
+    const hasOpenMoveBalance = norm3(reg.payment_status) === "pending" && payment && hasVerifiedEntryDivisionMove(payment, reg);
     return {
       registration: reg,
-      amount: comped ? 0 : money2(originalAmount + topUps),
+      amount: comped ? 0 : hasOpenMoveBalance ? Math.max(recordedFee, positive(fallback)) : recordedFee,
       comped,
       originalPaymentId: payment?.id,
       originalAmount,
-      switchReceipts
+      adjustmentReceipts,
+      hasOpenMoveBalance
     };
   });
   let paid4M = 0, paidClub = 0, pendingCount = 0, pendingAmount = 0;
   const available = new Map(receiptRows.map((r) => [r.reference, positive(r.net - r.unallocatedCredit)]));
   const priority = (invoice) => receiptRows.some((r) => norm3(r.gateway?.payer_email || r.metadata?.email) === norm3(invoice.registration.email)) ? 1 : 0;
-  const allocations = [...invoices].sort((a, b) => priority(b) - priority(a)).map(({ originalPaymentId, originalAmount, switchReceipts, ...invoice }) => {
+  const allocations = [...invoices].sort((a, b) => priority(b) - priority(a)).map(({ originalPaymentId, originalAmount, adjustmentReceipts, hasOpenMoveBalance, ...invoice }) => {
     const reg = invoice.registration;
     if (invoice.comped) return { ...invoice, holder: "comped" };
+    const exactOriginal = hasOpenMoveBalance || adjustmentReceipts.size > 0;
     const onlyEntryForEmail = invoices.filter((i) => norm3(i.registration.email) === norm3(reg.email)).length === 1;
     const matches = receiptRows.filter((r) => {
-      if (isDivisionSwitchPayment(r)) return switchReceipts.has(r.reference);
-      if (switchReceipts.size && originalPaymentId) return r.paymentIds.includes(originalPaymentId);
+      if (isEntryAdjustmentPayment(r)) return adjustmentReceipts.has(r.reference);
+      if (exactOriginal && originalPaymentId) return r.paymentIds.includes(originalPaymentId);
       return r.claims.some((p) => {
         const registrationId = normalizePaymentMetadata(p.metadata).registration_id;
         if (registrationId && registrationId !== reg.id && !hasVerifiedEntryTransfer(p, reg)) return false;
-        return !isDivisionSwitchPayment(p) && (paymentMatchesRegistration(p, reg) || onlyEntryForEmail && paymentHasEntryCoverForRegistration(p, reg, { requireDivision: false }));
+        return !isEntryAdjustmentPayment(p) && (paymentMatchesRegistration(p, reg) || onlyEntryForEmail && paymentHasEntryCoverForRegistration(p, reg, { requireDivision: false }));
       });
     }).sort((a, b) => {
       const direct = (receipt) => Number(receipt.claims.some((p) => normalizePaymentMetadata(p.metadata).registration_id === reg.id));
@@ -683,7 +715,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
     const shares = [];
     for (const receipt of matches) {
       const rebate = switchRebates.get(`${reg.id}:${receipt.reference}`) || 0;
-      const receiptLimit = switchReceipts.get(receipt.reference) ?? (switchReceipts.size || rebate > 0 ? positive(originalAmount - rebate) : remaining);
+      const receiptLimit = adjustmentReceipts.get(receipt.reference) ?? (exactOriginal || rebate > 0 ? positive(originalAmount - rebate) : remaining);
       const amount = Math.min(remaining, available.get(receipt.reference), receiptLimit);
       if (amount <= 0) continue;
       available.set(receipt.reference, money2(available.get(receipt.reference) - amount));
@@ -691,7 +723,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
       shares.push({ receipt, amount });
     }
     const refundsForEntry = (rows) => rows.filter((r) => {
-      if (isDivisionSwitchPayment(r.receipt) && !switchReceipts.has(r.receipt.reference)) return false;
+      if (isEntryAdjustmentPayment(r.receipt) && !adjustmentReceipts.has(r.receipt.reference)) return false;
       return r.event_registration_id === reg.id || !r.event_registration_id && matches.includes(r.receipt) && invoices.filter((i) => r.receipt.claims.some((p) => paymentMatchesRegistration(p, i.registration))).length === 1;
     });
     const returned = sum(refundsForEntry(processedRefundRows));
@@ -747,7 +779,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   const payoutRows = completedOrganiserPayouts(interimPayments);
   const interimPaid = sum(payoutRows);
   const refundFundingAdjustment = money2([...processedRefundRows, ...reservedRefundRows].reduce((n, r) => {
-    if (isDivisionSwitchPayment(r.receipt) && !registrations.some((reg) => verifiedDivisionSwitchAmount(r.receipt, reg) > 0)) return n;
+    if (isEntryAdjustmentPayment(r.receipt) && !registrations.some((reg) => verifiedEntryAdjustmentAmount(r.receipt, reg) > 0)) return n;
     return n + (r.receipt.recipient === "4m" && ["club", "organiser"].includes(r.fundedBy) ? r.amount : 0) - (r.receipt.recipient !== "4m" && r.fundedBy === "4m" ? r.amount : 0);
   }, 0));
   const current = summarizeRegistrationFinance(allocations.map(registrationFinanceAmounts), { interimPaid, refundFundingAdjustment });
@@ -755,7 +787,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   const currentManual = money2(activeShares.filter((s) => s.receipt.recipient === "4m" && norm3(s.receipt.payment_method) !== "paystack").reduce((n, s) => n + s.amount, 0));
   const currentPaystack = money2(activeShares.filter((s) => s.receipt.recipient === "4m" && norm3(s.receipt.payment_method) === "paystack").reduce((n, s) => n + s.amount, 0));
   const unallocatedCash4M = positive(sum(receiptRows.filter((r) => r.recipient === "4m").map((r) => ({ amount: r.net }))) - current.collected4M);
-  const historyIssues = [];
+  const historyIssues = receiptRows.filter((receipt) => isHostMoveBalancePayment(receipt) && receipt.metadata.host_move_balance_review_required === true).map((receipt) => `Review captured division-move balance ${receipt.reference}`);
   const currentIssues = issues.filter((issue) => {
     const receipt = receiptRows.find((r) => issue === `Confirm who received ${r.reference || r.id}`);
     if (receipt && !activeShares.some((s) => s.receipt === receipt)) {
