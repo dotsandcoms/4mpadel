@@ -46,14 +46,17 @@ function decodeEvent(row) {
         || !states.includes(row.state) || !archiveStates.includes(row.archiveStatus)
         || (row.archiveUpdatedAt !== null && !isTimestamp(row.archiveUpdatedAt))
         || typeof row.linkConflict !== 'boolean' || typeof row.queueEligible !== 'boolean'
+        || (row.awardIdentityRefresh !== undefined && typeof row.awardIdentityRefresh !== 'boolean')
+        || (row.awardIdentityRefresh && (row.state !== 'archived' || row.eventType !== 'tournament'
+            || !row.providerId || row.linkConflict || row.evidence?.points !== 'archived'))
         || (row.queueEligible && (!row.providerId || row.linkConflict || row.state === 'excluded'))
         || !evidenceFields.every(key => evidenceStates.includes(row.evidence?.[key]))) {
         throw new Error('The server returned an invalid event migration review.');
     }
     const { eventId, eventName, startDate, endDate, providerId, eventType, state, archiveStatus,
-        archiveUpdatedAt, linkConflict, queueEligible } = row;
+        archiveUpdatedAt, linkConflict, queueEligible, awardIdentityRefresh = false } = row;
     return { eventId, eventName, startDate, endDate, providerId, eventType, state, archiveStatus,
-        archiveUpdatedAt, linkConflict, queueEligible,
+        archiveUpdatedAt, linkConflict, queueEligible, awardIdentityRefresh,
         evidence: Object.fromEntries(evidenceFields.map(key => [key, row.evidence[key]])) };
 }
 

@@ -210,6 +210,8 @@ test('captures only active awards from the exact published SAPA ranking and reta
     });
     const [{ data }] = (await fetchArchivePage(task, source)).records;
     assert.equal(data.pointsStatus, 'verified');
+    assert.equal(data.rankingAwardEvidenceStatus, 'unavailable');
+    assert.equal(Object.hasOwn(data, 'rankingAwardEvidence'), false);
     assert.deepEqual(data.points, { rankingId: 15809, divisions: [
         { name: 'Open', rows: [
             { position: '1', points: 0, players: ['Winner 21', 'Partner'] },
@@ -223,6 +225,137 @@ test('captures only active awards from the exact published SAPA ranking and reta
     assert.deepEqual(calls.filter(([route]) => route.endsWith('/GetResultsAsync')).map(([, args]) => args.rankingId), ['15809', '15809']);
     assert.doesNotMatch(JSON.stringify(data.points), /private-data-do-not-publish|Inactive|Negative|Pending/);
 });
+
+function awardEvidenceFixture(change = (route, args, payload) => payload) {
+    return fixture((route, args, payload) => {
+        if (route.endsWith('/GetResultsAsync')) {
+            const men = args.classId === '21';
+            payload.MatchType = men ? 3 : 4;
+            payload.AgeGroup = men ? 82 : 83;
+            payload.Data[0] = { ...payload.Data[0], EventParticipantId: '9007199254740993', StandingRangeTo: 0,
+                Player1ParticipantId: '9007199254741111', Player2ParticipantId: 12,
+                Player1Url: '/en/player/R000000101/official-same-row', Player2Url: null };
+            payload.Data[1] = { ...payload.Data[1], StandingRangeTo: '4', Player2Name: 'Other Partner',
+                Player1ParticipantId: 13, Player2ParticipantId: '14',
+                Player1Url: 'https://www.rankedin.com/en/player/R000000103/official-same-row',
+                Player2Url: 'https://other.invalid/en/player/R000000999/spoof' };
+            payload.Data = payload.Data.map((row, index) => ({ ...row, RankingPoint: {
+                RankingId: '15809', IsActive: true, Points: index ? 30.5 : '0',
+                MatchTypeId: String(payload.MatchType), AgeGroup: payload.AgeGroup,
+                EventParticipantId: row.EventParticipantId, Standing: String(row.Standing),
+            } }));
+        } else if (route.endsWith('/GetPlayersForClassAsync')) {
+            payload.Participants = [
+                { Participant: { EventParticipantId: '1000',
+                    FirstPlayer: { Name: 'Differently spelled partner', Id: '12',
+                        ParticipantId: 777, RankedinId: args.tournamentClassId === '21' ? 'R000000102' : 'R000000122' },
+                    SecondPlayer: { Name: 'Unrelated display spelling', Id: '9007199254741111', RankedinId: 'R000000101' },
+                } },
+                { Participant: { EventParticipantId: '9007199254740993',
+                    FirstPlayer: { Id: 10100, Name: 'Winner ' + args.tournamentClassId, RankedinId: 'R000000199' },
+                    SecondPlayer: { Id: 10101, Name: 'Partner', RankedinId: 'R000000198' },
+                } },
+            ];
+        }
+        return change(route, args, payload);
+    });
+}
+
+test('archives exact official row IDs and two slot IDs using only verified same-class roster pairs', async () => {
+    const { source } = awardEvidenceFixture();
+    const [{ data }] = (await fetchArchivePage(task, source)).records;
+    assert.equal(data.pointsStatus, 'verified');
+    assert.equal(data.rankingAwardEvidenceStatus, 'verified');
+    assert.deepEqual(data.rankingAwardEvidence, { version: 1, rankingId: 15809, providerId: '75314', divisions: [
+        { classId: '21', entryType: 'doubles', category: 'men', sourceScope: { matchType: 3, ageGroup: 82 }, rows: [
+            { entryId: '9007199254740993', position: '1', points: 0, providerIds: ['R000000101', 'R000000102'] },
+            { entryId: '11', position: '2-4', points: 30.5, providerIds: ['R000000103', null] },
+        ] },
+        { classId: '22', entryType: 'doubles', category: 'women', sourceScope: { matchType: 4, ageGroup: 83 }, rows: [
+            { entryId: '9007199254740993', position: '1', points: 0, providerIds: ['R000000101', 'R000000122'] },
+            { entryId: '11', position: '2-4', points: 30.5, providerIds: ['R000000103', null] },
+        ] },
+    ] });
+    assert.doesNotMatch(JSON.stringify(data.rankingAwardEvidence), /Winner|Partner|R00000019[89]|R000000999|official-same-row/);
+    assert.doesNotMatch(JSON.stringify(data.points), /R00000010/);
+});
+
+test('retains unresolved slots and distinguishes an explicit other scope from an unknown scope', async () => {
+    const { source } = awardEvidenceFixture((route, args, payload) => {
+        if (route.endsWith('/GetPlayersForClassAsync')) return { ...payload, AreParticipantsPublished: false };
+        if (!route.endsWith('/GetResultsAsync')) return payload;
+        if (args.classId === '22') {
+            delete payload.AgeGroup;
+            for (const row of payload.Data) delete row.RankingPoint.AgeGroup;
+        } else {
+            payload.AgeGroup = 2;
+            for (const row of payload.Data) row.RankingPoint.AgeGroup = 2;
+        }
+        return payload;
+    });
+    const [{ data }] = (await fetchArchivePage(task, source)).records;
+    assert.equal(data.rosterStatus, 'unavailable');
+    assert.equal(data.rankingAwardEvidenceStatus, 'verified');
+    const [other, unknown] = data.rankingAwardEvidence.divisions;
+    assert.equal(other.category, 'other');
+    assert.deepEqual(other.sourceScope, { matchType: 3, ageGroup: 2 });
+    assert.equal(unknown.category, null);
+    assert.equal(Object.hasOwn(unknown, 'sourceScope'), false);
+    assert.deepEqual(other.rows[0].providerIds, ['R000000101', null]);
+    assert.deepEqual(unknown.rows[0].providerIds, ['R000000101', null]);
+});
+
+test('retains exact awards with unknown entry type when only a partner display name is available', async () => {
+    const { source } = awardEvidenceFixture((route, args, payload) => {
+        if (!route.endsWith('/GetResultsAsync') || args.classId !== '21') return payload;
+        delete payload.Data[0].Player2ParticipantId;
+        return payload;
+    });
+    const [{ data }] = (await fetchArchivePage(task, source)).records;
+    assert.equal(data.rankingAwardEvidenceStatus, 'verified');
+    assert.equal(data.rankingAwardEvidence.divisions[0].entryType, 'unknown');
+    assert.deepEqual(data.rankingAwardEvidence.divisions[0].rows[0].providerIds, ['R000000101', null]);
+});
+
+const unavailableAwardEvidence = [
+    ['an incomplete result page', 'GetResultsAsync', result => { result.HasNextPage = true; }],
+    ['a hidden result', 'GetResultsAsync', result => { result.Data[1].ShowResult = false; }],
+    ['a mismatched official award entry', 'GetResultsAsync', result => { result.Data[0].RankingPoint.EventParticipantId = 109; }],
+    ['a mismatched official award position', 'GetResultsAsync', result => { result.Data[1].RankingPoint.Standing = 4; }],
+    ['an unsafe numeric entry ID', 'GetResultsAsync', result => {
+        result.Data[0].EventParticipantId = Number('9007199254740993');
+        result.Data[0].RankingPoint.EventParticipantId = result.Data[0].EventParticipantId;
+    }],
+    ['an amount expressed as hexadecimal', 'GetResultsAsync', result => { result.Data[1].RankingPoint.Points = '0xF'; }],
+    ['a decimal amount requiring rounding', 'GetResultsAsync', result => { result.Data[1].RankingPoint.Points = '30.50000000000000003'; }],
+    ['an inconsistent SAPA scope', 'GetResultsAsync', result => { result.Data[1].RankingPoint.AgeGroup = 2; }],
+    ['one player on multiple awarded entries', 'GetResultsAsync', result => { result.Data[1].Player1ParticipantId = 12; }],
+    ['one official identity on multiple awarded entries', 'GetResultsAsync', result => {
+        result.Data[1].Player1Url = '/en/player/R000000102/duplicate';
+    }],
+    ['an exact roster pair with conflicting public player IDs', 'GetPlayersForClassAsync', roster => {
+        roster.Participants[0].Participant.SecondPlayer.RankedinId = 'R000000299';
+    }],
+    ['duplicate numeric roster pairs under separate provider roster entry IDs', 'GetPlayersForClassAsync', roster => {
+        roster.Participants[1].Participant.FirstPlayer.Id = 12;
+        roster.Participants[1].Participant.SecondPlayer.Id = '9007199254741111';
+    }],
+];
+
+for (const [label, suffix, mutate] of unavailableAwardEvidence) {
+    test('preserves published draws and marks private award evidence unavailable for ' + label, async () => {
+        const { source } = awardEvidenceFixture((route, args, payload) => {
+            if (route.endsWith(suffix) && (args.classId ?? args.tournamentClassId) === '21') mutate(payload);
+            return payload;
+        });
+        const [{ data }] = (await fetchArchivePage(task, source)).records;
+        assert.equal(data.rankingAwardEvidenceStatus, 'unavailable');
+        assert.equal(Object.hasOwn(data, 'rankingAwardEvidence'), false);
+        assert.equal(data.pointsStatus, 'verified');
+        assert.equal(data.draws.length, 2);
+        if (label === 'a hidden result') assert.equal(data.points.divisions[0].rows.length, 1);
+    });
+}
 
 test('a verified ranking list without SAPA explicitly marks the event as having no SAPA awards', async () => {
     const { source } = fixture((route, _args, payload) => route.endsWith('/GetStandingsAsync')

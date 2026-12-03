@@ -76,6 +76,10 @@
 .ap-sapa-award-edition .ap-sapa-reference { overflow-wrap: anywhere; }
 .ap-sapa-award-filter { display: grid; gap: 12px; margin-top: 8px; justify-items: start; }
 .ap-sapa-award-filter fieldset { width: 100%; }
+.ap-sapa-award-source { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 16px 0 0; padding: 0; border: 0; }
+.ap-sapa-award-source legend { padding: 0; font-weight: 650; }
+.ap-sapa-award-source label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.ap-sapa-award-source input { accent-color: var(--ap-payment, #557300); }
 .ap-sapa-award-picker { display: grid; gap: 16px; margin-top: 24px; }
 .ap-sapa-award-picker fieldset { min-width: 0; border: 1px solid var(--ap-line, #d8dcd5); border-radius: var(--ap-radius, 6px); padding: 8px 12px; }
 .ap-sapa-award-picker legend { max-width: 100%; padding-inline: 6px; font-weight: 650; overflow-wrap: anywhere; }
@@ -83,6 +87,8 @@
 .ap-sapa-award-picker label, .ap-sapa-confirm-edition label { display: flex; align-items: start; gap: 10px; padding-block: 9px; min-height: 44px; }
 .ap-sapa-award-picker label input, .ap-sapa-confirm-edition label input { flex: 0 0 auto; inline-size: 18px; block-size: 18px; margin: 3px 0 0; accent-color: var(--ap-payment, #557300); }
 .ap-sapa-award-picker label small, .ap-sapa-award-sources li small { display: block; color: var(--ap-muted, #626861); }
+.ap-sapa-source-badge { display: inline-block; padding: 2px 6px; margin-inline-start: 6px; border-radius: 4px; background: var(--ap-bg, #eef1ea); color: var(--ap-muted, #626861); font-size: 0.75rem; }
+.ap-sapa-source-badge-review { background: #fff3d7; color: #6f5009; }
 .ap-sapa-award-sources, .ap-sapa-award-baseline { margin-top: 14px; padding: 12px; border: 1px solid var(--ap-line, #d8dcd5); border-radius: var(--ap-radius, 6px); }
 .ap-sapa-award-baseline p { margin: 0; }
 .ap-sapa-award-baseline p + p { margin-top: 4px; }

@@ -178,7 +178,9 @@ The website and current app prefer the published 4M edition for that category. L
 
 For SAPA Main, **Build from 4M awards** uses verified points from selected finalised divisions and calculates each player's best eight tournament results within the rolling 12 months ending on the edition date. The admin records the approval reference and reviews the selected divisions, proposed standings and players leaving or entering the current edition before confirming coverage. An imported baseline shows how many provider players lack an exact 4M identity. The standings and each player's points breakdown publish together under the same edition. The published breakdown keeps the other eligible results alongside those counted. At equal points on the eighth-result boundary, the review shows which result is counted using the newer date, then the lower 4M event ID for results on the same date. Players with equal totals share the same rank. [4M rankings FAQ](../src/components/FAQ.jsx)
 
-Automatic selection requires awards confirmed in New Admin and a current finalisation. Earlier awards and historical archives still need reconciliation through the approved results import. A player with more than one result from the same tournament needs a source decision before the edition can be published from those awards.
+Native selection requires awards confirmed in New Admin and a current finalisation. The **Historical archive** filter also accepts archived SAPA awards with an exact class and verified participant identities. The admin confirms category and coverage before combining archived and native divisions. The review shows missing or ambiguous player links and awards withheld for profile privacy as separate counts. The standings keep the original archived award amounts and finish positions under the same Best 8 calculation.
+
+Existing display-only archives need an approved refresh to capture the award identities. Earlier native awards without confirmed receipts can still be reconciled through the approved results import. A player with more than one result from the same tournament needs a source decision before publishing. A changed archive or identity link requires a fresh review. An existing published breakdown is withheld if its verified archived evidence changes.
 
 Disposable PostgreSQL verified a 2,000-player edition, concurrent publication, stale reviews, same-day corrections and profile visibility changes. Browser fixtures exercised the review flow and profile links with RankedIn offline, including a 4M player ID beyond JavaScript's safe integer range. A first hosted edition needs the approved complete standings and reconciled player IDs.
 
@@ -213,6 +215,8 @@ The hosted migrations, first national refresh and archived player-history backfi
 ## Calendar migration review
 
 New Admin's Calendar shows the source and remaining evidence for each event. Active platform administrators can compare 4M-run events, verified archives, events still relying on RankedIn, setup gaps and events outside the public cutover. The review uses the same published draw and archive rules as the public readers and flags duplicate or conflicting provider links. Separate evidence covers draws, schedules, entry lists, results and ranking points.
+
+For eligible tournaments, Calendar → Migration review offers **Refresh award identities** through the existing reviewed queue. The current archive stays readable while the capture runs, and each refresh starts with administrator confirmation.
 
 A reviewed archive request queues one confirmed public historical tournament or supported league publication. The worker still validates the full publication before replacing any saved record. Repeated requests reuse pending jobs, preserve active leases and respect the provider's existing retry delay. The scheduled worker needs its normal hosted configuration before a production request can run.
 

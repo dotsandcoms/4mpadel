@@ -80,6 +80,7 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
           {event.archiveUpdatedAt && <span>Archive updated <time dateTime={event.archiveUpdatedAt}>{timestampFormat.format(new Date(event.archiveUpdatedAt))} SAST</time></span>}
         </div></div>
         {event.linkConflict && <p className="emr-warning">The RankedIn link conflicts with this event. Check the Calendar source before queuing an archive.</p>}
+        {event.awardIdentityRefresh && <p>The archive shows public points. Refresh the player identities to use verified awards in SAPA rankings.</p>}
         <dl className="emr-evidence" aria-label="Migration evidence">{Object.entries(evidenceLabels).map(([key, label]) => {
           const [display, tone] = evidenceStates[event.evidence[key]];
           const detail = clubArchive && clubArchiveEvidenceLabels[`${key}:${event.evidence[key]}`];
@@ -92,17 +93,26 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
           {links.archiveHref && !busy && <a className="ap-secondary" href={links.archiveHref} target="_blank" rel="noreferrer">Open 4M archive <ExternalLink size={15} aria-hidden="true" /></a>}
           {links.managerHref && !busy && <Link className="ap-secondary" to={links.managerHref}>{links.managerLabel} <ArrowRight size={15} aria-hidden="true" /></Link>}
           {links.onEdit && <button type="button" className="ap-secondary" onClick={links.onEdit} disabled={busy}>Edit event details</button>}
-          {event.queueEligible && !confirming && <button type="button" ref={queueButton} className="ap-primary emr-queue" onClick={onConfirm} disabled={busy}>Review archive request</button>}
+          {event.queueEligible && !confirming && <button type="button" ref={queueButton} className="ap-primary emr-queue" onClick={onConfirm} disabled={busy}>
+            {event.awardIdentityRefresh ? 'Review award identity refresh' : 'Review archive request'}
+          </button>}
         </div>
-        {confirming && <section className="emr-confirm" aria-label="Confirm event archive">
-          <h3>Queue archive for {event.eventName}?</h3>
-          <p>4M will capture the published RankedIn data in the background. Refresh this review later to see the archive status and which evidence was captured.</p>
+        {confirming && <section className="emr-confirm" aria-label={event.awardIdentityRefresh ? 'Confirm award identity refresh' : 'Confirm event archive'}>
+          {event.awardIdentityRefresh ? <>
+            <h3>Refresh award identities for {event.eventName}?</h3>
+            <p>4M will check published awards for exact player identities. This archive stays available while the refresh runs.</p>
+          </> : <>
+            <h3>Queue archive for {event.eventName}?</h3>
+            <p>4M will capture the published RankedIn data in the background. Refresh this review later to see the archive status and which evidence was captured.</p>
+          </>}
           <div className="emr-row-actions">
             <button type="button" ref={cancelButton} className="ap-secondary" disabled={busy} onClick={() => {
               onCancel();
               requestAnimationFrame(() => queueButton.current?.focus());
             }}>Cancel</button>
-            <button type="button" className="ap-primary" disabled={busy} onClick={onQueue}>{busy ? 'Queuing…' : 'Queue archive'}</button>
+            <button type="button" className="ap-primary" disabled={busy} onClick={onQueue}>
+              {busy ? 'Queuing…' : event.awardIdentityRefresh ? 'Refresh award identities' : 'Queue archive'}
+            </button>
           </div>
         </section>}
       </>}

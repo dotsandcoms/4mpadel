@@ -63,7 +63,7 @@ function verifiedTeams(response, providerId, classId) {
     return teams;
 }
 
-export async function captureTournamentRoster(source, providerId, classes) {
+export async function captureTournamentRoster(source, providerId, classes, onVerifiedClass) {
     try {
         const tab = await source.get('tournament/GetPlayersTabAsync', { id: providerId, language: 'en' });
         if (!Array.isArray(tab)) throw unavailable();
@@ -74,7 +74,9 @@ export async function captureTournamentRoster(source, providerId, classes) {
             const response = await source.get('tournament/GetPlayersForClassAsync', {
                 tournamentId: providerId, tournamentClassId: division.Id, language: 'en',
             });
-            roster.push({ classId: division.Id, name: division.Name, teams: verifiedTeams(response, providerId, division.Id) });
+            const teams = verifiedTeams(response, providerId, division.Id);
+            roster.push({ classId: division.Id, name: division.Name, teams });
+            onVerifiedClass?.(division.Id, response);
         }
         return { rosterStatus: 'verified', roster };
     } catch (error) {

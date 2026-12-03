@@ -21,6 +21,14 @@ awardSources[0].eventId = awardSources[1].eventId = '9223372036854775807';
 awardSources.push({ eventId: '9007199254740997', eventName: 'Growthpoint SA Nationals', divisionId: divisionId,
   divisionName: 'Open', eventDate: '2026-10-21', awardCount: 4, nonpublicAwardCount: 0 });
 const buildToken = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const archivedSources = [
+  { eventId:'9223372036854775806', divisionId:'archive:7817', eventName:'Archived Cape Open', divisionName:'Men Open', eventDate:'2026-11-02',
+    source:'archive', awardCount:0, nonpublicAwardCount:0, unmatchedAwardCount:3, categoryUnverified:true },
+  { eventId:'104', divisionId:'archive:7817', eventName:'Archived Nationals', divisionName:'Open doubles', eventDate:'2026-10-19',
+    source:'archive', awardCount:2, nonpublicAwardCount:1, unmatchedAwardCount:0, categoryUnverified:false },
+  { eventId:'105', divisionId:'archive:7817', eventName:'Archived Spring Open', divisionName:'Open doubles', eventDate:'2026-09-15',
+    source:'archive', awardCount:1, nonpublicAwardCount:0, unmatchedAwardCount:1, categoryUnverified:false },
+];
 
 const fixture = `
   import { createRoot } from 'react-dom/client';
@@ -41,6 +49,7 @@ const fixture = `
   const names = { '${playerId}': 'Grady Example', '42': 'Molly Player' };
   let lastReview, lastBreakdownReview, lastAwardReview, breakdownChecks = 0;
   const awardSources = ${JSON.stringify(awardSources)};
+  const archivedSources = ${JSON.stringify(archivedSources)};
   const breakdowns = {};
   const client = {
     auth: { getUser: async () => ({ data: { user: window.changedAwardActor ? { ...user, id:'another-operator' } : user } }) },
@@ -85,13 +94,16 @@ const fixture = `
         editions[args.p_category] = receipt;
         return { data: receipt };
       }
-      if (['list_admin_native_sapa_award_divisions','review_admin_native_sapa_ranking_edition','confirm_admin_native_sapa_ranking_edition'].includes(name)) {
+      if (['list_admin_native_sapa_award_divisions','list_admin_archived_sapa_award_divisions','review_admin_native_sapa_ranking_edition',
+        'review_admin_native_sapa_mixed_ranking_edition','confirm_admin_native_sapa_ranking_edition'].includes(name)) {
         if (window.mode === 'awards-unsupported') return { error: { code: 'PGRST202' } };
+        if (window.mode === 'archives-unsupported' && name === 'list_admin_archived_sapa_award_divisions') return { error: { code: 'PGRST202' } };
         if (!['men','women'].includes(args.p_category)) throw new Error('Wrong ranking category');
         const scope = { category: args.p_category, edition: args.p_edition };
-        if (name === 'list_admin_native_sapa_award_divisions') {
+        if (name === 'list_admin_native_sapa_award_divisions' || name === 'list_admin_archived_sapa_award_divisions') {
           const query = args.p_query?.toLowerCase() || '';
-          const filtered = awardSources.filter(row => row.eventDate >= args.p_from && row.eventDate <= args.p_through
+          const sources = name === 'list_admin_archived_sapa_award_divisions' ? archivedSources : awardSources;
+          const filtered = sources.filter(row => row.eventDate >= args.p_from && row.eventDate <= args.p_through
             && (row.eventName.toLowerCase().includes(query) || row.divisionName.toLowerCase().includes(query)));
           const end = args.p_offset + args.p_limit;
           return { data: { ...scope, from: args.p_from, through: args.p_through, query: args.p_query,
@@ -99,23 +111,33 @@ const fixture = `
             hasMore: end < filtered.length, nextOffset: end < filtered.length ? end : null } };
         }
         const current = editions[args.p_category];
-        if (name === 'review_admin_native_sapa_ranking_edition') {
+        if (name === 'review_admin_native_sapa_ranking_edition' || name === 'review_admin_native_sapa_mixed_ranking_edition') {
           if (args.p_counted_limit !== 8) throw new Error('Best 8 must be fixed');
+          const mixed = name === 'review_admin_native_sapa_mixed_ranking_edition';
           const divisions = awardSources.filter(row => args.p_division_ids.includes(row.divisionId));
           if (divisions.length !== args.p_division_ids.length) throw new Error('A foreign division escaped selection');
+          const selectedArchives = mixed ? archivedSources.filter(source => args.p_archive_sources.some(row =>
+            row.eventId === source.eventId && row.divisionId === source.divisionId)) : [];
+          if (mixed && (args.p_confirm_archive_category !== true || selectedArchives.length !== args.p_archive_sources.length)) {
+            throw new Error('An archived source escaped exact selection and category confirmation');
+          }
+          divisions.push(...selectedArchives);
           const standings = [{playerId:'${playerId}',name:'Grady Example',rank:1,points:180,change:current ? 2 : null},
             {playerId:'42',name:'Molly Player',rank:1,points:180,change:null}];
           const pick = ({eventId,divisionId,eventDate}) => ({eventId,divisionId,eventDate});
-          const tieBreaks = divisions.length > 1 && divisions[0].eventId !== divisions.at(-1).eventId
-            ? [{playerId:'${playerId}',points:20,counted:pick(divisions[0]),additional:pick(divisions.at(-1))}] : [];
-          lastAwardReview = { ...scope, version:1, divisionIds:args.p_division_ids, divisions, reference:args.p_reference,
+          const tieSources = mixed ? selectedArchives.filter(row => row.awardCount > 0) : divisions;
+          const tieBreaks = tieSources.length > 1 && tieSources[0].eventId !== tieSources.at(-1).eventId
+            ? [{playerId:'${playerId}',points:20,counted:pick(tieSources[0]),additional:pick(tieSources.at(-1))}] : [];
+          const archiveFields = mixed ? { archiveSources:args.p_archive_sources, archivedDivisionCount:selectedArchives.length,
+            unmatchedAwardCount:selectedArchives.reduce((total,row)=>total+row.unmatchedAwardCount,0) } : {};
+          lastAwardReview = { ...scope, ...archiveFields, version:mixed?2:1, divisionIds:args.p_division_ids, divisions, reference:args.p_reference,
             countedLimit:8, baseRevision:current?.revision ?? 0, nextRevision:(current?.revision ?? 0) + 1,
             baseline:current ? { source:'fourm',edition:current.edition,playerCount:current.sourceCount,unmappedPlayerCount:0 }
               : {source:'archive',edition:'2026-11-03',playerCount:7,unmappedPlayerCount:2},
             standingCount:standings.length, resultCount:divisions.reduce((total,row)=>total+row.awardCount,0),
             addedPlayerCount:current ? 1 : null, removedPlayerCount:current ? 2 : 3, standings, tieBreaks,
             reviewToken:'${buildToken}',expiresAt:'2026-11-28T20:00:00Z' };
-          return { data: lastAwardReview };
+          return { data: window.archivedWrongTuple ? { ...lastAwardReview, archiveSources: lastAwardReview.archiveSources.map(row => ({ ...row, eventId:'404' })) } : lastAwardReview };
         }
         const reviewed = lastAwardReview;
         if (args.p_confirm_complete !== true || args.p_review_token !== reviewed?.reviewToken || reviewed.category !== scope.category || reviewed.edition !== scope.edition) {
@@ -128,7 +150,9 @@ const fixture = `
         const { reference, standingCount, resultCount, nextRevision } = reviewed;
         const publishedAt = '2026-11-28T11:00:00Z';
         editions[scope.category] = { ...scope, revision:nextRevision, reference, sourceCount:standingCount, publishedAt };
-        return { data:{ ...scope, version:1, editionRevision:nextRevision, breakdownRevision:1, reference,
+        const archiveReceipt = reviewed.version === 2 ? {archivedDivisionCount:reviewed.archivedDivisionCount,
+          unmatchedAwardCount:reviewed.unmatchedAwardCount} : {};
+        return { data:{ ...scope, ...archiveReceipt, version:reviewed.version, editionRevision:nextRevision, breakdownRevision:1, reference,
           divisionCount:reviewed.divisions.length, standingCount,resultCount,publishedAt,reviewToken:reviewed.reviewToken } };
       }
       if (['get_admin_native_ranking_breakdown_status', 'review_native_ranking_breakdown', 'publish_native_ranking_breakdown'].includes(name)) {
@@ -189,7 +213,9 @@ const breakdownStatus = 'get_admin_native_ranking_breakdown_status';
 const breakdownReview = 'review_native_ranking_breakdown';
 const breakdownPublish = 'publish_native_ranking_breakdown';
 const awardList = 'list_admin_native_sapa_award_divisions';
+const archivedAwardList = 'list_admin_archived_sapa_award_divisions';
 const awardReview = 'review_admin_native_sapa_ranking_edition';
+const mixedAwardReview = 'review_admin_native_sapa_mixed_ranking_edition';
 const awardPublish = 'confirm_admin_native_sapa_ranking_edition';
 
 test('Official ranking publication in Federations', async t => {
@@ -565,4 +591,77 @@ test('Official ranking publication in Federations', async t => {
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(button => button.textContent === 'Build from 4M awards')), false);
     });
   });
+
+  const selectHistoricalArchive = page => page.click('.ap-sapa-award-source label:nth-of-type(2) input');
+
+  await t.test('mixed awards bind each archived event and class, show coverage and require both deliberate confirmations', () => withPage('admin', 320, async page => {
+    await prepareAwardEdition(page);
+    await wait(page, '.ap-sapa-award-picker', 'Cape Open');
+    await page.click('.ap-sapa-award-picker fieldset:first-child label:first-of-type input');
+    await selectHistoricalArchive(page);
+    await wait(page, '.ap-sapa-award-picker', 'Archived Cape Open');
+    await wait(page, '.ap-sapa-award-picker', 'Category needs confirmation');
+    await wait(page, '.ap-sapa-award-picker', '3 award slots pending staff reconciliation');
+    assert.deepEqual(await calls(page, archivedAwardList), [{ p_category:'men', p_edition:'2026-11-28', p_query:null,
+      p_from:'0001-01-01', p_through:'2026-11-28', p_limit:25, p_offset:0 }]);
+    await fill(page, 'input[name=awardEditionReference]', 'Approved historical coverage');
+    await page.click('.ap-sapa-award-picker fieldset:nth-of-type(1) input');
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Review award edition').disabled), true);
+    await page.click('.ap-sapa-confirm-edition input');
+    await page.click('.ap-sapa-award-picker fieldset:nth-of-type(2) input');
+    assert.equal(await page.$eval('.ap-sapa-confirm-edition input', input => input.checked), false);
+    await page.click('.ap-sapa-award-picker fieldset:nth-of-type(3) input');
+    await wait(page, '.ap-sapa-award-sources summary', 'Selected divisions · 4');
+    await page.click('.ap-sapa-confirm-edition input');
+    await click(page, 'Review award edition');
+    await wait(page, '.ap-sapa-award-edition h2', 'Review award edition');
+    assert.deepEqual(await calls(page, mixedAwardReview), [{ p_category:'men', p_edition:'2026-11-28', p_division_ids:[awardSources[0].divisionId],
+      p_reference:'Approved historical coverage', p_counted_limit:8, p_archive_sources:archivedSources.map(({eventId,divisionId})=>({eventId,divisionId})),
+      p_confirm_archive_category:true }]);
+    assert.equal((await calls(page, awardReview)).length, 0);
+    assert.equal((await calls(page, awardPublish)).length, 0);
+    await wait(page, '.ap-sapa-award-edition', '1 4M divisions · 3 archived divisions. 4 award slots pending staff reconciliation');
+    await wait(page, '.ap-sapa-award-sources', 'Archived Spring Open');
+    await wait(page, '.ap-sapa-award-sources', '1 withheld for profile privacy');
+    await wait(page, '.ap-sapa-award-sources', 'Counted · Archived Nationals');
+    await wait(page, '.ap-sapa-award-sources', 'Additional result · Archived Spring Open');
+    assert.equal(await page.$eval('.ap-sapa-editions', node => node.clientWidth >= node.scrollWidth), true);
+    assert.equal(await page.$eval('.ap-sapa-confirm-edition input', input => input.checked), false);
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Publish award edition').disabled), true);
+    await page.click('.ap-sapa-confirm-edition input');
+    await click(page, 'Publish award edition');
+    await wait(page, '[role=status]', 'published with 2 players and 6 results from 4 divisions');
+    await wait(page, '.ap-sapa-award-edition', 'Included 3 archived divisions. 4 award slots pending staff reconciliation');
+    assert.deepEqual(await calls(page, awardPublish), [{p_category:'men',p_edition:'2026-11-28',p_review_token:buildToken,p_confirm_complete:true}]);
+  }));
+
+  await t.test('mixed award review blocks an all-unmatched draft and rejects a changed archive tuple', () => withPage('admin', 390, async page => {
+    await prepareAwardEdition(page);
+    await selectHistoricalArchive(page);
+    await wait(page, '.ap-sapa-award-picker', 'Archived Cape Open');
+    await page.click('.ap-sapa-award-picker fieldset:nth-of-type(1) input');
+    await fill(page, 'input[name=awardEditionReference]', 'Approved archives');
+    await page.click('.ap-sapa-confirm-edition input');
+    await wait(page, '.ap-sapa-award-edition', 'Select a division with public player awards');
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Review award edition').disabled), true);
+    await page.click('.ap-sapa-award-picker fieldset:nth-of-type(2) input');
+    await page.click('.ap-sapa-confirm-edition input');
+    await page.evaluate(() => { window.archivedWrongTuple = true; });
+    await click(page, 'Review award edition');
+    await wait(page, '[role=alert]', 'selected award divisions changed');
+    assert.equal((await calls(page, awardPublish)).length, 0);
+  }));
+
+  await t.test('an older connection keeps native award review available from the historical tab', () => withPage('archives-unsupported', 390, async page => {
+    await prepareAwardEdition(page);
+    await wait(page, '.ap-sapa-award-picker', 'Cape Open');
+    await page.click('.ap-sapa-award-picker fieldset:first-child label:first-of-type input');
+    await selectHistoricalArchive(page);
+    await wait(page, '[role=alert]', 'Historical awards are unavailable');
+    await fill(page, 'input[name=awardEditionReference]', 'Native awards still available');
+    await click(page, 'Review award edition');
+    await wait(page, '.ap-sapa-award-edition h2', 'Review award edition');
+    assert.equal((await calls(page, mixedAwardReview)).length, 0);
+    assert.equal((await calls(page, awardReview)).length, 1);
+  }));
 });

@@ -8,24 +8,30 @@ const hasText = value => typeof value === 'string' && Boolean(value.trim());
 const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const count = value => Number.isSafeInteger(value) && value >= 0;
 export const isSapaMainCategory = category => category === 'men' || category === 'women';
+export const awardSourceKey = row => `${row?.eventId}:${row?.divisionId}`;
+export const isArchivedAwardSource = row => row?.source === 'archive';
 export const isEditionDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   && validTime(value) && new Date(value).toISOString().slice(0, 10) === value;
 
 const methods = {
   list: 'list_admin_native_sapa_award_divisions',
+  listArchive: 'list_admin_archived_sapa_award_divisions',
   review: 'review_admin_native_sapa_ranking_edition',
+  reviewMixed: 'review_admin_native_sapa_mixed_ranking_edition',
   confirm: 'confirm_admin_native_sapa_ranking_edition',
 };
 
-const isAwardDivision = row => isRankingEntityId(row?.eventId) && typeof row.divisionId === 'string' && uuid.test(row.divisionId)
-  && isEditionDay(row.eventDate) && hasText(row.eventName) && hasText(row.divisionName)
-  && count(row.awardCount) && row.awardCount > 0 && count(row.nonpublicAwardCount);
+const isArchiveClass = value => typeof value === 'string' && value.startsWith('archive:') && isRankingEntityId(value.slice(8));
+const isAwardDivision = row => isRankingEntityId(row?.eventId) && typeof row.divisionId === 'string'
+  && isEditionDay(row.eventDate) && hasText(row.eventName) && hasText(row.divisionName) && count(row.awardCount) && count(row.nonpublicAwardCount)
+  && (isArchivedAwardSource(row) ? isArchiveClass(row.divisionId) && count(row.unmatchedAwardCount) && typeof row.categoryUnverified === 'boolean'
+    : (row.source === undefined || row.source === 'native') && uuid.test(row.divisionId) && row.awardCount > 0);
 const matchesScope = (data, payload) => data?.category === payload.p_category && data.edition === payload.p_edition;
-const validPage = (data, payload) => matchesScope(data, payload) && data.from === payload.p_from && data.through === payload.p_through
+const validPage = (data, payload, archived) => matchesScope(data, payload) && data.from === payload.p_from && data.through === payload.p_through
   && data.query === payload.p_query && data.policy === 'sapa_main_best_8_rolling_12_months'
   && Array.isArray(data.divisions) && data.divisions.length <= payload.p_limit
-  && data.divisions.every(row => isAwardDivision(row) && row.eventDate >= data.from && row.eventDate <= data.through)
-  && new Set(data.divisions.map(row => row.divisionId)).size === data.divisions.length && typeof data.hasMore === 'boolean'
+  && data.divisions.every(row => isAwardDivision(row) && isArchivedAwardSource(row) === archived && row.eventDate >= data.from && row.eventDate <= data.through)
+  && new Set(data.divisions.map(awardSourceKey)).size === data.divisions.length && typeof data.hasMore === 'boolean'
   && (data.hasMore ? data.divisions.length === payload.p_limit && data.nextOffset === payload.p_offset + payload.p_limit : data.nextOffset === null);
 
 function verifiedStandings(rows, standingCount) {
@@ -58,16 +64,33 @@ function verifiedBaseline(data, current) {
     && (baseline.unmappedPlayerCount > 0 ? addedPlayerCount === null : count(addedPlayerCount) && addedPlayerCount <= data.standingCount);
 }
 
-function verifiedSources(data, selected) {
-  if (!Array.isArray(data.divisionIds) || !Array.isArray(data.divisions) || data.divisionIds.length !== selected.size || data.divisions.length !== selected.size
-      || new Set(data.divisionIds).size !== selected.size || !data.divisionIds.every(id => selected.has(id))) return false;
+function exactIds(actual, expected) {
+  return Array.isArray(actual) && actual.length === expected.size && new Set(actual).size === expected.size && actual.every(id => expected.has(id));
+}
+
+function verifiedSources(data, selected, mixed) {
+  const native = new Set();
+  const archive = new Set();
+  let unmatched = 0;
+  for (const row of selected.values()) {
+    if (isArchivedAwardSource(row)) {
+      archive.add(awardSourceKey(row));
+      unmatched += row.unmatchedAwardCount;
+    } else native.add(row.divisionId);
+  }
+  if (mixed !== Boolean(archive.size)) return false;
+  if (!exactIds(data.divisionIds, native) || !Array.isArray(data.divisions) || data.divisions.length !== selected.size) return false;
+  if (mixed && (!Array.isArray(data.archiveSources) || !exactIds(data.archiveSources.map(awardSourceKey), archive)
+    || data.archivedDivisionCount !== archive.size || data.unmatchedAwardCount !== unmatched)) return false;
   const pending = new Map(selected);
   return data.divisions.every(row => {
     if (!isAwardDivision(row)) return false;
-    const original = pending.get(row.divisionId);
-    if (!original || row.eventId !== original.eventId || row.eventDate !== original.eventDate || row.eventName !== original.eventName
-        || row.divisionName !== original.divisionName || row.awardCount !== original.awardCount || row.nonpublicAwardCount !== original.nonpublicAwardCount) return false;
-    pending.delete(row.divisionId);
+    const key = awardSourceKey(row);
+    const original = pending.get(key);
+    if (!original || row.eventDate !== original.eventDate || row.eventName !== original.eventName
+        || row.divisionName !== original.divisionName || row.awardCount !== original.awardCount || row.nonpublicAwardCount !== original.nonpublicAwardCount
+        || (isArchivedAwardSource(row) && (row.categoryUnverified !== original.categoryUnverified || row.unmatchedAwardCount !== original.unmatchedAwardCount))) return false;
+    pending.delete(key);
     return true;
   });
 }
@@ -76,8 +99,8 @@ function verifiedCutoffs(data, selected) {
   if (!Array.isArray(data.tieBreaks)) return false;
   const players = new Set(data.standings.map(row => row.playerId));
   const matchesSource = value => {
-    const source = selected.get(value?.divisionId);
-    return source && source.eventId === value.eventId && source.eventDate === value.eventDate;
+    const source = selected.get(awardSourceKey(value));
+    return source && source.eventDate === value.eventDate;
   };
   return data.tieBreaks.every(row => row && players.delete(row.playerId) && Number.isFinite(row.points) && row.points >= 0
     && matchesSource(row.counted) && matchesSource(row.additional) && row.counted.eventId !== row.additional.eventId);
@@ -92,13 +115,16 @@ export async function requestNativeAwardsEdition(client, context, action, payloa
   if (!context.isCurrent()) throw new Error('The workspace changed. Reopen Ranking editions.');
   if (auth.error || auth.data?.user?.id !== context.userId) throw new Error('The signed-in account changed. Reopen Ranking editions.');
   if (error && ['42883', 'PGRST202'].includes(error.code)) {
-    throw Object.assign(new Error('Building from 4M awards is unavailable on this connection.'), { code: 'unsupported' });
+    const message = action === 'listArchive' || action === 'reviewMixed'
+      ? 'Historical awards are unavailable on this connection.' : 'Building from 4M awards is unavailable on this connection.';
+    throw Object.assign(new Error(message), { code: 'unsupported' });
   }
   if (error) throw error;
-  if (action === 'list' && validPage(data, payload)) return data;
-  if (action === 'review' && matchesScope(data, payload) && data.version === 1) {
+  if ((action === 'list' || action === 'listArchive') && validPage(data, payload, action === 'listArchive')) return data;
+  const mixed = action === 'reviewMixed';
+  if ((action === 'review' || mixed) && matchesScope(data, payload) && data.version === (mixed ? 2 : 1)) {
     const previousRevision = snapshot.current?.revision ?? 0;
-    if (data.baseRevision !== previousRevision || !verifiedSources(data, snapshot.selected)) {
+    if (data.baseRevision !== previousRevision || !verifiedSources(data, snapshot.selected, mixed)) {
       throw Object.assign(new Error('The current edition or selected award divisions changed. Reload current editions and recheck your sources.'), { code: '40001' });
     }
     if (data.nextRevision === previousRevision + 1 && data.reference === payload.p_reference && data.countedLimit === SAPA_COUNTED_LIMIT
@@ -108,11 +134,12 @@ export async function requestNativeAwardsEdition(client, context, action, payloa
         && verifiedStandings(data.standings, data.standingCount) && verifiedBaseline(data, snapshot.current)
         && verifiedCutoffs(data, snapshot.selected)) return data;
   }
-  if (action === 'confirm' && matchesScope(data, payload) && data.version === 1) {
+  if (action === 'confirm' && matchesScope(data, payload) && data.version === snapshot.proposal.version) {
     const review = snapshot.proposal;
     if (data.reviewToken === payload.p_review_token && data.editionRevision === review.nextRevision && data.breakdownRevision === 1
-        && data.reference === review.reference && data.divisionCount === review.divisionIds.length
-        && data.standingCount === review.standingCount && data.resultCount === review.resultCount && validTime(data.publishedAt)) return data;
+        && data.reference === review.reference && data.divisionCount === review.divisions.length
+        && data.standingCount === review.standingCount && data.resultCount === review.resultCount && validTime(data.publishedAt)
+        && (data.version === 1 || data.archivedDivisionCount === review.archivedDivisionCount && data.unmatchedAwardCount === review.unmatchedAwardCount)) return data;
   }
   throw new Error('Could not verify the award edition returned by 4M.');
 }

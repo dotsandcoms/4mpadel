@@ -33,6 +33,11 @@ $$;
 \ir ../../supabase/migrations/20261203110833_admin_native_ranking_award_confirmation.sql
 \ir ../../supabase/migrations/20261203113122_native_sapa_edition_from_awards_calculator.sql
 \ir ../../supabase/migrations/20261203113136_publish_native_sapa_edition_from_awards.sql
+\ir ../../supabase/migrations/20261123114507_rankedin_history_archive.sql
+\ir ../../supabase/migrations/20261201143509_serve_verified_historical_tournament_publications.sql
+\ir ../../supabase/migrations/20261202160000_public_player_upcoming_fixtures.sql
+\ir ../../supabase/migrations/20261202170000_admin_event_migration_sources.sql
+\ir ../../supabase/migrations/20261203115003_resolve_archived_sapa_award_divisions.sql
 create extension dblink;
 
 create function pg_temp.award_id(p_case integer,p_row integer)
@@ -183,6 +188,9 @@ select pg_temp.sapa_actor(1);
 select pg_temp.expect_error(pg_temp.sapa_confirm_sql(:'first_token',false),'22023');
 select pg_temp.expect_error(pg_temp.sapa_confirm_sql(:'first_token',true,'women'),'40001');
 reset role;
+-- Reviews opened before the new archive-aware RPCs must keep their native v1
+-- token and remain confirmable on the upgraded schema.
+\ir ../../supabase/migrations/20261203115108_publish_mixed_sapa_rankings_from_verified_archives.sql
 update private.native_sapa_award_edition_reviews set expires_at=now()-interval '1 minute' where token=:'expiry_token'::uuid;
 set role authenticated;
 select pg_temp.expect_error(pg_temp.sapa_confirm_sql(:'expiry_token'),'40001');
@@ -279,3 +287,102 @@ do $$begin
   assert public.get_public_native_ranking_breakdown('men','9223372036854775807',1) is null;
 end $$;
 select dblink_disconnect('native_sapa_edition_race');
+
+-- Reuse actual reviewed 4M awards above and an exact historical publication
+-- with one known missing identity. No player names are used for matching.
+update public.players set rankedin_id='R000000005' where id=104;
+insert into public.calendar(id,event_name,start_date,end_date,is_manual,event_status,rankedin_id,sapa_status)
+values(pg_temp.award_event(10),'Archived SAPA fixture',current_date-60,current_date-59,false,'completed','75314','Gold');
+insert into private.rankedin_history_records(kind,record_key,event_key,data)
+values('event','published-tournament:75314','tournament:75314',$archive${
+  "version":1,"providerId":"75314",
+  "classes":[{"Id":"21","Name":"Archived Men Open","IsPublished":true}],
+  "matches":[],"draws":[{"classId":"21"}],"winners":[{"classId":"21"}],
+  "pointsStatus":"verified","points":{"rankingId":15809,"divisions":[{"name":"Archived Men Open","rows":[
+    {"position":"1","points":25.5,"players":["Unrelated display name","Other display name"]},
+    {"position":"2","points":0,"players":["Previous player name","Unknown player"]}
+  ]}]},
+  "rankingAwardEvidenceStatus":"verified","rankingAwardEvidence":{"version":1,"providerId":"75314","rankingId":15809,
+    "divisions":[{"classId":"21","entryType":"doubles","category":"men","rows":[
+      {"entryId":"901","position":"1","points":25.5,"providerIds":["R000000001","R000000005"]},
+      {"entryId":"902","position":"2","points":0,"providerIds":["R000000002",null]}
+    ]}]}
+}$archive$);
+
+create function pg_temp.mixed_sapa_review(p_approve boolean default true,p_duplicate boolean default false)
+returns jsonb language sql as $$
+  with source as (select jsonb_build_object('eventId',pg_temp.award_event(10)::text,'divisionId','archive:21') archive)
+  select public.review_admin_native_sapa_mixed_ranking_edition('men',current_date-1,array[pg_temp.award_id(1,1)],
+    case when p_duplicate then jsonb_build_array(archive,archive) else jsonb_build_array(archive) end,
+    'Approved 4M and archive fixture scope',8,p_approve) from source
+$$;
+set role authenticated;
+select pg_temp.sapa_actor(3);
+select pg_temp.expect_error('select pg_temp.mixed_sapa_review()','42501');
+select pg_temp.sapa_actor(1);
+select pg_temp.expect_error('select pg_temp.mixed_sapa_review(false)','22023');
+select pg_temp.expect_error('select pg_temp.mixed_sapa_review(true,true)','22023');
+do $$declare archived_only jsonb;
+begin
+  archived_only:=public.review_admin_native_sapa_mixed_ranking_edition('men',current_date-1,'{}'::uuid[],
+    jsonb_build_array(jsonb_build_object('eventId',pg_temp.award_event(10)::text,'divisionId','archive:21')),
+    'Approved archived results only',8,true);
+  assert archived_only->'divisionIds'='[]'::jsonb and archived_only->'standingCount'='3';
+  assert archived_only->'resultCount'='3' and archived_only->'unmatchedAwardCount'='1';
+  perform pg_temp.expect_error(format('select public.review_admin_native_sapa_mixed_ranking_edition(%L,%L,%L,%L,%L,8,true)',
+    'women',current_date-1,'{}',archived_only->'archiveSources','Wrong fixture category'),'22023');
+end $$;
+do $$declare review jsonb:=pg_temp.mixed_sapa_review();
+begin
+  assert review->'version'='2' and review->'archivedDivisionCount'='1' and review->'unmatchedAwardCount'='1';
+  assert jsonb_array_length(review->'divisions')=2 and review->'standingCount'='5' and review->'resultCount'='7';
+  assert review#>'{standings,0,points}'='1025.5' and review#>>'{archiveSources,0,eventId}'=pg_temp.award_event(10)::text;
+  assert review#>>'{archiveSources,0,divisionId}'='archive:21';
+  assert not (review ? 'sourceEvidence') and review::text not like '%R000000%';
+end $$;
+select pg_temp.mixed_sapa_review()->>'reviewToken' mixed_stale_token \gset
+reset role;
+update private.rankedin_history_records set data=jsonb_set(data,'{rankingAwardEvidence,divisions,0,rows,0,points}','30.5')
+  where kind='event' and record_key='published-tournament:75314';
+set role authenticated;
+select pg_temp.expect_error(pg_temp.sapa_confirm_sql(:'mixed_stale_token'),'40001');
+reset role;
+update private.rankedin_history_records set data=jsonb_set(data,'{rankingAwardEvidence,divisions,0,rows,0,points}','25.5')
+  where kind='event' and record_key='published-tournament:75314';
+
+set role authenticated;
+select pg_temp.mixed_sapa_review()->>'reviewToken' mixed_token \gset
+select pg_temp.expect_error(pg_temp.sapa_confirm_sql(:'mixed_token',false),'22023');
+select pg_temp.sapa_confirm(:'mixed_token') mixed_receipt \gset
+select pg_temp.sapa_confirm(:'mixed_token') mixed_retry \gset
+select set_config('fixture.mixed_receipt',:'mixed_receipt',false);
+select set_config('fixture.mixed_retry',:'mixed_retry',false);
+reset role;
+do $$declare saved jsonb:=current_setting('fixture.mixed_receipt')::jsonb;
+begin
+  assert saved=current_setting('fixture.mixed_retry')::jsonb;
+  assert saved->'version'='2' and saved->'editionRevision'='3' and saved->'breakdownRevision'='1';
+  assert saved->'divisionCount'='2' and saved->'archivedDivisionCount'='1' and saved->'unmatchedAwardCount'='1';
+  assert (select count(*) from public.player_ranking_points)=12;
+  assert (select count(*) from private.native_ranking_breakdown_rows where edition_revision=3 and division_id='archive:21'
+    and reviewed_event ? 'archivedAwardEvidenceKey')=3;
+end $$;
+set role anon;
+do $$declare breakdown jsonb:=public.get_public_native_ranking_breakdown('men','9223372036854775807',3);
+begin
+  assert breakdown->'points'='1025.5' and jsonb_array_length(breakdown->'rows')=2;
+  assert breakdown->'rows' @> '[{"source":"archive","divisionId":"archive:21","points":25.5,"counted":true}]';
+  assert not (breakdown#>'{rows,1}' ? 'archivedAwardEvidenceKey');
+end $$;
+reset role;
+
+-- A withdrawn source stays out of the public breakdown even when the
+-- historical class names and score summary are still available.
+update private.rankedin_history_records set data=jsonb_set(data,'{rankingAwardEvidenceStatus}','"unavailable"')
+  where kind='event' and record_key='published-tournament:75314';
+set role anon;
+do $$begin
+  assert public.get_public_native_ranking_breakdown('men','9223372036854775807',3) is null;
+end $$;
+reset role;
+select 'Mixed historical and native points publication passed' as result;

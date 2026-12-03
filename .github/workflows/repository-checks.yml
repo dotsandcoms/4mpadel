@@ -233,6 +233,8 @@ jobs:
           psql -X -q -d fourm_admin_batch_event_archives_test -f tests/adminBatchEventArchives.sql
           createdb fourm_admin_event_competition_handover_test
           psql -X -q -d fourm_admin_event_competition_handover_test -f tests/adminEventCompetitionHandover.sql
+          createdb fourm_admin_sapa_award_identity_archive_refresh_test
+          psql -X -q -d fourm_admin_sapa_award_identity_archive_refresh_test -f tests/adminSapaAwardIdentityArchiveRefresh.sql
       - name: Verify historic Club League publication and archive review
         run: |
           createdb fourm_club_league_round_test
@@ -271,6 +273,8 @@ jobs:
           psql -X -q -d fourm_native_player_ranking_breakdowns_test -f tests/nativePlayerRankingBreakdowns.sql
           createdb fourm_native_sapa_awards_edition_test
           psql -X -q -d fourm_native_sapa_awards_edition_test -f tests/tournament/native-sapa-awards-edition.sql
+          createdb fourm_native_sapa_archived_award_sources_test
+          psql -X -q -d fourm_native_sapa_archived_award_sources_test -f tests/tournament/native-sapa-archived-award-sources.sql
           createdb fourm_native_sapa_edition_from_awards_test
           psql -X -q -d fourm_native_sapa_edition_from_awards_test -f tests/tournament/native-sapa-edition-from-awards.sql
       - name: Verify native league rosters, captain submissions and signup

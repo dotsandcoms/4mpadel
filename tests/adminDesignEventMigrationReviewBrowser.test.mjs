@@ -254,6 +254,36 @@ test('Calendar migration review shows authoritative evidence and queues only a d
     }, [captured, pending]);
   });
 
+  await t.test('a historical SAPA archive remains readable while an exact award identity refresh is reviewed and queued', () => {
+    const archived = event({ eventId: '310', eventName: 'Archived SAPA Open', providerId,
+      state: 'archived', archiveUpdatedAt: publishedAt, queueEligible: true, awardIdentityRefresh: true,
+      evidence: Object.fromEntries(Object.keys(defaultEvidence).map(key => [key, 'archived'])) });
+    return withPage('admin', 390, async page => {
+      await click(page, 'Migration review');
+      await wait(page, 'dialog .emr-events', archived.eventName);
+      await review(page, archived.eventName);
+      await wait(page, '.emr-detail', 'Refresh the player identities');
+      await wait(page, '.emr-detail a', 'Open 4M archive');
+      await click(page, 'Review award identity refresh');
+      await wait(page, '.emr-confirm', 'This archive stays available');
+      assert.deepEqual(await queueCalls(page), []);
+      await click(page, 'Cancel');
+      assert.deepEqual(await queueCalls(page), []);
+      await click(page, 'Review award identity refresh');
+      await page.evaluate(() => { window.foreignReceipt = true; });
+      await click(page, 'Refresh award identities');
+      await wait(page, 'dialog [role=alert]', 'did not confirm this exact archive request');
+      await page.evaluate(() => { window.foreignReceipt = false; });
+      await click(page, 'Review award identity refresh');
+      await click(page, 'Refresh award identities');
+      await wait(page, 'dialog [role=status]', `Archive queued for ${archived.eventName}`);
+      await wait(page, 'dialog .emr-events', 'Capture queued');
+      await wait(page, '.emr-detail a', 'Open 4M archive');
+      assert.deepEqual(await queueCalls(page), Array(2).fill({ p_event: archived.eventId, p_expected_provider_id: providerId,
+        p_expected_event_type: 'tournament' }));
+    }, [archived]);
+  });
+
   await t.test('batch review confirms exact targets once and refreshes from a partial receipt on a phone', () => withPage('admin', 390, async page => {
     await click(page, 'Migration review');
     await wait(page, 'dialog .emr-events', bulkTournament.eventName);
