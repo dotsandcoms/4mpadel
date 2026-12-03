@@ -73,6 +73,27 @@
 .ap-sapa-breakdown-table small { display: block; font-weight: 400; }
 .ap-sapa-breakdown-table :is(th, td):nth-child(n+3) { text-align: right; }
 
+.ap-sapa-award-edition .ap-sapa-reference { overflow-wrap: anywhere; }
+.ap-sapa-award-filter { display: grid; gap: 12px; margin-top: 8px; justify-items: start; }
+.ap-sapa-award-filter fieldset { width: 100%; }
+.ap-sapa-award-picker { display: grid; gap: 16px; margin-top: 24px; }
+.ap-sapa-award-picker fieldset { min-width: 0; border: 1px solid var(--ap-line, #d8dcd5); border-radius: var(--ap-radius, 6px); padding: 8px 12px; }
+.ap-sapa-award-picker legend { max-width: 100%; padding-inline: 6px; font-weight: 650; overflow-wrap: anywhere; }
+.ap-sapa-award-picker :is(p, label) { margin: 0; }
+.ap-sapa-award-picker label, .ap-sapa-confirm-edition label { display: flex; align-items: start; gap: 10px; padding-block: 9px; min-height: 44px; }
+.ap-sapa-award-picker label input, .ap-sapa-confirm-edition label input { flex: 0 0 auto; inline-size: 18px; block-size: 18px; margin: 3px 0 0; accent-color: var(--ap-payment, #557300); }
+.ap-sapa-award-picker label small, .ap-sapa-award-sources li small { display: block; color: var(--ap-muted, #626861); }
+.ap-sapa-award-sources, .ap-sapa-award-baseline { margin-top: 14px; padding: 12px; border: 1px solid var(--ap-line, #d8dcd5); border-radius: var(--ap-radius, 6px); }
+.ap-sapa-award-baseline p { margin: 0; }
+.ap-sapa-award-baseline p + p { margin-top: 4px; }
+.ap-sapa-award-sources summary { min-height: 36px; padding-block: 4px; cursor: pointer; font-weight: 650; }
+.ap-sapa-award-sources ul { display: grid; gap: 8px; max-height: 15rem; overflow: auto; padding-inline-start: 18px; margin: 0; }
+.ap-sapa-award-sources li { margin-block: 3px; overflow-wrap: anywhere; }
+.ap-sapa-award-sources li button { margin-block: 6px; }
+.ap-sapa-confirm-edition { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--ap-line, #d8dcd5); }
+.ap-sapa-confirm-edition p { margin: 0; }
+.ap-sapa-award-edition :is(input, summary):focus-visible { outline: 2px solid var(--ap-payment, #557300); outline-offset: 2px; }
+
 @media (max-width: 600px) {
   .ap-sapa-current { grid-template-columns: 1fr; }
 }

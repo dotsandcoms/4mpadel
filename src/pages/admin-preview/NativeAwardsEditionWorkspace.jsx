@@ -1,0 +1,257 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { awardDivisionPageSize, isEditionDay, requestNativeAwardsEdition, SAPA_COUNTED_LIMIT } from './nativeAwardsEdition.js';
+import { rankingPublicationLabels } from './sapaMainPublication.js';
+import SapaEditionStandings from './SapaEditionStandings.jsx';
+
+const dateFormat = new Intl.DateTimeFormat('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const displayDate = value => dateFormat.format(new Date(value));
+const blankFilters = { query: '', from: '', through: '' };
+
+export default function NativeAwardsEditionWorkspace({ client, userId, scopeId, category, current, onBack, onReload, onPublished }) {
+  const title = useId();
+  const heading = useRef(null);
+  const action = useRef(null);
+  const [edition, setEdition] = useState('');
+  const [reference, setReference] = useState('');
+  const [filters, setFilters] = useState(blankFilters);
+  const [applied, setApplied] = useState(blankFilters);
+  const [offset, setOffset] = useState(0);
+  const [reload, setReload] = useState(0);
+  const [inventory, setInventory] = useState(null);
+  const [selected, setSelected] = useState(new Map());
+  const [review, setReview] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [error, setError] = useState(null);
+  const [filterError, setFilterError] = useState('');
+  const [busy, setBusy] = useState(null);
+  const [requireReload, setRequireReload] = useState(false);
+  const [complete, setComplete] = useState(false);
+
+  const query = useMemo(() => isEditionDay(edition) ? {
+    p_category: category, p_edition: edition, p_query: applied.query || null,
+    p_from: applied.from || '0001-01-01', p_through: applied.through || edition,
+    p_limit: awardDivisionPageSize, p_offset: offset,
+  } : null, [applied, category, edition, offset]);
+  const catalog = inventory?.query === query && inventory?.reload === reload ? inventory : null;
+  const loading = Boolean(query && !catalog);
+  const selectedRows = [...selected.values()];
+
+  useEffect(() => {
+    heading.current?.focus();
+    return () => {
+      action.current?.abort();
+      action.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!query) return;
+    const controller = new AbortController();
+    const isCurrent = () => !controller.signal.aborted;
+    requestNativeAwardsEdition(client, { userId, scopeId, isCurrent, signal: controller.signal }, 'list', query)
+      .then(page => { if (isCurrent()) setInventory({ query, reload, page }); })
+      .catch(issue => { if (isCurrent()) setInventory({ query, reload, error: issue.message || 'Could not load award divisions.' }); });
+    return () => controller.abort();
+  }, [client, query, reload, scopeId, userId]);
+
+  const changeEdition = value => {
+    setEdition(value);
+    setFilters(blankFilters);
+    setApplied(blankFilters);
+    setOffset(0);
+    setSelected(new Map());
+    setFilterError('');
+    setError(null);
+  };
+  const updateSelected = (row, checked) => setSelected(previous => {
+    const next = new Map(previous);
+    if (checked) next.set(row.divisionId, row);
+    else next.delete(row.divisionId);
+    return next;
+  });
+  const filter = event => {
+    event.preventDefault();
+    if (filters.from && filters.through && filters.from > filters.through || filters.from > edition || filters.through > edition) {
+      setFilterError('Choose a date range that ends on or before the edition date.');
+      return;
+    }
+    setFilterError('');
+    setApplied({ ...filters, query: filters.query.trim() });
+    setOffset(0);
+  };
+
+  const run = async operation => {
+    if (action.current || requireReload) return;
+    const publishing = operation === 'confirm';
+    if (publishing ? !review || !complete : !query || loading || !catalog?.page || !selected.size || !reference.trim()) return;
+    const controller = new AbortController();
+    action.current = controller;
+    const isCurrent = () => action.current === controller && !controller.signal.aborted;
+    const scope = { p_category: category, p_edition: edition };
+    setBusy(operation);
+    setError(null);
+    let timer;
+    try {
+      const data = await Promise.race([
+        requestNativeAwardsEdition(client, { userId, scopeId, isCurrent, signal: controller.signal }, operation,
+          publishing ? { ...scope, p_review_token: review.reviewToken, p_confirm_complete: true }
+            : { ...scope, p_division_ids: selectedRows.map(row => row.divisionId), p_reference: reference.trim(), p_counted_limit: SAPA_COUNTED_LIMIT },
+          { current, selected, proposal: review }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error('The award edition request timed out.'));
+            controller.abort();
+          }, 45_000);
+        }),
+      ]);
+      if (!isCurrent()) return;
+      if (publishing) {
+        onPublished(data);
+        setNotice(data);
+      } else {
+        setReview(data);
+        setComplete(false);
+      }
+      requestAnimationFrame(() => heading.current?.focus());
+    } catch (issue) {
+      if (action.current !== controller) return;
+      setError(issue.message || 'The award edition could not be confirmed.');
+      if (publishing || issue.code === '40001' || issue.code === 'unsupported' || /account changed/i.test(issue.message || '')) {
+        setReview(null);
+        setComplete(false);
+        setRequireReload(true);
+      }
+    } finally {
+      clearTimeout(timer);
+      if (action.current === controller) {
+        action.current = null;
+        setBusy(null);
+      }
+    }
+  };
+
+  return <section className="ap-section ap-sapa-panel ap-sapa-award-edition" aria-labelledby={title}>
+    <div className="ap-sapa-heading">
+      <h2 id={title} ref={heading} tabIndex={-1}>{notice ? 'Award edition published' : review ? 'Review award edition' : 'Build from 4M awards'}</h2>
+      <button type="button" className="ap-secondary" disabled={Boolean(busy)} onClick={requireReload ? onReload : onBack}>Back to ranking editions</button>
+    </div>
+    <p><strong>{rankingPublicationLabels[category]}</strong></p>
+    <div role="status" className="ap-sapa-notice">{busy === 'review' ? 'Calculating the reviewed edition…' : busy === 'confirm' ? 'Publishing standings and points breakdowns…' : ''}</div>
+    {error && <p role="alert" className="ap-sapa-error">{error}</p>}
+    {requireReload && <div className="ap-sapa-actions"><button type="button" className="ap-secondary" onClick={onReload}>Reload current editions</button></div>}
+
+    {notice && <p role="status">{displayDate(notice.edition)} published with {notice.standingCount.toLocaleString()} players and {notice.resultCount.toLocaleString()} results from {notice.divisionCount.toLocaleString()} divisions.</p>}
+
+    {!requireReload && !notice && !review && <>
+      <p>SAPA Main counts a player’s best eight tournament results in a rolling 12-month period.</p>
+      <fieldset className="of-fields ap-sapa-fields" disabled={Boolean(busy)}>
+        <label>Edition date<input name="awardEditionDate" type="date" value={edition} min={current?.edition} onChange={event => changeEdition(event.target.value)} /></label>
+        <label>Approval reference<input type="text" name="awardEditionReference" autoComplete="off" maxLength={200} value={reference}
+          onChange={event => { setReference(event.target.value); setError(null); }} /></label>
+      </fieldset>
+      {!query && <p>Choose the edition date to see eligible divisions.</p>}
+      {query && <>
+        <form className="ap-sapa-award-filter" onSubmit={filter}>
+          <fieldset className="of-fields ap-sapa-fields" disabled={Boolean(busy)}>
+            <label>Find an event or division<input type="search" name="awardQuery" maxLength={100} value={filters.query}
+              onChange={event => setFilters({ ...filters, query: event.target.value })} /></label>
+            <label>From<input type="date" name="awardFrom" max={edition} value={filters.from} onChange={event => setFilters({ ...filters, from: event.target.value })} /></label>
+            <label>Through<input type="date" name="awardThrough" max={edition} value={filters.through} onChange={event => setFilters({ ...filters, through: event.target.value })} /></label>
+          </fieldset>
+          {filterError && <p className="ap-sapa-error" role="alert">{filterError}</p>}
+          <button type="submit" className="ap-secondary" disabled={Boolean(busy)}>Filter divisions</button>
+        </form>
+        {loading && <p role="status">Loading eligible award divisions…</p>}
+        {catalog?.error && <><p role="alert" className="ap-sapa-error">{catalog.error}</p>
+          <button type="button" className="ap-secondary" onClick={() => setReload(value => value + 1)}>Reload award divisions</button></>}
+        {catalog?.page && <>
+          {catalog.page.divisions.length ? <AwardDivisionPicker rows={catalog.page.divisions} selected={selected} disabled={Boolean(busy)} onToggle={updateSelected} />
+            : <p>No eligible award divisions match this date and filter.</p>}
+          <div className="ap-sapa-pagination">
+            <span role="status">{catalog.page.divisions.length ? `Divisions ${offset + 1}–${offset + catalog.page.divisions.length}` : '0 divisions'}</span>
+            <button type="button" className="ap-secondary" disabled={!offset || Boolean(busy)} onClick={() => setOffset(offset - awardDivisionPageSize)}>Previous divisions</button>
+            <button type="button" className="ap-secondary" disabled={!catalog.page.hasMore || Boolean(busy)} onClick={() => setOffset(catalog.page.nextOffset)}>Next divisions</button>
+          </div>
+        </>}
+        {selectedRows.length > 0 && <SourceList rows={selectedRows} label={`Selected divisions · ${selectedRows.length}`} disabled={Boolean(busy)} onRemove={row => updateSelected(row, false)} />}
+      </>}
+      <div className="ap-sapa-actions"><button type="button" className="ap-primary" disabled={Boolean(busy) || !catalog?.page || !selected.size || !reference.trim()}
+        onClick={() => run('review')}>Review award edition</button></div>
+    </>}
+
+    {!notice && review && <>
+      <p><strong><time dateTime={review.edition}>{displayDate(review.edition)}</time> · {review.standingCount.toLocaleString()} players · {review.resultCount.toLocaleString()} results</strong></p>
+      <p className="ap-sapa-reference">Approval · {review.reference} · Best eight results per player</p>
+      <BaselineSummary review={review} />
+      <SourceList rows={review.divisions} label={`Reviewed source divisions · ${review.divisionIds.length}`} open />
+      {review.tieBreaks.length > 0 && <CutoffReview review={review} />}
+      <p>Equal points earn the same rank.</p>
+      <SapaEditionStandings rows={review.standings} busy={Boolean(busy)} unknownMovement={review.baseline.source !== 'fourm'} />
+      <div className="ap-sapa-confirm-edition">
+        <p>Publishing makes this the current standings and points breakdown for {rankingPublicationLabels[category]}.</p>
+        <label><input type="checkbox" checked={complete} disabled={Boolean(busy)} onChange={event => setComplete(event.target.checked)} />
+          I confirm this is the complete approved source set for this edition.</label>
+      </div>
+      <div className="ap-sapa-actions">
+        <button type="button" className="ap-secondary" disabled={Boolean(busy)} onClick={() => { setReview(null); setComplete(false); requestAnimationFrame(() => heading.current?.focus()); }}>Back to source selection</button>
+        <button type="button" className="ap-primary" disabled={Boolean(busy) || !complete} onClick={() => run('confirm')}>Publish award edition</button>
+      </div>
+    </>}
+  </section>;
+}
+
+function AwardDivisionPicker({ rows, selected, disabled, onToggle }) {
+  const events = new Map();
+  for (const row of rows) {
+    const event = events.get(row.eventId) ?? { ...row, divisions: [] };
+    event.divisions.push(row);
+    events.set(row.eventId, event);
+  }
+  return <div className="ap-sapa-award-picker">{[...events.values()].map(event => <fieldset key={event.eventId} disabled={disabled}>
+    <legend>{event.eventName}</legend>
+    <p className="ap-sapa-reference"><time dateTime={event.eventDate}>{displayDate(event.eventDate)}</time> · 4M event {event.eventId}</p>
+    {event.divisions.map(division => <label key={division.divisionId}>
+      <input type="checkbox" checked={selected.has(division.divisionId)} onChange={event => onToggle(division, event.target.checked)} />
+      <span><strong>{division.divisionName}</strong><small><DivisionCounts row={division} /></small></span>
+    </label>)}
+  </fieldset>)}</div>;
+}
+
+function SourceList({ rows, label, open, disabled, onRemove }) {
+  return <details className="ap-sapa-award-sources" open={open}>
+    <summary>{label}</summary>
+    <ul>{rows.map(row => <li key={row.divisionId}>
+      <span><strong>{row.eventName} · {row.divisionName}</strong><small><time dateTime={row.eventDate}>{displayDate(row.eventDate)}</time> · <DivisionCounts row={row} /></small></span>
+      {onRemove && <button type="button" className="ap-secondary" disabled={disabled} aria-label={`Remove ${row.eventName} ${row.divisionName}`} onClick={() => onRemove(row)}>Remove</button>}
+    </li>)}</ul>
+  </details>;
+}
+
+function DivisionCounts({ row }) {
+  return <>{row.awardCount.toLocaleString()} public player awards{row.nonpublicAwardCount > 0 && ` · ${row.nonpublicAwardCount.toLocaleString()} withheld for profile privacy`}</>;
+}
+
+function BaselineSummary({ review }) {
+  const { baseline, addedPlayerCount, removedPlayerCount } = review;
+  if (baseline.source === 'unavailable') return <p className="ap-sapa-award-baseline">A verified previous edition is unavailable for comparison. Player coverage changes are unknown.</p>;
+  const previous = baseline.source === 'fourm' ? 'Current 4M edition' : 'Last saved provider edition';
+  return <div className="ap-sapa-award-baseline">
+    <p><strong>{previous}</strong>{baseline.edition && ` · ${displayDate(baseline.edition)}`} · {baseline.playerCount.toLocaleString()} players</p>
+    <p>{addedPlayerCount === null ? 'New player count unknown' : `${addedPlayerCount.toLocaleString()} added`} · {removedPlayerCount.toLocaleString()} removed{baseline.source === 'archive' && ' among matched players'}</p>
+    {baseline.unmappedPlayerCount > 0 && <p>{baseline.unmappedPlayerCount.toLocaleString()} previous provider rows had no exact 4M profile match.</p>}
+  </div>;
+}
+
+function CutoffReview({ review }) {
+  const sources = new Map(review.divisions.map(row => [row.divisionId, row]));
+  const names = new Map(review.standings.map(row => [row.playerId, row.name]));
+  return <details className="ap-sapa-award-sources">
+    <summary>Equal points at the eighth-result cutoff · {review.tieBreaks.length}</summary>
+    <p>For equal points, the newer tournament counts first. On the same date, the lower 4M event ID counts first.</p>
+    <ul>{review.tieBreaks.map(tie => <li key={tie.playerId}>
+      <strong>{names.get(tie.playerId)} · {tie.points} points</strong>
+      <small>Counted · {sources.get(tie.counted.divisionId).eventName} · {displayDate(tie.counted.eventDate)}</small>
+      <small>Additional result · {sources.get(tie.additional.divisionId).eventName} · {displayDate(tie.additional.eventDate)}</small>
+    </li>)}</ul>
+  </details>;
+}

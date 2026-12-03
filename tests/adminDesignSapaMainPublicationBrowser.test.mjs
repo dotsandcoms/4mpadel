@@ -12,6 +12,15 @@ const breakdownRows = [
   { playerId, eventId: '9007199254740997', divisionId, points: 100.25, position: '1', counted: true },
   { playerId: '42', eventId: '100', divisionId: 'archive:12', points: 30, position: '9th–16th', counted: false },
 ];
+const awardSources = Array.from({ length: 26 }, (_, index) => ({
+  eventId: String(300 - index), eventName: index < 2 ? 'Cape Open' : `Tournament ${index}`,
+  divisionId: `33333333-3333-4333-8333-${String(index + 1).padStart(12, '0')}`,
+  divisionName: index === 1 ? 'Challenger' : 'Open', eventDate: '2026-11-12', awardCount: 3, nonpublicAwardCount: index === 0 ? 1 : 0,
+}));
+awardSources[0].eventId = awardSources[1].eventId = '9223372036854775807';
+awardSources.push({ eventId: '9007199254740997', eventName: 'Growthpoint SA Nationals', divisionId: divisionId,
+  divisionName: 'Open', eventDate: '2026-10-21', awardCount: 4, nonpublicAwardCount: 0 });
+const buildToken = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 
 const fixture = `
   import { createRoot } from 'react-dom/client';
@@ -30,10 +39,11 @@ const fixture = `
   });
   if (window.mode === 'partial-backend') editions['broll-men'] = null;
   const names = { '${playerId}': 'Grady Example', '42': 'Molly Player' };
-  let lastReview, lastBreakdownReview, breakdownChecks = 0;
+  let lastReview, lastBreakdownReview, lastAwardReview, breakdownChecks = 0;
+  const awardSources = ${JSON.stringify(awardSources)};
   const breakdowns = {};
   const client = {
-    auth: { getUser: async () => ({ data: { user } }) },
+    auth: { getUser: async () => ({ data: { user: window.changedAwardActor ? { ...user, id:'another-operator' } : user } }) },
     from(name) {
       const rows = {
         federations: [{ id: 'sapa', name: 'South African Padel Association', status: 'published' }],
@@ -74,6 +84,52 @@ const fixture = `
           revision: (previous?.revision ?? 0) + 1, sourceCount: args.p_rows.length, publishedAt: '2026-11-28T11:00:00Z' };
         editions[args.p_category] = receipt;
         return { data: receipt };
+      }
+      if (['list_admin_native_sapa_award_divisions','review_admin_native_sapa_ranking_edition','confirm_admin_native_sapa_ranking_edition'].includes(name)) {
+        if (window.mode === 'awards-unsupported') return { error: { code: 'PGRST202' } };
+        if (!['men','women'].includes(args.p_category)) throw new Error('Wrong ranking category');
+        const scope = { category: args.p_category, edition: args.p_edition };
+        if (name === 'list_admin_native_sapa_award_divisions') {
+          const query = args.p_query?.toLowerCase() || '';
+          const filtered = awardSources.filter(row => row.eventDate >= args.p_from && row.eventDate <= args.p_through
+            && (row.eventName.toLowerCase().includes(query) || row.divisionName.toLowerCase().includes(query)));
+          const end = args.p_offset + args.p_limit;
+          return { data: { ...scope, from: args.p_from, through: args.p_through, query: args.p_query,
+            policy:'sapa_main_best_8_rolling_12_months', divisions: filtered.slice(args.p_offset, end),
+            hasMore: end < filtered.length, nextOffset: end < filtered.length ? end : null } };
+        }
+        const current = editions[args.p_category];
+        if (name === 'review_admin_native_sapa_ranking_edition') {
+          if (args.p_counted_limit !== 8) throw new Error('Best 8 must be fixed');
+          const divisions = awardSources.filter(row => args.p_division_ids.includes(row.divisionId));
+          if (divisions.length !== args.p_division_ids.length) throw new Error('A foreign division escaped selection');
+          const standings = [{playerId:'${playerId}',name:'Grady Example',rank:1,points:180,change:current ? 2 : null},
+            {playerId:'42',name:'Molly Player',rank:1,points:180,change:null}];
+          const pick = ({eventId,divisionId,eventDate}) => ({eventId,divisionId,eventDate});
+          const tieBreaks = divisions.length > 1 && divisions[0].eventId !== divisions.at(-1).eventId
+            ? [{playerId:'${playerId}',points:20,counted:pick(divisions[0]),additional:pick(divisions.at(-1))}] : [];
+          lastAwardReview = { ...scope, version:1, divisionIds:args.p_division_ids, divisions, reference:args.p_reference,
+            countedLimit:8, baseRevision:current?.revision ?? 0, nextRevision:(current?.revision ?? 0) + 1,
+            baseline:current ? { source:'fourm',edition:current.edition,playerCount:current.sourceCount,unmappedPlayerCount:0 }
+              : {source:'archive',edition:'2026-11-03',playerCount:7,unmappedPlayerCount:2},
+            standingCount:standings.length, resultCount:divisions.reduce((total,row)=>total+row.awardCount,0),
+            addedPlayerCount:current ? 1 : null, removedPlayerCount:current ? 2 : 3, standings, tieBreaks,
+            reviewToken:'${buildToken}',expiresAt:'2026-11-28T20:00:00Z' };
+          return { data: lastAwardReview };
+        }
+        const reviewed = lastAwardReview;
+        if (args.p_confirm_complete !== true || args.p_review_token !== reviewed?.reviewToken || reviewed.category !== scope.category || reviewed.edition !== scope.edition) {
+          throw new Error('An award edition escaped deliberate confirmation');
+        }
+        if (window.staleAward) {
+          editions[scope.category] = { ...current, edition:'2026-11-20', revision:current.revision + 1, reference:'Newer official edition' };
+          return { error: { code:'40001',message:'The reviewed award edition changed.' } };
+        }
+        const { reference, standingCount, resultCount, nextRevision } = reviewed;
+        const publishedAt = '2026-11-28T11:00:00Z';
+        editions[scope.category] = { ...scope, revision:nextRevision, reference, sourceCount:standingCount, publishedAt };
+        return { data:{ ...scope, version:1, editionRevision:nextRevision, breakdownRevision:1, reference,
+          divisionCount:reviewed.divisions.length, standingCount,resultCount,publishedAt,reviewToken:reviewed.reviewToken } };
       }
       if (['get_admin_native_ranking_breakdown_status', 'review_native_ranking_breakdown', 'publish_native_ranking_breakdown'].includes(name)) {
         if (window.mode === 'breakdown-unsupported') return { error: { code: 'PGRST202' } };
@@ -132,6 +188,9 @@ const publishCall = 'publish_native_sapa_main_ranking_edition';
 const breakdownStatus = 'get_admin_native_ranking_breakdown_status';
 const breakdownReview = 'review_native_ranking_breakdown';
 const breakdownPublish = 'publish_native_ranking_breakdown';
+const awardList = 'list_admin_native_sapa_award_divisions';
+const awardReview = 'review_admin_native_sapa_ranking_edition';
+const awardPublish = 'confirm_admin_native_sapa_ranking_edition';
 
 test('Official ranking publication in Federations', async t => {
   const built = await build({
@@ -399,4 +458,111 @@ test('Official ranking publication in Federations', async t => {
     await click(page, 'Back to ranking editions');
     await page.waitForSelector('textarea');
   }));
+
+  async function prepareAwardEdition(page, category) {
+    await click(page, 'Ranking editions');
+    if (category) {
+      await page.waitForSelector('.ap-sapa-category select');
+      await page.select('.ap-sapa-category select', category);
+    }
+    await click(page, 'Build from 4M awards');
+    await fill(page, 'input[name=awardEditionDate]', '2026-11-28');
+  }
+
+  await t.test('Build from 4M awards keeps exact divisions across paging and search and explicitly publishes the reviewed SAPA edition', () => withPage('admin', 320, async page => {
+    await prepareAwardEdition(page);
+    await wait(page, '.ap-sapa-award-edition', 'best eight tournament results in a rolling 12-month period');
+    await wait(page, '.ap-sapa-award-picker', 'Cape Open');
+    await wait(page, '.ap-sapa-award-picker', '1 withheld for profile privacy');
+    assert.equal(await page.$$eval('.ap-sapa-award-picker fieldset:first-child label', fields => fields.length), 2);
+    await page.click('.ap-sapa-award-picker fieldset:first-child label:first-of-type input');
+    await click(page, 'Next divisions');
+    await wait(page, '.ap-sapa-pagination', 'Divisions 26–27');
+    await fill(page, 'input[name=awardQuery]', 'Growthpoint');
+    await fill(page, 'input[name=awardFrom]', '2026-10-01');
+    await click(page, 'Filter divisions');
+    await wait(page, '.ap-sapa-pagination', 'Divisions 1–1');
+    await wait(page, '.ap-sapa-award-picker', 'Growthpoint SA Nationals');
+    assert.deepEqual((await calls(page, awardList)).at(-1), { p_category:'men', p_edition:'2026-11-28', p_query:'Growthpoint',
+      p_from:'2026-10-01', p_through:'2026-11-28', p_limit:25, p_offset:0 });
+    await page.click('.ap-sapa-award-picker input');
+    await wait(page, '.ap-sapa-award-sources summary', 'Selected divisions · 2');
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Review award edition').disabled), true);
+    await fill(page, 'input[name=awardEditionReference]', '2026 approval for native awards');
+    await click(page, 'Review award edition');
+    await wait(page, '.ap-sapa-award-edition h2', 'Review award edition');
+    assert.deepEqual(await calls(page, awardReview), [{ p_category:'men', p_edition:'2026-11-28', p_division_ids:[awardSources[0].divisionId, divisionId],
+      p_reference:'2026 approval for native awards', p_counted_limit:8 }]);
+    assert.equal((await calls(page, awardPublish)).length, 0);
+    await wait(page, '.ap-sapa-award-baseline', 'Current 4M edition · 17 Nov 2026 · 3 players');
+    await wait(page, '.ap-sapa-award-baseline', '1 added · 2 removed');
+    await wait(page, '.ap-sapa-award-sources summary', 'Equal points at the eighth-result cutoff · 1');
+    await page.$eval('.ap-sapa-award-sources:nth-of-type(2) summary', node => node.click());
+    await wait(page, '.ap-sapa-award-sources', 'Counted · Cape Open');
+    assert.deepEqual(await page.$$eval('.ap-sapa-table tbody tr', rows => rows.map(row => row.firstElementChild.textContent)), ['1','1']);
+    assert.equal(await page.$eval('.ap-sapa-editions', node => node.clientWidth >= node.scrollWidth), true);
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Publish award edition').disabled), true);
+    await page.click('.ap-sapa-confirm-edition input');
+    await click(page, 'Publish award edition');
+    await wait(page, '[role=status]', 'published with 2 players and 7 results from 2 divisions');
+    assert.deepEqual(await calls(page, awardPublish), [{ p_category:'men', p_edition:'2026-11-28', p_review_token:buildToken, p_confirm_complete:true }]);
+    assert.deepEqual(await calls(page, publishCall), []);
+    await click(page, 'Back to ranking editions');
+    await wait(page, '.ap-sapa-current', '2026 approval for native awards');
+    await page.waitForSelector('textarea');
+  }));
+
+  await t.test('award review distinguishes a saved provider roster, and a changed actor must reopen', () => withPage('admin', 1280, async page => {
+    await prepareAwardEdition(page, 'women');
+    await wait(page, '.ap-sapa-award-picker', 'Cape Open');
+    await page.click('.ap-sapa-award-picker fieldset:first-child label:first-of-type input');
+    await fill(page, 'input[name=awardEditionReference]', 'Approved women’s awards');
+    await click(page, 'Review award edition');
+    await wait(page, '.ap-sapa-award-baseline', 'Last saved provider edition · 03 Nov 2026 · 7 players');
+    await wait(page, '.ap-sapa-award-baseline', 'New player count unknown · 3 removed among matched players');
+    await wait(page, '.ap-sapa-award-baseline', '2 previous provider rows had no exact 4M profile match');
+    await wait(page, '.ap-sapa-table', 'Unknown');
+    await page.click('.ap-sapa-confirm-edition input');
+    await page.evaluate(() => { window.changedAwardActor = true; });
+    await click(page, 'Publish award edition');
+    await wait(page, '[role=alert]', 'signed-in account changed');
+    assert.equal((await calls(page, awardPublish)).length, 0);
+    assert.equal(await page.$('.ap-sapa-confirm-edition'), null);
+  }));
+
+  await t.test('a stale award edition reloads current standings and an unavailable picker leaves the CSV path available', async () => {
+    await withPage('admin', 390, async page => {
+      await prepareAwardEdition(page);
+      await wait(page, '.ap-sapa-award-picker', 'Cape Open');
+      await page.click('.ap-sapa-award-picker fieldset:first-child label:first-of-type input');
+      await fill(page, 'input[name=awardEditionReference]', 'Approved award edition');
+      await click(page, 'Review award edition');
+      await page.waitForSelector('.ap-sapa-confirm-edition input');
+      await page.click('.ap-sapa-confirm-edition input');
+      await page.evaluate(() => { window.staleAward = true; });
+      await click(page, 'Publish award edition');
+      await wait(page, '[role=alert]', 'The reviewed award edition changed.');
+      assert.equal(await page.$('.ap-sapa-confirm-edition'), null);
+      await click(page, 'Reload current editions');
+      await wait(page, '.ap-sapa-current', 'Newer official edition');
+      assert.equal((await calls(page, awardPublish)).length, 1);
+    });
+
+    await withPage('awards-unsupported', 390, async page => {
+      await prepareAwardEdition(page);
+      await wait(page, '[role=alert]', 'Building from 4M awards is unavailable');
+      await click(page, 'Back to ranking editions');
+      await page.waitForSelector('textarea');
+      assert.equal((await calls(page, awardReview)).length, 0);
+      assert.equal((await calls(page, awardPublish)).length, 0);
+    });
+
+    await withPage('circuits', 390, async page => {
+      await click(page, 'Ranking editions');
+      await page.waitForSelector('.ap-sapa-category select');
+      await page.select('.ap-sapa-category select', 'broll-men');
+      await wait(page, '.ap-sapa-current', 'Broll committee');
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(button => button.textContent === 'Build from 4M awards')), false);
+    });
+  });
 });

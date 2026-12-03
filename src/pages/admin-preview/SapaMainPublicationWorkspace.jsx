@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import NativeAwardsEditionWorkspace from './NativeAwardsEditionWorkspace.jsx';
 import RankingBreakdownWorkspace from './RankingBreakdownWorkspace.jsx';
+import SapaEditionStandings from './SapaEditionStandings.jsx';
+import { isSapaMainCategory } from './nativeAwardsEdition.js';
 import { rankingPublicationGroups, rankingPublicationLabels, readStandingsCsv, requestSapaMainPublication, standingsCsvLimit } from './sapaMainPublication.js';
 import './SapaMainPublicationWorkspace.css';
 
-const pageSize = 25;
 const editionDate = new Intl.DateTimeFormat('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const displayDate = value => editionDate.format(new Date(value));
 const emptyDraft = { category: 'men', edition: '', reference: '', csv: '' };
@@ -15,6 +17,7 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
   const [editions, setEditions] = useState(null);
   const [review, setReview] = useState(null);
   const [showBreakdown, setShowBreakdown] = useState(false);
+  const [showAwards, setShowAwards] = useState(false);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
   const [inputError, setInputError] = useState('');
@@ -28,11 +31,13 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
   const reviewTitle = useRef(null);
   const csvField = useRef(null);
   const breakdownTrigger = useRef(null);
+  const awardsTrigger = useRef(null);
   const csvHelp = useId();
   const csvError = useId();
   const groups = editions ? rankingPublicationGroups.filter(group => Object.hasOwn(editions, group.categories[0][0])) : [];
   const currentGroup = groups.find(group => group.categories.some(([category]) => category === draft.category));
   const currentEdition = editions?.[draft.category];
+  const showEditor = !showBreakdown && !showAwards;
 
   const run = useCallback(async (action, payload, expectedRevision) => {
     if (operation.current) return;
@@ -149,21 +154,30 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
     setShowBreakdown(false);
     requestAnimationFrame(() => breakdownTrigger.current?.focus());
   };
+  const closeAwards = () => {
+    setShowAwards(false);
+    requestAnimationFrame(() => awardsTrigger.current?.focus());
+  };
+  const readAwardPublication = receipt => {
+    const { category, edition, editionRevision, reference, standingCount, publishedAt } = receipt;
+    setEditions(current => ({ ...current, [category]: { category, edition, revision: editionRevision, reference, sourceCount: standingCount, publishedAt } }));
+    setDraft({ ...emptyDraft, category });
+  };
 
   return <div className="of-workspace ap-sapa-editions">
-    {!showBreakdown && <button type="button" className="ap-back-button" disabled={Boolean(busy)} onClick={onBack}>
+    {showEditor && <button type="button" className="ap-back-button" disabled={Boolean(busy)} onClick={onBack}>
       <ArrowLeft size={16} aria-hidden="true" /> Back to Federations
     </button>}
     <header className="ap-page-heading"><div>
       <h1 ref={title} tabIndex={-1}>Ranking editions</h1>
-      <p className="ap-lede">Publish an approved standings sheet to 4M.</p>
+      <p className="ap-lede">Review and publish official standings to 4M.</p>
     </div></header>
 
     <div role="status" className="ap-sapa-notice">
       {busy === 'status' ? 'Loading current editions…' : busy === 'review' ? 'Checking the standings…' : busy === 'publish' ? 'Publishing the reviewed edition…' : notice}
     </div>
     {error && <p className="ap-sapa-error" role="alert">{error}</p>}
-    {!showBreakdown && <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-current-editions">
+    {showEditor && <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-current-editions">
       <div className="ap-sapa-heading">
         <h2 id="sapa-current-editions">Current 4M editions{currentGroup && ` · ${currentGroup.label}`}</h2>
         {!review && <button type="button" className="ap-secondary" disabled={Boolean(busy)} onClick={() => run('status')}>Reload current editions</button>}
@@ -200,10 +214,18 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
       client={client} userId={userId} scopeId={scopeId} edition={currentEdition} onBack={closeBreakdown}
       onReloadEdition={() => { closeBreakdown(); void run('status'); }} />}
 
-    {!showBreakdown && (review ? <EditionReview review={review.proposal} titleRef={reviewTitle} busy={Boolean(busy)} onEdit={editEdition}
+    {showAwards && isSapaMainCategory(draft.category) && <NativeAwardsEditionWorkspace key={`${scopeId}:${userId}:${draft.category}`}
+      client={client} userId={userId} scopeId={scopeId} category={draft.category} current={currentEdition} onBack={closeAwards}
+      onReload={() => { closeAwards(); void run('status'); }} onPublished={readAwardPublication} />}
+
+    {showEditor && (review ? <EditionReview review={review.proposal} titleRef={reviewTitle} busy={Boolean(busy)} onEdit={editEdition}
       onPublish={() => run('publish', { ...review.payload, p_review_key: review.proposal.reviewKey })} /> : currentGroup && !needsReload &&
       <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-new-edition">
-        <h2 ref={editorTitle} id="sapa-new-edition" tabIndex={-1}>Prepare an edition</h2>
+        <div className="ap-sapa-heading">
+          <h2 ref={editorTitle} id="sapa-new-edition" tabIndex={-1}>Prepare an edition</h2>
+          {isSapaMainCategory(draft.category) && <button type="button" className="ap-secondary" ref={awardsTrigger} disabled={Boolean(busy) || readingFile}
+            onClick={() => { setNotice(''); setShowAwards(true); }}>Build from 4M awards</button>}
+        </div>
         <form onSubmit={reviewEdition}>
           <fieldset className="of-fields ap-sapa-fields" disabled={Boolean(busy) || readingFile}>
             <label>Edition date<input required type="date" value={draft.edition} onChange={event => change('edition', event.target.value)} /></label>
@@ -225,33 +247,12 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
 }
 
 function EditionReview({ review, titleRef, busy, onEdit, onPublish }) {
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState(0);
-  const search = query.trim().toLowerCase();
-  const rows = search ? review.rows.filter(row => `${row.name} ${row.playerId}`.toLowerCase().includes(search)) : review.rows;
-  const rangeStart = page * pageSize;
-  const visible = rows.slice(rangeStart, rangeStart + pageSize);
   return <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-review-edition">
     <h2 ref={titleRef} id="sapa-review-edition" tabIndex={-1}>Review standings</h2>
     <p><strong>{rankingPublicationLabels[review.category]} · <time dateTime={review.edition}>{displayDate(review.edition)}</time> · {review.sourceCount.toLocaleString()} players</strong></p>
     <p className="ap-sapa-reference">{review.reference}</p>
     <p>Publishing makes this the current edition for this category on 4M.</p>
-    <label className="ap-sapa-search">Find a player<input type="search" value={query} disabled={busy}
-      onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
-    <div className="of-table ap-sapa-table"><table>
-      <caption className="ap-visually-hidden">Players in the reviewed edition</caption>
-      <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Points</th><th scope="col">Movement</th></tr></thead>
-      <tbody>{visible.map(row => <tr key={row.playerId}>
-        <td>{row.rank}</td><th scope="row">{row.name}<small>{row.playerId}</small></th><td>{row.points}</td>
-        <td>{row.change == null ? 'New' : row.change === 0 ? 'Unchanged' : `${Math.abs(row.change)} ${row.change > 0 ? 'up' : 'down'}`}</td>
-      </tr>)}</tbody>
-    </table></div>
-    {visible.length === 0 && <p>No players match this search.</p>}
-    <div className="ap-sapa-pagination">
-      <span role="status">{rows.length ? `${rangeStart + 1}–${rangeStart + visible.length} of ${rows.length.toLocaleString()} players` : '0 players'}</span>
-      <button type="button" className="ap-secondary" disabled={busy || !page} onClick={() => setPage(page - 1)}>Previous</button>
-      <button type="button" className="ap-secondary" disabled={busy || rangeStart + pageSize >= rows.length} onClick={() => setPage(page + 1)}>Next</button>
-    </div>
+    <SapaEditionStandings rows={review.rows} busy={busy} />
     <div className="ap-sapa-actions">
       <button type="button" className="ap-secondary" disabled={busy} onClick={onEdit}>Back to editing</button>
       <button type="button" className="ap-primary" disabled={busy} onClick={onPublish}>Publish edition</button>

@@ -31,8 +31,10 @@ BEGIN;
 \ir ../../supabase/migrations/20261201132336_scope_event_timetable_to_organisation_hosts.sql
 \ir ../../supabase/migrations/20261201141818_edit_saved_knockout_opening_pairings.sql
 \ir ../../supabase/migrations/20260903105500_division_seeding_ranking_source.sql
-ALTER TABLE public.tournament_divisions ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
-ALTER TABLE public.players ADD COLUMN approved boolean DEFAULT true,ADD COLUMN account_type text DEFAULT 'player';
+ALTER TABLE public.tournament_divisions ADD COLUMN IF NOT EXISTS cancelled_at timestamptz,
+  ADD COLUMN IF NOT EXISTS gender text, ADD COLUMN IF NOT EXISTS format text;
+ALTER TABLE public.players ADD COLUMN approved boolean DEFAULT true,ADD COLUMN account_type text DEFAULT 'player',
+  ADD COLUMN rankedin_id text;
 CREATE VIEW public.players_public AS SELECT id,name,approved,account_type FROM public.players WHERE approved AND account_type='player';
 \ir ../../supabase/migrations/20261202130000_sapa_main_ranking_editions.sql
 \ir ../../supabase/migrations/20261203072346_native_sapa_main_rankings.sql
@@ -70,5 +72,7 @@ LANGUAGE sql STABLE AS $$ SELECT NULL::jsonb $$;
 \ir ../../supabase/migrations/20261203104104_native_player_ranking_breakdowns.sql
 \ir ../../supabase/migrations/20261203110807_admin_native_ranking_award_planner.sql
 \ir ../../supabase/migrations/20261203110833_admin_native_ranking_award_confirmation.sql
+\ir ../../supabase/migrations/20261203113122_native_sapa_edition_from_awards_calculator.sql
+\ir ../../supabase/migrations/20261203113136_publish_native_sapa_edition_from_awards.sql
 \ir nationals.generated.sql
 ROLLBACK;

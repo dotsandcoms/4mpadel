@@ -53,7 +53,8 @@ export function nationalsScaleSql() {
     };
     const fixtures = [];
     for (const [name, count] of divisionsAtNationals) {
-        const division = { id: uuid(nextId++), event_id: eventId, name };
+        const category = name.startsWith('Men') ? 'men' : 'women';
+        const division = { id: uuid(nextId++), event_id: eventId, name, gender: category === 'men' ? 'Men' : 'Ladies' };
         data.divisions.push(division);
         for (let i = 0; i < Math.ceil(count / 2); i++) {
             const pair = [0, 1].map(side => {
@@ -82,7 +83,6 @@ export function nationalsScaleSql() {
         const draft = generateDivisionDraw(data, division.id, configuration, review, () => uuid(nextId++), random);
         const finalRandom = seed;
         seed = initialRandom;
-        const category = name.startsWith('Men') ? 'men' : 'women';
         const profiles = new Map(data.players.map(player => [String(player.id), player]));
         const nativeReview = { ...review, native_seeding: { category, edition: '2026-11-30', editionRevision: 1,
             entries: roster.map(row => ({ registrationId: row.source_registration_id, points: row.seeding_value,
@@ -123,7 +123,7 @@ export function nationalsScaleSql() {
         sql.push(`INSERT INTO ${table}(${fields.join(',')}) VALUES\n${values};`);
     };
     insert('calendar', [event], ['id', 'event_name', 'start_date', 'end_date', 'is_manual']);
-    insert('tournament_divisions', data.divisions, ['id', 'event_id', 'name']);
+    insert('tournament_divisions', data.divisions, ['id', 'event_id', 'name', 'gender']);
     insert('players', data.players, ['id', 'name', 'email', 'license_type', 'points']);
     insert('event_registrations', data.registrations, ['id', 'event_id', 'division_id', 'full_name', 'email', 'partner_name', 'partner_email', 'payment_status', 'status']);
     insert('annual_licenses', data.players.map(player => ({ player_id: player.id, season_year: 2035, valid_from: '2035-01-01' })), ['player_id', 'season_year', 'valid_from']);
@@ -364,6 +364,11 @@ SELECT tm_finalise(${eventId}, '${division.id}');`);
     assert.equal(award.rows.filter(row => row.points === 2600).length, 2);
     assert.deepEqual(new Set(award.rows.map(row => row.round_code)), new Set(majorPoints.map(([code]) => code)));
     assert.equal(planNativeRankingAwards({ ...snapshot, existing: award.rows }, overrides, awardedAt).rows.length, 0);
+    const expectedStandings = award.rows.map(row => ({
+        playerId: String(row.player_id),
+        rank: 1 + award.rows.filter(other => other.points > row.points).length,
+        points: row.points,
+    }));
     sql.push(`SELECT set_config('request.jwt.claim.sub', '${resultsOnly}', false);
 DO $$ BEGIN
   IF tm_snapshot(${eventId}) ? 'automaticPlacementRoutes' THEN
@@ -374,6 +379,15 @@ SELECT pg_temp.expect_denied($$INSERT INTO player_ranking_points(player_id,event
   VALUES(${award.rows[0].player_id},${eventId},'${ranked.division.id}','winner',2600)$$);
 SELECT pg_temp.expect_denied($$SELECT review_admin_native_ranking_awards(${eventId},'${ranked.division.id}','${ranked.draw.id}')$$);
 SELECT pg_temp.expect_denied($$SELECT confirm_admin_native_ranking_awards(${eventId},'${ranked.division.id}','${ranked.draw.id}',gen_random_uuid())$$);
+SELECT pg_temp.expect_denied($$SELECT review_admin_native_sapa_ranking_edition('men',current_date,
+  ARRAY['${ranked.division.id}'::uuid],'Synthetic Nationals',8)$$);
+RESET ROLE;
+-- Scheduling exercised future court slots. Move the now-completed fixture
+-- into the rolling period before recording its immutable award dates.
+UPDATE calendar SET start_date=(now() at time zone 'Africa/Johannesburg')::date-9,
+  end_date=(now() at time zone 'Africa/Johannesburg')::date-6,event_status='finished',sapa_status='Major'
+  WHERE id=${eventId};
+SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '${admin}', false);
 DO $$ DECLARE
   review jsonb;
@@ -407,11 +421,11 @@ BEGIN
   END IF;
   IF EXISTS (
     SELECT 1
-      FROM jsonb_to_recordset(${literal(award.rows)}) AS expected(player_id bigint,event_id bigint,division_id uuid,round_code text,points integer,event_date date,config_snapshot jsonb)
+      FROM jsonb_to_recordset(${literal(award.rows)}) AS expected(player_id bigint,event_id bigint,division_id uuid,round_code text,points integer,config_snapshot jsonb)
       LEFT JOIN player_ranking_points saved USING(player_id,event_id,division_id)
       LEFT JOIN ranking_points_table rule ON rule.id=saved.points_table_id
      WHERE (saved.round_code,saved.points,saved.event_date,rule.round_code,rule.points)
-       IS DISTINCT FROM (expected.round_code,expected.points,expected.event_date,expected.round_code,expected.points)
+       IS DISTINCT FROM (expected.round_code,expected.points,(SELECT start_date FROM calendar WHERE id=${eventId}),expected.round_code,expected.points)
        OR (saved.config_snapshot->>'source',saved.config_snapshot->>'draw_id',saved.config_snapshot->>'entry_id',
            saved.config_snapshot->>'final_placement',saved.config_snapshot#>>'{points_rule,selection}')
        IS DISTINCT FROM (expected.config_snapshot->>'source',expected.config_snapshot->>'draw_id',expected.config_snapshot->>'entry_id',
@@ -426,49 +440,64 @@ BEGIN
   EXCEPTION WHEN unique_violation THEN NULL;
   END;
 END $$;
-RESET ROLE;
--- The schedule checks above run before the simulated event. Project the completed
--- Calendar dates into the past for the official standings publication phase.
-UPDATE calendar SET start_date='2026-11-24',end_date='2026-11-27',event_status='finished',sapa_status='Major' WHERE id=${eventId};
-SET ROLE authenticated;
 DO $$ DECLARE
   edition date:=(now() at time zone 'Africa/Johannesburg')::date;
-  standings jsonb;
-  results jsonb;
-  review_key text;
-  edition_receipt jsonb;
-  result_receipt jsonb;
+  selected_divisions uuid[]:=ARRAY['${ranked.division.id}'::uuid];
+  review jsonb;
+  receipt jsonb;
+  token uuid;
 BEGIN
-  SELECT jsonb_agg(jsonb_build_object('playerId',a.player_id::text,'rank',a.place,'points',a.points)
-    ORDER BY a.place,a.player_id) INTO standings
-  FROM (SELECT p.player_id,p.points,rank() over(order by p.points desc) place
-    FROM player_ranking_points p WHERE p.event_id=${eventId}) a;
-  SELECT jsonb_agg(jsonb_build_object('playerId',p.player_id::text,'eventId',p.event_id::text,
-    'divisionId',p.division_id::text,'points',p.points,'counted',true,
-    'position',case when p.round_code='winner' then '1'
-      else coalesce(nullif(p.config_snapshot->>'final_placement',''),p.round_code) end)
-    ORDER BY p.player_id) INTO results FROM player_ranking_points p WHERE p.event_id=${eventId};
-  review_key:=review_native_sapa_main_ranking_edition('men',edition,'Synthetic Nationals final standings',standings)->>'reviewKey';
-  edition_receipt:=publish_native_sapa_main_ranking_edition('men',edition,'Synthetic Nationals final standings',standings,review_key);
-  IF (edition_receipt->>'revision')::integer<>2 THEN RAISE EXCEPTION 'The final standings did not follow the frozen draw seeding edition'; END IF;
-  review_key:=review_native_ranking_breakdown('men',2,'Synthetic Nationals certified point awards',results)->>'reviewKey';
-  result_receipt:=publish_native_ranking_breakdown('men',2,'Synthetic Nationals certified point awards',results,review_key);
-  IF (result_receipt->>'playerCount')::integer<>94 OR (result_receipt->>'rowCount')::integer<>94 THEN
-    RAISE EXCEPTION 'The reviewed 4M results did not include all 94 award recipients';
+  review:=review_admin_native_sapa_ranking_edition('men',edition,selected_divisions,'Synthetic Nationals Best 8 policy',8);
+  token:=(review->>'reviewToken')::uuid;
+  IF token IS NULL OR review->'baseRevision' IS DISTINCT FROM '1'::jsonb
+    OR review->'nextRevision' IS DISTINCT FROM '2'::jsonb
+    OR review->'standingCount' IS DISTINCT FROM '94'::jsonb
+    OR review->'resultCount' IS DISTINCT FROM '94'::jsonb
+    OR review#>>'{baseline,source}' IS DISTINCT FROM 'fourm'
+    OR review->'removedPlayerCount' IS DISTINCT FROM '32'::jsonb
+    OR get_public_native_sapa_main_ranking_edition('men',1)->'revision' IS DISTINCT FROM '1'::jsonb THEN
+    RAISE EXCEPTION 'The awards review missed recipients, replaced current standings, or lost the source coverage comparison';
+  END IF;
+  receipt:=confirm_admin_native_sapa_ranking_edition('men',edition,token,true);
+  IF receipt->'editionRevision' IS DISTINCT FROM '2'::jsonb
+    OR receipt->'breakdownRevision' IS DISTINCT FROM '1'::jsonb
+    OR receipt->'standingCount' IS DISTINCT FROM '94'::jsonb
+    OR receipt->'resultCount' IS DISTINCT FROM '94'::jsonb
+    OR receipt IS DISTINCT FROM confirm_admin_native_sapa_ranking_edition('men',edition,token,true) THEN
+    RAISE EXCEPTION 'Publishing from awards did not record the matching standings and 94 breakdowns exactly once';
+  END IF;
+  IF (SELECT count(*) FROM draws d WHERE d.event_id=${eventId}
+    AND d.scoring_rules#>>'{native_seed_edition,edition}'='2026-11-30'
+    AND d.scoring_rules#>>'{native_seed_edition,editionRevision}'='1')<>4 THEN
+    RAISE EXCEPTION 'Publishing results changed which rankings edition seeded an existing draw';
   END IF;
 END $$;
 SET LOCAL ROLE anon;
 DO $$ DECLARE
   winner jsonb:=get_public_native_ranking_breakdown('men','${award.rows.find(row => row.points === 2600).player_id}',2);
   sheet jsonb:=get_event_points_sheet(${eventId});
+  published jsonb:=get_public_native_sapa_main_ranking_edition('men',100);
 BEGIN
   IF winner->>'rank' IS DISTINCT FROM '1' OR winner->>'points' IS DISTINCT FROM '2600'
     OR winner#>>'{rows,0,eventId}' IS DISTINCT FROM '${eventId}'
-    OR winner#>>'{rows,0,position}' IS DISTINCT FROM '1'
+    OR coalesce(winner#>>'{rows,0,position}','') NOT IN('1','1st')
     OR winner#>>'{rows,0,tier}' IS DISTINCT FROM 'Major'
     OR winner#>'{rows,0,counted}' IS DISTINCT FROM 'true'::jsonb
     OR get_public_native_ranking_breakdown('men','${award.rows.find(row => row.points === 2600).player_id}',1) IS NOT NULL THEN
     RAISE EXCEPTION 'The public winner breakdown lost the exact competition, award or standings revision';
+  END IF;
+  IF published->'revision' IS DISTINCT FROM '2'::jsonb
+    OR jsonb_array_length(published->'rows') IS DISTINCT FROM ${award.rows.length}
+    OR get_public_native_sapa_main_ranking_edition('women',1)->'revision' IS DISTINCT FROM '1'::jsonb
+    OR EXISTS (
+      SELECT 1 FROM jsonb_to_recordset(${literal(expectedStandings)}) AS expected("playerId" text,rank integer,points integer)
+      LEFT JOIN jsonb_to_recordset(published->'rows') AS actual("playerId" text,rank integer,points integer) USING("playerId")
+      CROSS JOIN LATERAL (SELECT get_public_native_ranking_breakdown('men',expected."playerId",2) evidence) result
+      WHERE (actual.rank,actual.points) IS DISTINCT FROM (expected.rank,expected.points)
+        OR result.evidence#>'{rows,0,points}' IS DISTINCT FROM to_jsonb(expected.points)
+        OR result.evidence#>'{rows,0,counted}' IS DISTINCT FROM 'true'::jsonb
+    ) THEN
+    RAISE EXCEPTION 'The published table or player breakdowns differ from the independently ranked Nationals awards';
   END IF;
   IF jsonb_array_length(sheet->'divisions') IS DISTINCT FROM 1
     OR jsonb_array_length(sheet#>'{divisions,0,rows}') IS DISTINCT FROM ${award.rows.length}
@@ -478,6 +507,6 @@ BEGIN
   END IF;
 END $$;
 RESET ROLE;
-SELECT 'Nationals-scale rehearsal passed: 201 registrations, 101 pairs, 4 finalised divisions, ${Object.keys(assignments).length} bookings, ${matchesScored} scored matches, 94 Major awards and 94 published 4M ranking breakdowns' AS result;`);
+SELECT 'Nationals-scale rehearsal passed: 201 registrations, 101 pairs, 4 finalised divisions, ${Object.keys(assignments).length} bookings, ${matchesScored} scored matches, 94 Major awards, 94 ranked players and 94 breakdowns published together from the award ledger' AS result;`);
     return sql.join('\n');
 }
