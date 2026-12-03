@@ -139,7 +139,7 @@ export default function CompleteProfileScreen() {
   return (
     <FieldColors.Provider value={brand}>
       <ObserveReady ready={!loading} />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: brand.page, paddingTop: insets.top }}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'android' ? 'height' : 'padding'} style={{ flex: 1, backgroundColor: brand.page, paddingTop: insets.top }}>
         <View className="px-7">
           <Pressable onPress={() => void exit()} disabled={saving || loading} accessibilityRole="button" accessibilityLabel="Save and exit" className="min-h-11 flex-row items-center self-start">
             <SymbolView name="chevron.left" size={18} tintColor={brand.muted} accessibilityElementsHidden />
@@ -147,7 +147,7 @@ export default function CompleteProfileScreen() {
           </Pressable>
         </View>
         {loading ? <ActivityIndicator color={brand.accent} accessibilityLabel="Loading your details" style={{ marginTop: 28 }} /> : <>
-          <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ paddingHorizontal: 28, paddingTop: 16, paddingBottom: 20 }}>
+          <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ paddingHorizontal: 28, paddingTop: 16, paddingBottom: 20 }}>
             <Text accessibilityRole="header" className="mb-2 font-extrabold text-court-ink" style={{ fontSize: 28, lineHeight: 34 }}>Your details</Text>
             <Text className="mb-5 text-court-muted" style={{ fontSize: 15, lineHeight: 22 }}>Add a few details to set up your player profile.</Text>
             {details.email ? <>
@@ -169,23 +169,23 @@ export default function CompleteProfileScreen() {
                 </View>
               </View>
               <LiquidField ref={contact} label="Mobile number" icon="phone.fill" value={details.contactNumber} error={errors.contactNumber} invalid={!!errors.contactNumber} onChangeText={value => change('contactNumber', value)} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" />
-              <View className="mt-4 flex-row items-center" style={{ gap: 8 }}>
-                <Pressable accessibilityRole="checkbox" accessibilityLabel="I agree to the Terms and Privacy Policy" accessibilityState={{ checked: accepted }} onPress={() => { setAccepted(value => !value); setErrors(previous => ({ ...previous, accepted: undefined })); }} className="min-h-11 min-w-11 items-center justify-center">
-                  <View style={{ width: 22, height: 22, borderWidth: 1, borderRadius: 5, borderColor: errors.accepted ? brand.danger : brand.accent, backgroundColor: accepted ? brand.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-                    {accepted && <SymbolView name="checkmark" size={13} tintColor="#FFFFFF" accessibilityElementsHidden />}
-                  </View>
-                </Pressable>
-                <Text className="flex-1 text-[14px] leading-5 text-court-ink">
-                  I agree to the <Text accessibilityRole="link" onPress={() => openLegal('terms')} style={{ color: brand.accent }}>Terms</Text> and <Text accessibilityRole="link" onPress={() => openLegal('privacy')} style={{ color: brand.accent }}>Privacy Policy</Text>.
-                </Text>
-              </View>
-              {!!errors.accepted && <Text accessibilityRole="alert" className="text-[13px] leading-5 text-court-danger">{errors.accepted}</Text>}
             </> : null}
             {!!formError && <Text accessibilityRole="alert" className="mt-3 text-[14px] leading-5 text-court-danger">{conflict ? 'A profile already uses this name. Use your usual sign-in to open it.' : formError}</Text>}
             {appleRelay && <Pressable accessibilityRole="button" disabled={saving} onPress={() => void exit(true)} className="mt-2 min-h-11 justify-center"><Text className="font-semibold text-court-accent">{conflict ? 'Use existing sign-in' : 'Sign in to an existing profile'}</Text></Pressable>}
             {conflict && accountId && Platform.OS === 'ios' ? <Pressable accessibilityRole="button" disabled={saving} onPress={() => router.push({ pathname: '/delete-account', params: { accountId } })} className="min-h-11 justify-center"><Text className="text-court-muted">Remove this unfinished Apple sign-in so you can link Apple to an existing profile</Text></Pressable> : null}
           </ScrollView>
-          {details.email ? <View className="px-7 pt-2" style={{ paddingBottom: insets.bottom + 16 }}>
+          {details.email ? <View className="gap-2 px-7 pt-2" style={{ flexShrink: 0, paddingBottom: insets.bottom + 16 }}>
+            <View className="flex-row items-center gap-2">
+              <Pressable accessibilityRole="checkbox" accessibilityLabel="I agree to the Terms and Privacy Policy" accessibilityState={{ checked: accepted }} onPress={() => { setAccepted(value => !value); setErrors(previous => ({ ...previous, accepted: undefined })); }} className="min-h-11 min-w-11 items-center justify-center">
+                <View style={{ width: 22, height: 22, borderWidth: 1, borderRadius: 5, borderColor: errors.accepted ? brand.danger : brand.accent, backgroundColor: accepted ? brand.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+                  {accepted && <SymbolView name="checkmark" size={13} tintColor="#FFFFFF" accessibilityElementsHidden />}
+                </View>
+              </Pressable>
+              <Text className="flex-1 text-[14px] leading-5 text-court-ink">
+                I agree to the <Text accessibilityRole="link" onPress={() => openLegal('terms')} style={{ color: brand.accent }}>Terms</Text> and <Text accessibilityRole="link" onPress={() => openLegal('privacy')} style={{ color: brand.accent }}>Privacy Policy</Text>.
+              </Text>
+            </View>
+            {!!errors.accepted && <Text accessibilityRole="alert" className="text-[13px] leading-5 text-court-danger">{errors.accepted}</Text>}
             <PressableScale onPress={save} disabled={saving} accessibilityRole="button" accessibilityLabel="Continue" accessibilityState={{ busy: saving, disabled: saving }} className="min-h-[52px] items-center justify-center rounded-[14px] bg-court-action">
               <Text className="text-base font-bold text-white">{saving ? 'Saving details…' : 'Continue'}</Text>
             </PressableScale>

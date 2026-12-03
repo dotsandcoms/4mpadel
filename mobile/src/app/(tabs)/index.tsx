@@ -136,7 +136,7 @@ export default function HomeScreen() {
     switch (section) {
       case 'spotlight':
         if (local) return <View style={{ marginBottom: 24 }}>
-          {spotlight.length ? <SpotlightRail events={spotlight} onOpen={openEvent} onAction={event => openAction(event)} /> : state(feed.spotlight, 'New spotlight events will appear here.')}
+          {spotlight.length ? <SpotlightRail events={spotlight} active={feed.screenActive} onOpen={openEvent} onAction={event => openAction(event)} /> : state(feed.spotlight, 'New spotlight events will appear here.')}
         </View>;
         if (!comingUpEvents.length) return null;
         return <FeedSection title="Coming up" onMore={() => open('/calendar?circuit=pro')}>

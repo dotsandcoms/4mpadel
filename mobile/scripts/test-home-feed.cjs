@@ -93,11 +93,12 @@ test('Home card controls follow arrow presses and swipes and hide when all cards
   let page = 0;
   const modules = {
     react: {
-      useState: initial => initial === 0 ? [page, next => { page = next; }] : [initial, () => {}],
+      useState: initial => initial === 0 ? [page, next => { page = next; }] : [typeof initial === 'function' ? initial() : initial, () => {}],
       useRef: () => ({ current: { scrollToOffset: ({ offset }) => offsets.push(offset) } }),
+      useEffect: () => {},
     },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    'react-native': { FlatList: 'FlatList', Text: 'Text', View: 'View', useWindowDimensions: () => ({ width: 400, fontScale: 1 }) },
+    'react-native': { Animated: { Value: class {} }, FlatList: 'FlatList', Text: 'Text', View: 'View', useWindowDimensions: () => ({ width: 400, fontScale: 1 }) },
     './home-action': { HomeAction: 'HomeAction' },
     '@/theme/tokens': { lightBrand: {} },
   };
@@ -115,6 +116,60 @@ test('Home card controls follow arrow presses and swipes and hide when all cards
   assert.equal(rail()[1].props.children[1].props.accessibilityLabel, 'Card 1 of 2');
   assert.equal(rail([1])[1], false);
   assert.equal(rail([1, 2], true)[1], false);
+});
+
+test('Spotlight exposes the next card and nudges once without advancing the page', () => {
+  const mod = { exports: {} };
+  const offsets = [];
+  let page = 0, dismissed = false, effect, steps, finishHint;
+  const modules = {
+    react: {
+      useState: initial => {
+        if (initial === 0) return [page, next => { page = next; }];
+        if (initial === false) return [dismissed, next => { dismissed = next; }];
+        return [typeof initial === 'function' ? initial() : initial, () => {}];
+      },
+      useRef: () => ({ current: { scrollToOffset: ({ offset }) => offsets.push(offset) } }),
+      useEffect: next => { effect = next; },
+    },
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+    'react-native': {
+      Animated: {
+        View: 'AnimatedView', Value: class { setValue() {} }, delay: duration => duration,
+        timing: (_offset, config) => config.toValue,
+        sequence: values => ({ start(callback) { steps = values; finishHint = callback; }, stop() {} }),
+      },
+      Easing: { inOut: () => {} }, I18nManager: { isRTL: false }, Platform: { OS: 'ios' },
+      FlatList: 'FlatList', Text: 'Text', View: 'View', useWindowDimensions: () => ({ width: 400, fontScale: 1 }),
+    },
+    './home-action': { HomeAction: 'HomeAction' },
+    '@/theme/tokens': { lightBrand: {} },
+  };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/swipe-cards.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
+    { module: mod, exports: mod.exports, require: name => modules[name] });
+  const rail = (items, animate) => mod.exports.SwipeCards({ items, peek: { animate }, itemKey: String, renderCard: () => null }).props.children;
+
+  assert.equal(rail([1], true)[0].props.renderItem({ item: 1, index: 0 }).props.style.width, 360);
+  assert.equal(effect(), undefined);
+  const [list, controls] = rail([1, 2, 3], true);
+  assert.equal(controls, false);
+  assert.equal(list.props.scrollEnabled, true);
+  assert.equal(list.props.snapToInterval, 340);
+  assert.equal(360 - list.props.snapToInterval, 20);
+  const cleanup = effect();
+  assert.deepEqual(Array.from(steps), [600, -10, 2, 0]);
+  assert.deepEqual(offsets, []);
+  finishHint({ finished: true });
+  cleanup();
+  rail([1, 2, 3], true);
+  assert.equal(effect(), undefined);
+  list.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 340 } } });
+  assert.equal(rail([1, 2, 3], false)[0].props.extraData, 1);
+  assert.equal(effect(), undefined);
+  page = 0;
+  dismissed = false;
+  rail([1, 2], false);
+  assert.equal(effect(), undefined);
 });
 
 test('Home offers Following in the native picker while the event calendar keeps its two circuits', () => {
