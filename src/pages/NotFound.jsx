@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo } from 'react';
 import { ArrowLeft, CalendarDays, Home, Search } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Helmet } from 'react-helmet-async';
 
 const ROUTE_CONTEXT = [
   { test: /^\/calendar|^\/events/, title: 'Event not found', copy: 'That event may have moved, been unpublished, or the link may be incomplete.', href: '/calendar', label: 'Browse events', Icon: CalendarDays },
@@ -36,6 +37,7 @@ const NotFound = () => {
       className="relative isolate flex min-h-[72vh] items-center justify-center overflow-hidden bg-[#07090d] px-5 py-20"
       style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif' }}
     >
+      <Helmet><meta name="robots" content="noindex" /></Helmet>
       <div aria-hidden="true" className="absolute inset-0 opacity-30 [background-image:linear-gradient(rgba(204,255,0,.08)_1px,transparent_1px),linear-gradient(90deg,rgba(204,255,0,.08)_1px,transparent_1px)] [background-size:72px_72px] [mask-image:radial-gradient(circle_at_center,black,transparent_78%)]" />
       <div aria-hidden="true" className="absolute -left-28 top-1/4 h-72 w-72 rounded-full bg-padel-green/10 blur-[100px]" />
       <div aria-hidden="true" className="absolute -right-24 bottom-0 h-80 w-80 rounded-full bg-lime-500/10 blur-[120px]" />

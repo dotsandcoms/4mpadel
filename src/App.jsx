@@ -38,6 +38,7 @@ import AlbumDetails from './pages/AlbumDetails';
 import Contact from './pages/Contact';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import NotFound from './pages/NotFound';
+import SearchPageMetadata from './components/SearchPageMetadata.jsx';
 import ResetPassword from './pages/ResetPassword';
 import ClaimClubInvite from './pages/ClaimClubInvite';
 import SiteFooter from './components/SiteFooter';
@@ -129,6 +130,7 @@ function AppContent() {
   return (
     <MembersOnlyProvider promptMembersOnly={() => setMembersOnlyPrompt(true)}>
     <div className={isAppLanding ? "min-h-screen" : "bg-[#0a0a0a] min-h-screen text-white font-sans overflow-x-hidden"}>
+      <SearchPageMetadata />
       <GoogleAnalytics />
       <Analytics />
       <SpeedInsights />

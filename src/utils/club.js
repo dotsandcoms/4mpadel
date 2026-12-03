@@ -3,6 +3,7 @@
  */
 
 import { supabase } from '../supabaseClient';
+import { PUBLIC_CLUB_STATUSES } from '../lib/public-directory.js';
 
 /** Canonical club status values stored on `clubs.status`. */
 export const CLUB_STATUSES = [
@@ -14,7 +15,7 @@ export const CLUB_STATUSES = [
 ];
 
 /** Statuses visible on the public clubs directory / club pages. */
-export const PUBLIC_CLUB_STATUSES = ['published', '4m_approved', '4m_premium'];
+export { PUBLIC_CLUB_STATUSES };
 
 /** Statuses that can appear in claim / registration search. */
 export const CLAIMABLE_CLUB_STATUSES = ['unclaimed', 'published', '4m_approved', '4m_premium', 'draft', 'archived'];

@@ -9,6 +9,7 @@ import { useRankedin } from '../hooks/useRankedin';
 import { useMembersOnly } from '../context/MembersOnlyContext';
 import { toast } from 'sonner';
 import { fetchEventEntryCounts, matchesCalendarStatus } from '../utils/calendarEvents';
+import { PUBLIC_EVENT_SANCTIONS } from '../lib/public-directory.js';
 import {
     fetchScheduledEventIds,
     toggleEventOnSchedule,
@@ -691,7 +692,7 @@ const Calendar = () => {
                 .from('calendar')
                 .select('*')
                 .neq('is_visible', false)
-                .or('sanction_status.eq.approved,sanction_status.is.null')
+                .or(PUBLIC_EVENT_SANCTIONS)
                 .order('start_date', { ascending: true })
                 .order('id', { ascending: true });
 
