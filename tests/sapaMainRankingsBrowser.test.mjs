@@ -22,6 +22,7 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             import { createRoot } from 'react-dom/client';
             import { MemoryRouter, Route, Routes } from 'react-router-dom';
             import Rankings from './src/pages/Rankings.jsx';
+            import Broll from './src/pages/Broll.jsx';
             import FederationPage from './src/pages/FederationPage.jsx';
             import Players from './src/pages/Players.jsx';
 
@@ -29,6 +30,7 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             window.mode = initialMode;
             window.editionCalls = [];
             window.nativeEditionCalls = [];
+            window.circuitEditionCalls = [];
             window.providerCalls = [];
             window.profileFilters = [];
             const federations = [
@@ -52,6 +54,20 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
                     RankedinId:'R99911',Participant:{Id:11},ParticipantPoints:{Points:100},ParticipantUrl:'/en/player/R99911'}]}) };
             };
             window.fixtureClient = { auth:{getSession:async()=>({data:{session:null}})}, rpc(name,args) {
+                if (name === 'get_public_native_circuit_ranking_edition') {
+                    window.circuitEditionCalls.push([args.p_category,args.p_take]);
+                    const rows = args.p_category === 'broll-men' ? nativeMen.slice(0,3)
+                        : args.p_category === 'broll-women' ? []
+                        : [{playerId:'142',name:'Grand Tour '+args.p_category.split('-').at(-1),rank:1,points:411,change:null}];
+                    const response = window.mode === 'native-circuit-error' && args.p_category === 'broll-men'
+                        ? {data:null,error:{code:'42501'}}
+                        : window.mode.startsWith('native-circuit') ? {data:{category:args.p_category,edition:'2026-12-02',
+                            verifiedAt:'2026-12-02T13:00:00+00:00',sourceCount:rows.length,rows:rows.slice(0,args.p_take)},error:null}
+                            : {data:null,error:{code:'PGRST202'}};
+                    const request = Promise.resolve(response);
+                    request.abortSignal = () => request;
+                    return request;
+                }
                 if (name === 'get_public_native_sapa_main_ranking_edition') {
                     window.nativeEditionCalls.push([name,args]);
                     const rows = args.p_category === 'men' ? nativeMen : nativeWomen;
@@ -91,6 +107,7 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             }};
             createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={[path]}><Routes>
                 <Route path="/rankings" element={<Rankings/>} />
+                <Route path="/tournaments/broll" element={<Broll/>} />
                 <Route path="/federations/:slug" element={<FederationPage/>} />
                 <Route path="/players" element={<Players/>} />
             </Routes></MemoryRouter>);
@@ -99,7 +116,7 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
         loader: { '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
         define: { 'import.meta.env': '{}' },
         plugins: [{ name: 'ranking-edition-fixture', setup(builder) {
-            builder.onResolve({ filter: /(?:\/supabaseClient|framer-motion|react-helmet-async|RankingDetailsModal|\/PlayerModal)$/ }, args =>
+            builder.onResolve({ filter: /(?:\/supabaseClient|framer-motion|react-helmet-async|RankingDetailsModal|\/PlayerModal|\/Navbar)$/ }, args =>
                 ({ path: args.path, namespace: 'fixture' }));
             builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
                 loader: 'jsx', resolveDir: process.cwd(), contents: path.endsWith('supabaseClient')
@@ -109,6 +126,7 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
                             button:({initial,animate,transition,...props})=><button {...props}/>};
                             export const AnimatePresence=({children})=>children;`
                         : path === 'react-helmet-async' ? 'export const Helmet=()=>null;'
+                            : path.endsWith('/Navbar') ? 'export default function Navbar(){return null;}'
                             : path.endsWith('/PlayerModal') ? 'export default ({player})=><output>Opened 4M player {player.id}</output>;'
                             : `export default ({player,playerRecord,onClose})=><div role="dialog">Local profile {playerRecord?.id}
                                 <a href={player.rankedinProfile}>RankedIn profile</a><button onClick={onClose}>Close profile</button></div>;`,
@@ -270,4 +288,38 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             assert.deepEqual(await providerReads(page), []);
         });
     });
+
+    await t.test('the rankings selector reads all five Grand Tour categories from 4M', () => withPage('/rankings', 'native-circuits', async page => {
+        await edition(page, 'body', '2026-11-30');
+        await selectOrg(page, '16482');
+        await edition(page, 'body', '2026-12-02');
+        await text(page, 'tbody tr', 'Grand Tour 35');
+        await button(page, 'button', 'Men Over 55');
+        await text(page, 'tbody tr', 'Grand Tour 55');
+        assert.deepEqual(await page.evaluate(() => window.circuitEditionCalls), [35,40,45,50,55].map(age => [`grand-tour-men-${age}`,10000]));
+        assert.deepEqual(await providerReads(page), []);
+    }));
+
+    await t.test('Broll publishes the edition date, opens the requested player, and respects an empty category', () => withPage('/tournaments/broll', 'native-circuits', async page => {
+        await edition(page, 'body', '2026-12-02');
+        assert.deepEqual(await page.$$eval('button:has(h4)', cards => cards.map(card => card.firstElementChild.firstElementChild.textContent.trim())), ['2','2','4']);
+        await button(page, 'button', 'Women');
+        await text(page, 'tbody tr', 'No ranked players found.');
+        await button(page, 'button', 'Men');
+        await page.type('input[placeholder="Search player name..."]', 'Same Name');
+        const links = await page.$$('tbody button');
+        assert.equal(links.length, 2);
+        await links[1].focus();
+        await page.keyboard.press('Enter');
+        await text(page, 'output', `Opened 4M player ${exactBigintPlayer}`);
+        assert.deepEqual(await page.evaluate(() => window.circuitEditionCalls), [['broll-men',10000],['broll-women',10000]]);
+        assert.deepEqual(await providerReads(page), []);
+    }));
+
+    await t.test('Broll withholds old standings if an existing 4M circuit lookup fails', () => withPage('/tournaments/broll', 'native-circuit-error', async page => {
+        await text(page, 'tbody tr', 'Rankings unavailable right now.');
+        await button(page, 'button', 'Women');
+        await edition(page, 'body', '2026-12-02');
+        assert.deepEqual(await providerReads(page), []);
+    }));
 });

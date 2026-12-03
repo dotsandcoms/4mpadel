@@ -95,12 +95,18 @@ test('the exact missing-RPC error keeps installed compatibility and other organi
   return { ok: true, json: async () => fixture };
  }, undefined, async (name, args) => {
   rpcCalls.push([name, args.p_category]);
-  return { data: null, error: { code: '42883' } };
+  if (args.p_category === 'broll-men') return { data: null, error: null };
+  return { data: null, error: { code: '42883', message: `function public.${name}(text, integer) does not exist` } };
  });
  await api.fetchRankings(15809, api.categoriesFor(15809)[1]);
  await api.fetchRankings(16317, api.categoriesFor(16317)[0]);
  await api.fetchRankings(16482, api.categoriesFor(16482)[4]);
- assert.deepEqual(rpcCalls, [['get_public_native_sapa_main_ranking_edition', 'women'], ['get_public_sapa_main_ranking_edition', 'women']]);
+ assert.deepEqual(rpcCalls, [
+  ['get_public_native_sapa_main_ranking_edition', 'women'],
+  ['get_public_sapa_main_ranking_edition', 'women'],
+  ['get_public_native_circuit_ranking_edition', 'broll-men'],
+  ['get_public_native_circuit_ranking_edition', 'grand-tour-men-55'],
+ ]);
  assert.match(urls[0], /rankingId=15809&rankingType=4&ageGroup=83/);
  assert.match(urls[1], /rankingId=16317&rankingType=3&ageGroup=82/);
  assert.match(urls[2], /rankingId=16482&rankingType=3&ageGroup=6/);
@@ -146,6 +152,194 @@ test('profile and Home use the exact native standing and retain covered absence'
  assert.equal(unranked.edition, edition);
  assert.equal(unranked.row, null);
  await assert.rejects(withRow({ ...nativeRow, playerId: '104' }).fetchNativeSapaPlayerStanding({ id: 41 }), /Invalid/i);
+});
+
+test('all seven circuit boards request their exact published scope with RankedIn offline', async () => {
+ const { NATIVE_CIRCUIT_RANKINGS, nativeCircuitRankingCategory, nativeSapaSeedCategory } = editionModule;
+ const circuitKeys = ['broll-men', 'broll-women', 'grand-tour-men-35', 'grand-tour-men-40', 'grand-tour-men-45', 'grand-tour-men-50', 'grand-tour-men-55'];
+ const calls = [];
+ const playerId = '9007199254740993';
+ const row = { playerId, name: 'Same name', rank: 2, points: 312.75, change: 0 };
+ const largeEdition = [row, ...Array.from({ length: 1000 }, (_, index) => ({
+  playerId: String(index + 1), name: `Player ${index + 1}`, rank: index + 3, points: 20, change: null,
+ }))];
+ const api = load(null, async () => assert.fail('RankedIn must not be contacted'), undefined, async (name, args) => {
+  calls.push([name, args.p_category, args.p_take]);
+  const rows = args.p_category === 'grand-tour-men-55' ? [] : args.p_category === 'broll-men' ? largeEdition : [row];
+  return { data: makeEdition(args.p_category, rows), error: null };
+ });
+ for (const category of circuitKeys) {
+  const { rankingId, rankingType, ageGroup } = NATIVE_CIRCUIT_RANKINGS[category];
+  assert.equal(nativeCircuitRankingCategory(rankingId, String(rankingType), String(ageGroup)), category);
+  const appCategory = api.categoriesFor(rankingId).find(item => item.type === rankingType && item.age === ageGroup);
+  assert.ok(appCategory, `App category missing for ${category}`);
+  const board = await api.fetchRankingBoard(rankingId, appCategory);
+  assert.equal(board.source, '4m');
+  assert.equal(board.edition, '2026-11-30');
+  assert.equal(nativeSapaSeedCategory(`fourm:${category}`), null);
+  if (category === 'grand-tour-men-55') {
+   assert.equal(board.rows.length, 0);
+   continue;
+  }
+  if (category === 'broll-men') assert.equal(board.rows.length, 1001);
+  const [ranked] = api.attachRankingProfiles(board.rows, [{ id: '32', name: row.name }, { id: playerId, name: 'Exact ID' }]);
+  assert.equal(ranked.localPlayerId, playerId);
+  assert.equal(ranked.profile.name, 'Exact ID');
+  assert.equal(ranked.rank, 2);
+  assert.equal(ranked.points, 312.75);
+  assert.equal(ranked.changeKnown, true);
+  assert.equal(ranked.rankedinId, undefined);
+  assert.equal(ranked.participantId, '');
+ }
+ assert.deepEqual(calls, circuitKeys.map(category => ['get_public_native_circuit_ranking_edition', category, 10000]));
+});
+
+test('the app leaderboard opens the exact 4M player Rankings tab for a published circuit row', async () => {
+ const date = '2026-11-30', playerId = '9007199254740993';
+ const row = { playerId, name: 'Circuit player', rank: 1, points: 312.75, change: 0 };
+ const api = load(null, async () => assert.fail('no provider during board navigation'), undefined, async (_name, args) => ({
+  data: makeEdition(args.p_category, args.p_category === 'broll-men' ? [row] : []), error: null,
+ }));
+ const values = [], dependencies = [], navigation = [];
+ let cursor, effectCursor, effects;
+ const elements = (...names) => Object.fromEntries(names.map(name => [name, name]));
+ const node = (type, props) => ({ type, props });
+ const modules = {
+  react: {
+   useState(initial) { const index = cursor++; if (!(index in values)) values[index] = initial; return [values[index], next => { values[index] = typeof next === 'function' ? next(values[index]) : next; }]; },
+   useRef(initial) { const index = cursor++; return values[index] ??= { current: initial }; },
+   useMemo: compute => compute(),
+   useEffect(effect, deps) {
+    const index = effectCursor++;
+    if (!dependencies[index] || deps.some((value, i) => dependencies[index][i] !== value)) effects.push(effect);
+    dependencies[index] = deps;
+   },
+  },
+  'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+  'react-native': elements('View', 'TextInput', 'Pressable', 'FlatList', 'ScrollView', 'ActivityIndicator', 'Modal'),
+  'expo-image': elements('Image'),
+  'expo-router': { useRouter: () => ({ push: page => navigation.push(page) }) },
+  'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+  '@/lib/analytics': { trackEvent() {} },
+  '@/hooks/use-analytics-search': { useAnalyticsSearch() {} },
+  '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
+  '@/components/events/website-ui': { ...elements('EventIcon', 'WebsiteHeader'), EventText: 'Text' },
+  '@/components/rankings/local-ranking-row': elements('LocalRankingRow'),
+  '@/components/rankings/ranking-details': elements('RankingDetails'),
+  '@/components/players/local-follow-button': elements('LocalFollowButton'),
+  '@/theme/tokens': {},
+  '@/lib/rankings': { ...api, fetchRankingProfiles: async () => [] },
+ };
+ const exports = {};
+ const file = 'src/components/rankings/local-rankings.tsx';
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+  fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+ }).outputText, { exports, AbortController, require: name => modules[name] ?? {} });
+ const render = () => {
+  cursor = 0; effectCursor = 0; effects = [];
+  const tree = exports.LocalRankings({});
+  effects.forEach(effect => effect());
+  return tree;
+ };
+ function find(tree, predicate) {
+  if (!tree || typeof tree !== 'object') return undefined;
+  if (Array.isArray(tree)) return tree.map(item => find(item, predicate)).find(Boolean);
+  return predicate(tree) ? tree : find(tree.props?.children, predicate);
+ }
+ const childText = tree => [tree?.props?.children].flat(Infinity).filter(value => typeof value === 'string').join('');
+ const flatList = tree => find(tree, element => element.type === 'FlatList');
+ let tree = render();
+ find(flatList(tree).props.ListHeaderComponent, element => element.props?.accessibilityLabel === 'Select ranking organisation').props.onPress();
+ tree = render();
+ const chosen = find(tree, element => element.type === 'Pressable'
+  && find(element, child => child.type === 'Text' && childText(child) === 'Official Broll Pro Tour Rankings'));
+ chosen.props.onPress();
+ render();
+ await new Promise(resolve => setImmediate(resolve));
+ tree = render();
+ const list = flatList(tree);
+ assert.ok(find(list.props.ListHeaderComponent, element => childText(element) === `Published by 4M · ${date}`));
+ const item = list.props.data[0];
+ assert.equal(item.points, row.points);
+ list.props.renderItem({ item }).props.onPress();
+ assert.deepEqual(JSON.parse(JSON.stringify(navigation)), [{ pathname: '/players/[id]', params: { id: playerId, section: 'rankings' } }]);
+ assert.equal(find(render(), element => element.type === 'RankingDetails'), undefined);
+});
+
+test('circuit board errors cannot reopen a legacy leaderboard for a published scope', async () => {
+ const rejected = [
+  [{ data: null, error: { code: '57014' } }, /Could not read/],
+  [{ data: null, error: { code: '42883', message: 'function private.get_public_native_circuit_ranking_edition() does not exist' } }, /Could not read/],
+  [{ data: null, error: { code: '42883', message: 'function public.internal_ranking_step(text) does not exist' } }, /Could not read/],
+  [{ data: makeEdition('broll-women', []), error: null }, /Invalid circuit ranking edition/],
+  [{ data: { ...makeEdition('broll-men', []), sourceCount: 1 }, error: null }, /Invalid circuit ranking edition/],
+ ];
+ for (const [response, expected] of rejected) {
+  let providerCalls = 0;
+  const api = load(null, async () => { providerCalls++; return { ok: true, json: async () => fixture }; }, undefined, async () => response);
+  await assert.rejects(api.fetchRankingBoard(16317, api.categoriesFor(16317)[0]), expected);
+  assert.equal(providerCalls, 0);
+ }
+ const api = load(null, async () => assert.fail('provider call'), undefined, async () => assert.fail('aborted RPC call'));
+ await assert.rejects(api.fetchRankingBoard(16317, api.categoriesFor(16317)[0], { aborted: true }), /cancelled/);
+});
+
+test('the exact native circuit profile replaces covered totals and keeps saved results off RankedIn', async () => {
+ const unconfigured = Object.fromEntries(Object.keys(editionModule.NATIVE_CIRCUIT_RANKINGS).map(key => [key, null]));
+ const playerId = '9007199254740993';
+ const row = { playerId, name: 'Exact person', rank: 2, points: 312.75, change: null };
+ const edition = '2026-11-30';
+ const data = { ...unconfigured, 'broll-men': { edition, row }, 'grand-tour-men-35': { edition, row: null } };
+ const savedWin = { name: 'Old Gold event', date: '02/05/2026', place: '1', class: 'Men', points: 20, eventId: '55' };
+ const olderWin = { ...savedWin, name: 'Older Gold event', eventId: '56' };
+ const stored = [
+  { ranking_id: 16317, ranking_type: 3, age_group_id: 82, rank: 88, points: 80, ranking_participant_id: '321', details: [savedWin] },
+  { org: 'SA Grand Tour', age_group: 'Men Over 35', match_type: 'Men-Doubles', rank: 66, points: 60, details: [savedWin] },
+  { org: 'SA Grand Tour', age_group: 'Men Over 40', match_type: 'Doubles', rank: 55 },
+  { org: 'SAPA', age_group: 'Men-Main', match_type: 'Doubles', rank: 44 },
+ ];
+ const archiveCalls = [];
+ const api = load(null, async () => assert.fail('covered circuit history must never be read live'), { data: [] }, async (name, args) => {
+  assert.equal(name, 'get_public_native_circuit_ranking_player');
+  assert.equal(args.p_player_id, playerId);
+  return { data, error: null };
+ }, async scope => { archiveCalls.push({ ...scope }); return { allResults: [olderWin] }; });
+ const published = await api.fetchNativeCircuitPlayerStandings(playerId);
+ const { standings, legacy, archived } = api.projectCircuitPlayerRankings(stored, published);
+ assert.deepEqual(Array.from(standings, entry => [entry.category, entry.edition, entry.row?.points]), [
+  ['broll-men', edition, row.points], ['grand-tour-men-35', edition, undefined],
+ ]);
+ assert.deepEqual(Array.from(legacy), stored.slice(2));
+ assert.deepEqual(Array.from(archived), stored.slice(0, 2));
+ assert.deepEqual(Array.from(api.projectCircuitPlayerRankings(stored, undefined).legacy), [stored[3]]);
+ const trophies = await api.fetchTournamentWins({ rankedinId: 'R000000333', profile: { id: playerId } }, undefined, archived);
+ assert.deepEqual(Array.from(trophies[0].events, event => event.name), [olderWin.name, savedWin.name]);
+ assert.deepEqual(archiveCalls, [{ providerId: 'R000000333', participantId: '321', organisationId: '16317', ageGroup: 82, rankingType: 3, playerId }]);
+});
+
+test('circuit profile refuses foreign identities or partial receipts and supports an older RPC deployment', async () => {
+ const key = 'broll-men';
+ const allKeys = Object.fromEntries(Object.keys(editionModule.NATIVE_CIRCUIT_RANKINGS).map(scope => [scope, null]));
+ const row = { playerId: '52', name: 'Different player', rank: 1, points: 90, change: null };
+ for (const data of [
+  { ...allKeys, [key]: { edition: '2026-11-30', row } },
+  { [key]: null },
+  null,
+ ]) {
+  const api = load(null, null, undefined, async () => ({ data, error: null }));
+  await assert.rejects(api.fetchNativeCircuitPlayerStandings('51'), /Invalid circuit ranking player response/);
+ }
+ const api = load(null, null, undefined, async () => ({ data: null, error: { code: 'PGRST202' } }));
+ const published = await api.fetchNativeCircuitPlayerStandings('51');
+ assert.deepEqual({ ...published }, allKeys);
+ const legacy = { org: 'Broll Pro Tour', age_group: 'Men-Main', match_type: 'Men-Doubles', rank: 55 };
+ assert.deepEqual(Array.from(api.projectCircuitPlayerRankings([legacy], published).legacy), [legacy]);
+ const scope = editionModule.nativeCircuitRankingCategoryFromStoredRanking;
+ assert.equal(scope(legacy), key);
+ assert.equal(scope({ ...legacy, match_type: 'Men-Singles' }), null);
+ assert.equal(scope({ ...legacy, ranking_id: 15809 }), null);
+ assert.equal(scope({ ...legacy, age_group: 'Men Over 35' }), null);
+ assert.equal(scope({ org: 'SA Grand Tour', age_group: 'Men Over 40', match_type: 'Women-Doubles' }), null);
 });
 
 const pointPayload = rows => ({ ParticipantWithPoints: { EventPoints: { Payload: rows } } });

@@ -7,6 +7,18 @@ export const SAPA_MAIN_RANKINGS = {
 
 export type SapaMainRankingCategory = keyof typeof SAPA_MAIN_RANKINGS;
 
+export const NATIVE_CIRCUIT_RANKINGS = {
+ 'broll-men': { rankingId: 16317, rankingType: 3, ageGroup: 82, organisation: 'Broll Pro Tour', label: 'Men' },
+ 'broll-women': { rankingId: 16317, rankingType: 4, ageGroup: 83, organisation: 'Broll Pro Tour', label: 'Women' },
+ 'grand-tour-men-35': { rankingId: 16482, rankingType: 3, ageGroup: 2, organisation: 'SA Grand Tour', label: 'Men Over 35' },
+ 'grand-tour-men-40': { rankingId: 16482, rankingType: 3, ageGroup: 3, organisation: 'SA Grand Tour', label: 'Men Over 40' },
+ 'grand-tour-men-45': { rankingId: 16482, rankingType: 3, ageGroup: 4, organisation: 'SA Grand Tour', label: 'Men Over 45' },
+ 'grand-tour-men-50': { rankingId: 16482, rankingType: 3, ageGroup: 5, organisation: 'SA Grand Tour', label: 'Men Over 50' },
+ 'grand-tour-men-55': { rankingId: 16482, rankingType: 3, ageGroup: 6, organisation: 'SA Grand Tour', label: 'Men Over 55' },
+} as const;
+export type NativeCircuitRankingCategory = keyof typeof NATIVE_CIRCUIT_RANKINGS;
+const circuitCategories = Object.keys(NATIVE_CIRCUIT_RANKINGS) as NativeCircuitRankingCategory[];
+
 export const NATIVE_SAPA_SEED_SOURCES = {
  'fourm:sapa-main:men': 'men',
  'fourm:sapa-main:women': 'women',
@@ -44,10 +56,12 @@ export type NativeSapaMainRankingEdition = Omit<SapaMainRankingEdition, 'rows'> 
  rows: NativeSapaMainRankingRow[];
 };
 
-type NativeSapaMainPlayerEdition = { edition: string; row: NativeSapaMainRankingRow | null };
-export type NativeSapaMainRankingPlayer = Record<SapaMainRankingCategory, NativeSapaMainPlayerEdition | null>;
+type NativeRankingPlayerEdition = { edition: string; row: NativeSapaMainRankingRow | null };
+export type NativeSapaMainRankingPlayer = Record<SapaMainRankingCategory, NativeRankingPlayerEdition | null>;
+export type NativeCircuitRankingEdition = Omit<NativeSapaMainRankingEdition, 'category'> & { category: NativeCircuitRankingCategory };
+export type NativeCircuitRankingPlayer = Record<NativeCircuitRankingCategory, NativeRankingPlayerEdition | null>;
 
-type RankingRequest = PromiseLike<{ data: unknown; error: { code?: string } | null }> & {
+type RankingRequest = PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }> & {
  abortSignal?: (signal: AbortSignal) => RankingRequest;
 };
 
@@ -70,6 +84,15 @@ type NativePlayerClient = {
   functionName: 'get_public_native_sapa_main_ranking_player',
   args: { p_player_id: string },
  ) => RankingRequest;
+};
+
+const CIRCUIT_EDITION_RPC = 'get_public_native_circuit_ranking_edition';
+const CIRCUIT_PLAYER_RPC = 'get_public_native_circuit_ranking_player';
+type NativeCircuitEditionClient = {
+ rpc: (functionName: typeof CIRCUIT_EDITION_RPC, args: { p_category: NativeCircuitRankingCategory; p_take: number }) => RankingRequest;
+};
+type NativeCircuitPlayerClient = {
+ rpc: (functionName: typeof CIRCUIT_PLAYER_RPC, args: { p_player_id: string }) => RankingRequest;
 };
 
 type PlayerClient = {
@@ -97,6 +120,50 @@ export function sapaMainRankingCategory(
  if (type === SAPA_MAIN_RANKINGS.men.rankingType && age === SAPA_MAIN_RANKINGS.men.ageGroup) return 'men';
  if (type === SAPA_MAIN_RANKINGS.women.rankingType && age === SAPA_MAIN_RANKINGS.women.ageGroup) return 'women';
  return null;
+}
+
+export function nativeCircuitRankingCategory(
+ rankingId: number | string | null | undefined,
+ rankingType: number | string | null | undefined,
+ ageGroup: number | string | null | undefined,
+): NativeCircuitRankingCategory | null {
+ const id = Number(rankingId);
+ const type = Number(rankingType);
+ const age = Number(ageGroup);
+ return circuitCategories.find(category => {
+  const circuit = NATIVE_CIRCUIT_RANKINGS[category];
+  return circuit.rankingId === id && circuit.rankingType === type && circuit.ageGroup === age;
+ }) ?? null;
+}
+
+/** Read a stored circuit scope from its IDs or the labels used by older doubles imports. */
+export function nativeCircuitRankingCategoryFromStoredRanking(ranking: unknown): NativeCircuitRankingCategory | null {
+ const row = asRecord(ranking);
+ if (!row) return null;
+ const { ranking_id, ranking_type, age_group_id } = row;
+ const organisation = normalizedRankingLabel(row.org);
+ const ageLabel = normalizedRankingLabel(row.age_group ?? row.division);
+ const match = normalizedRankingLabel(row.match_type);
+ const exact = nativeCircuitRankingCategory(rankingIdValue(ranking_id), rankingIdValue(ranking_type), rankingIdValue(age_group_id));
+ if (exact) return /\bsingles?\b/.test(match) ? null : exact;
+
+ return circuitCategories.find(category => {
+  const circuit = NATIVE_CIRCUIT_RANKINGS[category];
+  const gender = circuit.rankingType === 4 ? 'women' : 'men';
+  const standardAge = category.startsWith('broll-') ? `${gender} main` : normalizedRankingLabel(circuit.label);
+  const isDoubles = match === 'doubles' || match === `${gender} doubles`;
+  return (ranking_id == null ? organisation === normalizedRankingLabel(circuit.organisation) : Number(rankingIdValue(ranking_id)) === circuit.rankingId)
+   && (ranking_type == null ? isDoubles : Number(rankingIdValue(ranking_type)) === circuit.rankingType && (!match || isDoubles))
+   && (age_group_id == null ? ageLabel === standardAge : Number(rankingIdValue(age_group_id)) === circuit.ageGroup);
+ }) ?? null;
+}
+
+function normalizedRankingLabel(value: unknown) {
+ return typeof value === 'string' ? value.trim().toLowerCase().replace(/[\s-]+/g, ' ') : '';
+}
+
+function rankingIdValue(value: unknown) {
+ return typeof value === 'string' || typeof value === 'number' ? value : null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -144,18 +211,18 @@ function normalizeSapaMainRankingRow(value: unknown): SapaMainRankingRow {
  return { providerId, participantId, ...normalizeRankingFields(row) };
 }
 
-function normalizeNativeSapaMainRankingRow(value: unknown): NativeSapaMainRankingRow {
+function normalizeNativeRankingRow(value: unknown, label: string): NativeSapaMainRankingRow {
  const row = asRecord(value);
- if (!row || !isRankingIdentity(row.playerId)) throw new Error('Invalid SAPA Main ranking row.');
- return { playerId: row.playerId, ...normalizeRankingFields(row) };
+ if (!row || !isRankingIdentity(row.playerId)) throw new Error(`Invalid ${label} ranking row.`);
+ return { playerId: row.playerId, ...normalizeRankingFields(row, label) };
 }
 
-function normalizeRankingFields({ name, rank, points, change }: Record<string, unknown>) {
+function normalizeRankingFields({ name, rank, points, change }: Record<string, unknown>, label = 'SAPA Main') {
  if (typeof name !== 'string' || !name.trim() || [...name.trim()].length > 300
    || typeof rank !== 'number' || !Number.isInteger(rank) || rank < 1 || rank > 2147483647
    || typeof points !== 'number' || !Number.isFinite(points) || points < 0
    || (change !== null && (typeof change !== 'number' || !Number.isInteger(change) || change < -2147483648 || change > 2147483647))) {
-  throw new Error('Invalid SAPA Main ranking row.');
+  throw new Error(`Invalid ${label} ranking row.`);
  }
  return { name: name.trim(), rank, points, change };
 }
@@ -167,11 +234,12 @@ async function readRankingResponse(request: RankingRequest, signal?: AbortSignal
  return data;
 }
 
-function rankingEditionFields(
+function rankingEditionFields<Category extends string>(
  data: unknown,
- category: SapaMainRankingCategory,
+ category: Category,
  take: number,
  minimumCount: number,
+ label = 'SAPA Main',
 ) {
  const snapshot = asRecord(data);
  if (!snapshot || snapshot.category !== category || !isSapaRankingDate(snapshot.edition)
@@ -179,7 +247,7 @@ function rankingEditionFields(
    || typeof snapshot.sourceCount !== 'number' || !Number.isSafeInteger(snapshot.sourceCount)
    || snapshot.sourceCount < minimumCount || snapshot.sourceCount > SAPA_MAIN_RANKING_LIMIT
    || !Array.isArray(snapshot.rows) || snapshot.rows.length !== Math.min(take, snapshot.sourceCount)) {
-  throw new Error('Invalid SAPA Main ranking edition.');
+  throw new Error(`Invalid ${label} ranking edition.`);
  }
  return {
   category,
@@ -190,9 +258,9 @@ function rankingEditionFields(
  };
 }
 
-function validateEditionRequest(take: number) {
+function validateEditionRequest(take: number, label = 'SAPA Main') {
  if (!Number.isSafeInteger(take) || take < 1 || take > SAPA_MAIN_RANKING_LIMIT) {
-  throw new Error('Invalid SAPA Main rankings request.');
+  throw new Error(`Invalid ${label} rankings request.`);
  }
 }
 
@@ -235,19 +303,22 @@ export async function readNativeSapaMainRankingEdition(
  checkRankingRequest(signal);
  if (data === null) return null;
  const edition = rankingEditionFields(data, category, take, 0);
+ return { ...edition, rows: normalizeNativeRankingRows(edition.rows, 'SAPA Main') };
+}
+
+function normalizeNativeRankingRows(values: unknown[], label: string): NativeSapaMainRankingRow[] {
  const playerIds = new Set<string>();
  let previousRank = 1;
  // A player can cease to be public after publication. The remaining rows keep their published ranks.
- const rows = edition.rows.map(value => {
-  const row = normalizeNativeSapaMainRankingRow(value);
+ return values.map(value => {
+  const row = normalizeNativeRankingRow(value, label);
   if (row.rank < previousRank || playerIds.has(row.playerId)) {
-   throw new Error('Invalid SAPA Main ranking order or identity.');
+   throw new Error(`Invalid ${label} ranking order or identity.`);
   }
   playerIds.add(row.playerId);
   previousRank = row.rank;
   return row;
  });
- return { ...edition, rows };
 }
 
 export async function readNativeSapaMainRankingPlayer(
@@ -267,15 +338,72 @@ export async function readNativeSapaMainRankingPlayer(
  checkRankingRequest(signal);
  const snapshot = asRecord(data);
  if (!snapshot) throw new Error('Invalid SAPA Main ranking player response.');
- const parseEdition = (value: unknown) => {
-  if (value === null) return null;
-  const edition = asRecord(value);
-  if (!edition || !isSapaRankingDate(edition.edition)) throw new Error('Invalid SAPA Main ranking player response.');
-  const row = edition.row === null ? null : normalizeNativeSapaMainRankingRow(edition.row);
-  if (row && row.playerId !== playerId) throw new Error('Invalid SAPA Main ranking player response.');
-  return { edition: edition.edition, row };
+ return {
+  men: normalizeNativePlayerEdition(snapshot.men, playerId, 'SAPA Main'),
+  women: normalizeNativePlayerEdition(snapshot.women, playerId, 'SAPA Main'),
  };
- return { men: parseEdition(snapshot.men), women: parseEdition(snapshot.women) };
+}
+
+function normalizeNativePlayerEdition(value: unknown, playerId: string, label: string): NativeRankingPlayerEdition | null {
+ if (value === null) return null;
+ const edition = asRecord(value);
+ if (!edition || !isSapaRankingDate(edition.edition)) throw new Error(`Invalid ${label} ranking player response.`);
+ const row = edition.row === null ? null : normalizeNativeRankingRow(edition.row, label);
+ if (row && row.playerId !== playerId) throw new Error(`Invalid ${label} ranking player response.`);
+ return { edition: edition.edition, row };
+}
+
+const CIRCUIT_RPC_UNAVAILABLE = Symbol();
+
+async function readCircuitRankingResponse(
+ request: RankingRequest,
+ routine: typeof CIRCUIT_EDITION_RPC | typeof CIRCUIT_PLAYER_RPC,
+ signal?: AbortSignal,
+) {
+ const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);
+ checkRankingRequest(signal);
+ if (error) {
+  const missingRoutine = new RegExp(`^function (?:public\\.)?${routine}\\([^)]*\\) does not exist\\.?$`);
+  if (error.code === 'PGRST202' || (error.code === '42883' && missingRoutine.test(error.message ?? ''))) {
+   return CIRCUIT_RPC_UNAVAILABLE;
+  }
+  throw new Error('Could not read the published circuit rankings.');
+ }
+ return data;
+}
+
+export async function readNativeCircuitRankingEdition(
+ client: NativeCircuitEditionClient,
+ category: NativeCircuitRankingCategory,
+ take: number,
+ signal?: AbortSignal,
+): Promise<NativeCircuitRankingEdition | null> {
+ validateEditionRequest(take, 'circuit');
+ if (!Object.hasOwn(NATIVE_CIRCUIT_RANKINGS, category)) throw new Error('Invalid circuit rankings request.');
+ checkRankingRequest(signal);
+ const data = await readCircuitRankingResponse(client.rpc(CIRCUIT_EDITION_RPC, {
+  p_category: category, p_take: take,
+ }), CIRCUIT_EDITION_RPC, signal);
+ if (data === CIRCUIT_RPC_UNAVAILABLE || data === null) return null;
+ const edition = rankingEditionFields(data, category, take, 0, 'circuit');
+ return { ...edition, rows: normalizeNativeRankingRows(edition.rows, 'circuit') };
+}
+
+export async function readNativeCircuitRankingPlayer(
+ client: NativeCircuitPlayerClient,
+ playerId: string,
+ signal?: AbortSignal,
+): Promise<NativeCircuitRankingPlayer> {
+ if (!isRankingIdentity(playerId)) throw new Error('Invalid circuit ranking player request.');
+ checkRankingRequest(signal);
+ const data = await readCircuitRankingResponse(client.rpc(CIRCUIT_PLAYER_RPC, {
+  p_player_id: playerId,
+ }), CIRCUIT_PLAYER_RPC, signal);
+ const snapshot = asRecord(data);
+ if (data !== CIRCUIT_RPC_UNAVAILABLE && !snapshot) throw new Error('Invalid circuit ranking player response.');
+ return Object.fromEntries(circuitCategories.map(category => [
+  category, snapshot ? normalizeNativePlayerEdition(snapshot[category], playerId, 'circuit') : null,
+ ])) as NativeCircuitRankingPlayer;
 }
 
 export async function readSapaMainRankingPlayer(

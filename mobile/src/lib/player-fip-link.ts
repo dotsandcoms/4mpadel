@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 import type { PlayerFipLink } from './player-hub';
 import type { ProPlayer } from './pro-padel';
 
-export async function fetchMyFipLink(localPlayerId: number): Promise<PlayerFipLink | null> {
+export async function fetchMyFipLink(localPlayerId: number | string): Promise<PlayerFipLink | null> {
   const { data, error } = await supabase.from('player_fip_links')
     .select('local_player_id,fip_player_id,fip_profile_url,fip_player_name,fip_category,fip_rank,fip_points,fip_nationality,fip_photo_url,fip_hand,fip_side,status')
     .eq('local_player_id', localPlayerId).maybeSingle();

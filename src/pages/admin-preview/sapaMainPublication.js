@@ -1,7 +1,20 @@
 import Papa from 'papaparse';
+import { NATIVE_CIRCUIT_RANKINGS } from '../../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import { verifyEntityAccess } from './organisationFederationData.js';
 
-export const sapaMainCategories = { men: 'Men', women: 'Women' };
+const sapaMainCategories = [['men', 'Men'], ['women', 'Women']];
+const circuitCategories = Object.entries(NATIVE_CIRCUIT_RANKINGS);
+const circuitCategoryIds = circuitCategories.map(([category]) => category);
+export const rankingPublicationGroups = [
+  { label: 'SAPA Main', categories: sapaMainCategories },
+  ...['Broll Pro Tour', 'SA Grand Tour'].map(organisation => ({
+    label: organisation,
+    categories: circuitCategories.filter(([, item]) => item.organisation === organisation)
+      .map(([category, item]) => [category, item.label]),
+  })),
+];
+export const rankingPublicationLabels = Object.fromEntries(rankingPublicationGroups.flatMap(group =>
+  group.categories.map(([category, label]) => [category, `${group.label} · ${label}`])));
 export const standingsCsvLimit = 1_000_000;
 
 const standingsColumns = ['playerId', 'rank', 'points'];
@@ -63,11 +76,25 @@ function isReceipt(data, category) {
 
 const matchesEdition = (data, payload) => isReceipt(data, payload.p_category) && data.edition === payload.p_edition
   && data.reference === payload.p_reference && data.sourceCount === payload.p_rows.length;
+const isPublishedReceipt = (data, category) => isReceipt(data, category) && typeof data.publishedAt === 'string';
+
+function readPublicationStatus(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const configuredCircuits = circuitCategoryIds.filter(category => Object.hasOwn(data, category));
+  // Earlier deployments expose only the two SAPA Main categories. Treat the new contract as a unit.
+  if (configuredCircuits.length && configuredCircuits.length !== circuitCategoryIds.length) return null;
+  const categories = [...sapaMainCategories.map(([category]) => category), ...configuredCircuits];
+  if (!categories.every(category => data[category] === null || isPublishedReceipt(data[category], category))) return null;
+  return Object.fromEntries(categories.map(category => [category, data[category]]));
+}
 
 export async function requestSapaMainPublication(client, context, action, payload) {
-  if (context.scopeId !== 'all') throw new Error('Switch to All 4M Padel to manage SAPA Main editions.');
+  if (context.scopeId !== 'all') throw new Error('Switch to All 4M Padel to manage ranking editions.');
   const access = await verifyEntityAccess(client, 'federations', context);
   if (!access.superAdmin || !context.isCurrent()) throw new Error('Current platform super-admin access is required.');
+  if (action !== 'status' && !Object.hasOwn(rankingPublicationLabels, payload?.p_category)) {
+    throw new Error('Choose a supported ranking category.');
+  }
   const method = {
     status: 'get_admin_native_sapa_main_status',
     review: 'review_native_sapa_main_ranking_edition',
@@ -75,13 +102,15 @@ export async function requestSapaMainPublication(client, context, action, payloa
   }[action];
   const request = client.rpc(method, payload);
   const { data, error } = await (typeof request.abortSignal === 'function' ? request.abortSignal(context.signal) : request);
-  if (!context.isCurrent()) throw new Error('The workspace changed. Open SAPA Main rankings again.');
+  if (!context.isCurrent()) throw new Error('The workspace changed. Open Ranking editions again.');
   if (error) {
-    if (issueUnavailable.has(error.code)) throw new Error('SAPA Main publication is unavailable on this connection.');
+    if (issueUnavailable.has(error.code)) throw new Error('Ranking publication is unavailable on this connection.');
     throw error;
   }
-  if (action === 'status' && Object.keys(sapaMainCategories).every(category => data?.[category] === null
-    || isReceipt(data?.[category], category) && typeof data[category].publishedAt === 'string')) return data;
+  if (action === 'status') {
+    const editions = readPublicationStatus(data);
+    if (editions) return editions;
+  }
   if (action === 'publish' && matchesEdition(data, payload) && typeof data.publishedAt === 'string') return data;
   if (action === 'review' && matchesEdition(data, payload) && typeof data.reviewKey === 'string' && data.reviewKey
     && Array.isArray(data.rows) && data.rows.length === payload.p_rows.length) {

@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchPublicPlayer, publicRank, playerPoints, pointsGain, instagramUrl, sapaMainRanking, type PublicPlayer, type PublicRanking } from '@/lib/players';
 import { fetchPlayerRankingSnapshot, trophySeason } from '@/lib/player-results';
-import { fetchNativeSapaPlayerStanding } from '@/lib/rankings';
+import { fetchNativeCircuitPlayerStandings, fetchNativeSapaPlayerStanding, projectCircuitPlayerRankings } from '@/lib/rankings';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { fetchPlayerMatches, matchKey, type MatchLists } from '@/lib/matches';
 import { fetchPublicPlayerNativeMatches, type NativePlayerMatch } from '@/lib/player-native-matches';
@@ -26,9 +26,10 @@ import type { ProPlayer } from '@/lib/pro-padel';
 
 const card = { padding: 16, gap: 10, backgroundColor: b.elevated, borderRadius: 16, borderWidth: 1, borderColor: b.edge } as const;
 export default function PlayerProfile() {
-  const { id } = useLocalSearchParams<{ id: string }>(); const safe = useSafeAreaInsets(); const router = useRouter();
+  const { id, section } = useLocalSearchParams<{ id: string; section?: string }>(); const safe = useSafeAreaInsets(); const router = useRouter();
   const [player, setPlayer] = useState<PublicPlayer | null>(null); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [shareError, setShareError] = useState('');
-  const [tab, setTab] = useState('Overview'); const [ranking, setRanking] = useState<number | null>(null); const [photo, setPhoto] = useState<string | null>(null);
+  const initialTab = section === 'rankings' ? 'Rankings' : 'Overview';
+  const [tab, setTab] = useState(initialTab); const [ranking, setRanking] = useState<PublicRanking | null>(null); const [photo, setPhoto] = useState<string | null>(null);
   const [matches, setMatches] = useState<MatchLists | null>(null); const [matchError, setMatchError] = useState(''); const request = useRef(0);
   const [fipLink, setFipLink] = useState<PlayerFipLink | null>(null);
   const [fipLive, setFipLive] = useState<ProPlayer | null>(null);
@@ -36,13 +37,16 @@ export default function PlayerProfile() {
   const [followerRefresh, setFollowerRefresh] = useState(0);
   const [liveRanking, setLiveRanking] = useState<PublicRanking | null>(null);
   const [nativeRanking, setNativeRanking] = useState<Awaited<ReturnType<typeof fetchNativeSapaPlayerStanding>>>();
+  const [circuitRanking, setCircuitRanking] = useState<{
+    key: number;
+    published?: Awaited<ReturnType<typeof fetchNativeCircuitPlayerStandings>>;
+  }>();
   const [rankingRefreshError, setRankingRefreshError] = useState(false);
   const refreshKey = useForegroundClock(5 * 60 * 1000);
-  const trophies = usePlayerTrophies(player, refreshKey);
   const load = useCallback(async () => { const current = ++request.current; setLoading(true); setError(''); setPlayer(null); setMatches(null); setMatchError('');
-    setFipLink(null); setFipLive(null); setOfficialFip(null); setLiveRanking(null); setNativeRanking(undefined); setRankingRefreshError(false);
+    setFipLink(null); setFipLive(null); setOfficialFip(null); setLiveRanking(null); setNativeRanking(undefined); setRankingRefreshError(false); setCircuitRanking(undefined);
     try { const next = await fetchPublicPlayer(id); if (current !== request.current) return; setPlayer(next);
-      void fetchMyFipLink(Number(id)).then(link => {
+      void fetchMyFipLink(next.id).then(link => {
         if (current !== request.current) return;
         setFipLink(link);
         if (link?.fip_player_id) void searchProPlayers('', 'all', 1, link.fip_player_id)
@@ -55,7 +59,7 @@ export default function PlayerProfile() {
     } catch (e) { if (current === request.current) setError(e instanceof Error ? e.message : 'Player could not be loaded.'); }
     finally { if (current === request.current) setLoading(false); }
   }, [id]);
-  useEffect(() => { setTab('Overview'); setRanking(null); void load(); return () => { request.current++; }; }, [load]);
+  useEffect(() => { setTab(initialTab); setRanking(null); void load(); return () => { request.current++; }; }, [load, initialTab]);
   const linkedPlayerId = player?.rankedin_id;
   const publicPlayerId = player?.id;
   useEffect(() => {
@@ -89,8 +93,25 @@ export default function PlayerProfile() {
     });
     return () => controller.abort();
   }, [savedSapaRanking, player, refreshKey]);
+  useEffect(() => {
+    if (!player) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetchNativeCircuitPlayerStandings(player.id, signal).then(published => {
+      if (!signal.aborted) setCircuitRanking({ key: refreshKey, published });
+    }).catch(() => {
+      if (!signal.aborted) setCircuitRanking({ key: refreshKey });
+    });
+    return () => controller.abort();
+  }, [player, refreshKey]);
   const sapaRanking = nativeRanking === null ? liveRanking || savedSapaRanking : nativeRanking?.row;
-  const displayedPlayer = useMemo(() => player && liveRanking ? { ...player, rankings: player.rankings.map(row => row === savedSapaRanking ? liveRanking : row) } : player, [player, liveRanking, savedSapaRanking]);
+  const currentCircuitRanking = circuitRanking?.key === refreshKey ? circuitRanking : undefined;
+  const circuit = useMemo(() => projectCircuitPlayerRankings(player?.rankings ?? [], currentCircuitRanking?.published), [player, currentCircuitRanking]);
+  const trophyPlayer = useMemo(() => player ? { ...player, rankings: circuit.legacy } : null, [player, circuit]);
+  const trophies = usePlayerTrophies(trophyPlayer, refreshKey, circuit.archived);
+  const displayedPlayer = useMemo(() => trophyPlayer && liveRanking ? {
+    ...trophyPlayer, rankings: trophyPlayer.rankings.map(row => row === savedSapaRanking ? liveRanking : row),
+  } : trophyPlayer, [trophyPlayer, liveRanking, savedSapaRanking]);
   const currentFipRank = fipLive?.rank || officialFip?.rank || fipLink?.fip_rank || null;
   const share = async () => { if (!player) return; try { setShareError(''); const result = await Share.share({ title: player.name, message: `${player.name} on 4M Padel\n${siteUrl(`/players?id=${player.id}`)}` }); if (result.action === Share.sharedAction) void trackEvent('share', { content_type: 'local_player', method: 'native' }); } catch { setShareError('Could not open sharing. Please try again.'); } };
   return <View style={{ flex: 1, backgroundColor: b.page }}>
@@ -148,9 +169,25 @@ export default function PlayerProfile() {
               ? `${publicRank(nativeRanking.row.rank)} · ${playerPoints(nativeRanking.row.points)} pts`
               : 'This player has no standing in this edition.'}</Text>
           </View>
-          {player.rankings.length > 0 && <Text accessibilityRole="header" style={{ color: b.muted }}>Saved ranking history</Text>}
         </>}
-        {tab === 'Rankings' && <>{!nativeRanking && !player.rankings.length && <Empty>No published rankings for this player yet.</Empty>}{(displayedPlayer || player).rankings.map((r, index) => <View key={index} style={card}><Pressable accessibilityRole="button" accessibilityState={{ expanded: ranking === index }} onPress={() => setRanking(ranking === index ? null : index)} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center' }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.accent, fontWeight: '700' }}>{r.org || 'Ranking'}</Text><Text style={{ color: b.premium }}>{[r.age_group || r.division, r.match_type].filter(Boolean).join(' · ')}</Text></View><View style={{ alignItems: 'flex-end', gap: 5 }}><Text style={{ color: b.premium, fontWeight: '700' }}>{publicRank(r.rank)}</Text><Text style={{ color: b.muted }}>{playerPoints(r.points)} pts</Text></View><Ionicons name={ranking === index ? 'chevron-up' : 'chevron-down'} size={18} color={b.muted} /></Pressable>{ranking === index && <><Text style={{ color: b.muted, fontSize: 12 }}>TOURNAMENT RESULTS</Text>{r.details?.length ? r.details.map((result, i) => <View key={i} style={{ paddingVertical: 12, borderTopWidth: 1, borderColor: b.edge, flexDirection: 'row', gap: 12 }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.premium, fontWeight: '600' }}>{result.name || 'Tournament'}</Text><Text style={{ color: b.muted, fontSize: 12 }}>{[result.date, result.class, result.place ? `Place ${result.place}` : ''].filter(Boolean).join(' · ')}</Text></View><Text style={{ color: b.accent }}>{pointsGain(result.points)}</Text></View>) : <Text style={{ color: b.muted }}>No points breakdown published.</Text>}</>}</View>)}</>}
+        {tab === 'Rankings' && <>
+          {!currentCircuitRanking && <ActivityIndicator accessibilityLabel="Loading circuit rankings" color={loadingBlue} />}
+          {currentCircuitRanking && !currentCircuitRanking.published && <Empty>Circuit rankings could not be refreshed. Pull down to try again.</Empty>}
+          {circuit.standings.map(({ category, organisation, label, edition, row }) => <View key={category} style={card}>
+            <Text accessibilityRole="header" style={{ color: b.premium, fontWeight: '700' }}>{organisation} · {label}</Text>
+            <Text style={{ color: b.muted }}>Published by 4M · {edition}</Text>
+            <Text style={{ color: b.premium }}>{row
+              ? `${publicRank(row.rank)} · ${row.points.toLocaleString('en-ZA')} pts`
+              : 'This player has no standing in this edition.'}</Text>
+          </View>)}
+          {currentCircuitRanking?.published && nativeRanking === null && !circuit.standings.length && !circuit.legacy.length && <Empty>No published rankings for this player yet.</Empty>}
+          {nativeRanking && circuit.legacy.length > 0 && <Heading>Saved ranking history</Heading>}
+          {displayedPlayer?.rankings.map((row, index) => <SavedRankingCard key={index} ranking={row} expanded={ranking === row}
+            onPress={() => setRanking(ranking === row ? null : row)} />)}
+          {circuit.archived.some(row => row.details?.length) && <Heading>Saved RankedIn results</Heading>}
+          {circuit.archived.filter(row => row.details?.length).map((row, index) => <SavedRankingCard key={`archived-${index}`} ranking={row} archived expanded={ranking === row}
+            onPress={() => setRanking(ranking === row ? null : row)} />)}
+        </>}
         {tab === 'Matches' && <>
           <RecentNativeMatches key={player.id} playerId={player.id} hasLinkedHistory={Boolean(player.rankedin_id)} />
           {matchError ? <Empty>{matchError}</Empty> : !matches ? <ActivityIndicator color={loadingBlue} /> : <>
@@ -169,6 +206,35 @@ export default function PlayerProfile() {
       </>}
     </ScrollView>
     <Modal visible={!!photo} animationType="fade" onRequestClose={() => setPhoto(null)}><View style={{ flex: 1, backgroundColor: b.page, paddingTop: safe.top, paddingBottom: safe.bottom }}><Pressable accessibilityRole="button" accessibilityLabel="Close photo" onPress={() => setPhoto(null)} style={{ alignSelf: 'flex-end', minHeight: 48, minWidth: 64, justifyContent: 'center' }}><Text style={{ color: b.accent }}>Done</Text></Pressable>{photo && <Image source={{ uri: photo }} style={{ flex: 1 }} contentFit="contain" />}</View></Modal>
+  </View>;
+}
+
+function SavedRankingCard({ ranking, archived = false, expanded, onPress }: {
+  ranking: PublicRanking; archived?: boolean; expanded: boolean; onPress: () => void;
+}) {
+  return <View style={card}>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={onPress} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+      <View style={{ flex: 1, gap: 5 }}>
+        <Text style={{ color: b.accent, fontWeight: '700' }}>{ranking.org || 'Ranking'}</Text>
+        <Text style={{ color: b.premium }}>{[ranking.age_group || ranking.division, ranking.match_type].filter(Boolean).join(' · ')}</Text>
+      </View>
+      {!archived && <View style={{ alignItems: 'flex-end', gap: 5 }}>
+        <Text style={{ color: b.premium, fontWeight: '700' }}>{publicRank(ranking.rank)}</Text>
+        <Text style={{ color: b.muted }}>{playerPoints(ranking.points)} pts</Text>
+      </View>}
+      <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={b.muted} />
+    </Pressable>
+    {expanded && <>
+      <Text style={{ color: b.muted, fontSize: 12 }}>TOURNAMENT RESULTS</Text>
+      {ranking.details?.length ? ranking.details.map((result, index) => <View key={index}
+        style={{ paddingVertical: 12, borderTopWidth: 1, borderColor: b.edge, flexDirection: 'row', gap: 12 }}>
+        <View style={{ flex: 1, gap: 5 }}>
+          <Text style={{ color: b.premium, fontWeight: '600' }}>{result.name || 'Tournament'}</Text>
+          <Text style={{ color: b.muted, fontSize: 12 }}>{[result.date, result.class, result.place ? `Place ${result.place}` : ''].filter(Boolean).join(' · ')}</Text>
+        </View>
+        <Text style={{ color: b.accent }}>{pointsGain(result.points)}</Text>
+      </View>) : <Text style={{ color: b.muted }}>No points breakdown published.</Text>}
+    </>}
   </View>;
 }
 

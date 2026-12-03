@@ -6,7 +6,7 @@ import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import RankingDetailsModal from '../components/RankingDetailsModal';
 import { createRankingProfileIndex, formatSapaRankingEdition, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
-import { SAPA_MAIN_RANKING_LIMIT, sapaMainRankingCategory } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+import { nativeCircuitRankingCategory, SAPA_MAIN_RANKING_LIMIT, sapaMainRankingCategory } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import sapaLogo from '../assets/sapa-logo.svg';
 import brollLogo from '../assets/BrollLogo.png';
 import rankingsHero from '../assets/rankings-hero.png';
@@ -727,7 +727,7 @@ const Rankings = () => {
   const [imageErrors, setImageErrors] = useState({});
   const [localProfileMap, setLocalProfileMap] = useState(createRankingProfileIndex);
 
-  const [selectedOrgId, setSelectedOrgId] = useState(15809); // 15809 = SAPA, 16317 = Broll Pro Tour, 11706 = SA Grand Tour
+  const [selectedOrgId, setSelectedOrgId] = useState(15809);
   const rankingsLoading = rankingsBatch?.orgId !== selectedOrgId;
   const rankings = rankingsLoading ? EMPTY_RANKINGS : rankingsBatch.categories;
 
@@ -783,9 +783,12 @@ const Rankings = () => {
       try {
         const categories = ORG_CATEGORIES[selectedOrgId] || ORG_CATEGORIES[15809];
         const results = await Promise.allSettled([
-          ...categories.map(cat => getOrganisationRankingSnapshot(cat.rankingType, cat.ageGroup,
-            sapaMainRankingCategory(selectedOrgId, cat.rankingType, cat.ageGroup) ? SAPA_MAIN_RANKING_LIMIT : 1000,
-            selectedOrgId, { signal: controller.signal })),
+          ...categories.map(({ rankingType, ageGroup }) => {
+            const authored = sapaMainRankingCategory(selectedOrgId, rankingType, ageGroup)
+              || nativeCircuitRankingCategory(selectedOrgId, rankingType, ageGroup);
+            return getOrganisationRankingSnapshot(rankingType, ageGroup, authored ? SAPA_MAIN_RANKING_LIMIT : 1000,
+              selectedOrgId, { signal: controller.signal });
+          }),
           supabase.auth.getSession(),
         ]);
         const sessionResult = results.pop();
@@ -1130,7 +1133,7 @@ const Rankings = () => {
               >
                 <option value={15809} className="bg-[#141414]">Official SAPA Rankings</option>
                 <option value={16317} className="bg-[#141414]">Official Broll Pro Tour Rankings</option>
-                <option value={11706} className="bg-[#141414]">Official SA Grand Tour Rankings</option>
+                <option value={16482} className="bg-[#141414]">Official SA Grand Tour Rankings</option>
               </select>
               <div className="absolute inset-y-0 right-1.5 md:right-4 flex items-center pointer-events-none">
                 <ChevronDown className="w-3.5 h-3.5 md:w-4 md:h-4 text-gray-400" />

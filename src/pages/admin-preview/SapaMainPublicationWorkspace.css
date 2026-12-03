@@ -35,11 +35,12 @@
 .ap-sapa-current > div { padding: 12px; border: 1px solid var(--ap-line, #d8dcd5); }
 .ap-sapa-current dt { font-weight: 650; }
 .ap-sapa-current dd { display: grid; gap: 4px; margin: 5px 0 0; }
+.ap-sapa-category { max-width: 340px; margin-top: 14px; }
 .ap-sapa-fields { margin: 14px 0 0; min-width: 0; }
 .ap-sapa-wide { grid-column: 1 / -1; min-width: 0; }
 .ap-sapa-csv { display: grid; gap: 11px; }
 .ap-sapa-csv p { margin: 0; }
-.ap-sapa-fields :is(input, select, textarea), .ap-sapa-search input {
+.ap-sapa-fields :is(input, textarea), .ap-sapa-category select, .ap-sapa-search input {
   width: 100%;
   min-width: 0;
   min-height: 44px;
@@ -52,7 +53,7 @@
 }
 
 .ap-sapa-fields textarea { resize: vertical; }
-.ap-sapa-fields :focus-visible { outline: 2px solid var(--ap-payment, #557300); outline-offset: 2px; }
+.ap-sapa-fields :focus-visible, .ap-sapa-category select:focus-visible { outline: 2px solid var(--ap-payment, #557300); outline-offset: 2px; }
 .ap-sapa-search { max-width: 330px; margin: 16px 0 8px; }
 .ap-sapa-table table { font-variant-numeric: tabular-nums; }
 .ap-sapa-table table :is(th, td) { padding: 8px; }

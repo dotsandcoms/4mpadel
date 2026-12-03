@@ -170,11 +170,17 @@ The website and app ranking lists can show the full saved edition and its publis
 
 ### Publishing a SAPA Main edition in 4M
 
-In New Admin, platform super admins open Federations → SAPA Main rankings. They select the category, enter the edition date and the official SAPA reference, and provide the full approved standings. The file uses `playerId,rank,points`, with exact 4M player IDs and the approved standings order. 4M resolves only currently public player profiles, preserves ties and previews the names, ranks and points before the operator publishes. If the underlying edition changes after review, the operator reviews the refreshed version before trying again.
+In New Admin, platform super admins open Federations → Ranking editions. They select the category, enter the edition date and the official reference, and provide the full approved standings. The file uses `playerId,rank,points`, with exact 4M player IDs and the approved standings order. 4M resolves only currently public player profiles, preserves ties and previews the names, ranks and points before the operator publishes. If the underlying edition changes after review, the operator reviews the refreshed version before trying again.
 
 The website and current app prefer the published 4M edition for that category. Leaderboard rows open exact 4M profiles, and a published category stays authoritative when a previously listed profile is hidden. Imported editions continue to serve pre-cutover categories and compatible older readers. Publishing standings records the approved totals. Automatic calculation and the matching event-by-event national points breakdown require the SAPA policy and reconciled results.
 
 Disposable PostgreSQL verified a 2,000-player edition, concurrent publication, stale reviews, same-day corrections and profile visibility changes. Browser fixtures exercised the review flow and profile links with RankedIn offline, including a 4M player ID beyond JavaScript's safe integer range. A first hosted edition needs the approved complete standings and reconciled player IDs.
+
+### Broll Pro Tour and SA Grand Tour editions
+
+The same reviewed flow supports Broll Pro Tour Men and Women and SA Grand Tour Men Over 35, 40, 45, 50 and 55. Each category has its own approved edition and revision. The public Rankings page, the dedicated Broll page, player profiles and the app prefer a published 4M edition for the exact category. The current 4M leaderboard links each row to its exact player ID. A published category with no publicly visible players displays an empty leaderboard.
+
+The operator publishes approved totals. Individual results used to calculate those totals need their own reconciled evidence. Existing provider and archive reads cover categories that are still awaiting their first 4M edition. Installing the migration and publishing the first approved standings are separate from local verification.
 
 ### Using a 4M edition for draw seeds
 

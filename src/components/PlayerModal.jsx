@@ -3,17 +3,17 @@ import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import { isNativePlayerFixture, loadProfileMatchSources, nativePlayerFixtureHref, profileFixtureDateLabel, profileFixtureStatusLabel } from '../utils/playerProfileMatchSources.js';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
-import useNativeSapaMainPlayerRanking from '../hooks/useNativeSapaMainPlayerRanking';
+import usePublishedPlayerRankings from '../hooks/usePublishedPlayerRankings';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import { formatSapaRankingEditionDate } from '../utils/sapaRankingEditionDisplay.js';
-import { isSapaRankingDate } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+import { isSapaRankingDate, nativeCircuitRankingCategoryFromStoredRanking } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import { resolveSapaMainRanking } from '../../mobile/src/lib/sapa-main-ranking.ts';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trophy, MapPin, Instagram, Download, Share2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import * as htmlToImage from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { PlayerPreferenceDetails } from './PlayerPreferences';
-import PublishedSapaMainRanking from './PublishedSapaMainRanking';
+import PublishedPlayerRankings from './PublishedPlayerRankings';
 
 const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) => {
     const cardRef = useRef(null);
@@ -22,8 +22,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
     const [isLightboxOpen, setIsLightboxOpen] = useState(false);
     const [lightboxImageIdx, setLightboxImageIdx] = useState(0);
     const [activeTab, setActiveTab] = useState('info');
-    const nativeRanking = useNativeSapaMainPlayerRanking(player?.id, !hideSapaRankings);
-    const archivedBy4M = row => Boolean(nativeRanking.editions?.[resolveSapaMainRanking({ rankings: [row] })?.gender]);
+    const nativeRanking = usePublishedPlayerRankings(player?.id, !hideSapaRankings);
+    const archivedBy4M = row => Boolean(nativeRanking.editions?.[resolveSapaMainRanking({ rankings: [row] })?.gender]
+        || nativeRanking.circuitEditions?.[nativeCircuitRankingCategoryFromStoredRanking(row)]);
     const storedRankings = Array.isArray(player?.rankings) ? player.rankings : [];
     const archivedRankings = storedRankings.filter(archivedBy4M);
     const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings({
@@ -361,7 +362,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                             <div className="flex-1 overflow-visible md:overflow-y-auto nice-scrollbar pr-0 md:pr-2 space-y-6 md:space-y-8 relative h-[450px] md:h-[500px] min-w-0 w-full">
                                 
                                 <div className={`${activeTab === 'info' ? 'block animate-in fade-in duration-300' : 'hidden'} space-y-6 md:space-y-8`}>
-                                        {activeTab === 'info' && <PublishedSapaMainRanking player={player} editions={nativeRanking.editions} />}
+                                        {activeTab === 'info' && <PublishedPlayerRankings player={player} editions={nativeRanking.editions} circuitEditions={nativeRanking.circuitEditions} />}
                                         {/* Tactile Information Panel Grid */}
                                         <div className="grid grid-cols-2 gap-3.5 shrink-0">
                                             <PlayerPreferenceDetails player={player} compact />
@@ -447,9 +448,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                 </div>
 
                                 <div className={`${activeTab === 'rankings' ? 'block animate-in fade-in duration-300' : 'hidden'} space-y-6 md:space-y-8`}>
-                                        {activeTab === 'rankings' && <PublishedSapaMainRanking player={player} editions={nativeRanking.editions} />}
-                                        {nativeRanking.loading && <p role="status" className="text-xs text-gray-400">Checking published SAPA standings…</p>}
-                                        {nativeRanking.error && <p role="alert" className="text-xs text-amber-300">Could not check the published SAPA standings.</p>}
+                                        {activeTab === 'rankings' && <PublishedPlayerRankings player={player} editions={nativeRanking.editions} circuitEditions={nativeRanking.circuitEditions} />}
+                                        {nativeRanking.loading && <p role="status" className="text-xs text-gray-400">Checking published standings…</p>}
+                                        {nativeRanking.error && <p role="alert" className="text-xs text-amber-300">Could not check the published standings.</p>}
                                         {rankingRefreshError && <p role="alert" className="text-xs text-amber-300">Some rankings could not refresh. Showing saved results. Reopen Rankings to retry.</p>}
                                         {/* Organizational Rankings (Interactive Accordions) */}
                                         {safeRankings && safeRankings.length > 0 ? (
@@ -539,7 +540,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                     })}
                                                 </div>
                                             </div>
-                                        ) : !Object.values(nativeRanking.editions ?? {}).some(Boolean) && !nativeRanking.loading && !nativeRanking.error && (
+                                        ) : !Object.values(nativeRanking.editions ?? {}).some(Boolean)
+                                            && !Object.values(nativeRanking.circuitEditions ?? {}).some(standing => standing?.row)
+                                            && !nativeRanking.loading && !nativeRanking.error && (
                                             <div className="text-center py-8 text-gray-500 text-sm font-bold bg-white/5 border border-white/10 rounded-2xl">
                                                 No official rankings available.
                                             </div>
@@ -739,7 +742,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                         )}
 
                         {/* Rankings in Print Template */}
-                        <PublishedSapaMainRanking player={player} editions={nativeRanking.editions} />
+                        <PublishedPlayerRankings player={player} editions={nativeRanking.editions} circuitEditions={nativeRanking.circuitEditions} />
                         {safeRankings && safeRankings.length > 0 && (
                             <div className="bg-white/5 rounded-[32px] p-8 border border-white/10">
                                 <h4 className="text-sm font-black text-gray-500 uppercase tracking-[0.3em] mb-8">{archivedRankings.length || nativeRanking.error || nativeRanking.loading ? 'Saved rankings and results' : 'Official rankings'}</h4>

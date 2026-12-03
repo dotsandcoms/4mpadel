@@ -59,7 +59,7 @@ export async function fetchPlayerRankingSnapshot(ranking: PublicRanking, rankedi
 }
 
 /** Reuse the ranking screen's tier matching and deduplication across organisations. */
-export function fetchPlayerTrophies(player: PublicPlayer) {
+export function fetchPlayerTrophies(player: PublicPlayer, archivedRankings: PublicRanking[] = []) {
   const source: RankingPlayer = {
     id: player.id, name: player.name, rankedinId: player.rankedin_id, participantId: '', rank: 0, points: 0, change: 0,
     profile: {
@@ -67,5 +67,5 @@ export function fetchPlayerTrophies(player: PublicPlayer) {
       rankings: player.rankings.map(ranking => ({ ...ranking, details: savedRankingResults(ranking) })),
     },
   };
-  return fetchTournamentWins(source);
+  return fetchTournamentWins(source, undefined, archivedRankings.map(ranking => ({ ...ranking, details: savedRankingResults(ranking) })));
 }

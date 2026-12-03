@@ -19,8 +19,9 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
  const [org,setOrg]=useState(15809);const [categoryIndex,setCategoryIndex]=useState(0);const [mainTab,setMainTab]=useState('Rankings');const [search,setSearch]=useState('');const [page,setPage]=useState(1);const [showOrgs,setShowOrgs]=useState(false);const [board,setBoard]=useState<({ scope:string } & Awaited<ReturnType<typeof fetchRankingBoard>>) | null>(null);const [profiles,setProfiles]=useState<Awaited<ReturnType<typeof fetchRankingProfiles>>>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [reload,setReload]=useState(0);const [selected,setSelected]=useState<{ player:RankingPlayer; age:number; organisationId:number; rankingType:number } | null>(null);
  const categories=categoriesFor(org);const category=categories[embedded ? (gender === 'women' ? 1 : 0) : categoryIndex]||categories[0];
  const scope = `${org}:${category.type}:${category.age}`;
- const players = board?.scope === scope ? board.rows : [];
- const edition = board?.scope === scope ? board.edition : null;
+ const currentBoard = board?.scope === scope ? board : null;
+ const players = currentBoard?.rows ?? [];
+ const edition = currentBoard?.edition;
  const activeSearch=embedded?query:search;
  useEffect(()=>{setPage(1);},[query,gender]);
  useEffect(()=>{let live=true;fetchRankingProfiles().then(p=>{if(live)setProfiles(p);}).catch(()=>{});return()=>{live=false;};},[]);
@@ -31,7 +32,10 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
   setError('');
   setBoard(previous => previous?.scope === scope && previous.edition ? previous : null);
   fetchRankingBoard(org, category, signal).then(snapshot => {
-   if (!signal.aborted) setBoard({ scope, ...snapshot });
+   if (!signal.aborted) {
+    setBoard({ scope, ...snapshot });
+    if (snapshot.source === '4m') setSelected(null);
+   }
   }).catch(() => {
    if (!signal.aborted) setError('Rankings could not be refreshed. Please try again.');
   }).finally(() => {
@@ -47,7 +51,8 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
  const movePage=(n:number)=>{setPage(n);list.current?.scrollToOffset({offset:tableOffset.current,animated:true});};
  const openPlayer = (player: RankingPlayer) => {
   if (player.localPlayerId) {
-   router.push({ pathname: '/players/[id]', params: { id: player.localPlayerId } });
+   const params = org === 15809 ? { id: player.localPlayerId } : { id: player.localPlayerId, section: 'rankings' };
+   router.push({ pathname: '/players/[id]', params });
    return;
   }
   setSelected({ player, age: category.age, organisationId: org, rankingType: category.type });
@@ -65,7 +70,7 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
  <View style={{flexDirection:'row',gap:8,marginTop:12}}><Pressable accessibilityRole="button" accessibilityLabel="Select ranking organisation" onPress={()=>setShowOrgs(true)} style={{flex:1,minHeight:44,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:10,borderRadius:8,backgroundColor:'#16251f0d',borderWidth:1,borderColor:'#16251f18'}}>{org!==16482&&<Image source={org===15809?require('@/assets/sapa-logo.svg'):require('@/assets/images/BrollLogo.png')} style={{width:16,height:16,marginRight:6}} contentFit="contain"/>}<Text numberOfLines={1} style={{fontSize:11,flex:1}}>Official {organisations.find(o=>o.id===org)?.label} Rankings</Text><EventIcon name="chevron.down" size={12} color={muted}/></Pressable><View style={{flexDirection:'row',backgroundColor:'#16251f0d',padding:4,borderRadius:12,borderWidth:1,borderColor:'#16251f18'}}>{['Overview','Rankings'].map(t=><Pressable key={t} accessibilityRole="tab" accessibilityState={{selected:mainTab===t}} onPress={()=>{void trackEvent('feature_interaction',{feature:'rankings',action:'tab',selection:t.toLowerCase()});setMainTab(t);}} style={{paddingHorizontal:10,justifyContent:'center',borderRadius:8,backgroundColor:mainTab===t?selection:'transparent'}}><Text style={{fontSize:9,color:mainTab===t?'#FFFFFF':muted}}>{t.toUpperCase()}</Text></Pressable>)}</View></View></View>}
  {mainTab==='Overview'?<RankingOverview/>:<>{!embedded&&<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{paddingHorizontal:16,gap:6,paddingBottom:24,flexGrow:1}}>{categories.map((c,i)=><Pressable key={c.id} accessibilityRole="tab" accessibilityState={{selected:categoryIndex===i}} onPress={()=>{void trackEvent('feature_interaction',{feature:'rankings',action:'filter'});setCategoryIndex(i);setPage(1);}} style={{flex:org===16482?undefined:1,alignItems:'center',paddingHorizontal:28,paddingVertical:12,borderRadius:10,backgroundColor:categoryIndex===i?selection:'#16251f0d'}}><Text style={{color:categoryIndex===i?'#FFFFFF':muted,fontSize:10}}>{c.label.toUpperCase()}</Text></Pressable>)}</ScrollView>}
  <View onLayout={e=>{tableOffset.current=e.nativeEvent.layout.y;}} />
- {edition && <Text style={{ paddingHorizontal: 16, paddingBottom: 8, fontSize: 13, color: muted }}>SAPA edition {edition}</Text>}
+ {edition && <Text style={{ paddingHorizontal: 16, paddingBottom: 8, fontSize: 13, color: muted }}>{currentBoard?.source === '4m' && org !== 15809 ? `Published by 4M · ${edition}` : `SAPA edition ${edition}`}</Text>}
  {loading?<ActivityIndicator style={{padding:30}} color={loadingBlue}/>:error?<Pressable onPress={()=>setReload(x=>x+1)} style={{padding:24}}><Text>{error}</Text><Text style={{color:"#386018",marginTop:12}}>Retry</Text></Pressable>:!filtered.length?<Text style={{padding:24,color:muted}}>{activeSearch.trim()?`No players found matching “${activeSearch.trim()}”.`:'No rankings available for this category.'}</Text>:null}</>}
  </>}
  renderItem={renderPlayer}

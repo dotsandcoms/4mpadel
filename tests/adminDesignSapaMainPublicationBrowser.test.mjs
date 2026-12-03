@@ -16,6 +16,13 @@ const fixture = `
   const oldEdition = { category: 'men', edition: '2026-11-17', revision: 1, reference: 'SAPA approval 11-17',
     sourceCount: 3, publishedAt: '2026-11-17T11:00:00Z' };
   const editions = { men: oldEdition, women: null };
+  if (window.mode === 'circuits') Object.assign(editions, {
+    'broll-men': { ...oldEdition, category: 'broll-men', revision: 3, reference: 'Broll committee 11-17' },
+    'broll-women': null,
+    'grand-tour-men-35': null, 'grand-tour-men-40': null, 'grand-tour-men-45': null,
+    'grand-tour-men-50': null, 'grand-tour-men-55': null,
+  });
+  if (window.mode === 'partial-backend') editions['broll-men'] = null;
   const names = { '${playerId}': 'Grady Example', '42': 'Molly Player' };
   let lastReview;
   const client = {
@@ -50,12 +57,13 @@ const fixture = `
       }
       if (name === 'publish_native_sapa_main_ranking_edition') {
         if (JSON.stringify(lastReview) !== JSON.stringify(args)) throw Error('A different ranking edition escaped review');
+        const category = args.p_category;
+        const previous = editions[category];
         if (window.stale) {
-          editions.men = { ...oldEdition, edition: '2026-11-19', revision: 2, reference: 'Another approved edition' };
+          editions[category] = { ...oldEdition, category, edition: '2026-11-19', revision: (previous?.revision ?? 0) + 1, reference: 'Another approved edition' };
           return { error: { code: '40001', message: 'The edition changed after review.' } };
         }
-        const previous = editions[args.p_category];
-        const receipt = { category: args.p_category, edition: args.p_edition, reference: args.p_reference,
+        const receipt = { category, edition: args.p_edition, reference: args.p_reference,
           revision: (previous?.revision ?? 0) + 1, sourceCount: args.p_rows.length, publishedAt: '2026-11-28T11:00:00Z' };
         editions[args.p_category] = receipt;
         return { data: receipt };
@@ -85,7 +93,7 @@ const calls = (page, method) => page.evaluate(method => window.calls.filter(([na
 const reviewCall = 'review_native_sapa_main_ranking_edition';
 const publishCall = 'publish_native_sapa_main_ranking_edition';
 
-test('SAPA Main publication in Federations', async t => {
+test('Official ranking publication in Federations', async t => {
   const built = await build({
     stdin: { contents: fixture, loader: 'jsx', resolveDir: process.cwd() }, bundle: true, write: false,
     format: 'iife', jsx: 'automatic', outfile: 'fixture.js', define: { 'import.meta.env': '{}' },
@@ -124,7 +132,7 @@ test('SAPA Main publication in Federations', async t => {
     } finally { await page.close(); }
   }
   async function prepare(page) {
-    await click(page, 'SAPA Main rankings');
+    await click(page, 'Ranking editions');
     await wait(page, '.ap-sapa-current', 'SAPA approval 11-17');
     await fill(page, 'input[type=date]', '2026-11-28');
     await fill(page, 'input[name=reference]', 'SAPA approval 11-28');
@@ -133,6 +141,7 @@ test('SAPA Main publication in Federations', async t => {
 
   await t.test('an exact validated review can be edited before the separate, deliberate publish', () => withPage('admin', 390, async page => {
     await prepare(page);
+    assert.deepEqual(await page.$$eval('.ap-sapa-category option', nodes => nodes.map(node => node.value)), ['men', 'women']);
     await fill(page, 'textarea', 'playerId,rank,points\n9.007e15,1,14');
     await click(page, 'Review standings');
     await wait(page, '[role=alert]', 'needs a valid 4M player ID');
@@ -158,7 +167,59 @@ test('SAPA Main publication in Federations', async t => {
     await wait(page, '.ap-sapa-current', 'SAPA signed approval 11-28');
     assert.deepEqual(await calls(page, publishCall), [{ ...(await calls(page, reviewCall)).at(-1), p_review_key: 'men:1:SAPA signed approval 11-28' }]);
     await click(page, 'Back to Federations');
-    await page.waitForFunction(() => document.activeElement.textContent === 'SAPA Main rankings');
+    await page.waitForFunction(() => document.activeElement.textContent === 'Ranking editions');
+  }));
+
+  await t.test('supported circuits have distinct current editions and exactly scoped review and publish', () => withPage('circuits', 320, async page => {
+    await prepare(page);
+    assert.deepEqual(await page.$$eval('.ap-sapa-category optgroup', groups => groups.map(group => [group.label,
+      [...group.children].map(option => option.value)])), [
+      ['SAPA Main', ['men', 'women']],
+      ['Broll Pro Tour', ['broll-men', 'broll-women']],
+      ['SA Grand Tour', ['grand-tour-men-35', 'grand-tour-men-40', 'grand-tour-men-45', 'grand-tour-men-50', 'grand-tour-men-55']],
+    ]);
+    await page.select('.ap-sapa-category select', 'broll-men');
+    await wait(page, '.ap-sapa-current', 'Broll committee 11-17');
+    await click(page, 'Review standings');
+    await wait(page, '[aria-labelledby=sapa-review-edition]', 'Broll Pro Tour · Men');
+    await click(page, 'Back to editing');
+    await page.select('.ap-sapa-category select', 'grand-tour-men-45');
+    await wait(page, '#sapa-current-editions', 'SA Grand Tour');
+    assert.equal(await page.$eval('.ap-sapa-editions', node => node.clientWidth >= node.scrollWidth), true);
+    assert.deepEqual(await calls(page, publishCall), []);
+    assert.equal(await page.$('[aria-labelledby=sapa-review-edition]'), null);
+    await fill(page, 'input[name=reference]', 'SA Grand Tour signed edition');
+    await click(page, 'Review standings');
+    await wait(page, '[aria-labelledby=sapa-review-edition]', 'SA Grand Tour · Men Over 45');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'sapa-review-edition');
+    await click(page, 'Publish edition');
+    await wait(page, '[role=status]', 'SA Grand Tour · Men Over 45');
+    await wait(page, '.ap-sapa-current', 'SA Grand Tour signed edition');
+    const reviews = await calls(page, reviewCall);
+    assert.deepEqual(reviews.map(review => review.p_category), ['broll-men', 'grand-tour-men-45']);
+    assert.deepEqual(await calls(page, publishCall), [{ ...reviews[1], p_review_key: 'grand-tour-men-45:0:SA Grand Tour signed edition' }]);
+    await page.select('.ap-sapa-category select', 'men');
+    await wait(page, '.ap-sapa-current', 'SAPA approval 11-17');
+  }));
+
+  await t.test('a different circuit revision or revoked access invalidates a reviewed publication', () => withPage('circuits', 1280, async page => {
+    await prepare(page);
+    await page.select('.ap-sapa-category select', 'broll-men');
+    await fill(page, 'input[name=reference]', 'Broll final approval');
+    await click(page, 'Review standings');
+    await wait(page, '[aria-labelledby=sapa-review-edition]', 'Broll Pro Tour · Men');
+    await page.evaluate(() => { window.stale = true; });
+    await click(page, 'Publish edition');
+    await wait(page, '[role=alert]', 'The edition changed after review.');
+    await wait(page, '.ap-sapa-current', 'Broll committee 11-17');
+    await click(page, 'Reload current editions');
+    await wait(page, '.ap-sapa-current', 'Another approved edition');
+    await click(page, 'Review standings');
+    await wait(page, '[aria-labelledby=sapa-review-edition]', 'Broll Pro Tour · Men');
+    await page.evaluate(() => { window.revoked = true; });
+    await click(page, 'Publish edition');
+    await wait(page, '[role=alert]', 'An active account is required.');
+    assert.equal((await calls(page, publishCall)).length, 1);
   }));
 
   await t.test('long mobile reviews paginate and stale publication requires another review', () => withPage('admin', 320, async page => {
@@ -186,14 +247,20 @@ test('SAPA Main publication in Federations', async t => {
 
   await t.test('Federations-only accounts and older connections have no publication controls', async () => {
     await withPage('federation-only', 1280, async page => {
-      assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(button => button.textContent === 'SAPA Main rankings')), false);
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(button => button.textContent === 'Ranking editions')), false);
       assert.deepEqual(await calls(page, 'get_admin_native_sapa_main_status'), []);
     });
     await withPage('old-backend', 1280, async page => {
-      await click(page, 'SAPA Main rankings');
+      await click(page, 'Ranking editions');
       await wait(page, '[role=alert]', 'publication is unavailable');
       assert.equal(await page.$('textarea'), null);
       assert.deepEqual(await calls(page, publishCall), []);
+    });
+    await withPage('partial-backend', 1280, async page => {
+      await click(page, 'Ranking editions');
+      await wait(page, '[role=alert]', 'Could not verify the ranking edition');
+      assert.equal(await page.$('.ap-sapa-category select'), null);
+      assert.deepEqual(await calls(page, reviewCall), []);
     });
   });
 });

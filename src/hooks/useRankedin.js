@@ -6,7 +6,8 @@ import { publicRankedinClasses, publicRankedinMatches, requiresRankedinPublicati
 import { rankedinLeaderboardCacheKey } from '../utils/rankedinLeaderboardCache.js';
 import { SAPA_FALLBACK_RANKEDIN, fetchDefaultFederationRankedinConfig } from '../utils/federation';
 import {
-    readNativeSapaMainRankingEdition, readSapaMainRankingEdition, sapaMainRankingCategory,
+    nativeCircuitRankingCategory, readNativeCircuitRankingEdition, readNativeSapaMainRankingEdition,
+    readSapaMainRankingEdition, sapaMainRankingCategory,
     SapaMainRankingRpcUnavailable, toSapaMainRankedinRows,
 } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 
@@ -423,17 +424,20 @@ export const useRankedin = () => {
             ?? SAPA_FALLBACK_RANKEDIN.rankingsOrgId;
         signal?.throwIfAborted();
         const category = sapaMainRankingCategory(resolvedId, rankingType, ageGroup);
+        const circuit = nativeCircuitRankingCategory(resolvedId, rankingType, ageGroup);
+        const authored = circuit
+            ? await readNativeCircuitRankingEdition(supabase, circuit, take, signal)
+            : category ? await readNativeSapaMainRankingEdition(supabase, category, take, signal) : null;
+        signal?.throwIfAborted();
+        if (authored) return {
+            source: 'native',
+            edition: authored.edition,
+            rows: authored.rows.map(({ playerId, name, rank, points, change }) => ({
+                FourMPlayerId: playerId, Name: name, Standing: rank, StandingDiff: change,
+                ParticipantPoints: { Points: points },
+            })),
+        };
         if (category) {
-            const nativeEdition = await readNativeSapaMainRankingEdition(supabase, category, take, signal);
-            signal?.throwIfAborted();
-            if (nativeEdition) return {
-                source: 'native',
-                edition: nativeEdition.edition,
-                rows: nativeEdition.rows.map(({ playerId, name, rank, points, change }) => ({
-                    FourMPlayerId: playerId, Name: name, Standing: rank, StandingDiff: change,
-                    ParticipantPoints: { Points: points },
-                })),
-            };
             try {
                 const edition = await readSapaMainRankingEdition(supabase, category, take, signal);
                 signal?.throwIfAborted();
@@ -444,7 +448,7 @@ export const useRankedin = () => {
         }
 
         signal?.throwIfAborted();
-        const providerTake = category ? Math.min(take, 1000) : take;
+        const providerTake = category || circuit ? Math.min(take, 1000) : take;
         const data = await fetchWithCache(
             `${API_BASE}/Ranking/GetRankingsAsync?rankingId=${resolvedId}&rankingType=${rankingType}&ageGroup=${ageGroup}&weekFromNow=0&language=en&skip=0&take=${providerTake}`,
             { signal },

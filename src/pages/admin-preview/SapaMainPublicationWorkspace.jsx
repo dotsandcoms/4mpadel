@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { readStandingsCsv, requestSapaMainPublication, sapaMainCategories, standingsCsvLimit } from './sapaMainPublication.js';
+import { rankingPublicationGroups, rankingPublicationLabels, readStandingsCsv, requestSapaMainPublication, standingsCsvLimit } from './sapaMainPublication.js';
 import './SapaMainPublicationWorkspace.css';
 
 const pageSize = 25;
@@ -27,12 +27,15 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
   const csvField = useRef(null);
   const csvHelp = useId();
   const csvError = useId();
+  const groups = editions ? rankingPublicationGroups.filter(group => Object.hasOwn(editions, group.categories[0][0])) : [];
+  const currentGroup = groups.find(group => group.categories.some(([category]) => category === draft.category));
 
   const run = useCallback(async (action, payload, expectedRevision) => {
     if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller;
     setBusy(action);
+    if (action === 'status') setNeedsReload(true);
     setError('');
     setNotice('');
     let timer;
@@ -61,7 +64,7 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
         setEditions(current => ({ ...current, [response.category]: response }));
         setDraft({ ...emptyDraft, category: response.category });
         setReview(null);
-        setNotice(`${sapaMainCategories[response.category]} · ${displayDate(response.edition)} published for ${response.sourceCount.toLocaleString()} players.`);
+        setNotice(`${rankingPublicationLabels[response.category]} · ${displayDate(response.edition)} published for ${response.sourceCount.toLocaleString()} players.`);
       }
     } catch (issue) {
       if (operation.current !== controller) return;
@@ -118,7 +121,7 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
   };
   const reviewEdition = event => {
     event.preventDefault();
-    if (busy || !editions || needsReload || readingFile) return;
+    if (busy || !currentGroup || needsReload || readingFile) return;
     try {
       const rows = readStandingsCsv(draft.csv);
       const reference = draft.reference.trim();
@@ -144,7 +147,7 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
       <ArrowLeft size={16} aria-hidden="true" /> Back to Federations
     </button>
     <header className="ap-page-heading"><div>
-      <h1 ref={title} tabIndex={-1}>SAPA Main rankings</h1>
+      <h1 ref={title} tabIndex={-1}>Ranking editions</h1>
       <p className="ap-lede">Publish an approved standings sheet to 4M.</p>
     </div></header>
 
@@ -154,31 +157,41 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
     {error && <p className="ap-sapa-error" role="alert">{error}</p>}
     <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-current-editions">
       <div className="ap-sapa-heading">
-        <h2 id="sapa-current-editions">Current 4M editions</h2>
+        <h2 id="sapa-current-editions">Current 4M editions{currentGroup && ` · ${currentGroup.label}`}</h2>
         {!review && <button type="button" className="ap-secondary" disabled={Boolean(busy)} onClick={() => run('status')}>Reload current editions</button>}
       </div>
-      {editions && <dl className="ap-sapa-current">
-        {Object.entries(sapaMainCategories).map(([category, label]) => <div key={category}>
-          <dt>{label}</dt>
-          <dd>{editions[category] ? <>
-            <strong><time dateTime={editions[category].edition}>{displayDate(editions[category].edition)}</time> · {editions[category].sourceCount.toLocaleString()} players</strong>
-            <span>{editions[category].reference}</span>
-          </> : 'No 4M edition published yet.'}</dd>
-        </div>)}
+      {editions && !review && <label className="ap-sapa-category">Ranking category
+        <select value={currentGroup ? draft.category : ''} disabled={Boolean(busy) || readingFile || needsReload}
+          onChange={event => change('category', event.target.value)}>
+          {!currentGroup && <option value="" disabled>Choose an available category</option>}
+          {groups.map(group => <optgroup key={group.label} label={group.label}>
+            {group.categories.map(([category]) => <option key={category} value={category}>{rankingPublicationLabels[category]}</option>)}
+          </optgroup>)}
+        </select>
+      </label>}
+      {currentGroup && <dl className="ap-sapa-current">
+        {currentGroup.categories.map(([category, label]) => {
+          const current = editions[category];
+          return <div key={category}>
+            <dt>{label}</dt>
+            <dd>{current ? <>
+              <strong><time dateTime={current.edition}>{displayDate(current.edition)}</time> · {current.sourceCount.toLocaleString()} players</strong>
+              <span>{current.reference}</span>
+            </> : 'No 4M edition published yet.'}</dd>
+          </div>;
+        })}
       </dl>}
+      {editions && !currentGroup && <p>The selected circuit is unavailable on this connection. Choose an available category to prepare an edition.</p>}
     </section>
 
     {review ? <EditionReview review={review.proposal} titleRef={reviewTitle} busy={Boolean(busy)} onEdit={editEdition}
-      onPublish={() => run('publish', { ...review.payload, p_review_key: review.proposal.reviewKey })} /> : editions && !needsReload &&
+      onPublish={() => run('publish', { ...review.payload, p_review_key: review.proposal.reviewKey })} /> : currentGroup && !needsReload &&
       <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-new-edition">
         <h2 ref={editorTitle} id="sapa-new-edition" tabIndex={-1}>Prepare an edition</h2>
         <form onSubmit={reviewEdition}>
           <fieldset className="of-fields ap-sapa-fields" disabled={Boolean(busy) || readingFile}>
-            <label>Category<select value={draft.category} onChange={event => change('category', event.target.value)}>
-              {Object.entries(sapaMainCategories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select></label>
             <label>Edition date<input required type="date" value={draft.edition} onChange={event => change('edition', event.target.value)} /></label>
-            <label className="ap-sapa-wide">Official source reference<input required name="reference" type="text" maxLength={200}
+            <label>Official source reference<input required name="reference" type="text" maxLength={200}
               autoComplete="off" value={draft.reference} onChange={event => change('reference', event.target.value)} /></label>
             <div className="ap-sapa-wide ap-sapa-csv">
               <p id={csvHelp}>Upload or paste the full approved standings. Use the header <code>playerId,rank,points</code> and each player’s 4M ID.</p>
@@ -204,9 +217,9 @@ function EditionReview({ review, titleRef, busy, onEdit, onPublish }) {
   const visible = rows.slice(rangeStart, rangeStart + pageSize);
   return <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-review-edition">
     <h2 ref={titleRef} id="sapa-review-edition" tabIndex={-1}>Review standings</h2>
-    <p><strong>{sapaMainCategories[review.category]} · <time dateTime={review.edition}>{displayDate(review.edition)}</time> · {review.sourceCount.toLocaleString()} players</strong></p>
+    <p><strong>{rankingPublicationLabels[review.category]} · <time dateTime={review.edition}>{displayDate(review.edition)}</time> · {review.sourceCount.toLocaleString()} players</strong></p>
     <p className="ap-sapa-reference">{review.reference}</p>
-    <p>Publishing makes this the current {sapaMainCategories[review.category].toLowerCase()}’s SAPA Main edition on 4M.</p>
+    <p>Publishing makes this the current edition for this category on 4M.</p>
     <label className="ap-sapa-search">Find a player<input type="search" value={query} disabled={busy}
       onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
     <div className="of-table ap-sapa-table"><table>
