@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchPublicPlayer, publicRank, playerPoints, pointsGain, instagramUrl, sapaMainRanking, type PublicPlayer, type PublicRanking } from '@/lib/players';
 import { fetchPlayerRankingSnapshot, trophySeason } from '@/lib/player-results';
+import { fetchNativeSapaPlayerStanding } from '@/lib/rankings';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { fetchPlayerMatches, matchKey, type MatchLists } from '@/lib/matches';
 import { fetchPublicPlayerNativeMatches, type NativePlayerMatch } from '@/lib/player-native-matches';
@@ -34,11 +35,12 @@ export default function PlayerProfile() {
   const [officialFip, setOfficialFip] = useState<OfficialFipProfile | null>(null);
   const [followerRefresh, setFollowerRefresh] = useState(0);
   const [liveRanking, setLiveRanking] = useState<PublicRanking | null>(null);
+  const [nativeRanking, setNativeRanking] = useState<Awaited<ReturnType<typeof fetchNativeSapaPlayerStanding>>>();
   const [rankingRefreshError, setRankingRefreshError] = useState(false);
   const refreshKey = useForegroundClock(5 * 60 * 1000);
   const trophies = usePlayerTrophies(player, refreshKey);
   const load = useCallback(async () => { const current = ++request.current; setLoading(true); setError(''); setPlayer(null); setMatches(null); setMatchError('');
-    setFipLink(null); setFipLive(null); setOfficialFip(null); setLiveRanking(null); setRankingRefreshError(false);
+    setFipLink(null); setFipLive(null); setOfficialFip(null); setLiveRanking(null); setNativeRanking(undefined); setRankingRefreshError(false);
     try { const next = await fetchPublicPlayer(id); if (current !== request.current) return; setPlayer(next);
       void fetchMyFipLink(Number(id)).then(link => {
         if (current !== request.current) return;
@@ -72,13 +74,22 @@ export default function PlayerProfile() {
   const gallery = [...new Set([player?.image_url, ...(player?.additional_images || [])].filter((url): url is string => !!url))];
   const savedSapaRanking = player ? sapaMainRanking(player) : null;
   useEffect(() => {
-    let active = true;
-    if (savedSapaRanking) void fetchPlayerRankingSnapshot(savedSapaRanking, player?.rankedin_id, player?.id)
-      .then(value => { if (active) { setLiveRanking(value); setRankingRefreshError(false); } })
-      .catch(() => { if (active) { setLiveRanking(null); setRankingRefreshError(true); } });
-    return () => { active = false; };
-  }, [savedSapaRanking, player?.rankedin_id, player?.id, refreshKey]);
-  const sapaRanking = liveRanking || savedSapaRanking;
+    if (!player) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetchNativeSapaPlayerStanding(player, signal).then(async published => {
+      if (signal.aborted) return;
+      setNativeRanking(published);
+      setRankingRefreshError(false);
+      if (published || !savedSapaRanking) { setLiveRanking(null); return; }
+      const value = await fetchPlayerRankingSnapshot(savedSapaRanking, player.rankedin_id, player.id);
+      if (!signal.aborted) setLiveRanking(value);
+    }).catch(() => {
+      if (!signal.aborted) { setLiveRanking(null); setRankingRefreshError(true); }
+    });
+    return () => controller.abort();
+  }, [savedSapaRanking, player, refreshKey]);
+  const sapaRanking = nativeRanking === null ? liveRanking || savedSapaRanking : nativeRanking?.row;
   const displayedPlayer = useMemo(() => player && liveRanking ? { ...player, rankings: player.rankings.map(row => row === savedSapaRanking ? liveRanking : row) } : player, [player, liveRanking, savedSapaRanking]);
   const currentFipRank = fipLive?.rank || officialFip?.rank || fipLink?.fip_rank || null;
   const share = async () => { if (!player) return; try { setShareError(''); const result = await Share.share({ title: player.name, message: `${player.name} on 4M Padel\n${siteUrl(`/players?id=${player.id}`)}` }); if (result.action === Share.sharedAction) void trackEvent('share', { content_type: 'local_player', method: 'native' }); } catch { setShareError('Could not open sharing. Please try again.'); } };
@@ -112,7 +123,8 @@ export default function PlayerProfile() {
           const skill = label === 'Skill rating';
           return <View key={label} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 64, borderRadius: 12, backgroundColor: skill ? '#2449D8' : undefined, padding: skill ? 8 : 0 }}><Text style={{ color: skill ? '#FFFFFF' : b.premium, fontSize: 17, fontWeight: '700' }}>{value}</Text><Text style={{ color: skill ? '#FFFFFF' : b.muted, fontSize: 12, textAlign: 'center' }}>{label}</Text></View>;
         })}</View>
-        {rankingRefreshError && <Text style={{color:b.muted,fontSize:12}}>Showing saved ranking data. Pull down to refresh.</Text>}
+        {nativeRanking && <Text style={{color:b.muted,fontSize:12}}>SAPA edition {nativeRanking.edition}</Text>}
+        {rankingRefreshError && <Text style={{color:b.muted,fontSize:12}}>SAPA rankings could not be refreshed. Pull down to try again.</Text>}
         {fipLink && <View style={{ ...card, backgroundColor: '#EAF0FF', borderColor: '#B7C9FF', borderWidth: 1.5, gap: 14 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}><Text style={{ color: '#173FB8', fontSize: 13, fontWeight: '800', letterSpacing: 1 }}>FIP PROFILE</Text><Text style={{ color: '#173FB8', fontSize: 11, fontWeight: '700', backgroundColor: '#D7E2FF', borderRadius: 20, paddingHorizontal: 9, paddingVertical: 5 }}>{fipLink.status === 'verified' ? 'Record verified' : 'Link pending'}</Text></View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -129,7 +141,16 @@ export default function PlayerProfile() {
         {tab === 'Overview' && <PlayerOverview player={player} />}
         {tab === 'Form' && <PlayerForm player={player} />}
         {tab === 'Results' && displayedPlayer && <PlayerTournamentResults key={player.id} player={displayedPlayer} trophies={trophies} />}
-        {tab === 'Rankings' && <>{!player.rankings.length && <Empty>No published rankings for this player yet.</Empty>}{(displayedPlayer || player).rankings.map((r, index) => <View key={index} style={card}><Pressable accessibilityRole="button" accessibilityState={{ expanded: ranking === index }} onPress={() => setRanking(ranking === index ? null : index)} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center' }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.accent, fontWeight: '700' }}>{r.org || 'Ranking'}</Text><Text style={{ color: b.premium }}>{[r.age_group || r.division, r.match_type].filter(Boolean).join(' · ')}</Text></View><View style={{ alignItems: 'flex-end', gap: 5 }}><Text style={{ color: b.premium, fontWeight: '700' }}>{publicRank(r.rank)}</Text><Text style={{ color: b.muted }}>{playerPoints(r.points)} pts</Text></View><Ionicons name={ranking === index ? 'chevron-up' : 'chevron-down'} size={18} color={b.muted} /></Pressable>{ranking === index && <><Text style={{ color: b.muted, fontSize: 12 }}>TOURNAMENT RESULTS</Text>{r.details?.length ? r.details.map((result, i) => <View key={i} style={{ paddingVertical: 12, borderTopWidth: 1, borderColor: b.edge, flexDirection: 'row', gap: 12 }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.premium, fontWeight: '600' }}>{result.name || 'Tournament'}</Text><Text style={{ color: b.muted, fontSize: 12 }}>{[result.date, result.class, result.place ? `Place ${result.place}` : ''].filter(Boolean).join(' · ')}</Text></View><Text style={{ color: b.accent }}>{pointsGain(result.points)}</Text></View>) : <Text style={{ color: b.muted }}>No points breakdown published.</Text>}</>}</View>)}</>}
+        {tab === 'Rankings' && nativeRanking && <>
+          <View style={card}>
+            <Text accessibilityRole="header" style={{ color: b.premium, fontWeight: '700' }}>SAPA Main · {nativeRanking.edition}</Text>
+            <Text style={{ color: b.muted }}>{nativeRanking.row
+              ? `${publicRank(nativeRanking.row.rank)} · ${playerPoints(nativeRanking.row.points)} pts`
+              : 'This player has no standing in this edition.'}</Text>
+          </View>
+          {player.rankings.length > 0 && <Text accessibilityRole="header" style={{ color: b.muted }}>Saved ranking history</Text>}
+        </>}
+        {tab === 'Rankings' && <>{!nativeRanking && !player.rankings.length && <Empty>No published rankings for this player yet.</Empty>}{(displayedPlayer || player).rankings.map((r, index) => <View key={index} style={card}><Pressable accessibilityRole="button" accessibilityState={{ expanded: ranking === index }} onPress={() => setRanking(ranking === index ? null : index)} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center' }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.accent, fontWeight: '700' }}>{r.org || 'Ranking'}</Text><Text style={{ color: b.premium }}>{[r.age_group || r.division, r.match_type].filter(Boolean).join(' · ')}</Text></View><View style={{ alignItems: 'flex-end', gap: 5 }}><Text style={{ color: b.premium, fontWeight: '700' }}>{publicRank(r.rank)}</Text><Text style={{ color: b.muted }}>{playerPoints(r.points)} pts</Text></View><Ionicons name={ranking === index ? 'chevron-up' : 'chevron-down'} size={18} color={b.muted} /></Pressable>{ranking === index && <><Text style={{ color: b.muted, fontSize: 12 }}>TOURNAMENT RESULTS</Text>{r.details?.length ? r.details.map((result, i) => <View key={i} style={{ paddingVertical: 12, borderTopWidth: 1, borderColor: b.edge, flexDirection: 'row', gap: 12 }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.premium, fontWeight: '600' }}>{result.name || 'Tournament'}</Text><Text style={{ color: b.muted, fontSize: 12 }}>{[result.date, result.class, result.place ? `Place ${result.place}` : ''].filter(Boolean).join(' · ')}</Text></View><Text style={{ color: b.accent }}>{pointsGain(result.points)}</Text></View>) : <Text style={{ color: b.muted }}>No points breakdown published.</Text>}</>}</View>)}</>}
         {tab === 'Matches' && <>
           <RecentNativeMatches key={player.id} playerId={player.id} hasLinkedHistory={Boolean(player.rankedin_id)} />
           {matchError ? <Empty>{matchError}</Empty> : !matches ? <ActivityIndicator color={loadingBlue} /> : <>

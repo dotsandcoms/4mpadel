@@ -1,0 +1,67 @@
+.ap-sapa-editions {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ap-sapa-editions > .ap-page-heading { margin: 0; }
+.ap-sapa-editions > .ap-back-button { justify-self: start; margin: 0; }
+.ap-sapa-heading, .ap-sapa-actions, .ap-sapa-pagination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ap-sapa-heading { justify-content: space-between; }
+.ap-sapa-actions { margin-top: 18px; justify-content: flex-end; }
+.ap-sapa-pagination { margin-top: 10px; }
+.ap-sapa-pagination span { margin-inline-end: auto; }
+.ap-sapa-panel { min-width: 0; padding: clamp(14px, 3vw, 24px); }
+.ap-sapa-panel h2 { margin: 0; font-size: 18px; }
+.ap-sapa-panel > p { margin: 8px 0 0; }
+.ap-sapa-notice:empty { position: absolute; }
+.ap-sapa-notice, .ap-sapa-error { margin: 0; }
+.ap-sapa-error { color: var(--ap-danger, #a33a30); }
+.ap-sapa-reference, .ap-sapa-current span { color: var(--ap-muted, #626861); overflow-wrap: anywhere; }
+
+.ap-sapa-current {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0 0;
+}
+
+.ap-sapa-current > div { padding: 12px; border: 1px solid var(--ap-line, #d8dcd5); }
+.ap-sapa-current dt { font-weight: 650; }
+.ap-sapa-current dd { display: grid; gap: 4px; margin: 5px 0 0; }
+.ap-sapa-fields { margin: 14px 0 0; min-width: 0; }
+.ap-sapa-wide { grid-column: 1 / -1; min-width: 0; }
+.ap-sapa-csv { display: grid; gap: 11px; }
+.ap-sapa-csv p { margin: 0; }
+.ap-sapa-fields :is(input, select, textarea), .ap-sapa-search input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 11px;
+  color: inherit;
+  background: var(--ap-surface, #fbfcf9);
+  border: 1px solid var(--ap-line-strong, #b8beb6);
+  border-radius: var(--ap-radius, 6px);
+  font: inherit;
+}
+
+.ap-sapa-fields textarea { resize: vertical; }
+.ap-sapa-fields :focus-visible { outline: 2px solid var(--ap-payment, #557300); outline-offset: 2px; }
+.ap-sapa-search { max-width: 330px; margin: 16px 0 8px; }
+.ap-sapa-table table { font-variant-numeric: tabular-nums; }
+.ap-sapa-table table :is(th, td) { padding: 8px; }
+.ap-sapa-table :is(th, td):first-child { width: 1%; }
+.ap-sapa-table th[scope=row] { overflow-wrap: anywhere; }
+.ap-sapa-table th[scope=row] small { font-weight: 400; }
+.ap-sapa-table :is(th, td):nth-child(3) { text-align: right; }
+.ap-sapa-table :is(th, td):last-child { width: 1%; }
+
+@media (max-width: 600px) {
+  .ap-sapa-current { grid-template-columns: 1fr; }
+}

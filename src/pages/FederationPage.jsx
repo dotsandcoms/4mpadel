@@ -10,7 +10,7 @@ import {
 } from '../utils/federation';
 import { useRankedin } from '../hooks/useRankedin';
 import RankingDetailsModal from '../components/RankingDetailsModal';
-import { createRankingProfileIndex, formatSapaRankingEditionDate, indexRankingProfile, rankingEditionProfile, rankingProviderId } from '../utils/sapaRankingEditionDisplay.js';
+import { createRankingProfileIndex, formatSapaRankingEdition, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath, rankingProviderId } from '../utils/sapaRankingEditionDisplay.js';
 import { getEventImage } from '../utils/imageUtils';
 import {
     Landmark, ShieldCheck, BadgeCheck, Globe, Mail, Phone, MessageCircle,
@@ -101,20 +101,23 @@ const Section = ({ title, accent, action, children, id }) => (
 );
 
 /**
- * Map RankedIn ranking rows + local player images (same fields as Rankings.jsx).
+ * Map standings and their matching local player images.
  * @param {object[]} data
- * @param {{ byName: Map, byProviderId: Map }} profileMap
- * @param {{ limit?: number, gender?: string, verified?: boolean }} [options]
+ * @param {{ byName: Map, byProviderId: Map, byPlayerId: Map }} profileMap
+ * @param {{ limit?: number, gender?: string, source?: string }} [options]
  */
 const formatFederationRankings = (data, profileMap, options = {}) => {
     if (!Array.isArray(data)) return [];
     const limit = options.limit ?? 24;
     const gender = options.gender || null;
+    const verified = options.source === 'saved' || options.source === 'native';
     return data.slice(0, limit).map((item, index) => {
         const name = item.Name || item.PlayerName || '—';
-        const profile = rankingEditionProfile(profileMap, item, options.verified);
+        const profile = rankingEditionProfile(profileMap, item, options.source);
+        const profilePath = rankingEditionProfilePath(item, options.source);
         return {
-            id: item.Participant?.Id || item.RankedinId || `${name}-${index}`,
+            id: profilePath ? `4m-${item.FourMPlayerId}` : item.Participant?.Id || item.RankedinId || `${name}-${index}`,
+            profilePath,
             rankingParticipantId: item.Participant?.Id || item.ParticipantPoints?.RankingParticipantId || null,
             rankedinId: item.RankedinId,
             rankingType: gender === 'women' ? 4 : 3,
@@ -122,7 +125,7 @@ const formatFederationRankings = (data, profileMap, options = {}) => {
             playerId: profile?.id || null,
             name,
             pos: item.Standing || item.Position || index + 1,
-            change: options.verified ? item.StandingDiff ?? null : Number(item.StandingDiff) || 0,
+            change: verified ? item.StandingDiff ?? null : Number(item.StandingDiff) || 0,
             points: item.ParticipantPoints?.Points ?? item.Points ?? item.TotalPoints ?? 0,
             image: profile?.image_url || null,
             playerRecord: profile || null,
@@ -138,7 +141,9 @@ async function fetchRankingProfiles(snapshots) {
     const clauses = new Set();
     for (const snapshot of Object.values(snapshots)) {
         for (const row of snapshot.rows.slice(0, 40)) {
-            if (snapshot.source === 'saved') {
+            if (snapshot.source === 'native') {
+                clauses.add(`id.eq.${row.FourMPlayerId}`);
+            } else if (snapshot.source === 'saved') {
                 const id = rankingProviderId(row.RankedinId);
                 if (id) clauses.add(`rankedin_id.ilike.${id}`);
             } else if (row.Name?.trim()) {
@@ -151,7 +156,7 @@ async function fetchRankingProfiles(snapshots) {
 
     const { data, error } = await supabase
         .from('players_public')
-        .select('*')
+        .select('*,player_id_text:id::text')
         .or([...clauses].join(','));
 
     if (error) {
@@ -299,7 +304,7 @@ const FederationPage = () => {
                         if (!cancelled) {
                             setRankingsSnapshot(snapshots);
                             setRankingsByTab(Object.fromEntries(RANKING_TABS.map(({ id }) => [id,
-                                formatFederationRankings(snapshots[id].rows, profileMap, { limit: 40, gender: id, verified: snapshots[id].source === 'saved' })])));
+                                formatFederationRankings(snapshots[id].rows, profileMap, { limit: 40, gender: id, source: snapshots[id].source })])));
                         }
                     } catch (rankErr) {
                         console.warn('Federation rankings preview failed:', rankErr);
@@ -328,7 +333,7 @@ const FederationPage = () => {
         const seen = new Set();
         return [...(rankingsByTab.men || []), ...(rankingsByTab.women || [])]
             .filter((p) => {
-                const key = (p.name || '').trim().toLowerCase();
+                const key = p.profilePath || (p.name || '').trim().toLowerCase();
                 if (!key || seen.has(key)) return false;
                 seen.add(key);
                 return true;
@@ -596,20 +601,21 @@ const FederationPage = () => {
                         ))}
                     </div>
                     {rankingEdition?.edition && <time className="block mb-3 text-xs text-gray-400" dateTime={rankingEdition.edition}>
-                        Verified edition {formatSapaRankingEditionDate(rankingEdition.edition)}
+                        {formatSapaRankingEdition(rankingEdition)}
                     </time>}
                     {rankingsLoading ? (
                         <p className="text-sm text-gray-500">Loading rankings…</p>
                     ) : rankingsPreview.length === 0 ? (
-                        <p className="text-sm text-gray-500">{rankingEdition?.source === 'saved' && !rankingEdition.edition
-                            ? 'No verified SAPA ranking edition is available.' : 'Rankings unavailable right now.'}</p>
+                        <p className="text-sm text-gray-500">{rankingEdition?.source === 'native' ? 'No ranked players found.'
+                            : rankingEdition?.source === 'saved' && !rankingEdition.edition
+                                ? 'No verified SAPA ranking edition is available.' : 'Rankings unavailable right now.'}</p>
                     ) : (
                         <ScrollRow className="md:pr-2">
-                            {rankingsPreview.map((r) => (
-                                <button
+                            {rankingsPreview.map(r => {
+                                const PlayerLink = r.profilePath ? Link : 'button';
+                                return <PlayerLink
                                     key={r.id}
-                                    type="button"
-                                    onClick={() => setSelectedRankingPlayer(r)}
+                                    {...(r.profilePath ? { to: r.profilePath } : { type: 'button', onClick: () => setSelectedRankingPlayer(r) })}
                                     className="snap-start shrink-0 w-[120px] sm:w-[140px] md:w-[148px] rounded-2xl bg-white/[0.04] border border-white/10 p-3 text-left cursor-pointer active:scale-[0.98] transition-transform"
                                 >
                                     <div className="flex items-center justify-between mb-2.5">
@@ -638,8 +644,8 @@ const FederationPage = () => {
                                     <p className="text-[11px] font-black text-center mt-1" style={{ color: accent }}>
                                         {Number(r.points).toLocaleString()} pts
                                     </p>
-                                </button>
-                            ))}
+                                </PlayerLink>;
+                            })}
                         </ScrollRow>
                     )}
                 </Section>
@@ -706,14 +712,15 @@ const FederationPage = () => {
                         <p className="text-sm text-gray-500">No ranked players available right now.</p>
                     ) : (
                         <ScrollRow>
-                            {playersAlphabetical.map((r) => (
-                                <button
+                            {playersAlphabetical.map(r => {
+                                const PlayerLink = r.profilePath ? Link : 'button';
+                                const openRankingPlayer = () => {
+                                    if (r.gender) setRankingsTab(r.gender);
+                                    setSelectedRankingPlayer(r);
+                                };
+                                return <PlayerLink
                                     key={r.id}
-                                    type="button"
-                                    onClick={() => {
-                                        if (r.gender) setRankingsTab(r.gender);
-                                        setSelectedRankingPlayer(r);
-                                    }}
+                                    {...(r.profilePath ? { to: r.profilePath } : { type: 'button', onClick: openRankingPlayer })}
                                     className="snap-start shrink-0 w-[88px] sm:w-[96px] flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0"
                                 >
                                     <div className="relative">
@@ -739,8 +746,8 @@ const FederationPage = () => {
                                     <span className="text-[10px] sm:text-[11px] font-bold text-white text-center leading-tight line-clamp-2 w-full mt-1">
                                         {r.name}
                                     </span>
-                                </button>
-                            ))}
+                                </PlayerLink>;
+                            })}
                         </ScrollRow>
                     )}
                 </Section>

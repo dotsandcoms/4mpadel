@@ -6,11 +6,14 @@ function source(path) {
 }
 const editionModule = {};
 vm.runInNewContext(source('src/lib/sapa-main-ranking-edition.ts'), { exports: editionModule, Date });
+const sapaMain = {};
+vm.runInNewContext(source('src/lib/sapa-main-ranking.ts'), { exports: sapaMain });
 function load(cache, live, calendar = { data: [] }, rpc = async () => ({ error: { code: 'PGRST202' } }), archive = async () => null) {
  const module = { exports: {} };
  const query = { select() { return this; }, eq() { return this; }, async maybeSingle() { return { data: cache }; } };
  const modules = {
   './sapa-main-ranking-edition': editionModule,
+  './sapa-main-ranking': sapaMain,
   './player-ranking-results-archive': { readArchivedPlayerRankingResults: (_client, scope) => archive(scope) },
   '@/lib/supabase': { supabase: { rpc, from: table => table === 'calendar' ? { select: async () => calendar } : query } },
  };
@@ -55,10 +58,12 @@ test('SAPA reads the complete stored edition, preserving ties, points and known 
  const calls = [];
  const api = load(null, async () => assert.fail('unexpected provider lookup'), undefined, async (name, args) => {
   calls.push([name, { ...args }]);
+  if (name === 'get_public_native_sapa_main_ranking_edition') return { data: null, error: null };
   return { data: makeEdition('men', publicRows), error: null };
  });
  const board = await api.fetchRankings(15809, api.categoriesFor(15809)[0]);
- assert.deepEqual(calls, [['get_public_sapa_main_ranking_edition', { p_category: 'men', p_take: 10000 }]]);
+ assert.deepEqual(calls, ['get_public_native_sapa_main_ranking_edition', 'get_public_sapa_main_ranking_edition']
+  .map(name => [name, { p_category: 'men', p_take: 10000 }]));
  assert.equal(board.length, 1001);
  assert.deepEqual(Array.from(board.slice(0, 2), row => [row.rank, row.change, row.changeKnown]), [[1, 0, true], [1, 0, false]]);
  assert.equal(board[1000].edition, '2026-11-30');
@@ -75,7 +80,7 @@ test('SAPA respects authoritative empty and rejects foreign or failed editions w
   { data: makeEdition('men', [makeRow(1)]), error: null }, // Requested women.
   { data: null, error: { code: '42501' } },
  ]) {
-  const api = load(null, live, undefined, async () => value);
+  const api = load(null, live, undefined, async name => name === 'get_public_native_sapa_main_ranking_edition' ? { data: null, error: null } : value);
   const request = api.fetchRankings(15809, api.categoriesFor(15809)[1]);
   if (value.error || value.data) await assert.rejects(request, /verified SAPA Main rankings|Invalid SAPA Main ranking edition/);
   else assert.equal((await request).length, 0);
@@ -95,10 +100,52 @@ test('the exact missing-RPC error keeps installed compatibility and other organi
  await api.fetchRankings(15809, api.categoriesFor(15809)[1]);
  await api.fetchRankings(16317, api.categoriesFor(16317)[0]);
  await api.fetchRankings(16482, api.categoriesFor(16482)[4]);
- assert.deepEqual(rpcCalls, [['get_public_sapa_main_ranking_edition', 'women']]);
+ assert.deepEqual(rpcCalls, [['get_public_native_sapa_main_ranking_edition', 'women'], ['get_public_sapa_main_ranking_edition', 'women']]);
  assert.match(urls[0], /rankingId=15809&rankingType=4&ageGroup=83/);
  assert.match(urls[1], /rankingId=16317&rankingType=3&ageGroup=82/);
  assert.match(urls[2], /rankingId=16482&rankingType=3&ageGroup=6/);
+});
+
+test('native standings retain exact 4M IDs and the date with RankedIn offline, including empty editions', async () => {
+ const nativeRow = { playerId: '9007199254740993', name: 'Same name', rank: 2, points: 312.75, change: 0 };
+ const withRows = rows => load(null, async () => assert.fail('RankedIn must not be contacted'), undefined, async (name, args) => {
+  assert.equal(name, 'get_public_native_sapa_main_ranking_edition');
+  assert.equal(args.p_category, 'women');
+  return { data: makeEdition('women', rows), error: null };
+ });
+ const api = withRows([nativeRow]);
+ const board = await api.fetchRankingBoard(15809, api.categoriesFor(15809)[1], { aborted: false });
+ const [row] = api.attachRankingProfiles(board.rows, [
+  { id: '90', name: nativeRow.name, rankedin_id: 'R001' },
+  { id: nativeRow.playerId, name: 'Actual linked player' },
+ ]);
+ assert.equal(row.localPlayerId, nativeRow.playerId);
+ assert.equal(row.profile.id, nativeRow.playerId);
+ assert.equal(row.rankedinId, undefined);
+ assert.equal(row.rank, 2);
+ assert.equal(row.points, 312.75);
+ assert.equal(row.changeKnown, true);
+ const empty = await withRows([]).fetchRankingBoard(15809, api.categoriesFor(15809)[1]);
+ assert.equal(empty.edition, board.edition);
+ assert.equal(empty.rows.length, 0);
+});
+
+test('profile and Home use the exact native standing and retain covered absence', async () => {
+ const playerId = '41';
+ const edition = '2026-11-30';
+ const nativeRow = { playerId, name: 'Exact approved 4M player', rank: 1, points: 900, change: -3 };
+ const withRow = row => load(null, async () => assert.fail('RankedIn must not be contacted'), undefined, async (name, args) => {
+  assert.equal(name, 'get_public_native_sapa_main_ranking_player');
+  assert.equal(args.p_player_id, playerId);
+  return { data: { men: null, women: { edition, row } }, error: null };
+ });
+ const published = await withRow(nativeRow).fetchNativeSapaPlayerStanding({ id: 41 }, { aborted: false });
+ assert.equal(published.edition, edition);
+ assert.equal(published.row.change, -3);
+ const unranked = await withRow(null).fetchNativeSapaPlayerStanding({ id: 41, gender: 'women' });
+ assert.equal(unranked.edition, edition);
+ assert.equal(unranked.row, null);
+ await assert.rejects(withRow({ ...nativeRow, playerId: '104' }).fetchNativeSapaPlayerStanding({ id: 41 }), /Invalid/i);
 });
 
 const pointPayload = rows => ({ ParticipantWithPoints: { EventPoints: { Payload: rows } } });

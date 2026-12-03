@@ -24,6 +24,17 @@ export type SapaMainRankingEdition = {
  rows: SapaMainRankingRow[];
 };
 
+export type NativeSapaMainRankingRow = Pick<SapaMainRankingRow, 'name' | 'rank' | 'points' | 'change'> & {
+ playerId: string;
+};
+
+export type NativeSapaMainRankingEdition = Omit<SapaMainRankingEdition, 'rows'> & {
+ rows: NativeSapaMainRankingRow[];
+};
+
+type NativeSapaMainPlayerEdition = { edition: string; row: NativeSapaMainRankingRow | null };
+export type NativeSapaMainRankingPlayer = Record<SapaMainRankingCategory, NativeSapaMainPlayerEdition | null>;
+
 type RankingRequest = PromiseLike<{ data: unknown; error: { code?: string } | null }> & {
  abortSignal?: (signal: AbortSignal) => RankingRequest;
 };
@@ -32,6 +43,20 @@ type EditionClient = {
  rpc: (
   functionName: 'get_public_sapa_main_ranking_edition',
   args: { p_category: SapaMainRankingCategory; p_take: number },
+ ) => RankingRequest;
+};
+
+type NativeEditionClient = {
+ rpc: (
+  functionName: 'get_public_native_sapa_main_ranking_edition',
+  args: { p_category: SapaMainRankingCategory; p_take: number },
+ ) => RankingRequest;
+};
+
+type NativePlayerClient = {
+ rpc: (
+  functionName: 'get_public_native_sapa_main_ranking_player',
+  args: { p_player_id: string },
  ) => RankingRequest;
 };
 
@@ -92,7 +117,7 @@ function normalizeSapaMainRankingRows(values: unknown[]): SapaMainRankingRow[] {
  });
 }
 
-function isParticipantId(value: unknown): value is string {
+function isRankingIdentity(value: unknown): value is string {
  return typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value)
   && (value.length < 19 || value <= '9223372036854775807');
 }
@@ -100,15 +125,27 @@ function isParticipantId(value: unknown): value is string {
 function normalizeSapaMainRankingRow(value: unknown): SapaMainRankingRow {
  const row = asRecord(value);
  if (!row) throw new Error('Invalid SAPA Main ranking row.');
- const { providerId, participantId, name, rank, points, change } = row;
- if (typeof providerId !== 'string' || !/^R\d+$/.test(providerId) || !isParticipantId(participantId)
-   || typeof name !== 'string' || !name.trim() || [...name.trim()].length > 300
+ const { providerId, participantId } = row;
+ if (typeof providerId !== 'string' || !/^R\d+$/.test(providerId) || !isRankingIdentity(participantId)) {
+  throw new Error('Invalid SAPA Main ranking row.');
+ }
+ return { providerId, participantId, ...normalizeRankingFields(row) };
+}
+
+function normalizeNativeSapaMainRankingRow(value: unknown): NativeSapaMainRankingRow {
+ const row = asRecord(value);
+ if (!row || !isRankingIdentity(row.playerId)) throw new Error('Invalid SAPA Main ranking row.');
+ return { playerId: row.playerId, ...normalizeRankingFields(row) };
+}
+
+function normalizeRankingFields({ name, rank, points, change }: Record<string, unknown>) {
+ if (typeof name !== 'string' || !name.trim() || [...name.trim()].length > 300
    || typeof rank !== 'number' || !Number.isInteger(rank) || rank < 1 || rank > 2147483647
    || typeof points !== 'number' || !Number.isFinite(points) || points < 0
    || (change !== null && (typeof change !== 'number' || !Number.isInteger(change) || change < -2147483648 || change > 2147483647))) {
   throw new Error('Invalid SAPA Main ranking row.');
  }
- return { providerId, participantId, name: name.trim(), rank, points, change };
+ return { name: name.trim(), rank, points, change };
 }
 
 async function readRankingResponse(request: RankingRequest, signal?: AbortSignal) {
@@ -118,25 +155,17 @@ async function readRankingResponse(request: RankingRequest, signal?: AbortSignal
  return data;
 }
 
-export async function readSapaMainRankingEdition(
- client: EditionClient,
+function rankingEditionFields(
+ data: unknown,
  category: SapaMainRankingCategory,
  take: number,
- signal?: AbortSignal,
-): Promise<SapaMainRankingEdition | null> {
- if (!Number.isSafeInteger(take) || take < 1 || take > SAPA_MAIN_RANKING_LIMIT) {
-  throw new Error('Invalid SAPA Main rankings request.');
- }
- const data = await readRankingResponse(client.rpc('get_public_sapa_main_ranking_edition', {
-  p_category: category, p_take: take,
- }), signal);
- if (data === null) return null;
-
+ minimumCount: number,
+) {
  const snapshot = asRecord(data);
  if (!snapshot || snapshot.category !== category || !isSapaRankingDate(snapshot.edition)
    || typeof snapshot.verifiedAt !== 'string' || !Number.isFinite(Date.parse(snapshot.verifiedAt))
    || typeof snapshot.sourceCount !== 'number' || !Number.isSafeInteger(snapshot.sourceCount)
-   || snapshot.sourceCount < 1 || snapshot.sourceCount > SAPA_MAIN_RANKING_LIMIT
+   || snapshot.sourceCount < minimumCount || snapshot.sourceCount > SAPA_MAIN_RANKING_LIMIT
    || !Array.isArray(snapshot.rows) || snapshot.rows.length !== Math.min(take, snapshot.sourceCount)) {
   throw new Error('Invalid SAPA Main ranking edition.');
  }
@@ -145,8 +174,96 @@ export async function readSapaMainRankingEdition(
   edition: snapshot.edition,
   verifiedAt: snapshot.verifiedAt,
   sourceCount: snapshot.sourceCount,
-  rows: normalizeSapaMainRankingRows(snapshot.rows),
+  rows: snapshot.rows as unknown[],
  };
+}
+
+function validateEditionRequest(take: number) {
+ if (!Number.isSafeInteger(take) || take < 1 || take > SAPA_MAIN_RANKING_LIMIT) {
+  throw new Error('Invalid SAPA Main rankings request.');
+ }
+}
+
+function checkRankingRequest(signal?: AbortSignal) {
+ if (signal?.aborted) throw new Error('The ranking request was cancelled.');
+}
+
+export async function readSapaMainRankingEdition(
+ client: EditionClient,
+ category: SapaMainRankingCategory,
+ take: number,
+ signal?: AbortSignal,
+): Promise<SapaMainRankingEdition | null> {
+ validateEditionRequest(take);
+ const data = await readRankingResponse(client.rpc('get_public_sapa_main_ranking_edition', {
+  p_category: category, p_take: take,
+ }), signal);
+ if (data === null) return null;
+ const edition = rankingEditionFields(data, category, take, 1);
+ return { ...edition, rows: normalizeSapaMainRankingRows(edition.rows) };
+}
+
+export async function readNativeSapaMainRankingEdition(
+ client: NativeEditionClient,
+ category: SapaMainRankingCategory,
+ take: number,
+ signal?: AbortSignal,
+): Promise<NativeSapaMainRankingEdition | null> {
+ validateEditionRequest(take);
+ checkRankingRequest(signal);
+ let data: unknown;
+ try {
+  data = await readRankingResponse(client.rpc('get_public_native_sapa_main_ranking_edition', {
+   p_category: category, p_take: take,
+  }), signal);
+ } catch (error) {
+  if (!signal?.aborted && error instanceof SapaMainRankingRpcUnavailable) return null;
+  throw error;
+ }
+ checkRankingRequest(signal);
+ if (data === null) return null;
+ const edition = rankingEditionFields(data, category, take, 0);
+ const playerIds = new Set<string>();
+ let previousRank = 1;
+ // A player can cease to be public after publication. The remaining rows keep their published ranks.
+ const rows = edition.rows.map(value => {
+  const row = normalizeNativeSapaMainRankingRow(value);
+  if (row.rank < previousRank || playerIds.has(row.playerId)) {
+   throw new Error('Invalid SAPA Main ranking order or identity.');
+  }
+  playerIds.add(row.playerId);
+  previousRank = row.rank;
+  return row;
+ });
+ return { ...edition, rows };
+}
+
+export async function readNativeSapaMainRankingPlayer(
+ client: NativePlayerClient,
+ playerId: string,
+ signal?: AbortSignal,
+): Promise<NativeSapaMainRankingPlayer> {
+ if (!isRankingIdentity(playerId)) throw new Error('Invalid SAPA Main ranking player request.');
+ checkRankingRequest(signal);
+ let data: unknown;
+ try {
+  data = await readRankingResponse(client.rpc('get_public_native_sapa_main_ranking_player', { p_player_id: playerId }), signal);
+ } catch (error) {
+  if (!signal?.aborted && error instanceof SapaMainRankingRpcUnavailable) return { men: null, women: null };
+  throw error;
+ }
+ checkRankingRequest(signal);
+ const snapshot = asRecord(data);
+ if (!snapshot) throw new Error('Invalid SAPA Main ranking player response.');
+ const parseEdition = (value: unknown) => {
+  if (value === null) return null;
+  const edition = asRecord(value);
+  if (!edition || !isSapaRankingDate(edition.edition)) throw new Error('Invalid SAPA Main ranking player response.');
+  const row = edition.row === null ? null : normalizeNativeSapaMainRankingRow(edition.row);
+  if (row && row.playerId !== playerId) throw new Error('Invalid SAPA Main ranking player response.');
+  return { edition: edition.edition, row };
+ };
+ return { men: parseEdition(snapshot.men), women: parseEdition(snapshot.women) };
 }
 
 export async function readSapaMainRankingPlayer(
@@ -156,7 +273,7 @@ export async function readSapaMainRankingPlayer(
  providerId: string,
  participantId: string,
 ): Promise<SapaMainRankingRow | null> {
- if (!isSapaRankingDate(edition) || !/^R\d+$/.test(providerId) || !isParticipantId(participantId)) {
+ if (!isSapaRankingDate(edition) || !/^R\d+$/.test(providerId) || !isRankingIdentity(participantId)) {
   throw new Error('Invalid SAPA Main ranking player request.');
  }
  const data = await readRankingResponse(client.rpc('get_public_sapa_main_ranking_player', {

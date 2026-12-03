@@ -3,10 +3,11 @@ import { useAnalyticsSearch } from '@/hooks/use-analytics-search';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Image } from 'expo-image';
+import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EventText as Text, EventIcon, Fade, WebsiteHeader } from '@/components/events/website-ui';
 import { RankingDetails } from '@/components/rankings/ranking-details';
-import { attachRankingProfiles, categoriesFor, fetchRankingProfiles, fetchRankings, organisations, type RankingPlayer } from '@/lib/rankings';
+import { attachRankingProfiles, categoriesFor, fetchRankingBoard, fetchRankingProfiles, organisations, type RankingPlayer } from '@/lib/rankings';
 import { rankingTiers } from '@/lib/website/ranking-tiers';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
 import { LocalRankingRow } from '@/components/rankings/local-ranking-row';
@@ -14,12 +15,12 @@ import { LocalFollowButton } from '@/components/players/local-follow-button';
 import { loadingBlue } from '@/theme/tokens';
 const muted='#65726B', selection='#386018';
 export function LocalRankings({ embedded = false, query = '', gender = 'men', onScroll, renderFollow }: { embedded?: boolean; query?: string; gender?: string; renderFollow?: (playerId: string) => ReactNode; onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void }){
- const safe=useSafeAreaInsets();const bottom=useTabScenePadding();const list=useRef<FlatList<RankingPlayer>>(null);
- const [org,setOrg]=useState(15809);const [categoryIndex,setCategoryIndex]=useState(0);const [mainTab,setMainTab]=useState('Rankings');const [search,setSearch]=useState('');const [page,setPage]=useState(1);const [showOrgs,setShowOrgs]=useState(false);const [board,setBoard]=useState<{ scope:string; rows:RankingPlayer[] } | null>(null);const [profiles,setProfiles]=useState<Awaited<ReturnType<typeof fetchRankingProfiles>>>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [reload,setReload]=useState(0);const [selected,setSelected]=useState<{ player:RankingPlayer; age:number; organisationId:number; rankingType:number } | null>(null);
+ const router=useRouter();const safe=useSafeAreaInsets();const bottom=useTabScenePadding();const list=useRef<FlatList<RankingPlayer>>(null);
+ const [org,setOrg]=useState(15809);const [categoryIndex,setCategoryIndex]=useState(0);const [mainTab,setMainTab]=useState('Rankings');const [search,setSearch]=useState('');const [page,setPage]=useState(1);const [showOrgs,setShowOrgs]=useState(false);const [board,setBoard]=useState<({ scope:string } & Awaited<ReturnType<typeof fetchRankingBoard>>) | null>(null);const [profiles,setProfiles]=useState<Awaited<ReturnType<typeof fetchRankingProfiles>>>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [reload,setReload]=useState(0);const [selected,setSelected]=useState<{ player:RankingPlayer; age:number; organisationId:number; rankingType:number } | null>(null);
  const categories=categoriesFor(org);const category=categories[embedded ? (gender === 'women' ? 1 : 0) : categoryIndex]||categories[0];
  const scope = `${org}:${category.type}:${category.age}`;
  const players = board?.scope === scope ? board.rows : [];
- const edition = players[0]?.edition;
+ const edition = board?.scope === scope ? board.edition : null;
  const activeSearch=embedded?query:search;
  useEffect(()=>{setPage(1);},[query,gender]);
  useEffect(()=>{let live=true;fetchRankingProfiles().then(p=>{if(live)setProfiles(p);}).catch(()=>{});return()=>{live=false;};},[]);
@@ -28,9 +29,9 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
   const { signal } = controller;
   setLoading(true);
   setError('');
-  setBoard(previous => previous?.scope === scope && previous.rows[0]?.edition ? previous : null);
-  fetchRankings(org, category, signal).then(rows => {
-   if (!signal.aborted) setBoard({ scope, rows });
+  setBoard(previous => previous?.scope === scope && previous.edition ? previous : null);
+  fetchRankingBoard(org, category, signal).then(snapshot => {
+   if (!signal.aborted) setBoard({ scope, ...snapshot });
   }).catch(() => {
    if (!signal.aborted) setError('Rankings could not be refreshed. Please try again.');
   }).finally(() => {
@@ -44,6 +45,19 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
  useAnalyticsSearch(activeSearch, filtered.length, 'rankings', !loading && !error);
  const tableOffset=useRef(0);
  const movePage=(n:number)=>{setPage(n);list.current?.scrollToOffset({offset:tableOffset.current,animated:true});};
+ const openPlayer = (player: RankingPlayer) => {
+  if (player.localPlayerId) {
+   router.push({ pathname: '/players/[id]', params: { id: player.localPlayerId } });
+   return;
+  }
+  setSelected({ player, age: category.age, organisationId: org, rankingType: category.type });
+ };
+ const renderPlayer = ({ item }: { item: RankingPlayer }) => {
+  const playerId = item.localPlayerId ?? item.profile?.id;
+  const follow = playerId == null ? null : renderFollow
+   ? renderFollow(String(playerId)) : <LocalFollowButton playerId={String(playerId)} name={item.name} iconOnly />;
+  return <LocalRankingRow player={item} rankingLabel={rankingLabel} onPress={() => openPlayer(item)} iconOnlyFollow={!renderFollow} follow={follow} />;
+ };
  return <View style={{flex:1,backgroundColor:'#F5F6F3',paddingTop:embedded?0:safe.top}}>{!embedded&&<WebsiteHeader/>}<FlatList ref={list} onScroll={onScroll} scrollEventThrottle={16} data={mainTab==='Rankings'?rows:[]} keyExtractor={p=>p.id} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{paddingBottom:bottom}} refreshing={loading&&players.length>0} onRefresh={()=>setReload(x=>x+1)}
  ListHeaderComponent={<>
  {!embedded&&<View style={{paddingHorizontal:16,paddingTop:8,paddingBottom:20}}>
@@ -54,7 +68,7 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
  {edition && <Text style={{ paddingHorizontal: 16, paddingBottom: 8, fontSize: 13, color: muted }}>SAPA edition {edition}</Text>}
  {loading?<ActivityIndicator style={{padding:30}} color={loadingBlue}/>:error?<Pressable onPress={()=>setReload(x=>x+1)} style={{padding:24}}><Text>{error}</Text><Text style={{color:"#386018",marginTop:12}}>Retry</Text></Pressable>:!filtered.length?<Text style={{padding:24,color:muted}}>{activeSearch.trim()?`No players found matching “${activeSearch.trim()}”.`:'No rankings available for this category.'}</Text>:null}</>}
  </>}
- renderItem={({item:p})=><LocalRankingRow player={p} rankingLabel={rankingLabel} onPress={()=>setSelected({player:p,age:category.age,organisationId:org,rankingType:category.type})} iconOnlyFollow={!renderFollow} follow={p.profile ? renderFollow ? renderFollow(String(p.profile.id)) : <LocalFollowButton playerId={String(p.profile.id)} name={p.name} iconOnly /> : null} />}
+ renderItem={renderPlayer}
  ListFooterComponent={mainTab==='Rankings'&&!loading&&filtered.length>0?<View style={{padding:20,gap:12}}><Text style={{fontSize:11,color:muted,textAlign:'center'}}>Showing {(currentPage-1)*20+1}–{Math.min(currentPage*20,filtered.length)} of {filtered.length} players</Text><View style={{flexDirection:'row',justifyContent:'center',gap:8}}><PageButton label="‹" disabled={currentPage===1} onPress={()=>movePage(currentPage-1)}/>{Array.from({length:Math.min(pages,5)},(_,i)=>Math.max(1,Math.min(currentPage-2,pages-4))+i).map(n=><PageButton key={n} label={String(n)} selected={currentPage===n} onPress={()=>movePage(n)}/>)}<PageButton label="›" disabled={currentPage===pages} onPress={()=>movePage(currentPage+1)}/></View></View>:null}/>
  <Modal visible={showOrgs} transparent animationType="slide" onRequestClose={()=>setShowOrgs(false)}><View style={{flex:1,justifyContent:'flex-end',backgroundColor:'#0009'}}><Pressable style={{flex:1}} accessibilityLabel="Close organisation selector" onPress={()=>setShowOrgs(false)}/><View style={{backgroundColor:'#FFFFFF',padding:24,paddingBottom:safe.bottom+24,borderTopLeftRadius:24,borderTopRightRadius:24,gap:12}}><Text style={{fontSize:18,marginBottom:8}}>Ranking organisation</Text>{organisations.map(o=><Pressable key={o.id} onPress={()=>{void trackEvent('feature_interaction',{feature:'rankings',action:'filter',selection:o.id===15809?'sapa':o.id===16482?'grand_tour':'broll'});setOrg(o.id);setCategoryIndex(0);setPage(1);setShowOrgs(false);}} style={{paddingVertical:16,flexDirection:'row',justifyContent:'space-between'}}><Text style={{fontSize:14}}>Official {o.label} Rankings</Text>{o.id===org&&<EventIcon name="checkmark"/>}</Pressable>)}</View></View></Modal>
  {selected&&<RankingDetails {...selected} onClose={()=>setSelected(null)}/>}</View>;

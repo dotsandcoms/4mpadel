@@ -6,7 +6,8 @@ import { publicRankedinClasses, publicRankedinMatches, requiresRankedinPublicati
 import { rankedinLeaderboardCacheKey } from '../utils/rankedinLeaderboardCache.js';
 import { SAPA_FALLBACK_RANKEDIN, fetchDefaultFederationRankedinConfig } from '../utils/federation';
 import {
-    readSapaMainRankingEdition, sapaMainRankingCategory, SapaMainRankingRpcUnavailable, toSapaMainRankedinRows,
+    readNativeSapaMainRankingEdition, readSapaMainRankingEdition, sapaMainRankingCategory,
+    SapaMainRankingRpcUnavailable, toSapaMainRankedinRows,
 } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 
 // Rankedin API Base URL
@@ -423,6 +424,16 @@ export const useRankedin = () => {
         signal?.throwIfAborted();
         const category = sapaMainRankingCategory(resolvedId, rankingType, ageGroup);
         if (category) {
+            const nativeEdition = await readNativeSapaMainRankingEdition(supabase, category, take, signal);
+            signal?.throwIfAborted();
+            if (nativeEdition) return {
+                source: 'native',
+                edition: nativeEdition.edition,
+                rows: nativeEdition.rows.map(({ playerId, name, rank, points, change }) => ({
+                    FourMPlayerId: playerId, Name: name, Standing: rank, StandingDiff: change,
+                    ParticipantPoints: { Points: points },
+                })),
+            };
             try {
                 const edition = await readSapaMainRankingEdition(supabase, category, take, signal);
                 signal?.throwIfAborted();

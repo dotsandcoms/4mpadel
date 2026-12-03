@@ -1,11 +1,12 @@
 import { supabase } from '@/lib/supabase';
 import { readArchivedPlayerRankingResults } from './player-ranking-results-archive';
-import { resolveSapaMainRanking, type SapaPlayer } from './sapa-main-ranking';
-import { isSapaRankingDate, readSapaMainRankingEdition, readSapaMainRankingPlayer, SapaMainRankingRpcUnavailable,
+import { resolveSapaMainRanking, sapaPlayerGender, type SapaPlayer } from './sapa-main-ranking';
+import { isSapaRankingDate, readNativeSapaMainRankingEdition, readNativeSapaMainRankingPlayer, readSapaMainRankingEdition, readSapaMainRankingPlayer, SapaMainRankingRpcUnavailable,
  SAPA_MAIN_RANKING_LIMIT, SAPA_MAIN_RANKINGS, sapaMainRankingCategory } from './sapa-main-ranking-edition';
 export const organisations = [{id:15809,label:'SAPA'},{id:16317,label:'Broll Pro Tour'},{id:16482,label:'SA Grand Tour'}];
 export const categoriesFor = (org:number) => org === 16482 ? [35,40,45,50,55].map((age,i)=>({id:`mo${age}`,label:`Men Over ${age}`,type:3,age:i+2})) : [{id:'men',label:'Men',type:3,age:82},{id:'ladies',label:'Women',type:4,age:83}];
-export type RankingPlayer = { rankedinId?:string; id:string; participantId:string; name:string; rank:number; points:number; change:number; changeKnown?:boolean; edition?:string; profile?:PlayerProfile };
+export type RankingPlayer = { rankedinId?:string; localPlayerId?:string; id:string; participantId:string; name:string; rank:number; points:number; change:number; changeKnown?:boolean; edition?:string; profile?:PlayerProfile };
+type RankingBoard = { rows: RankingPlayer[]; edition: string | null };
 export type ResultRanking = {org?:string;ranking_id?:number;ranking_participant_id?:number|string;ranking_type?:number;age_group_id?:number;age_group?:string;match_type?:string;details?:PointResult[]};
 type PlayerProfile = {id:string;name:string;rankedin_id?:string|null;image_url?:string;home_club?:string;nationality?:string;rankings?:ResultRanking[]};
 export type PointResult = {date:string;name:string;class:string;place:string;event_type:string;points:number;eventId?:string};
@@ -18,40 +19,71 @@ async function rankedin(path:string, acceptsCache: (payload: any) => boolean = (
  catch(error){if(cache?.payload)return cache.payload;throw error;} finally{clearTimeout(timer);}
 }
 export function normalizeRankings(payload:any[]):RankingPlayer[]{return payload.filter(x=>x.Name).map(x=>({rankedinId:x.RankedinId == null ? undefined : String(x.RankedinId),id:String(x.Participant?.Id||x.RankedinId||x.Name),participantId:String(x.Participant?.Id||x.ParticipantPoints?.RankingParticipantId||''),name:x.Name,rank:Number(x.Standing),points:Number(x.ParticipantPoints?.Points||0),change:Number(x.StandingDiff||0),changeKnown:x.StandingDiff!=null&&String(x.StandingDiff).trim()!==''&&Number.isFinite(Number(x.StandingDiff))}));}
-export async function fetchRankings(org: number, category: ReturnType<typeof categoriesFor>[number], signal?: AbortSignal) {
+async function fetchExistingRankingBoard(org: number, category: ReturnType<typeof categoriesFor>[number], signal?: AbortSignal): Promise<RankingBoard> {
  const main = sapaMainRankingCategory(org, category.type, category.age);
  if (main) {
   try {
    const saved = await readSapaMainRankingEdition(supabase, main, SAPA_MAIN_RANKING_LIMIT, signal);
-   return saved?.rows.map((row): RankingPlayer => ({
+   const rows = saved?.rows.map((row): RankingPlayer => ({
     rankedinId: row.providerId, id: row.participantId, participantId: row.participantId,
     name: row.name, rank: row.rank, points: row.points, change: row.change ?? 0,
     changeKnown: row.change !== null, edition: saved.edition,
    })) ?? [];
+   return { rows, edition: saved?.edition ?? null };
   } catch (error) {
    if (signal?.aborted || !(error instanceof SapaMainRankingRpcUnavailable)) throw error;
   }
  }
  const data=await rankedin(`Ranking/GetRankingsAsync?rankingId=${org}&rankingType=${category.type}&ageGroup=${category.age}&weekFromNow=0&language=en&skip=0&take=1000`);
  if(!Array.isArray(data?.Payload))throw new Error('Rankings are temporarily unavailable. Please try again.');
- return normalizeRankings(data.Payload);
+ return { rows: normalizeRankings(data.Payload), edition: null };
+}
+
+export async function fetchRankingBoard(org: number, category: ReturnType<typeof categoriesFor>[number], signal?: AbortSignal): Promise<RankingBoard> {
+ const main = sapaMainRankingCategory(org, category.type, category.age);
+ if (main) {
+  const saved = await readNativeSapaMainRankingEdition(supabase, main, SAPA_MAIN_RANKING_LIMIT, signal);
+  if (saved) return {
+   edition: saved.edition,
+   rows: saved.rows.map(row => ({
+    localPlayerId: row.playerId, id: `4m:${row.playerId}`, participantId: '', name: row.name,
+    rank: row.rank, points: row.points, change: row.change ?? 0, changeKnown: row.change !== null, edition: saved.edition,
+   })),
+  };
+ }
+ return fetchExistingRankingBoard(org, category, signal);
+}
+
+export async function fetchRankings(org: number, category: ReturnType<typeof categoriesFor>[number], signal?: AbortSignal) {
+ return (await fetchRankingBoard(org, category, signal)).rows;
+}
+
+export async function fetchNativeSapaPlayerStanding(player: SapaPlayer & { id: string | number }, signal?: AbortSignal) {
+ if (typeof player.id === 'number' && !Number.isSafeInteger(player.id)) throw new Error('Choose an exact 4M player ID.');
+ const published = await readNativeSapaMainRankingPlayer(supabase, String(player.id), signal);
+ const entries = [published.women, published.men].filter(entry => entry?.row);
+ if (entries.length === 1) return entries[0];
+ const category = sapaPlayerGender(player) ?? resolveSapaMainRanking(player)?.gender;
+ return category ? published[category] : null;
 }
 export async function fetchRankingProfiles(){
  const profiles:PlayerProfile[]=[];
- for(let start=0;;start+=1000){const {data,error}=await supabase.from('players_public').select('id,name,rankedin_id,image_url,home_club,nationality,rankings').range(start,start+999);if(error)throw error;profiles.push(...data);if(data.length<1000)break;}
+ for(let start=0;;start+=1000){const {data,error}=await supabase.from('players_public').select('id::text,name,rankedin_id,image_url,home_club,nationality,rankings').range(start,start+999);if(error)throw error;profiles.push(...data);if(data.length<1000)break;}
  return profiles;
 }
 
-/** A photo/follow action must belong to the same RankedIn identity as the row. */
+/** A photo or follow action must belong to the exact published player. */
 export function attachRankingProfiles(players: RankingPlayer[], profiles: PlayerProfile[]): RankingPlayer[] {
- const linked = new Map<string, PlayerProfile[]>(), names = new Map<string, PlayerProfile[]>();
+ const local = new Map<string, PlayerProfile>(), linked = new Map<string, PlayerProfile[]>(), names = new Map<string, PlayerProfile[]>();
  for (const profile of profiles) {
+  local.set(String(profile.id), profile);
   const id = profile.rankedin_id?.trim().toUpperCase();
   if (id) linked.set(id, [...(linked.get(id) || []), profile]);
   const name = profile.name.trim().toLocaleLowerCase();
   names.set(name, [...(names.get(name) || []), profile]);
  }
  return players.map(player => {
+  if (player.localPlayerId) return { ...player, profile: local.get(player.localPlayerId) };
   const id = player.rankedinId?.trim().toUpperCase();
   const matches = id ? linked.get(id) : player.edition ? undefined : names.get(player.name.trim().toLocaleLowerCase());
   return { ...player, profile: matches?.length === 1 ? matches[0] : undefined };
@@ -136,7 +168,7 @@ export async function resolveResultIdentity(ranking: ResultScope, rankedinId?: s
  const org = resultOrganisation(ranking);
  if (!org) throw new Error('Full results are not linked to this ranking yet.');
  const type = savedResultRankingType(ranking, org, age) ?? (/women|ladies/i.test(ranking.age_group || '') ? 4 : 3);
- const rows = await fetchRankings(org, { id: 'results', label: 'Results', type, age });
+ const { rows } = await fetchExistingRankingBoard(org, { id: 'results', label: 'Results', type, age });
  const rowsForPlayer = rows.filter(player => player.rankedinId?.trim().toUpperCase() === rankedinId.trim().toUpperCase());
  const [row] = rowsForPlayer;
  if (rowsForPlayer.length !== 1 || !/^[1-9]\d*$/.test(row.participantId)) throw new Error('Full results are not linked to this ranking yet.');

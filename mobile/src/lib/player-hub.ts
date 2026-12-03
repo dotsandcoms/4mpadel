@@ -135,9 +135,11 @@ export async function setLocalFollow(userId: string, playerId: string, follow: b
 /** Featured positions must come from the same national table, never age-group profile labels. */
 export function rankedLocalPlayers(players: DirectoryPlayer[], men: RankingPlayer[], women: RankingPlayer[]): HubPlayer[] {
   const rankings = [...men.map(row => ({ ...row, gender: 'men' as const })), ...women.map(row => ({ ...row, gender: 'women' as const }))];
-  const byProviderId = new Map<string, typeof rankings>(), legacyByName = new Map<string, typeof rankings>();
+  const byLocalId = new Map<string, typeof rankings>(), byProviderId = new Map<string, typeof rankings>();
+  const legacyByName = new Map<string, typeof rankings>();
   const countById = new Map<string, number>(), countByName = new Map<string, number>();
   for (const row of rankings) {
+    if (row.localPlayerId) byLocalId.set(row.localPlayerId, [...(byLocalId.get(row.localPlayerId) ?? []), row]);
     const id = row.rankedinId?.trim().toUpperCase();
     if (id) byProviderId.set(id, [...(byProviderId.get(id) ?? []), row]);
     if (!row.edition) {
@@ -156,9 +158,10 @@ export function rankedLocalPlayers(players: DirectoryPlayer[], men: RankingPlaye
     const id = p.rankedin_id?.trim().toUpperCase();
     const name = normalizeName(p.name);
     // A provider can list the same player in both tables. Resolve within the local player's category.
-    const hits = id ? (countById.get(id) === 1 ? byProviderId.get(id) : undefined)
+    const native = byLocalId.get(String(p.id));
+    const legacy = id ? (countById.get(id) === 1 ? byProviderId.get(id) : undefined)
       : (countByName.get(name) === 1 ? legacyByName.get(name) : undefined);
-    const matching = hits?.filter(row => local.gender === 'unknown' || row.gender === local.gender);
+    const matching = (native ?? legacy)?.filter(row => local.gender === 'unknown' || row.gender === local.gender);
     const match = matching?.length === 1 ? matching[0] : undefined;
     return { ...local, rank: match?.rank || null, rankChange: match && match.changeKnown !== false && Number.isFinite(match.change) ? match.change : null, points: match?.points ?? null, ...(match ? { gender: match.gender } : {}) };
   });

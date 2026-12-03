@@ -224,6 +224,17 @@ test('Spotlight uses exact unique IDs on a verified edition and suppresses unkno
  assert.equal(hub.rankedLocalPlayers([profile], [{ ...row, changeKnown: true }], [])[0].rankChange, 0);
 });
 
+test('Spotlight joins official 4M standings by exact ID with no provider account', () => {
+ const sameName = { name: 'Same name', category: 'Women', rankedin_id: null };
+ const native = { localPlayerId: '2', name: 'Same name', rank: 4, points: 200, change: -2,
+  changeKnown: true, edition: '2026-11-30' };
+ const [different, exact] = hub.rankedLocalPlayers([{ ...sameName, id: '1' }, { ...sameName, id: '2' }], [], [native]);
+ assert.equal(different.rank, null);
+ assert.equal(exact.rank, 4);
+ assert.equal(exact.points, 200);
+ assert.equal(exact.rankChange, -2);
+});
+
 test('a player listed in both national tables keeps the rank from their profile category',()=>{
  const directory=[
   {id:'403',name:'Debbie van Aswegen',rankedin_id:'R000337233',category:'Ladies Open (Pro/Elite)'},

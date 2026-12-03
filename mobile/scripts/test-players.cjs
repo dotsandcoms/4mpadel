@@ -154,6 +154,10 @@ test('profile loads the selected public ID and normalizes optional detail data',
  const api=load('src/lib/players.ts',{'@/lib/supabase':{supabase:{from(table){assert.equal(table,'players_public');const q={select(fields){assert.ok(!fields.includes('email'));assert.ok(fields.includes('court_side,playing_hand'));return q},eq(field,id){selected=[field,id];return q},maybeSingle:async()=>({data:{id:42,name:'Player',court_side:'either',playing_hand:'left',rankings:null,sponsors:'A, B',additional_images:'["https://example.com/photo.jpg","javascript:bad"]'}})};return q;}}}});
  const player=await api.fetchPublicPlayer('42'); assert.deepEqual(selected,['id','42']);assert.equal(player.id,'42');assert.equal(player.rankings.length,0);assert.equal(player.sponsors.length,2);assert.equal(player.additional_images.length,1);
  assert.equal(player.court_side,'either');assert.equal(player.playing_hand,'left');
+ const wideId = '9007199254740993';
+ const widePlayer = await api.fetchPublicPlayer(wideId);
+ assert.deepEqual(selected, ['id', wideId]);
+ assert.equal(widePlayer.id, wideId);
  await assert.rejects(api.fetchPublicPlayer('invalid'),/Player not found/);
 });
 test('points gains retain signs and missing values are not invented', () => {

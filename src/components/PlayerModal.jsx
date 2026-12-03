@@ -3,14 +3,17 @@ import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import { isNativePlayerFixture, loadProfileMatchSources, nativePlayerFixtureHref, profileFixtureDateLabel, profileFixtureStatusLabel } from '../utils/playerProfileMatchSources.js';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
+import useNativeSapaMainPlayerRanking from '../hooks/useNativeSapaMainPlayerRanking';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import { formatSapaRankingEditionDate } from '../utils/sapaRankingEditionDisplay.js';
 import { isSapaRankingDate } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+import { resolveSapaMainRanking } from '../../mobile/src/lib/sapa-main-ranking.ts';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trophy, MapPin, Instagram, Download, Share2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import * as htmlToImage from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { PlayerPreferenceDetails } from './PlayerPreferences';
+import PublishedSapaMainRanking from './PublishedSapaMainRanking';
 
 const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) => {
     const cardRef = useRef(null);
@@ -19,7 +22,13 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
     const [isLightboxOpen, setIsLightboxOpen] = useState(false);
     const [lightboxImageIdx, setLightboxImageIdx] = useState(0);
     const [activeTab, setActiveTab] = useState('info');
-    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings(player, activeTab === 'rankings');
+    const nativeRanking = useNativeSapaMainPlayerRanking(player?.id, !hideSapaRankings);
+    const archivedBy4M = row => Boolean(nativeRanking.editions?.[resolveSapaMainRanking({ rankings: [row] })?.gender]);
+    const storedRankings = Array.isArray(player?.rankings) ? player.rankings : [];
+    const archivedRankings = storedRankings.filter(archivedBy4M);
+    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings({
+        ...player, rankings: storedRankings.filter(row => !archivedBy4M(row)),
+    }, activeTab === 'rankings' && !nativeRanking.loading && !nativeRanking.error);
 
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
@@ -153,7 +162,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
         }
     }
 
-    let safeRankings = Array.isArray(liveRankings) ? liveRankings : [];
+    let safeRankings = [...(Array.isArray(liveRankings) ? liveRankings : []).filter(row => !archivedBy4M(row)), ...archivedRankings];
     safeRankings = safeRankings.filter(r => {
         const org = r.org?.toUpperCase() || '';
         return org.includes('SAPA') || org.includes('BROLL') || org.includes('SA GRAND');
@@ -352,6 +361,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                             <div className="flex-1 overflow-visible md:overflow-y-auto nice-scrollbar pr-0 md:pr-2 space-y-6 md:space-y-8 relative h-[450px] md:h-[500px] min-w-0 w-full">
                                 
                                 <div className={`${activeTab === 'info' ? 'block animate-in fade-in duration-300' : 'hidden'} space-y-6 md:space-y-8`}>
+                                        {activeTab === 'info' && <PublishedSapaMainRanking player={player} editions={nativeRanking.editions} />}
                                         {/* Tactile Information Panel Grid */}
                                         <div className="grid grid-cols-2 gap-3.5 shrink-0">
                                             <PlayerPreferenceDetails player={player} compact />
@@ -437,11 +447,14 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                 </div>
 
                                 <div className={`${activeTab === 'rankings' ? 'block animate-in fade-in duration-300' : 'hidden'} space-y-6 md:space-y-8`}>
+                                        {activeTab === 'rankings' && <PublishedSapaMainRanking player={player} editions={nativeRanking.editions} />}
+                                        {nativeRanking.loading && <p role="status" className="text-xs text-gray-400">Checking published SAPA standings…</p>}
+                                        {nativeRanking.error && <p role="alert" className="text-xs text-amber-300">Could not check the published SAPA standings.</p>}
                                         {rankingRefreshError && <p role="alert" className="text-xs text-amber-300">Some rankings could not refresh. Showing saved results. Reopen Rankings to retry.</p>}
                                         {/* Organizational Rankings (Interactive Accordions) */}
                                         {safeRankings && safeRankings.length > 0 ? (
                                             <div className="space-y-4">
-                                                <h4 className="text-[9px] font-black text-gray-500 uppercase tracking-[0.25em]">Official Rankings</h4>
+                                                <h4 className="text-[9px] font-black text-gray-500 uppercase tracking-[0.25em]">{archivedRankings.length || nativeRanking.error || nativeRanking.loading ? 'Saved rankings and results' : 'Official rankings'}</h4>
                                                 <div className="grid grid-cols-1 gap-3">
                                                     {safeRankings.map((r, i) => {
                                                         const isBroll = r.org?.toLowerCase().includes('broll');
@@ -462,6 +475,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                                             <p className="text-[9px] text-gray-450 font-bold uppercase tracking-tight">{r.match_type || 'Doubles'}</p>
                                                                         </div>
                                                                         <p className="text-base font-bold text-white tracking-tight leading-tight">{r.age_group || r.division || 'Open'}</p>
+                                                                        {archivedBy4M(r) && <p className="text-xs text-gray-400">Previous ranking and event results</p>}
                                                                     </div>
                                                                     <div className="flex gap-4 items-center">
                                                                         <div className="text-right">
@@ -525,7 +539,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                     })}
                                                 </div>
                                             </div>
-                                        ) : (
+                                        ) : !Object.values(nativeRanking.editions ?? {}).some(Boolean) && !nativeRanking.loading && !nativeRanking.error && (
                                             <div className="text-center py-8 text-gray-500 text-sm font-bold bg-white/5 border border-white/10 rounded-2xl">
                                                 No official rankings available.
                                             </div>
@@ -725,9 +739,10 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                         )}
 
                         {/* Rankings in Print Template */}
+                        <PublishedSapaMainRanking player={player} editions={nativeRanking.editions} />
                         {safeRankings && safeRankings.length > 0 && (
                             <div className="bg-white/5 rounded-[32px] p-8 border border-white/10">
-                                <h4 className="text-sm font-black text-gray-500 uppercase tracking-[0.3em] mb-8">Official Rankings</h4>
+                                <h4 className="text-sm font-black text-gray-500 uppercase tracking-[0.3em] mb-8">{archivedRankings.length || nativeRanking.error || nativeRanking.loading ? 'Saved rankings and results' : 'Official rankings'}</h4>
                                 <div className="space-y-4">
                                     {safeRankings.map((r, i) => {
                                         const isBroll = r.org?.toLowerCase().includes('broll');
@@ -736,6 +751,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                 <div>
                                                     <p className={`${isBroll ? 'text-[#F40020]' : 'text-padel-green'} text-xs font-black uppercase tracking-widest mb-1`}>{r.org || 'SAPA RANKING'}</p>
                                                     <p className="text-xl font-bold text-white">{r.age_group || 'Open'}</p>
+                                                    {archivedBy4M(r) && <p className="text-sm text-gray-400">Previous ranking</p>}
                                                     <p className="text-sm text-gray-500 font-bold uppercase">{r.match_type}</p>
                                                 </div>
                                                 <div className="text-right">

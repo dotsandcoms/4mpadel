@@ -1,0 +1,231 @@
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { readStandingsCsv, requestSapaMainPublication, sapaMainCategories, standingsCsvLimit } from './sapaMainPublication.js';
+import './SapaMainPublicationWorkspace.css';
+
+const pageSize = 25;
+const editionDate = new Intl.DateTimeFormat('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const displayDate = value => editionDate.format(new Date(value));
+const emptyDraft = { category: 'men', edition: '', reference: '', csv: '' };
+
+export default function SapaMainPublicationWorkspace({ client, session, scopeId, onBack }) {
+  const userId = session?.user?.id;
+  const [draft, setDraft] = useState(emptyDraft);
+  const [editions, setEditions] = useState(null);
+  const [review, setReview] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState('');
+  const [inputError, setInputError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [needsReload, setNeedsReload] = useState(false);
+  const [readingFile, setReadingFile] = useState(false);
+  const operation = useRef(null);
+  const fileRequest = useRef(0);
+  const title = useRef(null);
+  const editorTitle = useRef(null);
+  const reviewTitle = useRef(null);
+  const csvField = useRef(null);
+  const csvHelp = useId();
+  const csvError = useId();
+
+  const run = useCallback(async (action, payload, expectedRevision) => {
+    if (operation.current) return;
+    const controller = new AbortController();
+    operation.current = controller;
+    setBusy(action);
+    setError('');
+    setNotice('');
+    let timer;
+    const isCurrent = () => operation.current === controller && !controller.signal.aborted;
+    try {
+      const response = await Promise.race([
+        requestSapaMainPublication(client, { userId, scopeId, isCurrent, signal: controller.signal }, action, payload),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error('The ranking service timed out.'));
+            controller.abort();
+          }, 25_000);
+        }),
+      ]);
+      if (!isCurrent()) return;
+      if (action === 'status') {
+        setEditions(response);
+        setNeedsReload(false);
+      } else if (action === 'review') {
+        if (response.revision !== expectedRevision) {
+          setNeedsReload(true);
+          throw new Error('The current edition changed. Reload current editions before reviewing again.');
+        }
+        setReview({ proposal: response, payload });
+      } else {
+        setEditions(current => ({ ...current, [response.category]: response }));
+        setDraft({ ...emptyDraft, category: response.category });
+        setReview(null);
+        setNotice(`${sapaMainCategories[response.category]} · ${displayDate(response.edition)} published for ${response.sourceCount.toLocaleString()} players.`);
+      }
+    } catch (issue) {
+      if (operation.current !== controller) return;
+      const message = issue.message || 'The ranking request could not be confirmed.';
+      setError(action === 'publish' ? `${message} Reload current editions before reviewing again.` : message);
+      if (action === 'publish') {
+        setReview(null);
+        setNeedsReload(true);
+      }
+    } finally {
+      clearTimeout(timer);
+      if (operation.current === controller) {
+        operation.current = null;
+        setBusy(null);
+      }
+    }
+  }, [client, scopeId, userId]);
+
+  useEffect(() => {
+    title.current?.focus();
+    run('status');
+    return () => {
+      operation.current?.abort();
+      operation.current = null;
+      fileRequest.current++;
+    };
+  }, [run]);
+  useEffect(() => { if (review) reviewTitle.current?.focus(); }, [review]);
+
+  const change = (field, value) => {
+    setDraft(current => ({ ...current, [field]: value }));
+    setInputError('');
+    setError('');
+    setNotice('');
+  };
+  const importFile = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > standingsCsvLimit) {
+      setInputError('Choose a CSV up to 1 MB.');
+      return;
+    }
+    const request = ++fileRequest.current;
+    setReadingFile(true);
+    try {
+      const csv = await file.text();
+      if (fileRequest.current === request) change('csv', csv);
+    } catch {
+      if (fileRequest.current === request) setInputError('The CSV could not be read. Select it again or paste the standings.');
+    } finally {
+      if (fileRequest.current === request) setReadingFile(false);
+    }
+  };
+  const reviewEdition = event => {
+    event.preventDefault();
+    if (busy || !editions || needsReload || readingFile) return;
+    try {
+      const rows = readStandingsCsv(draft.csv);
+      const reference = draft.reference.trim();
+      if (!reference) {
+        event.currentTarget.elements.reference.focus();
+        setError('Enter the official source reference.');
+        return;
+      }
+      setInputError('');
+      run('review', { p_category: draft.category, p_edition: draft.edition, p_reference: reference, p_rows: rows }, editions[draft.category]?.revision ?? 0);
+    } catch (issue) {
+      setInputError(issue.message);
+      csvField.current?.focus();
+    }
+  };
+  const editEdition = () => {
+    setReview(null);
+    requestAnimationFrame(() => editorTitle.current?.focus());
+  };
+
+  return <div className="of-workspace ap-sapa-editions">
+    <button type="button" className="ap-back-button" disabled={Boolean(busy)} onClick={onBack}>
+      <ArrowLeft size={16} aria-hidden="true" /> Back to Federations
+    </button>
+    <header className="ap-page-heading"><div>
+      <h1 ref={title} tabIndex={-1}>SAPA Main rankings</h1>
+      <p className="ap-lede">Publish an approved standings sheet to 4M.</p>
+    </div></header>
+
+    <div role="status" className="ap-sapa-notice">
+      {busy === 'status' ? 'Loading current editions…' : busy === 'review' ? 'Checking the standings…' : busy === 'publish' ? 'Publishing the reviewed edition…' : notice}
+    </div>
+    {error && <p className="ap-sapa-error" role="alert">{error}</p>}
+    <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-current-editions">
+      <div className="ap-sapa-heading">
+        <h2 id="sapa-current-editions">Current 4M editions</h2>
+        {!review && <button type="button" className="ap-secondary" disabled={Boolean(busy)} onClick={() => run('status')}>Reload current editions</button>}
+      </div>
+      {editions && <dl className="ap-sapa-current">
+        {Object.entries(sapaMainCategories).map(([category, label]) => <div key={category}>
+          <dt>{label}</dt>
+          <dd>{editions[category] ? <>
+            <strong><time dateTime={editions[category].edition}>{displayDate(editions[category].edition)}</time> · {editions[category].sourceCount.toLocaleString()} players</strong>
+            <span>{editions[category].reference}</span>
+          </> : 'No 4M edition published yet.'}</dd>
+        </div>)}
+      </dl>}
+    </section>
+
+    {review ? <EditionReview review={review.proposal} titleRef={reviewTitle} busy={Boolean(busy)} onEdit={editEdition}
+      onPublish={() => run('publish', { ...review.payload, p_review_key: review.proposal.reviewKey })} /> : editions && !needsReload &&
+      <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-new-edition">
+        <h2 ref={editorTitle} id="sapa-new-edition" tabIndex={-1}>Prepare an edition</h2>
+        <form onSubmit={reviewEdition}>
+          <fieldset className="of-fields ap-sapa-fields" disabled={Boolean(busy) || readingFile}>
+            <label>Category<select value={draft.category} onChange={event => change('category', event.target.value)}>
+              {Object.entries(sapaMainCategories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select></label>
+            <label>Edition date<input required type="date" value={draft.edition} onChange={event => change('edition', event.target.value)} /></label>
+            <label className="ap-sapa-wide">Official source reference<input required name="reference" type="text" maxLength={200}
+              autoComplete="off" value={draft.reference} onChange={event => change('reference', event.target.value)} /></label>
+            <div className="ap-sapa-wide ap-sapa-csv">
+              <p id={csvHelp}>Upload or paste the full approved standings. Use the header <code>playerId,rank,points</code> and each player’s 4M ID.</p>
+              <label>Upload CSV<input type="file" accept=".csv,text/csv" aria-describedby={csvHelp} onChange={importFile} /></label>
+              <label>Standings CSV<textarea ref={csvField} rows={6} spellCheck={false} autoComplete="off" value={draft.csv}
+                aria-invalid={Boolean(inputError)} aria-describedby={`${csvHelp}${inputError ? ' ' + csvError : ''}`}
+                onChange={event => change('csv', event.target.value)} /></label>
+              {inputError && <p id={csvError} className="ap-sapa-error" role="alert">{inputError}</p>}
+            </div>
+          </fieldset>
+          <div className="ap-sapa-actions"><button type="submit" className="ap-primary" disabled={Boolean(busy) || readingFile}>Review standings</button></div>
+        </form>
+      </section>}
+  </div>;
+}
+
+function EditionReview({ review, titleRef, busy, onEdit, onPublish }) {
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
+  const search = query.trim().toLowerCase();
+  const rows = search ? review.rows.filter(row => `${row.name} ${row.playerId}`.toLowerCase().includes(search)) : review.rows;
+  const rangeStart = page * pageSize;
+  const visible = rows.slice(rangeStart, rangeStart + pageSize);
+  return <section className="ap-section ap-sapa-panel" aria-labelledby="sapa-review-edition">
+    <h2 ref={titleRef} id="sapa-review-edition" tabIndex={-1}>Review standings</h2>
+    <p><strong>{sapaMainCategories[review.category]} · <time dateTime={review.edition}>{displayDate(review.edition)}</time> · {review.sourceCount.toLocaleString()} players</strong></p>
+    <p className="ap-sapa-reference">{review.reference}</p>
+    <p>Publishing makes this the current {sapaMainCategories[review.category].toLowerCase()}’s SAPA Main edition on 4M.</p>
+    <label className="ap-sapa-search">Find a player<input type="search" value={query} disabled={busy}
+      onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
+    <div className="of-table ap-sapa-table"><table>
+      <caption className="ap-visually-hidden">Players in the reviewed edition</caption>
+      <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Points</th><th scope="col">Movement</th></tr></thead>
+      <tbody>{visible.map(row => <tr key={row.playerId}>
+        <td>{row.rank}</td><th scope="row">{row.name}<small>{row.playerId}</small></th><td>{row.points}</td>
+        <td>{row.change == null ? 'New' : row.change === 0 ? 'Unchanged' : `${Math.abs(row.change)} ${row.change > 0 ? 'up' : 'down'}`}</td>
+      </tr>)}</tbody>
+    </table></div>
+    {visible.length === 0 && <p>No players match this search.</p>}
+    <div className="ap-sapa-pagination">
+      <span role="status">{rows.length ? `${rangeStart + 1}–${rangeStart + visible.length} of ${rows.length.toLocaleString()} players` : '0 players'}</span>
+      <button type="button" className="ap-secondary" disabled={busy || !page} onClick={() => setPage(page - 1)}>Previous</button>
+      <button type="button" className="ap-secondary" disabled={busy || rangeStart + pageSize >= rows.length} onClick={() => setPage(page + 1)}>Next</button>
+    </div>
+    <div className="ap-sapa-actions">
+      <button type="button" className="ap-secondary" disabled={busy} onClick={onEdit}>Back to editing</button>
+      <button type="button" className="ap-primary" disabled={busy} onClick={onPublish}>Publish edition</button>
+    </div>
+  </section>;
+}

@@ -1,4 +1,4 @@
-import {lazy,Suspense,useEffect,useState} from 'react';
+import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import RecordLoading from './RecordLoading';
 import {ENTITY_FIELDS,loadEntities,saveEntityProfile,entityPatch,entityEqual,loadEntityRelated,loadOrganisationRejectionFeedback} from './organisationFederationData';
@@ -18,6 +18,7 @@ import { canOpenOrganisationHostEvents } from './organisationHostEvents.js';
 
 const OrganisationHostEventsWorkspace = lazy(() => import('./OrganisationHostEventsWorkspace.jsx'));
 const OrganisationActivityLog = lazy(() => import('./OrganisationActivityLog.jsx'));
+const SapaMainPublicationWorkspace = lazy(() => import('./SapaMainPublicationWorkspace.jsx'));
 
 const safeMedia=value=>{try{const url=new URL(value);return ['https:','http:'].includes(url.protocol)?url.href:undefined;}catch{return undefined;}};
 const labels={...organisationLabels,status:'Publishing status',verified:'Verified federation',is_national_governing_body:'National governing body',socials:'Social links',personnel:'Personnel',committees:'Committees',name:'Name',short_name:'Short name',slug:'Public page slug',about:'About',website_url:'Website',brand_color:'Brand colour',contact_email:'Contact email',contact_phone:'Contact phone',whatsapp_number:'WhatsApp number',logo_url:'Logo URL',cover_image_url:'Cover image URL',rankedin_events_org_id:'RankedIn events organisation ID',rankedin_rankings_org_id:'RankedIn rankings organisation ID'};
@@ -33,8 +34,11 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts}){
   const [canManageRecords,setCanManageRecords]=useState(false),[recordDialog,setRecordDialog]=useState(null);
   const [hostOrganisation,setHostOrganisation]=useState(null);
   const [activityOpen,setActivityOpen]=useState(false);
+  const [rankingsOpen,setRankingsOpen]=useState(false);
+  const rankingTrigger=useRef(null);
   const userId=session?.user?.id;
   const platformOrganisations=kind==='organisations'&&scopeId==='all'&&data?.superAdmin===true;
+  const platformFederations=kind==='federations'&&scopeId==='all'&&data?.superAdmin===true;
   useEffect(()=>{
     if(!platformOrganisations)return;
     const controller=new AbortController();
@@ -51,9 +55,15 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts}){
   if (hostOrganisation && canOpenHost(hostOrganisation)) return <Suspense fallback={<RecordLoading label="Loading host events…"/>}>
     <OrganisationHostEventsWorkspace client={client} session={session} scopeId={scopeId} organisation={hostOrganisation} onBack={() => setHostOrganisation(null)}/>
   </Suspense>;
+  if (rankingsOpen && platformFederations) return <Suspense fallback={<RecordLoading label="Opening SAPA Main rankings…"/>}>
+    <SapaMainPublicationWorkspace client={client} session={session} scopeId={scopeId} onBack={() => {
+      setRankingsOpen(false);
+      requestAnimationFrame(() => rankingTrigger.current?.focus());
+    }}/>
+  </Suspense>;
   const title=kind==='organisations'?'Organisations':'Federations';
   const rows=(data?.rows||[]).filter(row=>(!status||row.status===status)&&[row.name,row.short_name,row.contact_email].some(value=>String(value||'').toLowerCase().includes(query.toLowerCase())));
-  return <div className="of-workspace"><header className="ap-page-heading"><div><p className="ap-kicker">Administration</p><h1>{title}</h1><p>Profiles and contact details from the existing {title.toLowerCase()} register.</p></div><div className="ap-heading-actions">{platformOrganisations&&canManageRecords&&<button type="button" className="ap-primary" disabled={busy} onClick={()=>openRecordAction('create',null)}>Create organisation</button>}{platformOrganisations&&<button type="button" className="ap-secondary" disabled={busy} onClick={()=>setActivityOpen(true)}>Activity log</button>}<button className="ap-secondary" disabled={busy} onClick={()=>setReload(value=>value+1)}>Reload records</button></div></header>
+  return <div className="of-workspace"><header className="ap-page-heading"><div><p className="ap-kicker">Administration</p><h1>{title}</h1><p>Profiles and contact details from the existing {title.toLowerCase()} register.</p></div><div className="ap-heading-actions">{platformFederations&&<button ref={rankingTrigger} type="button" className="ap-secondary" disabled={busy} onClick={()=>setRankingsOpen(true)}>SAPA Main rankings</button>}{platformOrganisations&&canManageRecords&&<button type="button" className="ap-primary" disabled={busy} onClick={()=>openRecordAction('create',null)}>Create organisation</button>}{platformOrganisations&&<button type="button" className="ap-secondary" disabled={busy} onClick={()=>setActivityOpen(true)}>Activity log</button>}<button className="ap-secondary" disabled={busy} onClick={()=>setReload(value=>value+1)}>Reload records</button></div></header>
     {notice&&<p role="status" className="of-notice">{notice}</p>}
     {!data&&!error?<RecordLoading label={`Loading ${title.toLowerCase()}…`}/>:error?<p role="alert" className="of-notice">{error}</p>:<><div className="ap-filter-bar"><label className="of-search">Search {title.toLowerCase()}<input type="search" value={query} disabled={busy} onChange={e=>setQuery(e.target.value)} placeholder="Name or contact email…"/></label><label>Status<SearchableDropdown value={status} disabled={busy} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{[...new Set(data.rows.map(row=>row.status).filter(Boolean))].sort().map(value=><option key={value}>{value}</option>)}</SearchableDropdown></label></div>
     <section className="ap-section of-table"><table><thead><tr><th>Name</th><th>Contact</th><th>Status</th><th>Profile</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><div className="of-name">{row.logo_url&&<img src={safeMedia(row.logo_url)} referrerPolicy="no-referrer" width="44" height="44" alt="" loading="lazy"/>}<span><strong>{row.name}</strong><small>{row.short_name||row.slug||'No short name recorded'}</small></span></div></td><td>{row.contact_email||'No contact email'}<small>{row.contact_phone}</small></td><td><span className="ap-status">{row.status||'Not recorded'}</span></td><td><button className="ap-secondary" disabled={busy} onClick={()=>setSelected(row)}>View profile</button></td></tr>)}</tbody></table>{!rows.length&&<p className="of-notice">No records match these filters.</p>}</section><p>{rows.length} of {data.rows.length} records</p></>}

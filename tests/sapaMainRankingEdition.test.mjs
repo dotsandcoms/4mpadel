@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
     SapaMainRankingRpcUnavailable,
+    readNativeSapaMainRankingEdition,
+    readNativeSapaMainRankingPlayer,
     readSapaMainRankingEdition,
     sapaMainRankingCategory,
     toSapaMainRankedinRows,
@@ -159,6 +161,48 @@ test('reader distinguishes unavailable API, authoritative empty and invalid edit
         await assert.rejects(readSapaMainRankingEdition(clientResponding(editionResponse(rows, override)), 'men', 5), /Invalid SAPA Main/);
     }
     await assert.rejects(readSapaMainRankingEdition(clientResponding(null), 'men', 10001), /Invalid.*request/);
+});
+
+const nativeRow = { playerId: '9223372036854775807', name: '4M Athlete', rank: 2, points: 27.5, change: 0 };
+
+test('native standing editions preserve exact 4M identities and privacy-filtered ranks', async () => {
+    const signal = new AbortController().signal;
+    const row = { ...nativeRow, providerId: 'R000001', email: 'private@example.test' };
+    const snapshot = editionResponse([row], { sourceCount: 2 });
+    const edition = await readNativeSapaMainRankingEdition({ rpc(name, args) {
+        assert.equal(name, 'get_public_native_sapa_main_ranking_edition');
+        assert.deepEqual(args, { p_category: 'men', p_take: 1 });
+        return { abortSignal: async actual => {
+            assert.equal(actual, signal);
+            return { data: snapshot, error: null };
+        } };
+    } }, 'men', 1, signal);
+    assert.deepEqual(edition, { ...snapshot, rows: [nativeRow] });
+    assert.deepEqual(await readNativeSapaMainRankingEdition(clientResponding(editionResponse([])), 'men', 1), editionResponse([]));
+    assert.equal(await readNativeSapaMainRankingEdition(clientResponding(null), 'men', 1), null);
+    for (const code of ['PGRST202', '42883']) {
+        assert.equal(await readNativeSapaMainRankingEdition(clientResponding(null, { code }), 'men', 1), null);
+    }
+    await assert.rejects(readNativeSapaMainRankingEdition(clientResponding(null, { code: '42501' }), 'men', 1), /Could not read/);
+    for (const rows of [
+        [row, row], [row, { ...row, playerId: '3', rank: 1 }], [{ ...row, playerId: 'R123' }],
+        [{ ...row, playerId: 42 }], [{ ...row, playerId: '9223372036854775808' }],
+    ]) await assert.rejects(readNativeSapaMainRankingEdition(clientResponding(editionResponse(rows)), 'men', 5), /Invalid SAPA Main/);
+});
+
+test('native player standings distinguish uncovered categories from an absent exact player', async () => {
+    const men = { edition: '2026-11-30', row: nativeRow };
+    const women = { edition: '2026-11-23', row: null };
+    assert.deepEqual(await readNativeSapaMainRankingPlayer({ rpc: async (name, args) => {
+        assert.equal(name, 'get_public_native_sapa_main_ranking_player');
+        assert.deepEqual(args, { p_player_id: nativeRow.playerId });
+        return { data: { men, women }, error: null };
+    } }, nativeRow.playerId), { men, women });
+    assert.deepEqual(await readNativeSapaMainRankingPlayer(clientResponding(null, { code: 'PGRST202' }), nativeRow.playerId), { men: null, women: null });
+    assert.deepEqual(await readNativeSapaMainRankingPlayer(clientResponding({ men, women: null }), nativeRow.playerId), { men, women: null });
+    await assert.rejects(readNativeSapaMainRankingPlayer(clientResponding({ men, women }), '2'), /Invalid SAPA Main ranking player response/);
+    await assert.rejects(readNativeSapaMainRankingPlayer(clientResponding({ men, women }), 'R123'), /Invalid SAPA Main ranking player request/);
+    await assert.rejects(readNativeSapaMainRankingPlayer(clientResponding(null, { code: '42501' }), nativeRow.playerId), /Could not read/);
 });
 
 test('worker and clients keep age-group and circuit rankings outside SAPA Main', () => {

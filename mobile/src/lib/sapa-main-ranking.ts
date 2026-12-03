@@ -9,6 +9,7 @@ const genderOf = (value: unknown): 'men' | 'women' | null => {
   if (/\b(men|man|male)\b/.test(label)) return 'men';
   return null;
 };
+export const sapaPlayerGender = (player: SapaPlayer) => genderOf(player.gender) || genderOf(player.category);
 const number = (value: unknown) => {
   if ((typeof value !== 'string' && typeof value !== 'number') || String(value).trim() === '') return null;
   const parsed = Number(String(value).replace(/^#/, ''));
@@ -39,7 +40,7 @@ function rowGender(row: Row): 'men' | 'women' | null {
 export function resolveSapaMainRanking(player: SapaPlayer | null | undefined): SapaMainRanking | null {
   if (!player) return null;
   const candidates = rankingRows(player.rankings).map(row => ({ row, gender: rowGender(row) })).filter(item => item.gender != null);
-  const explicit = genderOf(player.gender) || genderOf(player.category);
+  const explicit = sapaPlayerGender(player);
   const genders = new Set(candidates.map(item => item.gender));
   const gender = explicit || (genders.size === 1 ? candidates[0].gender : null);
   if (!gender) return null;

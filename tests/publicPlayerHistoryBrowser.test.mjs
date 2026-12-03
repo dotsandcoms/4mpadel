@@ -9,11 +9,14 @@ test('the public player modal shows archived scores and keeps an exact compatibi
         import { createRoot } from 'react-dom/client';
         import PlayerModal from './src/components/PlayerModal.jsx';
         createRoot(document.getElementById('root')).render(<PlayerModal
-            player={{id:34,name:'Fixture Profile',rankedin_id:'R000000034'}} userEmail="viewer@example.invalid" onClose={()=>{}} />);
+            player={{id:34,name:'Fixture Profile',gender:'men',rankedin_id:'R000000034',rankings:window.storedRankings}} userEmail="viewer@example.invalid" onClose={()=>{}} />);
     ` }, bundle: true, write: false, jsx: 'automatic', plugins: [{ name: 'offline-player-history', setup(builder) {
         const mocks = {
             '../supabaseClient': `export const supabase={rpc:async(name,args)=>{
                 window.archiveCalls.push([name,args]);
+                if (name === 'get_public_native_sapa_main_ranking_player') {
+                    return window.nativeStandings ? {data:window.nativeStandings} : {data:null,error:{code:'PGRST202'}};
+                }
                 if (name === 'get_public_player_upcoming_fixtures') {
                     return window.historyReceipt.playerId === 34
                         ? {data:{playerId:'34',fixtures:[]}}
@@ -24,7 +27,10 @@ test('the public player modal shows archived scores and keeps an exact compatibi
             '../hooks/useRankedin': `const getPlayerMatches=async(id,past)=>{
                 window.providerCalls.push([id,past]);return past?[{ChallengeId:93,Info:{EventName:'Legacy History Fixture',Challenger:{Name:'Legacy Player'}}}]:[];
             }; const getPlayerEventsAsync=async()=>[]; export const useRankedin=()=>({getPlayerMatches,getPlayerEventsAsync});`,
-            '../hooks/useLivePlayerRankings': 'export default ()=>({rankings:[]});',
+            '../hooks/useLivePlayerRankings': `export default (player, enabled) => {
+                if (enabled) window.refreshedRankings = player.rankings;
+                return {rankings:player.rankings};
+            };`,
             'framer-motion': `import {createElement} from 'react';
                 export const AnimatePresence=({children})=>children;
                 export const motion=new Proxy({}, {get:(_,tag)=>({initial,animate,exit,transition,layoutId,whileHover,whileTap,...props})=>createElement(tag,props)});`,
@@ -58,6 +64,7 @@ test('the public player modal shows archived scores and keeps an exact compatibi
                 await page.evaluate(() => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === 'Past (1)').click());
                 await page.waitForFunction(name => document.body.textContent.includes(name), { polling: 50 }, testCase.expected);
                 assert.deepEqual(await page.evaluate(() => window.archiveCalls), [
+                    ['get_public_native_sapa_main_ranking_player', { p_player_id: '34' }],
                     ['get_public_player_upcoming_fixtures', { p_player_id: '34' }],
                     ['get_public_player_rankedin_match_history', { p_player_id: 34, p_rankedin_id: 'R000000034', p_offset: 0, p_limit: 100 }],
                 ]);
@@ -65,4 +72,27 @@ test('the public player modal shows archived scores and keeps an exact compatibi
             } finally { await page.close(); }
         });
     }
+
+    await t.test('current published standings stay separate from saved historical results', async () => {
+        const page = await browser.newPage();
+        try {
+            await page.setContent('<main id="root"></main>');
+            await page.evaluate(() => {
+                window.archiveCalls = [];
+                window.providerCalls = [];
+                window.nativeStandings = { men: { edition:'2026-12-01', row:{playerId:'34',name:'Fixture Profile',rank:7,points:280,change:0} }, women:null };
+                window.storedRankings = [{ org:'SAPA', ranking_id:15809, age_group:'Men-Main', age_group_id:82, ranking_type:3,
+                    match_type:'Doubles', rank:19, points:120, details:[{name:'Saved tournament', date:'2026-11-12', points:120, place:'1'}] }];
+            });
+            await page.addScriptTag({ content: bundle });
+            const published = '[aria-label="Published SAPA Main standings"]';
+            await page.waitForSelector(published);
+            assert.match(await page.$eval(published, node => node.textContent), /Published by 4M.*#7.*280/);
+            await page.evaluate(() => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === 'Rankings').click());
+            await page.waitForFunction(() => document.body.textContent.includes('Previous ranking and event results'), { polling: 50 });
+            assert.deepEqual(await page.evaluate(() => window.refreshedRankings), []);
+            assert.deepEqual(await page.evaluate(() => window.providerCalls), []);
+            assert.deepEqual(await page.evaluate(() => window.archiveCalls), [['get_public_native_sapa_main_ranking_player', { p_player_id: '34' }]]);
+        } finally { await page.close(); }
+    });
 });

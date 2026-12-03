@@ -229,6 +229,8 @@ jobs:
         run: |
           createdb fourm_sapa_main_ranking_editions_test
           psql -X -q -d fourm_sapa_main_ranking_editions_test -f tests/sapaMainRankingEditions.sql
+          createdb fourm_native_sapa_main_rankings_test
+          psql -X -q -d fourm_native_sapa_main_rankings_test -f tests/nativeSapaMainRankings.sql
           createdb fourm_sapa_points_jobs_test
           psql -X -q -d fourm_sapa_points_jobs_test -f tests/seedRankedinSapaPointsJobs.sql
           createdb fourm_verified_player_ranking_results_test

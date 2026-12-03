@@ -168,6 +168,14 @@ The ranking sync validates the complete source count, edition date, organisation
 
 The website and app ranking lists can show the full saved edition and its published date. SAPA federation previews read the first 40 rows. Home checks the dated ranking and both player IDs against one saved row before showing movement. The website and app retain their pre-migration reads when the relevant edition endpoint is missing.
 
+### Publishing a SAPA Main edition in 4M
+
+In New Admin, platform super admins open Federations → SAPA Main rankings. They select the category, enter the edition date and the official SAPA reference, and provide the full approved standings. The file uses `playerId,rank,points`, with exact 4M player IDs and the approved standings order. 4M resolves only currently public player profiles, preserves ties and previews the names, ranks and points before the operator publishes. If the underlying edition changes after review, the operator reviews the refreshed version before trying again.
+
+The website and current app prefer the published 4M edition for that category. Leaderboard rows open exact 4M profiles, and a published category stays authoritative when a previously listed profile is hidden. Imported editions continue to serve pre-cutover categories and compatible older readers. Publishing standings records the approved totals. Automatic calculation and the matching event-by-event national points breakdown require the SAPA policy and reconciled results.
+
+Disposable PostgreSQL verified a 2,000-player edition, concurrent publication, stale reviews, same-day corrections and profile visibility changes. Browser fixtures exercised the review flow and profile links with RankedIn offline, including a 4M player ID beyond JavaScript's safe integer range. A first hosted edition needs the approved complete standings and reconciled player IDs.
+
 ## Saved player ranking results
 
 The archive worker verifies the exact player, ranking, category, published date, rank and points across all source pages. Best 8 must reconcile with the counted rows and points in the full results. The worker saves both lists together under that edition date. Four live, read-only SAPA samples matched the source. The sample with eight counted results and 20 total also passed an anonymous read from a disposable PostgreSQL database, which rolled back the imported records.
@@ -253,7 +261,7 @@ SAPA's 15 October programme names 4M as the system for 2027 tournament registrat
 | Area | Remaining work |
 | --- | --- |
 | Draws and timetable | Verify saved knockout swaps, organisation timetable scheduling across formats, organiser scoring, group progression and plate controls against the released RPC versions. |
-| Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placements and individual ranking records by provider ID. Seed and verify the hosted SAPA Main sheets across web and mobile. |
+| Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placements and the exact 4M player IDs for the first official edition. Verify hosted standings across web and mobile, and use the published edition for organiser seeding. |
 | Finance and registrations | Verify transferred receipt attribution, the current-main partner checkout, saved-banking review and subaccount routing against approved test services before release. |
 | Other admin modules | Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
 | Provider migration | Populate and reconcile verified publications and entry lists event by event in an approved environment. Rehearse a complete native event with web and app participants. Reconcile player-history coverage against the original source. Deploy and backfill eligible Club League archives. Continue migrating upcoming player activity and live ranking feeds. |

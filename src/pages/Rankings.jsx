@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { Link, useNavigate } from 'react-router-dom';
 import { Trophy, Target, TrendingUp, Star, ChevronDown, CheckCircle2, Users, Search, ChevronLeft, ChevronRight, X, MapPin, Download, Share2, Instagram, User } from 'lucide-react';
 import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import RankingDetailsModal from '../components/RankingDetailsModal';
-import { createRankingProfileIndex, formatSapaRankingEditionDate, indexRankingProfile, rankingEditionProfile } from '../utils/sapaRankingEditionDisplay.js';
+import { createRankingProfileIndex, formatSapaRankingEdition, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
 import { SAPA_MAIN_RANKING_LIMIT, sapaMainRankingCategory } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import sapaLogo from '../assets/sapa-logo.svg';
 import brollLogo from '../assets/BrollLogo.png';
@@ -85,7 +86,7 @@ const RankingExplanation = () => (
   </div>
 );
 
-const RankingSlider = ({ title, playersData, onPlayerClick, edition }) => {
+const RankingSlider = ({ title, playersData, onPlayerClick, snapshot }) => {
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
@@ -107,7 +108,7 @@ const RankingSlider = ({ title, playersData, onPlayerClick, edition }) => {
   const handleCardClick = (player) => {
     // Pass the full rankings-list player (with nested playerRecord), not the DB
     // record alone — RankingDetailsModal expects selectedPlayer.playerRecord.
-    if (player.hasLocalProfile && player.playerRecord) {
+    if (player.profilePath || player.playerRecord) {
       onPlayerClick(player);
     }
   };
@@ -118,7 +119,7 @@ const RankingSlider = ({ title, playersData, onPlayerClick, edition }) => {
       <div className="flex items-center gap-3 mb-6 px-6 md:px-12">
         <Trophy className="w-5 h-5 text-padel-green" />
         <div><h3 className="text-xl md:text-2xl font-bold text-white uppercase tracking-wider">{title}</h3>
-          {edition && <time className="text-sm text-gray-400" dateTime={edition}>Verified edition {formatSapaRankingEditionDate(edition)}</time>}
+          {snapshot?.edition && <time className="text-sm text-gray-400" dateTime={snapshot.edition}>{formatSapaRankingEdition(snapshot)}</time>}
         </div>
       </div>
       <div className="relative">
@@ -153,9 +154,10 @@ const RankingSlider = ({ title, playersData, onPlayerClick, edition }) => {
               whileInView={{ opacity: 1, x: 0 }}
               viewport={{ once: true }}
               transition={{ delay: Math.min(index * 0.05, 0.4) }}
-              className={`w-[170px] md:w-[200px] relative group rounded-2xl overflow-hidden snap-center shadow-xl border border-white/5 bg-black/40 flex-shrink-0 ${player.hasLocalProfile ? 'cursor-pointer hover:border-padel-green/50' : ''}`}
-              onClick={() => handleCardClick(player)}
+              className={`w-[170px] md:w-[200px] relative group rounded-2xl overflow-hidden snap-center shadow-xl border border-white/5 bg-black/40 flex-shrink-0 ${player.profilePath || player.hasLocalProfile ? 'cursor-pointer hover:border-padel-green/50' : ''}`}
+              onClick={player.profilePath ? undefined : () => handleCardClick(player)}
             >
+              {player.profilePath && <Link to={player.profilePath} className="absolute inset-0 z-20" aria-label={`View ${player.name}'s profile`} />}
               <div className="slider-card-media h-[200px] md:h-[230px] w-full relative bg-gradient-to-br from-[#1a1a1a] to-[#0a0a0a] flex items-center justify-center">
                 {player.image && !player._imgError ? (
                   <img
@@ -384,7 +386,7 @@ const FullRankingsTable = ({
           })}
         </motion.div>
         {rankingSnapshot?.edition && <time className="mt-3 text-sm text-gray-400" dateTime={rankingSnapshot.edition}>
-          Verified edition {formatSapaRankingEditionDate(rankingSnapshot.edition)}
+          {formatSapaRankingEdition(rankingSnapshot)}
         </time>}
       </div>
 
@@ -418,16 +420,15 @@ const FullRankingsTable = ({
               {paginatedData.length > 0 ? (
                 paginatedData.map((player, index) => {
                   const displayRank = player.verifiedEdition ? player.rawRank : (currentPage - 1) * itemsPerPage + index + 1;
+                  const PlayerLink = player.profilePath ? Link : 'div';
                   return (
                   <tr key={player.id} className="border-b border-white/5 hover:bg-white/[0.03] transition-colors group">
                     <td className="py-4 px-6 text-xl font-black text-gray-500 group-hover:text-padel-green transition-colors">
                       #{displayRank}
                     </td>
                     <td className="py-4 px-6">
-                      <div
-                        onClick={() => {
-                          setSelectedPlayer(player);
-                        }}
+                      <PlayerLink
+                        {...(player.profilePath ? { to: player.profilePath } : { onClick: () => setSelectedPlayer(player) })}
                         className="flex items-center gap-3.5 group/link cursor-pointer"
                       >
                         <div className="w-10 h-10 rounded-full overflow-hidden bg-white/10 border border-white/5 flex-shrink-0 flex items-center justify-center">
@@ -448,7 +449,7 @@ const FullRankingsTable = ({
                           </span>
                           {/* 4M tag removed as requested */}
                         </div>
-                      </div>
+                      </PlayerLink>
                     </td>
                     <td className="py-4 px-6 text-right">
                       <span className="inline-block bg-white/10 border border-white/5 px-4 py-2 rounded-xl text-base font-black text-padel-green group-hover:bg-padel-green/10 group-hover:border-padel-green/30 transition-all duration-300">
@@ -492,10 +493,11 @@ const FullRankingsTable = ({
             {paginatedData.length > 0 ? (
               paginatedData.map((player, index) => {
                 const displayRank = player.verifiedEdition ? player.rawRank : (currentPage - 1) * itemsPerPage + index + 1;
+                const PlayerLink = player.profilePath ? Link : 'div';
                 return (
-                <div
+                <PlayerLink
                   key={player.id}
-                  onClick={() => setSelectedPlayer(player)}
+                  {...(player.profilePath ? { to: player.profilePath } : { onClick: () => setSelectedPlayer(player) })}
                   className="grid grid-cols-[10%_45%_25%_20%] gap-2 px-4 py-3 items-center border-b border-white/5 hover:bg-white/[0.03] transition-colors cursor-pointer"
                 >
                   <div className="text-sm font-black text-gray-300 text-center">{displayRank}</div>
@@ -519,7 +521,7 @@ const FullRankingsTable = ({
                       {player.change == null && <span aria-label="Movement unavailable">—</span>}
                     </span>
                   </div>
-                </div>
+                </PlayerLink>
               );
             })
             ) : (
@@ -720,6 +722,7 @@ const PodiumCoverflow = ({ data, onPlayerClick, imageErrors, setImageErrors, get
 
 const Rankings = () => {
   const { getOrganisationRankingSnapshot } = useRankedin();
+  const navigate = useNavigate();
   const [rankingsBatch, setRankingsBatch] = useState(null);
   const [imageErrors, setImageErrors] = useState({});
   const [localProfileMap, setLocalProfileMap] = useState(createRankingProfileIndex);
@@ -753,6 +756,10 @@ const Rankings = () => {
   const itemsPerPage = 20;
 
   const [selectedPlayer, setSelectedPlayer] = useState(null);
+  const openRankingPlayer = player => {
+    if (player.profilePath) navigate(player.profilePath);
+    else setSelectedPlayer(player);
+  };
   const [userEmail, setUserEmail] = useState(null);
 
   const filterRef = useRef(null);
@@ -833,7 +840,7 @@ const Rankings = () => {
       while (hasMore) {
         const { data, error } = await supabase
           .from('players_public')
-          .select('*')
+          .select('*,player_id_text:id::text')
           .range(page * pageSize, (page + 1) * pageSize - 1);
         
         if (error) {
@@ -884,12 +891,14 @@ const Rankings = () => {
   const formatRankings = (snapshot, profileMap, { ageGroup, rankingType }) => {
     if (!snapshot) return [];
     return snapshot.rows.map(item => {
-      const verified = snapshot.source === 'saved';
-      const playerRecord = rankingEditionProfile(profileMap, item, verified);
+      const verified = snapshot.source === 'saved' || snapshot.source === 'native';
+      const profilePath = rankingEditionProfilePath(item, snapshot.source);
+      const playerRecord = rankingEditionProfile(profileMap, item, snapshot.source);
       const localImage = playerRecord?.image_url;
 
       return {
-        id: item.Participant?.Id || item.RankedinId,
+        id: profilePath ? `4m-${item.FourMPlayerId}` : item.Participant?.Id || item.RankedinId,
+        profilePath,
         rankingParticipantId: item.Participant?.Id || item.ParticipantPoints?.RankingParticipantId || null,
         rankedinId: item.RankedinId,
         rankingType,
@@ -1219,9 +1228,9 @@ const Rankings = () => {
                       <RankingSlider
                         key={cat.id}
                         title={`${cat.label} Top 10`}
-                        edition={rankings[cat.id]?.edition}
+                        snapshot={rankings[cat.id]}
                         playersData={formattedRankings[cat.id]?.slice(0, 10) || []}
-                        onPlayerClick={setSelectedPlayer}
+                        onPlayerClick={openRankingPlayer}
                       />
                     ) : null
                   ))}
@@ -1242,7 +1251,7 @@ const Rankings = () => {
                     filteredData={filteredData}
                     imageErrors={imageErrors}
                     setImageErrors={setImageErrors}
-                    setSelectedPlayer={setSelectedPlayer}
+                    setSelectedPlayer={openRankingPlayer}
                     getInitials={getInitials}
                     selectedOrgId={selectedOrgId}
                     setSelectedOrgId={setSelectedOrgId}
@@ -1278,7 +1287,7 @@ const Rankings = () => {
               filteredData={filteredData}
               imageErrors={imageErrors}
               setImageErrors={setImageErrors}
-              setSelectedPlayer={setSelectedPlayer}
+              setSelectedPlayer={openRankingPlayer}
               getInitials={getInitials}
               selectedOrgId={selectedOrgId}
               setSelectedOrgId={setSelectedOrgId}
