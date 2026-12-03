@@ -132,6 +132,11 @@ jobs:
           createdb fourm_paystack_routing_test
           psql -X -q -d fourm_paystack_routing_test -f tests/paystackSubaccounts.sql
 
+      - name: Verify annual licence confirmations
+        run: |
+          createdb fourm_license_dashboard_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_license_dashboard_test -f tests/licenses/dashboard.sql -f tests/licenses/confirmation-email.sql
+
   gate:
     name: Repository checks
     needs: [changes, web, mobile, backend]
