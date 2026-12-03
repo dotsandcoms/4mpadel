@@ -119,6 +119,9 @@ before(async () => {
                 rpc(name,args) {
                     window.calls.push([name,args]);
                     const request = (async()=>{
+                    if (window.kind==='rankedin-import' && name==='get_public_event_competition_handover') {
+                        return {data:args.p_provider_id==='8905' ? {status:'unavailable'} : null};
+                    }
                     if (window.kind.startsWith('native-team-league-') && name==='find_registration_partner') {
                         return {data:[...leaguePlayers,{id:400,name:'Carla West Ineligible'}].filter(player => args.p_ids?.includes(String(player.id))
                           || (args.p_search && player.name.toLowerCase().includes(args.p_search.toLowerCase())))};
@@ -1031,7 +1034,8 @@ async function open(kind) {
             const response = body => request.respond({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
             if (useRoute('GetOrganisationEventsAsync')) return response({ payload: url.searchParams.get('IsFinished') === 'true'
                 ? [{ Id: 8903, Name: 'Manual Linked Cup', StartDate: '2035-01-21' }]
-                : [{ eventId: 8904, eventName: 'Imported Silver Cup', startDate: '2035-01-22', city: 'Cape Town' }] });
+                : [{ eventId: 8904, eventName: 'Imported Silver Cup', startDate: '2035-01-22', city: 'Cape Town' },
+                    { eventId: 8905, eventName: 'Moved Silver Cup', startDate: '2035-01-23' }] });
             if (useRoute('GetClassesAndDrawNamesAsync')) {
                 if (url.searchParams.get('tournamentId') === '8902') return request.respond({ status: 503, headers: { 'access-control-allow-origin': '*' } });
                 return response([{ Name: 'Open', IsPublished: true, TournamentDraws: [{}] }]);
@@ -1951,6 +1955,7 @@ test('Calendar RankedIn import reviews external IDs before making only the selec
         assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'insert')), false);
         await clickText(page, 'Confirm event import');
         await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent.includes('Added 1, updated 0'), { polling: 50 });
+        assert.match(await page.$eval('dialog', dialog => dialog.textContent), /Skipped 1 tournament already moved to 4M/);
         const mutations = await page.evaluate(() => window.calls.filter(call => call[0] === 'insert'));
         assert.equal(mutations.length, 1);
         assert.equal(mutations[0][1], 'calendar');

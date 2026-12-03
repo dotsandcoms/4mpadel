@@ -118,6 +118,24 @@ test('explicit public links retain their native or historical source and importe
   assert.equal((await loadEventDrawStatus(client, { ...hybrid, is_manual: false })).source, 'rankedin');
   assert.deepEqual(calls, ['rankedin_results_cache', 'rankedin_cache']);
 });
+test('a detached tournament ignores former cache, archives and old source hints until its own draw is published', async () => {
+  const detached = { ...hybrid, rankedin_id: null, rankedin_url: null };
+  for (const status of ['draft', 'published', 'completed']) {
+    const { client, calls } = clientFor({
+      draws: { data: [{ id: 'own', event_id: detached.id, status }, { id: 'unrelated', event_id: 999, status: 'completed' }] },
+      draw_matches: { count: status === 'completed' ? 1 : 0 },
+      rankedin_results_cache: { data: { has_draw: true, has_results: true, classes: published } },
+      rankedin_cache: { data: { payload: published } },
+    });
+    client.rpc = () => assert.fail('Former provider archive queried');
+    const result = await loadEventDrawStatus(client, detached, 'rankedin');
+    assert.equal(result.source, 'native');
+    assert.equal(result.hasDraw, status !== 'draft');
+    assert.equal(result.hasResults, status === 'completed');
+    assert.equal(result.isFinished, status === 'completed');
+    assert.deepEqual(calls, status === 'draft' ? ['draws'] : ['draws', 'draw_matches']);
+  }
+});
 test('failure to check current native publication does not expose stale provider results', async () => {
   const { client, calls } = clientFor({ draws: { error: new Error('offline') } });
   await assert.rejects(loadEventDrawStatus(client, hybrid), /offline/);

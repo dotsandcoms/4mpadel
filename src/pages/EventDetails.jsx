@@ -774,7 +774,7 @@ const EventDetails = () => {
     }, [location.search]);
     const leagueMatch = publishedTeamLeague?.fixtures.some(fixture => fixture.id === leagueLink.match) ? leagueLink.match : null;
     const linkedClubFixture = showClubCompetition && clubLeagueHasFixture(clubCompetition, leagueLink.match);
-    const leagueLinkedTab = (publishedTeamLeague || showClubCompetition) && (leagueLink.tab || ((leagueMatch || linkedClubFixture) && 'draws'));
+    const eventLinkedTab = leagueLink.tab || ((leagueMatch || linkedClubFixture) && 'draws');
     const clubLink = clubChoice?.eventId === clubCompetition?.eventId && clubChoice?.search === location.search
         ? clubChoice : { round: leagueLink.round, pool: leagueLink.pool, match: linkedClubFixture ? leagueLink.match : null };
     const clubEntries = clubCompetition ? clubLeagueSelection(clubCompetition, clubLink).pools.reduce((count, pool) => count + pool.entries.length, 0) : null;
@@ -786,8 +786,8 @@ const EventDetails = () => {
     const currentTab = eventCompetitionTab(activeTab, Boolean(publishedTeamLeague));
 
     useEffect(() => {
-        if (leagueLinkedTab) setActiveTab(leagueLinkedTab);
-    }, [teamLeagueEventId, clubScope?.eventId, leagueLinkedTab, location.search]);
+        if (eventLinkedTab) setActiveTab(eventLinkedTab);
+    }, [teamLeagueEventId, clubScope?.eventId, eventLinkedTab, location.search]);
 
     useEffect(() => {
         if (!clubScope || publishedTeamLeague || nativeClub) return;

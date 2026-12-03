@@ -86,6 +86,55 @@ test('legacy URL-only references require the complete matching provider ID', asy
     assert.deepEqual(await resolvePublicDrawRoute(client, '7531', false), { source: 'rankedin', event: null, rankedinId: '7531' });
 });
 
+test('detached tournament slugs and exact old provider aliases open 4M even before publication', async () => {
+    const moved = { ...linkedEvent, is_visible: null, rankedin_id: null, rankedin_url: null };
+    const { client, calls } = fixture({ events: [moved], draws: [{ ...nativeDraw, status: 'draft' }] });
+    const aliases = [];
+    client.rpc = async (name, args) => {
+        aliases.push([name, args]);
+        return { data: { status: 'moved', eventId: String(moved.id), slug: moved.slug }, error: null };
+    };
+    assert.deepEqual(await resolvePublicDrawRoute(client, moved.slug, false), { source: 'native', event: moved });
+    assert.deepEqual(await resolvePublicDrawRoute(client, String(moved.id), true), { source: 'native', event: moved });
+    assert.deepEqual(aliases, []);
+    assert.deepEqual(await resolvePublicDrawRoute(client, linkedEvent.rankedin_id, false), { source: 'native', event: moved });
+    assert.deepEqual(aliases, [['get_public_event_competition_handover', { p_provider_id: linkedEvent.rankedin_id }]]);
+    assert.deepEqual(calls, [['calendar', 'slug', moved.slug], ['calendar', 'id', String(moved.id)],
+        ['calendar', 'rankedin_id', linkedEvent.rankedin_id], ['calendar', 'id', String(moved.id)]]);
+});
+
+test('an unavailable or changed handover alias does not restore the former provider path', async () => {
+    const moved = { ...linkedEvent, is_visible: true, rankedin_id: null, rankedin_url: null };
+    const reference = linkedEvent.rankedin_id;
+    const { client } = fixture({ events: [] });
+    client.rpc = async () => ({ data: { status: 'unavailable' } });
+    assert.equal(await resolvePublicDrawRoute(client, reference, false), null);
+    for (const changes of [{ is_visible: false }, { registration_access: 'code' }, { event_status: 'cancelled' },
+        { event_status: 'Canceled' }, { event_status: 'archived' }, { cancelled_at: '2026-12-02' }, { sanction_status: 'pending' }, { rankedin_id: '75315' }]) {
+        const { client: raced } = fixture({ events: [{ ...moved, ...changes }] });
+        raced.rpc = async () => ({ data: { status: 'moved', eventId: String(moved.id), slug: moved.slug } });
+        assert.equal(await resolvePublicDrawRoute(raced, reference, false), null);
+    }
+    client.rpc = async () => ({ data: { status: 'moved', eventId: '9223372036854775808', slug: null } });
+    await assert.rejects(resolvePublicDrawRoute(client, reference, false), /Could not verify the moved tournament/);
+    client.rpc = async () => ({ error: { code: '503', message: 'Offline' } });
+    await assert.rejects(resolvePublicDrawRoute(client, reference, false), { message: 'Offline' });
+    client.rpc = async () => ({ error: { code: '42883', message: 'function internal_dependency(text) does not exist' } });
+    await assert.rejects(resolvePublicDrawRoute(client, reference, false), { message: 'function internal_dependency(text) does not exist' });
+});
+
+test('only an unclaimed alias or missing alias RPC continues to standalone historical draws', async () => {
+    const missingRoutine = { code: '42883', message: 'function public.get_public_event_competition_handover(text) does not exist' };
+    for (const result of [{ data: null }, { error: { code: 'PGRST202' } }, { error: missingRoutine }]) {
+        const { client } = fixture({ events: [] });
+        client.rpc = async () => result;
+        assert.deepEqual(await resolvePublicDrawRoute(client, '75001', false), { source: 'rankedin', event: null, rankedinId: '75001' });
+    }
+    const { client } = fixture();
+    client.rpc = async () => assert.fail('An active calendar link wins before alias lookup');
+    assert.deepEqual(await resolvePublicDrawRoute(client, linkedEvent.rankedin_id, false), { source: 'native', event: linkedEvent });
+});
+
 test('a failed lookup of 4M publication reports the error before choosing RankedIn', async () => {
     const error = new Error('Could not fetch published draws');
     const { client } = fixture({ drawError: error });

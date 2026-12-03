@@ -37,14 +37,23 @@ export async function openSitePath(path: string, options?: { forceBrowser?: bool
   }
   const drawMatch = /^\/(draws|native-draws|results)\/([^/?#]+)(?:[?#].*)?$/.exec(path);
   if (drawMatch && !options?.forceBrowser) {
-    const query = new URL(siteUrl(path)).searchParams;
-    router.push({ pathname: '/events/[id]', params: {
-      id: decodeURIComponent(drawMatch[2]), tab: drawMatch[1] === 'results' ? 'Results' : 'Draws',
-      ...(drawMatch[1] === 'native-draws' ? { drawSource: 'native' } : {}),
-      ...(query.get('division') ? { division: query.get('division')! } : {}),
-      ...(query.get('match') ? { match: query.get('match')! } : {}),
-    } });
-    return;
+    let reference: string | undefined;
+    try { reference = decodeURIComponent(drawMatch[2]); } catch { /* Unparseable links stay on the website. */ }
+    const nativeRoute = drawMatch[1] === 'native-draws';
+    // Bare numeric legacy draw links are provider IDs. Let the website resolve their handover alias.
+    if (reference && (nativeRoute || !/^\d+$/.test(reference))) {
+      const query = new URL(siteUrl(path)).searchParams;
+      const requestedTab = query.get('tab')?.toLowerCase();
+      const results = requestedTab === 'results' || (requestedTab !== 'draws' && drawMatch[1] === 'results');
+      router.push({ pathname: '/events/[id]', params: {
+        id: reference, tab: results ? 'Results' : 'Draws',
+        ...(nativeRoute ? { drawSource: 'native' } : {}),
+        ...(query.get('draw') ? { drawChoice: query.get('draw')! } : {}),
+        ...(query.get('division') ? { division: query.get('division')! } : {}),
+        ...(query.get('match') ? { match: query.get('match')! } : {}),
+      } });
+      return;
+    }
   }
   const match = /^\/calendar\/([^/?#]+)(?:[?#].*)?$/.exec(path);
   if (match && !options?.forceBrowser) {

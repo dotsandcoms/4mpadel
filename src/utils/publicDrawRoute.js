@@ -1,9 +1,12 @@
-import { extractRankedinId } from './rankedinLink.js';
+import { extractRankedinId, readRankedinCompetitionHandover } from './rankedinLink.js';
 import { readArchivedRankedinPublication } from './rankedinEventPublication.js';
 import { clubLeagueCalendarScope, isRankedinClubLeague, readPublicClubLeagueRound } from '../../mobile/src/lib/club-league-publication.ts';
 
 const published = ['published', 'in_progress', 'completed'];
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const positiveId = /^[1-9]\d{0,18}$/;
+const calendarId = value => typeof value === 'string' && positiveId.test(value)
+    && (value.length < 19 || value <= '9223372036854775807');
 
 export async function loadPublicNativeDrawStatus(client, event) {
     if (!event?.is_manual) return null;
@@ -68,6 +71,24 @@ export async function resolvePublicDrawRoute(client, reference, nativeRoute) {
     if (nativeRoute) return event ? { source: 'native', event } : null;
     if (isRankedinClubLeague(event)) return { source: 'clubleague', event };
 
+    if (providerReference && !event && calendarId(reference) && typeof client.rpc === 'function') {
+        const handover = await readRankedinCompetitionHandover(client, reference);
+        if (handover) {
+            if (handover?.status === 'unavailable') return null;
+            if (!calendarId(handover.eventId)
+                || (handover.slug !== null && (typeof handover.slug !== 'string' || !handover.slug.trim()))) {
+                throw new Error('Could not verify the moved tournament.');
+            }
+            const { data: moved, error: movedError } = await client.from('calendar').select('*').eq('id', handover.eventId).maybeSingle();
+            if (movedError) throw movedError;
+            if (!moved || String(moved.id) !== handover.eventId || moved.is_manual !== true || moved.is_visible === false
+                || ['cancelled', 'canceled', 'archived'].includes(String(moved.event_status ?? '').toLowerCase())
+                || moved.cancelled_at != null || moved.rankedin_id || moved.rankedin_url
+                || (moved.registration_access && moved.registration_access !== 'public')
+                || (moved.sanction_status && moved.sanction_status !== 'approved')) return null;
+            return { source: 'native', event: moved };
+        }
+    }
     const rankedinId = providerReference ? reference : extractRankedinId(event?.rankedin_id) || extractRankedinId(event?.rankedin_url);
     if (event?.is_manual && (!rankedinId || await loadPublicNativeDrawStatus(client, event))) return { source: 'native', event };
     return rankedinId ? { source: 'rankedin', event, rankedinId } : null;

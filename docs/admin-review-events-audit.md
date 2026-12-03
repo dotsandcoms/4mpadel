@@ -202,6 +202,12 @@ Platform admins can select up to 25 eligible events on the current Calendar Migr
 
 The public Growthpoint SA Nationals Open archive was captured read-only and passed through the queue, worker lease and verified report in disposable PostgreSQL. The report moved from RankedIn to archived and showed archived evidence for all five areas. The capture covered four published divisions, 206 match rows, 41 bracket sections, 99 roster pairs and 99 SAPA award rows. The temporary database and capture were removed after verification.
 
+### Competition handover for upcoming tournaments
+
+Platform administrators can start a handover from the Source tab of an upcoming fixed-pair tournament that already uses 4M registration. The review identifies the exact 4M event and RankedIn tournament. It blocks conflicting links and checks saved provider evidence for a published draw or results. Before confirming, staff should also check the current provider page for anything published since the last saved evidence.
+
+The handover keeps the Calendar event, entries and payments together. 4M becomes the source for the draw, schedule and results, and Source shows the original RankedIn reference in the handover receipt. Existing numeric 4M website draw and result links for the provider resolve to the same public event when it is available. Ordinary RankedIn imports skip the transferred tournament, and the Calendar rejects attempts to reattach its original link.
+
 ## Player entries before draws are published
 
 Home, the website profile and the app's My Schedule and My Entries now use the signed-in player's 4M participation. A pending league request opens its signup section. A rostered player can see the team name before the organiser publishes fixtures. Exact paid tournament records and released draw rosters can supply an entry when a current registration is absent. A direct registration remains the authority for entry management and payment, including partners and outstanding balances. The website can display 4M entries while its remaining RankedIn history request is pending.

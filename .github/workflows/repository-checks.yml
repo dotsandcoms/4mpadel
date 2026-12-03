@@ -197,7 +197,7 @@ jobs:
           psql -X -q -d fourm_public_player_upcoming_fixtures_test -f tests/publicPlayerUpcomingFixtures.sql
           createdb fourm_my_calendar_participation_test
           psql -X -q -d fourm_my_calendar_participation_test -f tests/myCalendarParticipation.sql
-      - name: Verify event migration status and reviewed archive requests
+      - name: Verify event migration status, reviewed archive requests and competition handover
         run: |
           createdb fourm_admin_event_migration_sources_test
           psql -X -q -d fourm_admin_event_migration_sources_test -f tests/adminEventMigrationSources.sql
@@ -207,6 +207,8 @@ jobs:
           psql -X -q -d fourm_queue_reviewed_event_archives_test -f tests/queueReviewedEventArchives.sql
           createdb fourm_admin_batch_event_archives_test
           psql -X -q -d fourm_admin_batch_event_archives_test -f tests/adminBatchEventArchives.sql
+          createdb fourm_admin_event_competition_handover_test
+          psql -X -q -d fourm_admin_event_competition_handover_test -f tests/adminEventCompetitionHandover.sql
       - name: Verify historic Club League publication and archive review
         run: |
           createdb fourm_club_league_round_test

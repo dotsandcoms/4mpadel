@@ -217,8 +217,22 @@ test('draw and results tabs render in-app rather than routing through a browser'
 test('website draw links route to the native tab and retain explicit native source and notification targets', async () => {
   const routes = [], browsers = [], module = { exports: {} };
   const code = ts.transpileModule(fs.readFileSync('src/lib/site.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  vm.runInNewContext(code, { module, exports: module.exports, URL, require: name => name === 'expo-router' ? { router: { push: route => routes.push(route) } } : { openBrowserAsync: url => browsers.push(url) } });
+  vm.runInNewContext(code, { module, exports: module.exports, URL, require: name => name === 'expo-router' ? { router: { push: route => routes.push(route) } } : { openBrowserAsync: url => browsers.push(url), WebBrowserPresentationStyle: { AUTOMATIC: 'automatic' } } });
   for (const path of ['/draws/nationals', '/results/nationals', '/native-draws/nationals?division=d&match=m']) await module.exports.openSitePath(path);
   assert.equal(browsers.length, 0); assert.equal(routes[0].params.tab, 'Draws'); assert.equal(routes[1].params.tab, 'Results');
   assert.equal(routes[2].params.drawSource, 'native'); assert.equal(routes[2].params.division, 'd'); assert.equal(routes[2].params.match, 'm');
+
+  const draw = '30000000-0000-4000-8000-000000000001';
+  const match = '30000000-0000-4000-8000-000000000002';
+  await module.exports.openSitePath(`/native-draws/470?tab=results&draw=${draw}&match=${match}`);
+  assert.deepEqual(JSON.parse(JSON.stringify(routes[3])), { pathname: '/events/[id]', params: { id: '470', tab: 'Results', drawSource: 'native', drawChoice: draw, match } });
+  await module.exports.openSitePath('/results/nationals?tab=draws');
+  assert.equal(routes[4].params.tab, 'Draws');
+  await module.exports.openSitePath('/draws/75153');
+  await module.exports.openSitePath('/results/75153');
+  await module.exports.openSitePath('/draws/%ZZ');
+  await module.exports.openSitePath('/draws/%ZZ', { forceBrowser: true });
+  assert.equal(routes.length, 5);
+  assert.deepEqual(browsers, ['https://4mpadel.co.za/draws/75153', 'https://4mpadel.co.za/results/75153',
+    'https://4mpadel.co.za/draws/%ZZ', 'https://4mpadel.co.za/draws/%ZZ']);
 });

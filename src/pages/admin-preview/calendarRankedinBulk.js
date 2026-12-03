@@ -1,6 +1,6 @@
 import { dayKey, eventPhase } from './calendarData.js';
 import { readAll } from './playersData.js';
-import { buildRankedinTournamentUrl, extractRankedinId } from '../../utils/rankedinLink.js';
+import { buildRankedinTournamentUrl, extractRankedinId, readRankedinCompetitionHandover, isRankedinCompetitionHandoverConflict } from '../../utils/rankedinLink.js';
 import { getFederationEventsOrgId } from '../../utils/federation.js';
 import { calendarRankedinId, saveCalendarRecordAction, verifyCalendarPlatformActor } from './calendarRecordActions.js';
 
@@ -96,11 +96,15 @@ export async function applyRankedinCalendarImport({ client, plan, gateway, expec
   const actor = { client, expectedUserId, scopeId, isCurrent };
   await verifyCalendarPlatformActor(actor);
   const calendar = await readImportsCalendar(client, signal);
-  const receipt = { inserted: 0, updated: 0, unchanged: 0, failures: [], detailWarnings: [] };
+  const receipt = { inserted: 0, updated: 0, unchanged: 0, handedOver: 0, failures: [], detailWarnings: [] };
   for (const row of plan) {
     if (!isCurrent()) break;
     const { event, existing } = row;
     try {
+      if (!event.is_league && !existing && await readRankedinCompetitionHandover(client, event.rankedin_id)) {
+        receipt.handedOver++;
+        continue;
+      }
       const exact = calendar.filter(record => calendarRankedinId(record) === event.rankedin_id);
       const latest = exact[0];
       if (existing ? exact.length !== 1 || !valuesMatch(existing, latest)
@@ -161,9 +165,10 @@ export async function applyRankedinCalendarImport({ client, plan, gateway, expec
         calendar.push({ ...summary, slug, id: data.id });
       }
     } catch (error) {
-      receipt.failures.push({ name: event.event_name, message: error.message || 'Import could not be confirmed.' });
+      if (isRankedinCompetitionHandoverConflict(error)) receipt.handedOver++;
+      else receipt.failures.push({ name: event.event_name, message: error.message || 'Import could not be confirmed.' });
     } finally {
-      onProgress?.(receipt.inserted + receipt.updated + receipt.unchanged + receipt.failures.length, plan.length);
+      onProgress?.(receipt.inserted + receipt.updated + receipt.unchanged + receipt.handedOver + receipt.failures.length, plan.length);
     }
   }
   return receipt;

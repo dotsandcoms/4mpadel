@@ -52,6 +52,7 @@ export default function CalendarRankedinBulkDialog({ client, session, scopeId, m
       {result ? <>
         <p role="status">{importing ? 'Added ' + result.inserted + ', updated ' + result.updated + ', already current ' + result.unchanged + '.'
           : 'Refreshed ' + result.refreshed + ' event caches.'}{result.failures.length > 0 && ' ' + result.failures.length + ' could not be confirmed.'}</p>
+        {result.handedOver > 0 && <p>Skipped {result.handedOver === 1 ? '1 tournament' : result.handedOver + ' tournaments'} already moved to 4M.</p>}
         {result.failures.length > 0 && <ul>{result.failures.map(row => <li key={row.name}>{row.name} · {row.message}</li>)}</ul>}
         {Boolean(result.detailWarnings?.length) && <p>Details were unavailable for {result.detailWarnings.length} events. The import used the event list for those records.</p>}
       </> : <>

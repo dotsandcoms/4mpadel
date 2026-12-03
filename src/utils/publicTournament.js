@@ -10,7 +10,9 @@ export const finishedMatch = match => ['completed', 'walkover', 'retired'].inclu
 export function publicTournamentTab(params, defaultTab = 'order-of-play') {
     const value = (params.get('tab') || '').toLowerCase().replace(/\s+/g, '-');
     if (value === 'player-list') return 'players';
-    return tournamentTabs.some(tab => tab.id === value) ? value : params.has('draw') || params.has('match') ? 'draws' : defaultTab;
+    if (tournamentTabs.some(tab => tab.id === value)) return value;
+    if (defaultTab !== 'results' && (params.has('draw') || params.has('match'))) return 'draws';
+    return defaultTab;
 }
 export function tournamentParams(current, changes) {
     const next = new URLSearchParams(current);
