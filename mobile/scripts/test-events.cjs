@@ -82,10 +82,13 @@ test('published text removes scripts and keeps paragraph breaks', () => {
 });
 
 const rankingResolver = load('src/lib/website/player-ranking-selection.js');
-const teamCode = ts.transpileModule(fs.readFileSync('src/lib/event-teams.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-const teamModule = { exports: {} };
-vm.runInNewContext(teamCode, { module: teamModule, exports: teamModule.exports, require: name => name.includes('sapa-main-ranking') ? load('src/lib/sapa-main-ranking.ts') : rankingResolver, Map, Set });
-const { buildEventTeams } = teamModule.exports;
+const publishedSeeds = load('src/lib/sapa-main-draw-seeds.ts');
+const { buildEventTeams, publicEventTopSeeds } = load('src/lib/event-teams.ts', {
+  './sapa-main-ranking': load('src/lib/sapa-main-ranking.ts'),
+  './sapa-main-ranking-edition': load('src/lib/sapa-main-ranking-edition.ts'),
+  './sapa-main-draw-seeds': publishedSeeds,
+  './website/player-ranking-selection': rankingResolver,
+});
 test('each player keeps their own payment status and never inherits a paid partner status', () => {
   const division = { id: 'open', name: 'Open' };
   const entries = [
@@ -133,6 +136,45 @@ test('event player rows link only an unambiguous public profile', () => {
   const teams = buildEventTeams([division], entries, profiles)[0].teams;
   assert.equal(teams.find(team => team.players[0].name === 'Adam').players[0].id, '12');
   assert.equal(teams.find(team => team.players[0].name === 'Sam').players[0].id, null);
+});
+
+test('4M SAPA top seeds wait for publication and keep confirmed slots and points on mobile', async () => {
+  const division = { id: 'open', name: 'Men Open', seeding_ranking_source: 'fourm:sapa-main:men' };
+  const entries = [
+    { id: 'a', division_id: 'open', full_name: 'Adam', partner_name: 'Pair', email_hash: 'adam', partner_email_hash: 'pair', payment_status: 'paid' },
+    { id: 'b', division_id: 'open', full_name: 'Pair', partner_name: 'Adam', email_hash: 'pair', partner_email_hash: 'adam', payment_status: 'pending' },
+    { id: 'u', division_id: 'open', full_name: 'Unseeded' },
+  ];
+  const profiles = ['Adam', 'Pair', 'Unseeded'].map((name, index) => ({ id: index + 1, name,
+    rankings: [{ org: 'SAPA', age_group: 'Men-Main', points: 7000 - index }] }));
+  const draft = buildEventTeams([division], entries, profiles);
+  assert.equal(publicEventTopSeeds(draft, 'Men').awaitingPublication, true);
+  assert.equal(publicEventTopSeeds(draft, 'Men').teams.length, 0);
+  assert.deepEqual(Array.from(draft[0].teams, team => [team.seed, team.total]), [[null, null], [null, null]]);
+
+  const edition = { category: 'men', edition: '2026-12-01', editionRevision: 4 };
+  const draw = { id: 'draw', division_id: 'open', event_id: 11, draw_kind: 'main', status: 'completed', format: 'knockout', scoring_rules: { native_seed_edition: edition } };
+  const tables = {
+    draws: [draw, { ...draw, id: 'draft', status: 'draft' }, { ...draw, id: 'other', event_id: 12 }],
+    draw_entries: [
+      { id: 'seeded', draw_id: 'draw', source_registration_id: 'b', team_name: 'Published team label', player_one_name: 'Pair', player_two_name: 'Adam', seed_number: 4, seeding_value: 25 },
+      { id: 'unseeded', draw_id: 'draw', source_registration_id: 'u', team_name: 'Unseeded', player_one_name: 'Unseeded', seed_number: null, seeding_value: 99 },
+      { id: 'private', draw_id: 'draft', source_registration_id: 'a', team_name: 'Private seed', seed_number: 1, seeding_value: 300 },
+      { id: 'other-event', draw_id: 'other', source_registration_id: 'a', team_name: 'Other event seed', seed_number: 1, seeding_value: 300 },
+    ],
+  };
+  const results = await publishedSeeds.readPublishedEventSeeds({ from(table) {
+    let rows = tables[table];
+    return { select() { return this; }, eq(key, value) { rows = rows.filter(row => row[key] === value); return this; },
+      in(key, values) { rows = rows.filter(row => values.includes(row[key])); return this; }, order() { return this; },
+      async range(start, stop) { return { data: rows.slice(start, stop + 1) }; } };
+  } }, 11, []);
+  const published = buildEventTeams([{ ...division, seeding_ranking_source: 'active' }], entries, profiles, results);
+  assert.deepEqual(Array.from(published[0].teams, team => [team.id, team.seed, team.total]), [['a', 4, 25], ['u', null, 99]]);
+  assert.deepEqual(Array.from(published[0].teams[0].players, player => [player.points, player.paymentStatus]), [[null, 'paid'], [null, 'pending']]);
+  const seeds = publicEventTopSeeds(published, 'Men');
+  assert.equal(seeds.awaitingPublication, false);
+  assert.deepEqual(Array.from(seeds.teams, row => [row.name, row.seed, row.points, row.edition.edition]), [['Published team label', 4, 25, '2026-12-01']]);
 });
 
 

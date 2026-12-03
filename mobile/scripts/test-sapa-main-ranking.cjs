@@ -6,7 +6,7 @@ const ts = require('typescript');
 function load(file, modules = {}) {
   const mod = { exports: {} };
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: name => name.includes('sapa-main-ranking') ? main : modules[name] || {}, Date, Intl, setTimeout, clearTimeout, AbortController });
+  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: name => name === './sapa-main-ranking' ? main : modules[name] || {}, Date, Intl, setTimeout, clearTimeout, AbortController });
   return mod.exports;
 }
 const main = load('src/lib/sapa-main-ranking.ts');
@@ -51,7 +51,8 @@ test('malformed, negative, missing and conflicting values are never invented', (
  assert.equal(main.resolveSapaMainRanking({ rankings: [row(), row()] }).points, 7672);
 });
 const resolver = load('src/lib/website/player-ranking-selection.js');
-const teams = load('src/lib/event-teams.ts', { './website/player-ranking-selection': resolver });
+const teams = load('src/lib/event-teams.ts', { './website/player-ranking-selection': resolver,
+ './sapa-main-ranking-edition': load('src/lib/sapa-main-ranking-edition.ts'), './sapa-main-draw-seeds': load('src/lib/sapa-main-draw-seeds.ts') });
 const entries = [{ id: 'a', division_id: 'open', full_name: 'Paul', partner_name: 'Aidan', email_hash: 'p', partner_email_hash: 'a' }, { id: 'b', division_id: 'open', full_name: 'Aidan', partner_name: 'Paul', email_hash: 'a', partner_email_hash: 'p' }];
 test('event player badges, team total and default ordering use SAPA Main', () => {
  const group = teams.buildEventTeams([{ id: 'open', name: 'Open' }], entries, [{ name: 'Paul', gender: 'Male', points: 1, rankings: [row('men', { points: 2712 })] }, profile])[0];

@@ -4,17 +4,25 @@ import { dedupePairRegistrations } from '../../../../../utils/drawPairing.js';
 import { generateAmericano, americanoPlayers } from '../americano.js';
 import { generateTeamAmericano, teamAmericanoPlayers } from '../teamAmericano.js';
 import { resolvePlayerRanking } from '../playerRankingSelection.js';
+import { nativeSapaSeedCategory } from '../../../../../../mobile/src/lib/sapa-main-ranking-edition.ts';
 
 export function divisionEntries(data, divisionId, review = {}, rankingSource = 'active') {
     const profiles = new Map((data.players || []).map(p => [p.email?.toLowerCase(), p]));
     const rows = data.registrations.filter(r => r.division_id === divisionId && r.status !== 'withdrawn' && !review.excluded?.includes(r.id));
-    const entries = dedupePairRegistrations(rows).map(r => {
+    const category = nativeSapaSeedCategory(rankingSource);
+    const evidence = category !== null && review.native_seeding?.category === category && Array.isArray(review.native_seeding.entries)
+        ? new Map(review.native_seeding.entries.map(row => [row.registrationId, row])) : null;
+    const roster = evidence ? rows.filter(row => evidence.has(row.id)) : dedupePairRegistrations(rows);
+    const entries = roster.map(r => {
         const one = profiles.get(r.email?.toLowerCase());
         const two = profiles.get(r.partner_email?.toLowerCase());
+        const frozen = evidence?.get(r.id);
         return { id: r.id, source_registration_id: r.id,
             team_name: [r.full_name, r.partner_name].filter(Boolean).join(' / '), player_one_name: r.full_name, player_two_name: r.partner_name || null,
-            player_one_id: one?.id || null, player_two_id: two?.id || null,
-            seeding_value: resolvePlayerRanking(one, rankingSource).points + resolvePlayerRanking(two, rankingSource).points,
+            player_one_id: category ? frozen?.players?.[0]?.playerId ?? null : one?.id ?? null,
+            player_two_id: category ? frozen?.players?.[1]?.playerId ?? null : two?.id ?? null,
+            seeding_value: category ? frozen?.points ?? null
+                : resolvePlayerRanking(one, rankingSource).points + resolvePlayerRanking(two, rankingSource).points,
             snapshot: { registration_email: r.email, partner_email: r.partner_email },
         };
     });
@@ -39,6 +47,12 @@ export function generateDivisionDraw(data, divisionId, configuration, review, uu
         return { format: 'americano', rotation, entries: [], groups: [], matches: [] };
     }
     const entries = divisionEntries(data, divisionId, review, configuration.ranking_source || 'active');
+    const category = nativeSapaSeedCategory(configuration.ranking_source);
+    if (category && (review.native_seeding?.category !== category || !Array.isArray(review.native_seeding.entries) || !Array.isArray(review.seeds)
+        || review.seeds.length !== entries.length || review.native_seeding.entries.length !== entries.length
+        || new Set(review.seeds).size !== entries.length || entries.some((entry, index) => entry.source_registration_id !== review.seeds[index]))) {
+        throw new Error('Review and confirm the 4M rankings and seed order for this division before generating a draw.');
+    }
     const seen = new Set();
     for (const e of entries) {
         if (!e.player_two_name || !e.snapshot.partner_email) throw new Error(`${e.team_name}: add a partner in Players first.`);

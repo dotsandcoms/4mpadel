@@ -7,6 +7,18 @@ export const SAPA_MAIN_RANKINGS = {
 
 export type SapaMainRankingCategory = keyof typeof SAPA_MAIN_RANKINGS;
 
+export const NATIVE_SAPA_SEED_SOURCES = {
+ 'fourm:sapa-main:men': 'men',
+ 'fourm:sapa-main:women': 'women',
+} as const;
+
+export function nativeSapaSeedCategory(source: unknown): SapaMainRankingCategory | null {
+ if (source === 'fourm:sapa-main:men' || source === 'fourm:sapa-main:women') {
+  return NATIVE_SAPA_SEED_SOURCES[source];
+ }
+ return null;
+}
+
 export type SapaMainRankingRow = {
  providerId: string;
  participantId: string;

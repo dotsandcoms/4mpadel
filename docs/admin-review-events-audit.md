@@ -176,6 +176,14 @@ The website and current app prefer the published 4M edition for that category. L
 
 Disposable PostgreSQL verified a 2,000-player edition, concurrent publication, stale reviews, same-day corrections and profile visibility changes. Browser fixtures exercised the review flow and profile links with RankedIn offline, including a 4M player ID beyond JavaScript's safe integer range. A first hosted edition needs the approved complete standings and reconciled player IDs.
 
+### Using a 4M edition for draw seeds
+
+After confirming the player list in Tournament Manager, the organiser can choose 4M SAPA Men-Main or Women-Main as the division's ranking source. Exact 4M player identities link eligible pairs to the published edition. The review shows the dated edition, combined points and any unmatched, ambiguous or unranked players. The organiser can adjust the order and choose how many teams get protected positions before confirming.
+
+Saving the draw preserves the confirmed edition, points and protected seed numbers. A newer ranking requires a fresh review for a new confirmation and leaves saved draws intact. The seedings PDF records the edition. The public website and app read the saved seed order when the draw is published. The dated standings used for seeding and the event points awarded after scoring remain separate records.
+
+The disposable Nationals rehearsal published synthetic men's and women's editions and used them to seed all four divisions. It saved points for all 101 pairs and 32 protected positions, scheduled and scored 113 matches, and recorded 94 simulated Major awards after finalisation.
+
 ## Saved player ranking results
 
 The archive worker verifies the exact player, ranking, category, published date, rank and points across all source pages. Best 8 must reconcile with the counted rows and points in the full results. The worker saves both lists together under that edition date. Four live, read-only SAPA samples matched the source. The sample with eight counted results and 20 total also passed an anonymous read from a disposable PostgreSQL database, which rolled back the imported records.
@@ -261,7 +269,7 @@ SAPA's 15 October programme names 4M as the system for 2027 tournament registrat
 | Area | Remaining work |
 | --- | --- |
 | Draws and timetable | Verify saved knockout swaps, organisation timetable scheduling across formats, organiser scoring, group progression and plate controls against the released RPC versions. |
-| Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placements and the exact 4M player IDs for the first official edition. Verify hosted standings across web and mobile, and use the published edition for organiser seeding. |
+| Rankings | Record the approved SAPA points policy for early exits in draws larger than 32. Reconcile historical placements and the exact 4M player IDs for the first official edition. Verify hosted standings and draw seeding across New Admin, web and mobile. |
 | Finance and registrations | Verify transferred receipt attribution, the current-main partner checkout, saved-banking review and subaccount routing against approved test services before release. |
 | Other admin modules | Sign off each workspace against the module and role matrix in [New Admin action verification](admin-review-parity.md). |
 | Provider migration | Populate and reconcile verified publications and entry lists event by event in an approved environment. Rehearse a complete native event with web and app participants. Reconcile player-history coverage against the original source. Deploy and backfill eligible Club League archives. Continue migrating upcoming player activity and live ranking feeds. |

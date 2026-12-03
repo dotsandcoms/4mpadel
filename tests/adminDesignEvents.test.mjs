@@ -6,6 +6,8 @@ import { saveEventReplacement } from '../src/pages/admin-preview/saveEventReplac
 import { currentGroupQualification, latestUndoableGroupEdit, prepareGroupElimination, previewNativeGroupEdit } from '../src/pages/admin-preview/nativeGroupDraw.js';
 import { registrationCsv } from '../src/pages/admin-preview/registrationExports.js';
 import { divisionEntries, generateDivisionDraw } from '../src/pages/admin-preview/tournament/utils/tournament/draws.js';
+import { buildDivisionListPdf } from '../src/pages/admin-preview/tournament/utils/tournament/exports.js';
+import { createTournamentClient } from '../src/pages/admin-preview/tournament/rpcClient.js';
 import { eventTournamentWorkspaces, tournamentDivisionForLink } from '../src/pages/admin-preview/tournament/utils/tournament/permissions.js';
 import { registrationPaymentLink } from '../src/utils/provisionalEntry.js';
 
@@ -176,4 +178,75 @@ test('the New Admin group generator uses the current seeded-snake final partial 
         [[1, 6, 7, 10], [2, 5, 8, 11], [3, 4, 9]]);
     const top8 = generateDivisionDraw({ ...data, registrations: registrations.slice(0, 8) }, 'open', { format: 'knockout', playoff_mode: 'top8' }, review, uuid);
     assert.ok(top8.matches.some(match => match.round_code.startsWith('places_7_8_')));
+});
+
+const seedSource = 'fourm:sapa-main:men';
+const seedSnapshot = {
+    event: ownEvent, capabilities: ['seeds', 'draws'], hostDrawPreparation: true, organisationId: 'org-a',
+    divisions: [{ id: 'open' }], registrations: [drawRegistration(1), drawRegistration(2)], players: [],
+    confirmations: [{ division_id: 'open', revision: 5, players_confirmed_at: '2035-02-01', players_valid: true, review: { excluded: [] } }],
+};
+const editionSeedReview = {
+    category: 'men', edition: '2035-02-01', editionRevision: 4, reviewToken: 'reviewed-edition-4',
+    entries: [
+        { registrationId: 'registration-1', points: 48.125, players: [
+            { status: 'ranked', playerId: '9007199254740993', points: 48.125 }, { status: 'ambiguous', playerId: null, points: 0 },
+        ] },
+        { registrationId: 'registration-2', points: 0, players: [
+            { status: 'unranked', playerId: '103', points: 0 }, { status: 'unmatched', playerId: null, points: 0 },
+        ] },
+    ],
+};
+
+test('4M seeding keeps server-selected teams, exact points and manually confirmed seed order', () => {
+    const [first] = seedSnapshot.registrations;
+    const reciprocal = drawRegistration(3, {
+        full_name: first.partner_name, email: first.partner_email, partner_name: first.full_name, partner_email: first.email,
+    });
+    const data = { ...seedSnapshot, registrations: [reciprocal, ...seedSnapshot.registrations],
+        players: [{ email: first.email, id: '44', points: 99999 }, { email: first.partner_email, id: '45', points: 99999 }] };
+    const config = { format: 'knockout', ranking_source: seedSource, seeded_team_count: 1 };
+    const seeds = ['registration-2', 'registration-1'];
+    const review = { seeds, native_seeding: editionSeedReview };
+    const entries = divisionEntries(data, 'open', review, seedSource);
+    assert.deepEqual(entries.map(row => [row.source_registration_id, row.seeding_value, row.player_one_id, row.player_two_id]),
+        [['registration-2', 0, '103', null], ['registration-1', 48.125, '9007199254740993', null]]);
+    assert.ok(divisionEntries(data, 'open', {}, seedSource).every(entry => entry.seeding_value === null));
+    assert.throws(() => generateDivisionDraw(data, 'open', config, { seeds }), /Review and confirm the 4M rankings/);
+    assert.throws(() => generateDivisionDraw(data, 'open', config, { ...review, seeds: ['registration-2', 'registration-2'] }), /seed order/);
+    let id = 0;
+    const draft = generateDivisionDraw(data, 'open', config, review, () => 'draft-' + (++id));
+    assert.deepEqual(draft.entries.map(row => [row.source_registration_id, row.seeding_value]),
+        [['registration-2', 0], ['registration-1', 48.125]]);
+    const pdf = buildDivisionListPdf({ event: ownEvent, division: { name: 'Open' }, entries, review, seededCount: 1,
+        seeded: true, confirmedAt: '2035-02-01T10:00:00Z' }).output();
+    assert.match(pdf, /4M SAPA Men-Main edition: 2035-02-01/);
+    assert.match(pdf, /Unseeded \| Ranking points: 48\.125/);
+});
+
+test('4M seed review requires current organiser and rejects foreign or malformed response rows', async () => {
+    const calls = [];
+    let response = editionSeedReview;
+    let current = true;
+    const client = createTournamentClient({ auth: { getUser: async () => ({ data: { user: { id: 'host' } } }) },
+        rpc: async (name, params) => { calls.push([name, params]); return { data: response }; },
+    }, { userId: 'host', scopeId: 'org:org-a', hostEvent: { id: 11, organisationId: 'org-a' }, isCurrent: () => current });
+    const review = await client.reviewNativeSeeding(seedSnapshot, 'open', seedSource, 5);
+    assert.deepEqual(calls[0], ['tm_review_native_sapa_seeding', { p_event: 11, p_division: 'open',
+        p_expected: 5, p_organisation: 'org-a', p_source: seedSource }]);
+    const config = { format: 'knockout', ranking_source: seedSource, seeded_team_count: 1 };
+    const order = ['registration-2', 'registration-1'];
+    response = null;
+    await client.confirmNativeSeeding(seedSnapshot, 'open', config, order, 5, review.reviewToken);
+    assert.deepEqual(calls[1], ['tm_confirm_native_sapa_seeding', { p_event: 11, p_division: 'open', p_expected: 5,
+        p_organisation: 'org-a', p_configuration: config, p_seeds: order, p_review_token: review.reviewToken }]);
+    await assert.rejects(() => client.reviewNativeSeeding({ ...seedSnapshot, event: otherEvent }, 'open', seedSource, 5), /authorised tournament/);
+    await assert.rejects(() => client.reviewNativeSeeding(seedSnapshot, 'open', seedSource, 4), /Confirm the current player list/);
+    await assert.rejects(() => client.confirmNativeSeeding(seedSnapshot, 'open', config, ['registration-1', 'other'], 5, review.reviewToken), /Review the 4M seed order/);
+    assert.equal(calls.length, 2);
+    response = { ...editionSeedReview, entries: [{ ...editionSeedReview.entries[0], registrationId: 'other' }] };
+    await assert.rejects(() => client.reviewNativeSeeding(seedSnapshot, 'open', seedSource, 5), /did not match the reviewed division/);
+    current = false;
+    await assert.rejects(() => client.reviewNativeSeeding(seedSnapshot, 'open', seedSource, 5), /context changed/);
+    assert.equal(calls.length, 3);
 });

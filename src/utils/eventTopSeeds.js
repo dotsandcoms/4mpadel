@@ -1,6 +1,9 @@
 import { resolveSapaMainRanking } from '../../mobile/src/lib/sapa-main-ranking.ts';
-import { fetchAllRows } from './fetchAllRows.js';
+import { nativeSapaSeedCategory } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+import { matchingPublishedSeed, readPublishedEventSeeds } from '../../mobile/src/lib/sapa-main-draw-seeds.ts';
 import { resolvePlayerRanking } from './playerRankingSelection.js';
+
+export { readPublishedEventSeeds as readPublishedNativeSeeds };
 
 const text = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const playerId = value => /^r\d+$/.test(text(value)) ? text(value) : '';
@@ -75,41 +78,29 @@ export function legacyTopSeeds(divisions, participants, profiles) {
     return [...distinct.values()].slice(0, 4);
 }
 
-export async function readPublishedNativeSeeds(client, eventId) {
-    const draws = await fetchAllRows(() => client.from('draws').select('id,division_id,format')
-        .eq('event_id', eventId).eq('draw_kind', 'main').in('status', ['published', 'in_progress', 'completed']).order('id'));
-    const divisions = new Map(draws.map(draw => [String(draw.division_id), []]));
-    const seedable = draws.filter(draw => draw.format !== 'americano');
-    if (!seedable.length) return divisions;
-    const byDrawId = new Map(seedable.map(draw => [draw.id, divisions.get(String(draw.division_id))]));
-    const entries = await fetchAllRows(() => client.from('draw_entries').select('id,draw_id,source_registration_id,team_name,seed_number,seeding_value')
-        .in('draw_id', seedable.map(draw => draw.id)).order('id'));
-    for (const entry of entries) {
-        const seed = positiveOrdinal(entry.seed_number);
-        if (seed === null) continue;
-        byDrawId.get(entry.draw_id)?.push({
-            id: entry.id, registrationId: entry.source_registration_id, name: entry.team_name, seed,
-            totalPoints: entry.seeding_value == null ? null : Number(entry.seeding_value), explicit: true,
-        });
-    }
-    return divisions;
-}
-
 export function nativeSeedDivisions(divisions, participants, profiles, published) {
     return Object.fromEntries(divisions.map(division => {
         const rankingSource = division.SeedingRankingSource || 'active';
         const saved = published?.get(String(division.Id));
-        const savedByRegistration = new Map((saved || []).filter(entry => entry.registrationId).map(entry => [`local_${entry.registrationId}`, entry]));
+        const usesPublishedSeeding = Boolean(saved?.edition || nativeSapaSeedCategory(rankingSource));
+        const protectedTeams = saved?.teams.filter(team => team.seed != null).map(team => ({ ...team, explicit: true }));
+        const savedByRegistration = new Map((protectedTeams || []).filter(entry => entry.registrationId).map(entry => [`local_${entry.registrationId}`, entry]));
         const teams = (participants[division.Id] || []).map(item => {
             const entry = item.Participant || {};
             const players = Array.isArray(entry.Players) ? entry.Players : [];
+            if (usesPublishedSeeding) {
+                const registrationIds = players.map(player => player.RegistrationId).filter(Boolean);
+                if (entry.Id?.startsWith('local_')) registrationIds.push(entry.Id.slice('local_'.length));
+                const receipt = saved && matchingPublishedSeed(saved.teams, registrationIds, players.map(player => player.Name));
+                return { id: entry.Id, name: entry.Name, seed: receipt?.seed ?? null, totalPoints: receipt?.totalPoints ?? null, explicit: receipt?.seed != null };
+            }
             const receipt = savedByRegistration.get(entry.Id);
             const seed = saved ? receipt?.seed ?? null : positiveOrdinal(entry.Seed) ?? positiveOrdinal(item.Ranking);
             const totalPoints = saved ? receipt?.totalPoints ?? null
                 : players.reduce((sum, player) => sum + resolvePlayerRanking(eventSeedProfile(player, profiles, true), rankingSource).points, 0);
             return { id: entry.Id, name: entry.Name, seed, totalPoints, explicit: seed !== null };
         });
-        if (!saved) {
+        if (!saved && !usesPublishedSeeding) {
             const occupied = new Set(teams.filter(team => team.explicit).map(team => team.seed));
             let seed = 1;
             teams.filter(team => !team.explicit && team.totalPoints > 0).sort((a, b) => b.totalPoints - a.totalPoints).forEach(team => {
@@ -117,13 +108,19 @@ export function nativeSeedDivisions(divisions, participants, profiles, published
                 team.seed = seed++;
             });
         }
-        return [division.Id, { name: division.Name, teams, topTeams: saved ?? teams.filter(team => team.seed != null), genderLabel: divisionGender(division) || 'men' }];
+        return [division.Id, {
+            name: division.Name, teams, topTeams: protectedTeams ?? teams.filter(team => team.seed != null),
+            genderLabel: divisionGender(division) || 'men', usesPublishedSeeding,
+            awaitingPublication: usesPublishedSeeding && !saved, seedEdition: saved?.edition,
+        }];
     }));
 }
 
 export function nativeTopSeeds(divisions, gender) {
     const groups = Object.values(divisions).filter(division => division.genderLabel === gender);
-    const teams = groups.flatMap(division => division.topTeams.map(team => ({ ...team, divisionName: groups.length > 1 ? division.name : null })));
+    const teams = groups.flatMap(division => division.topTeams.map(team => ({ ...team,
+        divisionName: groups.length > 1 ? division.name : null, seedEdition: division.seedEdition,
+    })));
     return teams.sort((a, b) => groups.length === 1 ? a.seed - b.seed
         : Number(b.explicit) - Number(a.explicit) || (a.explicit ? a.seed - b.seed : b.totalPoints - a.totalPoints)).slice(0, 4);
 }

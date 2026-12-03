@@ -191,6 +191,8 @@ jobs:
           node tests/tournament/build-fixtures.mjs
           createdb fourm_tournament_integration_test
           psql -X -q -d fourm_tournament_integration_test -f tests/tournament/integration.sql
+          createdb fourm_native_sapa_draw_seeding_test
+          psql -X -q -d fourm_native_sapa_draw_seeding_test -f tests/tournament/native-sapa-seeding.sql
           createdb fourm_public_player_upcoming_fixtures_test
           psql -X -q -d fourm_public_player_upcoming_fixtures_test -f tests/publicPlayerUpcomingFixtures.sql
           createdb fourm_my_calendar_participation_test

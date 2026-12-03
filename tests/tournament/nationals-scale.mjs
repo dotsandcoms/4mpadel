@@ -75,14 +75,31 @@ export function nationalsScaleSql() {
         const configuration = { format: 'knockout', seeded_team_count: 8, sets_to_win: 2, plate_mode: 'none', playoff_mode: 'top4' };
         if (count === 38) configuration.plate_mode = 'double';
         if (count === 94) configuration.plate_mode = ['places_9_16', 'places_13_16'];
-        const review = { excluded: [], exceptions: {}, seeds: divisionEntries(data, division.id).map(row => row.source_registration_id) };
+        const roster = divisionEntries(data, division.id);
+        const review = { excluded: [], exceptions: {}, seeds: roster.map(row => row.source_registration_id) };
+        const initialRandom = seed;
+        let replayId = nextId;
         const draft = generateDivisionDraw(data, division.id, configuration, review, () => uuid(nextId++), random);
+        const finalRandom = seed;
+        seed = initialRandom;
+        const category = name.startsWith('Men') ? 'men' : 'women';
+        const profiles = new Map(data.players.map(player => [String(player.id), player]));
+        const nativeReview = { ...review, native_seeding: { category, edition: '2026-11-30', editionRevision: 1,
+            entries: roster.map(row => ({ registrationId: row.source_registration_id, points: row.seeding_value,
+                players: [row.player_one_id, row.player_two_id].map(id => ({ playerId: String(id), status: 'ranked', points: profiles.get(String(id)).points })),
+            })),
+        } };
+        const nativeDraft = generateDivisionDraw({ ...data, players: [] }, division.id,
+            { ...configuration, ranking_source: `fourm:sapa-main:${category}` }, nativeReview, () => uuid(replayId++), random);
+        assert.deepEqual(nativeDraft.matches, draft.matches, 'The reviewed 4M edition must generate the same draw without profile rankings');
+        assert.deepEqual(nativeDraft.entries.map(entry => entry.seeding_value), draft.entries.map(entry => entry.seeding_value));
+        seed = finalRandom;
         assert.equal(draft.entries.length, Math.ceil(count / 2));
         const draw = { id: uuid(nextId++), event_id: eventId, division_id: division.id, draw_kind: 'main', format: 'knockout', status: 'published' };
         data.draws.push(draw);
         data.entries.push(...draft.entries.map(entry => ({ ...entry, draw_id: draw.id })));
         data.matches.push(...draft.matches.map(match => ({ ...match, draw_id: draw.id })));
-        fixtures.push({ division, draw, configuration, review, draft, count, ...rehearseResults(draft) });
+        fixtures.push({ division, draw, configuration, review, nativeReview, draft, nativeDraft, count, ...rehearseResults(draft) });
     }
     assert.equal(data.registrations.length, 201);
     assert.equal(data.entries.length, 101);
@@ -116,12 +133,33 @@ export function nationalsScaleSql() {
     sql.push(`SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub', '${admin}', false);
 UPDATE tournament_divisions SET ranking_tier_id=(SELECT id FROM ranking_tiers WHERE code='major'), ranking_category=1 WHERE id='${ranked.division.id}';
 SELECT tm_set_access(${eventId}, 'results@example.test', ARRAY['results']);`);
-    for (const { division, configuration, review, draft } of fixtures) {
-        sql.push(`SELECT tm_confirm(${eventId}, '${division.id}', 'players', '{"excluded":[],"exceptions":{}}', 0);
-SELECT tm_confirm(${eventId}, '${division.id}', 'format', ${literal(configuration)}, 1);
-SELECT tm_confirm(${eventId}, '${division.id}', 'seeds', ${literal({ seeds: review.seeds })}, 2);
-SELECT tm_save_draw(${eventId}, '${division.id}', 3, ${literal(draft)});`);
+    for (const category of ['men', 'women']) {
+        const byPlayer = new Map();
+        for (const { nativeReview } of fixtures.filter(row => row.nativeReview.native_seeding.category === category)) {
+            for (const team of nativeReview.native_seeding.entries) {
+                for (const player of team.players) byPlayer.set(player.playerId, player.points);
+            }
+        }
+        const rows = [...byPlayer].sort((a, b) => b[1] - a[1] || Number(a[0]) - Number(b[0]))
+            .map(([playerId, points], index) => ({ playerId, points, rank: index + 1 }));
+        const publication = `'${category}', DATE '2026-11-30', 'Synthetic Nationals rehearsal', ${literal(rows)}`;
+        sql.push(`SELECT publish_native_sapa_main_ranking_edition(${publication},
+  review_native_sapa_main_ranking_edition(${publication})->>'reviewKey');`);
     }
+    for (const { division, configuration, review, nativeReview, nativeDraft } of fixtures) {
+        const rankingSource = `fourm:sapa-main:${nativeReview.native_seeding.category}`;
+        sql.push(`SELECT tm_confirm(${eventId}, '${division.id}', 'players', '{"excluded":[],"exceptions":{}}', 0);
+SELECT tm_confirm_native_sapa_seeding(${eventId}, '${division.id}', ${literal({ ...configuration, ranking_source: rankingSource })},
+  ${literal(review.seeds)}, 1, tm_review_native_sapa_seeding(${eventId}, '${division.id}', '${rankingSource}', 1)->>'reviewToken');
+SELECT tm_save_draw(${eventId}, '${division.id}', 3, ${literal(nativeDraft)});`);
+    }
+    sql.push(`DO $$ BEGIN
+  IF (SELECT count(*) FROM draws d WHERE d.event_id=${eventId} AND d.scoring_rules#>>'{native_seed_edition,edition}'='2026-11-30')<>4
+    OR (SELECT count(*) FROM draw_entries e JOIN draws d ON d.id=e.draw_id WHERE d.event_id=${eventId} AND e.seeding_value IS NOT NULL)<>101
+    OR (SELECT count(*) FROM draw_entries e JOIN draws d ON d.id=e.draw_id WHERE d.event_id=${eventId} AND e.seed_number IS NOT NULL)<>32 THEN
+    RAISE EXCEPTION 'The reviewed editions, points or protected seeds were not frozen to the Nationals draws';
+  END IF;
+END $$;`);
     const publishDraw = ({ draw }) => `SELECT tm_publish_draw(${eventId}, '${draw.id}', (SELECT updated_at FROM draws WHERE id='${draw.id}'));`;
     sql.push(publishDraw(fixtures[0]));
     const privateDivision = fixtures[1];

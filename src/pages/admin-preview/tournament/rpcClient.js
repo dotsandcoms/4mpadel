@@ -2,6 +2,7 @@ import { canScoreNativeDraw, canScoreNativeMatch, canUpdateNativeMatches, saveNa
 import { saveOrganisationDrawOperation } from '../nativeOrganisationDraw.js';
 import { canCompleteNativeDraw, nativeCompletionReview } from '../nativeDrawLifecycle.js';
 import { canEnableSilverPlate, prepareLinkedPlate } from '../nativeLinkedPlate.js';
+import { isSapaRankingDate, nativeSapaSeedCategory } from '../../../../mobile/src/lib/sapa-main-ranking-edition.ts';
 
 // Exact current MAIN tm_* contracts, isolated from the legacy admin.
 const HOST_ROTATION_RESULTS = ['record_rotation_score', 'complete_rotation'];
@@ -14,6 +15,24 @@ const missingRpc = error => ['PGRST202', '42883'].includes(error?.code);
 const isRotation = format => ['americano', 'team_americano'].includes(format);
 const CONTEXT_CHANGED = 'Tournament context changed. No further changes were sent.';
 const openingSlotKey = slot => `${slot.matchId}:${slot.side}`;
+const seedPoints = value => Number.isFinite(value) && value >= 0;
+const exactPlayerId = value => typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value)
+    && (value.length < 19 || value <= '9223372036854775807');
+
+function reviewedSapaSeeds(review, category, eligible) {
+    const entries = review?.entries;
+    return review?.category === category && isSapaRankingDate(review.edition)
+        && Number.isSafeInteger(review.editionRevision) && review.editionRevision > 0
+        && typeof review.reviewToken === 'string' && Boolean(review.reviewToken)
+        && Array.isArray(entries) && entries.length > 0 && new Set(entries.map(entry => entry?.registrationId)).size === entries.length
+        && entries.every(entry => eligible.has(entry?.registrationId) && seedPoints(entry.points)
+            && Array.isArray(entry.players) && entry.players.length === 2 && entry.players.every(player => {
+                if (!seedPoints(player?.points)) return false;
+                if (player.status === 'ranked') return exactPlayerId(player.playerId);
+                if (player.status === 'unranked') return exactPlayerId(player.playerId) && player.points === 0;
+                return ['unmatched', 'ambiguous'].includes(player.status) && player.playerId === null && player.points === 0;
+            }));
+}
 
 function hostScheduleSettings(settings) {
     const allowed = Object.fromEntries(Object.entries(settings).filter(([key]) => scheduleSettings.has(key)));
@@ -29,6 +48,43 @@ async function verifyActor() {
     const { data: auth, error: authError } = await supabase.auth.getUser();
     if (authError || auth?.user?.id !== userId) throw new Error('Your signed-in account changed. Reload Tournament Manager before saving.');
     if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+}
+
+async function nativeSeeding(snapshot, divisionId, source, expected, confirmation = null) {
+    const eventId = snapshot.event.id;
+    const organisationId = hostEvent?.organisationId ?? null;
+    const allowedScope = hostEvent
+        ? scopeId === `org:${organisationId}` && String(eventId) === String(hostEvent.id)
+            && snapshot.hostDrawPreparation === true && snapshot.organisationId === organisationId
+        : scopeId === 'all';
+    if (!userId || !allowedScope || !snapshot.capabilities.includes('seeds')
+        || !snapshot.divisions.some(division => division.id === divisionId && division.is_active !== false)) {
+        throw new Error('Open this division in its authorised tournament workspace.');
+    }
+    const current = snapshot.confirmations.find(row => row.division_id === divisionId);
+    const category = nativeSapaSeedCategory(source);
+    if (!category || !current?.players_confirmed_at || current.players_valid === false || current.revision !== expected) {
+        throw new Error('Confirm the current player list before reviewing 4M seeding.');
+    }
+    const eligible = new Set(snapshot.registrations.filter(row => row.division_id === divisionId
+        && row.status !== 'withdrawn' && !current.review?.excluded?.includes(row.id)).map(row => row.id));
+    if (confirmation && (typeof confirmation.reviewToken !== 'string' || !confirmation.reviewToken
+        || !Array.isArray(confirmation.seeds) || !confirmation.seeds.length || new Set(confirmation.seeds).size !== confirmation.seeds.length
+        || confirmation.seeds.some(id => !eligible.has(id)))) {
+        throw new Error('Review the 4M seed order again before confirming.');
+    }
+
+    await verifyActor();
+    const payload = { p_event: eventId, p_division: divisionId, p_expected: expected, p_organisation: organisationId };
+    const { data, error } = await (confirmation ? supabase.rpc('tm_confirm_native_sapa_seeding', {
+        ...payload, p_configuration: confirmation.configuration, p_seeds: confirmation.seeds, p_review_token: confirmation.reviewToken,
+    }) : supabase.rpc('tm_review_native_sapa_seeding', { ...payload, p_source: source }));
+    if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+    if (error) throw new Error(missingRpc(error) ? '4M ranking seeding is unavailable on this connection.' : error.message);
+    if (!confirmation && !reviewedSapaSeeds(data, category, eligible)) {
+        throw new Error('The 4M rankings did not match the reviewed division. Reload the tournament and try again.');
+    }
+    return data;
 }
 
 async function openingPairing(snapshot, draw, action, payload = {}) {
@@ -212,6 +268,9 @@ return {
         ...(hostEvent ? { p_source: data.sourceFingerprint } : {}),
     }),
     confirm: (data, division, kind, payload) => tournamentRpc('confirm', { p_event: data.event.id, p_division: division, p_kind: kind, p_payload: payload, p_expected: data.confirmations.find(c => c.division_id === division)?.revision || 0 }),
+    reviewNativeSeeding: (data, division, source, expected) => nativeSeeding(data, division, source, expected),
+    confirmNativeSeeding: (data, division, configuration, seeds, expected, reviewToken) => nativeSeeding(
+        data, division, configuration.ranking_source, expected, { configuration, seeds, reviewToken }),
     ...(hostEvent ? {
         saveHostScore: (data, draw, match, score) => hostDrawOperation(data, draw, { type: 'match-result', match, score }),
         startHostMatch: (data, draw, match) => {

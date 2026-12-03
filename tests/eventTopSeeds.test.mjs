@@ -50,6 +50,17 @@ const registrations = {
     women: [team('d', ['Women Player'])],
 };
 
+const seedClient = data => ({ from(table) {
+    let rows = data[table];
+    return {
+        select() { return this; },
+        eq(key, value) { rows = rows.filter(row => row[key] === value); return this; },
+        in(key, values) { rows = rows.filter(row => values.includes(row[key])); return this; },
+        order() { return this; },
+        async range(start, end) { return { data: rows.slice(start, end + 1) }; },
+    };
+} });
+
 test('native seed previews respect saved division sources, explicit seeds, and gender filters', () => {
     const preview = nativeSeedDivisions([men, women], registrations, profiles);
     assert.deepEqual(nativeTopSeeds(preview, 'men').map(t => [t.id, t.seed, t.totalPoints]), [
@@ -57,6 +68,15 @@ test('native seed previews respect saved division sources, explicit seeds, and g
     ]);
     assert.deepEqual(nativeTopSeeds(preview, 'women').map(t => [t.id, t.seed, t.totalPoints]), [['local_d', 1, 330]]);
     assert.equal(preview.men.teams.find(t => t.id === 'local_c').seed, null);
+});
+
+test('a configured 4M SAPA edition never infers pre-publication seeds or seed points', () => {
+    const division = { ...men, SeedingRankingSource: 'fourm:sapa-main:men' };
+    const pending = nativeSeedDivisions([division, women], registrations, profiles, new Map());
+    assert.equal(pending.men.awaitingPublication, true);
+    assert.deepEqual(nativeTopSeeds(pending, 'men'), []);
+    assert.deepEqual(pending.men.teams.map(team => [team.seed, team.totalPoints]), [[null, null], [null, null], [null, null]]);
+    assert.equal(nativeTopSeeds(pending, 'women')[0].seed, 1);
 });
 
 test('native Top Seeds show the exact published teams, frozen seed and saved points in preference to changing profiles', async () => {
@@ -75,22 +95,35 @@ test('native Top Seeds show the exact published teams, frozen seed and saved poi
             ...['draft', 'plate', 'other-event'].map(drawId => ({ id: drawId, draw_id: drawId, team_name: 'Excluded', seed_number: 1 })),
         ],
     };
-    const client = { from(table) {
-        let rows = data[table];
-        return {
-            select() { return this; },
-            eq(key, value) { rows = rows.filter(row => row[key] === value); return this; },
-            in(key, values) { rows = rows.filter(row => values.includes(row[key])); return this; },
-            order() { return this; },
-            async range(start, end) { return { data: rows.slice(start, end + 1) }; },
-        };
-    } };
-    const saved = await readPublishedNativeSeeds(client, 11);
+    const saved = await readPublishedNativeSeeds(seedClient(data), 11);
     const published = nativeSeedDivisions([men, women], registrations, profiles, saved);
     assert.deepEqual(nativeTopSeeds(published, 'men').map(t => [t.name, t.seed, t.totalPoints]), [['Published Pair', 4, 42]]);
     assert.deepEqual(nativeTopSeeds(published, 'women'), []);
     assert.equal(published.men.teams.find(t => t.id === 'local_a').seed, 4);
     assert.equal(published.men.teams.find(t => t.id === 'local_b').seed, null);
+});
+
+test('published 4M SAPA seeding keeps exact positions, unseeded points and the saved edition', async () => {
+    const edition = { category: 'men', edition: '2026-12-01', editionRevision: 4 };
+    const draw = { id: 'published', event_id: 11, division_id: 'men', draw_kind: 'main', status: 'published', format: 'knockout', scoring_rules: { native_seed_edition: edition } };
+    const data = {
+        draws: [draw, { ...draw, id: 'draft', status: 'draft' }],
+        draw_entries: [
+            { id: 'seed', draw_id: 'published', source_registration_id: 'mirror-b', team_name: 'Frozen pair', player_one_name: 'Second Player', player_two_name: 'Another', seed_number: 4, seeding_value: '42' },
+            { id: 'unseeded', draw_id: 'published', source_registration_id: 'b', team_name: 'New Name', player_one_name: 'New Name', seed_number: null, seeding_value: 0 },
+            { id: 'changed', draw_id: 'published', source_registration_id: 'c', team_name: 'Original player', player_one_name: 'Original player', seed_number: null, seeding_value: 500 },
+            { id: 'private', draw_id: 'draft', source_registration_id: null, team_name: 'Private seed', seed_number: 1, seeding_value: 800 },
+        ],
+    };
+    const participants = { men: [team('a', ['Another', 'Second Player'], 2), ...registrations.men.slice(1)] };
+    participants.men[0].Participant.Players[1].RegistrationId = 'mirror-b';
+    const published = nativeSeedDivisions([men], participants, profiles, await readPublishedNativeSeeds(seedClient(data), 11));
+    assert.equal(published.men.usesPublishedSeeding, true);
+    assert.equal(published.men.awaitingPublication, false);
+    assert.deepEqual(nativeTopSeeds(published, 'men').map(t => [t.name, t.seed, t.totalPoints, t.seedEdition]), [['Frozen pair', 4, 42, edition]]);
+    assert.deepEqual(published.men.teams.map(t => [t.id, t.seed, t.totalPoints]), [
+        ['local_a', 4, 42], ['local_b', null, 0], ['local_c', null, null],
+    ]);
 });
 
 test('EventDetails connects the two cards to saved profile and native draw data without leaderboard requests', () => {

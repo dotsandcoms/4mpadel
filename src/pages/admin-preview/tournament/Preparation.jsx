@@ -1,6 +1,7 @@
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, Users, ChevronRight, ArrowUp, ArrowDown, Download } from 'lucide-react';
+import { NATIVE_SAPA_SEED_SOURCES, nativeSapaSeedCategory } from '../../../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import HostRotationSchedule from './HostRotationSchedule';
 import HostRotationResults from './HostRotationResults';
 import HostGroupQualification from './HostGroupQualification';
@@ -18,6 +19,11 @@ import { listRankingCategories } from './utils/playerRankingSelection';
 import { registrationIssues } from './utils/drawPlayerReview';
 import { tournamentDivisionColors as divisionColorMap } from './utils/tournament/colors';
 
+const nativeEditionDate = new Intl.DateTimeFormat('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const formatSeedEditionDate = date => nativeEditionDate.format(new Date(date));
+const nativeEditionLabel = category => category === 'women' ? '4M SAPA Main · Women' : '4M SAPA Main · Men';
+const nativeEntryLabels = { unranked: 'Unranked', unmatched: 'Profile not matched', ambiguous: 'Multiple profile matches' };
+
 export default function Preparation({ data, workspace, selectedDivision, client, act, busy, saving, error, go }) {
     const divisionId = selectedDivision || data.divisions[0]?.id || '';
     const selectDivision = id => { if (selectedDivision !== id) go(workspace, id); };
@@ -26,7 +32,8 @@ export default function Preparation({ data, workspace, selectedDivision, client,
     const draw = data.draws.find(d => d.division_id === divisionId && d.draw_kind === 'main');
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
     const [editingDivision, setEditingDivision] = useState(Boolean(selectedDivision));
-    const panel = division && <DivisionPanel key={workspace + divisionId + (confirmation?.revision || 0) + (draw?._review_token || draw?.updated_at || '')} {...{ data, workspace, division, confirmation, draw, client, act, busy, saving, error, go }} />;
+    const panelKey = [workspace, data.event.id, divisionId, confirmation?.revision, confirmation?.players_valid, draw?._review_token || draw?.updated_at].join(':');
+    const panel = division && <DivisionPanel key={panelKey} {...{ data, workspace, division, confirmation, draw, client, act, busy, saving, error, go }} />;
     return <div className="tm-stack">
         <div className="tm-between"><div><h2>{({ players: 'Players', divisions: 'Classes / Divisions', draws: 'Draws' })[workspace]}</h2><p className="muted">{({ players: (data.hostDrawPreparation ? 'Review entries and eligibility for this draw.' : 'Manage entries, payments and eligibility. Confirm your player lists.'), divisions: 'Set up divisions, match rules and seed order.', draws: 'Create, preview and publish the draw for each division.' })[workspace]}</p></div>{workspace === 'players' && <label className="tm-field">Division<SearchableDropdown className="tm-input" value={divisionId} onChange={e => selectDivision(data.divisions.find(d => String(d.id) === e.target.value).id)}>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label>}</div>
         {!division ? <div className="tm-empty">{data.hostDrawPreparation ? 'This event has no active divisions to prepare.' : 'Add divisions in Event Details to begin.'}</div> : workspace === 'divisions' ? <>
@@ -49,7 +56,8 @@ export default function Preparation({ data, workspace, selectedDivision, client,
 
 function DivisionPanel({ data, workspace, division, confirmation, draw, client, act, busy, saving, error, go }) {
     const [review, setReview] = useState(confirmation?.review || { excluded: [], exceptions: {}, seeds: [] });
-    const [config, setConfig] = useState({ format: 'knockout', groups: 1, group_seeding: 'snake', advancers: 2, points: 24, sets_to_win: 2, courts: 1, plate_mode: 'none', playoff_mode: 'none', ...(draw ? { ...draw.scoring_rules, format: draw.scoring_rules?.americano?.variant === 'team' ? 'team_americano' : draw.format, groups: draw.group_count || 1, advancers: draw.advancers_per_group || 2 } : {}), ...confirmation?.configuration });
+    const savedSource = confirmation?.configuration?.ranking_source || draw?.scoring_rules?.ranking_source || division.seeding_ranking_source || 'active';
+    const [config, setConfig] = useState({ format: 'knockout', groups: 1, group_seeding: 'snake', advancers: 2, points: 24, sets_to_win: 2, courts: 1, plate_mode: 'none', playoff_mode: 'none', ...(draw ? { ...draw.scoring_rules, format: draw.scoring_rules?.americano?.variant === 'team' ? 'team_americano' : draw.format, groups: draw.group_count || 1, advancers: draw.advancers_per_group || 2 } : {}), ...confirmation?.configuration, ranking_source: savedSource });
     const [editing, setEditing] = useState(null);
     const [profile, setProfile] = useState(null);
     const [preview, setPreview] = useState(null);
@@ -59,6 +67,10 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const [issuesOnly, setIssuesOnly] = useState(false);
     const [page, setPage] = useState(0);
     const [pageSize, setPageSize] = useState(8);
+    const [editionBusy, setEditionBusy] = useState(false);
+    const [editionIssue, setEditionIssue] = useState('');
+    const editionRequest = useRef(null);
+    useEffect(() => () => { editionRequest.current = null; }, []);
     const profiles = new Map(data.players.map(p => [p.email?.toLowerCase(), p]));
     const rows = data.registrations.filter(r => r.division_id === division.id && r.status !== 'withdrawn');
     const filteredRows = rows.filter(r => [r.full_name, r.partner_name, r.email, r.partner_email].join(' ').toLowerCase().includes(query.toLowerCase()) && (!issuesOnly || registrationIssues(r, profiles, data.event).length));
@@ -70,17 +82,55 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const hostRotation = hostPreparation && locked && draw?.format === 'americano' && Boolean(draw.scoring_rules?.americano);
     const privateRotation = hostPreparation && draw?.status === 'draft' && draw.format === 'americano' && !preview
         && Boolean(draw.scoring_rules?.americano);
-    const entries = divisionEntries(data, division.id, review, config.ranking_source || 'active');
+    const category = nativeSapaSeedCategory(config.ranking_source);
+    const nativeSource = Boolean(category) && !rotationFormat;
+    const playersConfirmed = Boolean(confirmation?.players_confirmed_at) && confirmation?.players_valid !== false;
+    const currentEdition = nativeSource && (playersConfirmed || locked) && review.native_seeding?.category === category ? review.native_seeding : null;
+    const editionIsWorkingCopy = Boolean(currentEdition?.reviewToken);
+    const seedingSummary = !nativeSource ? null : currentEdition
+        ? nativeEditionLabel(category) + ' · ' + formatSeedEditionDate(currentEdition.edition)
+        : nativeEditionLabel(category);
+    const nativeControlsAvailable = typeof client.reviewNativeSeeding === 'function' && typeof client.confirmNativeSeeding === 'function';
+    const entries = divisionEntries(data, division.id, nativeSource && !currentEdition ? { ...review, native_seeding: null } : review, config.ranking_source);
+    const editionByEntry = new Map((currentEdition?.entries || []).map(entry => [entry.registrationId, entry]));
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
-    const setField = (key, value) => setConfig(current => ({ ...current, [key]: value }));
+    const clearEdition = () => {
+        editionRequest.current = null;
+        setEditionBusy(false);
+        setEditionIssue('');
+        setReview(({ native_seeding, ...current }) => ({ ...current, seeds: [] }));
+    };
+    const setField = (key, value) => {
+        if (key === 'ranking_source' || key === 'format' && (category || review.native_seeding)) clearEdition();
+        setConfig(current => ({ ...current, [key]: value }));
+    };
+    const loadEdition = async () => {
+        if (editionRequest.current || !playersConfirmed || !nativeControlsAvailable || locked) return;
+        const request = {};
+        editionRequest.current = request;
+        setEditionBusy(true);
+        setEditionIssue('');
+        try {
+            const result = await client.reviewNativeSeeding(data, division.id, config.ranking_source, confirmation.revision);
+            if (editionRequest.current === request) setReview(current => ({ ...current, seeds: [], native_seeding: result }));
+        } catch (issue) {
+            if (editionRequest.current === request) setEditionIssue(issue.message || 'The 4M edition could not be reviewed.');
+        } finally {
+            if (editionRequest.current === request) {
+                editionRequest.current = null;
+                setEditionBusy(false);
+            }
+        }
+    };
     const ownEntries = preview?.entries || data.entries.filter(e => e.draw_id === draw?.id);
     const matchRows = preview?.matches || data.matches.filter(m => m.draw_id === draw?.id);
     const previewMatches = (rotationFormat ? [] : matchRows).map(m => ({ ...m, key: m.key || m.id, entry_one: ownEntries.find(e => e.id === m.entry_one_id), entry_two: ownEntries.find(e => e.id === m.entry_two_id) }));
     const generate = () => { try { setPreview(generateDivisionDraw(data, division.id, config, review)); setLocalError(''); setReviewed(false); } catch (e) { setLocalError(e.message); } };
     const updatePreview = revised => { setPreview(revised); setReviewed(false); };
-    const playersConfirmed = Boolean(confirmation?.players_confirmed_at) && confirmation?.players_valid !== false;
     const formatConfirmed = Boolean(confirmation?.format_confirmed_at);
-    const seedsConfirmed = Boolean(confirmation?.seeds_confirmed_at) && confirmation?.seeds_valid !== false;
+    const nativeSourceChanged = (nativeSource || nativeSapaSeedCategory(savedSource)) && config.ranking_source !== savedSource;
+    const seedsConfirmed = Boolean(confirmation?.seeds_confirmed_at) && confirmation?.seeds_valid !== false && !nativeSourceChanged
+        && (!nativeSource || Boolean(currentEdition && !editionIsWorkingCopy && review.seeds?.length === entries.length));
     const canOpenDraws = data.capabilities.includes('draws');
     const canPlanCourts = data.capabilities.includes('schedule') && tournamentWorkflow(data).canPlanSchedule;
     const ready = playersConfirmed && formatConfirmed && (rotationFormat || seedsConfirmed);
@@ -94,13 +144,39 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const seedOptions = [...new Set([0, ...Array.from({ length: 9 }, (_, i) => 2 ** i).filter(n => n <= entries.length), entries.length, seededCount])].sort((a, b) => a - b);
     const eliminationSize = nextPowerOfTwo(config.format === 'group_knockout' ? Number(config.groups) * Number(config.advancers) : entries.length);
     const backHelp = backDrawExplanation(config.plate_mode, eliminationSize);
-    const seedDirty = JSON.stringify(review.seeds) !== JSON.stringify(confirmation?.review?.seeds || []) || seededCount !== (confirmation?.configuration?.seeded_team_count ?? Math.min(8, entries.length));
+    const seedDirty = editionIsWorkingCopy || nativeSourceChanged || JSON.stringify(review.seeds) !== JSON.stringify(confirmation?.review?.seeds || [])
+        || seededCount !== (confirmation?.configuration?.seeded_team_count ?? Math.min(8, entries.length));
     const exportList = seeded => downloadDivisionList({ event: data.event, division, entries, rows, review, seededCount, seeded, confirmedAt: seeded ? confirmation?.seeds_confirmed_at : confirmation?.players_confirmed_at, dirty: seeded ? seedDirty : JSON.stringify(review) !== JSON.stringify(confirmation?.review || { excluded: [], exceptions: {}, seeds: [] }) });
     const changeSeed = (from, to) => { const order = entries.map(e => e.source_registration_id); const [id] = order.splice(from, 1); order.splice(to, 0, id); setReview(r => ({ ...r, seeds: order })); };
+    const seedControlsDisabled = locked || busy || editionBusy || nativeSource && !editionIsWorkingCopy;
+    const rankingCategories = listRankingCategories(data.players);
+    const confirmSeeds = async () => {
+        const configuration = { ...config, seeded_team_count: seededCount };
+        const seeds = entries.map(entry => entry.source_registration_id);
+        const saved = await act(async () => {
+            if (nativeSource) {
+                await client.confirmNativeSeeding(data, division.id, configuration, seeds, confirmation.revision, currentEdition.reviewToken);
+                return;
+            }
+            if (hostPreparation) { await client.confirmFormatAndSeeds(data, division.id, configuration, seeds); return; }
+            await client.confirm(data, division.id, 'format', configuration);
+            try { const fresh = await client.load(data.event.id); await client.confirm(fresh, division.id, 'seeds', { seeds }); }
+            catch (error) { throw new Error('The format settings were saved, but seed confirmation did not finish. Refresh and review before confirming again. ' + error.message); }
+        }, 'Seed order and seeded-team count confirmed');
+        if (nativeSource && saved === false) {
+            setReview(current => {
+                if (config.ranking_source === savedSource && confirmation?.configuration?.format === config.format
+                    && confirmation.review?.native_seeding) return confirmation.review;
+                const { native_seeding, ...working } = current;
+                return { ...working, seeds: [] };
+            });
+            setEditionIssue('Refresh the tournament and review the 4M edition again before confirming.');
+        }
+    };
     return <div className="tm-stack">
         {localError && <div role="alert" className="tm-notice">{localError}</div>}
         <div className="tm-between"><h3><span className="tm-dot" style={{ background: colours.get(division.id)?.color }} />{division.name} <small>· {rows.length} registrations</small></h3>{locked && <span className="tm-status done">Published · preparation locked</span>}</div>
-        <div className="tm-actions"><button className="tm-button quiet" onClick={() => exportList(false)}><Download size={14} />Team members PDF</button>{!config.format.includes('americano') && <button className="tm-button quiet" onClick={() => exportList(true)}><Download size={14} />Seedings PDF</button>}</div>
+        <div className="tm-actions"><button className="tm-button quiet" onClick={() => exportList(false)}><Download size={14} />Team members PDF</button>{!config.format.includes('americano') && <button className="tm-button quiet" disabled={nativeSource && !currentEdition} onClick={() => exportList(true)}><Download size={14} />Seedings PDF</button>}</div>
         {workspace === 'players' && <>
             <section className="tm-panel tm-stack">
                 <div className="tm-between"><h3>Player list</h3>{canEditRegistrations && <button className="tm-button primary" disabled={locked || busy} onClick={() => setEditing({})}>Add player / team</button>}</div>
@@ -124,20 +200,80 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
             </div>{['knockout', 'group_knockout'].includes(config.format) && <details className="tm-backdraw-help" open><summary>Back draws & placement matches</summary><p className="muted">Back draws give teams more matches after a loss. Placement matches decide finishing positions beyond the champion and runner-up.</p><div className="tm-grid">
                 <label className="tm-field">Back draw<SearchableDropdown className="tm-input" disabled={locked || busy} value={Array.isArray(config.plate_mode) ? 'custom' : config.plate_mode || 'none'} onChange={e => setField('plate_mode', e.target.value === 'custom' ? [] : e.target.value)}><option value="none">None · main draw only</option><option value="double">Double plate · Main + Silver</option><option value="triple">Triple plate · Main + Silver + Bronze</option><option value="all">Full placement · every position</option><option value="custom">Choose placement ranges</option></SearchableDropdown><span className="tm-notice info" aria-live="polite"><strong>{backHelp.title}</strong><span style={{ display: 'block', marginTop: 8 }}>{backHelp.description}</span><small>{backHelp.example}</small></span></label>
                 <label className="tm-field">Placement playoff<SearchableDropdown className="tm-input" value={config.playoff_mode || 'none'} disabled={locked || busy} onChange={e => setField('playoff_mode', e.target.value)}><option value="none">No separate playoff</option><option value="top4">Top 4 · third-place playoff</option>{eliminationSize >= 8 && <option value="top8">Top 8 · place every quarter-finalist</option>}</SearchableDropdown><span className="muted">Top 4 settles third and fourth place. Top 8 settles all eight quarter-finalists.</span></label>
-            </div>{Array.isArray(config.plate_mode) && <fieldset className="tm-panel"><legend>Back draw · places to play for</legend><p className="muted">Select finishing ranges. Required feeder matches are included automatically. More ranges require more court time.</p><div className="tm-field-row">{placementRangeOptions(eliminationSize).map(range => <label className="tm-check" key={range}><input type="checkbox" disabled={locked || busy} checked={config.plate_mode.includes(range)} onChange={e => setField('plate_mode', e.target.checked ? [...config.plate_mode, range] : config.plate_mode.filter(r => r !== range))} />Places {range.split('_').slice(1).join('–')}</label>)}</div></fieldset>}</details>}<div><button className="tm-button primary" disabled={busy || locked || (hostPreparation && rotationFormat && !confirmation?.players_valid)} onClick={() => act(() => client.confirm(data, division.id, 'format', config), 'Format and rules confirmed')}>Confirm format</button></div></section>
-            <section className="tm-panel tm-stack"><div className="tm-between"><h3>Seed order</h3><span className={'tm-status ' + (seedsConfirmed ? 'done' : '')}>{config.format.includes('americano') ? 'Not required' : seedDirty ? 'Unsaved changes' : seedsConfirmed ? 'Confirmed' : 'Needs confirmation'}</span></div>
-                {config.format.includes('americano') ? <p className="muted">This format uses a rotation rather than knockout seeds.</p> : <><label className="tm-field">Ranking source<SearchableDropdown className="tm-input" disabled={locked || busy} value={config.ranking_source || 'active'} onChange={e => { setField('ranking_source', e.target.value); setReview(r => ({ ...r, seeds: [] })); }}><option value="active">Active player profile ranking</option>{listRankingCategories(data.players).map(c => <option key={c.source} value={c.source}>{c.organisation} · {c.age_group}</option>)}</SearchableDropdown></label><label className="tm-field">Number of seeded teams<SearchableDropdown className="tm-input" disabled={locked || busy} value={seededCount} onChange={e => setField('seeded_team_count', Number(e.target.value))}>{seedOptions.map(n => <option key={n} value={n}>{n ? n + ' seeded teams' : 'None · random draw'}</option>)}</SearchableDropdown></label><div className="tm-notice info"><strong>{seededCount} seeded · {entries.length - seededCount} unseeded</strong><p>{config.format === 'knockout' ? seededCount === 0 ? 'No teams are protected: all teams are randomly placed.' : seededCount === 1 ? 'Seed 1 is fixed at the top of the draw. The other teams are randomly placed.' : 'Seeds 1 and 2 are placed in opposite halves. Seeds 3–4 and 5–8 are shuffled within their protected groups when those seeds are selected. When selected, the top four cannot meet before the semifinals and the top eight cannot meet before the quarterfinals.' : 'Seeded teams are spread across groups. Teams within each seed group are shuffled; knockout round protection does not apply to the group stage.'}</p><p>Unseeded teams are randomly placed in the remaining positions. Change a position or use the arrows below to move a team.</p></div><p className="muted">Confirm seeds saves the team order, ranking source and seeded-team count together. Ranking order is proposed automatically. Change a position to move a team.</p><div className="tm-table-wrap"><table><thead><tr><th>Seed</th><th>Team</th><th>Ranking points</th><th>Move team</th></tr></thead><tbody>{entries.map((entry, i) => <tr key={entry.id}><td><SearchableDropdown className="tm-input" aria-label={'Seed for ' + entry.team_name} value={i} disabled={locked || busy} onChange={e => changeSeed(i, Number(e.target.value))}>{entries.map((_, index) => <option key={index} value={index}>{index + 1}</option>)}</SearchableDropdown></td><td>{entry.team_name}</td><td>{entry.seeding_value}<small style={{ display: 'block' }}>{i < seededCount ? 'Seeded' : 'Unseeded'}</small></td><td><div className="tm-actions"><button className="tm-button quiet tm-icon-button" aria-label={'Move ' + entry.team_name + ' up'} disabled={locked || busy || i === 0} onClick={() => changeSeed(i, i - 1)}><ArrowUp size={15} /></button><button className="tm-button quiet tm-icon-button" aria-label={'Move ' + entry.team_name + ' down'} disabled={locked || busy || i === entries.length - 1} onClick={() => changeSeed(i, i + 1)}><ArrowDown size={15} /></button></div></td></tr>)}</tbody></table></div><button className="tm-button primary" disabled={busy || locked || !confirmation?.players_confirmed_at || confirmation?.players_valid === false} onClick={() => act(async () => { const configuration = { ...config, seeded_team_count: seededCount };
-                    const seeds = entries.map(e => e.source_registration_id);
-                    if (hostPreparation) { await client.confirmFormatAndSeeds(data, division.id, configuration, seeds); return; }
-                    await client.confirm(data, division.id, 'format', configuration);
-                    try { const fresh = await client.load(data.event.id); await client.confirm(fresh, division.id, 'seeds', { seeds }); } catch (error) { throw new Error('The format settings were saved, but seed confirmation did not finish. Refresh and review before confirming again. ' + error.message); } }, 'Seed order and seeded-team count confirmed')}>Confirm seeds</button>{!playersConfirmed && <p className="muted">Confirm the player list before locking seeds.</p>}</>}
+            </div>{Array.isArray(config.plate_mode) && <fieldset className="tm-panel"><legend>Back draw · places to play for</legend><p className="muted">Select finishing ranges. Required feeder matches are included automatically. More ranges require more court time.</p><div className="tm-field-row">{placementRangeOptions(eliminationSize).map(range => <label className="tm-check" key={range}><input type="checkbox" disabled={locked || busy} checked={config.plate_mode.includes(range)} onChange={e => setField('plate_mode', e.target.checked ? [...config.plate_mode, range] : config.plate_mode.filter(r => r !== range))} />Places {range.split('_').slice(1).join('–')}</label>)}</div></fieldset>}</details>}{nativeSource ? <p className="muted">Confirm seeds to save these format settings with the reviewed 4M edition.</p> : <div><button className="tm-button primary" disabled={busy || locked || (hostPreparation && rotationFormat && !confirmation?.players_valid)} onClick={() => act(() => client.confirm(data, division.id, 'format', category ? { ...config, ranking_source: 'active' } : config), 'Format and rules confirmed')}>Confirm format</button></div>}</section>
+            <section className="tm-panel tm-stack">
+                <div className="tm-between">
+                    <h3>Seed order</h3>
+                    <span className={'tm-status ' + (seedsConfirmed && !seedDirty ? 'done' : '')}>
+                        {rotationFormat ? 'Not required' : seedDirty ? 'Unsaved changes' : seedsConfirmed ? 'Confirmed' : 'Needs confirmation'}
+                    </span>
+                </div>
+                {rotationFormat ? <p className="muted">This format uses a rotation rather than knockout seeds.</p> : <>
+                    <label className="tm-field">Ranking source
+                        <SearchableDropdown className="tm-input" disabled={locked || busy} value={config.ranking_source}
+                            onChange={event => setField('ranking_source', event.target.value)}>
+                            <option value="active">Active player profile ranking</option>
+                            {Object.entries(NATIVE_SAPA_SEED_SOURCES).map(([source, category]) =>
+                                <option key={source} value={source}>{nativeEditionLabel(category)}</option>)}
+                            {rankingCategories.map(item => <option key={item.source} value={item.source}>{item.organisation} · {item.age_group}</option>)}
+                            {config.ranking_source !== 'active' && !category && !rankingCategories.some(item => item.source === config.ranking_source) &&
+                                <option value={config.ranking_source}>Saved division ranking source</option>}
+                        </SearchableDropdown>
+                    </label>
+                    {nativeSource && <NativeSeedEditionReview edition={currentEdition} issue={editionIssue} working={editionIsWorkingCopy}
+                        busy={busy || editionBusy} loading={editionBusy} canReview={playersConfirmed && nativeControlsAvailable}
+                        locked={locked} onReview={loadEdition} />}
+                    <label className="tm-field">Number of seeded teams
+                        <SearchableDropdown className="tm-input" disabled={seedControlsDisabled} value={seededCount}
+                            onChange={event => setField('seeded_team_count', Number(event.target.value))}>
+                            {seedOptions.map(n => <option key={n} value={n}>{n ? n + ' seeded teams' : 'None · random draw'}</option>)}
+                        </SearchableDropdown>
+                    </label>
+                    {(!nativeSource || currentEdition) && <>
+                        <div className="tm-notice info">
+                            <strong>{seededCount} seeded · {entries.length - seededCount} unseeded</strong>
+                            <p>{config.format === 'knockout'
+                                ? seededCount === 0 ? 'No teams are protected. All teams are randomly placed.'
+                                    : seededCount === 1 ? 'Seed 1 is fixed at the top of the draw. The other teams are randomly placed.'
+                                        : 'Seeds 1 and 2 are placed in opposite halves. Seeds 3–4 and 5–8 are shuffled within their protected groups when those seeds are selected. The top four cannot meet before the semifinals and the top eight cannot meet before the quarterfinals.'
+                                : 'Seeded teams are spread across groups. Teams within each seed group are shuffled. Knockout round protection does not apply to the group stage.'}</p>
+                            <p>Unseeded teams are randomly placed in the remaining positions. Change a position or use the arrows below to move a team.</p>
+                        </div>
+                        <p className="muted">Confirm seeds saves the team order, ranking source and seeded-team count together.</p>
+                    </>}
+                    <div className="tm-table-wrap"><table>
+                        <thead><tr><th scope="col">Seed</th><th scope="col">Team</th><th scope="col">Ranking points</th><th scope="col">Move team</th></tr></thead>
+                        <tbody>{entries.map((entry, index) => <tr key={entry.id}>
+                            <td><SearchableDropdown className="tm-input" aria-label={'Seed for ' + entry.team_name} value={index}
+                                disabled={seedControlsDisabled} onChange={event => changeSeed(index, Number(event.target.value))}>
+                                {entries.map((_, index) => <option key={index} value={index}>{index + 1}</option>)}
+                            </SearchableDropdown></td>
+                            <td>{entry.team_name}</td>
+                            <td>
+                                {entry.seeding_value ?? '—'}
+                                {nativeSource && editionByEntry.get(entry.source_registration_id)?.players.map((player, index) =>
+                                    nativeEntryLabels[player.status] && <div key={index}><small>{entry[index === 0 ? 'player_one_name' : 'player_two_name']} · {nativeEntryLabels[player.status]} · 0 points</small></div>)}
+                                {(!nativeSource || currentEdition) && <div><small>{index < seededCount ? 'Seeded' : 'Unseeded'}</small></div>}
+                            </td>
+                            <td><div className="tm-actions">
+                                <button className="tm-button quiet tm-icon-button" aria-label={'Move ' + entry.team_name + ' up'}
+                                    disabled={seedControlsDisabled || index === 0} onClick={() => changeSeed(index, index - 1)}><ArrowUp size={15} /></button>
+                                <button className="tm-button quiet tm-icon-button" aria-label={'Move ' + entry.team_name + ' down'}
+                                    disabled={seedControlsDisabled || index === entries.length - 1} onClick={() => changeSeed(index, index + 1)}><ArrowDown size={15} /></button>
+                            </div></td>
+                        </tr>)}</tbody>
+                    </table></div>
+                    <button className="tm-button primary" disabled={seedControlsDisabled || !playersConfirmed}
+                        onClick={confirmSeeds}>Confirm seeds</button>
+                    {!playersConfirmed && <p className="muted">Confirm the player list before locking seeds.</p>}
+                </>}
             </section>
         </>}
         {workspace === 'draws' && <>
             <section className="tm-panel tm-draw-summary" aria-label="Draw setup summary">{[
                 ['Player list', rows.length + ' registrations', playersConfirmed ? 'Confirmed' : 'Needs confirmation'],
                 ['Tournament format', FORMATS[config.format] || 'Not configured', formatConfirmed ? 'Confirmed' : 'Needs confirmation'],
-                ['Seeding', rotationFormat ? 'Rotation format' : entries.length + ' ranked entries', rotationFormat ? 'Not required' : seedsConfirmed ? 'Confirmed' : 'Needs confirmation'],
+                ['Seeding', rotationFormat ? 'Rotation format' : seedingSummary || entries.length + ' ranked entries', rotationFormat ? 'Not required' : seedsConfirmed ? 'Confirmed' : 'Needs confirmation'],
             ].map(([label, value, status], index) => <div className="tm-draw-setting" key={label}><span aria-hidden="true">{index + 1}</span><div><small>{label}</small><h3>{value}</h3><small className={status === 'Confirmed' ? 'tm-confirmed' : ''}>{status}</small></div></div>)}</section>
             <section className="tm-panel tm-stack"><div className="tm-between"><div><h3>{FORMATS[config.format] || FORMATS[draw?.format]}</h3><p className="muted">{draw ? 'Saved draw: ' + draw.status : 'Generate a preview when preparation is confirmed.'}</p></div><div className="tm-actions">{!locked && <button className="tm-button primary" disabled={busy || !ready} onClick={generate}>{draw ? 'Regenerate draw preview' : 'Generate draw preview'}</button>}{preview && <button className="tm-button" disabled={busy} onClick={() => act(() => client.saveDraw(data, division.id, preview), 'Private draw saved')}>Save draft</button>}</div></div>
                 {!ready && !locked && <div className="tm-notice tm-stack"><p>{!playersConfirmed ? 'Start by confirming who will play in this division.' : !formatConfirmed ? 'Confirm the competition format and match rules.' : 'Confirm the seed order to generate the draw.'}</p>
@@ -180,6 +316,22 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
             && !matchRows.some(match => match.stage === 'knockout') && <HostGroupQualification {...{ data, draw, client, act, busy }} />}
         {profile && <AdminPlayerProfileModal registration={profile} initialProfile={profiles.get(profile.email?.trim().toLowerCase())} eventId={data.event.id} eventRegistrations={data.registrations} onClose={() => setProfile(null)} />}
         {editing && <RegistrationDialog registration={editing} busy={busy} saving={saving} error={error} onClose={() => setEditing(null)} onSave={async payload => { const ok = await act(() => client.saveRegistration(data, division.id, editing, payload), 'Registration saved; player list needs reconfirmation'); if (ok) setEditing(null); return ok; }} />}
+    </div>;
+}
+
+function NativeSeedEditionReview({ edition, working, issue, busy, loading, canReview, locked, onReview }) {
+    const playerIssues = edition?.entries.some(entry => entry.players.some(player => ['unmatched', 'ambiguous'].includes(player.status)));
+    return <div className="tm-notice info tm-stack" aria-label="SAPA Main edition review">
+        <p role="status">{loading ? 'Loading the 4M edition…' : edition ? <>
+            <strong>{working ? 'Edition ready to confirm' : 'Confirmed edition'}</strong>{' · '}
+            <time dateTime={edition.edition}>{formatSeedEditionDate(edition.edition)}</time>
+        </> : 'Review the published 4M edition to load ranking points.'}</p>
+        {playerIssues && <p>Unmatched players and multiple profile matches contribute zero points. Check the player list or adjust the seed order before confirming.</p>}
+        {issue && <p role="alert">{issue}</p>}
+        {edition && !working && !locked && <p>Review the latest edition to change the seed order or seeded-team count.</p>}
+        {!locked && <div><button type="button" className="tm-button" disabled={busy || !canReview} onClick={onReview}>
+            {edition ? 'Review latest 4M edition' : 'Review 4M edition'}
+        </button></div>}
     </div>;
 }
 

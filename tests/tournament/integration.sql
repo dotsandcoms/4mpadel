@@ -30,6 +30,13 @@ BEGIN;
 \ir ../../supabase/migrations/20261201130935_plan_tournament_courts_before_draw_publication.sql
 \ir ../../supabase/migrations/20261201132336_scope_event_timetable_to_organisation_hosts.sql
 \ir ../../supabase/migrations/20261201141818_edit_saved_knockout_opening_pairings.sql
+\ir ../../supabase/migrations/20260903105500_division_seeding_ranking_source.sql
+ALTER TABLE public.tournament_divisions ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+ALTER TABLE public.players ADD COLUMN approved boolean DEFAULT true,ADD COLUMN account_type text DEFAULT 'player';
+CREATE VIEW public.players_public AS SELECT id,name,approved,account_type FROM public.players WHERE approved AND account_type='player';
+\ir ../../supabase/migrations/20261202130000_sapa_main_ranking_editions.sql
+\ir ../../supabase/migrations/20261203072346_native_sapa_main_rankings.sql
+\ir ../../supabase/migrations/20261203074024_native_sapa_draw_seeding.sql
 CREATE FUNCTION pg_temp.expect_denied(query text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
  BEGIN EXECUTE query; EXCEPTION WHEN insufficient_privilege THEN RETURN; END;
@@ -52,9 +59,6 @@ END $$;
 RESET ROLE;
 ALTER TABLE public.calendar ADD COLUMN rankedin_id text,ADD COLUMN is_league boolean,
   ADD COLUMN registration_access text,ADD COLUMN sanction_status text;
-ALTER TABLE public.tournament_divisions ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
-ALTER TABLE public.players ADD COLUMN approved boolean DEFAULT true,ADD COLUMN account_type text DEFAULT 'player';
-CREATE VIEW public.players_public AS SELECT id FROM public.players WHERE approved AND account_type='player';
 CREATE TABLE private.native_team_leagues(event_id bigint PRIMARY KEY,state text,teams jsonb);
 CREATE FUNCTION public.get_public_native_team_league_with_pools(bigint) RETURNS jsonb
 LANGUAGE sql STABLE AS $$ SELECT NULL::jsonb $$;

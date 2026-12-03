@@ -12,6 +12,12 @@ export function buildDivisionListPdf({ event, division, entries, rows, review, s
         pdf.text(title, 14, 29);
         y = 34 + title.length * 5;
         pdf.text(dirty || !confirmedAt ? 'Working copy - not confirmed' : `Confirmed: ${new Date(confirmedAt).toLocaleString('en-ZA')}`, 14, y);
+        const edition = seeded ? review.native_seeding : null;
+        if (edition) {
+            y += 6;
+            const category = edition.category === 'women' ? 'Women' : 'Men';
+            pdf.text(`4M SAPA ${category}-Main edition: ${edition.edition} (revision ${edition.editionRevision})`, 14, y);
+        }
         y += 12;
     };
     header();

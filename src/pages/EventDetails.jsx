@@ -11,6 +11,8 @@ import { supabase } from '../supabaseClient';
 import { fetchPublishedClubs } from '../utils/club';
 import { fetchAllRows } from '../utils/fetchAllRows';
 import { eventSeedProfile, indexEventSeedProfiles, legacyTopSeeds, nativeSeedDivisions, nativeTopSeeds, readPublishedNativeSeeds } from '../utils/eventTopSeeds.js';
+import { nativeSapaSeedCategory } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+import { formatSapaRankingEditionDate } from '../utils/sapaRankingEditionDisplay.js';
 import { useRankedin } from '../hooks/useRankedin';
 import { publicRankedinResultsCache, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { loadPublicNativeDrawStatus, publicNativeDrawPath } from '../utils/publicDrawRoute.js';
@@ -2530,13 +2532,16 @@ const EventDetails = () => {
 
                     publicRegistrations = localRegs || [];
 
-                    const activeEmailsByDiv = new Map();
+                    const activeRegistrationsByDiv = new Map();
                     (localRegs || []).forEach((reg) => {
                         const div = divisions.find((d) => d.Name.toLowerCase() === (reg.division || '').toLowerCase())
                             || (reg.division_id ? divisions.find((d) => d.Id === reg.division_id) : null);
                         if (!div) return;
-                        if (!activeEmailsByDiv.has(div.Id)) activeEmailsByDiv.set(div.Id, new Set());
-                        if (reg.email_hash) activeEmailsByDiv.get(div.Id).add(reg.email_hash.toLowerCase());
+                        if (!activeRegistrationsByDiv.has(div.Id)) activeRegistrationsByDiv.set(div.Id, new Map());
+                        if (!reg.email_hash) return;
+                        const active = activeRegistrationsByDiv.get(div.Id);
+                        const email = reg.email_hash.toLowerCase();
+                        active.set(email, active.has(email) ? null : reg);
                     });
 
                     (localRegs || []).forEach((reg) => {
@@ -2555,11 +2560,13 @@ const EventDetails = () => {
                         });
 
                         if (!existing) {
-                            const activeEmails = activeEmailsByDiv.get(div.Id) || new Set();
+                            const active = activeRegistrationsByDiv.get(div.Id);
                             const players = [{ Name: reg.full_name, Email: null, EmailHash: reg.email_hash, RegistrationId: reg.id }];
                             const partnerEmail = (reg.partner_email_hash || '').toLowerCase();
-                            if (reg.partner_name && (!partnerEmail || activeEmails.has(partnerEmail))) {
-                                players.push({ Name: reg.partner_name, Email: null, EmailHash: reg.partner_email_hash });
+                            if (reg.partner_name && (!partnerEmail || active?.has(partnerEmail))) {
+                                const partner = active?.get(partnerEmail);
+                                const registrationId = reg.email_hash && partner?.partner_email_hash?.toLowerCase() === reg.email_hash.toLowerCase() ? partner.id : null;
+                                players.push({ Name: reg.partner_name, Email: null, EmailHash: reg.partner_email_hash, RegistrationId: registrationId });
                             }
                             participantsMap[div.Id].push({
                                 Participant: {
@@ -4645,7 +4652,10 @@ const EventDetails = () => {
                                                                         }
                                                                         const teams = nativeTopSeeds(manualTeamSeeds, topSeedsGender);
                                                                         if (!teams.length) {
-                                                                            return <div className="py-8 text-center text-gray-400 text-sm">No seeded teams to show</div>;
+                                                                            const awaitingPublication = Object.values(manualTeamSeeds).some(division =>
+                                                                                division.genderLabel === topSeedsGender && division.awaitingPublication);
+                                                                            return <div className="py-8 text-center text-gray-400 text-sm">{awaitingPublication
+                                                                                ? 'Seeds appear when the draw is published.' : 'No seeded teams to show'}</div>;
                                                                         }
 
                                                                         return teams.map(team => (
@@ -4657,6 +4667,7 @@ const EventDetails = () => {
                                                                                             {team.name} {team.totalPoints != null && <span className="text-gray-500 ml-1 text-[13px]">({team.totalPoints.toLocaleString()} pts)</span>}
                                                                                         </span>
                                                                                         {team.divisionName && <span className="block text-xs text-gray-500">{team.divisionName}</span>}
+                                                                                        {team.seedEdition && <span className="block text-xs text-gray-500">SAPA Main edition <time dateTime={team.seedEdition.edition}>{formatSapaRankingEditionDate(team.seedEdition.edition)}</time></span>}
                                                                                     </div>
                                                                                 </div>
                                                                                 <img src="https://flagcdn.com/w40/za.png" alt="South Africa" className="w-6 h-auto rounded-sm border border-gray-200 flex-shrink-0" />
@@ -5148,28 +5159,31 @@ const EventDetails = () => {
                                                                     <div className="divide-y divide-gray-100">
                                                                         {(() => {
                                                                             const rankingSource = cls.SeedingRankingSource || 'active';
+                                                                            const divisionSeeds = event.is_manual ? manualTeamSeeds[cls.Id] : null;
+                                                                            const usesPublishedSeeding = event.is_manual && Boolean(divisionSeeds?.usesPublishedSeeding || nativeSapaSeedCategory(rankingSource));
                                                                             
                                                                             let enrichedParticipants = clsParticipants.map((item) => {
                                                                                 const p = item.Participant || {};
                                                                                 const isTeam = p.Players && p.Players.length > 0 && !p.FirstPlayer;
                                                                                 const players = isTeam ? p.Players : [p.FirstPlayer, p.SecondPlayer].filter(Boolean);
-                                                                                const manualSeedInfo = event.is_manual ? manualTeamSeeds[cls.Id]?.teams.find((t) => t.id === p.Id) : null;
+                                                                                const manualSeedInfo = divisionSeeds?.teams.find((t) => t.id === p.Id);
                                                                                 
                                                                                 let p1Points = 0;
                                                                                 let p2Points = 0;
 
                                                                                 const getPlayerPoints = (playerObj) => {
-                                                                                    if (!playerObj || item._archived) return 0;
+                                                                                    if (!playerObj || item._archived || usesPublishedSeeding) return 0;
                                                                                     return getDivisionRankingPoints(eventSeedProfile(playerObj, playerRankingsMap, event.is_manual), rankingSource);
                                                                                 };
                                                                                 
                                                                                 p1Points = getPlayerPoints(players[0]);
                                                                                 p2Points = getPlayerPoints(players[1]);
                                                                                 
-                                                                                const teamPoints = manualSeedInfo?.totalPoints ?? (p1Points + p2Points);
-                                                                                const explicitSeed = item.Ranking || p.Seed || manualSeedInfo?.seed || 9999;
+                                                                                const teamPoints = manualSeedInfo?.totalPoints ?? (usesPublishedSeeding ? null : p1Points + p2Points);
+                                                                                const seed = usesPublishedSeeding ? manualSeedInfo?.seed : item.Ranking || p.Seed || manualSeedInfo?.seed;
                                                                                 
-                                                                                return { ...item, _players: players, _p1Points: p1Points, _p2Points: p2Points, _teamPoints: teamPoints, _explicitSeed: explicitSeed };
+                                                                                return { ...item, _players: players, _p1Points: p1Points, _p2Points: p2Points, _teamPoints: teamPoints,
+                                                                                    _explicitSeed: seed || 9999, _manualSeed: manualSeedInfo?.seed };
                                                                             });
                                                                             
                                                                             if (!enrichedParticipants.some(item => item._archived)) {
@@ -5184,9 +5198,9 @@ const EventDetails = () => {
                                                                             return enrichedParticipants.map((item, pIdx) => {
                                                                                 const p = item.Participant || {};
                                                                                 const players = item._players;
-                                                                                const rank = item.Ranking;
-                                                                                const seed = p.Seed;
-                                                                                const manualSeedInfo = event.is_manual ? manualTeamSeeds[cls.Id]?.teams.find((t) => t.id === p.Id) : null;
+                                                                                const rank = usesPublishedSeeding ? null : item.Ranking;
+                                                                                const seed = usesPublishedSeeding ? null : p.Seed;
+                                                                                const manualSeed = item._manualSeed;
                                                                                 
                                                                                 const getProfileImage = (playerObj) => {
                                                                                     if (!playerObj || item._archived) return null;
@@ -5197,7 +5211,8 @@ const EventDetails = () => {
                                                                                     return playerObj.Image;
                                                                                 };
 
-                                                                                const displayNumber = manualSeedInfo?.seed ?? (seed ? Number(seed) : null) ?? (rank ? Number(rank) : null) ?? (pIdx + 1);
+                                                                                const displayNumber = manualSeed ?? (usesPublishedSeeding ? '—' : (seed ? Number(seed) : null) ?? (rank ? Number(rank) : null) ?? pIdx + 1);
+                                                                                const showTeamPoints = usesPublishedSeeding ? item._teamPoints != null : item._teamPoints > 0;
 
                                                                                 return (
                                                                                     <div key={pIdx} className="bg-white px-4 py-2.5 sm:px-5 sm:py-3 border-b border-gray-100 last:border-0 hover:bg-gray-50/50 transition-colors">
@@ -5247,20 +5262,20 @@ const EventDetails = () => {
                                                                                                 })}
                                                                                             </div>
 
-                                                                                            {(item._teamPoints > 0 || rank || seed || manualSeedInfo?.seed) && (
+                                                                                            {(showTeamPoints || rank || seed || manualSeed) && (
                                                                                                 <div className="flex items-center flex-shrink-0 border-l border-gray-200 pl-3 sm:pl-4 h-14 sm:h-16">
                                                                                                     <div className="text-right">
                                                                                                         <div className="flex flex-wrap justify-end gap-1 mb-1">
                                                                                                             {rank && <span className="text-[8px] font-semibold uppercase tracking-wide bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">Rank {rank}</span>}
-                                                                                                            {(seed || manualSeedInfo?.seed) && (
+                                                                                                            {(seed || manualSeed) && (
                                                                                                                 <span className="text-[8px] font-semibold uppercase tracking-wide bg-[#CCFF00] text-[#0a0a0a] px-2 py-0.5 rounded-full">
-                                                                                                                    Seed {manualSeedInfo?.seed || seed}
+                                                                                                                    Seed {manualSeed || seed}
                                                                                                                 </span>
                                                                                                             )}
                                                                                                         </div>
-                                                                                                        {item._teamPoints > 0 && (
+                                                                                                        {showTeamPoints && (
                                                                                                             <>
-                                                                                                                <span className="block text-[9px] font-semibold text-slate-400 uppercase tracking-widest mb-0.5">Team Points</span>
+                                                                                                                <span className="block text-[9px] font-semibold text-slate-400 uppercase tracking-widest mb-0.5">{usesPublishedSeeding ? 'Seeding points' : 'Team Points'}</span>
                                                                                                                 <span className="block text-base sm:text-lg font-semibold text-slate-800 leading-none">
                                                                                                                     {item._teamPoints.toLocaleString()}
                                                                                                                 </span>

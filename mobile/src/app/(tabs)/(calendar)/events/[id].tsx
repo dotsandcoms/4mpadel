@@ -35,6 +35,8 @@ import { readPublicLeagueRegistration, type LeagueSignupCheck } from '@/lib/team
 import { isConfirmedClubScorePublished, type ClubScoreConfirmationReceipt } from '@/lib/club-league-score-submissions';
 import { supabase } from '@/lib/supabase';
 import { buildEventTeams, type RankedPlayer } from '@/lib/event-teams';
+import { nativeSapaSeedCategory } from '@/lib/sapa-main-ranking-edition';
+import { readPublishedEventSeeds, type PublishedEventSeeds } from '@/lib/sapa-main-draw-seeds';
 import { TeamDivisionCard, TopSeedRows } from '@/components/events/event-teams';
 import { EventRichText } from '@/components/events/event-rich-text';
 import { EventLocation } from '@/components/events/event-location';
@@ -94,6 +96,7 @@ function EventContent() {
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
   const [entries, setEntries] = useState<PublicEntry[]>([]);
   const [profiles, setProfiles] = useState<RankedPlayer[]>([]);
+  const [seedSnapshot, setSeedSnapshot] = useState<{ eventId: number; seeds?: PublishedEventSeeds; failed?: boolean } | null>(null);
   const [organisation, setOrganisation] = useState<EventOrganisation | null>(null);
   const [drawStatus, setDrawStatus] = useState<EventDrawStatus>(noTournamentDraw);
   const [leaguePublication, setLeaguePublication] = useState<{ routeId: string; season: LeagueSeason | null } | null>(null);
@@ -152,15 +155,20 @@ function EventContent() {
       setNativeClubRead(previous => publishedClub && previous?.eventId === publishedClub.eventId
         && previous.revision > publishedClub.revision ? previous : publishedClub);
       const showClub = club || !!publishedClub || signup.kind === 'club';
+      const seedRead = row.is_manual && divs.length && !showClub && !publishedLeague
+        ? readPublishedEventSeeds(supabase, row.id, divs.filter(division => nativeSapaSeedCategory(division.seeding_ranking_source)).map(division => division.id))
+        : Promise.resolve(undefined);
       const publicResults = await Promise.allSettled([row.is_manual && !showClub ? fetchPublicEntries(row.id) : Promise.resolve([]), fetchEventOrganisation(row.organisation_id),
-        publishedLeague || showClub ? Promise.resolve(noTournamentDraw) : fetchDrawStatus(row, requestedDrawSource), showClub ? Promise.resolve([]) : fetchEventPlayerRankings()]);
+        publishedLeague || showClub ? Promise.resolve(noTournamentDraw) : fetchDrawStatus(row, requestedDrawSource), showClub ? Promise.resolve([]) : fetchEventPlayerRankings(), seedRead]);
       if (current !== request.current) return;
       if (publicResults[0].status === 'fulfilled') setEntries(publicResults[0].value);
       if (publicResults[1].status === 'fulfilled') setOrganisation(publicResults[1].value);
       if (publicResults[2].status === 'fulfilled') setDrawStatus(publicResults[2].value);
       else setDrawError('Published draws could not load. Pull down to retry.');
       if (publicResults[3].status === 'fulfilled') setProfiles(publicResults[3].value);
-      if (publicResults.some(result => result.status === 'rejected')) setPublicError('Some event information could not load. Pull down to retry.');
+      const publication = publicResults[4];
+      setSeedSnapshot(publication.status === 'fulfilled' ? { eventId: row.id, seeds: publication.value } : { eventId: row.id, failed: true });
+      if (publicResults.slice(0, 4).some(result => result.status === 'rejected')) setPublicError('Some event information could not load. Pull down to retry.');
       try {
         const email = await currentEmail();
         const [ids, regs] = email ? await Promise.all([fetchScheduledIds(email), fetchMyEventRegistrations(row.id, email)]) : [[], []];
@@ -239,7 +247,8 @@ function EventContent() {
   ] : [];
   const tone = sapaTone(event?.sapa_status);
   const accent = tone.fill;
-  const teams = useMemo(() => buildEventTeams(divisions, entries, profiles), [divisions, entries, profiles]);
+  const eventSeeds = event?.id === seedSnapshot?.eventId ? seedSnapshot : null;
+  const teams = useMemo(() => buildEventTeams(divisions, entries, profiles, eventSeeds?.seeds), [divisions, entries, profiles, eventSeeds]);
   const pendingPayment = registrations.some(r => r.payment_status !== 'paid' && Number(divisions.find(d => d.id === r.division_id)?.entry_fee || 0) > 0);
   const posterUrl = event?.poster_image_url || event?.custom_image_url;
   const hasSapa = !!event?.sapa_status && event.sapa_status !== 'None';
@@ -317,7 +326,7 @@ function EventContent() {
           {registrations.length > 0 ? <RegistrationEntries manageRequested={manageRequested} onManageOpened={() => setManageRequested(false)} event={event} divisions={divisions} registrations={registrations} profiles={profiles} onManage={register} onRefresh={load} allowNewRegistration={allowNewRegistration} /> : !league && !teamRegistration && !isClubLeague && (<Accordion title="Divisions" icon="trophy">{divisions.length ? divisions.map(d => <View key={d.id} style={{ gap: 6 }}><Text style={{ color: '#0f172a', fontSize: 15, fontWeight: '400' }}>{d.name}</Text><Text style={{ color: '#64748b', fontSize: 13 }}>{[d.gender, d.format].filter(Boolean).join(' · ')} · {formatMoney(entryFee(event, d))} per player</Text><Text style={{ color: '#64748b', fontSize: 13 }}>{plainText(d.details)}</Text></View>) : <Text style={{ fontSize: 14, color: '#64748b' }}>{event.is_weekly ? 'Open entries' : 'No divisions setup yet'}</Text>}<LightButton label="View players" onPress={() => setTab('Players')} /></Accordion>)}
           <Accordion title="Event Information" icon="doc.text"><EventInformation event={event} /></Accordion>
           {!league && !teamRegistration && !isClubLeague && <Accordion title="Top Seeds" icon="crown" accessory={<View style={{ flexDirection: 'row', backgroundColor: '#f3f4f6', borderRadius: 20, padding: 2 }}>{['Men', 'Women'].map(g => <Pressable key={g} accessibilityRole="button" accessibilityState={{ selected: g === gender }} onPress={() => setGender(g)} hitSlop={{ top: 10, bottom: 10 }} style={{ paddingHorizontal: 9, paddingVertical: 7, borderRadius: 18, backgroundColor: gender === g ? accent : 'transparent' }}><Text style={{ fontSize: 10, fontWeight: '400', color: gender === g ? '#000' : '#6b7280' }}>{g.toUpperCase()}</Text></Pressable>)}</View>}>
-            <TopSeedRows groups={teams} gender={gender} />
+            <TopSeedRows groups={teams} gender={gender} loading={Boolean(event.is_manual && divisions.length && !eventSeeds && loading)} failed={eventSeeds?.failed} />
           </Accordion>}
           {!!(event.courts || event.balls || event.draw_released || event.cut_off_times || event.tournament_director || event.referees) && <Accordion title="Tournament Details" icon="rectangle.split.2x2"><TournamentDetails event={event} /></Accordion>}
           {!!event.description && <Accordion title="About This Event" icon="doc.text"><EventRichText html={event.description} /></Accordion>}

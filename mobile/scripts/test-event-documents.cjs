@@ -12,7 +12,8 @@ const ranking = (rank, points) => [{ ranking_id: 15809, age_group_id: 82, age_gr
 function setup({ row = event, profiles = [], divisions = [], entries = [], provider = {}, rpcData = null, rpcError = null, archiveData = null, rosterData = null, nativeDraws = [], drawError = null } = {}) {
   const calls = [], archiveCalls = [];
   const draws = load('src/lib/event-draws.ts', { './club-league-publication': load('src/lib/club-league-publication.ts') });
-  const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {} });
+  const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {},
+    './sapa-main-ranking-edition': load('src/lib/sapa-main-ranking-edition.ts'), './sapa-main-draw-seeds': load('src/lib/sapa-main-draw-seeds.ts') });
   const api = load('src/lib/event-documents.ts', {
     './supabase': { supabase: {
       rpc: async (name, args) => {
