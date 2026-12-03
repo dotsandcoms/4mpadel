@@ -26,6 +26,7 @@ export default defineConfig({
       input: {
         index: path.resolve(projectDirectory, 'index.html'),
         app: path.resolve(projectDirectory, 'src/features/app-landing/app.html'),
+        notFound: path.resolve(projectDirectory, 'src/features/app-landing/404.html'),
       },
     },
   },
