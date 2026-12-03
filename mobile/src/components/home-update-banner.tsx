@@ -123,7 +123,7 @@ const s = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6 },
   button: { minHeight: 44, minWidth: 44, paddingHorizontal: 14, paddingVertical: 8, justifyContent: 'center', alignItems: 'center', borderRadius: 22 },
   later: { color: brand.messagingAction, fontSize: 13, fontWeight: '700', textAlign: 'center' },
-  restart: { backgroundColor: brand.messagingAction },
-  restartLabel: { color: brand.elevated, fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  restart: { backgroundColor: brand.elevated, borderColor: brand.messagingAction, borderWidth: 1 },
+  restartLabel: { color: brand.messagingAction, fontSize: 13, fontWeight: '700', textAlign: 'center' },
   pressed: { opacity: 0.78 },
 });
