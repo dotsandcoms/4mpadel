@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readRankedinHandoverRoster } from '../supabase/functions/event-competition-handover/provider.mjs';
+import { readRankedinHandoverGuestEvidence, readRankedinHandoverRoster } from '../supabase/functions/event-competition-handover/provider.mjs';
 
 const providerId = '76918';
 const open = '183267';
@@ -62,10 +62,10 @@ test('normalizes exact class entries and pairs, cross-checks explicit totals, an
   assert.deepEqual(report, { providerId, checkedAt: report.checkedAt, state: 'ready', reason: null, reportedPeople: 3, knownPeople: 3, recoveredPeople: 0,
     coverage: 'verified', divisions: [
       { providerClassId: open, name: 'Open', reportedRows: 1, rows: [
-        { providerEntryId: '1', playerA: alice, playerB: bob, matchable: true, issue: null, identityEvidence: null },
+        { providerEntryId: '1', playerA: alice, playerB: bob, matchable: true, issue: null, identityEvidence: null, guestReviewAvailable: false },
       ] },
       { providerClassId: advanced, name: 'Advanced', reportedRows: 1, rows: [
-        { providerEntryId: '2', playerA: alice, playerB: carol, matchable: true, issue: null, identityEvidence: null },
+        { providerEntryId: '2', playerA: alice, playerB: carol, matchable: true, issue: null, identityEvidence: null, guestReviewAvailable: false },
       ] },
     ] });
   assert.equal(new Date(report.checkedAt).toISOString(), report.checkedAt);
@@ -210,7 +210,7 @@ test('recovers the missing canonical slot only from exact live profile proofs fo
   assert.equal(report.knownPeople, 4);
   assert.equal(report.coverage, 'limited');
   assert.deepEqual(report.divisions[0].rows[0], {
-    providerEntryId: '1', playerA: alice, playerB: bob, matchable: true, issue: null, identityEvidence: 'profile',
+    providerEntryId: '1', playerA: alice, playerB: bob, matchable: true, issue: null, identityEvidence: 'profile', guestReviewAvailable: false,
   });
   assert.doesNotMatch(JSON.stringify(report), /["\s:]30[1-4]\b|InternalId|knownProviderId/);
 });
@@ -281,4 +281,109 @@ test('bounds candidate requests and refuses recovery when a proved provider iden
   assert.equal(report.recoveredPeople, 0);
   assert.equal(report.divisions[0].rows[0].matchable, false);
   assert.equal(report.divisions[0].rows[1].matchable, true);
+});
+
+const guest = 'F000000101';
+const otherGuest = 'F000000102';
+const guestTarget = { classId: open, entryId: '1' };
+const guestSlot = (fields = {}) => person(guest, { Id: 902, PlayerUrl: `/en/player/${guest}`, ...fields });
+const guestPair = () => entry(1, person(alice, { Id: 901 }), guestSlot());
+
+function guestProfile(fields = {}) {
+  return { IsFake: true, Id: 902, Header: { PlayerId: 0, RankedinId: guest }, ...fields };
+}
+
+function guestSource({ rows = [guestPair()], rosterFlags = {}, profile, change } = {}) {
+  const transport = source({ people: 2, feeds: { [open]: feed(rows, rosterFlags) }, change });
+  const profileReads = [];
+  const fetcher = async (url, options) => {
+    if (url.pathname !== '/v1/player/playerprofileinfoasync') return transport.fetcher(url, options);
+    assert.equal(url.origin, 'https://api.rankedin.com');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.redirect, 'error');
+    const id = url.searchParams.get('rankedinId');
+    profileReads.push(id);
+    if (profile) return profile(id);
+    return Response.json(id === alice ? publicProfile(alice, 901) : guestProfile());
+  };
+  return { fetcher, profileReads, calls: transport.calls };
+}
+
+test('exposes only an exact review badge and a scoped guest proof digest while withholding raw guest data', async () => {
+  const { fetcher, profileReads, calls } = guestSource();
+  const roster = await readRankedinHandoverRoster(providerId, { fetcher });
+  assert.equal(roster.divisions[0].rows[0].guestReviewAvailable, true);
+  assert.equal(roster.divisions[0].rows[0].playerB, null);
+  assert.equal(roster.divisions[0].rows[0].matchable, false);
+  assert.deepEqual(profileReads, []);
+  assert.doesNotMatch(JSON.stringify(roster), /F000000101|Private fixture person|[":](?:901|902)(?=[,}"])/);
+
+  const proof = await readRankedinHandoverGuestEvidence(providerId, { ...guestTarget, fetcher });
+  assert.deepEqual(proof, { providerId, ...guestTarget, knownProviderId: alice, sourceProof: proof.sourceProof, checkedAt: proof.checkedAt });
+  assert.match(proof.sourceProof, /^[a-f0-9]{64}$/);
+  assert.equal(new Date(proof.checkedAt).toISOString(), proof.checkedAt);
+  assert.doesNotMatch(JSON.stringify(proof), /F000000101|Private fixture person|knownInternalId|missingInternalId/);
+  assert.deepEqual(profileReads, [alice, guest]);
+  assert.equal(calls.filter(([route]) => route === 'GetPlayersForClassAsync').length, 3);
+  const repeated = await readRankedinHandoverGuestEvidence(providerId, { ...guestTarget, fetcher });
+  assert.equal(repeated.sourceProof, proof.sourceProof);
+
+  const reversed = guestSource({ rows: [entry(1, guestSlot(), person(alice, { Id: 901 }))] });
+  const reverseProof = await readRankedinHandoverGuestEvidence(providerId, { ...guestTarget, fetcher: reversed.fetcher });
+  assert.notEqual(reverseProof.sourceProof, proof.sourceProof);
+});
+
+test('withholds guest review for ambiguous membership, absent acceptance, hidden rows and partial pages', async () => {
+  const cases = [
+    { rows: [entry(1, person(alice, { Id: 901 }), guestSlot({ HasAccepted: undefined }))] },
+    { rows: [entry(1, person(alice, { Id: 901 }), guestSlot({ HasAccepted: false }))] },
+    { rows: [entry(1, person(alice, { Id: 901 }), guestSlot({ IsPrivate: true }))] },
+    { rows: [entry(1, person(alice, { Id: 901 }), guestSlot(), { HasCancellation: true })] },
+    { rows: [entry(1, person(alice, { Id: 901 }), guestSlot({ PlayerUrl: `/en/player/${otherGuest}` }))] },
+    { rows: [entry(1, person(alice, { Id: 901, PlayerUrl: `/en/player/${otherGuest}` }), guestSlot())] },
+    { rows: [guestPair(), entry(2, person(bob, { Id: 903 }), guestSlot({ Id: 904 }))] },
+    { rows: [guestPair(), entry(2, person(bob, { Id: 903 }), person(carol, { Id: 902 }))] },
+    { rows: [guestPair(), entry(1, person(bob, { Id: 903 }), guestSlot({ Id: 904, RankedinId: otherGuest, PlayerUrl: null }))] },
+    { rosterFlags: { HasNextPage: true } },
+    { rosterFlags: { TotalCount: 2 } },
+  ];
+  for (const options of cases) {
+    const { fetcher, profileReads } = guestSource(options);
+    const roster = await readRankedinHandoverRoster(providerId, { fetcher });
+    assert.equal(roster.divisions[0].rows[0].guestReviewAvailable, false);
+    const proof = await readRankedinHandoverGuestEvidence(providerId, { ...guestTarget, fetcher });
+    assert.equal(proof, null);
+    assert.deepEqual(profileReads, []);
+  }
+});
+
+test('rejects foreign, fake-status and contradictory profile aliases and an entry that changes during proof', async () => {
+  const foreignProfiles = [
+    guestProfile({ IsFake: false }),
+    guestProfile({ Id: 999 }),
+    guestProfile({ Header: { PlayerId: 902 } }),
+    guestProfile({ Header: { PlayerId: 902, RankedinId: otherGuest } }),
+    guestProfile({ Header: { PlayerId: 999, RankedinId: guest } }),
+    guestProfile({ RankedinId: otherGuest }),
+  ];
+  for (const fake of foreignProfiles) {
+    const transport = guestSource({ profile: id => Response.json(id === alice ? publicProfile(alice, 901) : fake) });
+    assert.equal(await readRankedinHandoverGuestEvidence(providerId, { ...guestTarget, fetcher: transport.fetcher }), null);
+  }
+  const absentAlias = guestSource({ profile: id => Response.json(id === alice ? publicProfile(alice, 901)
+    : guestProfile({ Header: { RankedinId: guest } })) });
+  assert.ok(await readRankedinHandoverGuestEvidence(providerId, { ...guestTarget, fetcher: absentAlias.fetcher }));
+
+  const changing = guestSource({ change: (route, _query, data, calls) => {
+    if (route === 'GetPlayersForClassAsync' && calls.filter(([name]) => name === route).length === 2) {
+      data.Participants[0].Participant.SecondPlayer = guestSlot({ RankedinId: otherGuest, PlayerUrl: null });
+    }
+    return Response.json(data);
+  } });
+  assert.equal(await readRankedinHandoverGuestEvidence(providerId, { ...guestTarget, fetcher: changing.fetcher }), null);
+  assert.deepEqual(changing.profileReads, [alice, guest]);
+  assert.equal(await readRankedinHandoverGuestEvidence(providerId, { ...guestTarget, classId: '../player', fetcher: changing.fetcher }), null);
+  assert.equal(await readRankedinHandoverGuestEvidence(providerId, { ...guestTarget, entryId: '999', fetcher: changing.fetcher }), null);
+  assert.deepEqual(changing.profileReads, [alice, guest]);
 });

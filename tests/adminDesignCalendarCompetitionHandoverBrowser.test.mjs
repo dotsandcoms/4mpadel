@@ -7,6 +7,8 @@ const fixtureUrl = 'http://calendar-handover.fixture.invalid/';
 const providerId = '9007199254741001';
 const providerUrl = 'https://www.rankedin.com/en/tournament/' + providerId;
 const reviewToken = 'd'.repeat(64);
+const guestLinkToken = '10000000-0000-4000-8000-000000000152';
+const guestRevokeToken = '10000000-0000-4000-8000-000000000153';
 
 const fixture = `
   import { createRoot } from 'react-dom/client';
@@ -25,6 +27,12 @@ const fixture = `
   if(window.mode==='imported')match.is_manual=false;
   if(window.mode==='unlinked')Object.assign(match,{rankedin_id:null,rankedin_url:null});
   let committed = null;
+  let guestLinked = window.mode==='saved-guest';
+  const guestReview = () => ({eventId:'101',providerId:'${providerId}',classId:'7001',entryId:'151',state:guestLinked?'linked':'ready',reason:null,
+    decisionId:guestLinked?'10000000-0000-4000-8000-000000000154':null,
+    reviewToken:guestLinked?'${guestRevokeToken}':'${guestLinkToken}',allowedAction:guestLinked?'revoke':'link',expiresAt:'2099-12-03T06:00:00Z',
+    evidenceKind:guestLinked?'registration_record':null,registrationId:'10000000-0000-4000-8000-000000000155',divisionName:'4M Doubles',
+    knownPlayer:{playerId:'93',name:'Fixture Solo'},guestPlayer:{playerId:'94',name:'Fixture Guest'}});
   const receipt = fields => ({ eventId: '101', eventName: match.event_name,
     startDate: match.start_date, state: 'ready', providerId: '${providerId}', reason: null,
     reviewToken: '${reviewToken}', handedOverAt: null, sourceCheck: null, ...fields });
@@ -34,7 +42,7 @@ const fixture = `
       {classId:'7001',name:'Open Doubles',divisionId:'10000000-0000-4000-8000-000000000001',divisionName:'4M Doubles',status:'mapped',teams:[
         {entryId:'150',status:'matched',sourceIssue:null,identityEvidence:'profile',players:[{providerId:'R000000001',name:'Fixture One',playerId:'91'},
           {providerId:'R000000002',name:'Fixture Two',playerId:'92'}]},
-        {entryId:'151',status:'partial_team',sourceIssue:'missing_player',players:[{providerId:'R000000003',name:'Fixture Solo',playerId:'93'},
+        {entryId:'151',status:'partial_team',sourceIssue:'missing_player',guestReviewAvailable:true,players:[{providerId:'R000000003',name:'Fixture Solo',playerId:'93'},
           {providerId:null,name:null,playerId:null}]},
       ]},
       {classId:'7002',name:'Unlinked division',divisionId:null,divisionName:null,status:'missing_division',teams:[
@@ -67,10 +75,33 @@ const fixture = `
       if(name!=='event-competition-handover'||body.eventId!=='101')throw Error('A different event escaped its exact review');
       window.calls.push(['edge-'+body.action,body]);
       if(body.action==='roster'){
-        if(window.rosterUnavailable)return {error:{context:{status:502}}};
+        if(window.rosterUnavailable||window.mode==='saved-guest')return {error:{context:{status:502}}};
         const report=reconciliation();
         if(window.foreignRoster)report.providerId='7620';
         return {data:report};
+      }
+      if(body.action==='guest_list')return {data:{eventId:'101',providerId:'${providerId}',links:guestLinked?[{
+        decisionId:'10000000-0000-4000-8000-000000000154',classId:'7001',entryId:'151',knownName:'Fixture Solo',guestName:'Fixture Guest',divisionName:'4M Doubles',
+      }]:[]}};
+      if(body.action.startsWith('guest_')){
+        if(body.entryId!=='151'||body.classId!=='7001')throw Error('Guest request used the wrong roster entry');
+        if(body.action.startsWith('guest_saved_')&&body.decisionId!=='10000000-0000-4000-8000-000000000154')throw Error('Saved guest request targeted the wrong decision');
+        if(body.action==='guest_saved_review')return {data:guestReview()};
+        if(body.action==='guest_saved_revoke'){
+          if(body.reviewToken!=='${guestRevokeToken}'||!body.evidenceKind||!body.evidenceReference)throw Error('Saved removal escaped its evidence review');
+          guestLinked=false;
+          return {data:{...guestReview(),state:'blocked',reason:'assignment_removed',allowedAction:null,reviewToken:null,expiresAt:null}};
+        }
+        if(body.action==='guest_review')return {data:guestReview()};
+        if(window.guestStale)return {error:{context:{status:409}}};
+        if(body.reviewToken!==guestReview().reviewToken)throw Error('Guest action escaped its exact review');
+        if(!body.evidenceKind||!body.evidenceReference)throw Error('Guest action omitted its evidence');
+        if(body.action==='guest_link'){
+          await new Promise(resolve=>{window.finishGuestLink=resolve;});
+          guestLinked=true;
+        }else if(body.action==='guest_revoke')guestLinked=false;
+        else throw Error('Unexpected guest action '+body.action);
+        return {data:guestReview()};
       }
       if(body.action==='review'){
         if(window.mode==='missing')return {error:{context:{status:404}}};
@@ -288,6 +319,65 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
       assert.deepEqual(await calls(page, confirmCall), []);
     });
   });
+
+  await t.test('only confirms and removes an exact guest link after an evidence review on a phone', () => withPage('admin', 320, async page => {
+    await click(page, 'Compare RankedIn roster');
+    await click(page, 'Review RankedIn guest');
+    await wait(page, '.rr-guest-pair', 'Fixture Guest');
+    assert.equal(await page.$eval('.rr-guest-body', body => body.scrollWidth <= body.clientWidth), true);
+    assert.equal(await page.$eval('.rr-guest-body a', link => new URL(link.href).searchParams.get('registration')), '10000000-0000-4000-8000-000000000155');
+    assert.equal(await page.$eval('.rr-guest-form button[type=submit]', button => button.disabled), true);
+    assert.deepEqual(await calls(page, 'edge-guest_link'), []);
+    await page.select('.rr-guest-form select', 'registration_record');
+    await page.type('.rr-guest-form input', 'person@fixture.invalid');
+    assert.equal(await page.$eval('.rr-guest-form button[type=submit]', button => button.disabled), true);
+    await page.$eval('.rr-guest-form input', input => { input.focus(); input.select(); });
+    await page.type('.rr-guest-form input', 'Entry register 1042');
+    await page.evaluate(() => { window.guestStale = true; });
+    await click(page, 'Confirm guest link');
+    await wait(page, '.rr-guest-body [role=alert]', 'review changed');
+    await page.evaluate(() => { window.guestStale = false; });
+    await click(page, 'Review again');
+    await click(page, 'Confirm guest link');
+    await page.waitForFunction(() => typeof window.finishGuestLink === 'function');
+    assert.equal(await page.$eval('.rr-dialog button[aria-label="Close Review RankedIn guest"]', button => button.disabled), true);
+    await page.evaluate(() => window.finishGuestLink());
+    await wait(page, '.rr-guest-body [role=status]', 'Guest link recorded for this tournament');
+    assert.deepEqual(await calls(page, 'edge-guest_link'), Array(2).fill({action:'guest_link',eventId:'101',classId:'7001',entryId:'151',
+      reviewToken:guestLinkToken,evidenceKind:'registration_record',evidenceReference:'Entry register 1042'}));
+    await click(page, 'Back to comparison');
+    await wait(page, '.rr-team-actions', 'Guest link recorded');
+    await page.waitForFunction(() => document.activeElement.textContent.trim() === 'Review RankedIn guest');
+    await click(page, 'Review RankedIn guest');
+    await click(page, 'Review link removal');
+    await page.select('.rr-guest-form select', 'organiser_confirmation');
+    await page.type('.rr-guest-form input', 'Correction 1043');
+    await click(page, 'Confirm link removal');
+    await wait(page, '.rr-guest-body [role=status]', 'Guest link removed from this tournament');
+    assert.deepEqual(await calls(page, 'edge-guest_revoke'), [{action:'guest_revoke',eventId:'101',classId:'7001',entryId:'151',
+      reviewToken:guestRevokeToken,evidenceKind:'organiser_confirmation',evidenceReference:'Correction 1043'}]);
+    assert.deepEqual(await calls(page, confirmCall), []);
+  }));
+
+  await t.test('saved guest removal is reachable when RankedIn no longer returns the roster', () => withPage('saved-guest', 320, async page => {
+    await click(page, 'Compare RankedIn roster');
+    await wait(page, '.rr-dialog [role=alert]', 'RankedIn roster evidence is unavailable');
+    await click(page, 'Recorded guest links');
+    await wait(page, '.rr-saved-links', 'Fixture Solo / Fixture Guest');
+    await click(page, 'Review saved link');
+    await wait(page, '.rr-guest-pair', 'Recorded guest teammate');
+    await click(page, 'Review link removal');
+    await page.select('.rr-guest-form select', 'original_event_record');
+    await page.type('.rr-guest-form input', 'Roster correction 1090');
+    await click(page, 'Confirm link removal');
+    await wait(page, '.rr-guest-body [role=status]', 'Guest link removed from this tournament');
+    await click(page, 'Back to recorded links');
+    await wait(page, '.rr-body [role=status]', 'no active saved guest links');
+    assert.deepEqual(await calls(page, 'edge-guest_saved_revoke'), [{action:'guest_saved_revoke',eventId:'101',classId:'7001',entryId:'151',
+      decisionId:'10000000-0000-4000-8000-000000000154',reviewToken:guestRevokeToken,evidenceKind:'original_event_record',evidenceReference:'Roster correction 1090'}]);
+    assert.deepEqual(await calls(page, 'edge-guest_review'), []);
+    assert.deepEqual(await calls(page, 'edge-guest_link'), []);
+  }));
 
   await t.test('calendar-only shapes and restricted workspaces expose no handover action', async () => {
     for (const mode of ['tenant', 'weekly', 'quick', 'league', 'imported']) await withPage(mode, 1280, async page => {

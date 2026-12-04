@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown, RefreshCw } from 'lucide-react';
 import { Dialog } from './PlayersWorkspace';
 import RecordLoading from './RecordLoading.jsx';
+import RosterGuestReview from './RosterGuestReview.jsx';
+import SavedRosterGuestLinks from './SavedRosterGuestLinks.jsx';
 import { loadRosterReconciliation, rosterClassLabels, rosterSourceIssueLabels, rosterTeamLabels } from './calendarRosterReconciliation.js';
 import './RosterReconciliationDialog.css';
 
@@ -10,7 +12,7 @@ const checkedDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', time
 const number = new Intl.NumberFormat('en-ZA');
 const metrics = { providerTeams: 'RankedIn entries', matched: 'Matched pairs', needsReview: 'Need review', localOnly: '4M-only pairs' };
 
-function TeamComparison({ team }) {
+function TeamComparison({ team, reviewed, onReviewGuest }) {
   const matched = team.status === 'matched';
   const players = team.players.map(player => player.name || player.providerId || 'Player identity missing');
   if (players.length === 1) players.push('Partner missing');
@@ -19,13 +21,19 @@ function TeamComparison({ team }) {
       {team.entryId && <small>RankedIn entry #{team.entryId}</small>}
       {team.identityEvidence === 'profile' && <small>RankedIn profiles checked</small>}
     </span>
-    <span className={`ap-status ap-status--${matched ? 'positive' : 'warning'}`}>
-      {rosterSourceIssueLabels[team.sourceIssue] || rosterTeamLabels[team.status]}
-    </span>
+    <div className="rr-team-actions">
+      <span className={`ap-status ap-status--${matched || reviewed ? 'positive' : 'warning'}`}>
+        {reviewed ? 'Guest link recorded' : rosterSourceIssueLabels[team.sourceIssue] || rosterTeamLabels[team.status]}
+      </span>
+      {team.guestReviewAvailable && <button type="button" className="ap-secondary"
+        onClick={event => onReviewGuest(event.currentTarget)}>Review RankedIn guest</button>}
+    </div>
   </li>;
 }
 
-function DivisionComparison({ division, filter, initiallyOpen }) {
+const guestKey = (classId, entryId) => `${classId}:${entryId}`;
+
+function DivisionComparison({ division, filter, initiallyOpen, guestLinks, openGuest }) {
   const mapped = division.status === 'mapped';
   const teams = filter === 'review' ? division.teams.filter(team => team.status !== 'matched') : division.teams;
   if (filter === 'review' && mapped && teams.length === 0) return null;
@@ -38,7 +46,8 @@ function DivisionComparison({ division, filter, initiallyOpen }) {
       <ChevronDown size={16} aria-hidden="true" />
     </summary>
     {teams.length > 0 ? <ul className="rr-teams">{teams.map((team, index) =>
-      <TeamComparison key={`${team.entryId || 'entry'}:${index}`} team={team} />)}</ul> : <p>RankedIn returned an empty roster for this class.</p>}
+      <TeamComparison key={`${team.entryId || 'entry'}:${index}`} team={team} reviewed={guestLinks[guestKey(division.classId, team.entryId)]}
+        onReviewGuest={trigger => openGuest({ classId: division.classId, entryId: team.entryId }, trigger)} />)}</ul> : <p>RankedIn returned an empty roster for this class.</p>}
   </details>;
 }
 
@@ -47,6 +56,12 @@ export default function RosterReconciliationDialog({ client, event, session, sco
   const [revision, setRevision] = useState(0);
   const [response, setResponse] = useState(null);
   const [filter, setFilter] = useState(null);
+  const [guest, setGuest] = useState(null);
+  const [guestBusy, setGuestBusy] = useState(false);
+  const [guestLinks, setGuestLinks] = useState({});
+  const [savedOpen, setSavedOpen] = useState(false);
+  const guestTrigger = useRef(null);
+  const savedTrigger = useRef(null);
   const current = response?.revision === revision && response.event === event ? response : null;
   const { report, error } = current || {};
 
@@ -69,8 +84,29 @@ export default function RosterReconciliationDialog({ client, event, session, sco
   const divisions = report?.classes.filter(division => selected === 'all' || division.status !== 'mapped'
     || division.teams.some(team => team.status !== 'matched'));
 
-  return <Dialog title="Compare RankedIn roster" kicker={event.event_name} className="rr-dialog" onClose={onClose}>
-    <div className="rr-body">
+  function openGuest(target, trigger) {
+    guestTrigger.current = trigger;
+    setGuest(target);
+  }
+
+  function closeGuest() {
+    if (guestBusy) return;
+    setGuest(null);
+    if (!savedOpen) requestAnimationFrame(() => guestTrigger.current?.focus());
+  }
+
+  function closeSavedLinks() {
+    setSavedOpen(false);
+    requestAnimationFrame(() => savedTrigger.current?.focus());
+  }
+
+  const rememberGuest = useCallback(review => {
+    setGuestLinks(previous => ({ ...previous, [guestKey(review.classId, review.entryId)]: review.state === 'linked' }));
+  }, []);
+
+  return <Dialog title={guest ? 'Review RankedIn guest' : savedOpen ? 'Recorded guest links' : 'Compare RankedIn roster'} kicker={event.event_name}
+    className="rr-dialog" busy={guestBusy} onClose={guest ? closeGuest : savedOpen ? closeSavedLinks : onClose}>
+    <div className="rr-body" hidden={Boolean(guest || savedOpen)}>
       {!current && <RecordLoading label="Comparing RankedIn and 4M entries…" detail="Checking division links and registered doubles partners." />}
       {error && <p role="alert">{error}</p>}
       {report && <>
@@ -97,16 +133,22 @@ export default function RosterReconciliationDialog({ client, event, session, sco
           <button type="button" aria-current={selected === 'all' ? 'page' : undefined} onClick={() => setFilter('all')}>All entries</button>
         </nav>
         {divisions.length ? divisions.map((division, index) => <DivisionComparison key={`${selected}:${division.classId}`}
-          division={division} filter={selected} initiallyOpen={index === 0} />)
+          division={division} filter={selected} initiallyOpen={index === 0} guestLinks={guestLinks} openGuest={openGuest} />)
           : <p role="status">{selected === 'review' ? 'The returned entries have no pair or division issues.' : 'RankedIn returned no classes.'}</p>}
       </>}
     </div>
-    <footer className="rr-footer">
+    {guest && <RosterGuestReview client={client} event={event} target={guest} expectedUserId={expectedUserId} scopeId={scopeId}
+      eventManagerHref={eventManagerHref} backLabel={savedOpen ? 'Back to recorded links' : 'Back to comparison'}
+      onBack={closeGuest} onBusyChange={setGuestBusy} onReviewed={rememberGuest} />}
+    {!guest && savedOpen && <SavedRosterGuestLinks client={client} event={event} expectedUserId={expectedUserId} scopeId={scopeId}
+      onReview={setGuest} onBack={closeSavedLinks} />}
+    {!guest && !savedOpen && <footer className="rr-footer">
       {eventManagerHref && <Link className="ap-secondary" to={`${eventManagerHref}&tab=teams`}>Open 4M teams</Link>}
       {eventManagerHref && <Link className="ap-secondary" to={`${eventManagerHref}&tab=statement`}>Check payments</Link>}
-      <button type="button" className="ap-secondary rr-refresh" disabled={!current} onClick={() => setRevision(value => value + 1)}>
+      <button type="button" className="ap-secondary" ref={savedTrigger} onClick={() => setSavedOpen(true)}>Recorded guest links</button>
+      <button type="button" className="ap-secondary rr-refresh" disabled={!current} onClick={() => { setGuestLinks({}); setRevision(value => value + 1); }}>
         <RefreshCw size={15} aria-hidden="true" /> Compare again
       </button>
-    </footer>
+    </footer>}
   </Dialog>;
 }

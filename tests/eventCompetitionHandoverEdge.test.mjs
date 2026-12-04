@@ -15,6 +15,9 @@ const confirmName = 'confirm_admin_event_competition_handover';
 const rosterSourceName = 'review_admin_event_roster_source';
 const rosterReviewName = 'review_admin_event_roster_reconciliation';
 const identityCandidatesName = 'review_admin_event_roster_identity_candidates';
+const guestReviewName = 'review_admin_event_roster_guest';
+const guestListName = 'list_admin_event_roster_guest_links';
+const savedGuestName = 'review_admin_saved_roster_guest';
 const ready = { eventId, eventName: 'Fixture Open', providerId, reviewToken, reason: null,
     startDate: '2026-12-12', state: 'ready', handedOverAt: null };
 const complete = { ...ready, reviewToken: null, state: 'complete', handedOverAt: checkedAt };
@@ -38,6 +41,9 @@ function makeFixture(overrides = {}) {
                     calls.push([name, args]);
                     if (name === rosterReviewName) return overrides.rosterResult;
                     if (name === identityCandidatesName) return overrides.candidateResult;
+                    if (name === guestReviewName) return overrides.guestResult;
+                    if (name === guestListName) return overrides.guestListResult;
+                    if (name === savedGuestName) return overrides.savedGuestResult;
                     assert.equal(name, clearanceName);
                     return overrides.clearanceResult || { data: true };
                 } };
@@ -70,6 +76,12 @@ function makeFixture(overrides = {}) {
             if (overrides.rosterThrows) throw new Error('raw private roster provider error');
             if (overrides.onReadRoster) return overrides.onReadRoster(findIdentityCandidates);
             return overrides.roster;
+        },
+        readGuest: async (id, { classId, entryId, signal }) => {
+            assert.equal(signal instanceof AbortSignal, true);
+            calls.push(['RankedIn guest', id, classId, entryId]);
+            if (overrides.guestThrows) throw new Error('raw guest source error');
+            return 'guestOfficial' in overrides ? overrides.guestOfficial : officialGuest;
         },
     });
     return { handler, calls };
@@ -256,7 +268,7 @@ const roster = {
     divisions: [{ providerClassId: classId, name: 'Open doubles', rows: [
         { providerEntryId: '931', playerA: rankedinPlayer(1), playerB: rankedinPlayer(2), matchable: true, issue: null,
             email: 'source-contact@fixture.invalid' },
-        { providerEntryId: '932', playerA: rankedinPlayer(3), playerB: null, matchable: false, issue: 'missing_player' },
+        { providerEntryId: '932', playerA: rankedinPlayer(3), playerB: null, matchable: false, issue: 'missing_player', guestReviewAvailable: true },
         { providerEntryId: '933', playerA: rankedinPlayer(4), playerB: rankedinPlayer(5), matchable: false, issue: 'unconfirmed_player' },
         { providerEntryId: '934', playerA: rankedinPlayer(6), playerB: rankedinPlayer(7), matchable: false, issue: 'duplicate_entry_id' },
         { providerEntryId: '934', playerA: rankedinPlayer(8), playerB: rankedinPlayer(9), matchable: false, issue: 'duplicate_entry_id' },
@@ -302,6 +314,8 @@ test('roster reviews published links and projects exact teams, partial slots, co
         { providerId: rankedinPlayer(1), playerId: '31', name: '4M Player 1' },
         { providerId: rankedinPlayer(2), playerId: '32', name: '4M Player 2' },
     ]);
+    assert.equal(result.classes[0].teams[1].guestReviewAvailable, true);
+    assert.equal(result.classes[0].teams[0].guestReviewAvailable, null);
     assert.doesNotMatch(JSON.stringify(result), /private|payload|providerJson|@fixture/);
     assert.deepEqual(fixture.calls, [
         ['auth'], [rosterSourceName, { p_event: eventId }], ['RankedIn roster', providerId], ['service client'],
@@ -384,7 +398,8 @@ const identityCandidate = { classId, entryId: '932', missingInternalId: identity
     candidates: [rankedinPlayer(10), rankedinPlayer(11)] };
 
 test('roster passes only exact scoped candidate hints to the live verifier and projects proven identity provenance', async () => {
-    const provedRow = { ...roster.divisions[0].rows[1], playerB: rankedinPlayer(10), issue: null, matchable: true, identityEvidence: 'profile' };
+    const provedRow = { ...roster.divisions[0].rows[1], playerB: rankedinPlayer(10), issue: null, matchable: true,
+        identityEvidence: 'profile', guestReviewAvailable: false };
     const provedRoster = { ...roster, knownPeople: 10, recoveredPeople: 1, divisions: [{ ...roster.divisions[0],
         rows: roster.divisions[0].rows.map((row, index) => index === 1 ? provedRow : row) }] };
     const result = rosterReceipt();
@@ -451,4 +466,215 @@ test('malformed, oversized, duplicate and aborted candidate requests never reach
     const response = await reviewRoster(fixture.handler);
     assert.equal(response.status, 200);
     assert.equal(fixture.calls.some(([name]) => name === identityCandidatesName), false);
+});
+
+const guestEntryId = '932';
+const guestToken = '10000000-0000-4000-8000-000000000019';
+const revocationToken = '10000000-0000-4000-8000-000000000020';
+const decisionId = '10000000-0000-4000-8000-000000000021';
+const registrationId = '10000000-0000-4000-8000-000000000022';
+const guestExpiresAt = '2026-12-04T08:02:00.000000Z';
+const officialGuest = { providerId, classId, entryId: guestEntryId, knownProviderId: rankedinPlayer(3), checkedAt,
+    sourceProof: 'f'.repeat(64), fakePlayerId: 'F000003123', privateSource: 'discarded official evidence' };
+const guestReady = { eventId, providerId, classId, entryId: guestEntryId, state: 'ready', reason: null,
+    decisionId: null, allowedAction: 'link', reviewToken: guestToken, expiresAt: guestExpiresAt, evidenceKind: null,
+    registrationId, divisionName: 'Open doubles', knownPlayer: { playerId: '33', name: '4M Player 3' },
+    guestPlayer: { playerId: '34', name: '4M Player 4' } };
+const guestLinked = { ...guestReady, state: 'linked', decisionId, allowedAction: 'revoke', reviewToken: revocationToken,
+    evidenceKind: 'organiser_confirmation' };
+
+function submitGuest(handler, action = 'guest_review', detail = {}, token = tokenFor()) {
+    return submit(handler, { action, eventId, classId, entryId: guestEntryId, ...detail }, token);
+}
+
+function guestArgs(action, reviewToken = null, evidenceKind = null, evidenceReference = null) {
+    return {
+        p_event: eventId, p_actor: operatorId, p_session_id: sessionId, p_expected_provider_id: providerId,
+        p_class_id: classId, p_entry_id: guestEntryId, p_known_provider_id: officialGuest.knownProviderId,
+        p_source_proof: officialGuest.sourceProof, p_checked_at: checkedAt, p_action: action,
+        p_review_token: reviewToken, p_evidence_kind: evidenceKind, p_evidence_reference: evidenceReference,
+    };
+}
+
+test('guest review rechecks the provider entry and projects only scoped application identities', async () => {
+    const responseData = { ...guestReady, providerEvidence: 'discarded evidence', fakePlayerId: officialGuest.fakePlayerId,
+        sourceProof: officialGuest.sourceProof, evidenceReference: 'discarded reference',
+        knownPlayer: { ...guestReady.knownPlayer, email: 'discarded@fixture.invalid' } };
+    const fixture = makeFixture({ guestResult: { data: responseData } });
+    const response = await submitGuest(fixture.handler, 'guest_review', { providerId: '99', actorId: 'forged',
+        sourceProof: 'e'.repeat(64), reviewToken: revocationToken, evidenceKind: 'organiser_confirmation', evidenceReference: 'Forged ref' });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    assert.deepEqual(await response.json(), guestReady);
+    assert.deepEqual(fixture.calls, [
+        ['auth'], [rosterSourceName, { p_event: eventId }], ['RankedIn guest', providerId, classId, guestEntryId],
+        ['service client'], [guestReviewName, guestArgs('review')],
+    ]);
+});
+
+test('guest link and revoke send a distinct action, exact UUID token and neutral evidence', async () => {
+    const link = makeFixture({ guestResult: { data: guestLinked } });
+    const linked = await submitGuest(link.handler, 'guest_link', { reviewToken: guestToken,
+        evidenceKind: 'organiser_confirmation', evidenceReference: '  Case #2026-15  ' });
+    assert.equal(linked.status, 200);
+    assert.deepEqual(await linked.json(), guestLinked);
+    assert.deepEqual(link.calls.at(-1), [guestReviewName, guestArgs('link', guestToken, 'organiser_confirmation', 'Case #2026-15')]);
+
+    const revokedState = { ...guestReady, allowedAction: null, reviewToken: null, expiresAt: null };
+    const revoke = makeFixture({ guestResult: { data: revokedState } });
+    const revoked = await submitGuest(revoke.handler, 'guest_revoke', { reviewToken: revocationToken,
+        evidenceKind: 'original_event_record', evidenceReference: 'AUDIT/TN-931' });
+    assert.equal(revoked.status, 200);
+    assert.deepEqual(await revoked.json(), revokedState);
+    assert.deepEqual(revoke.calls.at(-1), [guestReviewName, guestArgs('revoke', revocationToken, 'original_event_record', 'AUDIT/TN-931')]);
+});
+
+test('guest review supports a fresh revoke-only token for a changed active decision', async () => {
+    const stale = { ...guestLinked, state: 'blocked', reason: 'assignment_changed', registrationId: null,
+        knownPlayer: null, guestPlayer: null };
+    const fixture = makeFixture({ guestResult: { data: stale } });
+    const response = await submitGuest(fixture.handler);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), stale);
+});
+
+test('guest write rejects malformed scopes, absent evidence, URLs and contact details before any RPC', async () => {
+    const fixture = makeFixture();
+    for (const [action, detail] of [
+        ['guest_review', { entryId: Number(guestEntryId) }], ['guest_review', { classId: '0' }],
+        ['guest_link', { reviewToken, evidenceKind: 'registration_record', evidenceReference: 'Review 2026' }],
+        ['guest_revoke', { reviewToken: revocationToken }],
+        ['guest_link', { reviewToken: guestToken, evidenceKind: 'unverified', evidenceReference: 'Review 2026' }],
+        ...['https://fixture.invalid', 'mailto:someone', '0265550123', 'Ref +27123123123', 'user@fixture.invalid', 'X'.repeat(121)].map(evidenceReference =>
+            ['guest_revoke', { reviewToken: revocationToken, evidenceKind: 'registration_record', evidenceReference }]),
+    ]) {
+        const response = await submitGuest(fixture.handler, action, detail);
+        assert.equal(response.status, 400);
+        assert.deepEqual(await response.json(), { code: 'invalid_request' });
+    }
+    assert.deepEqual(fixture.calls, []);
+});
+
+test('guest flow confirms current approval before requesting a provider proof, and unavailable proofs never reach the mutation RPC', async () => {
+    const unsigned = makeFixture();
+    assert.equal((await submitGuest(unsigned.handler, 'guest_review', {}, '')).status, 401);
+    assert.deepEqual(unsigned.calls, []);
+    const unauthorized = makeFixture({ rosterSourceResult: { error: { code: '42501' } } });
+    const denied = await submitGuest(unauthorized.handler);
+    assert.equal(denied.status, 403);
+    assert.deepEqual(unauthorized.calls, [['auth'], [rosterSourceName, { p_event: eventId }]]);
+
+    for (const options of [
+        { guestOfficial: null }, { guestThrows: true }, { guestOfficial: { ...officialGuest, entryId: '933' } },
+        { guestOfficial: { ...officialGuest, providerId: '99' } }, { guestOfficial: { ...officialGuest, classId: '1' } },
+        { guestOfficial: { ...officialGuest, sourceProof: 'unknown' } }, { guestOfficial: { ...officialGuest, checkedAt: 'Yesterday' } },
+        { guestOfficial: { ...officialGuest, knownProviderId: 'R000000000' } },
+    ]) {
+        const fixture = makeFixture(options);
+        const response = await submitGuest(fixture.handler, 'guest_link', { reviewToken: guestToken,
+            evidenceKind: 'registration_record', evidenceReference: 'REG.932' });
+        assert.equal(response.status, 502);
+        assert.deepEqual(await response.json(), { code: 'guest_source_unavailable' });
+        assert.deepEqual(fixture.calls, [['auth'], [rosterSourceName, { p_event: eventId }], ['RankedIn guest', providerId, classId, guestEntryId]]);
+    }
+});
+
+test('guest operation rejects expired or foreign reviews and post-action outcomes inconsistent with the reviewed write', async () => {
+    for (const [guestResult, status, code] of [
+        [{ error: { code: '40001', message: 'Expired private evidence' } }, 409, 'guest_source_changed'],
+        [{ error: { code: '42501', message: 'Expired platform session' } }, 403, 'not_authorized'],
+        [{ data: { ...guestLinked, entryId: '1' } }, 503, 'guest_review_unavailable'],
+        [{ data: { ...guestLinked, classId: '1' } }, 503, 'guest_review_unavailable'],
+        [{ data: guestReady }, 503, 'guest_review_unavailable'],
+    ]) {
+        const fixture = makeFixture({ guestResult });
+        const response = await submitGuest(fixture.handler, 'guest_link', { reviewToken: guestToken,
+            evidenceKind: 'registration_record', evidenceReference: 'REG.932' });
+        assert.equal(response.status, status);
+        assert.deepEqual(await response.json(), { code });
+    }
+});
+
+const recordedGuest = { decisionId, classId, entryId: guestEntryId, knownName: '4M Player 3', guestName: '4M Player 4', divisionName: 'Open doubles' };
+const guestList = { eventId, providerId, links: [recordedGuest] };
+const guestScope = { p_event: eventId, p_actor: operatorId, p_session_id: sessionId, p_expected_provider_id: providerId };
+const guestRemoved = { ...guestLinked, state: 'blocked', reason: 'assignment_removed', decisionId: null, evidenceKind: null,
+    allowedAction: null, reviewToken: null, expiresAt: null };
+
+function savedGuestArgs(action, reviewToken = null, evidenceKind = null, evidenceReference = null) {
+    return { ...guestScope, p_decision_id: decisionId, p_action: action, p_review_token: reviewToken,
+        p_evidence_kind: evidenceKind, p_evidence_reference: evidenceReference };
+}
+
+test('recorded guest links load without contacting RankedIn and strip private decision details', async () => {
+    const fixture = makeFixture({ sourceThrows: true, rosterThrows: true, guestThrows: true,
+        guestListResult: { data: { ...guestList, auditSecret: 'discarded', links: [{ ...recordedGuest,
+            email: 'removed@fixture.invalid', originalProof: officialGuest.sourceProof, fakeId: officialGuest.fakePlayerId }] } } });
+    const response = await submitGuest(fixture.handler, 'guest_list', { providerId: '31', actorId: 'forged', evidenceReference: 'Ignore' });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    assert.deepEqual(await response.json(), guestList);
+    assert.deepEqual(fixture.calls, [['auth'], [rosterSourceName, { p_event: eventId }], ['service client'], [guestListName, guestScope]]);
+});
+
+test('saved guest review and revoke preserve exact slot binding even when the public entry is gone', async () => {
+    for (const [action, detail, receipt, args] of [
+        ['guest_saved_review', { decisionId, reviewToken: guestToken, evidenceKind: 'registration_record', evidenceReference: 'Ignore me' },
+            guestLinked, savedGuestArgs('review')],
+        ['guest_saved_revoke', { decisionId, reviewToken: revocationToken, evidenceKind: 'registration_record', evidenceReference: '  REG/932  ' },
+            guestRemoved, savedGuestArgs('revoke', revocationToken, 'registration_record', 'REG/932')],
+    ]) {
+        const fixture = makeFixture({ guestOfficial: null, guestThrows: true, guestListResult: { data: guestList },
+            savedGuestResult: { data: { ...receipt, evidenceReference: 'private audit', fakePlayerId: officialGuest.fakePlayerId } } });
+        const response = await submitGuest(fixture.handler, action, detail);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), receipt);
+        assert.deepEqual(fixture.calls, [
+            ['auth'], [rosterSourceName, { p_event: eventId }], ['service client'], [guestListName, guestScope], [savedGuestName, args],
+        ]);
+    }
+});
+
+test('a stale or foreign saved guest tuple cannot reach the saved review or revoke RPC', async () => {
+    for (const [detail, sourceList] of [
+        [{ decisionId, classId: '27' }, guestList],
+        [{ decisionId, entryId: '933' }, guestList],
+        [{ decisionId: guestToken }, guestList],
+        [{ decisionId }, { ...guestList, links: [] }],
+    ]) {
+        const fixture = makeFixture({ guestListResult: { data: sourceList } });
+        const response = await submitGuest(fixture.handler, 'guest_saved_revoke', { reviewToken: revocationToken,
+            evidenceKind: 'registration_record', evidenceReference: 'REG/932', ...detail });
+        assert.equal(response.status, 409);
+        assert.deepEqual(await response.json(), { code: 'guest_source_changed' });
+        assert.equal(fixture.calls.at(-1)[0], guestListName);
+    }
+});
+
+test('saved guest operations verify operator and source, and reject malformed or cross-event saved data', async () => {
+    const unauthenticated = makeFixture();
+    assert.equal((await submitGuest(unauthenticated.handler, 'guest_list', {}, '')).status, 401);
+    assert.equal((await submitGuest(unauthenticated.handler, 'guest_saved_review', { decisionId: '12' })).status, 400);
+    assert.equal((await submitGuest(unauthenticated.handler, 'guest_saved_revoke', { decisionId })).status, 400);
+    assert.deepEqual(unauthenticated.calls, []);
+    for (const [overrides, status, code] of [
+        [{ rosterSourceResult: { error: { code: '42501' } } }, 403, 'not_authorized'],
+        [{ rosterSourceResult: { error: { code: '40001' } } }, 409, 'guest_source_changed'],
+        [{ guestListResult: { data: { ...guestList, eventId: '10' } } }, 503, 'guest_review_unavailable'],
+        [{ guestListResult: { data: { ...guestList, links: [recordedGuest, recordedGuest] } } }, 503, 'guest_review_unavailable'],
+        [{ guestListResult: { data: guestList }, savedGuestResult: { error: { code: '40001', message: 'Expired private token' } } },
+            409, 'guest_source_changed'],
+        [{ guestListResult: { data: guestList }, savedGuestResult: { error: { code: '42501', message: 'Expired platform session' } } },
+            403, 'not_authorized'],
+        [{ guestListResult: { data: guestList }, savedGuestResult: { data: { ...guestRemoved, classId: '500' } } },
+            503, 'guest_review_unavailable'],
+        [{ guestListResult: { data: guestList }, savedGuestResult: { data: guestLinked } }, 503, 'guest_review_unavailable'],
+    ]) {
+        const fixture = makeFixture(overrides);
+        const response = await submitGuest(fixture.handler, 'guest_saved_revoke', { decisionId, reviewToken: revocationToken,
+            evidenceKind: 'organiser_confirmation', evidenceReference: 'AUDIT/TN-932' });
+        assert.equal(response.status, status);
+        assert.deepEqual(await response.json(), { code });
+        assert.equal(fixture.calls.some(([name]) => name.startsWith('RankedIn')), false);
+    }
 });

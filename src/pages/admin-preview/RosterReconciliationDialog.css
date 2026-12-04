@@ -22,6 +22,19 @@
 .rr-team { grid-template-columns: minmax(0, 1fr) auto; border-top: 1px solid var(--ap-line); }
 .rr-footer { flex-shrink: 0; padding: 12px 24px; border-top: 1px solid var(--ap-line); }
 .rr-refresh { margin-inline-start: auto; }
+.rr-team-actions, .rr-guest-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.rr-team-actions { justify-content: end; }
+.rr-guest-body, .rr-guest-form { display: grid; align-content: start; gap: 12px; }
+.rr-saved-links { border: 1px solid var(--ap-line); border-radius: 6px; }
+.rr-saved-links .rr-team:first-child { border-top: 0; }
+.rr-guest-body h3, .rr-guest-pair { margin: 0; }
+.rr-guest-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; padding: 12px; border: 1px solid var(--ap-line); border-radius: 6px; }
+.rr-guest-pair dt { color: var(--ap-muted); font-size: 12px; }
+.rr-guest-pair dd { margin: 3px 0 0; font-weight: 650; overflow-wrap: anywhere; }
+.rr-guest-form { border-top: 1px solid var(--ap-line); padding-top: 12px; }
+.rr-guest-form label { display: grid; gap: 5px; min-width: 0; font-size: 13px; font-weight: 650; }
+.rr-dialog .rr-guest-form :is(input, select) { min-width: 0; max-width: 100%; min-height: 38px; font-size: 13px; }
+.rr-guest-actions { justify-content: end; }
 
 @media (max-width: 540px) {
   .rr-body, .rr-footer { padding-inline: 14px; }
@@ -29,5 +42,7 @@
   .rr-division > summary { grid-template-columns: minmax(0, 1fr) 16px; }
   .rr-division > summary > svg { grid-area: 1 / 2; }
   .rr-team { grid-template-columns: minmax(0, 1fr); }
+  .rr-team-actions { justify-content: start; }
+  .rr-guest-pair { grid-template-columns: minmax(0, 1fr); }
   .rr-refresh { margin-inline-start: 0; }
 }

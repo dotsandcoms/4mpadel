@@ -253,13 +253,21 @@ function publicPlayerId(value) {
     ? value.toUpperCase() : null;
 }
 
+function guestPlayerId(value) {
+  return typeof value === 'string' && /^F\d{9}$/i.test(value) && value.toUpperCase() !== 'F000000000'
+    ? value.toUpperCase() : null;
+}
+
 function normalizePlayer(side) {
   const explicit = publicPlayerId(side?.RankedinId);
+  const guestId = guestPlayerId(side?.RankedinId);
   const profileUrl = typeof side?.PlayerUrl === 'string' ? side.PlayerUrl : '';
-  const route = profileUrl.match(/^(?:https:\/\/(?:www\.)?rankedin\.com)?\/(?:[a-z-]+\/)?player\/(R\d{9})(?=[/?#]|$)/i);
+  const route = profileUrl.match(/^(?:https:\/\/(?:www\.)?rankedin\.com)?\/(?:[a-z-]+\/)?player\/([RF]\d{9})(?=[/?#]|$)/i);
   const linked = publicPlayerId(route?.[1]);
   const conflict = Boolean(explicit && linked && explicit !== linked);
-  return { id: conflict ? null : explicit ?? linked, conflict };
+  const linkedGuest = guestPlayerId(route?.[1]);
+  const confirmedGuest = guestId && (!route || linkedGuest === guestId) ? guestId : null;
+  return { id: conflict ? null : explicit ?? linked, conflict, guestId, confirmedGuest, registeredAliasConflict: Boolean(explicit && linkedGuest) };
 }
 
 const hiddenRosterRecord = row => row?.IsPublished === false || row?.IsVisible === false || row?.IsHidden === true
@@ -293,7 +301,11 @@ function normalizedRosterRow(source, providerId, classId) {
   else if (sides.some(side => side?.HasAccepted === false)) issue = 'unconfirmed_player';
   const identityEligible = Boolean(exactId(team.TournamentPlayerId) || exactId(team.EventParticipantId))
     && ![source, team, ...sides].some(hiddenRosterRecord);
-  return { providerEntryId, playerA: first.id, playerB: second.id, issue, internalIds, identityEligible };
+  const guestIds = [first.guestId, second.guestId];
+  const acceptedPair = sides.length === 2 && sides.every(side => side?.HasAccepted === true)
+    && !first.registeredAliasConflict && !second.registeredAliasConflict && !(namedSlots && Object.hasOwn(team, 'Players'));
+  const acceptedGuests = acceptedPair ? [first.confirmedGuest, second.confirmedGuest] : [];
+  return { providerEntryId, playerA: first.id, playerB: second.id, issue, internalIds, identityEligible, guestIds, acceptedGuests };
 }
 
 function optionalRosterCount(payload) {
@@ -345,10 +357,12 @@ function normalizedRosterDivision(roster, providerId, classId, name) {
   const classAcceptsIdentities = !hiddenRosterRecord(roster)
     && roster.HasNotConfirmedParticipants === false && roster.HasInvalidLicenseParticipants === false
     && !(first.length && second?.length);
-  const complete = reportedRows === rows.length
-    && ['HasMore', 'hasMore', 'HasNextPage', 'hasNextPage'].every(key => !Object.hasOwn(roster, key) || roster[key] === false)
+  const pagingClear = ['HasMore', 'hasMore', 'HasNextPage', 'hasNextPage'].every(key => !Object.hasOwn(roster, key) || roster[key] === false);
+  const complete = reportedRows === rows.length && pagingClear
     && roster.HasNotConfirmedParticipants === false && roster.HasInvalidLicenseParticipants === false;
-  return { complete, classAcceptsIdentities, division: { providerClassId: classId, name, reportedRows, rows } };
+  const classAcceptsGuests = classAcceptsIdentities && pagingClear && (reportedRows === null || reportedRows === rows.length)
+    && rows.every(row => row.issue !== 'invalid_row');
+  return { complete, classAcceptsIdentities, classAcceptsGuests, division: { providerClassId: classId, name, reportedRows, rows } };
 }
 
 async function readRosterContext(get, providerId) {
@@ -365,28 +379,39 @@ async function readRosterContext(get, providerId) {
   return { divisions, rosterClasses, people: reportedPeople(summary) };
 }
 
-function unresolvedSlots(normalized) {
-  const selected = [];
-  for (const { classAcceptsIdentities, division } of normalized) {
-    if (!classAcceptsIdentities) continue;
-    const internals = new Map();
-    for (const row of division.rows) {
-      for (const id of row.internalIds ?? []) {
-        if (id) internals.set(id, (internals.get(id) ?? 0) + 1);
-      }
-    }
-    for (const row of division.rows) {
-      if (row.issue !== 'missing_player' || !row.identityEligible || Boolean(row.playerA) === Boolean(row.playerB)
-          || !row.internalIds.every(id => id && internals.get(id) === 1)) continue;
-      const missingSide = row.playerA ? 'playerB' : 'playerA';
-      const [knownInternalId, missingInternalId] = row.playerA ? row.internalIds : [...row.internalIds].reverse();
-      const slot = { classId: division.providerClassId, entryId: row.providerEntryId,
-        knownProviderId: row.playerA || row.playerB, missingInternalId };
-      selected.push({ slot, row, knownInternalId, missingSide });
-      if (selected.length === maxIdentityRows) return selected;
+function identityCounts(rows, key) {
+  const counts = new Map();
+  for (const row of rows) {
+    for (const id of row[key] ?? []) {
+      if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
     }
   }
+  return counts;
+}
+
+function unresolvedDivisionSlots({ classAcceptsIdentities, division }) {
+  if (!classAcceptsIdentities) return [];
+  const internals = identityCounts(division.rows, 'internalIds');
+  const selected = [];
+  for (const row of division.rows) {
+    if (row.issue !== 'missing_player' || !row.identityEligible || Boolean(row.playerA) === Boolean(row.playerB)
+        || !row.internalIds.every(id => id && internals.get(id) === 1)) continue;
+    const missingSide = row.playerA ? 'playerB' : 'playerA';
+    const [knownInternalId, missingInternalId] = row.playerA ? row.internalIds : [...row.internalIds].reverse();
+    const slot = { classId: division.providerClassId, entryId: row.providerEntryId,
+      knownProviderId: row.playerA || row.playerB, missingInternalId };
+    selected.push({ slot, row, knownInternalId, missingSide });
+  }
   return selected;
+}
+
+function guestDivisionSlots(snapshot) {
+  if (!snapshot.classAcceptsGuests) return [];
+  const guests = identityCounts(snapshot.division.rows, 'guestIds');
+  return unresolvedDivisionSlots(snapshot).flatMap(entry => {
+    const guestId = entry.row.acceptedGuests[entry.missingSide === 'playerA' ? 0 : 1];
+    return guestId && guests.get(guestId) === 1 ? [{ ...entry, guestId }] : [];
+  });
 }
 
 function candidateRowsValid(response, slots) {
@@ -448,7 +473,7 @@ function applyIdentityProofs(normalized, proofs) {
 
 async function recoverRosterIdentities(normalized, checkedAt, fetcher, signal, findIdentityCandidates) {
   if (typeof findIdentityCandidates !== 'function') return 0;
-  const selected = unresolvedSlots(normalized);
+  const selected = normalized.flatMap(unresolvedDivisionSlots).slice(0, maxIdentityRows);
   if (!selected.length) return 0;
   const timeout = AbortSignal.timeout(identityTimeoutMs);
   const recoverySignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -530,12 +555,66 @@ export async function readRankedinHandoverRoster(providerId, { fetcher = fetch, 
     const knownPeople = new Set(rows.flatMap(row => [row.playerA, row.playerB]).filter(Boolean)).size;
     const coverage = knownPeople === people && normalized.every(item => item.complete && item.division.rows.every(row => row.matchable))
       ? 'verified' : 'limited';
-    const divisions = normalized.map(({ division }) => ({ ...division, rows: division.rows.map(row => ({
-      providerEntryId: row.providerEntryId, playerA: row.playerA, playerB: row.playerB, matchable: row.matchable, issue: row.issue,
-      identityEvidence: row.identityEvidence ?? null,
-    })) }));
+    const divisions = normalized.map(snapshot => {
+      const guests = new Set(guestDivisionSlots(snapshot).map(entry => entry.row));
+      return { ...snapshot.division, rows: snapshot.division.rows.map(row => ({
+        providerEntryId: row.providerEntryId, playerA: row.playerA, playerB: row.playerB, matchable: row.matchable, issue: row.issue,
+        identityEvidence: row.identityEvidence ?? null, guestReviewAvailable: guests.has(row),
+      })) };
+    });
     return { providerId, checkedAt, state: 'ready', reason: null, reportedPeople: people, knownPeople, recoveredPeople, coverage, divisions };
   } catch (error) {
     return unavailable(error instanceof EvidenceIssue ? error.reason : 'source_unavailable');
+  }
+}
+
+function verifiedGuestInternalId(profile, guestId) {
+  if (profile?.IsFake !== true) return null;
+  const id = exactId(profile.Id);
+  if (!id) return null;
+  // Guest responses use zero for the inapplicable registered-profile ID.
+  const numericAliases = [profile.PlayerId, profile.Header?.PlayerId].filter(value => value != null && value !== 0 && value !== '0');
+  const aliases = [profile.RankedinId, profile.RankedInId, profile.Header?.RankedinId, profile.Header?.RankedInId]
+    .filter(value => value != null && value !== '');
+  return aliases.length && aliases.every(value => guestPlayerId(value) === guestId) && numericAliases.every(value => exactId(value) === id)
+    ? id : null;
+}
+
+async function readScopedGuest(get, providerId, classId, entryId) {
+  const { divisions } = await readRosterContext(get, providerId);
+  const sourceClass = divisions.get(classId);
+  if (!sourceClass) return null;
+  const roster = await readClassRosterFeed(get, providerId, classId, sourceClass);
+  const snapshot = normalizedRosterDivision(roster, providerId, classId, '');
+  return guestDivisionSlots(snapshot).find(({ slot }) => slot.entryId === entryId) ?? null;
+}
+
+function guestProofInput(providerId, { slot, knownInternalId, missingSide, guestId }) {
+  return JSON.stringify(['rankedin-guest-pair-v1', providerId, slot.classId, slot.entryId, missingSide,
+    slot.knownProviderId, knownInternalId, guestId, slot.missingInternalId]);
+}
+
+/** Fresh public proof for one exact provider guest slot. The guest identifiers stay in the source layer. */
+export async function readRankedinHandoverGuestEvidence(providerId, { classId, entryId, fetcher = fetch, signal } = {}) {
+  if ([providerId, classId, entryId].some(id => typeof id !== 'string' || !exactId(id))) return null;
+  try {
+    return await withRankedinSource(fetcher, signal, async get => {
+      const guest = await readScopedGuest(get, providerId, classId, entryId);
+      if (!guest) return null;
+      const { slot, guestId, knownInternalId } = guest;
+      const profile = id => get('../player/playerprofileinfoasync', { rankedinId: id, language: 'en' });
+      const [known, fake] = await Promise.all([profile(slot.knownProviderId), profile(guestId)]);
+      if (verifiedProfileInternalId(known, slot.knownProviderId) !== knownInternalId
+          || verifiedGuestInternalId(fake, guestId) !== slot.missingInternalId) return null;
+
+      const proof = guestProofInput(providerId, guest);
+      const latest = await readScopedGuest(get, providerId, classId, entryId);
+      if (!latest || guestProofInput(providerId, latest) !== proof) return null;
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(proof));
+      const sourceProof = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      return { providerId, classId, entryId, knownProviderId: slot.knownProviderId, sourceProof, checkedAt: new Date().toISOString() };
+    });
+  } catch {
+    return null;
   }
 }

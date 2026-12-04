@@ -258,6 +258,8 @@ Read-only checks on 4 December matched 84 of 99 RankedIn entries to 4M pairs for
 
 The profile check found no usable canonical candidate for 17 single-missing slots across those events. Eight Nationals slots and seven EPIC slots have a unique saved 4M teammate without a canonical RankedIn ID. Three sampled EPIC profiles were verified as RankedIn guest records for those exact roster slots. Those guest links need a separate reviewed assignment.
 
+Use **Review RankedIn guest** against an eligible row to verify the provider guest and inspect the exact registered 4M pair. An administrator records the evidence type and reference to link that guest assignment. Each link rechecks the official source, the registered pair and the administrator session, and applies to that tournament, class and entry. **Recorded guest links** lets an administrator review and remove a saved assignment when the original provider row is unavailable. The audit keeps the original link and its removal as separate decisions. Tournament handover and payment verification still use their own checks.
+
 ## Organiser cancellation
 
 Approved organisation owners and admins can open Event Manager → Event options and review cancellation of their 4M event or one exact division. Reopening the review is required if the chosen division or staff authority changes. The cancellation closes the relevant entry scope before processing withdrawals or refunds and records an interrupted cancellation for administrator follow-up. Paystack settlement and cash or EFT follow-up are reported separately from the event or division status.

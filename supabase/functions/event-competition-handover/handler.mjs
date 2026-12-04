@@ -18,6 +18,11 @@ const teamStatuses = new Set(['matched', 'invalid_class_link', 'partial_team', '
     'ambiguous_player_identity', 'duplicate_provider_entry', 'missing_native_pair', 'conflicting_native_pair']);
 const rosterIssues = new Set(['invalid_row', 'withdrawn', 'missing_entry_id', 'missing_player',
     'conflicting_player_link', 'duplicate_membership', 'duplicate_entry_id', 'unconfirmed_player']);
+const guestActions = { guest_review: 'review', guest_link: 'link', guest_revoke: 'revoke' };
+const savedGuestActions = { guest_saved_review: 'review', guest_saved_revoke: 'revoke' };
+const guestKinds = new Set(['registration_record', 'organiser_confirmation', 'original_event_record']);
+const guestStates = new Set(['ready', 'linked', 'blocked']);
+const guestReasons = new Set(['division_unavailable', 'local_pair_unavailable', 'assignment_changed', 'player_already_assigned']);
 const providerPlayerId = value => typeof value === 'string' && /^R[0-9]{9}$/.test(value);
 const possibleIdentity = value => providerPlayerId(value) && value !== 'R000000000';
 const maxIdentitySlots = 16;
@@ -31,6 +36,10 @@ const changed = () => json(409, { code: 'review_changed' });
 const rosterUnavailable = () => json(503, { code: 'roster_review_unavailable' });
 const rosterSourceUnavailable = () => json(502, { code: 'roster_source_unavailable' });
 const rosterChanged = () => json(409, { code: 'roster_source_changed' });
+const guestUnavailable = () => json(503, { code: 'guest_review_unavailable' });
+const guestSourceUnavailable = () => json(502, { code: 'guest_source_unavailable' });
+const guestChanged = () => json(409, { code: 'guest_source_changed' });
+const invalidRequest = () => json(400, { code: 'invalid_request' });
 
 // Auth must verify this exact bearer before its signed session claim is used.
 function sessionId(token, actorId) {
@@ -57,12 +66,28 @@ async function readRequest(request) {
         },
     }));
     const value = await new Response(body).json().catch(() => null);
-    if (!value || !exactId(value.eventId)) return null;
-    if (['review', 'roster'].includes(value.action)) return { action: value.action, eventId: value.eventId };
+    if (typeof value?.action !== 'string' || !exactId(value.eventId)) return null;
+    if (['review', 'roster', 'guest_list'].includes(value.action)) return { action: value.action, eventId: value.eventId };
     if (value.action === 'confirm' && reviewHash(value.reviewToken)) {
         return { action: 'confirm', eventId: value.eventId, reviewToken: value.reviewToken };
     }
+    const savedGuest = Object.hasOwn(savedGuestActions, value.action);
+    if ((Object.hasOwn(guestActions, value.action) || savedGuest) && exactId(value.classId) && exactId(value.entryId)) {
+        const { action, eventId, classId, entryId, decisionId, reviewToken, evidenceKind } = value;
+        if (savedGuest && !uuid(decisionId)) return null;
+        const target = { action, eventId, classId, entryId, ...(savedGuest ? { decisionId: decisionId.toLowerCase() } : {}) };
+        if (action === 'guest_review' || action === 'guest_saved_review') return target;
+        const evidenceReference = typeof value.evidenceReference === 'string' ? value.evidenceReference.trim() : '';
+        if (uuid(reviewToken) && guestKinds.has(evidenceKind) && validGuestReference(evidenceReference)) {
+            return { ...target, reviewToken: reviewToken.toLowerCase(), evidenceKind, evidenceReference };
+        }
+    }
     return null;
+}
+
+function validGuestReference(reference) {
+    return /^[A-Za-z0-9][A-Za-z0-9 ._:/#-]{3,119}$/.test(reference) && !reference.includes('://')
+        && !/(?:tel|mailto):/i.test(reference) && !/^[0-9][0-9 .-]{6,}$/.test(reference);
 }
 
 function projectReview(data, exactEvent) {
@@ -89,11 +114,16 @@ async function checkSource(readEvidence, providerId, signal) {
     return { state: 'unavailable', reason: 'source_unavailable', providerId, checkedAt: new Date().toISOString() };
 }
 
-function rpcError(error, roster = false) {
+function rpcError(error, operation = 'handover') {
     if (error?.code === '42501') return json(403, { code: 'not_authorized' });
     if (['PGRST301', 'PGRST303'].includes(error?.code)) return signInRequired();
-    if (error?.code === '40001') return roster ? rosterChanged() : changed();
-    return roster ? rosterUnavailable() : unavailable();
+    if (operation === 'guest') {
+        if (['40001', '23505'].includes(error?.code)) return guestChanged();
+        if (error?.code === '22023') return invalidRequest();
+        return guestUnavailable();
+    }
+    if (operation === 'roster') return error?.code === '40001' ? rosterChanged() : rosterUnavailable();
+    return error?.code === '40001' ? changed() : unavailable();
 }
 
 function rosterInput(source, exactProvider) {
@@ -135,13 +165,17 @@ function rosterInput(source, exactProvider) {
             const reviewedEntryId = canCompareEntry ? entryId : null;
             const sourceIssue = rosterIssues.has(row?.issue) ? row.issue : null;
             const identityEvidence = row?.identityEvidence ?? null;
+            const guestReviewAvailable = row?.guestReviewAvailable ?? null;
+            if ((guestReviewAvailable !== null && typeof guestReviewAvailable !== 'boolean')
+                || (guestReviewAvailable && (!reviewedEntryId || identityEvidence || sourceIssue !== 'missing_player'
+                    || possibleIdentity(first) === possibleIdentity(second)))) return null;
             if (identityEvidence !== null) {
                 if (identityEvidence !== 'profile' || row.matchable !== true || row.issue != null || !reviewedEntryId
                     || !possibleIdentity(first) || !possibleIdentity(second) || first === second) return null;
                 recoveredRows++;
             }
             teams.push({ entryId: reviewedEntryId, players: [{ providerId: first, name: null }, { providerId: second, name: null }] });
-            evidence.push({ sourceIssue, identityEvidence });
+            evidence.push({ sourceIssue, identityEvidence, guestReviewAvailable });
         }
         classes.push({ classId, name: division.name, teams });
         rowEvidence.push(evidence);
@@ -225,7 +259,7 @@ async function rosterIdentityCandidates({ service, context, slots, checkedAt, si
 
 async function reviewRoster({ actor, actorId, session, eventId, signal, readRoster, serviceClient }) {
     const { data: source, error } = await actor.rpc('review_admin_event_roster_source', { p_event: eventId });
-    if (error) return rpcError(error, true);
+    if (error) return rpcError(error, 'roster');
     if (source?.eventId !== eventId || !exactId(source.providerId)) return rosterUnavailable();
     const context = { p_event: eventId, p_actor: actorId, p_session_id: session, p_expected_provider_id: source.providerId };
     let client;
@@ -240,12 +274,106 @@ async function reviewRoster({ actor, actorId, session, eventId, signal, readRost
     const { data: result, error: reconciliationError } = await service().rpc('review_admin_event_roster_reconciliation', {
         ...context, p_checked_at: input.checkedAt, p_classes: input.classes,
     });
-    if (reconciliationError) return rpcError(reconciliationError, true);
+    if (reconciliationError) return rpcError(reconciliationError, 'roster');
     const review = projectRoster(result, eventId, source.providerId, input);
     return review ? json(200, review) : rosterUnavailable();
 }
 
-export function createCompetitionHandoverHandler({ createClient, url, key, serviceKey, readEvidence, readRoster }) {
+function guestPlayer(value) {
+    if (value === null) return null;
+    if (!exactId(value?.playerId) || typeof value.name !== 'string' || !value.name.trim()) return undefined;
+    return { playerId: value.playerId, name: value.name };
+}
+
+function projectGuest(data, { eventId, classId, entryId, action, decisionId: expectedDecisionId }, providerId) {
+    if (data?.eventId !== eventId || data.providerId !== providerId || data.classId !== classId || data.entryId !== entryId) return null;
+    const { state, reason, decisionId, allowedAction, reviewToken, expiresAt, evidenceKind, registrationId, divisionName } = data;
+    const knownPlayer = guestPlayer(data.knownPlayer);
+    const resolvedGuest = guestPlayer(data.guestPlayer);
+    const allowedReason = action === 'guest_saved_revoke' ? reason === 'assignment_removed' : guestReasons.has(reason);
+    if (!guestStates.has(state) || (state === 'blocked' ? !allowedReason : reason !== null)
+        || (decisionId !== null && !uuid(decisionId)) || (evidenceKind !== null && !guestKinds.has(evidenceKind))
+        || ((decisionId === null) !== (evidenceKind === null)) || (registrationId !== null && !uuid(registrationId))
+        || ![null, 'link', 'revoke'].includes(allowedAction) || ((reviewToken === null) !== (allowedAction === null))
+        || (allowedAction === 'link' && state !== 'ready') || (allowedAction === 'revoke' && !decisionId)
+        || (reviewToken === null ? expiresAt !== null : !uuid(reviewToken) || !timestamp(expiresAt))
+        || (divisionName !== null && typeof divisionName !== 'string') || knownPlayer === undefined || resolvedGuest === undefined
+        || (knownPlayer && resolvedGuest && knownPlayer.playerId === resolvedGuest.playerId)
+        || (state !== 'blocked' && (!registrationId || !knownPlayer || !resolvedGuest || !divisionName))
+        || (state === 'ready' && decisionId) || (state === 'linked' && !decisionId)
+        || (action === 'guest_link' && state !== 'linked') || (action === 'guest_revoke' && decisionId)
+        || (action === 'guest_saved_review' && (state !== 'linked' || allowedAction !== 'revoke' || decisionId !== expectedDecisionId))
+        || (action === 'guest_saved_revoke' && (state !== 'blocked' || decisionId !== null || allowedAction !== null))) return null;
+    return { eventId, providerId, classId, entryId, state, reason, decisionId, allowedAction, reviewToken, expiresAt, evidenceKind,
+        registrationId, divisionName, knownPlayer, guestPlayer: resolvedGuest };
+}
+
+function projectSavedGuestLinks(data, eventId, providerId) {
+    if (data?.eventId !== eventId || data.providerId !== providerId || !Array.isArray(data.links)) return null;
+    const links = [];
+    const ids = new Set();
+    const entries = new Set();
+    for (const row of data.links) {
+        const { decisionId, classId, entryId, knownName, guestName, divisionName } = row || {};
+        const entry = `${classId}:${entryId}`;
+        if (!uuid(decisionId) || ids.has(decisionId) || !exactId(classId) || !exactId(entryId) || entries.has(entry)
+            || [knownName, guestName, divisionName].some(name => typeof name !== 'string' || !name.trim())) return null;
+        ids.add(decisionId);
+        entries.add(entry);
+        links.push({ decisionId, classId, entryId, knownName, guestName, divisionName });
+    }
+    return { eventId, providerId, links };
+}
+
+async function readSavedGuest({ body, context, serviceClient, signal }) {
+    const { eventId, classId, entryId, action, decisionId, reviewToken, evidenceKind, evidenceReference } = body;
+    if (signal.aborted) return guestUnavailable();
+    const service = serviceClient();
+    const { data: sourceList, error } = await service.rpc('list_admin_event_roster_guest_links', context);
+    if (error) return rpcError(error, 'guest');
+    const list = projectSavedGuestLinks(sourceList, eventId, context.p_expected_provider_id);
+    if (!list) return guestUnavailable();
+    if (action === 'guest_list') return json(200, list);
+    // The saved RPC derives class and entry from the immutable decision. Verify the caller's exact tuple
+    // before requesting a review token or changing the decision.
+    if (!list.links.some(link => link.decisionId === decisionId && link.classId === classId && link.entryId === entryId)) return guestChanged();
+    if (signal.aborted) return guestUnavailable();
+
+    const { data: result, error: savedError } = await service.rpc('review_admin_saved_roster_guest', {
+        ...context, p_decision_id: decisionId, p_action: savedGuestActions[action],
+        p_review_token: reviewToken ?? null, p_evidence_kind: evidenceKind ?? null, p_evidence_reference: evidenceReference ?? null,
+    });
+    if (savedError) return rpcError(savedError, 'guest');
+    const review = projectGuest(result, body, context.p_expected_provider_id);
+    return review ? json(200, review) : guestUnavailable();
+}
+
+async function reviewGuest({ actor, actorId, session, body, signal, readGuest, serviceClient }) {
+    const { eventId, classId, entryId, action, reviewToken, evidenceKind, evidenceReference } = body;
+    const { data: source, error } = await actor.rpc('review_admin_event_roster_source', { p_event: eventId });
+    if (error) return rpcError(error, 'guest');
+    if (source?.eventId !== eventId || !exactId(source.providerId)) return guestUnavailable();
+    const context = { p_event: eventId, p_actor: actorId, p_session_id: session, p_expected_provider_id: source.providerId };
+    if (action === 'guest_list' || Object.hasOwn(savedGuestActions, action)) {
+        return readSavedGuest({ body, context, serviceClient, signal });
+    }
+
+    const official = await Promise.resolve().then(() => readGuest(source.providerId, { classId, entryId, signal })).catch(() => null);
+    if (signal.aborted || official?.providerId !== source.providerId || official.classId !== classId || official.entryId !== entryId
+        || !possibleIdentity(official.knownProviderId) || !reviewHash(official.sourceProof) || !timestamp(official.checkedAt)) return guestSourceUnavailable();
+
+    const { data: result, error: guestError } = await serviceClient().rpc('review_admin_event_roster_guest', {
+        ...context,
+        p_class_id: classId, p_entry_id: entryId, p_known_provider_id: official.knownProviderId,
+        p_source_proof: official.sourceProof, p_checked_at: official.checkedAt, p_action: guestActions[action],
+        p_review_token: reviewToken ?? null, p_evidence_kind: evidenceKind ?? null, p_evidence_reference: evidenceReference ?? null,
+    });
+    if (guestError) return rpcError(guestError, 'guest');
+    const review = projectGuest(result, body, source.providerId);
+    return review ? json(200, review) : guestUnavailable();
+}
+
+export function createCompetitionHandoverHandler({ createClient, url, key, serviceKey, readEvidence, readRoster, readGuest }) {
     return async request => {
         if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
         if (request.method !== 'POST') return json(405, { code: 'method_not_allowed' });
@@ -256,7 +384,7 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
 
         try {
             const body = await readRequest(request);
-            if (!body) return json(400, { code: 'invalid_request' });
+            if (!body) return invalidRequest();
 
             const actor = createClient(url, key, {
                 global: { headers: { Authorization: authorization } }, auth: authOptions,
@@ -271,6 +399,10 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
             if (action === 'roster') {
                 return await reviewRoster({ actor, actorId, session, eventId, signal: request.signal, readRoster, serviceClient })
                     .catch(rosterUnavailable);
+            }
+            if (action === 'guest_list' || Object.hasOwn(guestActions, action) || Object.hasOwn(savedGuestActions, action)) {
+                return await reviewGuest({ actor, actorId, session, body, signal: request.signal, readGuest, serviceClient })
+                    .catch(guestUnavailable);
             }
             const context = { p_event: eventId };
             const { data, error } = await actor.rpc('review_admin_event_competition_handover', context);
