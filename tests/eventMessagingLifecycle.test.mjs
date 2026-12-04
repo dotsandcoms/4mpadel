@@ -22,6 +22,7 @@ export const supabase={
   const data=name==='messaging_api'?args.p_data:args;
   window.__calls.push({action,data});
   if(action==='status')return result({enabled:true,rulesAccepted:true,interactive:true,supportAllowed:true,groupsEnabled:true});
+  if(action==='messaging_event_directory_preview')return result(data.p_email==='org@example.test'?[{id:'100',title:'First event',organisation:'Organisation A'}]:[]);
   if(action==='messaging_event_directory')return result([{id:'100',title:'First event'},{id:'200',title:'Second event'}]);
   if(action==='open_event')return result([{id:data.eventId+'-announcements',kind:'event_announcements',canSend:true},{id:data.eventId+'-discussion',kind:'event_discussion',canSend:true}]);
   if(action==='messaging_event_analytics')return result({event:{id:args.p_event,title:args.p_event===100?'First event':'Second event'},summary:{}});
@@ -38,7 +39,7 @@ export const supabase={
 };`;
 const workspace=`import React from 'react';export default function Workspace({events,onSelect,page,onKind,body,onBody,onPublish,audience,audienceLoading,review}){return <div aria-label="Event workspace">{events.map(event=><button key={event.id} onClick={()=>onSelect(event.id)}>{'Open '+event.title}</button>)}<button onClick={()=>onKind('event_discussion')}>Show discussion</button><input aria-label="Announcement" value={body} onChange={event=>onBody(event.target.value)}/><button disabled={!audience||audienceLoading} onClick={onPublish}>{review?'Publish announcement':'Review message'}</button><div data-testid="event-messages">{page?.messages?.map(message=><p key={message.id}>{message.body}</p>)}</div></div>}`;
 before(async()=>{
- await build({stdin:{contents:`import React from'react';import{createRoot}from'react-dom/client';import Screen from './src/components/admin/EventMessaging.jsx';createRoot(document.getElementById('root')).render(<Screen/>);`,resolveDir:root,loader:'jsx'},outfile:output,bundle:true,format:'iife',platform:'browser',define:{'process.env.NODE_ENV':'"test"'},plugins:[{name:'verified-event-fixture',setup(b){b.onResolve({filter:/supabaseClient$/},()=>({path:'supabase',namespace:'mock'}));b.onResolve({filter:/^\.\/EventMessagingWorkspace$/},()=>({path:'workspace',namespace:'mock'}));b.onResolve({filter:/^\.\/PlayerMessaging$/},()=>({path:'players',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='supabase'?mock:args.path==='workspace'?workspace:'export default function Component(){return null}',loader:'jsx',resolveDir:root}));}}]});
+ await build({stdin:{contents:`import React from'react';import{createRoot}from'react-dom/client';import Screen from './src/components/admin/EventMessaging.jsx';import Preview from './src/components/admin/EventMessagingPreview.jsx';const root=document.getElementById('root');createRoot(root).render(root.dataset.preview ? <Preview email={root.dataset.preview}/> : <Screen/>);`,resolveDir:root,loader:'jsx'},outfile:output,bundle:true,format:'iife',platform:'browser',define:{'process.env.NODE_ENV':'"test"'},plugins:[{name:'verified-event-fixture',setup(b){b.onResolve({filter:/supabaseClient$/},()=>({path:'supabase',namespace:'mock'}));b.onResolve({filter:/^\.\/EventMessagingWorkspace$/},()=>({path:'workspace',namespace:'mock'}));b.onResolve({filter:/^\.\/PlayerMessaging$/},()=>({path:'players',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='supabase'?mock:args.path==='workspace'?workspace:'import React from "react"; export default function Component(){return <div aria-label="Player workspace" />}',loader:'jsx',resolveDir:root}));}}]});
  browser=await puppeteer.launch({headless:true,args:['--no-sandbox']});
 });
 after(async()=>{await browser?.close();fs.rmSync(directory,{recursive:true,force:true});});
@@ -87,13 +88,13 @@ test('an earlier event response cannot overwrite the latest selected event',asyn
   assert.doesNotMatch(await page.$eval('[data-testid="event-messages"]',node=>node.textContent),/100-announcements/);
  }finally{await page.close();}
 });
-test('failed authenticator checks leave event messaging available and player messaging gated',async()=>{
+test('failed authenticator checks leave both messaging tabs available',async()=>{
  const page=await open();try{
   await click(page,'Open First event');await messages(page,'100-announcements');
   await page.evaluate(()=>{window.__failFactors=true;window.__setVerified(false);});
   await click(page,'Player messages');
-  await page.waitForSelector('[role="alert"]');
-  assert.match(await page.$eval('[role="alert"]',node=>node.textContent),/Could not check this account’s authenticator/);
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Player workspace"]'));
+  assert.doesNotMatch(await page.$eval('body',node=>node.textContent),/Checking authenticator|Verify with your authenticator/);
   await click(page,'Event messages');
   await messages(page,'100-announcements');
   assert.equal(await page.$('[role="alert"]'),null);
@@ -107,5 +108,18 @@ test('returning from another app restores the selected event after rechecking au
   await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));});
   await messages(page,'100-announcements');
   assert.doesNotMatch(await page.$eval('body',node=>node.textContent),/Checking authenticator|Verify with your authenticator/);
+ }finally{await page.close();}
+});
+
+test('testing mode uses only the scoped preview directory and opens no conversation',async()=>{
+ const page=await browser.newPage();try{
+  await page.setContent('<div id="root" data-preview="org@example.test"></div>');
+  await page.addScriptTag({path:output});
+  await page.click('.em-picker-trigger');
+  await page.waitForFunction(()=>document.querySelector('[role="dialog"]')?.textContent.includes('First event'));
+  assert.doesNotMatch(await page.$eval('[role="dialog"]',node=>node.textContent),/Second event|All organisations/);
+  await page.click('[data-event-option="0"]');
+  assert.match(await page.$eval('.em-picker-trigger',node=>node.textContent),/First event/);
+  assert.deepEqual(await page.evaluate(()=>window.__calls.map(({action,data})=>[action,data.p_email])),[['messaging_event_directory_preview','org@example.test']]);
  }finally{await page.close();}
 });

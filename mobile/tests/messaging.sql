@@ -91,6 +91,7 @@ create table public.pro_player_follows(user_id uuid, player_id bigint, category 
 \ir ../supabase/migrations/20261130105829_messages_open_by_default.sql
 \ir ../supabase/migrations/20261130112508_multiple_live_score_pins.sql
 \ir ../../supabase/migrations/20261204120000_event_messaging_without_authenticator.sql
+\ir ../../supabase/migrations/20261204133000_player_messaging_and_event_preview_scope.sql
 
 create function pg_temp.expect(ok boolean,label text) returns void language plpgsql as $$begin if ok is distinct from true then raise exception 'FAIL: %',label; end if; end$$;
 create function pg_temp.reject(query text,pattern text) returns void language plpgsql as $$begin
@@ -381,6 +382,8 @@ set local role authenticated;
 select pg_temp.login(9,'aal1'); select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
 select public.messaging_api('open_event','{"eventId":1000}') as org_a_channels \gset
 select value->>'id' as org_a_announcements from jsonb_array_elements(:'org_a_channels'::jsonb) where value->>'kind'='event_announcements' \gset
+select pg_temp.expect(jsonb_array_length(public.messaging_event_directory(''))=1 and public.messaging_event_directory('')->0->>'id'='1000','signed-in organisation sees only its own event in the messaging picker');
+select pg_temp.reject($q$select public.messaging_event_directory_preview('org-b@test.test')$q$,'access denied');
 select pg_temp.expect(jsonb_array_length(public.messaging_api('events'))=1,'organisation A event directory contains only its event');
 select public.messaging_api('send',jsonb_build_object('conversationId',:'org_a_announcements','body','Organisation A only','clientId',gen_random_uuid())) as org_a_post \gset
 select pg_temp.expect(:'org_a_post'::jsonb->'sender'->>'role'='organiser','organisation owner is labelled organiser');
@@ -419,6 +422,9 @@ select pg_temp.expect(not exists(select 1 from pg_proc p join pg_namespace n on 
 \ir messaging-admin-inbox.sql
 \ir messaging-super-admin-outreach.sql
 \ir messaging-super-admin.sql
+select pg_temp.login(4,'aal1');
+select pg_temp.expect(jsonb_array_length(public.messaging_event_directory_preview(' ORG-A@test.test '))=1 and public.messaging_event_directory_preview('org-a@test.test')->0->>'id'='1000','super admin preview lists only the target organisation event');
+select pg_temp.expect(public.messaging_event_directory_preview('no-assignment@test.test')='[]','preview does not fall back to global access');
 \ir notification-read-badges.sql
 -- Account deletion erases authored content before the account reference disappears.
 delete from auth.users where id='00000000-0000-0000-0000-000000000002';

@@ -3,14 +3,12 @@
 reset role;
 savepoint global_outreach;
 set local role authenticated;
-select pg_temp.login(4,'aal1');
-select pg_temp.reject($q$select public.messaging_api('admin_players','{"scope":"org:30000000-0000-0000-0000-000000000001","query":"Group player"}')$q$,'two-factor');
 select pg_temp.login(9,'aal2');
 select set_config('request.jwt.claims',(auth.jwt()||'{"user_metadata":{"role":"super_admin"},"globalAudience":true}')::text,true);
 select pg_temp.expect(jsonb_array_length(public.messaging_api('admin_players','{"scope":"org:30000000-0000-0000-0000-000000000001","query":"Group player","globalAudience":true}'))=2,'ordinary organisation admin remains limited, even with forged global flags');
 select pg_temp.reject($q$select public.messaging_api('admin_send','{"scope":"org:30000000-0000-0000-0000-000000000001","playerIds":[56],"body":"Out of scope","clientId":"90000000-0000-0000-0000-000000000001","globalAudience":true}')$q$,'unavailable');
-select pg_temp.login(4,'aal2');
-select pg_temp.expect(exists(select 1 from jsonb_array_elements(public.messaging_api('admin_scopes')) s where s->>'id'='org:30000000-0000-0000-0000-000000000001' and (s->>'globalAudience')::boolean),'server advertises global audience to verified Super Admin');
+select pg_temp.login(4,'aal1');
+select pg_temp.expect(exists(select 1 from jsonb_array_elements(public.messaging_api('admin_scopes')) s where s->>'id'='org:30000000-0000-0000-0000-000000000001' and (s->>'globalAudience')::boolean),'server advertises global audience to authorised Super Admin without MFA');
 select pg_temp.expect(exists(select 1 from jsonb_array_elements(public.messaging_api('admin_players','{"scope":"org:30000000-0000-0000-0000-000000000001","query":"Group player 56"}')) p where p->>'id'='56'),'Super Admin search finds a player outside the organisation');
 select public.messaging_api('admin_send','{"scope":"org:30000000-0000-0000-0000-000000000001","playerIds":[56],"body":"Official org invitation","clientId":"90000000-0000-0000-0000-000000000002"}')->0->>'id' as global_private \gset
 select public.messaging_api('admin_send','{"scope":"org:30000000-0000-0000-0000-000000000001","mode":"group","title":"Global organisation group","playerIds":[51,56],"body":"Join this org conversation","clientId":"90000000-0000-0000-0000-000000000003"}')->0->>'id' as global_group \gset
