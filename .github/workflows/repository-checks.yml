@@ -235,6 +235,8 @@ jobs:
           psql -X -q -d fourm_queue_reviewed_event_archives_test -f tests/queueReviewedEventArchives.sql
           createdb fourm_admin_batch_event_archives_test
           psql -X -q -d fourm_admin_batch_event_archives_test -f tests/adminBatchEventArchives.sql
+          createdb fourm_rankedin_publication_test
+          psql -X -q -d fourm_rankedin_publication_test -f tests/rankedinEventPublication.sql
           createdb fourm_admin_event_competition_handover_test
           psql -X -q -d fourm_admin_event_competition_handover_test -f tests/adminEventCompetitionHandover.sql
           createdb fourm_admin_event_competition_handover_roster_test

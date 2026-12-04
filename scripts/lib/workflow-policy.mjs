@@ -30,6 +30,13 @@ const sharedWebFiles = new Set([
   'mobile/src/lib/tournament-handovers.ts',
 ]);
 
+const archiveDatabaseInputs = new Set([
+  'scripts/syncRankedinHistory.mjs',
+  'tests/fixtures/build-rankedin-event-publication.mjs',
+  'tests/fixtures/rankedin-event-publication.mjs',
+  'tests/rankedinEventPublication.sql',
+]);
+
 export function isWorkflowPath(path) {
   return path === 'AGENTS.md' || path === 'mobile/AGENTS.md' || path === 'README.md'
     || path.startsWith('.github/') || path.startsWith('.githooks/')
@@ -69,7 +76,8 @@ export function classifyPaths(paths) {
       result.backend = result.web = true;
     } else if (isWebProduct(path) || path.startsWith('tests/') || path.startsWith('scripts/')) {
       result.web = true;
-      if (/migration|data-api|refundReadAuthorization/.test(path)) result.backend = true;
+      if (/migration|data-api|refundReadAuthorization/.test(path) || archiveDatabaseInputs.has(path)
+        || path.startsWith('scripts/lib/rankedin-history-')) result.backend = true;
     } else if (!isWorkflowPath(path) && !/^(docs\/|.*\.md$|\.gitignore$|\.editorconfig$|\.nvmrc$)/.test(path)) {
       // Unknown inputs receive all checks rather than silently bypassing validation.
       result.web = result.mobile = result.backend = true;

@@ -44,6 +44,18 @@ test('web/admin, migrations, unknown inputs and workflow changes get the needed 
   assert.equal(skipWebBuild(['src/pages/Admin.jsx'], 'brad/backup-before-tour'), true);
 });
 
+test('historical archive worker and fixture changes run the database rehearsal', () => {
+  for (const file of [
+    'scripts/syncRankedinHistory.mjs',
+    'scripts/lib/rankedin-history-publication.mjs',
+    'tests/fixtures/build-rankedin-event-publication.mjs',
+    'tests/fixtures/rankedin-event-publication.mjs',
+    'tests/rankedinEventPublication.sql',
+  ]) {
+    assert.deepEqual(classifyPaths([file]), { web: true, mobile: false, backend: true, workflow: true }, file);
+  }
+});
+
 test('the active admin previews are preserved and allow admin changes without allowing app screens', () => {
   for (const branch of ['brad/admin-ui-preview', 'brad/admin-preview-v2']) {
     assert.equal(policy.activeBranches.find(item => item.branch === branch)?.preserve, true);
