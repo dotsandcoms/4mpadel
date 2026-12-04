@@ -23,6 +23,13 @@ const exportCsv = 'Id,SPIN,Name,Class,TeamId,TeamName,EntryDate,EntryInfo,Paymen
   + 'F000000002,,Other Fixture Name,Open Doubles,1,Fixture team,2099-09-01,,,Private ledger\n';
 const transferRosterExport = { classes: [{ name: 'Open Doubles', players: ['R000000001', 'R000000002'] }] };
 const transferExportCsv = exportCsv.replace('F000000002', 'R000000002');
+const receiptReviewToken = '8'.repeat(64);
+const fixtureReceipts = [
+  { receiptId: '10000000-0000-4000-8000-000000000191', receiptReference: 'MANUAL-RANKEDIN-ORIGINAL-REFERENCE-WIDTH-FIXTURE',
+    playerName: 'Fixture Paid Player', divisionName: 'Coastal Doubles', amount: 410.5, currency: 'ZAR' },
+  { receiptId: '10000000-0000-4000-8000-000000000192', receiptReference: 'MANUAL-RANKEDIN-SECOND',
+    playerName: 'Fixture Paid Partner', divisionName: 'Coastal Doubles', amount: 330, currency: 'ZAR' },
+];
 const guestLinkToken = '10000000-0000-4000-8000-000000000152';
 const guestRevokeToken = '10000000-0000-4000-8000-000000000153';
 
@@ -40,7 +47,8 @@ const fixture = `
   if(window.mode==='weekly')Object.assign(match,{is_weekly:true,series_id:'new-synthetic-series'});
   if(window.mode==='quick')match.is_quick_event=true;
   if(window.mode==='league')match.is_league=true;
-  const externalSignup=window.mode==='imported';
+  const receiptExport=window.mode==='receipt-export';
+  const externalSignup=window.mode==='imported'||receiptExport;
   if(externalSignup)match.is_manual=false;
   if(window.mode==='unlinked')Object.assign(match,{rankedin_id:null,rankedin_url:null});
   let committed = null;
@@ -69,7 +77,8 @@ const fixture = `
     ...(externalSignup ? {registrationSource:'rankedin'} : {}), ...fields });
   const source = (state, reason = null) => ({ state, reason, providerId: '${providerId}', checkedAt: '2026-12-03T06:00:00Z' });
   const currentRosterToken = () => window.mirrorChanged ? '${refreshedRosterToken}' : '${initialRosterToken}';
-  const expectedExport = window.mode==='transfer-export' ? ${JSON.stringify(transferRosterExport)} : ${JSON.stringify(rosterExport)};
+  const expectedExport = window.mode==='transfer-export'||receiptExport ? ${JSON.stringify(transferRosterExport)} : ${JSON.stringify(rosterExport)};
+  let receiptLinks = ${JSON.stringify(fixtureReceipts)};
   const transferEntries = [
     {classId:'7001',entryId:'160',divisionName:'4M Open Doubles',players:['Fixture Transfer Alpha','Fixture Transfer Beta']},
     ...(window.mode==='transfer-export' ? [] : [{classId:'7003',entryId:'161',divisionName:'4M Doubles Reserve Division',
@@ -122,6 +131,22 @@ const fixture = `
     functions: { async invoke(name,{body}) {
       if(name!=='event-competition-handover'||body.eventId!=='101')throw Error('A different event escaped its exact review');
       window.calls.push(['edge-'+body.action,body]);
+      if(body.action.startsWith('paid_receipt_')){
+        if(!externalSignup|| (receiptExport
+          ? JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport)
+          : body.rosterExport!==undefined))throw Error('The receipt step escaped its reviewed roster');
+        const base={eventId:'101',providerId:window.foreignReceiptSource?'7620':'${providerId}'};
+        if(body.action==='paid_receipt_review')return {data:{...base,state:'ready',checkedAt:'2026-12-03T06:00:00Z',
+          reviewToken:'${receiptReviewToken}',links:receiptLinks}};
+        if(body.action!=='paid_receipt_confirm'||body.reviewToken!=='${receiptReviewToken}'
+          ||body.receiptIds.some(id=>!receiptLinks.some(receipt=>receipt.receiptId===id)))throw Error('Receipt links escaped their review');
+        if(window.receiptLinksStale)return {error:{context:{status:409}}};
+        const selected=receiptLinks.filter(receipt=>body.receiptIds.includes(receipt.receiptId));
+        if(window.changedLinkedReceipt)return {data:{...base,state:'complete',linked:selected.map(link=>({...link,amount:1}))}};
+        await new Promise(resolve=>{window.finishReceiptLinks=resolve;});
+        receiptLinks=receiptLinks.filter(receipt=>!body.receiptIds.includes(receipt.receiptId));
+        return {data:{...base,state:'complete',linked:selected}};
+      }
       if(body.action==='roster'){
         if(window.rosterUnavailable||window.mode==='saved-guest')return {error:{context:{status:502}}};
         const report=reconciliation();
@@ -204,9 +229,16 @@ const fixture = `
         if(window.foreignEvent)return {data:receipt({eventId:'102',sourceCheck:source('clear')})};
         if(committed)return {data:committed};
         if(window.mode==='blocked')return {data:receipt({state:'blocked',reason:'A RankedIn result is already recorded.',reviewToken:null})};
-        if(externalSignup)return {data:receipt({sourceCheck:window.signupClosed
-          ? {...source('clear'),...(window.unprovenClosure ? {} : {registrationClosed:true})}
-          : source('blocked','registration_open')})};
+        if(externalSignup){
+          if(!window.signupClosed)return {data:receipt({sourceCheck:source('blocked','registration_open')})};
+          const check={...source('clear'),...(window.unprovenClosure ? {} : {registrationClosed:true})};
+          if(receiptExport){
+            if(!body.rosterExport)return {data:receipt({sourceCheck:source('blocked','external_entries')})};
+            if(JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport))throw Error('Receipt export retained unrelated CSV fields');
+            check.roster={pairs:1,reviewedGuests:0,rosterToken:'${initialRosterToken}',exportDigest:'${exportDigest}'};
+          }
+          return {data:receipt({sourceCheck:check})};
+        }
         if(window.providerDown)return {data:receipt({sourceCheck:source('unavailable','source_unavailable')})};
         if(window.foreignSource)return {data:receipt({sourceCheck:{...source('clear'),providerId:'7620'}})};
         if(window.mode==='mirrored')return {data:receipt({sourceCheck:window.mirrorReady
@@ -228,7 +260,9 @@ const fixture = `
         if(window.mode==='mirrored'&&body.rosterToken!==currentRosterToken())return {error:{context:{status:409}}};
         if(window.mode==='export'&&(body.rosterToken!=='${initialRosterToken}'
           ||JSON.stringify(body.rosterExport)!==JSON.stringify(${JSON.stringify(rosterExport)})))throw Error('Export confirmation lost its exact review');
-        if(!['mirrored','export'].includes(window.mode)&&body.rosterToken!==undefined)throw Error('An empty roster handover sent an unexpected proof');
+        if(receiptExport&&(body.rosterToken!=='${initialRosterToken}'
+          ||JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport)))throw Error('Receipt confirmation lost its exact reviewed roster');
+        if(!['mirrored','export','receipt-export'].includes(window.mode)&&body.rosterToken!==undefined)throw Error('An empty roster handover sent an unexpected proof');
         if(window.stale)return {error:{context:{status:409}}};
         if(window.enteredSinceReview)return {data:receipt({sourceCheck:source('blocked','external_entries')})};
         if(externalSignup && window.signupReopened)return {data:receipt({sourceCheck:source('blocked','registration_open')})};
@@ -695,6 +729,86 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     await wait(page, '.ap-payment-dialog [role=status]', 'Registration is closed until you reopen it');
     assert.deepEqual(await calls(page, confirmCall), Array(3).fill({ action: 'confirm', eventId: '101', reviewToken }));
   }));
+
+  await t.test('links only selected existing receipts and rechecks handover with the same export', () =>
+    withPage('receipt-export', 320, async page => {
+      const dialog = '.cw-receipt-links';
+      const read = { action: 'paid_receipt_review', eventId: '101', rosterExport: transferRosterExport };
+      const confirm = {
+        action: 'paid_receipt_confirm', eventId: '101', rosterExport: transferRosterExport,
+        reviewToken: receiptReviewToken, receiptIds: [fixtureReceipts[0].receiptId],
+      };
+      await page.evaluate(() => {
+        window.signupClosed = true;
+        window.legacyPaymentPending = true;
+        window.receiptLinksStale = true;
+      });
+      await click(page, 'Review move to 4M');
+      await wait(page, '.ap-payment-dialog', 'Check a RankedIn players export');
+      await chooseRosterCsv(page, transferExportCsv);
+      await page.click(attestationSelector);
+      await click(page, 'Check export');
+      await wait(page, '.ap-payment-dialog footer button', 'Review receipt links');
+      await click(page, 'Confirm move to 4M');
+      await wait(page, '.ap-payment-dialog', 'entry payments that need to be reconciled');
+      assert.deepEqual(await calls(page, 'edge-paid_receipt_review'), []);
+      await click(page, 'Review receipt links');
+      await wait(page, dialog, fixtureReceipts[0].receiptReference);
+      assert.equal(await page.$eval(dialog, node => node.scrollWidth <= node.clientWidth), true);
+      await wait(page, `${dialog} .cw-receipt-list`, fixtureReceipts[0].divisionName);
+      await wait(page, `${dialog} .cw-receipt-list`, new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(410.5));
+      assert.equal(await page.$eval(`${dialog} button[type=submit]`, button => button.disabled), true);
+      assert.deepEqual(await calls(page, 'edge-paid_receipt_confirm'), []);
+      await page.focus(`${dialog} input[type=checkbox]`);
+      await page.keyboard.press('Space');
+      await click(page, 'Link 1 receipt');
+      await wait(page, `${dialog} [role=alert]`, 'receipts changed');
+      assert.deepEqual(await calls(page, 'edge-paid_receipt_review'), [read]);
+      assert.deepEqual(await calls(page, 'edge-paid_receipt_confirm'), [confirm]);
+      await page.evaluate(() => { window.receiptLinksStale = false; });
+      await click(page, 'Review again');
+      await wait(page, dialog, fixtureReceipts[0].receiptReference);
+      assert.equal(await page.$eval(`${dialog} input[type=checkbox]`, input => input.checked), false);
+      await page.click(`${dialog} input[type=checkbox]`);
+      await click(page, 'Link 1 receipt');
+      await page.waitForFunction(() => typeof window.finishReceiptLinks === 'function');
+      assert.equal(await page.$eval(`${dialog} button[aria-label="Close receipt review"]`, button => button.disabled), true);
+      await page.evaluate(() => window.finishReceiptLinks());
+      await wait(page, `${dialog} [role=status]`, '1 receipt linked to paid 4M entries.');
+      assert.equal(await page.$eval(`${dialog} .cw-receipt-list`, list => list.textContent.includes('Fixture Paid Partner')), false);
+      assert.deepEqual(await calls(page, 'edge-paid_receipt_review'), [read, read]);
+      assert.deepEqual(await calls(page, 'edge-paid_receipt_confirm'), [confirm, confirm]);
+      await click(page, 'Recheck handover');
+      await wait(page, '.ap-payment-dialog', '4M verified the players list export against RankedIn’s current roster');
+      assert.deepEqual((await calls(page, reviewCall)).at(-1), { action: 'review', eventId: '101', rosterExport: transferRosterExport });
+      assert.equal((await calls(page, confirmCall)).length, 1);
+    }));
+
+  await t.test('rejects foreign receipt reviews and mismatched successful link details', () =>
+    withPage('imported', 320, async page => {
+      const dialog = '.cw-receipt-links';
+      await page.evaluate(() => {
+        window.signupClosed = true;
+        window.legacyPaymentPending = true;
+        window.foreignReceiptSource = true;
+      });
+      await click(page, 'Review move to 4M');
+      await click(page, 'Confirm move to 4M');
+      await click(page, 'Review receipt links');
+      await wait(page, `${dialog} [role=alert]`, 'did not verify these exact receipt links');
+      assert.equal(await page.$(`${dialog} button[type=submit]`), null);
+      assert.deepEqual(await calls(page, 'edge-paid_receipt_confirm'), []);
+      await page.evaluate(() => { window.foreignReceiptSource = false; window.changedLinkedReceipt = true; });
+      await click(page, 'Review again');
+      await wait(page, dialog, fixtureReceipts[0].receiptReference);
+      await click(page, 'Select all');
+      await click(page, 'Link 2 receipts');
+      await wait(page, `${dialog} [role=alert]`, 'did not verify these exact receipt links');
+      assert.equal(await page.$(`${dialog} .cw-receipt-linked`), null);
+      assert.deepEqual(await calls(page, 'edge-paid_receipt_confirm'), [{
+        action: 'paid_receipt_confirm', eventId: '101', reviewToken: receiptReviewToken, receiptIds: fixtureReceipts.map(row => row.receiptId),
+      }]);
+    }));
 
   await t.test('prepares selected exact divisions on a phone before external signup closes', () => withPage('imported', 320, async page => {
     await click(page, 'Prepare 4M divisions');

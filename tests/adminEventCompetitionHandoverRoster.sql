@@ -794,3 +794,4 @@ select 'Verified closed external registrations move atomically into the same 4M 
 
 \ir adminEventRankedinDivisions.sql
 \ir adminEventRankedinDivisionLinkFinance.sql
+\ir adminEventRankedinReceiptBinding.sql

@@ -376,15 +376,15 @@ export async function readRankedinClassSetupEvidence(providerId, { fetcher = fet
 
 /** Confirm public evidence for an exact tournament, with the provider read again at handover. */
 export async function readRankedinHandoverEvidence(providerId, {
-  fetcher = fetch, signal, allowRegisteredRoster = false, rosterExport, requireClosedRegistration = false,
+  fetcher = fetch, signal, allowRegisteredRoster = false, rosterExport, requireClosedRegistration = false, includeReceiptMembers = false,
 } = {}) {
   const receipt = (state, reason, id = providerId) => ({ state, reason, providerId: id, checkedAt: new Date().toISOString() });
   if (typeof providerId !== 'string' || !exactId(providerId)) return receipt('unavailable', 'identity_unverified', null);
 
   try {
     const exportMembership = readExportMembership(rosterExport);
-    const matchExportNames = exportMembership !== null;
-    const roster = await withRankedinSource(fetcher, signal, async get => {
+    const matchExportNames = exportMembership !== null || includeReceiptMembers;
+    const proof = await withRankedinSource(fetcher, signal, async get => {
       const states = requireClosedRegistration ? await readRegistrationStates(get) : null;
       const { divisions, rankings, start, people, registrationState } = await readMetadata(
         get, providerId, allowRegisteredRoster, matchExportNames);
@@ -406,19 +406,24 @@ export async function readRankedinHandoverEvidence(providerId, {
       if (populated) {
         await checkRosterClassScope(get, providerId, final.divisions, matchExportNames);
         const finalRoster = await readExactPopulatedRoster(get, providerId, final.divisions, people, exportMembership);
-        if (populatedRosterFingerprint(providerId, finalRoster) !== populatedRosterFingerprint(providerId, expectedRoster)) {
+        if (populatedRosterFingerprint(providerId, finalRoster, includeReceiptMembers)
+            !== populatedRosterFingerprint(providerId, expectedRoster, includeReceiptMembers)) {
           block('external_entries');
         }
         await checkResultFeeds(get, providerId, final.divisions, rankings, { emptyRoster: false });
       }
       await readPublicationState(get, providerId, divisions);
       if (states) await requireClosedSignIn(get, providerId, final.registrationState, states);
-      return populated ? projectPopulatedRoster(people, expectedRoster, guestProofs) : null;
+      if (!populated) return {};
+      return {
+        roster: projectPopulatedRoster(people, expectedRoster, guestProofs),
+        ...(includeReceiptMembers && { receiptMembers: projectReceiptMembers(expectedRoster) }),
+      };
     });
     return {
       ...receipt('clear', null),
       ...(requireClosedRegistration ? { registrationClosed: true } : {}),
-      ...(roster ? { roster } : {}),
+      ...proof,
     };
   } catch (error) {
     return error instanceof EvidenceIssue ? receipt(error.state, error.reason) : receipt('unavailable', 'source_unavailable');
@@ -874,7 +879,7 @@ async function readExactPopulatedRoster(get, providerId, divisions, totalPeople,
     const batch = await Promise.all(entries.slice(index, index + requestConcurrency).map(async ([classId, division]) => {
       const roster = await readClassRosterFeed(get, providerId, classId, division);
       const exportedPlayers = exportMembership ? exportMembership.get(rosterClassName(division.Name)) ?? new Set() : null;
-      return exactPopulatedClass(roster, providerId, classId, exportedPlayers);
+      return { ...exactPopulatedClass(roster, providerId, classId, exportedPlayers), className: rosterClassName(division.Name) };
     }));
     rowCount += batch.reduce((count, item) => count + item.totalEntries, 0);
     if (rowCount > maxRosterRows) block('external_entries');
@@ -886,8 +891,8 @@ async function readExactPopulatedRoster(get, providerId, divisions, totalPeople,
   return classes;
 }
 
-function populatedRosterFingerprint(providerId, classes) {
-  return JSON.stringify(classes.map(({ classId, totalEntries, sourceRows }) => [classId, totalEntries,
+function populatedRosterFingerprint(providerId, classes, bindClassNames = false) {
+  return JSON.stringify(classes.map(({ classId, className, totalEntries, sourceRows }) => [classId, bindClassNames ? className : null, totalEntries,
     sourceRows.map(({ entryId, players, internalIds, guest }) => [entryId, players, internalIds, guest ? guestProofInput(providerId, guest) : null]),
   ]));
 }
@@ -921,6 +926,14 @@ function projectPopulatedRoster(totalPeople, classes, guestProofs) {
       return { entryId, players, guestProof: proof.guestProof, guestIdentity: proof.guestIdentity };
     }),
   })) };
+}
+
+function projectReceiptMembers(classes) {
+  return classes.flatMap(({ classId, className, sourceRows }) => className
+    ? sourceRows.filter(({ internalIds, guest }) => !guest && internalIds.every(Boolean) && internalIds[0] !== internalIds[1])
+      .map(({ entryId, players, internalIds }) => ({ classId, entryId, className, players: players.map((providerPlayerId, index) =>
+        ({ providerPlayerId, participantId: internalIds[index] })) }))
+    : []);
 }
 
 /** Fresh public proof for one exact provider guest slot. The guest identifiers stay in the source layer. */

@@ -419,6 +419,47 @@ const rosterExport = { classes: [
   { name: classNames[0], players: [bob, alice] },
 ] };
 
+test('receipt evidence carries exact RankedIn member IDs only for the requested server-side review', async () => {
+  const { fetcher } = populatedProvider();
+  const options = { fetcher, allowRegisteredRoster: true, requireClosedRegistration: true };
+  const ordinary = await readRankedinHandoverEvidence(providerId, options);
+  assert.equal(ordinary.receiptMembers, undefined);
+  const proof = await readRankedinHandoverEvidence(providerId, { ...options, includeReceiptMembers: true });
+  assert.equal(proof.state, 'clear');
+  assert.deepEqual(proof.roster, ordinary.roster);
+  assert.deepEqual(proof.receiptMembers, [
+    { classId: open, entryId: openEntry, className: classNames[0], players: [
+      { providerPlayerId: alice, participantId: '211' }, { providerPlayerId: bob, participantId: '212' },
+    ] },
+    { classId: advanced, entryId: advancedEntry, className: classNames[1], players: [
+      { providerPlayerId: alice, participantId: '211' }, { providerPlayerId: carol, participantId: '213' },
+    ] },
+  ]);
+  assert.doesNotMatch(JSON.stringify(proof), /DoublesPaidSum|Fixture private name|fixture@invalid/);
+});
+
+test('receipt evidence rejects changes to names across both RankedIn reads and omits incomplete member pairs', async () => {
+  const changed = populatedProvider({ transform(route, _query, data, calls) {
+    if (calls.filter(([name]) => name === 'GetInfoAsync').length === 2) {
+      const classes = route === 'GetInfoAsync' ? data.TournamentSidebarModel.Classes
+        : route === 'GetStandingsAsync' ? data.Classes : route === 'GetPlayersTabAsync' ? data : null;
+      if (classes) classes[0].Name = 'Different provider label';
+    }
+    return Response.json(data);
+  } });
+  const options = { allowRegisteredRoster: true, requireClosedRegistration: true, includeReceiptMembers: true };
+  const rejected = await readRankedinHandoverEvidence(providerId, { ...options, fetcher: changed.fetcher });
+  assert.equal(rejected.state, 'blocked');
+  assert.equal(rejected.receiptMembers, undefined);
+  const incomplete = populatedProvider({ rowsByClass: {
+    [open]: [pair(openEntry, side(alice, 0), side(bob, 212))],
+    [advanced]: [pair(advancedEntry, side(alice, 211), side(carol, 213))],
+  } });
+  const partial = await readRankedinHandoverEvidence(providerId, { ...options, fetcher: incomplete.fetcher });
+  assert.equal(partial.state, 'clear');
+  assert.deepEqual(partial.receiptMembers.map(row => row.classId), [advanced]);
+});
+
 function withoutClassCounts(route, _query, data) {
   if (route === 'GetPlayersForClassAsync') delete data.TotalCount;
   return Response.json(data);

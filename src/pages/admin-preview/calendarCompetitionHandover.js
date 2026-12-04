@@ -28,6 +28,10 @@ export class CompetitionTransferChanged extends Error {
   constructor() { super('The roster or 4M entries changed. Review the pair transfer again.'); }
 }
 
+export class CompetitionReceiptLinksChanged extends Error {
+  constructor() { super('The roster or receipts changed. Review the current receipt links again.'); }
+}
+
 function exactEventId(event) {
   const eventId = String(event.id);
   if (!exactId(eventId) || typeof event.id === 'number' && !Number.isSafeInteger(event.id)) {
@@ -79,7 +83,7 @@ export async function readCompetitionHandoverHistory({ client, event, expectedUs
 }
 
 async function invokeHandover({ client, expectedUserId, scopeId, isCurrent, signal }, body, {
-  onAttempt, transfer = false, rosterExport,
+  onAttempt, onConflict, rosterExport,
 } = {}) {
   await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
   signal?.throwIfAborted();
@@ -92,10 +96,7 @@ async function invokeHandover({ client, expectedUserId, scopeId, isCurrent, sign
   if (!isCurrent()) throw new Error('The workspace changed. Open the Calendar record again.');
   const status = error?.context?.status;
   if (status === 401 || status === 403) throw new Error('A verified super-admin account is required.');
-  if (status === 409) {
-    if (transfer) throw new CompetitionTransferChanged();
-    throw new Error('This event or its roster changed after review.');
-  }
+  if (status === 409) throw onConflict?.() ?? new Error('This event or its roster changed after review.');
   if (error) throw new CompetitionHandoverUnavailable();
   return data;
 }
@@ -159,7 +160,7 @@ function decodeTransfer(data, event, review) {
 export async function reviewCompetitionRosterTransfer({ event, rosterExport, ...access }) {
   if (!canReviewCompetitionHandover(event)) throw new Error('Choose an upcoming 4M tournament with a RankedIn roster.');
   const body = { action: 'transfer_review', eventId: exactEventId(event) };
-  const data = await invokeHandover(access, body, { transfer: true, rosterExport });
+  const data = await invokeHandover(access, body, { onConflict: () => new CompetitionTransferChanged(), rosterExport });
   return decodeTransfer(data, event);
 }
 
@@ -168,6 +169,74 @@ export async function confirmCompetitionRosterTransfer({ event, review, rosterEx
       || review.eventId !== exactEventId(event) || review.providerId !== calendarRankedinId(event)
       || !review.entries?.length) throw new Error('Review the exact RankedIn pairs before bringing them into 4M.');
   const body = { action: 'transfer_confirm', eventId: review.eventId, transferToken: review.transferToken };
-  const data = await invokeHandover(access, body, { transfer: true, rosterExport, onAttempt });
+  const data = await invokeHandover(access, body, { onConflict: () => new CompetitionTransferChanged(), rosterExport, onAttempt });
   return decodeTransfer(data, event, review);
+}
+
+const receiptIdFormat = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const maxReceiptLinks = 100;
+const receiptLabel = (value, limit) => displayName(value) && [...value].length <= limit
+  && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
+const receiptAmount = amount => typeof amount === 'number' && amount > 0
+  && Number.isSafeInteger(Math.round(amount * 100)) && Math.round(amount * 100) / 100 === amount;
+const receiptLinkFailure = () => new Error('The server did not verify these exact receipt links.');
+
+function decodeReceiptLinks(data, event, approvedLinks) {
+  const eventId = exactEventId(event);
+  const providerId = calendarRankedinId(event);
+  if (data?.eventId !== eventId || data.providerId !== providerId) throw receiptLinkFailure();
+  const { state, checkedAt, reason } = data;
+  if (state === 'blocked' && timestamp(checkedAt) && typeof reason === 'string' && /^[a-z_]{1,60}$/.test(reason)) {
+    return { eventId, providerId, state, checkedAt, reason };
+  }
+  const confirming = Boolean(approvedLinks);
+  const rawLinks = confirming ? data.linked : data.links;
+  if (!Array.isArray(rawLinks) || rawLinks.length > maxReceiptLinks || (confirming
+    ? state !== 'complete' || rawLinks.length !== approvedLinks.size
+    : state !== 'ready' || !timestamp(checkedAt) || !reviewToken(data.reviewToken)
+      || (data.moreAvailable !== undefined && typeof data.moreAvailable !== 'boolean')
+      || (data.moreAvailable && rawLinks.length !== maxReceiptLinks))) throw receiptLinkFailure();
+
+  const seen = new Set();
+  const links = rawLinks.map(row => {
+    const { receiptId, receiptReference, playerName, divisionName, amount, currency } = row || {};
+    if (typeof receiptId !== 'string' || !receiptIdFormat.test(receiptId) || seen.has(receiptId)
+        || !receiptLabel(receiptReference, 160) || !receiptLabel(playerName, 200) || !receiptLabel(divisionName, 512)
+        || !receiptAmount(amount) || currency !== 'ZAR') throw receiptLinkFailure();
+    const link = { receiptId, receiptReference, playerName, divisionName, amount, currency };
+    if (confirming) {
+      const approved = approvedLinks.get(receiptId);
+      if (!approved || Object.keys(link).some(key => link[key] !== approved[key])) throw receiptLinkFailure();
+    }
+    seen.add(receiptId);
+    return link;
+  });
+  return confirming ? { eventId, providerId, state, linked: links }
+    : { eventId, providerId, state, checkedAt, reviewToken: data.reviewToken, links, moreAvailable: data.moreAvailable === true };
+}
+
+function canReviewExternalReceipts(event) {
+  return canReviewCompetitionHandover(event) && event.is_manual !== true;
+}
+
+export async function reviewCompetitionReceiptLinks({ event, rosterExport, ...access }) {
+  if (!canReviewExternalReceipts(event)) throw new Error('Choose an upcoming tournament with RankedIn registration.');
+  const body = { action: 'paid_receipt_review', eventId: exactEventId(event) };
+  const data = await invokeHandover(access, body, { onConflict: () => new CompetitionReceiptLinksChanged(), rosterExport });
+  return decodeReceiptLinks(data, event);
+}
+
+export async function confirmCompetitionReceiptLinks({ event, review, receiptIds, rosterExport, onAttempt, ...access }) {
+  if (!canReviewExternalReceipts(event) || review?.state !== 'ready' || !reviewToken(review.reviewToken)
+      || review.eventId !== exactEventId(event) || review.providerId !== calendarRankedinId(event)
+      || !Array.isArray(receiptIds) || !receiptIds.length || receiptIds.length > maxReceiptLinks
+      || new Set(receiptIds).size !== receiptIds.length) {
+    throw new Error('Select the reviewed receipts to link to their paid 4M entries.');
+  }
+  const selected = new Set(receiptIds);
+  const approvedLinks = new Map(review.links.filter(link => selected.has(link.receiptId)).map(link => [link.receiptId, link]));
+  if (approvedLinks.size !== receiptIds.length) throw receiptLinkFailure();
+  const body = { action: 'paid_receipt_confirm', eventId: review.eventId, reviewToken: review.reviewToken, receiptIds };
+  const data = await invokeHandover(access, body, { onConflict: () => new CompetitionReceiptLinksChanged(), rosterExport, onAttempt });
+  return decodeReceiptLinks(data, event, approvedLinks);
 }

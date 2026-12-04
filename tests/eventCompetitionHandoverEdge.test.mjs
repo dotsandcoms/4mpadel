@@ -25,6 +25,8 @@ const transferReceiptName = 'read_admin_competition_roster_transfer_receipt';
 const rosterSourceName = 'review_admin_event_roster_source';
 const setupReviewName = 'review_admin_event_rankedin_divisions';
 const setupApplyName = 'apply_admin_event_rankedin_divisions';
+const receiptLinkReviewName = 'review_admin_external_competition_receipt_links';
+const receiptLinkApplyName = 'apply_admin_external_competition_receipt_links';
 const rosterReviewName = 'review_admin_event_roster_reconciliation';
 const identityCandidatesName = 'review_admin_event_roster_identity_candidates';
 const guestReviewName = 'review_admin_event_roster_guest';
@@ -65,6 +67,8 @@ function makeFixture(overrides = {}) {
                     if (name === transferReceiptName) return overrides.transferReceiptResult || { data: null };
                     if (name === setupReviewName) return overrides.setupReviewResult;
                     if (name === setupApplyName) return overrides.setupApplyResult;
+                    if (name === receiptLinkReviewName) return overrides.receiptLinkReviewResult;
+                    if (name === receiptLinkApplyName) return overrides.receiptLinkApplyResult;
                     assert.equal(name, clearanceName);
                     return overrides.clearanceResult || { data: true };
                 } };
@@ -85,12 +89,12 @@ function makeFixture(overrides = {}) {
                 },
             };
         },
-        readEvidence: async (id, { signal, allowRegisteredRoster, rosterExport, requireClosedRegistration }) => {
+        readEvidence: async (id, { signal, allowRegisteredRoster, rosterExport, requireClosedRegistration, includeReceiptMembers }) => {
             assert.equal(signal instanceof AbortSignal, true);
             assert.equal(allowRegisteredRoster, true);
             calls.push(['RankedIn', id]);
             if (overrides.sourceThrows) throw new Error('raw-private-source-error');
-            if (overrides.onReadEvidence) return overrides.onReadEvidence(rosterExport, requireClosedRegistration);
+            if (overrides.onReadEvidence) return overrides.onReadEvidence(rosterExport, requireClosedRegistration, includeReceiptMembers);
             return { ...(overrides.source || clear), ignored: 'raw-private-provider-data' };
         },
         readRoster: async (id, { signal, findIdentityCandidates }) => {
@@ -864,6 +868,67 @@ const transferPlan = { eventId, providerId, transferToken, existing: 0, blocked:
 const transferReceipt = { eventId, providerId, transferred: 1, remaining: 1 };
 const externalReview = { ...ready, registrationSource: 'rankedin' };
 const externalComplete = { ...complete, registrationSource: 'rankedin' };
+const receiptMembers = [{ classId, entryId: '931', className: 'Open doubles', players: [
+    { providerPlayerId: rankedinPlayer(1), participantId: '801' }, { providerPlayerId: rankedinPlayer(2), participantId: '802' },
+] }];
+const receiptRow = { receiptId: '10000000-0000-4000-8000-000000000087', receiptReference: 'MANUAL-RANKEDIN-fixture',
+    playerName: 'Fixture Player', divisionName: '4M Open', amount: 410.35, currency: 'ZAR' };
+const receiptReviewRequest = { action: 'paid_receipt_review', eventId };
+const receiptApplyRequest = { action: 'paid_receipt_confirm', eventId, reviewToken, receiptIds: [receiptRow.receiptId] };
+
+test('receipt linking verifies the provider closure and sends exact private members only to the service', async () => {
+    const reads = [];
+    const fixture = makeFixture({
+        reviewResult: { data: externalReview },
+        onReadEvidence: (file, requiresClosure, includesMembers) => {
+            assert.equal(requiresClosure, true);
+            assert.equal(includesMembers, true);
+            reads.push(file);
+            return { ...mirrorSource, registrationClosed: true, receiptMembers: receiptMembers.map(row => ({ ...row, ignored: 'private' })) };
+        },
+        receiptLinkReviewResult: { data: { eventId, providerId, reviewToken, links: [{ ...receiptRow, private: 'secret' }] } },
+        receiptLinkApplyResult: { data: { eventId, providerId, linked: [{ ...receiptRow, participantId: '801' }] } },
+    });
+    const displayed = await submit(fixture.handler, { ...receiptReviewRequest, rosterExport: csvMembership });
+    assert.equal(displayed.status, 200);
+    assert.deepEqual(await displayed.json(), { eventId, providerId, state: 'ready', checkedAt, reviewToken, links: [receiptRow] });
+    const confirmed = await submit(fixture.handler, { ...receiptApplyRequest, rosterExport: csvMembership });
+    assert.equal(confirmed.status, 200);
+    assert.deepEqual(await confirmed.json(), { eventId, providerId, state: 'complete', checkedAt, linked: [receiptRow] });
+    assert.deepEqual(reads, Array(2).fill({ classes: [{ name: 'Open doubles', players: [...csvMembership.classes[0].players].sort() }] }));
+    const scope = { ...mirrorScope, p_registration_closed_at: checkedAt, p_members: receiptMembers };
+    assert.deepEqual(fixture.calls.filter(([name]) => [receiptLinkReviewName, receiptLinkApplyName].includes(name)), [
+        [receiptLinkReviewName, scope],
+        [receiptLinkApplyName, { ...scope, p_review_token: reviewToken, p_receipt_ids: [receiptRow.receiptId] }],
+    ]);
+});
+
+test('receipt linking rejects asserted source evidence, duplicate receipts and foreign confirmations', async () => {
+    const permission = makeFixture({ reviewResult: { error: { code: '42501' } } });
+    for (const body of [{ ...receiptReviewRequest, members: receiptMembers }, { ...receiptReviewRequest, receiptIds: [receiptRow.receiptId] },
+        { ...receiptApplyRequest, receiptIds: [receiptRow.receiptId, receiptRow.receiptId] },
+        { ...receiptApplyRequest, receiptIds: ['123456'] }, { ...receiptApplyRequest, amount: 410.35 }]) {
+        assert.equal((await submit(permission.handler, body)).status, 400);
+    }
+    assert.deepEqual(permission.calls, []);
+    assert.equal((await submit(permission.handler, receiptReviewRequest)).status, 403);
+    assert.deepEqual(permission.calls, [['auth'], [reviewName, { p_event: eventId }]]);
+
+    const open = makeFixture({ reviewResult: { data: externalReview }, source: { ...clear, state: 'blocked', reason: 'registration_open' } });
+    assert.equal((await (await submit(open.handler, receiptApplyRequest)).json()).reason, 'registration_open');
+    assert.ok(!open.calls.some(([name]) => name === 'service client'));
+    const mismatched = makeFixture({ reviewResult: { data: externalReview }, source: { ...mirrorSource, registrationClosed: true,
+        receiptMembers: [{ ...receiptMembers[0], players: [...receiptMembers[0].players].reverse() }] } });
+    assert.equal((await (await submit(mismatched.handler, receiptApplyRequest)).json()).reason, 'evidence_incomplete');
+    assert.ok(!mismatched.calls.some(([name]) => name === 'service client'));
+    const noMembers = makeFixture({ reviewResult: { data: externalReview }, source: { ...mirrorSource, registrationClosed: true, receiptMembers: [] },
+        receiptLinkReviewResult: { data: { eventId, providerId, reviewToken, links: [receiptRow] } } });
+    assert.equal((await submit(noMembers.handler, receiptReviewRequest)).status, 503);
+    assert.equal((await submit(noMembers.handler, receiptApplyRequest)).status, 409);
+    const foreign = makeFixture({ reviewResult: { data: externalReview }, source: { ...mirrorSource, registrationClosed: true, receiptMembers },
+        receiptLinkApplyResult: { data: { eventId, providerId, linked: [{ ...receiptRow, receiptId: sessionId }] } } });
+    assert.equal((await submit(foreign.handler, receiptApplyRequest)).status, 503);
+});
 
 test('external signup must be proved closed before an empty or mirrored roster can move to 4M', async () => {
     for (const sourceRoster of [null, mirrorSource.roster]) {
