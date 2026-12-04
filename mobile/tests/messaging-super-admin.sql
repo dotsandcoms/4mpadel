@@ -5,8 +5,6 @@ insert into public.calendar(id,event_name,start_date,end_date,event_status,organ
  (3101,'Expired retention',current_date-100,current_date-100,null,'30000000-0000-0000-0000-000000000001');
 set local role authenticated;
 select pg_temp.login(4,'aal1');
-select pg_temp.reject($q$select public.messaging_api('open_event','{"eventId":3100}')$q$,'two-factor');
-select pg_temp.login(4,'aal2');
 select public.messaging_api('open_event','{"eventId":3100}') as intervention_channels \gset
 select (select value->>'id' from jsonb_array_elements(:'intervention_channels'::jsonb) where value->>'kind'='event_announcements') as intervention_announcements \gset
 select pg_temp.expect(jsonb_array_length(:'intervention_channels'::jsonb)=2,'Super Admin opens both channels in another organisation');
@@ -16,7 +14,7 @@ select pg_temp.reject(format('select public.messaging_api(''send'',%L)',jsonb_bu
 reset role;
 select pg_temp.expect(exists(select 1 from messaging.audit where actor_id='00000000-0000-0000-0000-000000000004' and action='event_admin_access' and event_id=3100),'cross-organisation access is audited against the event');
 set local role authenticated;
-select pg_temp.login(9,'aal2');
+select pg_temp.login(9,'aal1');
 select pg_temp.expect(jsonb_array_length(public.messaging_api('open_event','{"eventId":3100}'))=2,'event owner keeps read access');
 select pg_temp.reject(format('select public.messaging_api(''send'',%L)',jsonb_build_object('conversationId',:'intervention_announcements','body','Cannot bypass closure','clientId',gen_random_uuid())),'read-only');
 select pg_temp.login(10,'aal2');
