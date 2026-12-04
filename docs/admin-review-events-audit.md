@@ -238,7 +238,9 @@ The review shows the verified match count and the latest capture outcome separat
 
 ### Competition handover for upcoming tournaments
 
-Platform administrators can start a handover from the Source tab of an upcoming fixed-pair tournament that already uses 4M registration. The review identifies the exact 4M event and RankedIn tournament. It blocks conflicting links and checks saved provider evidence for a published draw or results. Before confirming, staff should also check the current provider page for anything published since the last saved evidence.
+Platform administrators can start a handover from the Source tab of an upcoming fixed-pair tournament that uses 4M registration. The review identifies the exact 4M event and checks the current RankedIn draws, matches, results and registrations. The dialog shows when it checked the source and identifies anything that blocks the move. Registration records found in RankedIn need to be reconciled before the event can move.
+
+Confirmation checks RankedIn again and binds a successful check to the administrator, session, exact source and current Calendar review. The check expires two minutes after the provider response. The database uses it once and still checks saved competition records. A source outage, missing evidence or a changed Calendar record sends the organiser back to review. The hosted rollout needs both the clearance migration and Edge function before publishing the updated New Admin.
 
 The handover keeps the Calendar event, entries and payments together. 4M becomes the source for the draw, schedule and results, and Source shows the original RankedIn reference in the handover receipt. Existing numeric 4M website draw and result links for the provider resolve to the same public event when it is available. Ordinary RankedIn imports skip the transferred tournament, and the Calendar rejects attempts to reattach its original link.
 

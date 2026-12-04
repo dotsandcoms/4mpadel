@@ -27,7 +27,8 @@ const fixture = `
   let committed = null;
   const receipt = fields => ({ eventId: '101', eventName: match.event_name,
     startDate: match.start_date, state: 'ready', providerId: '${providerId}', reason: null,
-    reviewToken: '${reviewToken}', handedOverAt: null, ...fields });
+    reviewToken: '${reviewToken}', handedOverAt: null, sourceCheck: null, ...fields });
+  const source = (state, reason = null) => ({ state, reason, providerId: '${providerId}', checkedAt: '2026-12-03T06:00:00Z' });
   const client = {
     auth: { getUser:async()=>({data:{user}}) },
     from(table) {
@@ -43,24 +44,36 @@ const fixture = `
       if(name==='account_is_active')return {data:!window.revoked};
       if(name==='is_super_admin')return {data:window.mode!=='tenant'};
       if(name==='review_admin_event_competition_handover'){
-        if(window.mode==='missing')return {error:{code:'PGRST202'}};
-        if(window.foreignEvent)return {data:receipt({eventId:'102'})};
+        if(args.p_event!=='101')throw Error('History read used the wrong event');
         if(committed)return {data:committed};
-        if(!match.rankedin_id)return {data:receipt({state:'unlinked',providerId:null,reviewToken:null})};
-        if(window.mode==='blocked')return {data:receipt({state:'blocked',reason:'A RankedIn result is already recorded.',reviewToken:null})};
-        return {data:receipt()};
+        return {data:receipt({state:'unlinked',providerId:null,reviewToken:null})};
       }
-      if(name==='confirm_admin_event_competition_handover'){
-        if(args.p_event!=='101'||args.p_review_token!=='${reviewToken}')throw Error('A different event escaped its exact review');
-        if(window.stale)return {error:{code:'40001'}};
+      throw Error('Unexpected RPC '+name);
+    },
+    functions: { async invoke(name,{body}) {
+      if(name!=='event-competition-handover'||body.eventId!=='101')throw Error('A different event escaped its exact review');
+      window.calls.push(['edge-'+body.action,body]);
+      if(body.action==='review'){
+        if(window.mode==='missing')return {error:{context:{status:404}}};
+        if(window.foreignEvent)return {data:receipt({eventId:'102',sourceCheck:source('clear')})};
+        if(committed)return {data:committed};
+        if(window.mode==='blocked')return {data:receipt({state:'blocked',reason:'A RankedIn result is already recorded.',reviewToken:null})};
+        if(window.providerDown)return {data:receipt({sourceCheck:source('unavailable','source_unavailable')})};
+        if(window.foreignSource)return {data:receipt({sourceCheck:{...source('clear'),providerId:'7620'}})};
+        return {data:receipt({sourceCheck:source('clear')})};
+      }
+      if(body.action==='confirm'){
+        if(body.reviewToken!=='${reviewToken}')throw Error('The request escaped its exact review');
+        if(window.stale)return {error:{context:{status:409}}};
+        if(window.enteredSinceReview)return {data:receipt({sourceCheck:source('blocked','external_entries')})};
         if(window.foreignReceipt)return {data:receipt({state:'complete',providerId:'102',reviewToken:null,handedOverAt:'2026-12-03T06:00:00Z'})};
         await new Promise(resolve=>{window.finishHandover=resolve;});
         committed=receipt({state:'complete',reviewToken:null,handedOverAt:'2026-12-03T06:00:00Z'});
         Object.assign(match,{rankedin_id:null,rankedin_url:null});
         return {data:committed};
       }
-      throw Error('Unexpected RPC '+name);
-    },
+      throw Error('Unexpected handover action '+body.action);
+    } },
   };
   const scopeId=window.mode==='tenant'?'org:fixture-org':'all';
   const permissions=window.mode==='tenant'?{role:'org_owner',orgs:[{id:'fixture-org',member_role:'owner'}]}:{role:'super_admin'};
@@ -80,8 +93,9 @@ async function click(page, label) {
   await page.keyboard.press('Enter');
 }
 const calls = (page, method) => page.evaluate(method => window.calls.filter(([name]) => name === method).map(([,args]) => args), method);
-const reviewCall = 'review_admin_event_competition_handover';
-const confirmCall = 'confirm_admin_event_competition_handover';
+const reviewCall = 'edge-review';
+const confirmCall = 'edge-confirm';
+const historyCall = 'review_admin_event_competition_handover';
 
 test('Calendar competition handover uses an exact reviewed source', async t => {
   const bundle = await build({
@@ -127,8 +141,8 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     await wait(page, '.cw-record-body', 'RankedIn linked');
     assert.deepEqual(await calls(page, reviewCall), []);
     await click(page, 'Review move to 4M');
-    await wait(page, '.ap-payment-dialog', 'Existing 4M entries, payments and archived records remain available.');
-    await wait(page, '.ap-payment-dialog', 'Check RankedIn for any draws, schedules or results before confirming.');
+    await wait(page, '.ap-payment-dialog', 'using its existing entries and payments');
+    await wait(page, '.ap-payment-dialog [role=status]', 'Clear for handover');
     assert.equal(await page.$eval('.ap-payment-dialog a', node => node.href), providerUrl);
     assert.equal(await page.$eval('.ap-payment-dialog', node => node.scrollWidth <= node.clientWidth), true);
     await click(page, 'Back to source');
@@ -142,14 +156,15 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     assert.equal(await page.$('.ap-payment-dialog [aria-label="Historical competition source"]'), null);
     await page.evaluate(() => window.finishHandover());
     await wait(page, '.ap-payment-dialog [role=status]', 'results now run from 4M');
-    assert.deepEqual(await calls(page, confirmCall), [{ p_event: '101', p_review_token: reviewToken }]);
+    assert.deepEqual(await calls(page, confirmCall), [{ action: 'confirm', eventId: '101', reviewToken }]);
     await click(page, 'Done');
     await wait(page, '.cw-record-body [aria-label="Historical competition source"]', 'Historical RankedIn event');
     assert.equal(await page.$eval('.cw-record-body [aria-label="Historical competition source"] a', node => node.href), providerUrl);
     assert.equal(await page.$eval('.cw-record-body .pp-facts dd', node => node.textContent), '4M');
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')].some(button =>
       ['Review move to 4M', 'Refresh RankedIn cache'].includes(button.textContent.trim()))), false);
-    assert.deepEqual(await calls(page, reviewCall), [{ p_event: '101' }, { p_event: '101' }, { p_event: '101' }]);
+    assert.deepEqual(await calls(page, reviewCall), Array(2).fill({ action: 'review', eventId: '101' }));
+    assert.deepEqual(await calls(page, historyCall), [{ p_event: '101' }]);
   }));
 
   await t.test('blocked or mismatched reviews do not enable confirmation, and writes recheck authority', async () => {
@@ -195,6 +210,28 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     });
   });
 
+  await t.test('unavailable, foreign, and newly registered RankedIn data stop the move', () => withPage('admin', 390, async page => {
+    await page.evaluate(() => { window.providerDown = true; });
+    await click(page, 'Review move to 4M');
+    await wait(page, '.ap-payment-dialog [role=status]', 'Check unavailable');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    await page.evaluate(() => { window.providerDown = false; window.foreignSource = true; });
+    await click(page, 'Review again');
+    await wait(page, '.ap-payment-dialog [role=alert]', 'did not confirm this exact event handover');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    await page.evaluate(() => { window.foreignSource = false; window.enteredSinceReview = true; });
+    await click(page, 'Review again');
+    await wait(page, '.ap-payment-dialog [role=status]', 'Clear for handover');
+    await click(page, 'Confirm move to 4M');
+    await wait(page, '.ap-payment-dialog [role=status]', 'Handover blocked');
+    await wait(page, '.ap-payment-dialog', 'RankedIn has registrations that need to be reconciled');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    assert.equal(await page.$('.ap-payment-dialog [aria-label="Historical competition source"]'), null);
+    await click(page, 'Back to source');
+    await wait(page, '.cw-record-body', 'RankedIn linked');
+    assert.deepEqual(await calls(page, confirmCall), [{ action: 'confirm', eventId: '101', reviewToken }]);
+  }));
+
   await t.test('calendar-only shapes and restricted workspaces expose no handover action', async () => {
     for (const mode of ['tenant', 'weekly', 'quick', 'league', 'imported']) await withPage(mode, 1280, async page => {
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')]
@@ -202,8 +239,9 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
       assert.deepEqual(await calls(page, reviewCall), []);
     });
     await withPage('unlinked', 1280, async page => {
-      await page.waitForFunction(() => window.calls.some(([name]) => name === 'review_admin_event_competition_handover'));
+      await page.waitForFunction(method => window.calls.some(([name]) => name === method), {}, historyCall);
       assert.equal(await page.$('.cw-record-body [aria-label="Historical competition source"]'), null);
+      assert.deepEqual(await calls(page, reviewCall), []);
       assert.deepEqual(await calls(page, confirmCall), []);
     });
   });

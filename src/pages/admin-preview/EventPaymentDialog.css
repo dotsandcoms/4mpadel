@@ -15,6 +15,9 @@
 .ap-payment-dialog [role=alert] { color:#a3352b; }
 .ap-payment-dialog footer { display:flex; gap:12px; flex-wrap:wrap; justify-content:flex-end; }
 @media(max-width:480px) { .ap-payment-dialog header,.ap-payment-dialog form { padding:20px; } }
+.ap-secondary.cw-handover-link { max-width: 100%; white-space: normal; }
+.cw-handover-link span { overflow-wrap: anywhere; }
+.cw-handover-link svg { flex-shrink: 0; }
 
 .ap-draw-announcements { display: grid; gap: 12px; }
 .ap-draw-announcements h3 { margin: 0; }

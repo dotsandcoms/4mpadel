@@ -86,3 +86,9 @@ enabled = true
 # Verify users through Auth so the endpoint accepts the project's signed-in sessions.
 verify_jwt = false
 entrypoint = "./functions/paystack-organisation-settlement/index.ts"
+
+[functions.event-competition-handover]
+enabled = true
+# The handler verifies the operator through Auth, then uses the caller's SQL permissions.
+verify_jwt = false
+entrypoint = "./functions/event-competition-handover/index.ts"

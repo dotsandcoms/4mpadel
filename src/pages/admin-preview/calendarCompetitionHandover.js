@@ -4,7 +4,9 @@ import { calendarRankedinId, verifyCalendarPlatformActor } from './calendarRecor
 const exactId = value => typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value)
   && (value.length < 19 || value <= '9223372036854775807');
 const timestamp = value => typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
+const reviewToken = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const states = ['ready', 'blocked', 'complete', 'unlinked'];
+const sourceStates = ['clear', 'blocked', 'unavailable'];
 
 export const hasTournamentHandoverSource = event => event?.is_manual === true && !event._demo
   && !event.is_weekly && !event.series_id && !event.is_quick_event && !event.is_league;
@@ -16,31 +18,29 @@ export class CompetitionHandoverUnavailable extends Error {
   constructor() { super('Competition handover is unavailable on this connection.'); }
 }
 
-async function callHandover({ client, event, expectedUserId, scopeId, isCurrent, signal, approved, onAttempt }) {
+function exactEventId(event) {
   const eventId = String(event.id);
   if (!exactId(eventId) || typeof event.id === 'number' && !Number.isSafeInteger(event.id)) {
     throw new Error('Choose an exact Calendar event first.');
   }
-  await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
-  if (approved) onAttempt();
-  const request = approved
-    ? client.rpc('confirm_admin_event_competition_handover', { p_event: eventId, p_review_token: approved.reviewToken })
-    : client.rpc('review_admin_event_competition_handover', { p_event: eventId });
-  const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);
-  if (!isCurrent()) throw new Error('The workspace changed. Open the Calendar record again.');
-  if (['PGRST202', '42883'].includes(error?.code)) throw new CompetitionHandoverUnavailable();
-  if (error?.code === '42501') throw new Error('A verified super-admin account is required.');
-  if (error?.code === '40001') throw new Error('This event changed after review.');
-  if (error) throw new Error(error.message || 'The competition source could not be confirmed.');
-  if (data?.eventId !== eventId || typeof data.eventName !== 'string' || !data.eventName.trim()
+  return eventId;
+}
+
+function decodeHandover(data, event, { requireSource, approved } = {}) {
+  const check = data?.sourceCheck;
+  if (data?.eventId !== String(event.id) || typeof data.eventName !== 'string' || !data.eventName.trim()
       || !states.includes(data.state) || data.startDate !== null && (!dayKey(data.startDate) || dayKey(data.startDate) !== data.startDate)
       || data.providerId !== null && !exactId(data.providerId)
       || data.reason !== null && typeof data.reason !== 'string'
-      || (data.state === 'ready' ? !exactId(data.providerId) || typeof data.reviewToken !== 'string' || !data.reviewToken
+      || (data.state === 'ready' ? !exactId(data.providerId) || !reviewToken(data.reviewToken)
         : data.reviewToken !== null)
       || (data.state === 'complete' ? !exactId(data.providerId) || !timestamp(data.handedOverAt) : data.handedOverAt !== null)
-      || approved && (data.state !== 'complete' || data.providerId !== approved.providerId
-        || data.eventName !== approved.eventName || data.startDate !== approved.startDate)) {
+      || (requireSource && (data.state === 'ready' ? !check || !sourceStates.includes(check.state)
+        || check.providerId !== data.providerId || !timestamp(check.checkedAt)
+        || (check.state === 'clear' ? check.reason !== null : typeof check.reason !== 'string' || !/^[a-z_]{1,60}$/.test(check.reason))
+        : check !== null))
+      || (approved && (data.providerId !== approved.providerId || data.eventName !== approved.eventName || data.startDate !== approved.startDate
+        || (data.state !== 'complete' && (data.state !== 'ready' || check?.state === 'clear' || data.reviewToken !== approved.reviewToken))))) {
     throw new Error('The server did not confirm this exact event handover.');
   }
   if (data.state === 'ready' && (data.providerId !== calendarRankedinId(event)
@@ -50,11 +50,39 @@ async function callHandover({ client, event, expectedUserId, scopeId, isCurrent,
   return data;
 }
 
+export async function readCompetitionHandoverHistory({ client, event, expectedUserId, scopeId, isCurrent, signal }) {
+  const eventId = exactEventId(event);
+  await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
+  signal?.throwIfAborted();
+  const request = client.rpc('review_admin_event_competition_handover', { p_event: eventId });
+  const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);
+  if (!isCurrent()) throw new Error('The workspace changed. Open the Calendar record again.');
+  if (error) throw new CompetitionHandoverUnavailable();
+  return decodeHandover(data, event);
+}
+
+async function callHandover({ client, event, expectedUserId, scopeId, isCurrent, signal, approved, onAttempt }) {
+  const eventId = exactEventId(event);
+  await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
+  signal?.throwIfAborted();
+  if (!client.functions?.invoke) throw new CompetitionHandoverUnavailable();
+  if (approved) onAttempt?.();
+  const body = approved ? { action: 'confirm', eventId, reviewToken: approved.reviewToken } : { action: 'review', eventId };
+  const { data, error } = await client.functions.invoke('event-competition-handover', { body, signal, timeout: 24_000 });
+  if (!isCurrent()) throw new Error('The workspace changed. Open the Calendar record again.');
+  const status = error?.context?.status;
+  if (status === 401 || status === 403) throw new Error('A verified super-admin account is required.');
+  if (status === 409) throw new Error('This event changed after review.');
+  if (error) throw new CompetitionHandoverUnavailable();
+  return decodeHandover(data, event, { requireSource: true, approved });
+}
+
 export const reviewCompetitionHandover = access => callHandover(access);
 
 export async function confirmCompetitionHandover({ review, ...access }) {
-  if (review?.state !== 'ready' || !review.reviewToken || review.eventId !== String(access.event.id)
-      || !canReviewCompetitionHandover(access.event) || review.providerId !== calendarRankedinId(access.event)) {
+  if (review?.state !== 'ready' || review.sourceCheck?.state !== 'clear' || !reviewToken(review.reviewToken)
+      || review.eventId !== String(access.event.id) || !canReviewCompetitionHandover(access.event)
+      || review.providerId !== calendarRankedinId(access.event) || review.sourceCheck.providerId !== review.providerId) {
     throw new Error('Review the exact competition source before confirming the move.');
   }
   return callHandover({ ...access, approved: review });

@@ -16,8 +16,26 @@ create schema auth;
 create schema private;
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('fixture.actor',true),'')::uuid$$;
 create function auth.email() returns text language sql stable as $$select current_setting('fixture.email',true)$$;
+create function auth.jwt() returns jsonb language sql stable as $$
+  select jsonb_build_object('session_id',current_setting('fixture.session',true))
+$$;
+create table auth.users(id uuid primary key,email text,deleted_at timestamptz,banned_until timestamptz,is_anonymous boolean);
+create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id),not_after timestamptz);
+insert into auth.users(id,email) values
+  ('93000000-0000-4000-8000-000000000001','platform-a@fixture.invalid'),
+  ('93000000-0000-4000-8000-000000000002','platform-b@fixture.invalid'),
+  ('93000000-0000-4000-8000-000000000003','host@fixture.invalid'),
+  ('93000000-0000-4000-8000-000000000004','expired-platform@fixture.invalid');
+insert into auth.sessions values
+  ('94000000-0000-4000-8000-000000000001','93000000-0000-4000-8000-000000000001',null),
+  ('94000000-0000-4000-8000-000000000002','93000000-0000-4000-8000-000000000002',null),
+  ('94000000-0000-4000-8000-000000000003','93000000-0000-4000-8000-000000000003',null),
+  ('94000000-0000-4000-8000-000000000004','93000000-0000-4000-8000-000000000004',now()-interval '1 minute'),
+  ('94000000-0000-4000-8000-000000000011','93000000-0000-4000-8000-000000000001',null);
 create function private.permission_actor_active() returns boolean language sql stable as $$
-  select auth.email() in ('platform-a@fixture.invalid','platform-b@fixture.invalid','host@fixture.invalid')
+  select exists(select from auth.users u join auth.sessions s on s.user_id=u.id where u.id=auth.uid()
+    and u.email=auth.email() and s.id::text=auth.jwt()->>'session_id' and (s.not_after is null or s.not_after>now())
+    and u.deleted_at is null and (u.banned_until is null or u.banned_until<now()) and not coalesce(u.is_anonymous,false))
 $$;
 create function public.is_super_admin(p_email text) returns boolean language sql immutable as $$
   select p_email in ('platform-a@fixture.invalid','platform-b@fixture.invalid','expired-platform@fixture.invalid')
@@ -57,10 +75,18 @@ grant select,insert,update on public.calendar to authenticated,service_role;
 \ir ../supabase/migrations/20261203080809_event_competition_handover.sql
 \ir ../supabase/migrations/20261204051529_public_event_competition_handover_batch.sql
 
+insert into public.calendar(id,event_name,slug) values(31,'Previously handed over','previously-handed-over');
+insert into private.event_competition_handovers(event_id,provider_id,original_rankedin_id,event_name,event_slug,
+  start_date,handed_over_by,review_token)
+select 31,'7031','7031',event_name,slug,start_date,'93000000-0000-4000-8000-000000000001',repeat('f',64)
+from public.calendar where id=31;
+\ir ../supabase/migrations/20261204054611_require_live_rankedin_event_handover_clearance.sql
+
 create function pg_temp.actor(p_index integer,p_email text) returns void language plpgsql as $$
 begin
-  perform set_config('fixture.actor',coalesce('93000000-0000-4000-8000-00000000000'||p_index,''),false);
+  perform set_config('fixture.actor',coalesce('93000000-0000-4000-8000-'||lpad(p_index::text,12,'0'),''),false);
   perform set_config('fixture.email',p_email||'@fixture.invalid',false);
+  perform set_config('fixture.session',coalesce('94000000-0000-4000-8000-'||lpad(p_index::text,12,'0'),''),false);
 end $$;
 create function pg_temp.expect_error(p_sql text,p_state text,p_message text default '%') returns void language plpgsql as $$
 begin
@@ -76,6 +102,13 @@ create function pg_temp.review(p_event bigint) returns jsonb language sql as $$
 $$;
 create function pg_temp.confirm(p_event bigint,p_token text) returns jsonb language sql as $$
   select public.confirm_admin_event_competition_handover(p_event,p_token)
+$$;
+create function pg_temp.clearance(p_event bigint,p_token text,p_provider text,p_actor integer default 1,p_session integer default 1,
+  p_checked_at timestamptz default clock_timestamp())
+returns boolean language sql as $$
+  select public.record_admin_competition_handover_clearance(p_event,
+    ('93000000-0000-4000-8000-'||lpad(p_actor::text,12,'0'))::uuid,
+    ('94000000-0000-4000-8000-'||lpad(p_session::text,12,'0'))::uuid,p_token,p_provider,p_checked_at)
 $$;
 
 insert into public.calendar(id,rankedin_id,event_name,slug) select i,'7'||lpad(i::text,3,'0'),'Fixture '||i,'fixture-'||i
@@ -129,8 +162,11 @@ create temporary table untouched_cache as select * from public.rankedin_results_
 do $$declare actor text;
 begin
   assert (select relrowsecurity from pg_class where oid='private.event_competition_handovers'::regclass);
+  assert (select relrowsecurity from pg_class where oid='private.event_competition_handover_clearances'::regclass);
   foreach actor in array array['anon','authenticated','service_role'] loop
     assert not has_table_privilege(actor,'private.event_competition_handovers','SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER');
+    assert not has_table_privilege(actor,'private.event_competition_handover_clearances','SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER');
+    assert has_function_privilege(actor,'public.record_admin_competition_handover_clearance(bigint,uuid,uuid,text,text,timestamptz)','EXECUTE')=(actor='service_role');
     assert has_function_privilege(actor,'public.review_admin_event_competition_handover(bigint)','EXECUTE')=(actor='authenticated');
     assert has_function_privilege(actor,'public.confirm_admin_event_competition_handover(bigint,text)','EXECUTE')=(actor='authenticated');
     assert has_function_privilege(actor,'public.get_public_event_competition_handover(text)','EXECUTE');
@@ -140,6 +176,7 @@ begin
 end $$;
 set role anon;
 select pg_temp.expect_error($q$select pg_temp.review(1)$q$,'42501');
+select pg_temp.expect_error($q$select pg_temp.clearance(1,repeat('a',64),'7001')$q$,'42501');
 select pg_temp.expect_error($q$select public.get_public_event_competition_handover('07001')$q$,'22023');
 select pg_temp.expect_error($q$select public.get_public_event_competition_handover('9223372036854775808')$q$,'22023');
 select pg_temp.expect_error($q$select public.get_public_event_competition_handovers(null)$q$,'22023');
@@ -188,12 +225,58 @@ end $$;
 
 select pg_temp.actor(2,'platform-b');
 select pg_temp.expect_error($q$select pg_temp.confirm(1,current_setting('fixture.token_1'))$q$,'40001','%changed%');
+select pg_temp.expect_error($q$select pg_temp.confirm(1,pg_temp.review(1)->>'reviewToken')$q$,'40001','RankedIn must be checked again%');
 select pg_temp.actor(1,'platform-a');
 select set_config('fixture.token_21',pg_temp.review(21)->>'reviewToken',false);
+select pg_temp.expect_error($q$select pg_temp.confirm(1,current_setting('fixture.token_1'))$q$,'40001','RankedIn must be checked again%');
+select pg_temp.expect_error($q$select pg_temp.clearance(1,current_setting('fixture.token_1'),'7001')$q$,'42501');
+do $$begin
+  assert pg_temp.confirm(31,repeat('f',64))=pg_temp.review(31);
+end $$;
+reset role;
+
+set role service_role;
+select pg_temp.expect_error($q$select pg_temp.clearance(1,current_setting('fixture.token_1'),'7001',1,2)$q$,'42501');
+select pg_temp.expect_error($q$select pg_temp.clearance(1,current_setting('fixture.token_1'),'7001',3,3)$q$,'42501');
+select pg_temp.expect_error($q$select pg_temp.clearance(1,current_setting('fixture.token_1'),'7001',4,4)$q$,'42501');
+select pg_temp.expect_error($q$select pg_temp.clearance(1,current_setting('fixture.token_1'),'7002')$q$,'40001','%changed%');
+select pg_temp.expect_error($q$select pg_temp.clearance(1,repeat('a',64),'7001')$q$,'40001','%changed%');
+select pg_temp.expect_error($q$select pg_temp.clearance(3,repeat('a',64),'7003')$q$,'40001','%changed%');
+select pg_temp.expect_error($q$select pg_temp.clearance(1,current_setting('fixture.token_1'),'7001',1,1,null)$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.clearance(1,current_setting('fixture.token_1'),'7001',1,1,
+  clock_timestamp()-interval '2 minutes')$q$,'40001','RankedIn must be checked again%');
+select pg_temp.expect_error($q$select pg_temp.clearance(1,current_setting('fixture.token_1'),'7001',1,1,
+  clock_timestamp()+interval '6 seconds')$q$,'40001','RankedIn must be checked again%');
+do $$begin
+  perform set_config('fixture.checked_1',(clock_timestamp()-interval '30 seconds')::text,false);
+  assert pg_temp.clearance(1,current_setting('fixture.token_1'),'7001',1,1,current_setting('fixture.checked_1')::timestamptz);
+  assert pg_temp.clearance(21,current_setting('fixture.token_21'),'7021',1,1,clock_timestamp()+interval '2 seconds');
+end $$;
+reset role;
+do $$begin
+  assert (select checked_at from private.event_competition_handover_clearances where event_id=1)
+    =current_setting('fixture.checked_1')::timestamptz;
+end $$;
+
+set role authenticated;
+select set_config('fixture.session','94000000-0000-4000-8000-000000000011',false);
+select pg_temp.expect_error($q$select pg_temp.confirm(1,current_setting('fixture.token_1'))$q$,'40001','RankedIn must be checked again%');
+select pg_temp.actor(1,'platform-a');
+reset role;
+
+update private.event_competition_handover_clearances set checked_at=now()-interval '2 minutes 1 second' where event_id=21;
+set role authenticated;
+select pg_temp.expect_error($q$select pg_temp.confirm(21,current_setting('fixture.token_21'))$q$,'40001','RankedIn must be checked again%');
+reset role;
+set role service_role;
+do $$begin
+  assert pg_temp.clearance(21,current_setting('fixture.token_21'),'7021');
+end $$;
 reset role;
 update public.calendar set event_name='Changed name while reviewing' where id=21;
 set role authenticated;
 select pg_temp.expect_error($q$select pg_temp.confirm(21,current_setting('fixture.token_21'))$q$,'40001','%changed%');
+select pg_temp.expect_error($q$select pg_temp.confirm(21,pg_temp.review(21)->>'reviewToken')$q$,'40001','RankedIn must be checked again%');
 select set_config('fixture.receipt_1',pg_temp.confirm(1,current_setting('fixture.token_1'))::text,false);
 do $$declare receipt jsonb:=current_setting('fixture.receipt_1')::jsonb;
 begin
@@ -206,6 +289,7 @@ reset role;
 
 do $$begin
   assert (select rankedin_id is null and rankedin_url is null and is_manual from public.calendar where id=1);
+  assert not exists(select from private.event_competition_handover_clearances where event_id in (1,31));
   assert (select to_jsonb(c)-array['rankedin_id','rankedin_url'] from public.calendar c where id=1)=(select data from untouched_event);
   assert (select array_agg(c.receipt) from public.payments c)=(select array_agg(c.receipt) from untouched_payments c);
   assert (select array_agg(c.private_contact) from public.event_registrations c)=(select array_agg(c.private_contact) from untouched_registrations c);
@@ -218,6 +302,10 @@ do $$begin
 end $$;
 
 set role service_role;
+do $$begin
+  assert pg_temp.clearance(1,current_setting('fixture.token_1'),'7001');
+  assert pg_temp.clearance(31,repeat('f',64),'7031');
+end $$;
 select pg_temp.expect_error($q$update public.calendar set rankedin_id='7001',rankedin_url='https://rankedin.com/en/tournament/7001/fixture' where id=1$q$,
   '23514','This tournament is run in 4M.%');
 select pg_temp.expect_error($q$insert into public.calendar(id,rankedin_id,is_manual,is_quick_event) values(101,'7001',false,true)$q$,
@@ -264,6 +352,39 @@ do $$begin
 end $$;
 reset role;
 
+-- A failed Calendar write rolls back the handover receipt and its consumed clearance together.
+set role authenticated;
+select set_config('fixture.token_27',pg_temp.review(27)->>'reviewToken',false);
+reset role;
+set role service_role;
+do $$begin
+  assert pg_temp.clearance(27,current_setting('fixture.token_27'),'7027');
+end $$;
+reset role;
+create function pg_temp.fail_handover_write() returns trigger language plpgsql as $$
+begin
+  raise exception 'Fixture Calendar update rejected.' using errcode='23514';
+end $$;
+create trigger fixture_handover_write before update on public.calendar
+for each row when (new.id=27 and new.rankedin_id is null) execute function pg_temp.fail_handover_write();
+set role authenticated;
+select pg_temp.expect_error($q$select pg_temp.confirm(27,current_setting('fixture.token_27'))$q$,'23514','Fixture Calendar update rejected.');
+reset role;
+do $$begin
+  assert exists(select from public.calendar where id=27 and rankedin_id='7027');
+  assert exists(select from private.event_competition_handover_clearances where event_id=27);
+  assert not exists(select from private.event_competition_handovers where event_id=27);
+end $$;
+drop trigger fixture_handover_write on public.calendar;
+set role authenticated;
+do $$begin
+  assert pg_temp.confirm(27,current_setting('fixture.token_27'))->>'state'='complete';
+end $$;
+reset role;
+do $$begin
+  assert not exists(select from private.event_competition_handover_clearances where event_id=27);
+end $$;
+
 create temporary table handover_connections as select format('dbname=%L user=%L port=%L host=%L',
   current_database(),current_user,current_setting('port'),trim(split_part(current_setting('unix_socket_directories'),',',1))) value;
 select dblink_connect('handover_admin',(select value from handover_connections));
@@ -274,6 +395,7 @@ select dblink_exec('handover_admin','set role authenticated');
 select dblink_exec('handover_importer','set role service_role');
 select dblink_exec('handover_admin','set fixture.actor=''93000000-0000-4000-8000-000000000001''');
 select dblink_exec('handover_admin','set fixture.email=''platform-a@fixture.invalid''');
+select dblink_exec('handover_admin','set fixture.session=''94000000-0000-4000-8000-000000000001''');
 select set_config('fixture.admin_pid',pid::text,false) from dblink('handover_admin','select pg_backend_pid()') remote(pid integer);
 select set_config('fixture.importer_pid',pid::text,false) from dblink('handover_importer','select pg_backend_pid()') remote(pid integer);
 create function pg_temp.wait_for_handover_lock(p_connection text,p_pid text) returns void language plpgsql as $$
@@ -292,6 +414,29 @@ set role authenticated;
 select set_config('fixture.token_24',pg_temp.review(24)->>'reviewToken',false);
 select set_config('fixture.token_26',pg_temp.review(26)->>'reviewToken',false);
 reset role;
+set role service_role;
+do $$begin
+  assert pg_temp.clearance(24,current_setting('fixture.token_24'),'7024');
+  assert pg_temp.clearance(26,current_setting('fixture.token_26'),'7026');
+end $$;
+reset role;
+
+-- A provider proof that expires while waiting for the tournament lock cannot be recorded.
+begin;
+select pg_advisory_xact_lock(hashtextextended('tm:26',0));
+select dblink_send_query('handover_importer',format($query$do $$begin
+  perform public.record_admin_competition_handover_clearance(26,'93000000-0000-4000-8000-000000000001',
+    '94000000-0000-4000-8000-000000000001',%L,'7026',clock_timestamp()-interval '1 minute 59 seconds');
+  raise exception 'Expired provider evidence was recorded after the lock wait.';
+exception when serialization_failure then
+  assert sqlerrm='RankedIn must be checked again before confirming this handover.';
+end $$;$query$,current_setting('fixture.token_26')));
+select pg_temp.wait_for_handover_lock('handover_importer','fixture.importer_pid');
+select pg_sleep(1.1);
+commit;
+select * from dblink_get_result('handover_importer') remote(value text);
+select * from dblink_get_result('handover_importer') remote(value text);
+
 begin;
 set local role authenticated;
 select set_config('fixture.receipt_24',pg_temp.confirm(24,current_setting('fixture.token_24'))::text,false);
@@ -323,7 +468,8 @@ reset role;
 select dblink_send_query('handover_admin',format($query$do $$begin
   perform public.confirm_admin_event_competition_handover(26,%L);
   raise exception 'The confirmation missed a concurrently saved provider result';
-exception when serialization_failure then null;
+exception when serialization_failure then
+  assert sqlerrm='The event or its RankedIn evidence changed. Review the handover again.';
 end $$;$query$,current_setting('fixture.token_26')));
 select pg_temp.wait_for_handover_lock('handover_admin','fixture.admin_pid');
 commit;
@@ -335,6 +481,8 @@ select dblink_disconnect('handover_importer');
 do $$begin
   assert not exists(select from private.event_competition_handovers where event_id=26);
   assert (select rankedin_id from public.calendar where id=26)='7026';
+  assert exists(select from private.event_competition_handover_clearances where event_id=26);
+  assert not exists(select from private.event_competition_handover_clearances where event_id in (1,24,31));
 end $$;
 delete from public.tournament_divisions where event_id=24;
 delete from public.calendar where id=24;
@@ -350,4 +498,4 @@ do $$begin
     jsonb_build_object('7001',public.get_public_event_competition_handover('7001'));
 end $$;
 reset role;
-select 'Reviewed event handover, public batch lookup, legacy source protection, cache compatibility and concurrency checks passed' as result;
+select 'Live handover clearance, reviewed event handover, public lookup, legacy protection and concurrency checks passed' as result;
