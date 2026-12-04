@@ -1,6 +1,7 @@
 alter table public.tournament_divisions add column entry_fee numeric default 0,add column sort_order integer default 0,add column format text;
 alter table public.draws add column published_at timestamptz,add column completed_at timestamptz;
 \ir ../supabase/migrations/20261204080714_prepare_rankedin_tournament_divisions.sql
+\ir ../supabase/migrations/20261204082102_link_existing_rankedin_tournament_divisions.sql
 
 insert into public.calendar(id,event_name,slug,rankedin_id,is_manual,entry_fee,registration_closes_at,allow_payments_after_close)
 values (70,'Division preparation','division-preparation','8070',false,350,clock_timestamp()+interval '4 days',true),
@@ -221,3 +222,157 @@ do $$begin
       and r.status='registered' and r.payment_status='pending');
 end $$;
 select 'Verified a newly prepared division accepts a reviewed pair and completes native tournament handover' as result;
+
+insert into public.calendar(id,event_name,slug,rankedin_id,is_manual,entry_fee,registration_closes_at)
+values (81,'Explicit link','explicit-link','8081',false,350,clock_timestamp()+interval '4 days'),
+  (82,'Ambiguous labels','ambiguous-labels','8082',false,350,clock_timestamp()+interval '4 days'),
+  (83,'Long list','long-list','8083',false,350,clock_timestamp()+interval '4 days');
+insert into public.tournament_divisions(id,event_id,name,rankedin_class_id,is_active,entry_fee,entries_close_at,sort_order)
+values ('a0000000-0000-4000-8000-000000000811',81,'Local junior pairs',null,true,375,clock_timestamp()+interval '4 days',4),
+  ('a0000000-0000-4000-8000-000000000821',82,'Local mixed',null,true,null,null,0),
+  ('a0000000-0000-4000-8000-000000000822',82,'Second local mixed',null,true,null,null,1),
+  ('a0000000-0000-4000-8000-000000000823',82,'Disabled mixed',null,false,null,null,2),
+  ('a0000000-0000-4000-8000-000000000824',82,'Mapped mixed','824',true,null,null,3),
+  ('a0000000-0000-4000-8000-000000000825',82,'',null,true,null,null,4),
+  ('a0000000-0000-4000-8000-000000000826',82,'Mixed'||chr(10)||'Control',null,true,null,null,5),
+  ('a0000000-0000-4000-8000-000000000827',82,'Canceled mixed',null,true,null,null,6);
+update public.tournament_divisions set cancelled_at=clock_timestamp() where id='a0000000-0000-4000-8000-000000000827';
+insert into public.tournament_divisions(event_id,name,sort_order)
+select 83,'Native field '||g,g from generate_series(1,65) g;
+create temporary table explicit_link_original as
+select id,to_jsonb(d)-'rankedin_class_id' as data from public.tournament_divisions d
+where event_id=81;
+create function pg_temp.explicit_setup_classes(p_event integer) returns jsonb language sql immutable as $$
+  select case p_event
+    when 81 then '[{"classId":"812","name":"RankedIn Junior Doubles"}]'::jsonb
+    when 82 then '[{"classId":"821","name":"Local Mixed"},{"classId":"822","name":"Verified Mixed"},
+      {"classId":"823","name":"VERIFIED MIXED"},{"classId":"824","name":"Mapped Class"}]'::jsonb
+    else '[{"classId":"830","name":"All fields"}]'::jsonb end
+$$;
+create function pg_temp.apply_explicit_division_setup(p_event integer,p_selected text[],p_choices jsonb,
+  p_token text default current_setting('fixture.explicit_division_setup'),p_session integer default 1)
+returns jsonb language sql as $$
+  select public.apply_admin_event_rankedin_divisions(p_event,pg_temp.actor_id(),pg_temp.session_id(p_session),
+    (p_event+8000)::text,clock_timestamp(),pg_temp.explicit_setup_classes(p_event),p_token,p_selected,p_choices)
+$$;
+do $$declare r text;
+begin
+  foreach r in array array['anon','authenticated','service_role'] loop
+    assert not has_table_privilege(r,'private.rankedin_division_link_evidence','select,insert,update,delete');
+    assert has_function_privilege(r,
+      'public.apply_admin_event_rankedin_divisions(bigint,uuid,uuid,text,timestamptz,jsonb,text,text[],jsonb)','execute')
+      =(r='service_role');
+  end loop;
+end $$;
+
+set role service_role;
+do $$declare review jsonb;
+begin
+  review:=pg_temp.division_setup_review(82,pg_temp.explicit_setup_classes(82));
+  assert review->'availableDivisions'='[
+    {"divisionId":"a0000000-0000-4000-8000-000000000821","divisionName":"Local mixed"},
+    {"divisionId":"a0000000-0000-4000-8000-000000000822","divisionName":"Second local mixed"}]'::jsonb,review::text;
+  assert review->'availableDivisionsTruncated'='false'::jsonb;
+  assert review#>>'{classes,0,status}'='link' and review#>'{classes,0,canLinkExisting}'='true'::jsonb;
+  assert review#>>'{classes,1,status}'='blocked' and review#>'{classes,1,canLinkExisting}'='true'::jsonb;
+  assert review#>>'{classes,3,status}'='mapped' and review#>'{classes,3,canLinkExisting}'='false'::jsonb;
+  perform set_config('fixture.explicit_division_setup',review->>'reviewToken',false);
+  review:=pg_temp.division_setup_review(83,pg_temp.explicit_setup_classes(83));
+  assert review->'availableDivisionsTruncated'='true'::jsonb and jsonb_array_length(review->'availableDivisions')=64;
+  assert review#>>'{availableDivisions,0,divisionName}'='Native field 1'
+    and review#>>'{availableDivisions,63,divisionName}'='Native field 64';
+end $$;
+select pg_temp.expect_error($q$select pg_temp.apply_explicit_division_setup(82,array['822'],
+  '[{"classId":"822","divisionId":"a0000000-0000-4000-8000-000000000811"}]')$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.apply_explicit_division_setup(82,array['822'],
+  '[{"classId":"822","divisionId":"a0000000-0000-4000-8000-000000000823"}]')$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.apply_explicit_division_setup(82,array['822'],
+  '[{"classId":"822","divisionId":"a0000000-0000-4000-8000-000000000824"}]')$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.apply_explicit_division_setup(82,array['822'],
+  '[{"classId":"822","divisionId":"a0000000-0000-4000-8000-000000000827"}]')$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.apply_explicit_division_setup(82,array['824'],
+  '[{"classId":"824","divisionId":"a0000000-0000-4000-8000-000000000822"}]')$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.apply_explicit_division_setup(82,array['821','822'],
+  '[{"classId":"822","divisionId":"a0000000-0000-4000-8000-000000000821"}]')$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.apply_explicit_division_setup(82,array['822','823'],
+  '[{"classId":"822","divisionId":"a0000000-0000-4000-8000-000000000822"},
+    {"classId":"823","divisionId":"A0000000-0000-4000-8000-000000000822"}]')$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.apply_explicit_division_setup(82,array['823'],
+  '[{"classId":"822","divisionId":"a0000000-0000-4000-8000-000000000822"}]')$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.apply_explicit_division_setup(82,array['822'],
+  '[{"classId":"822","divisionId":"a0000000-0000-4000-8000-000000000822"}]',p_session=>11)$q$,'40001');
+reset role;
+update public.tournament_divisions set entry_fee=333 where id='a0000000-0000-4000-8000-000000000822';
+set role service_role;
+select pg_temp.expect_error($q$select pg_temp.apply_explicit_division_setup(82,array['822'],
+  '[{"classId":"822","divisionId":"a0000000-0000-4000-8000-000000000822"}]')$q$,'40001');
+do $$declare review jsonb;
+  receipt jsonb;
+begin
+  review:=pg_temp.division_setup_review(82,pg_temp.explicit_setup_classes(82));
+  receipt:=pg_temp.apply_explicit_division_setup(82,array['822'],
+    '[{"classId":"822","divisionId":"a0000000-0000-4000-8000-000000000821"}]',review->>'reviewToken');
+  assert receipt#>>'{saved,0,divisionName}'='Local mixed' and receipt->>'remaining'='0',receipt::text;
+  review:=pg_temp.division_setup_review(82,pg_temp.explicit_setup_classes(82));
+  assert review#>>'{classes,1,status}'='mapped' and review#>>'{classes,0,status}'='blocked',review::text;
+
+  review:=pg_temp.division_setup_review(81,pg_temp.explicit_setup_classes(81));
+  assert review#>>'{classes,0,status}'='create' and review#>'{classes,0,canLinkExisting}'='true'::jsonb;
+  receipt:=pg_temp.apply_explicit_division_setup(81,array['812'],
+    '[{"classId":"812","divisionId":"a0000000-0000-4000-8000-000000000811"}]',review->>'reviewToken');
+  assert receipt='{"eventId":"81","providerId":"8081","saved":[{"classId":"812","action":"link",
+    "divisionId":"a0000000-0000-4000-8000-000000000811","divisionName":"Local junior pairs"}],"remaining":0}'::jsonb,receipt::text;
+end $$;
+reset role;
+do $$begin
+  assert not exists(select from explicit_link_original b left join public.tournament_divisions d on d.id=b.id
+    where to_jsonb(d)-'rankedin_class_id' is distinct from b.data or d.rankedin_class_id is distinct from '812');
+  assert (select count(*) from public.tournament_divisions where event_id=81)=1;
+  assert exists(select from private.rankedin_division_link_evidence where event_id=81 and provider_id='8081'
+    and division_id='a0000000-0000-4000-8000-000000000811' and class_id='812' and class_name='RankedIn Junior Doubles'
+    and class_name_unique);
+  assert exists(select from private.rankedin_division_link_evidence where event_id=82 and class_id='822' and not class_name_unique);
+  assert not exists(select from private.rankedin_division_link_evidence where event_id in (70,71));
+end $$;
+
+-- Exercise the renamed exact link through reviewed roster transfer and handover.
+create function pg_temp.explicit_division_roster() returns jsonb language sql immutable as $$
+  select jsonb_set(pg_temp.prepared_division_roster(),'{classes,0,classId}','"812"')
+$$;
+set role authenticated;
+do $$declare review jsonb:=public.review_admin_event_competition_handover(81);
+begin
+  assert review->>'state'='ready',review::text;
+  perform set_config('fixture.explicit_division_handover',review->>'reviewToken',false);
+end $$;
+reset role;
+set role service_role;
+do $$declare
+  checked_at timestamptz:=clock_timestamp();
+  roster jsonb:=pg_temp.explicit_division_roster();
+  review jsonb;
+  receipt jsonb;
+begin
+  review:=public.review_admin_external_competition_roster_transfer(
+    81,pg_temp.actor_id(),pg_temp.session_id(),'8081',checked_at,roster,null,checked_at);
+  assert review->>'blocked'='0' and jsonb_array_length(review->'entries')=1,review::text;
+  receipt:=public.apply_admin_external_competition_roster_transfer(
+    81,pg_temp.actor_id(),pg_temp.session_id(),'8081',checked_at,roster,null,review->>'transferToken',checked_at);
+  assert receipt='{"eventId":"81","providerId":"8081","transferred":1,"remaining":0}'::jsonb,receipt::text;
+  perform pg_temp.external_clearance(81,current_setting('fixture.explicit_division_handover'),roster);
+end $$;
+reset role;
+set role authenticated;
+do $$declare receipt jsonb;
+begin
+  receipt:=public.confirm_admin_event_competition_handover(81,current_setting('fixture.explicit_division_handover'));
+  assert receipt->>'state'='complete' and receipt->>'registrationSource'='rankedin',receipt::text;
+end $$;
+reset role;
+do $$begin
+  assert exists(select from public.event_registrations r join public.tournament_divisions d on d.id=r.division_id
+    where r.event_id=81 and d.event_id=81 and d.id='a0000000-0000-4000-8000-000000000811'
+      and d.rankedin_class_id='812' and d.name='Local junior pairs' and d.entry_fee=375
+      and r.email='player1@fixture.invalid' and r.partner_email='player2@fixture.invalid');
+end $$;
+select 'Verified a differently named existing division retains its identity through reviewed handover' as result;

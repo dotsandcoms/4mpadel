@@ -51,7 +51,7 @@ function DivisionComparison({ division, filter, initiallyOpen, guestLinks, openG
   </details>;
 }
 
-export default function RosterReconciliationDialog({ client, event, session, scopeId, eventManagerHref, onReviewHandover, onClose }) {
+export default function RosterReconciliationDialog({ client, event, session, scopeId, eventManagerHref, onPrepareDivisions, onReviewHandover, onClose }) {
   const expectedUserId = session?.user?.id;
   const [revision, setRevision] = useState(0);
   const [response, setResponse] = useState(null);
@@ -149,6 +149,8 @@ export default function RosterReconciliationDialog({ client, event, session, sco
       <button type="button" className="ap-secondary rr-refresh" disabled={!current} onClick={() => { setGuestLinks({}); setRevision(value => value + 1); }}>
         <RefreshCw size={15} aria-hidden="true" /> Compare again
       </button>
+      {onPrepareDivisions && report?.classes.some(division => division.status !== 'mapped')
+        && <button type="button" className="ap-secondary" onClick={onPrepareDivisions}>Prepare 4M divisions</button>}
       {onReviewHandover && <button type="button" className="ap-primary" onClick={onReviewHandover}>Check handover</button>}
     </footer>}
   </Dialog>;

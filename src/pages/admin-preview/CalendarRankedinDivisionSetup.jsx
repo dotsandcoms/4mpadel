@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { buildRankedinTournamentUrl } from '../../utils/rankedinLink.js';
-import { confirmRankedinDivisionSetup, isDivisionSetupAction, reviewRankedinDivisionSetup } from './calendarRankedinDivisionSetup.js';
+import { confirmRankedinDivisionSetup, duplicateDivisionTargets, isDivisionSetupAction, reviewRankedinDivisionSetup } from './calendarRankedinDivisionSetup.js';
 import { useEventOperation } from './useEventOperation.js';
 import './EventPaymentDialog.css';
 import './CalendarRankedinDivisionSetup.css';
@@ -27,36 +27,65 @@ const rowStatus = {
   blocked: ['Needs review', 'warning'],
 };
 
-function DivisionSetupRow({ row, selected, disabled, onSelect }) {
+function DivisionSetupRow({ row, availableDivisions, destination, conflictHint, selected, disabled, onSelect, onDestination }) {
   const id = useId();
-  const actionable = isDivisionSetupAction(row.status);
-  const [status, tone] = rowStatus[row.status];
-  const detail = {
+  const effectiveStatus = destination ? 'link' : row.status;
+  const actionable = isDivisionSetupAction(effectiveStatus);
+  const [status, tone] = rowStatus[effectiveStatus];
+  const detail = destination ? `Link to ${destination.label} in 4M and keep its settings.` : {
     mapped: `Linked to ${row.divisionName} in 4M.`,
     create: 'Create a 4M division with this name. Registration starts closed.',
     link: `Link to ${row.divisionName} in 4M.`,
     blocked: row.reason,
+  }[row.status];
+  const choices = row.canLinkExisting ? availableDivisions.filter(division => division.divisionId !== row.divisionId) : [];
+  const defaultChoice = {
+    create: 'Create a new division',
+    link: 'Use the suggested division',
+    blocked: 'Choose an existing division',
   }[row.status];
   return <li className={`cw-division-setup-row${actionable ? ' cw-division-setup-row--choice' : ''}`}>
     {actionable && <input id={id} type="checkbox" checked={selected} disabled={disabled}
       aria-describedby={`${id}-detail`} onChange={event => onSelect(row.classId, event.target.checked)} />}
     <div className="cw-division-setup-row-body">
       <div className="cw-division-setup-row-title">
-        {actionable ? <label htmlFor={id}>{row.name}</label> : <strong>{row.name}</strong>}
+        {actionable ? <label id={`${id}-name`} htmlFor={id}>{row.name}</label> : <strong id={`${id}-name`}>{row.name}</strong>}
         <span className={`ap-status ap-status--${tone}`}>{status}</span>
       </div>
       <p id={`${id}-detail`}>{detail}</p>
+      {choices.length > 0 && <div className="cw-division-setup-destination">
+        <label id={`${id}-target-label`} htmlFor={`${id}-target`}>4M division</label>
+        <select id={`${id}-target`} aria-labelledby={`${id}-target-label ${id}-name`}
+          aria-describedby={conflictHint ? `${id}-detail ${conflictHint}` : `${id}-detail`}
+          aria-invalid={conflictHint ? true : undefined} value={destination?.divisionId || ''} disabled={disabled}
+          onChange={event => onDestination(row, event.target.value)}>
+          <option value="">{defaultChoice}</option>
+          {choices.map(division => <option key={division.divisionId} value={division.divisionId}>{division.label}</option>)}
+        </select>
+      </div>}
     </div>
   </li>;
 }
 
-function DivisionSetupDialog({ client, event, session, scopeId, onClose }) {
+function labelledDivisions(divisions) {
+  const nameKey = name => name.trim().toLowerCase();
+  const counts = new Map();
+  for (const { divisionName } of divisions) {
+    const key = nameKey(divisionName);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return divisions.map(division => ({ ...division, label: counts.get(nameKey(division.divisionName)) > 1
+    ? `${division.divisionName} · ${division.divisionId}` : division.divisionName }));
+}
+
+function DivisionSetupDialog({ client, event, session, scopeId, onCompareRoster, onClose }) {
   const title = useId();
   const expectedUserId = session?.user?.id;
   const [review, setReview] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
   const [selected, setSelected] = useState([]);
+  const [destinations, setDestinations] = useState({});
   const [confirmed, setConfirmed] = useState(false);
   const { bindDialog, busy, error, result, close, run } = useEventOperation({
     client, event, session, scopeId, onClose, timeoutMs: 34_000,
@@ -85,25 +114,42 @@ function DivisionSetupDialog({ client, event, session, scopeId, onClose }) {
   const ready = current?.state === 'ready';
   const complete = current?.state === 'complete';
   const blocked = current?.state === 'blocked';
-  const blockedCount = review?.classes?.filter(row => row.status === 'blocked').length || 0;
-  const actionable = ready && current.classes.some(row => isDivisionSetupAction(row.status));
+  const availableDivisions = labelledDivisions(review?.availableDivisions || []);
+  const divisionById = new Map(availableDivisions.map(division => [division.divisionId, division]));
+  const unresolved = review?.classes?.filter(row => row.status !== 'mapped') || [];
+  const blockedCount = complete ? unresolved.length - current.saved.length - current.remaining
+    : unresolved.filter(row => row.status === 'blocked').length;
+  const actionable = ready && current.classes.some(row => isDivisionSetupAction(row.status)
+    || (row.canLinkExisting && availableDivisions.some(division => division.divisionId !== row.divisionId)));
   const canReviewAgain = !result && (loadError || blocked || ready && !actionable && blockedCount > 0);
-  const classIds = actionable ? current.classes.filter(row => selected.includes(row.classId)).map(row => row.classId) : [];
-  const canSave = Boolean(confirmed && classIds.length && !busy && !error);
+  const selectedRows = actionable ? current.classes.filter(row => selected.includes(row.classId)
+    && (isDivisionSetupAction(row.status) || destinations[row.classId])) : [];
+  const classIds = selectedRows.map(row => row.classId);
+  const divisionSelections = selectedRows.flatMap(row => destinations[row.classId]
+    ? [{ classId: row.classId, divisionId: destinations[row.classId] }] : []);
+  const duplicates = duplicateDivisionTargets(selectedRows.map(row => destinations[row.classId] || row.divisionId));
+  const canSave = Boolean(confirmed && classIds.length && !duplicates.size && !busy && !error);
   function select(classId, checked) {
-    setSelected(previous => checked ? [...previous, classId] : previous.filter(id => id !== classId));
+    setSelected(previous => checked ? [...new Set([...previous, classId])] : previous.filter(id => id !== classId));
     setConfirmed(false);
+  }
+  function setDestination(row, divisionId) {
+    if (divisionId && !divisionById.has(divisionId)) return;
+    setDestinations(previous => ({ ...previous, [row.classId]: divisionId }));
+    if (divisionId || !isDivisionSetupAction(row.status)) select(row.classId, Boolean(divisionId));
+    else setConfirmed(false);
   }
   function reviewAgain() {
     setLoadError('');
     setReview(null);
     setSelected([]);
+    setDestinations({});
     setConfirmed(false);
     setRetry(previous => previous + 1);
   }
   function save(submitEvent) {
     submitEvent.preventDefault();
-    if (canSave) run(checks => confirmRankedinDivisionSetup({ client, event, expectedUserId, scopeId, review, classIds, ...checks }));
+    if (canSave) run(checks => confirmRankedinDivisionSetup({ client, event, expectedUserId, scopeId, review, classIds, divisionSelections, ...checks }));
   }
 
   return <dialog ref={bindDialog} className="ap-payment-dialog cw-division-setup" aria-labelledby={title}
@@ -121,14 +167,20 @@ function DivisionSetupDialog({ client, event, session, scopeId, onClose }) {
         {current.checkedAt && <time dateTime={current.checkedAt}>Checked {checkedTime.format(new Date(current.checkedAt))} SAST</time>}
       </div>}
       {ready && <>
-        {actionable && <p>Review the selected classes and their proposed 4M divisions. You can prepare them before closing RankedIn registration.</p>}
+        {actionable && <p>Review the selected classes before preparing them.
+          {availableDivisions.length > 0 && <> Choose an existing 4M division when it already represents the class.</>}
+          {' '}You can do this while RankedIn signup is open.</p>}
+        {current.availableDivisionsTruncated && <p>Showing the first {availableDivisions.length} available 4M divisions.</p>}
         {!actionable && current.classes.every(row => row.status === 'mapped') && <p role="status">All RankedIn classes are linked to 4M divisions.</p>}
         <ul className="cw-division-setup-list" aria-label="RankedIn classes and proposed 4M divisions">
-          {current.classes.map(row => <DivisionSetupRow key={row.classId} row={row} selected={selected.includes(row.classId)}
-            disabled={busy || Boolean(error)} onSelect={select} />)}
+          {current.classes.map(row => <DivisionSetupRow key={row.classId} row={row} availableDivisions={availableDivisions}
+            destination={divisionById.get(destinations[row.classId])} selected={selected.includes(row.classId)}
+            conflictHint={selected.includes(row.classId) && duplicates.has((destinations[row.classId] || row.divisionId)?.toLowerCase()) ? `${title}-conflict` : null}
+            disabled={busy || Boolean(error)} onSelect={select} onDestination={setDestination} />)}
         </ul>
+        {duplicates.size > 0 && <p id={`${title}-conflict`} className="cw-division-setup-block" role="status">Choose a different 4M division for each selected RankedIn class.</p>}
         {actionable && <label className="cw-division-setup-attestation">
-          <input type="checkbox" checked={confirmed} disabled={!classIds.length || busy || Boolean(error)}
+          <input type="checkbox" checked={confirmed} disabled={!classIds.length || duplicates.size > 0 || busy || Boolean(error)}
             onChange={event => setConfirmed(event.target.checked)} />
           <span>I’ve reviewed the selected classes and divisions.</span>
         </label>}
@@ -149,6 +201,7 @@ function DivisionSetupDialog({ client, event, session, scopeId, onClose }) {
       {(loadError || error) && <p role="alert">{loadError || error}</p>}
       <footer>
         <button type="button" className="ap-secondary" disabled={busy} onClick={close}>{complete ? 'Done' : 'Back to source'}</button>
+        {complete && onCompareRoster && <button type="button" className="ap-primary" onClick={onCompareRoster}>Compare RankedIn roster</button>}
         {canReviewAgain && <button type="button" className="ap-secondary" onClick={reviewAgain}>Review again</button>}
         {actionable && <button type="submit" className="ap-primary" disabled={!canSave}>
           {busy ? 'Preparing divisions…' : classIds.length ? `Prepare ${classIds.length} ${classIds.length === 1 ? 'division' : 'divisions'}` : 'Prepare selected divisions'}

@@ -10,6 +10,22 @@ test('replacement EFT wins over the older same-division Paystack checkout',()=>{
  const current=pay('new',600,{registration_id:'new-reg'},'eft');
  assert.equal(findFinancePayment([old,current],reg('new-reg')).id,'new');
 });
+test('an imported receipt keeps its original class label and reads back through the exact 4M registration', () => {
+ const booked = { ...reg('native-open', '4M Open'), event_id: 86, division_id: 'open' };
+ const other = { ...reg('native-mixed', '4M Mixed'), event_id: 86, division_id: 'mixed' };
+ const registrations = [booked, other];
+ const original = { ...pay('rankedin-open-receipt', 410, {
+     participant_id: 'rankedin-participant',
+     covers: [{ type: 'entry', email: booked.email, division: 'RankedIn Open' }],
+ }, 'manual'), event_id: 86 };
+ assert.equal(findFinancePayment([original], booked, [], registrations), null);
+ const reconciled = { ...original, metadata: { ...original.metadata, registration_id: booked.id } };
+ assert.equal(findFinancePayment([reconciled], booked, [], registrations), reconciled);
+ assert.equal(findFinancePayment([reconciled], other, [], registrations), null);
+ assert.deepEqual(buildFinanceAllocations(registrations, [reconciled]).map(row => [row.registration?.id, row.amount]),
+     [['native-open', 410]]);
+ assert.equal(reconciled.metadata.covers[0].division, 'RankedIn Open');
+});
 test('native Club League fees never match, credit or replace an ordinary booking', () => {
  const booking = { ...reg('a'), event_id: 70 };
  const ordinary = { ...pay('ordinary', 600, { registration_id: booking.id }), event_id: booking.event_id };

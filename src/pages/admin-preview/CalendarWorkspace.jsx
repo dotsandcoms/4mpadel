@@ -128,6 +128,14 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
   const canReviewHandover = canManageRecords && canReviewCompetitionHandover(event);
   const canCompareRoster = canManageRecords && canReviewRankedinRoster(event);
   const canReadHandoverHistory = canManageRecords && !activeRankedinId && hasTournamentHandoverSource(event);
+  function leaveDivisionSetup({ refresh, next = null }) {
+    setSourceReview(next);
+    if (refresh) {
+      setError('');
+      setRetry(value => value + 1);
+      if (!next) onHandoverRefresh();
+    }
+  }
   const copy = async () => { try { await navigator.clipboard.writeText(url); setNotice('Public event link copied.'); } catch { setNotice('Clipboard unavailable. Use the Public event link below.'); } };
   return <><Dialog title="Calendar event" onClose={onClose} drawer>
     <div className="cw-record-heading"><EventImage event={event} large /><div><h3>{event.event_name || 'Unnamed event'}</h3><p>{dateLabel(event.start_date)}{event.end_date && event.end_date !== event.start_date ? ` – ${dateLabel(event.end_date)}` : ''}</p><dl className="cw-record-statuses">
@@ -169,16 +177,11 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
       if (refresh) onHandoverRefresh();
     }} />}
   {sourceReview === 'divisions' && canReviewHandover && <CalendarRankedinDivisionSetup client={client} event={event} session={session} scopeId={scopeId}
-    onClose={({ refresh }) => {
-      setSourceReview(null);
-      if (refresh) {
-        setError('');
-        setRetry(value => value + 1);
-        onHandoverRefresh();
-      }
-    }} />}
+    onCompareRoster={canCompareRoster ? () => leaveDivisionSetup({ refresh: true, next: 'roster' }) : undefined}
+    onClose={leaveDivisionSetup} />}
   {sourceReview === 'roster' && canCompareRoster && <RosterReconciliationDialog key={`${event.id}:${activeRankedinId}:${session?.user?.id}:${scopeId}`}
     client={client} event={event} session={session} scopeId={scopeId} eventManagerHref={eventManagerHref}
+    onPrepareDivisions={canReviewHandover ? () => setSourceReview('divisions') : undefined}
     onReviewHandover={canReviewHandover ? () => setSourceReview('handover') : undefined}
     onClose={() => setSourceReview(null)} />}
   </>;

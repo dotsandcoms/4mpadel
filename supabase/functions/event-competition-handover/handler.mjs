@@ -30,10 +30,12 @@ const maxIdentitySlots = 16;
 const maxHandoverClasses = 24;
 const maxHandoverPairs = 4000;
 const maxRequestBytes = 2048;
+const maxDivisionSetupBytes = 4096;
 const maxExportRequestBytes = 160 * 1024;
 const transferActions = new Set(['transfer_review', 'transfer_confirm']);
 const divisionSetupActions = new Set(['division_setup_review', 'division_setup_confirm']);
 const divisionSetupStatuses = new Set(['mapped', 'create', 'link', 'blocked']);
+const maxDivisionSetupDestinations = 64;
 const divisionSetupSourceReasons = new Set(['source_started', 'results_exist', 'draw_published', 'draw_exists', 'schedule_exists',
     'source_canceled', 'unsupported_class_type', 'identity_unverified', 'evidence_incomplete', 'source_unavailable']);
 const count = value => Number.isSafeInteger(value) && value >= 0;
@@ -78,15 +80,7 @@ async function readRequest(request) {
     const value = await new Response(body).json().catch(() => null);
     if (typeof value?.action !== 'string' || !exactId(value.eventId)) return null;
     const { action, eventId, transferToken } = value;
-    if (divisionSetupActions.has(action)) {
-        if (size > maxRequestBytes) return null;
-        if (action === 'division_setup_review') return Object.keys(value).length === 2 ? { action, eventId } : null;
-        const { reviewToken, classIds } = value;
-        if (Object.keys(value).length !== 4 || !reviewHash(reviewToken) || !Array.isArray(classIds)
-            || !classIds.length || classIds.length > maxHandoverClasses || !classIds.every(exactId)
-            || new Set(classIds).size !== classIds.length) return null;
-        return { action, eventId, reviewToken, classIds };
-    }
+    if (divisionSetupActions.has(action)) return divisionSetupRequest(value, size);
     const isTransfer = transferActions.has(action);
     const transferKeys = action === 'transfer_confirm' ? ['action', 'eventId', 'transferToken', 'rosterExport']
         : ['action', 'eventId', 'rosterExport'];
@@ -321,8 +315,33 @@ async function handleRosterTransfer({ body, review, context, exportDigest, signa
     return response ? json(200, response) : unavailable();
 }
 
-const shortLabel = value => typeof value === 'string' && value.length <= 160
+const shortLabel = (value, maxLength = 160) => typeof value === 'string' && [...value].length <= maxLength
     && value.trim().length > 0 && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value);
+
+function divisionSetupRequest(value, size) {
+    const { action, eventId, reviewToken, classIds, divisionSelections } = value;
+    if (size > maxDivisionSetupBytes) return null;
+    if (action === 'division_setup_review') return Object.keys(value).length === 2 ? { action, eventId } : null;
+    const expectedKeys = Object.hasOwn(value, 'divisionSelections') ? 5 : 4;
+    if (Object.keys(value).length !== expectedKeys || !reviewHash(reviewToken) || !Array.isArray(classIds)
+        || !classIds.length || classIds.length > maxHandoverClasses || !classIds.every(exactId)) return null;
+    const selected = new Set(classIds);
+    if (selected.size !== classIds.length) return null;
+    if (expectedKeys === 4) return { action, eventId, reviewToken, classIds };
+    if (!Array.isArray(divisionSelections) || !divisionSelections.length || divisionSelections.length > selected.size) return null;
+
+    const destinations = new Set();
+    const overrides = [];
+    for (const entry of divisionSelections) {
+        const { classId, divisionId } = entry || {};
+        if (!entry || Object.keys(entry).length !== 2 || !selected.delete(classId) || !uuid(divisionId)) return null;
+        const target = divisionId.toLowerCase();
+        if (destinations.has(target)) return null;
+        destinations.add(target);
+        overrides.push({ classId, divisionId: target });
+    }
+    return { action, eventId, reviewToken, classIds, divisionSelections: overrides };
+}
 
 function divisionSetupReview(data, classes, checkedAt, { eventId, providerId }) {
     if (data?.eventId !== eventId || data.providerId !== providerId || !reviewHash(data.reviewToken)
@@ -330,38 +349,61 @@ function divisionSetupReview(data, classes, checkedAt, { eventId, providerId }) 
     const expected = new Map(classes.map(({ classId, name }) => [classId, name]));
     const destinations = new Set();
     const projected = [];
+    const available = new Map();
+    const hasChoices = Object.hasOwn(data, 'availableDivisions');
+    const choicesTruncated = data.availableDivisionsTruncated ?? false;
+    if (hasChoices) {
+        if (!Array.isArray(data.availableDivisions) || data.availableDivisions.length > maxDivisionSetupDestinations
+            || typeof choicesTruncated !== 'boolean' || (choicesTruncated && data.availableDivisions.length !== maxDivisionSetupDestinations)) return null;
+        for (const item of data.availableDivisions) {
+            const { divisionId, divisionName } = item || {};
+            if (!uuid(divisionId) || available.has(divisionId.toLowerCase()) || !shortLabel(divisionName, 512)) return null;
+            available.set(divisionId.toLowerCase(), divisionName);
+        }
+    }
     for (const row of data.classes) {
-        const { classId, name, status, divisionId, divisionName, reason } = row || {};
+        const { classId, name, status, divisionId, divisionName, reason, canLinkExisting } = row || {};
         if (!expected.has(classId) || expected.get(classId) !== name || !divisionSetupStatuses.has(status)) return null;
         expected.delete(classId);
+        if (hasChoices && (typeof canLinkExisting !== 'boolean' || (status === 'mapped' && canLinkExisting)
+            || ((status === 'link' || status === 'create') && !canLinkExisting))) return null;
         if (status === 'mapped' || status === 'link') {
-            if (!uuid(divisionId) || destinations.has(divisionId) || !shortLabel(divisionName) || reason !== null) return null;
-            destinations.add(divisionId);
+            if (!uuid(divisionId) || !shortLabel(divisionName, 512) || reason !== null) return null;
+            const key = divisionId.toLowerCase();
+            if (destinations.has(key) || (available.has(key) && (status === 'mapped' || available.get(key) !== divisionName))) return null;
+            destinations.add(key);
         } else if (divisionId !== null || (divisionName !== null && divisionName !== name)
             || (status === 'blocked' ? !shortLabel(reason) : reason !== null)) return null;
-        projected.push({ classId, name, status, divisionId, divisionName, reason });
+        projected.push({ classId, name, status, divisionId: divisionId?.toLowerCase() ?? null, divisionName, reason,
+            ...(hasChoices && { canLinkExisting }) });
     }
-    return { eventId, providerId, state: 'ready', checkedAt, reviewToken: data.reviewToken, classes: projected };
+    return { eventId, providerId, state: 'ready', checkedAt, reviewToken: data.reviewToken, classes: projected,
+        ...(hasChoices && { availableDivisionsTruncated: choicesTruncated,
+            availableDivisions: [...available].map(([divisionId, divisionName]) => ({ divisionId, divisionName })) }) };
 }
 
-function divisionSetupReceipt(data, classIds, classes, { eventId, providerId }) {
+function divisionSetupReceipt(data, classIds, classes, divisionSelections, { eventId, providerId }) {
     if (data?.eventId !== eventId || data.providerId !== providerId || !count(data.remaining)
         || data.remaining + classIds.length > classes.length || !Array.isArray(data.saved) || data.saved.length !== classIds.length) return null;
     const selected = new Set(classIds);
+    const overrides = new Map(divisionSelections?.map(({ classId, divisionId }) => [classId, divisionId]));
+    const sourceNames = new Map(classes.map(({ classId, name }) => [classId, name]));
     const destinations = new Set();
     const saved = [];
     for (const row of data.saved) {
         const { classId, action, divisionId, divisionName } = row || {};
         if (!selected.delete(classId) || !['create', 'link'].includes(action) || !uuid(divisionId)
-            || destinations.has(divisionId) || !shortLabel(divisionName)) return null;
-        destinations.add(divisionId);
-        saved.push({ classId, action, divisionId, divisionName });
+            || !shortLabel(divisionName, 512) || (action === 'create' && divisionName !== sourceNames.get(classId))) return null;
+        const key = divisionId.toLowerCase();
+        if (destinations.has(key) || (overrides.has(classId) && (action !== 'link' || overrides.get(classId) !== key))) return null;
+        destinations.add(key);
+        saved.push({ classId, action, divisionId: key, divisionName });
     }
     return { eventId, providerId, state: 'complete', saved, remaining: data.remaining };
 }
 
 async function handleDivisionSetup({ actor, actorId, session, body, signal, readClassSetup, serviceClient }) {
-    const { eventId, reviewToken, classIds } = body;
+    const { eventId, reviewToken, classIds, divisionSelections } = body;
     const { data: source, error: sourceError } = await actor.rpc('review_admin_event_roster_source', { p_event: eventId });
     if (sourceError) return rpcError(sourceError);
     if (source?.eventId !== eventId || !exactId(source.providerId)) return unavailable();
@@ -390,7 +432,8 @@ async function handleDivisionSetup({ actor, actorId, session, body, signal, read
     const args = { p_event: eventId, p_actor: actorId, p_session_id: session,
         p_expected_provider_id: providerId, p_checked_at: checkedAt, p_classes: classes };
     const result = classIds
-        ? await serviceClient().rpc('apply_admin_event_rankedin_divisions', { ...args, p_review_token: reviewToken, p_selected_class_ids: classIds })
+        ? await serviceClient().rpc('apply_admin_event_rankedin_divisions', { ...args, p_review_token: reviewToken, p_selected_class_ids: classIds,
+            ...(divisionSelections && { p_division_selections: divisionSelections }) })
         : await serviceClient().rpc('review_admin_event_rankedin_divisions', args);
     if (result.error) {
         if (result.error.code === '40001' && result.error.hint === 'division_setup_ineligible') {
@@ -400,7 +443,7 @@ async function handleDivisionSetup({ actor, actorId, session, body, signal, read
         return rpcError(result.error);
     }
     const scope = { eventId, providerId };
-    const data = classIds ? divisionSetupReceipt(result.data, classIds, classes, scope)
+    const data = classIds ? divisionSetupReceipt(result.data, classIds, classes, divisionSelections, scope)
         : divisionSetupReview(result.data, classes, checkedAt, scope);
     return data ? json(200, data) : unavailable();
 }

@@ -793,3 +793,4 @@ end $$;
 select 'Verified closed external registrations move atomically into the same 4M event' as result;
 
 \ir adminEventRankedinDivisions.sql
+\ir adminEventRankedinDivisionLinkFinance.sql

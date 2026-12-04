@@ -149,6 +149,18 @@ test('division setup rejects forged provider evidence and checks event authority
         { ...setupConfirmation, classIds: [801] },
         { ...setupConfirmation, divisionId: setupDivision },
         { ...setupConfirmation, reviewToken: 'b'.repeat(63) },
+        { ...setupConfirmation, divisionSelections: [] },
+        { ...setupConfirmation, divisionSelections: [{ classId: '802', divisionId: setupDivision }] },
+        { ...setupConfirmation, divisionSelections: [{ classId: '801', divisionId: setupDivision, divisionName: 'Forged' }] },
+        { ...setupConfirmation, divisionSelections: [{ classId: '801', divisionId: 'not-a-uuid' }] },
+        { ...setupConfirmation, classIds: ['801', '802'], divisionSelections: [
+            { classId: '801', divisionId: setupDivision },
+            { classId: '802', divisionId: setupDivision },
+        ] },
+        { ...setupConfirmation, classIds: ['801', '802'], divisionSelections: [
+            { classId: '801', divisionId: setupDivision },
+            { classId: '801', divisionId: sessionId },
+        ] },
     ]) assert.equal((await submit(handler, invalid)).status, 400);
     assert.deepEqual(calls, []);
     assert.equal((await submit(handler, setupRequest)).status, 403);
@@ -179,6 +191,43 @@ test('division setup projects the verified classes and refreshes their source be
         saved: [{ classId: '801', action: 'create', divisionId: setupDivision, divisionName: 'Open doubles' }] });
     assert.deepEqual(fixture.calls, [['auth'], [rosterSourceName, { p_event: eventId }], ['RankedIn classes', providerId],
         ['service client'], [setupApplyName, { ...setupScope, p_review_token: reviewToken, p_selected_class_ids: ['801'] }]]);
+});
+
+test('division setup projects existing local choices with their saved names and exact capabilities', async () => {
+    const classes = [
+        { ...setupClasses[0], status: 'mapped', divisionId: sessionId, divisionName: 'Previously linked', reason: null, canLinkExisting: false },
+        { ...setupClasses[1], status: 'blocked', divisionId: null, divisionName: null,
+            reason: 'Multiple 4M divisions have this name.', canLinkExisting: true },
+    ];
+    const choices = [{ divisionId: setupDivision, divisionName: 'Saturday mixed open' }];
+    const review = { eventId, providerId, reviewToken, classes, availableDivisions: choices, availableDivisionsTruncated: false };
+    const fixture = makeFixture({ setupEvidence, setupReviewResult: { data: { ...review,
+        availableDivisions: choices.map(row => ({ ...row, ignored: 'private payout metadata' })) } } });
+    const response = await submit(fixture.handler, setupRequest);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ...review, state: 'ready', checkedAt });
+
+    const falseAvailable = makeFixture({ setupEvidence, setupReviewResult: { data: { ...review,
+        availableDivisions: [{ divisionId: sessionId, divisionName: 'Previously linked' }] } } });
+    assert.equal((await submit(falseAvailable.handler, setupRequest)).status, 503);
+});
+
+test('division setup sends exact explicit links and rejects a receipt with a substituted destination or create action', async () => {
+    const divisionSelections = [{ classId: '801', divisionId: setupDivision }];
+    const request = { ...setupConfirmation, divisionSelections };
+    const saved = { classId: '801', action: 'link', divisionId: setupDivision, divisionName: 'Saturday mixed open' };
+    const fixture = savedRow => makeFixture({ setupEvidence,
+        setupApplyResult: { data: { eventId, providerId, saved: [savedRow], remaining: 1 } } });
+    const accepted = fixture(saved);
+    const response = await submit(accepted.handler, request);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { eventId, providerId, state: 'complete', saved: [saved], remaining: 1 });
+    assert.deepEqual(accepted.calls, [['auth'], [rosterSourceName, { p_event: eventId }], ['RankedIn classes', providerId],
+        ['service client'], [setupApplyName, { ...setupScope, p_review_token: reviewToken, p_selected_class_ids: ['801'],
+            p_division_selections: divisionSelections }]]);
+    for (const foreign of [{ ...saved, divisionId: sessionId }, { ...saved, action: 'create', divisionName: setupClasses[0].name }]) {
+        assert.equal((await submit(fixture(foreign).handler, request)).status, 503);
+    }
 });
 
 test('division setup never applies when RankedIn has published play or removed a selected class', async () => {
