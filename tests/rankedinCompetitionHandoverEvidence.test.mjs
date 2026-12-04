@@ -9,6 +9,7 @@ const rankingIds = ['15809', '15810'];
 const fixtures = {
   GetInfoAsync: { TournamentSidebarModel: {
     TournamentId: Number(providerId), StartDate: '2099-12-07T06:00:00', TotalUniquePersonsInTournament: 0,
+    EventState: 5,
     Classes: classIds.map((Id, i) => ({ Id: Number(Id), Name: classNames[i], MatchType: 0 })),
     Rankings: rankingIds.map(Id => ({ Id: Number(Id), IsApproved: false })),
   } },
@@ -20,6 +21,9 @@ const fixtures = {
   GetPlayersForClassAsync: { ParticipantType: 4, Participants: [], Teams: [], HasRating: false,
     HasNotConfirmedParticipants: false, HasInvalidLicenseParticipants: false },
   GetResultsAsync: { CanEdit: false, RatingId: null, AgeGroup: 0, Data: [], StartDate: '0001-01-01T00:00:00' },
+  GetLayoutNomenclatures: { EventStates: { Upcoming: 1, SignupClosed: 5 },
+    EventStatesReversed: { 1: 'Upcoming', 5: 'SignupClosed' } },
+  GetJoinTournamentAsync: { Id: Number(providerId), HasClasses: true, EventState: 5 },
 };
 
 function provider(transform = (_route, _query, data) => Response.json(data)) {
@@ -30,10 +34,15 @@ function provider(transform = (_route, _query, data) => Response.json(data)) {
     assert.equal(options.cache, 'no-store');
     assert.equal(options.credentials, 'omit');
     assert.ok(options.signal);
-    const route = url.pathname.match(/^\/v1\/tournament\/([A-Za-z]+)\/?$/)?.[1];
+    const route = url.pathname.match(/^\/v1\/(?:tournament|nomenclature)\/([A-Za-z]+)\/?$/)?.[1];
     assert.ok(Object.hasOwn(fixtures, route));
     const query = Object.fromEntries(url.searchParams);
-    assert.equal(query.id ?? query.tournamentId ?? query.Id, providerId);
+    if (route === 'GetLayoutNomenclatures') {
+      assert.equal(url.pathname, '/v1/nomenclature/GetLayoutNomenclatures');
+      assert.deepEqual(query, {});
+    } else {
+      assert.equal(query.id ?? query.tournamentId ?? query.Id, providerId);
+    }
     calls.push([route, query]);
     return transform(route, query, structuredClone(fixtures[route]), calls);
   };
@@ -51,6 +60,96 @@ test('verifies every exact publicly uncovered class, both match states and all r
   assert.deepEqual(calls.filter(([route]) => route === 'GetMatchesSectionAsync').map(([, query]) => query.isFinished),
     ['false', 'true', 'false', 'true']);
   assert.equal(calls.filter(([route]) => route === 'GetInfoAsync').length, 2);
+  assert.equal(calls.some(([route]) => ['GetLayoutNomenclatures', 'GetJoinTournamentAsync'].includes(route)), false);
+});
+
+test('external cutover verifies the global SignupClosed state twice without relying on the advertised date', async () => {
+  const { fetcher, calls } = provider((route, _query, data) => {
+    if (route === 'GetInfoAsync') data.TournamentSidebarModel.ClosingDate = '2099-12-06T00:00:00';
+    return Response.json(data);
+  });
+  const report = await readRankedinHandoverEvidence(providerId, { fetcher, requireClosedRegistration: true });
+  assert.deepEqual(report, { providerId, state: 'clear', reason: null, checkedAt: report.checkedAt, registrationClosed: true });
+  assert.equal(calls.filter(([route]) => route === 'GetLayoutNomenclatures').length, 1);
+  assert.equal(calls.filter(([route]) => route === 'GetInfoAsync').length, 2);
+  assert.deepEqual(calls.filter(([route]) => route === 'GetJoinTournamentAsync').map(([, params]) => params),
+    [{ tournamentId: providerId }, { tournamentId: providerId }]);
+  assert.equal(calls.at(-1)[0], 'GetJoinTournamentAsync');
+});
+
+test('external cutover uses the provider state catalog and rejects contradictory or unscoped signup evidence', async () => {
+  const readings = [
+    ['matching closed under a different provider enum', 'clear', null, (route, data) => {
+      if (route === 'GetLayoutNomenclatures') {
+        data.EventStates = { Upcoming: 10, SignupClosed: 50 };
+        data.EventStatesReversed = { 10: 'Upcoming', 50: 'SignupClosed' };
+      }
+      if (route === 'GetInfoAsync') data.TournamentSidebarModel.EventState = 50;
+      if (route === 'GetJoinTournamentAsync') data.EventState = 50;
+    }],
+    ['matching open after the scheduled closing date', 'blocked', 'registration_open', (route, data) => {
+      if (route === 'GetInfoAsync') Object.assign(data.TournamentSidebarModel,
+        { EventState: 1, ClosingDate: '2020-12-06T00:00:00' });
+      if (route === 'GetJoinTournamentAsync') data.EventState = 1;
+    }],
+    ['scheduled date without the actual signup state', 'unavailable', 'registration_unverified', (route, data) => {
+      if (route === 'GetInfoAsync') {
+        data.TournamentSidebarModel.ClosingDate = '2020-12-06T00:00:00';
+        delete data.TournamentSidebarModel.EventState;
+      }
+    }],
+    ['disagreeing source reads', 'unavailable', 'registration_unverified', (route, data) => {
+      if (route === 'GetJoinTournamentAsync') data.EventState = 1;
+    }],
+    ['unknown but agreeing state', 'unavailable', 'registration_unverified', (route, data) => {
+      if (route === 'GetInfoAsync') data.TournamentSidebarModel.EventState = 6;
+      if (route === 'GetJoinTournamentAsync') data.EventState = 6;
+    }],
+    ['missing Join source identity', 'unavailable', 'registration_unverified', (route, data) => {
+      if (route === 'GetJoinTournamentAsync') delete data.Id;
+    }],
+    ['unexpected Join source identity', 'unavailable', 'identity_unverified', (route, data) => {
+      if (route === 'GetJoinTournamentAsync') data.Id = 1;
+    }],
+    ['missing Join classes', 'unavailable', 'registration_unverified', (route, data) => {
+      if (route === 'GetJoinTournamentAsync') data.HasClasses = false;
+    }],
+    ['inconsistent enum catalog', 'unavailable', 'registration_unverified', (route, data) => {
+      if (route === 'GetLayoutNomenclatures') data.EventStatesReversed[5] = 'Upcoming';
+    }],
+  ];
+  for (const [label, state, reason, modify] of readings) {
+    const { fetcher } = provider((route, _query, data) => {
+      modify(route, data);
+      return Response.json(data);
+    });
+    const report = await readRankedinHandoverEvidence(providerId, { fetcher, requireClosedRegistration: true });
+    assert.equal(report.state, state, label);
+    assert.equal(report.reason, reason, label);
+    assert.equal(report.registrationClosed, state === 'clear' ? true : undefined, label);
+  }
+});
+
+test('external cutover detects if signup reopens on the final provider read', async () => {
+  const { fetcher, calls } = provider((route, _query, data, reads) => {
+    if (reads.filter(([name]) => name === route).length === 2) {
+      if (route === 'GetInfoAsync') data.TournamentSidebarModel.EventState = 1;
+      if (route === 'GetJoinTournamentAsync') data.EventState = 1;
+    }
+    return Response.json(data);
+  });
+  const report = await readRankedinHandoverEvidence(providerId, { fetcher, requireClosedRegistration: true });
+  assert.deepEqual(report, { providerId, state: 'blocked', reason: 'registration_open', checkedAt: report.checkedAt });
+  assert.equal(calls.filter(([route]) => route === 'GetJoinTournamentAsync').length, 2);
+});
+
+test('external cutover reports missing public Join or state catalog responses as unverified', async () => {
+  for (const target of ['GetLayoutNomenclatures', 'GetJoinTournamentAsync']) {
+    const { fetcher } = provider((route, _query, data) =>
+      route === target ? new Response(null, { status: 403 }) : Response.json(data));
+    const report = await readRankedinHandoverEvidence(providerId, { fetcher, requireClosedRegistration: true });
+    assert.deepEqual(report, { providerId, state: 'unavailable', reason: 'registration_unverified', checkedAt: report.checkedAt });
+  }
 });
 
 const scenarios = [
@@ -171,6 +270,28 @@ function populatedProvider({ rowsByClass = {
   };
   return { fetcher, calls: source.calls, reads };
 }
+
+test('closed external signup and the exact populated roster must both be verified for handover', async () => {
+  const { fetcher, calls } = populatedProvider();
+  const report = await readRankedinHandoverEvidence(providerId, {
+    fetcher, allowRegisteredRoster: true, requireClosedRegistration: true,
+  });
+  assert.equal(report.state, 'clear');
+  assert.equal(report.registrationClosed, true);
+  assert.equal(report.roster.totalPeople, 3);
+  assert.deepEqual(report.roster.classes.map(({ totalEntries }) => totalEntries), [1, 1]);
+  assert.equal(calls.at(-1)[0], 'GetJoinTournamentAsync');
+
+  const unavailable = populatedProvider({ transform(route, _query, data) {
+    if (route === 'GetPlayersForClassAsync') delete data.TotalCount;
+    return Response.json(data);
+  } });
+  const blocked = await readRankedinHandoverEvidence(providerId, {
+    fetcher: unavailable.fetcher, allowRegisteredRoster: true, requireClosedRegistration: true,
+  });
+  assert.equal(blocked.reason, 'external_entries');
+  assert.equal(blocked.registrationClosed, undefined);
+});
 
 test('only the opt-in path carries complete exact registered pairs, including a player registered in two classes', async () => {
   const { fetcher, calls, reads } = populatedProvider();

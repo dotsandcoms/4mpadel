@@ -19,7 +19,12 @@ const handoverDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', tim
 const eventDay = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeZone: 'UTC' });
 const rosterCount = new Intl.NumberFormat('en-ZA');
 const pairLabel = count => `${rosterCount.format(count)} ${count === 1 ? 'pair' : 'pairs'}`;
+const closeRankedinSignupHelp = 'https://rankedin.ladesk.com/956648-210-Close-sign-in';
 const sourceReasons = {
+  registration_open: 'Sign-in is still open in RankedIn. Close it for the whole tournament, then review again.',
+  registration_unverified: '4M could not verify that RankedIn sign-in is closed for every division.',
+  registration_payment_review: 'This event has RankedIn entry payments that need to be reconciled in 4M before moving registration.',
+  registration_roster_review: 'Resolve the existing entries that are outside the verified RankedIn pairs before moving registration.',
   draw_published: 'RankedIn already has a published draw for this tournament.',
   draw_exists: 'RankedIn already has a draw set up for this tournament.',
   schedule_exists: 'RankedIn already has matches or court times for this tournament.',
@@ -253,7 +258,7 @@ function RosterTransferDialog({ client, event, eventManagerHref, session, scopeI
   </dialog>;
 }
 
-function CompetitionHandoverDialog({ client, event, session, scopeId, initialRosterExport, onReviewTransfer, onCompareRoster, onClose }) {
+function CompetitionHandoverDialog({ client, event, eventManagerHref, session, scopeId, initialRosterExport, onReviewTransfer, onCompareRoster, onClose }) {
   const title = useId();
   const expectedUserId = session?.user?.id;
   const [review, setReview] = useState(null);
@@ -280,6 +285,7 @@ function CompetitionHandoverDialog({ client, event, session, scopeId, initialRos
 
   const current = result || review;
   const complete = current?.state === 'complete' ? current : null;
+  const external = event.is_manual !== true || current?.registrationSource === 'rankedin';
   const ready = current?.state === 'ready' && current.sourceCheck.state === 'clear';
   const check = current?.sourceCheck;
   const canRetry = !result && (loadError || check && check.state !== 'clear');
@@ -304,18 +310,28 @@ function CompetitionHandoverDialog({ client, event, session, scopeId, initialRos
       {!current && !loadError && <p role="status">Checking the Calendar event and current RankedIn records…</p>}
       {current?.state === 'ready' && <>
         <p><strong>Calendar #{current.eventId}</strong>{current.startDate && <> · <time dateTime={current.startDate}>{eventDay.format(new Date(current.startDate))}</time></>}</p>
-        {ready && <p>4M will run the draw, schedule and results from this Calendar event using its existing entries and payments.</p>}
+        {ready && <p>{external
+          ? '4M will take over registration, draws, scheduling and results for this event. Registration and online checkout will start closed so staff can review fees, payments and entry dates before reopening.'
+          : '4M will run the draw, schedule and results from this Calendar event using its existing entries and payments.'}</p>}
         <CheckedCompetitionSource check={check} afterConfirmation={Boolean(result)} />
+        {['registration_open', 'registration_unverified'].includes(check?.reason)
+          && <p><a href={closeRankedinSignupHelp} target="_blank" rel="noreferrer">How to close RankedIn sign-in</a></p>}
       </>}
       {canCheckExport && <RosterExportReview disabled={busy || !current && !loadError}
         providerId={current?.providerId || request.providerId} onReview={checkRoster} />}
       {current?.state === 'blocked' && <p role="status">{current.reason || 'This tournament is blocked from moving to 4M.'}</p>}
       {current?.state === 'unlinked' && <p role="status">{current.reason || 'This event has no active RankedIn competition source.'}</p>}
-      {complete && <><p role="status">Draws, schedule and results now run from 4M.</p><PreviousCompetitionSource receipt={complete} /></>}
+      {complete && <>
+        <p role="status">{external ? 'Registration, draws, schedule and results now run from 4M. Registration is closed until you reopen it in Event details.'
+          : 'Draws, schedule and results now run from 4M.'}</p>
+        <PreviousCompetitionSource receipt={complete} />
+      </>}
       {(loadError || error) && <p role="alert">{loadError || error}</p>}
       <footer>
         <button type="button" className="ap-secondary" disabled={busy} onClick={close}>{complete ? 'Done' : 'Back to source'}</button>
-        {onCompareRoster && ['external_entries', 'roster_mismatch', 'export_mismatch'].includes(check?.reason) && <button type="button" className="ap-secondary"
+        {check?.reason === 'registration_payment_review' && eventManagerHref
+          && <Link className="ap-secondary" to={`${eventManagerHref}&tab=statement`}>Review imported payments</Link>}
+        {onCompareRoster && ['external_entries', 'roster_mismatch', 'export_mismatch', 'registration_roster_review'].includes(check?.reason) && <button type="button" className="ap-secondary"
           disabled={busy} onClick={onCompareRoster}>Compare rosters</button>}
         {canRetry && <button type="button" className="ap-secondary" onClick={() => checkRoster()}>{request.rosterExport ? 'Check live roster again' : 'Review again'}</button>}
         {!result && check?.reason === 'roster_mismatch' && <button type="button" className="ap-primary"

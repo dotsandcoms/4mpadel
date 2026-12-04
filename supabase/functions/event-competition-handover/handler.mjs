@@ -10,8 +10,9 @@ const exactId = value => typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(
 const reviewHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const timestamp = value => typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
 const providerReasons = {
-    blocked: new Set(['draw_published', 'draw_exists', 'schedule_exists', 'results_exist', 'external_entries', 'export_mismatch', 'source_started']),
-    unavailable: new Set(['identity_unverified', 'source_unavailable', 'evidence_incomplete']),
+    blocked: new Set(['draw_published', 'draw_exists', 'schedule_exists', 'results_exist', 'external_entries', 'export_mismatch', 'source_started',
+        'registration_open', 'registration_unverified']),
+    unavailable: new Set(['identity_unverified', 'source_unavailable', 'evidence_incomplete', 'registration_unverified']),
 };
 const classStatuses = new Set(['mapped', 'missing_division', 'ambiguous_division']);
 const teamStatuses = new Set(['matched', 'invalid_class_link', 'partial_team', 'missing_player_identity',
@@ -140,13 +141,16 @@ function validGuestReference(reference) {
 
 function projectReview(data, exactEvent) {
     if (!data || data.eventId !== exactEvent) return null;
-    const { eventId, eventName, startDate, state, providerId, reason, reviewToken, handedOverAt } = data;
+    const { eventId, eventName, startDate, state, providerId, reason, reviewToken, handedOverAt, registrationSource } = data;
     if (typeof eventName !== 'string' || !eventName.trim() || !['ready', 'blocked', 'complete', 'unlinked'].includes(state)
         || (startDate !== null && (typeof startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)))
         || (providerId !== null && !exactId(providerId)) || (reason !== null && typeof reason !== 'string')
+        || (registrationSource == null ? registrationSource === null && ['ready', 'complete'].includes(state)
+            : !['4m', 'rankedin'].includes(registrationSource))
         || (state === 'ready' ? !exactId(providerId) || !reviewHash(reviewToken) : reviewToken !== null)
         || (state === 'complete' ? !exactId(providerId) || !timestamp(handedOverAt) : handedOverAt !== null)) return null;
-    return { eventId, eventName, startDate, state, providerId, reason, reviewToken, handedOverAt };
+    return { eventId, eventName, startDate, state, providerId, reason, reviewToken, handedOverAt,
+        ...(registrationSource && { registrationSource }) };
 }
 
 function handoverRosterInput(roster) {
@@ -187,18 +191,28 @@ function rosterMismatch(error) {
     return error?.code === '40001' && error.hint === 'roster_mismatch';
 }
 
-function blockedRosterCheck({ providerId, checkedAt }) {
-    return { state: 'blocked', reason: 'roster_mismatch', providerId, checkedAt };
+function rejectedHandoverReason(error, external) {
+    if (rosterMismatch(error)) return 'roster_mismatch';
+    if (external && error?.code === '40001'
+        && ['registration_payment_review', 'registration_roster_review'].includes(error.hint)) return error.hint;
+    return null;
 }
 
-async function checkSource(readEvidence, providerId, signal, rosterExport) {
+function blockedSourceCheck({ providerId, checkedAt, registrationClosed }, reason = 'roster_mismatch') {
+    return { state: 'blocked', reason, providerId, checkedAt, ...(registrationClosed && { registrationClosed }) };
+}
+
+async function checkSource(readEvidence, providerId, signal, rosterExport, external) {
     try {
-        const result = await readEvidence(providerId, { signal, allowRegisteredRoster: true, rosterExport });
+        const result = await readEvidence(providerId, { signal, allowRegisteredRoster: true, rosterExport,
+            ...(external && { requireClosedRegistration: true }) });
         if (result?.providerId === providerId && timestamp(result.checkedAt)) {
             const { state, reason, checkedAt } = result;
             if (state === 'clear' ? reason === null : Object.hasOwn(providerReasons, state) && providerReasons[state].has(reason)) {
                 const sourceCheck = { state, reason, providerId, checkedAt };
                 if (state !== 'clear') return { sourceCheck };
+                if (external && result.registrationClosed !== true) return { sourceCheck: blockedSourceCheck(sourceCheck, 'registration_unverified') };
+                if (external) sourceCheck.registrationClosed = true;
                 if (!Object.hasOwn(result, 'roster')) return { sourceCheck: rosterExport
                     ? { ...sourceCheck, state: 'blocked', reason: 'export_mismatch' } : sourceCheck };
                 const input = handoverRosterInput(result.roster);
@@ -210,16 +224,16 @@ async function checkSource(readEvidence, providerId, signal, rosterExport) {
     return { sourceCheck: { state: 'unavailable', reason: 'source_unavailable', providerId, checkedAt: new Date().toISOString() } };
 }
 
-async function checkHandoverSource({ readEvidence, serviceClient, context, signal, rosterExport, exportDigest }) {
+async function checkHandoverSource({ readEvidence, serviceClient, context, signal, rosterExport, exportDigest, external }) {
     const providerId = context.p_expected_provider_id;
-    const { sourceCheck, input } = await checkSource(readEvidence, providerId, signal, rosterExport);
+    const { sourceCheck, input } = await checkSource(readEvidence, providerId, signal, rosterExport, external);
     if (signal.aborted) return { error: { code: 'source_check_aborted' } };
     if (!input) return { sourceCheck };
 
     const { data, error } = await serviceClient().rpc('review_admin_competition_handover_roster', {
         ...context, p_checked_at: sourceCheck.checkedAt, p_roster: input.roster,
     });
-    if (rosterMismatch(error)) return { sourceCheck: blockedRosterCheck(sourceCheck) };
+    if (rosterMismatch(error)) return { sourceCheck: blockedSourceCheck(sourceCheck) };
     if (error) return { error };
     if (data?.eventId !== context.p_event || data.providerId !== providerId || data.pairs !== input.pairs
         || data.reviewedGuests !== input.reviewedGuests || !reviewHash(data.rosterToken)) return { error: { code: 'invalid_roster_review' } };
@@ -263,6 +277,7 @@ function transferPlan(data, { providerId, checkedAt }, eventId, source) {
 async function handleRosterTransfer({ body, review, context, exportDigest, signal, readEvidence, serviceClient }) {
     const { action, eventId, rosterExport, transferToken } = body;
     const { providerId } = review;
+    const external = review.registrationSource === 'rankedin';
     if (!providerId) return changed();
     const blocked = (reason, checkedAt = new Date().toISOString()) =>
         json(200, { eventId, providerId, state: 'blocked', reason, checkedAt });
@@ -279,14 +294,15 @@ async function handleRosterTransfer({ body, review, context, exportDigest, signa
         }
     }
     if (review.state !== 'ready') return blocked('event_ineligible');
-    const { sourceCheck, input } = await checkSource(readEvidence, providerId, signal, rosterExport);
+    const { sourceCheck, input } = await checkSource(readEvidence, providerId, signal, rosterExport, external);
     if (signal.aborted) return unavailable();
     if (sourceCheck.state !== 'clear') return blocked(sourceCheck.reason, sourceCheck.checkedAt);
     if (!input) return blocked('no_rankedin_pairs', sourceCheck.checkedAt);
 
-    const args = { ...transferScope, p_roster: input.roster, p_checked_at: sourceCheck.checkedAt };
-    const { data, error } = await serviceClient().rpc(confirmation ? 'apply_admin_competition_roster_transfer'
-        : 'review_admin_competition_roster_transfer', confirmation ? { ...args, p_transfer_token: transferToken } : args);
+    const args = { ...transferScope, p_roster: input.roster, p_checked_at: sourceCheck.checkedAt,
+        ...(external && { p_registration_closed_at: sourceCheck.checkedAt }) };
+    const operation = `${confirmation ? 'apply' : 'review'}_admin_${external ? 'external_' : ''}competition_roster_transfer`;
+    const { data, error } = await serviceClient().rpc(operation, confirmation ? { ...args, p_transfer_token: transferToken } : args);
     if (error) return rpcError(error);
     const response = confirmation ? transferReceipt(data, context) : transferPlan(data, sourceCheck, eventId, input);
     return response ? json(200, response) : unavailable();
@@ -591,6 +607,7 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
 
             let checkedSource;
             if (action === 'review' && review.state !== 'ready') return json(200, { ...review, sourceCheck: null });
+            const external = review.registrationSource === 'rankedin';
             const exportDigest = rosterExport && review.providerId
                 ? await evidenceDigest(['rankedin-player-export-v1', review.providerId, rosterExport.classes]) : null;
             const sourceContext = { ...context, p_actor: actorId, p_session_id: session, p_expected_provider_id: review.providerId };
@@ -601,7 +618,7 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
             if (review.state !== 'complete') {
                 if (review.state !== 'ready' || (action === 'confirm' && review.reviewToken !== reviewToken)) return changed();
                 const { sourceCheck, privateRoster, privateRosterToken, error: checkError } = await checkHandoverSource({
-                    readEvidence, serviceClient, context: sourceContext, signal: request.signal, rosterExport, exportDigest,
+                    readEvidence, serviceClient, context: sourceContext, signal: request.signal, rosterExport, exportDigest, external,
                 });
                 if (checkError) return rpcError(checkError);
                 if (action === 'review' || sourceCheck.state !== 'clear') return json(200, { ...review, sourceCheck });
@@ -609,14 +626,16 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
                 if (rosterToken !== sourceCheck.roster?.rosterToken) return changed();
                 checkedSource = sourceCheck;
 
-                const operation = exportDigest ? 'record_admin_competition_handover_export_clearance'
+                const nativeOperation = exportDigest ? 'record_admin_competition_handover_export_clearance'
                     : privateRoster ? 'record_admin_competition_handover_roster_clearance' : 'record_admin_competition_handover_clearance';
-                const clearance = await serviceClient().rpc(operation, {
+                const clearance = await serviceClient().rpc(external ? 'record_admin_external_competition_handover_clearance' : nativeOperation, {
                     ...sourceContext, p_review_token: reviewToken, p_checked_at: sourceCheck.checkedAt,
-                    ...(privateRoster ? { p_roster_token: privateRosterToken, p_roster: privateRoster } : {}),
-                    ...(exportDigest ? { p_export_digest: exportDigest } : {}),
+                    ...((external || privateRoster) && { p_roster_token: privateRosterToken ?? null, p_roster: privateRoster ?? null }),
+                    ...((external || exportDigest) && { p_export_digest: exportDigest }),
+                    ...(external && { p_registration_closed_at: sourceCheck.checkedAt }),
                 });
-                if (rosterMismatch(clearance.error)) return json(200, { ...review, sourceCheck: blockedRosterCheck(sourceCheck) });
+                const blocked = rejectedHandoverReason(clearance.error, external);
+                if (blocked) return json(200, { ...review, sourceCheck: blockedSourceCheck(sourceCheck, blocked) });
                 if (clearance.error) return rpcError(clearance.error);
                 if (clearance.data !== true || request.signal.aborted) return unavailable();
             }
@@ -625,11 +644,13 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
             const confirm = exportDigest ? 'confirm_admin_event_competition_handover_export' : 'confirm_admin_event_competition_handover';
             const receipt = await actor.rpc(confirm, { ...context, p_review_token: reviewToken,
                 ...(exportDigest ? { p_roster_token: rosterToken, p_export_digest: exportDigest } : {}) });
-            if (checkedSource && rosterMismatch(receipt.error)) return json(200, { ...review, sourceCheck: blockedRosterCheck(checkedSource) });
+            const blocked = rejectedHandoverReason(receipt.error, external);
+            if (checkedSource && blocked) return json(200, { ...review, sourceCheck: blockedSourceCheck(checkedSource, blocked) });
             if (receipt.error) return rpcError(receipt.error);
             const handover = projectReview(receipt.data, eventId);
             if (handover?.state !== 'complete' || handover.providerId !== review.providerId
-                || handover.eventName !== review.eventName || handover.startDate !== review.startDate) return unavailable();
+                || handover.eventName !== review.eventName || handover.startDate !== review.startDate
+                || (handover.registrationSource === 'rankedin') !== external) return unavailable();
             return json(200, { ...handover, sourceCheck: null });
         } catch {
             return unavailable();

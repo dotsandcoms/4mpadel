@@ -137,6 +137,32 @@ async function readTournamentContext(get, providerId) {
   return { summary, standings };
 }
 
+// RankedIn's public Join page uses this official state catalog. ClosingDate is
+// the organiser's advertised date and does not close signup. The per-class
+// flags require a player session, so external handover needs the global state.
+async function readRegistrationStates(get) {
+  const model = await get('../nomenclature/GetLayoutNomenclatures', {}).catch(() => null);
+  const { Upcoming, SignupClosed } = model?.EventStates ?? {};
+  const reverse = model?.EventStatesReversed;
+  if (!Number.isSafeInteger(Upcoming) || Upcoming < 1 || !Number.isSafeInteger(SignupClosed) || SignupClosed < 1
+      || Upcoming === SignupClosed || reverse?.[Upcoming] !== 'Upcoming' || reverse?.[SignupClosed] !== 'SignupClosed') {
+    throw new EvidenceIssue('registration_unverified');
+  }
+  return { Upcoming, SignupClosed };
+}
+
+async function requireClosedSignIn(get, providerId, registrationState, states) {
+  const join = await get('GetJoinTournamentAsync/', { tournamentId: providerId }).catch(() => null);
+  const eventId = exactId(join?.Id);
+  if (eventId && eventId !== providerId) throw new EvidenceIssue('identity_unverified');
+  if (eventId !== providerId || join.HasClasses !== true || join.EventState !== registrationState) {
+    throw new EvidenceIssue('registration_unverified');
+  }
+  verifyScope(join, providerId);
+  if (registrationState === states.Upcoming) block('registration_open');
+  if (registrationState !== states.SignupClosed) throw new EvidenceIssue('registration_unverified');
+}
+
 function rosterScope(summary, standings, matchExportNames = false) {
   const classes = identifiedRows(summary.Classes, maxDivisions);
   const divisions = identifiedRows(standings.Classes, maxDivisions);
@@ -171,7 +197,7 @@ async function readMetadata(get, providerId, allowRegisteredRoster, matchExportN
   const rankings = identifiedRows(standings.Rankings, maxResultFeeds);
   sameScope(rankings, identifiedRows(summary.Rankings, maxResultFeeds));
   if (divisions.size * Math.max(1, rankings.size) > maxResultFeeds) incomplete();
-  return { divisions, rankings, start, people };
+  return { divisions, rankings, start, people, registrationState: summary.EventState };
 }
 
 async function readPublicationState(get, providerId, divisions) {
@@ -251,7 +277,7 @@ async function checkRosterClassScope(get, providerId, divisions, matchExportName
 
 /** Confirm public evidence for an exact tournament, with the provider read again at handover. */
 export async function readRankedinHandoverEvidence(providerId, {
-  fetcher = fetch, signal, allowRegisteredRoster = false, rosterExport,
+  fetcher = fetch, signal, allowRegisteredRoster = false, rosterExport, requireClosedRegistration = false,
 } = {}) {
   const receipt = (state, reason, id = providerId) => ({ state, reason, providerId: id, checkedAt: new Date().toISOString() });
   if (typeof providerId !== 'string' || !exactId(providerId)) return receipt('unavailable', 'identity_unverified', null);
@@ -260,7 +286,10 @@ export async function readRankedinHandoverEvidence(providerId, {
     const exportMembership = readExportMembership(rosterExport);
     const matchExportNames = exportMembership !== null;
     const roster = await withRankedinSource(fetcher, signal, async get => {
-      const { divisions, rankings, start, people } = await readMetadata(get, providerId, allowRegisteredRoster, matchExportNames);
+      const states = requireClosedRegistration ? await readRegistrationStates(get) : null;
+      const { divisions, rankings, start, people, registrationState } = await readMetadata(
+        get, providerId, allowRegisteredRoster, matchExportNames);
+      if (states) await requireClosedSignIn(get, providerId, registrationState, states);
       await readPublicationState(get, providerId, divisions);
       await checkRosterClassScope(get, providerId, divisions, matchExportNames);
       const populated = people > 0;
@@ -284,9 +313,14 @@ export async function readRankedinHandoverEvidence(providerId, {
         await checkResultFeeds(get, providerId, final.divisions, rankings, { emptyRoster: false });
       }
       await readPublicationState(get, providerId, divisions);
+      if (states) await requireClosedSignIn(get, providerId, final.registrationState, states);
       return populated ? projectPopulatedRoster(people, expectedRoster, guestProofs) : null;
     });
-    return roster ? { ...receipt('clear', null), roster } : receipt('clear', null);
+    return {
+      ...receipt('clear', null),
+      ...(requireClosedRegistration ? { registrationClosed: true } : {}),
+      ...(roster ? { roster } : {}),
+    };
   } catch (error) {
     return error instanceof EvidenceIssue ? receipt(error.state, error.reason) : receipt('unavailable', 'source_unavailable');
   }

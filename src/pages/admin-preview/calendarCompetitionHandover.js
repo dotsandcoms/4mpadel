@@ -14,7 +14,7 @@ function validRosterReview(roster) {
     && (roster.exportDigest === undefined || reviewToken(roster.exportDigest));
 }
 
-export const hasTournamentHandoverSource = event => event?.is_manual === true && !event._demo
+export const hasTournamentHandoverSource = event => Boolean(event) && (event.is_manual === true || exactId(calendarRankedinId(event))) && !event._demo
   && !event.is_weekly && !event.series_id && !event.is_quick_event && !event.is_league;
 
 export const canReviewCompetitionHandover = event => hasTournamentHandoverSource(event)
@@ -38,8 +38,11 @@ function exactEventId(event) {
 
 function decodeHandover(data, event, { requireSource, approved, hasRosterExport = false } = {}) {
   const check = data?.sourceCheck;
+  const external = data?.registrationSource === 'rankedin';
   if (data?.eventId !== String(event.id) || typeof data.eventName !== 'string' || !data.eventName.trim()
       || !states.includes(data.state) || data.startDate !== null && (!dayKey(data.startDate) || dayKey(data.startDate) !== data.startDate)
+      || (data.registrationSource == null ? data.registrationSource === null && ['ready', 'complete'].includes(data.state)
+        : !['rankedin', '4m'].includes(data.registrationSource))
       || data.providerId !== null && !exactId(data.providerId)
       || data.reason !== null && typeof data.reason !== 'string'
       || (data.state === 'ready' ? !exactId(data.providerId) || !reviewToken(data.reviewToken)
@@ -48,14 +51,16 @@ function decodeHandover(data, event, { requireSource, approved, hasRosterExport 
       || (requireSource && (data.state === 'ready' ? !check || !sourceStates.includes(check.state)
         || check.providerId !== data.providerId || !timestamp(check.checkedAt)
         || (check.state === 'clear' ? check.reason !== null : typeof check.reason !== 'string' || !/^[a-z_]{1,60}$/.test(check.reason))
+        || (check.state === 'clear' && external && check.registrationClosed !== true)
         || (check.roster != null && (check.state !== 'clear' || !validRosterReview(check.roster)))
         || (check.state === 'clear' && hasRosterExport !== Boolean(check.roster?.exportDigest))
         : check !== null))
       || (approved && (data.providerId !== approved.providerId || data.eventName !== approved.eventName || data.startDate !== approved.startDate
+        || (approved.registrationSource === 'rankedin') !== external
         || (data.state !== 'complete' && (data.state !== 'ready' || check?.state === 'clear' || data.reviewToken !== approved.reviewToken))))) {
     throw new Error('The server did not confirm this exact event handover.');
   }
-  if (data.state === 'ready' && (data.providerId !== calendarRankedinId(event)
+  if (data.state === 'ready' && (data.providerId !== calendarRankedinId(event) || external !== (event.is_manual !== true)
       || data.eventName !== event.event_name?.trim() || data.startDate !== dayKey(event.start_date))) {
     throw new Error('The Calendar event or RankedIn source changed. Refresh the event before reviewing again.');
   }
@@ -109,6 +114,7 @@ export async function confirmCompetitionHandover({ review, ...access }) {
   if (review?.state !== 'ready' || review.sourceCheck?.state !== 'clear' || !reviewToken(review.reviewToken)
       || review.eventId !== String(access.event.id) || !canReviewCompetitionHandover(access.event)
       || review.providerId !== calendarRankedinId(access.event) || review.sourceCheck.providerId !== review.providerId
+      || (access.event.is_manual !== true && (review.registrationSource !== 'rankedin' || review.sourceCheck.registrationClosed !== true))
       || (review.sourceCheck.roster != null && !validRosterReview(review.sourceCheck.roster))
       || Boolean(access.rosterExport) !== Boolean(review.sourceCheck.roster?.exportDigest)) {
     throw new Error('Review the exact competition source before confirming the move.');

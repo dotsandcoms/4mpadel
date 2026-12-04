@@ -598,3 +598,196 @@ do $$begin
   assert not exists(select from private.rankedin_transfer_registration_context);
 end $$;
 select 'Nationals-sized transfer loaded and verified 101 pairs across four capped divisions' as result;
+
+-- External registration remains visible through RankedIn during staging.
+alter table public.calendar add column allow_payments_after_close boolean default true,
+  add column registration_opens_at timestamptz;
+alter table public.tournament_divisions add column entries_close_at timestamptz;
+alter table public.tournament_participants add column metadata jsonb;
+create function private.sync_verified_registration_participant() returns trigger
+language plpgsql security definer as $$
+begin
+  if exists(select from public.calendar where id=new.event_id and is_manual is false) then
+    update public.tournament_participants p set is_paid=(new.payment_status='paid'),
+      metadata=coalesce(p.metadata,'{}')||jsonb_build_object('registration_id',new.id)
+    where p.event_id=new.event_id and p.email=new.email and p.class_name=new.division;
+  end if;
+  return new;
+end $$;
+create trigger sync_verified_registration_participant after insert or update on public.event_registrations
+for each row execute function private.sync_verified_registration_participant();
+\ir ../supabase/migrations/20261204074400_external_rankedin_tournament_handover.sql
+
+insert into public.calendar(id,event_name,slug,rankedin_id,rankedin_url,is_manual,description,entry_fee,
+  registration_closes_at,registration_opens_at)
+values (60,'External pre-play','external-pre-play','8060','https://www.rankedin.com/en/tournament/8060/external',false,'Keep this',210,
+  clock_timestamp()+interval '5 days',clock_timestamp()+interval '3 days'),
+  (61,'External empty','external-empty','8061',null,null,null,0,null,null),
+  (62,'4M-owned registration','4m-owned-registration','8062',null,true,null,195,
+    clock_timestamp()+interval '5 days',null);
+insert into public.tournament_divisions(id,event_id,rankedin_class_id,name,entry_limit,entries_close_at,is_active)
+values (pg_temp.transfer_division(60),60,'801','External Open',4,clock_timestamp()+interval '4 days',true),
+  (pg_temp.transfer_division(61),61,'802','Empty',4,null,true),
+  (pg_temp.transfer_division(62),60,'803','Inactive',4,clock_timestamp()+interval '4 days',false),
+  (pg_temp.transfer_division(63),62,'804','Native',4,null,true);
+insert into public.event_registrations(id,event_id,division_id,division,full_name,email,partner_email,partner_name,status,is_test,payment_status)
+values ('b0000000-0000-4000-8000-000000000060',60,pg_temp.transfer_division(60),'External Open','Player 1',
+  'player1@fixture.invalid','player2@fixture.invalid','Player 2','registered',false,'paid');
+insert into public.tournament_participants(id,event_id,class_name,email,profile_id,is_paid,is_test,metadata)
+values ('c0000000-0000-4000-8000-000000000060',60,'External Open','player1@fixture.invalid',1,true,false,'{"source":"rankedin"}'),
+  ('c0000000-0000-4000-8000-000000000061',60,'External Open','player3@fixture.invalid',3,false,false,'{"source":"rankedin"}'),
+  ('c0000000-0000-4000-8000-000000000062',61,'Empty','unresolved@fixture.invalid',null,false,false,'{"source":"rankedin"}');
+create temporary table external_original_event as
+select to_jsonb(c)-array['is_manual','rankedin_id','rankedin_url','registration_closes_at','registration_opens_at','allow_payments_after_close'] data
+from public.calendar c where c.id=60;
+create temporary table staged_original_participants as select * from public.tournament_participants where event_id=60;
+create function pg_temp.external_roster() returns jsonb language sql immutable as $$
+  select '{"totalPeople":4,"classes":[{"classId":"801","totalEntries":2,"entries":[
+    {"entryId":"91","players":["R000000001","R000000002"],"guestProof":null,"guestIdentity":null},
+    {"entryId":"92","players":["R000000003","R000000004"],"guestProof":null,"guestIdentity":null}
+  ]}]}'::jsonb
+$$;
+create function pg_temp.external_clearance(p_event bigint,p_review text,p_roster jsonb default null,p_checked timestamptz default clock_timestamp(),
+  p_export_digest text default null)
+returns boolean language plpgsql as $$
+declare provider text:= (8000+p_event)::text; roster_token text;
+begin
+  if p_roster is not null then
+    roster_token:=public.review_admin_competition_handover_roster(
+      p_event,pg_temp.actor_id(),pg_temp.session_id(),provider,p_checked,p_roster)->>'rosterToken';
+  end if;
+  return public.record_admin_external_competition_handover_clearance(
+    p_event,pg_temp.actor_id(),pg_temp.session_id(),provider,p_checked,p_review,roster_token,p_roster,p_export_digest,p_checked
+  );
+end $$;
+set role authenticated;
+select set_config('fixture.actor',pg_temp.actor_id()::text,false),
+  set_config('fixture.session',pg_temp.session_id()::text,false),
+  set_config('fixture.email','platform-a@fixture.invalid',false);
+select set_config('fixture.external_review',public.review_admin_event_competition_handover(60)->>'reviewToken',false);
+select set_config('fixture.external_empty_review',public.review_admin_event_competition_handover(61)->>'reviewToken',false);
+select set_config('fixture.native_review',public.review_admin_event_competition_handover(62)->>'reviewToken',false);
+do $$begin
+  assert public.review_admin_event_competition_handover(60)->>'registrationSource'='rankedin';
+  assert current_setting('fixture.external_review') ~ '^[a-f0-9]{64}$';
+  assert public.get_public_event_competition_handover('8060') is null;
+end $$;
+select pg_temp.expect_error($q$update public.calendar set is_manual=true where id=60$q$,'23514');
+select pg_temp.expect_error($q$update public.calendar set rankedin_id='' where id=61$q$,'23514');
+select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(60,current_setting('fixture.external_review'))$q$,'40001');
+reset role;
+
+set role service_role;
+select pg_temp.expect_error($q$select public.review_admin_competition_roster_transfer(
+  60,pg_temp.actor_id(),pg_temp.session_id(),'8060',clock_timestamp(),pg_temp.external_roster(),null)$q$,'40001');
+select pg_temp.expect_error($q$select public.record_admin_competition_handover_clearance(
+  61,pg_temp.actor_id(),pg_temp.session_id(),current_setting('fixture.external_empty_review'),'8061',clock_timestamp())$q$,'40001');
+select pg_temp.expect_error($q$select public.review_admin_external_competition_roster_transfer(
+  60,pg_temp.actor_id(),pg_temp.session_id(),'8060',clock_timestamp(),pg_temp.external_roster(),null,null)$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.external_clearance(
+  61,current_setting('fixture.external_empty_review'),null,clock_timestamp()-interval '3 minutes')$q$,'40001');
+do $$declare checked_at timestamptz:=clock_timestamp(); review jsonb; receipt jsonb;
+begin
+  review:=public.review_admin_external_competition_roster_transfer(
+    60,pg_temp.actor_id(),pg_temp.session_id(),'8060',checked_at,pg_temp.external_roster(),null,checked_at);
+  assert review->>'existing'='1' and review->>'blocked'='0' and jsonb_array_length(review->'entries')=1,review::text;
+  perform pg_temp.expect_error(format(
+    'select public.apply_admin_competition_roster_transfer(60,pg_temp.actor_id(),pg_temp.session_id(),%L,clock_timestamp(),pg_temp.external_roster(),null,%L)',
+    '8060',review->>'transferToken'),'40001');
+  receipt:=public.apply_admin_external_competition_roster_transfer(
+    60,pg_temp.actor_id(),pg_temp.session_id(),'8060',checked_at,pg_temp.external_roster(),null,review->>'transferToken',checked_at);
+  assert receipt='{"eventId":"60","providerId":"8060","transferred":1,"remaining":0}'::jsonb;
+end $$;
+select pg_temp.expect_error($q$select pg_temp.external_clearance(
+  60,current_setting('fixture.external_review'),pg_temp.external_roster())$q$,'40001','registration_payment_review');
+select pg_temp.expect_error($q$select pg_temp.external_clearance(
+  61,current_setting('fixture.external_empty_review'))$q$,'40001','registration_roster_review');
+select public.record_admin_competition_handover_clearance(
+  62,pg_temp.actor_id(),pg_temp.session_id(),current_setting('fixture.native_review'),'8062',clock_timestamp());
+reset role;
+
+do $$begin
+  assert (select is_manual is false and rankedin_id='8060' from public.calendar where id=60);
+  assert (select count(*) from public.event_registrations where event_id=60 and payment_status='pending')=2;
+  assert not exists(select from private.event_competition_handovers where event_id=60);
+  assert public.get_public_event_competition_handover('8060') is null;
+end $$;
+update public.event_registrations set full_name='Stage review name' where event_id=60 and email='player3@fixture.invalid';
+do $$begin
+  assert not exists((select * from staged_original_participants except select * from public.tournament_participants where event_id=60)
+    union all (select * from public.tournament_participants where event_id=60 except select * from staged_original_participants));
+end $$;
+
+update public.tournament_participants set metadata=metadata||'{"registration_id":"b0000000-0000-4000-8000-000000000060"}'::jsonb
+where id='c0000000-0000-4000-8000-000000000060';
+update public.tournament_participants set metadata=metadata||'{"status":"withdrawn"}'::jsonb where event_id=61;
+insert into public.payments(event_id,amount,receipt,payment_type,payment_method,status,metadata,is_test)
+values(60,210,'external-legacy-receipt','event_entry_fee','manual','success',
+  '{"participant_id":"c0000000-0000-4000-8000-000000000060"}',false);
+set role service_role;
+select pg_temp.expect_error($q$select pg_temp.external_clearance(
+  60,current_setting('fixture.external_review'),pg_temp.external_roster())$q$,'40001','registration_payment_review');
+reset role;
+update public.payments set metadata=metadata||'{"registration_id":"b0000000-0000-4000-8000-000000000060"}'::jsonb
+where receipt='external-legacy-receipt';
+create temporary table final_original_payments as select * from public.payments;
+create temporary table final_original_participants as select * from public.tournament_participants;
+create temporary table final_original_entries as select * from public.event_registrations;
+insert into public.event_registrations(id,event_id,division_id,division,full_name,email,partner_email,partner_name,status,is_test)
+values ('b0000000-0000-4000-8000-000000000061',60,pg_temp.transfer_division(60),'External Open','Player 18',
+  'player18@fixture.invalid','player19@fixture.invalid','Player 19','registered',false);
+set role service_role;
+select pg_temp.expect_error($q$select pg_temp.external_clearance(
+  60,current_setting('fixture.external_review'),pg_temp.external_roster())$q$,'40001','registration_roster_review');
+reset role;
+delete from public.event_registrations where id='b0000000-0000-4000-8000-000000000061';
+
+set role service_role;
+select pg_temp.external_clearance(60,current_setting('fixture.external_review'),pg_temp.external_roster());
+reset role;
+update public.tournament_divisions set entries_close_at=entries_close_at+interval '1 day' where id=pg_temp.transfer_division(60);
+set role authenticated;
+select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(60,current_setting('fixture.external_review'))$q$,'40001');
+reset role;
+set role service_role;
+select pg_temp.external_clearance(60,current_setting('fixture.external_review'),pg_temp.external_roster(),p_export_digest=>repeat('c',64));
+select pg_temp.external_clearance(61,current_setting('fixture.external_empty_review'));
+reset role;
+select set_config('fixture.external_export_roster_token',
+  private.admin_competition_handover_export_token(roster_token,roster_export_digest),false)
+from private.event_competition_handover_clearances where event_id=60;
+set role authenticated;
+select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(60,current_setting('fixture.external_review'))$q$,'40001');
+do $$declare receipt jsonb;
+begin
+  receipt:=public.confirm_admin_event_competition_handover_export(60,current_setting('fixture.external_review'),
+    current_setting('fixture.external_export_roster_token'),repeat('c',64));
+  assert receipt->>'state'='complete' and receipt->>'registrationSource'='rankedin';
+  assert receipt=public.confirm_admin_event_competition_handover_export(60,current_setting('fixture.external_review'),
+    current_setting('fixture.external_export_roster_token'),repeat('c',64));
+  assert public.confirm_admin_event_competition_handover(61,current_setting('fixture.external_empty_review'))->>'state'='complete';
+  assert public.confirm_admin_event_competition_handover(62,current_setting('fixture.native_review'))->>'registrationSource'='4m';
+  assert public.get_public_event_competition_handover('8060')='{"status":"moved","eventId":"60","slug":"external-pre-play"}'::jsonb;
+end $$;
+reset role;
+do $$begin
+  assert (select is_manual and rankedin_id is null and rankedin_url is null and registration_opens_at is null
+    and not allow_payments_after_close and registration_closes_at<=clock_timestamp() from public.calendar where id=60);
+  assert (select is_manual and rankedin_id is null and registration_closes_at<=clock_timestamp() from public.calendar where id=61);
+  assert (select is_manual and rankedin_id is null and allow_payments_after_close and registration_closes_at>clock_timestamp()
+    from public.calendar where id=62);
+  assert (select registration_source='rankedin' and original_rankedin_id='8060' and registration_closed_at<=clock_timestamp()
+    and roster_export_digest=repeat('c',64)
+    from private.event_competition_handovers where event_id=60);
+  assert (select entries_close_at<=clock_timestamp() from public.tournament_divisions where id=pg_temp.transfer_division(60));
+  assert (select entries_close_at>clock_timestamp() from public.tournament_divisions where id=pg_temp.transfer_division(62));
+  assert (select to_jsonb(c)-array['is_manual','rankedin_id','rankedin_url','registration_closes_at','registration_opens_at','allow_payments_after_close']
+    from public.calendar c where id=60)=(select data from external_original_event);
+  assert not exists((select * from final_original_payments except select * from public.payments)
+    union all (select * from public.payments except select * from final_original_payments));
+  assert not exists((select * from final_original_participants except select * from public.tournament_participants)
+    union all (select * from public.tournament_participants except select * from final_original_participants));
+  assert not exists((select * from final_original_entries except select * from public.event_registrations)
+    union all (select * from public.event_registrations except select * from final_original_entries));
+end $$;
+select 'Verified closed external registrations move atomically into the same 4M event' as result;

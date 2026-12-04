@@ -14,10 +14,13 @@ const clearanceName = 'record_admin_competition_handover_clearance';
 const handoverRosterReviewName = 'review_admin_competition_handover_roster';
 const handoverRosterClearanceName = 'record_admin_competition_handover_roster_clearance';
 const handoverExportClearanceName = 'record_admin_competition_handover_export_clearance';
+const externalClearanceName = 'record_admin_external_competition_handover_clearance';
 const confirmName = 'confirm_admin_event_competition_handover';
 const exportConfirmName = 'confirm_admin_event_competition_handover_export';
 const transferReviewName = 'review_admin_competition_roster_transfer';
 const transferApplyName = 'apply_admin_competition_roster_transfer';
+const externalTransferReviewName = 'review_admin_external_competition_roster_transfer';
+const externalTransferApplyName = 'apply_admin_external_competition_roster_transfer';
 const transferReceiptName = 'read_admin_competition_roster_transfer_receipt';
 const rosterSourceName = 'review_admin_event_roster_source';
 const rosterReviewName = 'review_admin_event_roster_reconciliation';
@@ -54,8 +57,9 @@ function makeFixture(overrides = {}) {
                     if (name === handoverRosterReviewName) return overrides.handoverRosterResult;
                     if (name === handoverRosterClearanceName) return overrides.handoverRosterClearance || { data: true };
                     if (name === handoverExportClearanceName) return overrides.handoverExportClearance || { data: true };
-                    if (name === transferReviewName) return overrides.transferPlanResult;
-                    if (name === transferApplyName) return overrides.transferApplyResult;
+                    if (name === externalClearanceName) return overrides.externalClearanceResult || { data: true };
+                    if (name === transferReviewName || name === externalTransferReviewName) return overrides.transferPlanResult;
+                    if (name === transferApplyName || name === externalTransferApplyName) return overrides.transferApplyResult;
                     if (name === transferReceiptName) return overrides.transferReceiptResult || { data: null };
                     assert.equal(name, clearanceName);
                     return overrides.clearanceResult || { data: true };
@@ -77,12 +81,12 @@ function makeFixture(overrides = {}) {
                 },
             };
         },
-        readEvidence: async (id, { signal, allowRegisteredRoster, rosterExport }) => {
+        readEvidence: async (id, { signal, allowRegisteredRoster, rosterExport, requireClosedRegistration }) => {
             assert.equal(signal instanceof AbortSignal, true);
             assert.equal(allowRegisteredRoster, true);
             calls.push(['RankedIn', id]);
             if (overrides.sourceThrows) throw new Error('raw-private-source-error');
-            if (overrides.onReadEvidence) return overrides.onReadEvidence(rosterExport);
+            if (overrides.onReadEvidence) return overrides.onReadEvidence(rosterExport, requireClosedRegistration);
             return { ...(overrides.source || clear), ignored: 'raw-private-provider-data' };
         },
         readRoster: async (id, { signal, findIdentityCandidates }) => {
@@ -715,6 +719,95 @@ const transferToken = '7'.repeat(64);
 const pendingPair = { classId, entryId: '931', divisionName: 'Open doubles', players: ['Fixture Two', 'Fixture Eight'] };
 const transferPlan = { eventId, providerId, transferToken, existing: 0, blocked: 1, entries: [pendingPair] };
 const transferReceipt = { eventId, providerId, transferred: 1, remaining: 1 };
+const externalReview = { ...ready, registrationSource: 'rankedin' };
+const externalComplete = { ...complete, registrationSource: 'rankedin' };
+
+test('external signup must be proved closed before an empty or mirrored roster can move to 4M', async () => {
+    for (const sourceRoster of [null, mirrorSource.roster]) {
+        const checks = [];
+        const fixture = makeFixture({ reviewResult: { data: externalReview }, receiptResult: { data: externalComplete },
+            onReadEvidence: (file, requireClosure) => {
+                assert.equal(file, undefined);
+                checks.push(requireClosure);
+                return { ...clear, registrationClosed: true, ...(sourceRoster && { roster: sourceRoster }) };
+            },
+            handoverRosterResult: { data: mirrorReview },
+        });
+        const response = await submit(fixture.handler, { action: 'review', eventId });
+        const review = await response.json();
+        assert.equal(review.registrationSource, 'rankedin');
+        assert.equal(review.sourceCheck.registrationClosed, true);
+        assert.equal(review.sourceCheck.roster?.pairs, sourceRoster ? 2 : undefined);
+        const result = await confirm(fixture.handler, reviewToken, review.sourceCheck.roster?.rosterToken);
+        assert.equal(result.status, 200);
+        assert.deepEqual(await result.json(), { ...externalComplete, sourceCheck: null });
+        assert.deepEqual(checks, [true, true]);
+        assert.deepEqual(fixture.calls.slice(-2), [
+            [externalClearanceName, { ...guestScope, p_review_token: reviewToken, p_checked_at: checkedAt,
+                p_registration_closed_at: checkedAt, p_roster_token: sourceRoster ? mirrorToken : null,
+                p_roster: sourceRoster ? handoverRoster : null, p_export_digest: null }],
+            [confirmName, { p_event: eventId, p_review_token: reviewToken }],
+        ]);
+    }
+});
+
+test('external handover rejects open or unproven signup and reports payment review without consuming the move', async () => {
+    for (const [options, reason] of [
+        [{ source: { ...clear, state: 'blocked', reason: 'registration_open' } }, 'registration_open'],
+        [{ source: clear }, 'registration_unverified'],
+        [{ source: { ...clear, registrationClosed: true },
+            externalClearanceResult: { error: { code: '40001', hint: 'registration_payment_review', detail: 'private receipt' } } },
+        'registration_payment_review'],
+        [{ source: { ...clear, registrationClosed: true },
+            externalClearanceResult: { error: { code: '40001', hint: 'registration_roster_review', detail: 'private receipt' } } },
+        'registration_roster_review'],
+    ]) {
+        const fixture = makeFixture({ reviewResult: { data: externalReview }, ...options });
+        const response = await confirm(fixture.handler);
+        assert.equal(response.status, 200);
+        const review = await response.json();
+        assert.equal(review.sourceCheck.state, 'blocked');
+        assert.equal(review.sourceCheck.reason, reason);
+        assert.doesNotMatch(JSON.stringify(review), /private receipt/);
+        assert.equal(fixture.calls.some(([name]) => name === confirmName || name === clearanceName), false);
+    }
+});
+
+test('the reviewed organiser CSV remains bound when external signup moves to 4M', async () => {
+    const fixture = makeFixture({ reviewResult: { data: externalReview }, receiptResult: { data: externalComplete },
+        source: { ...mirrorSource, registrationClosed: true }, handoverRosterResult: { data: mirrorReview } });
+    const preview = await submit(fixture.handler, { action: 'review', eventId, rosterExport: csvMembership });
+    const { sourceCheck: { roster: { rosterToken, exportDigest } } } = await preview.json();
+    const confirmed = await submit(fixture.handler, { action: 'confirm', eventId, reviewToken, rosterToken, rosterExport: csvMembership });
+    assert.deepEqual(await confirmed.json(), { ...externalComplete, sourceCheck: null });
+    assert.deepEqual(fixture.calls.slice(-2), [
+        [externalClearanceName, { ...mirrorScope, p_review_token: reviewToken, p_registration_closed_at: checkedAt,
+            p_roster_token: mirrorToken, p_export_digest: exportDigest }],
+        [exportConfirmName, { p_event: eventId, p_review_token: reviewToken, p_roster_token: rosterToken, p_export_digest: exportDigest }],
+    ]);
+});
+
+test('external pair staging requires a fresh closed-signup check and the dedicated service scope', async () => {
+    const fixture = makeFixture({
+        reviewResult: { data: externalReview }, source: { ...mirrorSource, registrationClosed: true },
+        transferPlanResult: { data: transferPlan }, transferApplyResult: { data: transferReceipt },
+    });
+    const checked = await submit(fixture.handler, { action: 'transfer_review', eventId });
+    assert.deepEqual(await checked.json(), { ...transferPlan, state: 'ready', checkedAt });
+    assert.deepEqual(fixture.calls.at(-1), [externalTransferReviewName, {
+        ...mirrorScope, p_export_digest: null, p_registration_closed_at: checkedAt,
+    }]);
+    const result = await submit(fixture.handler, { action: 'transfer_confirm', eventId, transferToken });
+    assert.deepEqual(await result.json(), { ...transferReceipt, state: 'complete' });
+    assert.deepEqual(fixture.calls.at(-1), [externalTransferApplyName, {
+        ...mirrorScope, p_export_digest: null, p_registration_closed_at: checkedAt, p_transfer_token: transferToken,
+    }]);
+
+    const opened = makeFixture({ reviewResult: { data: externalReview }, source: { ...clear, state: 'blocked', reason: 'registration_open' } });
+    const blocked = await submit(opened.handler, { action: 'transfer_confirm', eventId, transferToken });
+    assert.equal((await blocked.json()).reason, 'registration_open');
+    assert.equal(opened.calls.some(([name]) => name === externalTransferApplyName), false);
+});
 
 test('transfer review and application use fresh verified pair evidence and project only the reviewed plan and receipt', async () => {
     const seen = [];

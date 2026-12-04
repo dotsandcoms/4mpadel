@@ -15,9 +15,11 @@ const { code } = await transform(source, { loader: 'ts', format: 'esm' });
 async function runSync(body = {}, {
   invalidRankings = false, unauthorized = false, userEmail = 'brad@dotsandcoms.co.za',
   canManageEvent = true, permissionError = null,
+  calendar = {}, handover = null, handoverError = null, changeLinkAt = null, linkUpdateRaced = false,
+  paidPair = false,
 } = {}) {
   const previous = { fetch: globalThis.fetch, Deno: globalThis.Deno, log: console.log, warn: console.warn, error: console.error };
-  const posts = []; const requests = []; const permissionCalls = []; const databaseCalls = [];
+  const posts = []; const requests = []; const permissionCalls = []; const databaseCalls = []; const databaseWrites = []; const handoverCalls = [];
   let handler; let savedSettings;
   let rankings = { selectedRankings: [{ id: 7 }], seedRankingId: 7 };
   const rows = [
@@ -26,11 +28,16 @@ async function runSync(body = {}, {
   ];
   const settings = { Id: 75314, SelectedTournamentClass: 178290, EventState: 5, IsAdmin: true, Participants: rows };
   const players = [1, 2, 3, 4].map((id) => ({ rankedin_id: `R${id}`, rankings: [{ org: 'SAPA ranking', age_group: 'Men-Main', match_type: 'Men-Doubles', points: id * 100 }] }));
+  const pair = [{ name: 'Fixture player A', email: 'a@fixture.test', rankedin_id: '501' },
+    { name: 'Fixture player B', email: 'b@fixture.test', rankedin_id: '502' }];
   const tables = {
-    calendar: { id: 479, event_name: 'Test Open', is_manual: true, rankedin_id: '75314', federation_id: 'sapa', federation_sanction_status: 'approved' },
+    calendar: { id: 479, event_name: 'Test Open', is_manual: true, rankedin_id: '75314', federation_id: 'sapa', federation_sanction_status: 'approved', ...calendar },
     federations: { rankedin_rankings_org_id: '15809' },
     tournament_divisions: [{ id: 'elite', name: "Men's Elite (indicative 5+)", is_active: true, rankedin_class_id: '178290', seeding_ranking_source: 'active' }],
-    event_registrations: [], players_public: players,
+    event_registrations: paidPair ? pair.map((player, index) => ({
+      id: `entry-${index}`, email: player.email, full_name: player.name, partner_email: pair[1 - index].email,
+      division_id: 'elite', status: 'registered', payment_status: 'paid',
+    })) : [], players_public: players, players: pair,
   };
   const userClient = {
     auth: { getUser: async () => ({ data: { user: unauthorized ? null : { id: 'test-user', email: userEmail } } }) },
@@ -40,12 +47,24 @@ async function runSync(body = {}, {
     },
   };
   const adminClient = {
+    async rpc(name, args) {
+      handoverCalls.push({ name, args });
+      assert.equal(name, 'get_public_event_competition_handover');
+      return { data: handover, error: handoverError };
+    },
     from(table) {
       databaseCalls.push(table);
-      let writing = false;
-      const query = { select() { return this; }, eq() { return this; }, ilike() { return this; }, order() { return this; }, in() { return this; },
-        update() { writing = true; return this; }, maybeSingle() { return this; },
-        then(resolve) { resolve({ data: writing ? null : tables[table], error: null }); } };
+      let write;
+      const query = { select() { return this; }, eq() { return this; }, is() { return this; }, ilike() { return this; }, order() { return this; }, in() { return this; }, or() { return this; },
+        update(values) { write = values; return this; }, maybeSingle() { return this; },
+        then(resolve) {
+          if (write && table === 'calendar' && linkUpdateRaced) return resolve({ data: null, error: null });
+          if (write) {
+            databaseWrites.push({ table, values: write });
+            if (table === 'calendar') Object.assign(tables.calendar, write);
+          }
+          resolve({ data: tables[table], error: null });
+        } };
       return query;
     } };
   globalThis.__rankedinTestServe = (callback) => { handler = callback; };
@@ -64,11 +83,18 @@ async function runSync(body = {}, {
   console.log = console.warn = console.error = () => {};
   globalThis.fetch = async (url, options = {}) => {
     const path = new URL(url).pathname.replace(/\/$/, ''); requests.push(path);
+    if (changeLinkAt && path.endsWith(changeLinkAt)) {
+      tables.calendar.rankedin_id = null;
+      tables.calendar.rankedin_url = null;
+    }
     const reply = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers });
     if (options.method === 'POST') posts.push({ path, body: JSON.parse(options.body) });
     if (path.endsWith('/LogInAsync')) return reply(true, 200, { 'Set-Cookie': 'rin-auth=test-session; Path=/' });
     if (path.endsWith('/GetInfoAsync')) return reply({ TournamentSidebarModel: { Name: 'Test Open' } });
     if (path.endsWith('/GetClassesAndDrawNamesAsync')) return reply([{ Id: 178290, Name: "Men's Elite (indicative 5+)" }]);
+    if (path.endsWith('/GetPlayersForClassAsync')) return reply({ Participants: [] });
+    if (path.endsWith('/GetAutoAddModelAsync')) return reply({ EndPoint: 'https://api.rankedin.test/v1/tournament/MultiSignInDoublesAsync' });
+    if (path.endsWith('/MultiSignInDoublesAsync')) return reply({ ok: true });
     if (path.endsWith('/GetEditModelAsync')) return reply({ Id: 75314, TournamentName: 'Test Open', SeedRankingId: 7, UtcoffsetInMinutes: 120, Location: {} });
     if (path.endsWith('/GetSelectedRankingsForEventAsync')) return invalidRankings ? reply({}, 503) : reply(rankings);
     if (path.endsWith('/editasync')) { rankings = { selectedRankings: JSON.parse(options.body).SelectedRankings, seedRankingId: JSON.parse(options.body).SeedRankingId }; return reply(true); }
@@ -79,7 +105,7 @@ async function runSync(body = {}, {
   try {
     await import(`data:text/javascript;base64,${Buffer.from(code + `\n// ${Math.random()}`).toString('base64')}`);
     const response = await handler(new Request('https://example.test/sync', { method: 'POST', headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId: 479, ...body }) }));
-    return { status: response.status, result: await response.json(), posts, requests, settings, permissionCalls, databaseCalls };
+    return { status: response.status, result: await response.json(), posts, requests, settings, permissionCalls, databaseCalls, databaseWrites, handoverCalls };
   } finally {
     globalThis.fetch = previous.fetch; globalThis.Deno = previous.Deno;
     console.log = previous.log; console.warn = previous.warn; console.error = previous.error;
@@ -164,4 +190,65 @@ test('invalid event IDs are rejected before permission checks or side effects', 
     assert.equal(status, 400, `eventId=${eventId}`);
     assert.deepEqual(permissionCalls, []); assert.deepEqual(databaseCalls, []); assert.deepEqual(requests, []);
   }
+});
+
+test('sync accepts an explicit ID only for the same saved event link', async () => {
+  const active = await runSync({ rankedinId: '75314' });
+  assert.equal(active.status, 200, JSON.stringify(active.result));
+  assert.equal(active.result.rankedinId, '75314');
+  assert.deepEqual(active.handoverCalls[0], {
+    name: 'get_public_event_competition_handover', args: { p_provider_id: '75314' },
+  });
+  const urlOnly = await runSync({}, { calendar: { rankedin_id: null, rankedin_url: 'https://www.rankedin.com/en/tournament/75314/test-open' } });
+  assert.equal(urlOnly.status, 200, JSON.stringify(urlOnly.result));
+  assert.equal(urlOnly.result.rankedinId, '75314');
+  for (const [body, calendar] of [
+    [{ rankedinId: '75315' }, {}],
+    [{ rankedinId: '75314' }, { rankedin_id: null }],
+    [{ rankedinId: 'invalid' }, {}],
+    [{ rankedinId: '75314' }, { rankedin_url: 'https://www.rankedin.com/en/tournament/75315' }],
+  ]) {
+    const rejected = await runSync(body, { calendar });
+    assert.equal(rejected.status, 409, JSON.stringify(rejected.result));
+    assert.deepEqual(rejected.databaseWrites, []);
+    assert.deepEqual(rejected.requests, []);
+  }
+});
+
+test('a completed handover or unavailable receipt check stops the legacy sync before external requests', async () => {
+  for (const handover of [{ status: 'moved', eventId: '479' }, { status: 'unavailable' }]) {
+    const rejected = await runSync({ rankedinId: '75314' }, { handover });
+    assert.equal(rejected.status, 409, JSON.stringify(rejected.result));
+    assert.deepEqual(rejected.databaseWrites, []);
+    assert.deepEqual(rejected.requests, []);
+  }
+  const failed = await runSync({}, { handoverError: { message: 'database unavailable' } });
+  assert.equal(failed.status, 503, JSON.stringify(failed.result));
+  assert.deepEqual(failed.databaseWrites, []);
+  assert.deepEqual(failed.requests, []);
+});
+
+test('a concurrent link edit prevents both local relink and stale RankedIn write phases', async () => {
+  const initialRace = await runSync({}, { linkUpdateRaced: true });
+  assert.equal(initialRace.status, 409);
+  assert.deepEqual(initialRace.requests, []);
+  assert.deepEqual(initialRace.databaseWrites, []);
+
+  const detailsRace = await runSync({}, { changeLinkAt: '/GetEditModelAsync' });
+  assert.equal(detailsRace.status, 409);
+  assert.deepEqual(detailsRace.posts.map(post => post.path.split('/').pop()), ['LogInAsync']);
+
+  const seedsRace = await runSync({ pushEntries: false, pushDetails: false, pushSeeds: true }, { changeLinkAt: '/PlayerSettingsAsync' });
+  assert.equal(seedsRace.status, 409);
+  assert.deepEqual(seedsRace.posts.map(post => post.path.split('/').pop()), ['LogInAsync']);
+
+  const entriesOnly = { pushEntries: true, pushDetails: false, pushSeeds: false };
+  const activeEntries = await runSync(entriesOnly, { paidPair: true });
+  assert.equal(activeEntries.status, 200, JSON.stringify(activeEntries.result));
+  assert.equal(activeEntries.result.writePush.pushed, 1, JSON.stringify(activeEntries.result));
+  assert.deepEqual(activeEntries.posts.map(post => post.path.split('/').pop()), ['LogInAsync', 'MultiSignInDoublesAsync']);
+
+  const entriesRace = await runSync(entriesOnly, { paidPair: true, changeLinkAt: '/GetAutoAddModelAsync' });
+  assert.equal(entriesRace.status, 409, JSON.stringify(entriesRace.result));
+  assert.deepEqual(entriesRace.posts.map(post => post.path.split('/').pop()), ['LogInAsync']);
 });

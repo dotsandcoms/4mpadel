@@ -34,7 +34,8 @@ const fixture = `
   if(window.mode==='weekly')Object.assign(match,{is_weekly:true,series_id:'new-synthetic-series'});
   if(window.mode==='quick')match.is_quick_event=true;
   if(window.mode==='league')match.is_league=true;
-  if(window.mode==='imported')match.is_manual=false;
+  const externalSignup=window.mode==='imported';
+  if(externalSignup)match.is_manual=false;
   if(window.mode==='unlinked')Object.assign(match,{rankedin_id:null,rankedin_url:null});
   let committed = null;
   let guestLinked = window.mode==='saved-guest';
@@ -45,7 +46,8 @@ const fixture = `
     knownPlayer:{playerId:'93',name:'Fixture Solo'},guestPlayer:{playerId:'94',name:'Fixture Guest'}});
   const receipt = fields => ({ eventId: '101', eventName: match.event_name,
     startDate: match.start_date, state: 'ready', providerId: '${providerId}', reason: null,
-    reviewToken: '${reviewToken}', handedOverAt: null, sourceCheck: null, ...fields });
+    reviewToken: '${reviewToken}', handedOverAt: null, sourceCheck: null,
+    ...(externalSignup ? {registrationSource:'rankedin'} : {}), ...fields });
   const source = (state, reason = null) => ({ state, reason, providerId: '${providerId}', checkedAt: '2026-12-03T06:00:00Z' });
   const currentRosterToken = () => window.mirrorChanged ? '${refreshedRosterToken}' : '${initialRosterToken}';
   const expectedExport = window.mode==='transfer-export' ? ${JSON.stringify(transferRosterExport)} : ${JSON.stringify(rosterExport)};
@@ -140,6 +142,9 @@ const fixture = `
         if(window.foreignEvent)return {data:receipt({eventId:'102',sourceCheck:source('clear')})};
         if(committed)return {data:committed};
         if(window.mode==='blocked')return {data:receipt({state:'blocked',reason:'A RankedIn result is already recorded.',reviewToken:null})};
+        if(externalSignup)return {data:receipt({sourceCheck:window.signupClosed
+          ? {...source('clear'),...(window.unprovenClosure ? {} : {registrationClosed:true})}
+          : source('blocked','registration_open')})};
         if(window.providerDown)return {data:receipt({sourceCheck:source('unavailable','source_unavailable')})};
         if(window.foreignSource)return {data:receipt({sourceCheck:{...source('clear'),providerId:'7620'}})};
         if(window.mode==='mirrored')return {data:receipt({sourceCheck:window.mirrorReady
@@ -164,10 +169,12 @@ const fixture = `
         if(!['mirrored','export'].includes(window.mode)&&body.rosterToken!==undefined)throw Error('An empty roster handover sent an unexpected proof');
         if(window.stale)return {error:{context:{status:409}}};
         if(window.enteredSinceReview)return {data:receipt({sourceCheck:source('blocked','external_entries')})};
+        if(externalSignup && window.signupReopened)return {data:receipt({sourceCheck:source('blocked','registration_open')})};
+        if(externalSignup && window.legacyPaymentPending)return {data:receipt({sourceCheck:source('blocked','registration_payment_review')})};
         if(window.foreignReceipt)return {data:receipt({state:'complete',providerId:'102',reviewToken:null,handedOverAt:'2026-12-03T06:00:00Z'})};
         await new Promise(resolve=>{window.finishHandover=resolve;});
         committed=receipt({state:'complete',reviewToken:null,handedOverAt:'2026-12-03T06:00:00Z'});
-        Object.assign(match,{rankedin_id:null,rankedin_url:null});
+        Object.assign(match,{rankedin_id:null,rankedin_url:null,is_manual:true});
         return {data:committed};
       }
       throw Error('Unexpected handover action '+body.action);
@@ -589,11 +596,47 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     assert.deepEqual(await calls(page, 'edge-guest_link'), []);
   }));
 
+  await t.test('independently checks external signup and starts 4M registration closed after confirmation', () => withPage('imported', 320, async page => {
+    await click(page, 'Review move to 4M');
+    await wait(page, '.ap-payment-dialog', 'Sign-in is still open in RankedIn.');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    assert.equal(await page.$eval('.ap-payment-dialog a[href*="956648"]', anchor => anchor.href),
+      'https://rankedin.ladesk.com/956648-210-Close-sign-in');
+    await page.evaluate(() => { window.signupClosed = true; window.unprovenClosure = true; });
+    await click(page, 'Review again');
+    await wait(page, '.ap-payment-dialog [role=alert]', 'server did not confirm this exact event handover');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    await page.evaluate(() => { window.unprovenClosure = false; window.legacyPaymentPending = true; });
+    await click(page, 'Review again');
+    await wait(page, '.ap-payment-dialog', 'Registration and online checkout will start closed');
+    assert.equal(await page.$eval('.ap-payment-dialog', node => node.scrollWidth <= node.clientWidth), true);
+    await click(page, 'Confirm move to 4M');
+    await wait(page, '.ap-payment-dialog', 'entry payments that need to be reconciled');
+    assert.equal(await page.$eval('.ap-payment-dialog footer a', anchor => anchor.getAttribute('href')),
+      '/admin-preview/event?event=101&tab=statement');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    await click(page, 'Back to source');
+    await page.evaluate(() => { window.legacyPaymentPending = false; window.signupReopened = true; });
+    await click(page, 'Review move to 4M');
+    await click(page, 'Confirm move to 4M');
+    await wait(page, '.ap-payment-dialog', 'Sign-in is still open in RankedIn.');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    await click(page, 'Back to source');
+    await page.evaluate(() => { window.signupReopened = false; });
+    await click(page, 'Review move to 4M');
+    await click(page, 'Confirm move to 4M');
+    await page.waitForFunction(() => typeof window.finishHandover === 'function');
+    await page.evaluate(() => window.finishHandover());
+    await wait(page, '.ap-payment-dialog [role=status]', 'Registration, draws, schedule and results now run from 4M.');
+    await wait(page, '.ap-payment-dialog [role=status]', 'Registration is closed until you reopen it');
+    assert.deepEqual(await calls(page, confirmCall), Array(3).fill({ action: 'confirm', eventId: '101', reviewToken }));
+  }));
+
   await t.test('calendar-only shapes and restricted workspaces expose no handover action', async () => {
-    for (const mode of ['tenant', 'weekly', 'quick', 'league', 'imported']) await withPage(mode, 1280, async page => {
+    for (const mode of ['tenant', 'weekly', 'quick', 'league']) await withPage(mode, 1280, async page => {
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')]
         .some(button => button.textContent.trim() === 'Review move to 4M')), false);
-      if (mode !== 'imported') assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')]
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')]
         .some(button => button.textContent.trim() === 'Compare RankedIn roster')), false);
       assert.deepEqual(await calls(page, reviewCall), []);
     });
