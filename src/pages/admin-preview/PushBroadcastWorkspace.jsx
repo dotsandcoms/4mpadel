@@ -33,7 +33,7 @@ function PushHistory({ history, page, onPage, onRefresh }) {
           </span>
         </h2>
       </summary>
-      {history.loading && <p role="status">Loading history…</p>}
+      {history.loading && !history.items && <p role="status">Loading history…</p>}
       {history.error && <p role="alert">{history.error}</p>}
       {history.items?.length === 0 && <p>No broadcasts have been recorded.</p>}
       {history.items?.length > 0 && <ul className="ap-push-history">
@@ -70,12 +70,14 @@ function PushHistory({ history, page, onPage, onRefresh }) {
         })}
       </ul>}
       <nav className="ap-comms-actions" aria-label="Broadcast history pages">
-        <button className="ap-secondary" type="button" disabled={!history.page || history.page <= 1}
+        <button className="ap-secondary" type="button" disabled={history.loading || !history.page || history.page <= 1}
           onClick={() => onPage(history.page - 1)}>Previous</button>
         <span>{history.page || page} of {history.pages || 1}</span>
-        <button className="ap-secondary" type="button" disabled={!history.page || history.page >= history.pages}
+        <button className="ap-secondary" type="button" disabled={history.loading || !history.page || history.page >= history.pages}
           onClick={() => onPage(history.page + 1)}>Next</button>
-        <button className="ap-secondary" type="button" disabled={history.loading} onClick={onRefresh}>Refresh history</button>
+        <button className="ap-secondary" type="button" disabled={history.loading} onClick={onRefresh}>
+          {history.loading && history.items ? 'Refreshing history…' : 'Refresh history'}
+        </button>
       </nav>
       <p className="ap-push-history-note">Provider accepted means the push service accepted the notification. Opens are untracked.</p>
     </details>
@@ -108,7 +110,12 @@ function PushController({client,session,scopeId='all',refreshRevision=0}) {
   },[options,revision,refreshRevision]);
   useEffect(() => {
     const abort = new AbortController();
-    queueMicrotask(() => { if (!abort.signal.aborted) setHistory({ loading: true }); });
+    queueMicrotask(() => {
+      if (abort.signal.aborted) return;
+      setHistory(current => current.page === historyPage
+        ? { ...current, loading: true, error: undefined }
+        : { loading: true });
+    });
     const timer = setTimeout(() => { abort.abort(); setHistory({ error: 'History loading timed out. Refresh to retry.' }); }, 20000);
     pushBroadcastHistory({ ...options, signal: abort.signal }, historyPage)
       .then(data => { if (!abort.signal.aborted) setHistory(data); })

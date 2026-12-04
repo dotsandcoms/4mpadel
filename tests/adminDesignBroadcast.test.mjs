@@ -103,14 +103,18 @@ const fixture = `
         const ready = args.p_player_ids.includes(player.id) ? 1 : 0;
         return result({ total: ready, ready, disabled: 0, no_device: 0, fingerprint, recipients: ready ? [{ ...player, availability: 'ready' }] : [] });
       }
-      if (name === 'list_push_broadcasts_page') return result({
-        items: [{ id: 'history-' + args.p_page, title: 'Campaign page ' + args.p_page, body: ${JSON.stringify(historyMessage)}, path: '/calendar',
-          created_at: '2026-11-17T12:00:00Z', recipient_count: args.p_page === 1 ? 2 : 1,
-          pending: args.p_page === 1 ? 1 : 0, sent: 1, skipped: 0, failed: 0 },
-        { id: 'second-history-' + args.p_page, title: 'Saturday check-in', body: 'Check-in opens at 07:30 at the venue entrance.',
-          path: '/calendar', created_at: '2026-11-16T10:00:00Z', recipient_count: 25, pending: 0, sent: 24, skipped: 0, failed: 1 }],
-        page: args.p_page, pages: 2, total: 8,
-      });
+      if (name === 'list_push_broadcasts_page') {
+        if (window.pauseHistoryRefresh) await new Promise(resolve => { window.finishHistoryRefresh = resolve; });
+        return result({
+          items: [{ id: 'history-' + args.p_page, title: 'Campaign page ' + args.p_page, body: ${JSON.stringify(historyMessage)}, path: '/calendar',
+            created_at: '2026-11-17T12:00:00Z', recipient_count: args.p_page === 1 ? 2 : 1,
+            pending: args.p_page === 1 && !window.historyRefreshed ? 1 : 0,
+            sent: args.p_page === 1 && window.historyRefreshed ? 2 : 1, skipped: 0, failed: 0 },
+          { id: 'second-history-' + args.p_page, title: 'Saturday check-in', body: 'Check-in opens at 07:30 at the venue entrance.',
+            path: '/calendar', created_at: '2026-11-16T10:00:00Z', recipient_count: 25, pending: 0, sent: 24, skipped: 0, failed: 1 }],
+          page: args.p_page, pages: 2, total: 8,
+        });
+      }
       if (name === 'send_push_broadcast') {
         if (window.failFirstQueue) { window.failFirstQueue = false; throw new Error('Fictional network interruption.'); }
         return result({ id: args.p_request_id, total: 1, queued: 1 });
@@ -208,8 +212,17 @@ test('Broadcast history and messages collapse independently with visible deliver
     await page.keyboard.press('Space');
     await page.waitForSelector(detail, { hidden: true });
     await page.waitForSelector(preview, { visible: true });
+    await page.keyboard.press('Space');
+    await page.waitForSelector(detail, { visible: true });
+    await page.evaluate(() => { window.pauseHistoryRefresh = true; });
     await click(page, 'Refresh history');
-    await page.waitForSelector(row, { visible: true });
+    await page.waitForFunction(() => typeof window.finishHistoryRefresh === 'function');
+    await page.waitForSelector(detail, { visible: true });
+    assert.equal(await page.$$eval('button[disabled]', buttons => buttons
+      .some(button => button.textContent.trim() === 'Refreshing history…')), true);
+    await page.evaluate(() => { window.historyRefreshed = true; window.finishHistoryRefresh(); });
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent === '2 provider accepted', {}, row + ' .is-sent');
+    await page.waitForSelector(detail, { visible: true });
     assert.equal(await page.$eval(history, node => node.open), true);
     assert.equal(await page.evaluate(() => window.calls.some(call => call.name === 'send_push_broadcast')), false);
   } finally { await page.close(); }
