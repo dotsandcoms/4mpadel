@@ -30,7 +30,7 @@ export default function EventMessaging() {
     const [reports, setReports] = useState([]), [entrants, setEntrants] = useState([]), [approval, setApproval] = useState('');
     const [accountEmail, setAccountEmail] = useState(''), [authReady, setAuthReady] = useState(false);
     const [authenticator, setAuthenticator] = useState(emptyMessagingAuthenticator), [code, setCode] = useState(''), [verified, setVerified] = useState(false);
-    const needsVerification = !verified && (workspace === 'players' || moderating);
+    const needsVerification = !verified && moderating;
     const { factor, secret, qrCode, factors } = authenticator;
     const version = useRef(0), alive = useRef(true), sending = useRef(false), retry = useRef(null), owner = useRef(null);
     const conversation = channels.find(c => c.kind === kind);
@@ -195,7 +195,7 @@ export default function EventMessaging() {
             {needsVerification && !authReady && !authError && <p role="status" className="text-sm text-gray-400">Checking authenticator setup for your signed-in account…</p>}
             {needsVerification && authReady && <MessagingAuthenticator accountEmail={accountEmail} factor={factor} factors={factors} secret={secret} qrCode={qrCode} code={code} busy={busy} onSetup={() => void enrol()} onFactorChange={id => { setAuthenticator(previous => ({ ...previous, factor: id })); setCode(''); setError(''); }} onCode={setCode} onVerify={() => void verify()} buttonClass={button} fieldClass={field} />}
             {status.groupsEnabled && <nav className="em-tabs" aria-label="Messaging workspace"><button type="button" aria-pressed={workspace === 'events'} onClick={() => setWorkspace('events')}>Event messages</button><button type="button" aria-pressed={workspace === 'players'} onClick={() => setWorkspace('players')}>Player messages</button></nav>}
-            {verified && workspace === 'players' && status.groupsEnabled && <PlayerMessaging key={owner.current} rpc={rpc} owner={owner.current} />}
+            {workspace === 'players' && status.groupsEnabled && <PlayerMessaging key={owner.current} rpc={rpc} owner={owner.current} />}
             {workspace === 'events' && <EventMessagingWorkspace events={events} selected={analytics?.event || events.find(event => String(event.id) === eventId)} directoryLoading={directoryLoading}
                 onSearch={setEventQuery} onSelect={id => { clearEvent(); setEventId(id); }} analytics={analytics} page={page} channels={channels} kind={kind}
                 audience={audience} targetDivisions={targetDivisions} audienceLoading={audienceLoading} onTargetDivisions={value => { audienceEpoch.current++; setTargetDivisions(value); setReview(false); setAudienceLoading(true); retry.current = null; }}

@@ -63,7 +63,8 @@ const Admin = () => {
     const [player, setPlayer] = useState(null);
     const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
-    const targetEmail = sessionStorage.getItem('admin_test_login_email') || session?.user?.email;
+    const impersonatedEmail = sessionStorage.getItem('admin_test_login_email');
+    const targetEmail = impersonatedEmail || session?.user?.email;
     const { permissions, loading: permissionsLoading, hasPermission } = useAdminPermissions(targetEmail);
     const { notifications } = useAdminFeedNotifications();
 
@@ -515,7 +516,7 @@ const Admin = () => {
                                     {activeTab === 'players' && <PlayerManager canManageLicenses={hasPermission('licenses')} />}
                                     {activeTab === 'blog' && <BlogManager />}
                                     {activeTab === 'calendar' && <CalendarManager />}
-                                    {activeTab === 'event-mgmt' && <EventManagement allowedEvents={permissions?.module_permissions?.['event-mgmt']?.allowedEvents || []} permissions={permissions} userEmail={targetEmail} />}
+                                    {activeTab === 'event-mgmt' && <EventManagement allowedEvents={permissions?.module_permissions?.['event-mgmt']?.allowedEvents || []} permissions={permissions} userEmail={targetEmail} impersonatedEmail={impersonatedEmail} />}
                                     {activeTab === 'gallery' && (
                                         <GalleryManager permissions={permissions} />
                                     )}
