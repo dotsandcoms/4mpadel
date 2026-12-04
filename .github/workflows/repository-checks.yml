@@ -237,6 +237,8 @@ jobs:
           psql -X -q -d fourm_admin_event_competition_handover_test -f tests/adminEventCompetitionHandover.sql
           createdb fourm_admin_event_roster_reconciliation_test
           psql -X -q -d fourm_admin_event_roster_reconciliation_test -f tests/adminEventRosterReconciliation.sql
+          createdb fourm_admin_event_roster_identity_candidates_test
+          psql -X -q -d fourm_admin_event_roster_identity_candidates_test -f tests/adminEventRosterIdentityCandidates.sql
           createdb fourm_admin_sapa_award_identity_archive_refresh_test
           psql -X -q -d fourm_admin_sapa_award_identity_archive_refresh_test -f tests/adminSapaAwardIdentityArchiveRefresh.sql
       - name: Verify player history publication, coverage and reviewed captures

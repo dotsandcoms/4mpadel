@@ -47,8 +47,10 @@ function invalidReport() {
 }
 
 function decodeTeam(team, divisionStatus) {
+  const identityEvidence = team?.identityEvidence ?? null;
   if (!team || !nullable(team.entryId, exactId) || !Object.hasOwn(rosterTeamLabels, team.status)
     || !nullable(team.sourceIssue, value => Object.hasOwn(rosterSourceIssueLabels, value))
+    || (identityEvidence !== null && identityEvidence !== 'profile')
     || !Array.isArray(team.players) || team.players.length > 2 || !team.players.every(player => player
       && nullable(player.providerId, value => typeof value === 'string' && /^R\d{9}$/.test(value))
       && nullable(player.name, text) && nullable(player.playerId, exactId) && (player.providerId || player.playerId === null))) {
@@ -56,20 +58,25 @@ function decodeTeam(team, divisionStatus) {
   }
   if (team.status === 'matched' && (divisionStatus !== 'mapped' || team.sourceIssue || !team.entryId || team.players.length !== 2
     || team.players.some(player => !player.playerId) || team.players[0].playerId === team.players[1].playerId)) throw invalidReport();
+  if (identityEvidence && (!team.entryId || team.sourceIssue || team.players.length !== 2 || team.players.some(player => !player.providerId)
+    || team.players[0].providerId === team.players[1].providerId)) throw invalidReport();
   const { entryId, status, sourceIssue, players } = team;
-  return { entryId, status, sourceIssue, players: players.map(({ providerId, name, playerId }) => ({ providerId, name, playerId })) };
+  return { entryId, status, sourceIssue, identityEvidence, players: players.map(({ providerId, name, playerId }) => ({ providerId, name, playerId })) };
 }
 
 function decodeReport(data, eventId, providerId) {
   const { checkedAt, sourceCoverage, summary } = data || {};
+  const recoveredPeople = sourceCoverage?.recoveredPeople ?? 0;
   if (data?.eventId !== eventId || data.providerId !== providerId || !timestamp(checkedAt) || !Array.isArray(data.classes)
     || !['verified', 'limited'].includes(sourceCoverage?.state) || !count(sourceCoverage.knownPeople)
+    || !count(recoveredPeople) || recoveredPeople > sourceCoverage.knownPeople
     || !nullable(sourceCoverage.reportedPeople, count)
     || (sourceCoverage.state === 'verified' && sourceCoverage.knownPeople !== sourceCoverage.reportedPeople)
     || !['providerTeams', 'matched', 'needsReview'].every(key => count(summary?.[key])) || !nullable(summary.localOnly, count)) throw invalidReport();
   const seen = new Set();
   let providerTeams = 0;
   let matched = 0;
+  let profileVerifiedRows = 0;
   const classes = data.classes.map(division => {
     if (!division || !exactId(division.classId) || seen.has(division.classId) || !text(division.name)
       || !nullable(division.divisionName, text) || !nullable(division.divisionId, uuid)
@@ -80,10 +87,13 @@ function decodeReport(data, eventId, providerId) {
     const teams = division.teams.map(team => decodeTeam(team, status));
     providerTeams += teams.length;
     matched += teams.filter(team => team.status === 'matched').length;
+    profileVerifiedRows += teams.filter(team => team.identityEvidence === 'profile').length;
     return { classId, name, divisionId, divisionName, status, teams };
   });
-  if (summary.providerTeams !== providerTeams || summary.matched !== matched || summary.needsReview !== providerTeams - matched) throw invalidReport();
-  return { eventId, providerId, checkedAt, sourceCoverage, summary, classes };
+  if (summary.providerTeams !== providerTeams || summary.matched !== matched || summary.needsReview !== providerTeams - matched
+    || recoveredPeople > profileVerifiedRows || (profileVerifiedRows > 0 && recoveredPeople === 0)) throw invalidReport();
+  return { eventId, providerId, checkedAt, sourceCoverage: { state: sourceCoverage.state, reportedPeople: sourceCoverage.reportedPeople,
+    knownPeople: sourceCoverage.knownPeople, recoveredPeople }, summary, classes };
 }
 
 export async function loadRosterReconciliation({ client, event, expectedUserId, scopeId, signal, isCurrent }) {

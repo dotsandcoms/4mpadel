@@ -252,7 +252,11 @@ In Calendar → Source, platform administrators can compare the current RankedIn
 
 The review reports limited coverage when the provider omits class totals or complete player identities. It shows confirmed matches from the evidence available and reports 4M-only totals when the comparison supports them. The comparison is read-only. A reviewed roster transfer for unmatched records still needs exact player identities and a separate check of each entry's payment status.
 
+When one player in a pair has a missing RankedIn ID, 4M can check a possible match from a saved profile capture or the player's exact 4M teammate in that division. The review fills the missing identity only when current RankedIn profiles verify both numeric player IDs from the roster. Entries with two missing identities, conflicting evidence, or profiles that cannot be verified remain in review.
+
 Read-only checks on 4 December matched 84 of 99 RankedIn entries to 4M pairs for Growthpoint SA Nationals 2026 – Open. Thirteen needed a player identity, one had an ambiguous player identity and one conflicted with a saved 4M pair. The EPIC Ladies Clash 2.0 check matched eight of 16 entries and flagged eight with missing player identities. Both source rosters had limited coverage.
+
+The profile check found no usable canonical candidate for 17 single-missing slots across those events. Eight Nationals slots and seven EPIC slots have a unique saved 4M teammate without a canonical RankedIn ID. Three sampled EPIC profiles were verified as RankedIn guest records for those exact roster slots. Those guest links need a separate reviewed assignment.
 
 ## Organiser cancellation
 

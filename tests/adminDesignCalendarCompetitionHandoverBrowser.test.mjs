@@ -30,9 +30,9 @@ const fixture = `
     reviewToken: '${reviewToken}', handedOverAt: null, sourceCheck: null, ...fields });
   const source = (state, reason = null) => ({ state, reason, providerId: '${providerId}', checkedAt: '2026-12-03T06:00:00Z' });
   const reconciliation = () => ({eventId:'101',providerId:'${providerId}',checkedAt:'2026-12-03T06:00:00Z',
-    sourceCoverage:{state:'limited',knownPeople:4,reportedPeople:5},summary:{providerTeams:3,matched:1,needsReview:2,localOnly:null},classes:[
+    sourceCoverage:{state:'limited',knownPeople:4,reportedPeople:5,recoveredPeople:1},summary:{providerTeams:3,matched:1,needsReview:2,localOnly:null},classes:[
       {classId:'7001',name:'Open Doubles',divisionId:'10000000-0000-4000-8000-000000000001',divisionName:'4M Doubles',status:'mapped',teams:[
-        {entryId:'150',status:'matched',sourceIssue:null,players:[{providerId:'R000000001',name:'Fixture One',playerId:'91'},
+        {entryId:'150',status:'matched',sourceIssue:null,identityEvidence:'profile',players:[{providerId:'R000000001',name:'Fixture One',playerId:'91'},
           {providerId:'R000000002',name:'Fixture Two',playerId:'92'}]},
         {entryId:'151',status:'partial_team',sourceIssue:'missing_player',players:[{providerId:'R000000003',name:'Fixture Solo',playerId:'93'},
           {providerId:null,name:null,playerId:null}]},
@@ -264,6 +264,7 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
       await page.evaluate(() => { window.foreignRoster = false; });
       await click(page, 'Compare again');
       await wait(page, '.rr-dialog .rr-team', 'RankedIn player identity missing');
+      await wait(page, '.rr-dialog .rr-coverage-note', 'Verified 1 additional identity from RankedIn profiles.');
       await wait(page, '.rr-dialog summary', 'Division link needed');
       assert.equal(await page.$eval('.rr-dialog .rr-body', el => el.scrollWidth <= el.clientWidth), true);
       assert.deepEqual(await page.$$eval('.rr-dialog .rr-metrics dd', nodes => nodes.map(node => node.textContent)), ['3', '1', '2', 'Unverified']);
@@ -271,6 +272,7 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
       await click(page, 'All entries');
       await wait(page, '.rr-dialog .rr-team', 'Fixture One / Fixture Two');
       await wait(page, '.rr-dialog .rr-team', 'Pair matched');
+      await wait(page, '.rr-dialog .rr-team small', 'RankedIn profiles checked');
       assert.equal(await page.$eval('.rr-dialog a[href$="&tab=statement"]', link => link.textContent), 'Check payments');
       assert.equal(await page.$eval('.rr-dialog a[href$="&tab=teams"]', link => link.textContent), 'Open 4M teams');
       assert.deepEqual(await calls(page, reviewCall), []);

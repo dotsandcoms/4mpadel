@@ -14,6 +14,7 @@ const clearanceName = 'record_admin_competition_handover_clearance';
 const confirmName = 'confirm_admin_event_competition_handover';
 const rosterSourceName = 'review_admin_event_roster_source';
 const rosterReviewName = 'review_admin_event_roster_reconciliation';
+const identityCandidatesName = 'review_admin_event_roster_identity_candidates';
 const ready = { eventId, eventName: 'Fixture Open', providerId, reviewToken, reason: null,
     startDate: '2026-12-12', state: 'ready', handedOverAt: null };
 const complete = { ...ready, reviewToken: null, state: 'complete', handedOverAt: checkedAt };
@@ -36,6 +37,7 @@ function makeFixture(overrides = {}) {
                 return { rpc: async (name, args) => {
                     calls.push([name, args]);
                     if (name === rosterReviewName) return overrides.rosterResult;
+                    if (name === identityCandidatesName) return overrides.candidateResult;
                     assert.equal(name, clearanceName);
                     return overrides.clearanceResult || { data: true };
                 } };
@@ -61,10 +63,12 @@ function makeFixture(overrides = {}) {
             if (overrides.sourceThrows) throw new Error('raw-private-source-error');
             return { ...(overrides.source || clear), ignored: 'raw-private-provider-data' };
         },
-        readRoster: async (id, { signal }) => {
+        readRoster: async (id, { signal, findIdentityCandidates }) => {
             assert.equal(signal instanceof AbortSignal, true);
+            assert.equal(typeof findIdentityCandidates, 'function');
             calls.push(['RankedIn roster', id]);
             if (overrides.rosterThrows) throw new Error('raw private roster provider error');
+            if (overrides.onReadRoster) return overrides.onReadRoster(findIdentityCandidates);
             return overrides.roster;
         },
     });
@@ -288,7 +292,7 @@ test('roster reviews published links and projects exact teams, partial slots, co
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const result = await response.json();
-    assert.deepEqual(result.sourceCoverage, { state: 'limited', reportedPeople: 10, knownPeople: 9 });
+    assert.deepEqual(result.sourceCoverage, { state: 'limited', reportedPeople: 10, knownPeople: 9, recoveredPeople: 0 });
     assert.deepEqual(result.summary, { providerTeams: 5, matched: 1, needsReview: 4, localOnly: null });
     assert.deepEqual(result.classes[0].teams.map(row => [row.entryId, row.status, row.sourceIssue]), [
         ['931', 'matched', null], ['932', 'missing_player_identity', 'missing_player'], [null, 'partial_team', 'unconfirmed_player'],
@@ -315,7 +319,7 @@ test('verified empty source coverage preserves the reviewed count of exact 4M pa
     const response = await reviewRoster(fixture.handler);
     assert.equal(response.status, 200);
     const result = await response.json();
-    assert.deepEqual(result.sourceCoverage, { state: 'verified', reportedPeople: 0, knownPeople: 0 });
+    assert.deepEqual(result.sourceCoverage, { state: 'verified', reportedPeople: 0, knownPeople: 0, recoveredPeople: 0 });
     assert.deepEqual(result.summary, { providerTeams: 0, matched: 0, needsReview: 0, localOnly: 2 });
 });
 
@@ -373,4 +377,78 @@ test('roster rechecks source and operator after fetching and rejects a cross-eve
         assert.equal(fixture.calls.at(-1)[0], rosterReviewName);
         assert.equal(fixture.calls.some(([name]) => name === clearanceName || name === confirmName), false);
     }
+});
+
+const identitySlot = { classId, entryId: '932', knownProviderId: rankedinPlayer(3), missingInternalId: '9007199254741006' };
+const identityCandidate = { classId, entryId: '932', missingInternalId: identitySlot.missingInternalId,
+    candidates: [rankedinPlayer(10), rankedinPlayer(11)] };
+
+test('roster passes only exact scoped candidate hints to the live verifier and projects proven identity provenance', async () => {
+    const provedRow = { ...roster.divisions[0].rows[1], playerB: rankedinPlayer(10), issue: null, matchable: true, identityEvidence: 'profile' };
+    const provedRoster = { ...roster, knownPeople: 10, recoveredPeople: 1, divisions: [{ ...roster.divisions[0],
+        rows: roster.divisions[0].rows.map((row, index) => index === 1 ? provedRow : row) }] };
+    const result = rosterReceipt();
+    result.classes[0].teams[1].players = [{ providerId: rankedinPlayer(3), playerId: '33', name: '4M Player 3' },
+        { providerId: rankedinPlayer(10), playerId: '34', name: '4M Player 4' }];
+    result.classes[0].teams[1].status = 'matched';
+    result.summary.matched = 2;
+    result.summary.needsReview = 3;
+    const fixture = makeFixture({
+        candidateResult: { data: [{ ...identityCandidate, email: 'discarded@fixture.invalid', profileId: '999' }] },
+        rosterResult: { data: result },
+        onReadRoster: async lookup => {
+            const hints = await lookup([{ ...identitySlot, email: 'never-sent@fixture.invalid' }], checkedAt);
+            assert.deepEqual(hints, [identityCandidate]);
+            return provedRoster;
+        },
+    });
+    const response = await reviewRoster(fixture.handler);
+    assert.equal(response.status, 200);
+    const projection = await response.json();
+    assert.equal(projection.sourceCoverage.recoveredPeople, 1);
+    assert.equal(projection.classes[0].teams[1].identityEvidence, 'profile');
+    assert.equal(projection.classes[0].teams[1].players[1].providerId, rankedinPlayer(10));
+    assert.equal(projection.classes[0].teams[0].identityEvidence, null);
+    assert.doesNotMatch(JSON.stringify(projection), /9007199254741006|R000000011|discarded|profileId|candidate|never-sent/);
+    const lookup = fixture.calls.find(([name]) => name === identityCandidatesName);
+    assert.deepEqual(lookup, [identityCandidatesName, {
+        p_event: eventId, p_actor: operatorId, p_session_id: sessionId, p_expected_provider_id: providerId,
+        p_checked_at: checkedAt, p_slots: [identitySlot],
+    }]);
+    assert.equal(fixture.calls.filter(([name]) => name === 'service client').length, 1);
+});
+
+test('unavailable and foreign identity hints leave unresolved roster rows in place', async () => {
+    const wrongEntry = { ...identityCandidate, entryId: '131' };
+    const wrongPerson = { ...identityCandidate, missingInternalId: '9007199254741007' };
+    const repeated = { ...identityCandidate, candidates: [rankedinPlayer(10), rankedinPlayer(10)] };
+    const known = { ...identityCandidate, candidates: [identitySlot.knownProviderId] };
+    for (const candidateResult of [{ error: { code: '40001' } }, { data: [wrongEntry] }, { data: [wrongPerson] },
+        { data: [repeated] }, { data: [known] }, { data: [identityCandidate, identityCandidate] }]) {
+        const fixture = makeFixture({ candidateResult, rosterResult: { data: rosterReceipt() }, onReadRoster: async lookup => {
+            assert.deepEqual(await lookup([identitySlot], checkedAt), []);
+            return roster;
+        } });
+        const response = await reviewRoster(fixture.handler);
+        assert.equal(response.status, 200);
+        const result = await response.json();
+        assert.equal(result.sourceCoverage.recoveredPeople, 0);
+        assert.equal(result.classes[0].teams[1].identityEvidence, null);
+        assert.equal(result.classes[0].teams[1].sourceIssue, 'missing_player');
+        assert.equal(fixture.calls.at(-1)[0], rosterReviewName);
+    }
+});
+
+test('malformed, oversized, duplicate and aborted candidate requests never reach the service RPC', async () => {
+    const fixture = makeFixture({ rosterResult: { data: rosterReceipt() }, onReadRoster: async lookup => {
+        const oversized = Array.from({ length: 17 }, (_, index) => ({ ...identitySlot, entryId: String(index + 1) }));
+        assert.deepEqual(await lookup(oversized, checkedAt), []);
+        assert.deepEqual(await lookup([identitySlot, identitySlot], checkedAt), []);
+        assert.deepEqual(await lookup([{ ...identitySlot, missingInternalId: Number(identitySlot.missingInternalId) }], checkedAt), []);
+        assert.deepEqual(await lookup([identitySlot], checkedAt, AbortSignal.abort()), []);
+        return roster;
+    } });
+    const response = await reviewRoster(fixture.handler);
+    assert.equal(response.status, 200);
+    assert.equal(fixture.calls.some(([name]) => name === identityCandidatesName), false);
 });

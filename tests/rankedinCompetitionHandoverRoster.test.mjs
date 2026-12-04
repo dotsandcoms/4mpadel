@@ -59,13 +59,13 @@ function source({ people = 3, feeds = {
 test('normalizes exact class entries and pairs, cross-checks explicit totals, and omits personal and payment fields', async () => {
   const { fetcher, calls } = source();
   const report = await readRankedinHandoverRoster(providerId, { fetcher });
-  assert.deepEqual(report, { providerId, checkedAt: report.checkedAt, state: 'ready', reason: null, reportedPeople: 3, knownPeople: 3,
+  assert.deepEqual(report, { providerId, checkedAt: report.checkedAt, state: 'ready', reason: null, reportedPeople: 3, knownPeople: 3, recoveredPeople: 0,
     coverage: 'verified', divisions: [
       { providerClassId: open, name: 'Open', reportedRows: 1, rows: [
-        { providerEntryId: '1', playerA: alice, playerB: bob, matchable: true, issue: null },
+        { providerEntryId: '1', playerA: alice, playerB: bob, matchable: true, issue: null, identityEvidence: null },
       ] },
       { providerClassId: advanced, name: 'Advanced', reportedRows: 1, rows: [
-        { providerEntryId: '2', playerA: alice, playerB: carol, matchable: true, issue: null },
+        { providerEntryId: '2', playerA: alice, playerB: carol, matchable: true, issue: null, identityEvidence: null },
       ] },
     ] });
   assert.equal(new Date(report.checkedAt).toISOString(), report.checkedAt);
@@ -166,4 +166,119 @@ test('refuses withheld, foreign, changed and unauthoritative snapshots without r
   assert.equal((await readRankedinHandoverRoster('76918&before=other', { fetcher })).providerId, null);
   assert.equal((await readRankedinHandoverRoster(providerId, { fetcher, signal: AbortSignal.abort() })).reason, 'source_unavailable');
   assert.equal(calls.length, 0);
+});
+
+function publicProfile(id, internalId, fields = {}) {
+  return { IsFake: false, Id: internalId, Header: { PlayerId: internalId, RankedinId: id }, ...fields };
+}
+
+function identitySource({ feeds = { [open]: feed([
+  entry(1, person(alice, { Id: 301 }), person(null, { Id: 302 })),
+  entry(2, person(dan, { Id: 303 }), person(eva, { Id: 304 })),
+]) }, profile = id => Response.json({ [alice]: publicProfile(alice, 301), [bob]: publicProfile(bob, 302),
+  [carol]: publicProfile(carol, 999) }[id]) } = {}) {
+  const { fetcher } = source({ people: 4, feeds });
+  const profiles = [];
+  return { profiles, fetcher(url, options) {
+    if (url.pathname !== '/v1/player/playerprofileinfoasync') return fetcher(url, options);
+    assert.equal(url.origin, 'https://api.rankedin.com');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.redirect, 'error');
+    const id = url.searchParams.get('rankedinId');
+    profiles.push(id);
+    return profile(id);
+  } };
+}
+
+const expectedSlot = { classId: open, entryId: '1', knownProviderId: alice, missingInternalId: '302' };
+const scopedCandidates = (slots, ids) => slots.map(({ classId, entryId, missingInternalId }) =>
+  ({ classId, entryId, missingInternalId, candidates: ids }));
+
+test('recovers the missing canonical slot only from exact live profile proofs for both sides', async () => {
+  const { fetcher, profiles } = identitySource();
+  let checkTime;
+  const report = await readRankedinHandoverRoster(providerId, { fetcher, findIdentityCandidates: (slots, checkedAt, signal) => {
+    assert.deepEqual(slots, [expectedSlot]);
+    assert.ok(signal);
+    checkTime = checkedAt;
+    return scopedCandidates(slots, [bob, carol]);
+  } });
+  assert.deepEqual(profiles, [alice, bob, carol]);
+  assert.equal(report.checkedAt, checkTime);
+  assert.equal(report.recoveredPeople, 1);
+  assert.equal(report.knownPeople, 4);
+  assert.equal(report.coverage, 'limited');
+  assert.deepEqual(report.divisions[0].rows[0], {
+    providerEntryId: '1', playerA: alice, playerB: bob, matchable: true, issue: null, identityEvidence: 'profile',
+  });
+  assert.doesNotMatch(JSON.stringify(report), /["\s:]30[1-4]\b|InternalId|knownProviderId/);
+});
+
+test('a mismatched hint, candidate ambiguity or failed live profile leaves the direct roster visible', async () => {
+  const scenarios = [
+    { hint: slots => [{ ...scopedCandidates(slots, [bob])[0], entryId: '2' }], fetched: [] },
+    { hint: slots => scopedCandidates(slots, ['302']), fetched: [] },
+    { hint: slots => scopedCandidates(slots, [bob]), profile: id => Response.json(publicProfile(id, id === alice ? 999 : 302)),
+      fetched: [alice] },
+    { hint: slots => scopedCandidates(slots, [bob]), profile: id => id === alice ? Response.json(publicProfile(alice, 301))
+      : Response.json(publicProfile(bob, 302, { Header: { PlayerId: 999, RankedinId: bob } })), fetched: [alice, bob] },
+    { hint: slots => scopedCandidates(slots, [bob]), profile: id => id === alice ? Response.json(publicProfile(alice, 301))
+      : Response.json(publicProfile(bob, 302, { RankedInId: carol })), fetched: [alice, bob] },
+    { hint: slots => scopedCandidates(slots, [bob]), profile: id => id === alice ? Response.json(publicProfile(alice, 301))
+      : Response.json(publicProfile(bob, 302, { IsFake: true })), fetched: [alice, bob] },
+    { hint: slots => scopedCandidates(slots, [bob, carol]), profile: id => Response.json(publicProfile(id, id === alice ? 301 : 302)),
+      fetched: [alice, bob, carol] },
+    { hint: slots => scopedCandidates(slots, [bob, carol]), profile: id => id === carol ? new Response(null, { status: 503 })
+      : Response.json(publicProfile(id, id === alice ? 301 : 302)), fetched: [alice, bob, carol] },
+  ];
+  for (const { hint, profile, fetched } of scenarios) {
+    const { fetcher, profiles } = identitySource({ profile });
+    const report = await readRankedinHandoverRoster(providerId, { fetcher, findIdentityCandidates: hint });
+    assert.equal(report.state, 'ready');
+    assert.equal(report.recoveredPeople, 0);
+    assert.equal(report.divisions[0].rows[0].issue, 'missing_player');
+    assert.equal(report.divisions[0].rows[1].matchable, true);
+    assert.deepEqual(profiles, fetched);
+  }
+});
+
+test('duplicate numeric slots and hidden, withdrawn, unconfirmed or wholly unidentified entries never request proof', async () => {
+  const { fetcher, profiles } = identitySource({ feeds: { [open]: feed([
+    entry(1, person(alice, { Id: 301 }), person(null, { Id: 302 })),
+    entry(2, person(bob, { Id: 303 }), person(null, { Id: 302 })),
+    entry(3, person(carol, { Id: 305 }), person(null, { Id: 306, IsPrivate: true })),
+    entry(4, person(dan, { Id: 307 }), person(null, { Id: 308, HasAccepted: false })),
+    entry(5, person(eva, { Id: 309 }), person(null, { Id: 310 }), { HasCancelation: true }),
+    entry(6, person(null, { Id: 311 }), person(null, { Id: 312 })),
+  ]) } });
+  let lookup = false;
+  const report = await readRankedinHandoverRoster(providerId, { fetcher, findIdentityCandidates: () => { lookup = true; } });
+  assert.equal(lookup, false);
+  assert.deepEqual(profiles, []);
+  assert.equal(report.recoveredPeople, 0);
+  assert.equal(report.divisions[0].rows.length, 6);
+});
+
+test('bounds candidate requests and refuses recovery when a proved provider identity already appears in the same class', async () => {
+  const rows = Array.from({ length: 18 }, (_, index) => entry(index + 1,
+    person('R' + String(index + 500).padStart(9, '0'), { Id: 701 + index }), person(null, { Id: 801 + index })));
+  const capped = identitySource({ feeds: { [open]: feed(rows) } });
+  let requested = 0;
+  await readRankedinHandoverRoster(providerId, { ...capped, findIdentityCandidates: slots => {
+    requested = slots.length;
+    return scopedCandidates(slots, []);
+  } });
+  assert.equal(requested, 16);
+  assert.deepEqual(capped.profiles, []);
+
+  const used = identitySource({ feeds: { [open]: feed([
+    entry(1, person(alice, { Id: 301 }), person(null, { Id: 302 })),
+    entry(2, person(bob, { Id: 888 }), person(carol, { Id: 889 })),
+  ]) } });
+  const report = await readRankedinHandoverRoster(providerId, { ...used, findIdentityCandidates: slots => scopedCandidates(slots, [bob]) });
+  assert.deepEqual(used.profiles, [alice, bob]);
+  assert.equal(report.recoveredPeople, 0);
+  assert.equal(report.divisions[0].rows[0].matchable, false);
+  assert.equal(report.divisions[0].rows[1].matchable, true);
 });

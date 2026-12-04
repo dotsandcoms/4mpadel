@@ -19,6 +19,8 @@ const teamStatuses = new Set(['matched', 'invalid_class_link', 'partial_team', '
 const rosterIssues = new Set(['invalid_row', 'withdrawn', 'missing_entry_id', 'missing_player',
     'conflicting_player_link', 'duplicate_membership', 'duplicate_entry_id', 'unconfirmed_player']);
 const providerPlayerId = value => typeof value === 'string' && /^R[0-9]{9}$/.test(value);
+const possibleIdentity = value => providerPlayerId(value) && value !== 'R000000000';
+const maxIdentitySlots = 16;
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const json = (status, value) => new Response(JSON.stringify(value), {
     status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
@@ -95,15 +97,18 @@ function rpcError(error, roster = false) {
 }
 
 function rosterInput(source, exactProvider) {
+    const recoveredPeople = source?.recoveredPeople ?? 0;
     if (source?.state !== 'ready' || source.providerId !== exactProvider || !timestamp(source.checkedAt)
         || !['verified', 'limited'].includes(source.coverage) || !count(source.knownPeople)
+        || !count(recoveredPeople) || recoveredPeople > source.knownPeople
         || (source.reportedPeople !== null && !count(source.reportedPeople))
         || (source.coverage === 'verified' && source.reportedPeople !== source.knownPeople)
         || !Array.isArray(source.divisions) || source.divisions.length === 0) return null;
 
     const classes = [];
-    const sourceIssues = [];
+    const rowEvidence = [];
     const classIds = new Set();
+    let recoveredRows = 0;
     for (const division of source.divisions) {
         const classId = division?.providerClassId;
         if (!exactId(classId) || classIds.has(classId) || typeof division.name !== 'string' || !division.name.trim()
@@ -117,7 +122,9 @@ function rosterInput(source, exactProvider) {
                 entries.add(row.providerEntryId);
             }
         }
-        const teams = division.rows.map(row => {
+        const teams = [];
+        const evidence = [];
+        for (const row of division.rows) {
             const entryId = exactId(row?.providerEntryId) ? row.providerEntryId : null;
             const first = providerPlayerId(row?.playerA) ? row.playerA : null;
             const second = providerPlayerId(row?.playerB) ? row.playerB : null;
@@ -126,13 +133,22 @@ function rosterInput(source, exactProvider) {
             const canCompareEntry = row?.matchable === true || row?.issue === 'duplicate_membership'
                 || repeated.has(entryId) || !first || !second || first === second;
             const reviewedEntryId = canCompareEntry ? entryId : null;
-            return { entryId: reviewedEntryId, players: [{ providerId: first, name: null }, { providerId: second, name: null }] };
-        });
+            const sourceIssue = rosterIssues.has(row?.issue) ? row.issue : null;
+            const identityEvidence = row?.identityEvidence ?? null;
+            if (identityEvidence !== null) {
+                if (identityEvidence !== 'profile' || row.matchable !== true || row.issue != null || !reviewedEntryId
+                    || !possibleIdentity(first) || !possibleIdentity(second) || first === second) return null;
+                recoveredRows++;
+            }
+            teams.push({ entryId: reviewedEntryId, players: [{ providerId: first, name: null }, { providerId: second, name: null }] });
+            evidence.push({ sourceIssue, identityEvidence });
+        }
         classes.push({ classId, name: division.name, teams });
-        sourceIssues.push(division.rows.map(row => rosterIssues.has(row?.issue) ? row.issue : null));
+        rowEvidence.push(evidence);
     }
-    return { classes, sourceIssues, checkedAt: source.checkedAt,
-        sourceCoverage: { state: source.coverage, reportedPeople: source.reportedPeople, knownPeople: source.knownPeople } };
+    if ((recoveredPeople > 0) !== (recoveredRows > 0) || recoveredPeople > recoveredRows) return null;
+    return { classes, rowEvidence, checkedAt: source.checkedAt,
+        sourceCoverage: { state: source.coverage, reportedPeople: source.reportedPeople, knownPeople: source.knownPeople, recoveredPeople } };
 }
 
 function projectRoster(data, eventId, providerId, input) {
@@ -165,7 +181,7 @@ function projectRoster(data, eventId, providerId, input) {
             }
             providerTeams++;
             if (teamStatus === 'matched') matched++;
-            projectedTeams.push({ entryId, status: teamStatus, players: projectedPlayers, sourceIssue: input.sourceIssues[index][teamIndex] });
+            projectedTeams.push({ entryId, status: teamStatus, players: projectedPlayers, ...input.rowEvidence[index][teamIndex] });
         }
         classes.push({ classId, name, status, divisionId, divisionName, teams: projectedTeams });
     }
@@ -177,17 +193,52 @@ function projectRoster(data, eventId, providerId, input) {
         summary: { providerTeams, matched, needsReview: providerTeams - matched, localOnly }, classes };
 }
 
+async function rosterIdentityCandidates({ service, context, slots, checkedAt, signal }) {
+    if (signal?.aborted || !timestamp(checkedAt) || !Array.isArray(slots) || slots.length > maxIdentitySlots || !slots.length) return [];
+    const seen = new Set();
+    const exactSlots = [];
+    for (const row of slots) {
+        const { classId, entryId, knownProviderId, missingInternalId } = row || {};
+        const key = `${classId}:${entryId}`;
+        if (!exactId(classId) || !exactId(entryId) || !possibleIdentity(knownProviderId) || !exactId(missingInternalId) || seen.has(key)) return [];
+        seen.add(key);
+        exactSlots.push({ classId, entryId, knownProviderId, missingInternalId });
+    }
+
+    const request = service().rpc('review_admin_event_roster_identity_candidates', {
+        ...context, p_checked_at: checkedAt, p_slots: exactSlots,
+    });
+    const { data, error } = await (signal && typeof request.abortSignal === 'function' ? request.abortSignal(signal) : request);
+    if (error || signal?.aborted || !Array.isArray(data) || data.length !== exactSlots.length) return [];
+    const projected = [];
+    for (const [index, row] of data.entries()) {
+        const slot = exactSlots[index];
+        const { classId, entryId, missingInternalId, candidates } = row || {};
+        if (classId !== slot.classId || entryId !== slot.entryId || missingInternalId !== slot.missingInternalId
+            || !Array.isArray(candidates) || candidates.length > 2 || new Set(candidates).size !== candidates.length
+            || !candidates.every(id => possibleIdentity(id) && id !== slot.knownProviderId)) return [];
+        projected.push({ classId, entryId, missingInternalId, candidates });
+    }
+    // Candidate hints are consumed by the live profile verifier, never sent to the browser.
+    return projected;
+}
+
 async function reviewRoster({ actor, actorId, session, eventId, signal, readRoster, serviceClient }) {
     const { data: source, error } = await actor.rpc('review_admin_event_roster_source', { p_event: eventId });
     if (error) return rpcError(error, true);
     if (source?.eventId !== eventId || !exactId(source.providerId)) return rosterUnavailable();
-    const roster = await Promise.resolve().then(() => readRoster(source.providerId, { signal })).catch(() => null);
+    const context = { p_event: eventId, p_actor: actorId, p_session_id: session, p_expected_provider_id: source.providerId };
+    let client;
+    const service = () => client ??= serviceClient();
+    const findIdentityCandidates = (slots, checkedAt, recoverySignal) => rosterIdentityCandidates({
+        service, context, slots, checkedAt, signal: recoverySignal || signal,
+    }).catch(() => []);
+    const roster = await Promise.resolve().then(() => readRoster(source.providerId, { signal, findIdentityCandidates })).catch(() => null);
     const input = rosterInput(roster, source.providerId);
     if (!input || signal.aborted) return rosterSourceUnavailable();
 
-    const { data: result, error: reconciliationError } = await serviceClient().rpc('review_admin_event_roster_reconciliation', {
-        p_event: eventId, p_actor: actorId, p_session_id: session, p_expected_provider_id: source.providerId,
-        p_checked_at: input.checkedAt, p_classes: input.classes,
+    const { data: result, error: reconciliationError } = await service().rpc('review_admin_event_roster_reconciliation', {
+        ...context, p_checked_at: input.checkedAt, p_classes: input.classes,
     });
     if (reconciliationError) return rpcError(reconciliationError, true);
     const review = projectRoster(result, eventId, source.providerId, input);

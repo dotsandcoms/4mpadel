@@ -17,6 +17,7 @@ function TeamComparison({ team }) {
   return <li className="rr-team">
     <span><strong>{players.join(' / ') || 'Player identities missing'}</strong>
       {team.entryId && <small>RankedIn entry #{team.entryId}</small>}
+      {team.identityEvidence === 'profile' && <small>RankedIn profiles checked</small>}
     </span>
     <span className={`ap-status ap-status--${matched ? 'positive' : 'warning'}`}>
       {rosterSourceIssueLabels[team.sourceIssue] || rosterTeamLabels[team.status]}
@@ -82,6 +83,9 @@ export default function RosterReconciliationDialog({ client, event, session, sco
         {report.sourceCoverage.state === 'limited' && <p className="rr-coverage-note">
           RankedIn class feeds provided {number.format(report.sourceCoverage.knownPeople)} identified players{report.sourceCoverage.reportedPeople !== null
             && ` across ${number.format(report.sourceCoverage.reportedPeople)} reported players`}. Check roster gaps before moving the event.
+        </p>}
+        {report.sourceCoverage.recoveredPeople > 0 && <p className="rr-coverage-note">
+          Verified {number.format(report.sourceCoverage.recoveredPeople)} additional {report.sourceCoverage.recoveredPeople === 1 ? 'identity' : 'identities'} from RankedIn profiles.
         </p>}
         <dl className="rr-metrics" aria-label="Roster totals">
           {Object.entries(metrics).map(([key, label]) => <div key={key}><dt>{label}</dt>
