@@ -413,6 +413,9 @@ function FixtureMoveDialog({ context, season, moveFixture, onSaved, onClose }) {
   const { event } = context;
   const teams = teamPair(season, moveFixture).map(team => team.name).join(' vs ');
   const pool = season.pools?.find(row => row.id === moveFixture.poolId);
+  const queued = result?.notifications?.queued;
+  const noticeStatus = queued == null ? 'Player notification status is unavailable.'
+    : `${queued} player ${queued === 1 ? 'notification' : 'notifications'} queued.`;
   const edit = (field, value) => {
     setValidation('');
     setBooking(row => ({ ...row, [field]: value }));
@@ -437,12 +440,12 @@ function FixtureMoveDialog({ context, season, moveFixture, onSaved, onClose }) {
       <button type="button" className="ap-icon-button" aria-label="Close league review" disabled={busy} onClick={close}>×</button>
     </header>
     <form onSubmit={submit}>
-      {result ? <p role="status">Fixture moved. The published schedule is updated.</p> : <>
+      {result ? <p role="status">Fixture moved. The published schedule is updated.<br />{noticeStatus}</p> : <>
         <ul className="ap-league-review-list">
           <li><strong>Current booking</strong><span>{bookingLine(moveFixture)}</span></li>
           {review && <li><strong>New booking</strong><span>{bookingLine(review)}</span></li>}
         </ul>
-        {review ? <p>The new court and time will appear in the published schedule.</p> : <div className="ap-league-grid">
+        {review ? <p>The new booking will appear in the published schedule. Eligible players on both teams can receive a push update for an upcoming public fixture, depending on their notification settings.</p> : <div className="ap-league-grid">
           <label>New start time (SAST)<input type="datetime-local" required value={booking.starts}
             min={event.start_date ? `${event.start_date}T00:00` : undefined}
             max={event.end_date ? `${event.end_date}T23:59` : undefined}

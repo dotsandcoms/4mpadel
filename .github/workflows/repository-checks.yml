@@ -140,7 +140,7 @@ jobs:
         run: |
           createdb fourm_admin_event_cancellation_operation_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_cancellation_operation_test -f tests/adminEventCancellationOperation.sql
-      - name: Verify native league cancellation, fee refunds and player readback
+      - name: Verify native league cancellation, fee refunds and fixture notices
         run: |
           createdb fourm_native_league_cancellation_test
           psql -X -q -d fourm_native_league_cancellation_test -f tests/nativeLeagueCancellation.sql
@@ -149,7 +149,7 @@ jobs:
           createdb fourm_native_club_league_checkout_guard_test
           psql -X -q -d fourm_native_club_league_checkout_guard_test -f tests/nativeClubLeagueCheckoutGuard.sql
           createdb fourm_native_league_cancellation_push_test
-          psql -X -q -d fourm_native_league_cancellation_push_test -f tests/nativeLeagueCancellationPush.sql
+          psql -X -q -d fourm_native_league_cancellation_push_test -f tests/nativeLeagueCancellationPush.sql -f tests/nativeTeamLeagueFixtureNotices.sql
       - name: Verify native checkout reference compatibility
         run: |
           createdb fourm_native_checkout_test

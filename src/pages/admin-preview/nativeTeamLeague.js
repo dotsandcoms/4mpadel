@@ -237,6 +237,13 @@ export async function saveNativeTeamLeague(context, revision, action, payload, o
       && !(saved.revision === revision && matchesUnchangedSeason(saved, action, payload)))) {
     throw new Error('The saved league change could not be verified.');
   }
+  if (action === 'move_fixture' && Object.hasOwn(saved, 'notifications')) {
+    const { notifications } = saved;
+    if (saved.revision !== revision + 1 || !uuid(notifications?.fixtureId) || notifications.fixtureId !== payload.fixtureId
+        || !Number.isSafeInteger(notifications.queued) || notifications.queued < 0) {
+      throw new Error('The player notification receipt could not be verified.');
+    }
+  }
   return saved;
 }
 

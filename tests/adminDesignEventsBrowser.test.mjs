@@ -15,6 +15,7 @@ const awardConfirmRpc = 'confirm_admin_native_ranking_awards';
 const awardScope = { p_event:'11', p_division:'51', p_draw:'draw-a' };
 const firstAwardToken = '90000000-aaaa-4aaa-8aaa-000000000001';
 const matchTimingRpc = 'native_save_reviewed_match_schedule';
+const moveFixtureId = '00000000-0000-4000-8000-000000000073';
 let browser;
 
 before(async () => {
@@ -327,7 +328,11 @@ before(async () => {
                         }
                         if (action==='complete') leagueSeason.state='completed';
                         leagueSeason.revision++;
-                        return {data:structuredClone(leagueSeason)};
+                        const saved = structuredClone(leagueSeason);
+                        if (action==='move_fixture' && window.moveNoticeReply!=='legacy') {
+                            saved.notifications=window.moveNoticeReply ?? {fixtureId:data.fixtureId,queued:2};
+                        }
+                        return {data:saved};
                     }
                     if (name==='get_native_team_league_participation') {
                         if (window.kind!=='native-team-league-participation') return {error:{code:'PGRST202',message:'Function missing'}};
@@ -841,6 +846,7 @@ before(async () => {
                         if (kind==='native-team-league-move-published') {
                             leagueSeason.state='published';
                             leagueSeason.rules.gamesPerFixture=1;
+                            leagueSeason.fixtures[0].id='${moveFixtureId}';
                             leagueSeason.fixtures[1].games=[{homePlayerIds:['305','306'],awayPlayerIds:['307','308'],sets:[[6,4],[6,4]]}];
                         }
                     }
@@ -1538,18 +1544,21 @@ test('the organiser reviews a published fixture move, preserves scored bookings 
         await waitText(dialog, 'Current booking');
         await waitText(dialog, 'New booking');
         await waitText(dialog, 'Court 3');
+        await waitText(dialog, 'Eligible players on both teams can receive a push update for an upcoming public fixture');
         assert.deepEqual(await leagueCalls(page), []);
         await clickText(page, 'Edit booking', `${dialog} button`);
         assert.equal(await page.$eval(`${dialog} input[maxlength="120"]`, node => node.value), 'Court 3');
         await clickText(page, 'Review fixture move', `${dialog} button`);
         await clickText(page, 'Confirm fixture move', `${dialog} button`);
-        await waitText(dialog, 'Fixture moved. The published schedule is updated.');
+        await waitText(`${dialog} [role=status]`, 'Fixture moved. The published schedule is updated.');
+        await waitText(`${dialog} [role=status]`, '2 player notifications queued.');
         await clickText(page, 'Done', `${dialog} button`);
         await waitText(schedule, 'Court 3');
         await waitText(schedule, 'Result recorded');
+        assert.equal(await page.evaluate(button => document.activeElement === document.querySelector(button), button), true);
         assert.deepEqual((await leagueCalls(page)).map(([, args]) => args), [{
             p_event: 71, p_expected_revision: 4, p_action: 'move_fixture',
-            p_data: { fixtureId: 'first', startsAt: '2035-01-21T08:00:00.000Z', court: 'Court 3', durationMinutes: 60 },
+            p_data: { fixtureId: moveFixtureId, startsAt: '2035-01-21T08:00:00.000Z', court: 'Court 3', durationMinutes: 60 },
         }]);
 
         await page.click(button);
@@ -1563,6 +1572,42 @@ test('the organiser reviews a published fixture move, preserves scored bookings 
         await waitText(schedule, 'Court 3');
         assert.equal(await page.$eval(schedule, node => node.textContent.includes('Court 4')), false);
         assert.equal((await leagueCalls(page)).length, 2);
+    } finally { await page.close(); }
+});
+
+test('a published fixture move distinguishes zero queued notifications, an older server and an invalid receipt', async () => {
+    const page = await open('native-team-league-move-published');
+    const dialog = 'dialog.ap-league-dialog';
+    const schedule = '[aria-label="Fixtures and schedule"]';
+    const waitText = (selector, text) => page.waitForFunction((selector, text) =>
+        document.querySelector(selector)?.textContent.includes(text), { polling: 50 }, selector, text);
+    const move = async (court, reply) => {
+        await page.evaluate(reply => { window.moveNoticeReply = reply; }, reply);
+        await page.click('[aria-label="Move fixture for West vs East"]');
+        await setLeagueInput(page, `${dialog} input[maxlength="120"]`, court);
+        await clickText(page, 'Review fixture move', `${dialog} button`);
+        await clickText(page, 'Confirm fixture move', `${dialog} button`);
+    };
+    try {
+        await clickText(page, 'Fixtures & schedule');
+        await move('Court 3', { fixtureId: moveFixtureId, queued: 0 });
+        await waitText(`${dialog} [role=status]`, '0 player notifications queued.');
+        await clickText(page, 'Done', `${dialog} button`);
+        await waitText(schedule, 'Court 3');
+
+        await move('Court 4', 'legacy');
+        await waitText(`${dialog} [role=status]`, 'Player notification status is unavailable.');
+        await clickText(page, 'Done', `${dialog} button`);
+        await waitText(schedule, 'Court 4');
+
+        await move('Court 5', { fixtureId: '00000000-0000-4000-8000-000000000074', queued: 2 });
+        await waitText(`${dialog} [role=alert]`, 'The player notification receipt could not be verified.');
+        assert.equal(await page.$(`${dialog} [role=status]`), null);
+        assert.equal(await page.$eval(schedule, node => node.textContent.includes('Court 5')), false);
+        await clickText(page, 'Cancel', `${dialog} button`);
+        await waitText(schedule, 'Court 5');
+        assert.deepEqual((await leagueCalls(page)).map(([, args]) => args.p_action), ['move_fixture', 'move_fixture', 'move_fixture']);
+        assert.equal(await page.evaluate(() => window.calls.some(([name]) => name === 'send_push_broadcast')), false);
     } finally { await page.close(); }
 });
 

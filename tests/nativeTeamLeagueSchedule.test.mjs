@@ -81,10 +81,11 @@ test('a published move sends one exact booking and still accounts for fixtures i
 });
 
 test('the confirmation requires the exact published fixture booking in the returned revision', async () => {
-  const booking = { fixtureId: 'first', startsAt: '2035-01-21T07:01:00.000Z', court: 'Court B', durationMinutes: 55 };
+  const fixtureId = '00000000-0000-4000-8000-000000000073';
+  const booking = { fixtureId, startsAt: '2035-01-21T07:01:00.000Z', court: 'Court B', durationMinutes: 55 };
   const receipt = { eventId: 71, revision: 5, state: 'published', teams: season.teams,
     rules: { gamesPerFixture: 1, winPoints: 2, drawPoints: 1, lossPoints: 0 },
-    fixtures: [{ ...season.fixtures[0], startsAt: '2035-01-21T07:01:00.000000Z', court: 'Court B', durationMinutes: 55, games: [] }],
+    fixtures: [{ ...season.fixtures[0], id: fixtureId, startsAt: '2035-01-21T07:01:00.000000Z', court: 'Court B', durationMinutes: 55, games: [] }],
   };
   const context = { actorId: 'host', scopeId: 'all', event: { ...event, id: 71, is_manual: true, is_league: true },
     client: { auth: { getUser: async () => ({ data: { user: { id: 'host' } } }) },
@@ -95,7 +96,24 @@ test('the confirmation requires the exact published fixture booking in the retur
       },
     },
   };
-  assert.equal(await saveNativeTeamLeague(context, 4, 'move_fixture', booking, () => {}), receipt);
+  const save = () => saveNativeTeamLeague(context, 4, 'move_fixture', booking, () => {});
+  assert.equal(await save(), receipt);
+  assert.equal(Object.hasOwn(receipt, 'notifications'), false);
+
+  for (const queued of [0, 1, 3]) {
+    receipt.notifications = { fixtureId, queued };
+    assert.deepEqual((await save()).notifications, { fixtureId, queued });
+  }
+  for (const notifications of [null, { queued: 1 }, { fixtureId, queued: '1' }, { fixtureId, queued: -1 },
+    { fixtureId, queued: 1.5 }, { fixtureId, queued: Number.MAX_SAFE_INTEGER + 1 },
+    { fixtureId: '00000000-0000-4000-8000-000000000074', queued: 1 }]) {
+    receipt.notifications = notifications;
+    await assert.rejects(save(), /notification receipt could not be verified/);
+  }
+  receipt.notifications = { fixtureId, queued: 1 };
+  receipt.revision = 4;
+  await assert.rejects(save(), /notification receipt could not be verified/);
+  receipt.revision = 5;
   receipt.fixtures[0].court = 'Different court';
-  await assert.rejects(saveNativeTeamLeague(context, 4, 'move_fixture', booking, () => {}), /saved league change could not be verified/);
+  await assert.rejects(save(), /saved league change could not be verified/);
 });
