@@ -46,6 +46,7 @@ create table public.player_push_tokens(email text,token_kind text);
 \ir ../supabase/migrations/20261202100500_native_team_league_time_blocks.sql
 
 \ir ../supabase/migrations/20261202110000_native_team_league_pools.sql
+\ir ../supabase/migrations/20261204104311_native_team_league_published_fixture_moves.sql
 
 create table public.tournament_divisions(id uuid primary key,event_id bigint,name text,is_active boolean,cancelled_at timestamptz);
 create table public.draws(id uuid primary key,event_id bigint,division_id uuid,format text,status text,draw_kind text,scoring_rules jsonb);
@@ -221,6 +222,29 @@ begin
   end if;
 end $$;
 reset role;
+
+savepoint team_move_agenda;
+update public.calendar set is_quick_event=false where id=527;
+set local role authenticated;
+select set_config('pool_test.email','platform@example.invalid',true);
+do $$ begin
+  perform public.manage_native_team_league(527,4,'move_fixture',jsonb_build_object(
+    'fixtureId',pg_temp.fixture_id(8,527),'startsAt',pg_temp.stamp(pg_temp.fixture_time('18 hours')),
+    'court','Rescheduled League Court','durationMinutes',90));
+end $$;
+reset role;
+set local role anon;
+do $$
+declare fixtures jsonb:=public.get_public_player_upcoming_fixtures(1)->'fixtures'; received jsonb;
+begin
+  select value into strict received from jsonb_array_elements(fixtures)
+  where value->>'id'=pg_temp.fixture_id(8,527)::text;
+  assert received @> jsonb_build_object('eventId','527','kind','league','court','Rescheduled League Court',
+    'startsAt',pg_temp.stamp(pg_temp.fixture_time('18 hours')),'playerTeam',2);
+  assert public.get_public_player_upcoming_fixtures(4) is null;
+end $$;
+reset role;
+rollback to team_move_agenda;
 
 savepoint rotation_scope;
 insert into public.tournament_divisions
