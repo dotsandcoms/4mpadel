@@ -23,6 +23,15 @@
 .cw-roster-export input[type=file] { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; font: inherit; }
 .ap-payment-dialog .cw-roster-export-attestation { display: flex; align-items: flex-start; gap: 8px; }
 .cw-roster-export-attestation input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--ap-green, #567322); }
+.cw-transfer-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.cw-transfer-summary div { display: grid; align-content: space-between; gap: 6px; min-width: 0; padding: 10px; border: 1px solid var(--ap-line, #d9ded8); border-radius: 8px; }
+.cw-transfer-summary dt { font-size: 12px; color: var(--ap-muted, #687069); }
+.cw-transfer-summary dd { margin: 0; font-size: 18px; font-weight: 700; }
+.cw-transfer-pairs { display: grid; gap: 8px; min-width: 0; }
+.cw-transfer-division { padding: 10px 12px; border: 1px solid var(--ap-line, #d9ded8); border-radius: 8px; font-size: 14px; overflow-wrap: anywhere; }
+.cw-transfer-division summary { cursor: pointer; }
+.cw-transfer-division summary span { color: var(--ap-muted, #687069); }
+.cw-transfer-division ul { display: grid; gap: 6px; margin: 8px 0 0; padding-inline-start: 18px; }
 
 .ap-draw-announcements { display: grid; gap: 12px; }
 .ap-draw-announcements h3 { margin: 0; }

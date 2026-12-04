@@ -10,10 +10,13 @@ const reviewToken = 'd'.repeat(64);
 const initialRosterToken = 'a'.repeat(64);
 const refreshedRosterToken = 'b'.repeat(64);
 const exportDigest = 'e'.repeat(64);
+const transferToken = 'c'.repeat(64);
 const rosterExport = { classes: [{ name: 'Open Doubles', players: ['R000000001', 'F000000002'] }] };
 const exportCsv = 'Id,SPIN,Name,Class,TeamId,TeamName,EntryDate,EntryInfo,PaymentDate,PaymentInfo\n'
   + 'R000000001,,Fixture Name,Open Doubles,1,Fixture team,2099-09-01,,,Private ledger\n'
   + 'F000000002,,Other Fixture Name,Open Doubles,1,Fixture team,2099-09-01,,,Private ledger\n';
+const transferRosterExport = { classes: [{ name: 'Open Doubles', players: ['R000000001', 'R000000002'] }] };
+const transferExportCsv = exportCsv.replace('F000000002', 'R000000002');
 const guestLinkToken = '10000000-0000-4000-8000-000000000152';
 const guestRevokeToken = '10000000-0000-4000-8000-000000000153';
 
@@ -45,6 +48,12 @@ const fixture = `
     reviewToken: '${reviewToken}', handedOverAt: null, sourceCheck: null, ...fields });
   const source = (state, reason = null) => ({ state, reason, providerId: '${providerId}', checkedAt: '2026-12-03T06:00:00Z' });
   const currentRosterToken = () => window.mirrorChanged ? '${refreshedRosterToken}' : '${initialRosterToken}';
+  const expectedExport = window.mode==='transfer-export' ? ${JSON.stringify(transferRosterExport)} : ${JSON.stringify(rosterExport)};
+  const transferEntries = [
+    {classId:'7001',entryId:'160',divisionName:'4M Open Doubles',players:['Fixture Transfer Alpha','Fixture Transfer Beta']},
+    ...(window.mode==='transfer-export' ? [] : [{classId:'7003',entryId:'161',divisionName:'4M Doubles Reserve Division',
+      players:['Fixture Transfer Charlie','Fixture Transfer Delta']}]),
+  ];
   const reconciliation = () => ({eventId:'101',providerId:'${providerId}',checkedAt:'2026-12-03T06:00:00Z',
     sourceCoverage:{state:'limited',knownPeople:4,reportedPeople:5,recoveredPeople:1},summary:{providerTeams:3,matched:1,needsReview:2,localOnly:null},classes:[
       {classId:'7001',name:'Open Doubles',divisionId:'10000000-0000-4000-8000-000000000001',divisionName:'4M Doubles',status:'mapped',teams:[
@@ -111,6 +120,21 @@ const fixture = `
         else throw Error('Unexpected guest action '+body.action);
         return {data:guestReview()};
       }
+      if(body.action==='transfer_review'||body.action==='transfer_confirm'){
+        if(window.mode==='transfer-export' && JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport))throw Error('Pair transfer lost its reviewed export');
+        if(window.mode!=='transfer-export' && body.rosterExport)throw Error('Unexpected export on the live pair transfer');
+        const base={eventId:'101',providerId:'${providerId}',checkedAt:'2026-12-03T06:00:00Z'};
+        if(body.action==='transfer_review'){
+          if(window.transferBlocked)return {data:{...base,state:'blocked',reason:'draw_published'}};
+          return {data:{...base,providerId:window.foreignTransfer?'7620':base.providerId,state:'ready',transferToken:'${transferToken}',
+            existing:4,blocked:2,entries:window.noTransferablePairs?[]:transferEntries}};
+        }
+        if(body.transferToken!=='${transferToken}')throw Error('Pair transfer used the wrong review token');
+        if(window.transferStale)return {error:{context:{status:409}}};
+        if(window.mismatchedTransferReceipt)return {data:{...base,state:'complete',transferred:transferEntries.length,remaining:1}};
+        await new Promise(resolve=>{window.finishRosterTransfer=resolve;});
+        return {data:{...base,state:'complete',transferred:transferEntries.length,remaining:2}};
+      }
       if(body.action==='review'){
         if(window.mode==='missing')return {error:{context:{status:404}}};
         if(window.foreignEvent)return {data:receipt({eventId:'102',sourceCheck:source('clear')})};
@@ -121,9 +145,9 @@ const fixture = `
         if(window.mode==='mirrored')return {data:receipt({sourceCheck:window.mirrorReady
           ? {...source('clear'),roster:{pairs:16,reviewedGuests:7,rosterToken:currentRosterToken()}}
           : source('blocked','roster_mismatch')})};
-        if(window.mode==='export'){
+        if(window.mode==='export'||window.mode==='transfer-export'){
           if(!body.rosterExport)return {data:receipt({sourceCheck:source('blocked','external_entries')})};
-          if(JSON.stringify(body.rosterExport)!==JSON.stringify(${JSON.stringify(rosterExport)}))throw Error('Export retained unrelated CSV fields');
+          if(JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport))throw Error('Export retained unrelated CSV fields');
           if(window.holdExport)await new Promise(resolve=>{window.releaseExportCheck=resolve;});
           return {data:receipt({sourceCheck:window.exportMatches
             ? {...source('clear'),roster:{pairs:1,reviewedGuests:1,rosterToken:'${initialRosterToken}',
@@ -169,6 +193,8 @@ async function click(page, label) {
 const calls = (page, method) => page.evaluate(method => window.calls.filter(([name]) => name === method).map(([,args]) => args), method);
 const reviewCall = 'edge-review';
 const confirmCall = 'edge-confirm';
+const transferReviewCall = 'edge-transfer_review';
+const transferConfirmCall = 'edge-transfer_confirm';
 const historyCall = 'review_admin_event_competition_handover';
 const uploadSelector = '.cw-roster-export input[type=file]';
 const attestationSelector = '.cw-roster-export input[type=checkbox]';
@@ -373,6 +399,75 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
     assert.deepEqual(await calls(page, confirmCall), []);
   }));
+
+  await t.test('reviews pending pairs at phone width, sends only the exact transfer evidence and rechecks the handover separately', () =>
+    withPage('transfer-export', 320, async page => {
+      await page.evaluate(() => { window.exportRosterMismatch = true; });
+      await click(page, 'Review move to 4M');
+      await wait(page, '.ap-payment-dialog', 'Check a RankedIn players export');
+      await chooseRosterCsv(page, transferExportCsv);
+      await page.click(attestationSelector);
+      await click(page, 'Check export');
+      await click(page, 'Review pair transfer');
+      await wait(page, '.cw-transfer-division', 'Fixture Transfer Alpha / Fixture Transfer Beta');
+      await wait(page, '.cw-transfer-division summary', '4M Open Doubles');
+      await wait(page, '.ap-payment-dialog', 'pending payment entries in 4M');
+      assert.deepEqual(await page.$$eval('.cw-transfer-summary dd', nodes => nodes.map(node => node.textContent)), ['1', '4', '2']);
+      assert.equal(await page.$eval('.ap-payment-dialog', node => node.scrollWidth <= node.clientWidth), true);
+      assert.deepEqual(await calls(page, transferConfirmCall), []);
+      await click(page, 'Back to handover');
+      await click(page, 'Review pair transfer');
+      await click(page, 'Bring 1 pair into 4M');
+      await page.waitForFunction(() => typeof window.finishRosterTransfer === 'function');
+      assert.equal(await page.$eval('.ap-payment-dialog button[aria-label="Close pair transfer"]', button => button.disabled), true);
+      assert.equal(await page.$eval('.ap-payment-dialog button[type=submit]', button => button.disabled), true);
+      await page.evaluate(() => window.finishRosterTransfer());
+      await wait(page, '.ap-payment-dialog [role=status]', '1 pair added to 4M.');
+      await wait(page, '.ap-payment-dialog [role=status]', '2 pairs still need review before handover.');
+      assert.equal(await page.$eval('.ap-payment-dialog footer a', link => link.getAttribute('href')),
+        '/admin-preview/event?event=101&tab=statement');
+      await click(page, 'Recheck handover');
+      await wait(page, '.ap-payment-dialog', 'matching 4M pair or a reviewed guest link');
+      assert.deepEqual(await calls(page, transferReviewCall), Array(2).fill({ action: 'transfer_review', eventId: '101',
+        rosterExport: transferRosterExport }));
+      assert.deepEqual(await calls(page, transferConfirmCall), [{ action: 'transfer_confirm', eventId: '101',
+        transferToken, rosterExport: transferRosterExport }]);
+      assert.deepEqual((await calls(page, reviewCall)).slice(1), Array(3).fill({ action: 'review', eventId: '101',
+        rosterExport: transferRosterExport }));
+      assert.deepEqual(await calls(page, confirmCall), []);
+    }));
+
+  await t.test('transfer rejects blocked, empty and stale plans and reloads the review before another write', () =>
+    withPage('mirrored', 320, async page => {
+      await page.evaluate(() => { window.transferBlocked = true; });
+      await click(page, 'Review move to 4M');
+      await click(page, 'Review pair transfer');
+      await wait(page, '.ap-payment-dialog [role=status]', 'already has a published draw');
+      assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+      await page.evaluate(() => { window.transferBlocked = false; window.noTransferablePairs = true; });
+      await click(page, 'Review again');
+      await wait(page, '.ap-payment-dialog [role=status]', 'There are no verified new pairs');
+      assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+      await page.evaluate(() => { window.noTransferablePairs = false; window.foreignTransfer = true; });
+      await click(page, 'Back to handover');
+      await click(page, 'Review pair transfer');
+      await wait(page, '.ap-payment-dialog [role=alert]', 'server did not verify this exact pair transfer');
+      assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+      await page.evaluate(() => { window.foreignTransfer = false; window.transferStale = true; });
+      await click(page, 'Review again');
+      await click(page, 'Bring 2 pairs into 4M');
+      await wait(page, '.ap-payment-dialog [role=alert]', 'roster or 4M entries changed');
+      assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+      await page.evaluate(() => { window.transferStale = false; window.mismatchedTransferReceipt = true; });
+      await click(page, 'Review again');
+      await page.click('.cw-transfer-division:nth-child(2) summary');
+      await wait(page, '.cw-transfer-division[open] li', 'Fixture Transfer Charlie');
+      await click(page, 'Bring 2 pairs into 4M');
+      await wait(page, '.ap-payment-dialog [role=alert]', 'Close and refresh before trying again');
+      assert.equal(await page.$eval('.ap-payment-dialog button[type=submit]', button => button.disabled), true);
+      assert.deepEqual(await calls(page, transferConfirmCall), Array(2).fill({ action: 'transfer_confirm', eventId: '101', transferToken }));
+      assert.deepEqual(await calls(page, confirmCall), []);
+    }));
 
   await t.test('checks a populated roster with reviewed guests and requires its exact review again after a change', () => withPage('mirrored', 320, async page => {
     await click(page, 'Review move to 4M');

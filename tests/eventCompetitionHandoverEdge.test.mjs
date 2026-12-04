@@ -16,6 +16,9 @@ const handoverRosterClearanceName = 'record_admin_competition_handover_roster_cl
 const handoverExportClearanceName = 'record_admin_competition_handover_export_clearance';
 const confirmName = 'confirm_admin_event_competition_handover';
 const exportConfirmName = 'confirm_admin_event_competition_handover_export';
+const transferReviewName = 'review_admin_competition_roster_transfer';
+const transferApplyName = 'apply_admin_competition_roster_transfer';
+const transferReceiptName = 'read_admin_competition_roster_transfer_receipt';
 const rosterSourceName = 'review_admin_event_roster_source';
 const rosterReviewName = 'review_admin_event_roster_reconciliation';
 const identityCandidatesName = 'review_admin_event_roster_identity_candidates';
@@ -51,6 +54,9 @@ function makeFixture(overrides = {}) {
                     if (name === handoverRosterReviewName) return overrides.handoverRosterResult;
                     if (name === handoverRosterClearanceName) return overrides.handoverRosterClearance || { data: true };
                     if (name === handoverExportClearanceName) return overrides.handoverExportClearance || { data: true };
+                    if (name === transferReviewName) return overrides.transferPlanResult;
+                    if (name === transferApplyName) return overrides.transferApplyResult;
+                    if (name === transferReceiptName) return overrides.transferReceiptResult || { data: null };
                     assert.equal(name, clearanceName);
                     return overrides.clearanceResult || { data: true };
                 } };
@@ -705,6 +711,98 @@ const mirrorMismatch = { code: '40001', hint: 'roster_mismatch', message: 'Priva
 const csvMembership = { classes: [{ name: 'Open doubles', players: [
     rankedinPlayer(2), rankedinPlayer(1), rankedinPlayer(3), officialGuest.fakePlayerId,
 ] }] };
+const transferToken = '7'.repeat(64);
+const pendingPair = { classId, entryId: '931', divisionName: 'Open doubles', players: ['Fixture Two', 'Fixture Eight'] };
+const transferPlan = { eventId, providerId, transferToken, existing: 0, blocked: 1, entries: [pendingPair] };
+const transferReceipt = { eventId, providerId, transferred: 1, remaining: 1 };
+
+test('transfer review and application use fresh verified pair evidence and project only the reviewed plan and receipt', async () => {
+    const seen = [];
+    const fixture = makeFixture({
+        onReadEvidence: input => { seen.push(input); return mirrorSource; },
+        transferPlanResult: { data: { ...transferPlan, entries: [{ ...pendingPair, email: 'private@fixture.invalid' }],
+            paymentInfo: 'untrusted-provider-data' } },
+        transferApplyResult: { data: { ...transferReceipt, binding: 'private-registration-ids' } },
+    });
+    const review = await submit(fixture.handler, { action: 'transfer_review', eventId, rosterExport: csvMembership });
+    assert.equal(review.status, 200);
+    assert.deepEqual(await review.json(), { ...transferPlan, state: 'ready', checkedAt });
+    const reviewCall = fixture.calls.at(-1);
+    assert.equal(reviewCall[0], transferReviewName);
+    const exportDigest = reviewCall[1].p_export_digest;
+    assert.match(exportDigest, /^[a-f0-9]{64}$/);
+    assert.deepEqual(reviewCall[1], { ...mirrorScope, p_export_digest: exportDigest });
+
+    const response = await submit(fixture.handler, { action: 'transfer_confirm', eventId, transferToken, rosterExport: csvMembership });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ...transferReceipt, state: 'complete' });
+    assert.deepEqual(seen[0], seen[1]);
+    assert.deepEqual(fixture.calls.slice(-3), [
+        [transferReceiptName, { ...guestScope, p_export_digest: exportDigest, p_transfer_token: transferToken }],
+        ['RankedIn', providerId],
+        [transferApplyName, { ...mirrorScope, p_export_digest: exportDigest, p_transfer_token: transferToken }],
+    ]);
+});
+
+test('a lost transfer reply can be recovered without depending on the live provider or adding a second pair', async () => {
+    const fixture = makeFixture({ reviewResult: { data: complete }, sourceThrows: true,
+        transferReceiptResult: { data: transferReceipt } });
+    const response = await submit(fixture.handler, { action: 'transfer_confirm', eventId, transferToken });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ...transferReceipt, state: 'complete' });
+    assert.deepEqual(fixture.calls, [
+        ['auth'], [reviewName, { p_event: eventId }], ['service client'],
+        [transferReceiptName, { ...guestScope, p_export_digest: null, p_transfer_token: transferToken }],
+    ]);
+});
+
+test('missing or changed transfer proof cannot apply registration updates', async () => {
+    for (const [options, reason] of [
+        [{ source: clear }, 'no_rankedin_pairs'],
+        [{ source: { ...clear, state: 'blocked', reason: 'schedule_exists' } }, 'schedule_exists'],
+        [{ reviewResult: { data: { ...ready, state: 'blocked', reviewToken: null, reason: 'Existing 4M draw' } } }, 'event_ineligible'],
+        [{ source: { ...clear, state: 'blocked', reason: 'export_mismatch' } }, 'export_mismatch'],
+        [{ sourceThrows: true }, 'source_unavailable'],
+    ]) {
+        const fixture = makeFixture(options);
+        const response = await submit(fixture.handler, { action: 'transfer_confirm', eventId, transferToken });
+        assert.equal(response.status, 200);
+        const result = await response.json();
+        assert.deepEqual({ ...result, checkedAt: null }, { eventId, providerId, state: 'blocked', reason, checkedAt: null });
+        assert.ok(Number.isFinite(Date.parse(result.checkedAt)));
+        assert.equal(fixture.calls.some(([name]) => name === transferApplyName), false);
+    }
+    const stale = makeFixture({ source: mirrorSource, transferApplyResult: { error: { code: '40001', hint: 'private details' } } });
+    const rejected = await submit(stale.handler, { action: 'transfer_confirm', eventId, transferToken });
+    assert.equal(rejected.status, 409);
+    assert.deepEqual(await rejected.json(), { code: 'review_changed' });
+});
+
+test('transfer requests cannot assert registrations and foreign or duplicate reviewed pairs are rejected', async () => {
+    const denied = makeFixture({ reviewResult: { error: { code: '42501' } } });
+    assert.equal((await submit(denied.handler, { action: 'transfer_review', eventId })).status, 403);
+    assert.deepEqual(denied.calls.map(([name]) => name), ['auth', reviewName]);
+
+    const malformed = makeFixture();
+    for (const body of [
+        { action: 'transfer_confirm', eventId }, { action: 'transfer_confirm', eventId, transferToken: 'fake' },
+        { action: 'transfer_review', eventId, transferToken }, { action: 'transfer_confirm', eventId, transferToken, p_payment_status: 'paid' },
+        { action: 'transfer_review', eventId, rows: [] },
+    ]) assert.equal((await submit(malformed.handler, body)).status, 400);
+    assert.deepEqual(malformed.calls, []);
+
+    for (const evidence of [
+        { ...transferPlan, providerId: '31' }, { ...transferPlan, blocked: 3 },
+        { ...transferPlan, entries: [{ ...pendingPair, entryId: guestEntryId }] },
+        { ...transferPlan, entries: [{ ...pendingPair, classId: '32' }] },
+        { ...transferPlan, entries: [pendingPair, pendingPair], blocked: 0 },
+    ]) {
+        const fixture = makeFixture({ source: mirrorSource, transferPlanResult: { data: evidence } });
+        const response = await submit(fixture.handler, { action: 'transfer_review', eventId });
+        assert.equal(response.status, 503);
+        assert.deepEqual(await response.json(), { code: 'handover_unavailable' });
+    }
+});
 
 test('an administrator reviews canonical CSV coverage and records only its digest with the live roster', async () => {
     const inputs = [];

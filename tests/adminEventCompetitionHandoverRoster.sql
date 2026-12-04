@@ -367,3 +367,234 @@ do $$begin
     union all (select * from original_payments except select * from public.payments));
 end $$;
 select 'Populated RankedIn roster reviewed and rechecked atomically before handover' as result;
+
+-- The transfer reuses the production team counter and native capacity trigger.
+alter table public.tournament_divisions add column entry_limit integer;
+alter table public.event_registrations add column division text,add column full_name text,add column registered_by text,
+  add column partner_payment_status text,add column payment_method text,
+  add unique(event_id,email,division);
+alter table public.payments add column payment_type text,add column payment_method text,add column status text,add column metadata jsonb,
+  add column player_id bigint,add column is_test boolean;
+alter table public.tournament_confirmations add column players_confirmed_at timestamptz,add column players_fingerprint text,
+  add column seeds_confirmed_at timestamptz,add column revision integer default 0,add column updated_by uuid;
+create table public.tournament_schedules(event_id bigint,status text,published_revision integer);
+create table public.tournament_finalisations(event_id bigint,division_id uuid);
+create table public.tournament_participants(id uuid,event_id bigint,class_name text,email text,profile_id bigint,is_paid boolean,is_test boolean);
+create table public.tournament_audit(event_id bigint,action text,details jsonb,actor uuid);
+create table private.event_checkout_holds(id uuid default gen_random_uuid(),event_id bigint,division_id uuid,division text,email text,
+  payload jsonb,state text,expires_at timestamptz);
+create function private.canonical_entry_contact(p_email text,p_event bigint) returns text language sql immutable as $$select p_email$$;
+create function private.host_division_move_checkout_contacts(p_event bigint,p_metadata jsonb)
+returns table(event_key text,division_key text,division_name text,email text) language sql stable as $$
+  select coalesce(value->>'event_id',p_event::text),value->>'division_id',lower(btrim(value->>'division')),lower(btrim(value->>'email'))
+  from jsonb_array_elements(coalesce(p_metadata->'registration_rows','[]'::jsonb))
+$$;
+\ir ../supabase/migrations/20261019050830_division_team_capacity.sql
+\ir ../supabase/migrations/20261204072028_transfer_reviewed_rankedin_roster_pairs.sql
+\ir ../supabase/migrations/20261204072118_protect_rankedin_roster_transfer_registration_triggers.sql
+
+create function pg_temp.transfer_division(p_division integer) returns uuid language sql immutable as $$
+  select ('a0000000-0000-4000-8000-'||lpad(p_division::text,12,'0'))::uuid
+$$;
+insert into public.calendar(id,event_name,slug,rankedin_id) values(40,'Transfer fixture','transfer-fixture','8040');
+insert into public.tournament_divisions(id,event_id,rankedin_class_id,name,entry_limit) values
+  (pg_temp.transfer_division(40),40,'710','Open',5),(pg_temp.transfer_division(41),40,'711','At capacity',1),
+  (pg_temp.transfer_division(42),40,'712','Mixed',2),(pg_temp.transfer_division(43),40,'713','Finance review',null),
+  (pg_temp.transfer_division(44),40,null,'4M only',null);
+insert into public.players
+select i,'Player '||i,'player'||i||'@fixture.invalid',true,'player','R'||lpad(i::text,9,'0')
+from generate_series(11,21) i;
+insert into public.event_registrations(id,event_id,division_id,division,full_name,email,partner_email,partner_name,status,is_test,payment_status)
+select gen_random_uuid(),40,pg_temp.transfer_division(d),name,'Player '||owner,'player'||owner||'@fixture.invalid',
+  'player'||partner||'@fixture.invalid','Player '||partner,status,false,'paid'
+from (values (40,'Open',1,2,'registered'),(40,'Open',8,9,'withdrawn'),(40,'Open',10,null,'registered'),
+  (43,'Finance review',20,21,'registered'),
+  (44,'4M only',16,17,'registered')) v(d,name,owner,partner,status);
+insert into private.event_checkout_holds(event_id,division_id,division,email,payload,state,expires_at)
+values(40,pg_temp.transfer_division(40),'Open','player6@fixture.invalid','{"email":"player6@fixture.invalid"}','active',clock_timestamp()+interval '10 minutes'),
+  (40,null,' at Capacity ','player12@fixture.invalid','{"email":"player12@fixture.invalid"}','active',clock_timestamp()+interval '10 minutes');
+insert into public.payments(event_id,amount,receipt,payment_type,status,metadata,player_id,is_test)
+values(40,350,'other-division','event_entry_fee','success',
+    jsonb_build_object('registration_rows',jsonb_build_array(jsonb_build_object('event_id',40,'division_id',pg_temp.transfer_division(43),'email','player3@fixture.invalid'))),3,false),
+  (40,175,'unallocated','event_entry_fee','success','{"registrant_email":"player18@fixture.invalid"}',18,false);
+insert into public.tournament_confirmations(event_id,division_id,players_confirmed_at,players_fingerprint,seeds_confirmed_at,revision)
+select 40,pg_temp.transfer_division(d),now(),'saved',now(),5 from generate_series(40,43) d;
+set role service_role;
+do $$declare review jsonb; linked jsonb;
+begin
+  review:=public.review_admin_event_roster_guest(40,pg_temp.actor_id(),pg_temp.session_id(),'8040','713','402',
+    'R000000020',repeat('e',64),clock_timestamp());
+  linked:=public.review_admin_event_roster_guest(40,pg_temp.actor_id(),pg_temp.session_id(),'8040','713','402',
+    'R000000020',repeat('e',64),clock_timestamp(),'link',review->>'reviewToken','original_event_record','Fixture roster 402');
+  assert linked->>'state'='linked';
+end $$;
+reset role;
+
+create function pg_temp.transfer_roster() returns jsonb language sql immutable as $$
+  with paired as (
+    select class_id,jsonb_agg(jsonb_build_object('entryId',entry_id::text,'players',jsonb_build_array(
+      'R'||lpad(player_one::text,9,'0'),'R'||lpad(player_two::text,9,'0')),
+      'guestProof',case entry_id when 103 then repeat('a',64) when 402 then repeat('e',64) end,
+      'guestIdentity',case entry_id when 103 then repeat('b',64) when 402 then repeat('f',64) end) order by entry_id) entries
+    from (values (710,101,1,2),(710,102,3,4),(710,103,5,null),(710,104,6,7),(710,105,8,9),(710,106,10,11),
+      (711,201,14,15),(712,301,16,17),(713,401,18,19),(713,402,20,null)) v(class_id,entry_id,player_one,player_two)
+    group by class_id
+  )
+  select jsonb_build_object('totalPeople',20,'classes',jsonb_agg(
+    jsonb_build_object('classId',class_id::text,'totalEntries',jsonb_array_length(entries),'entries',entries) order by class_id)) from paired
+$$;
+create function pg_temp.review_transfer(p_digest text default repeat('d',64),p_roster jsonb default pg_temp.transfer_roster(),
+  p_actor integer default 1,p_session integer default 1,p_checked timestamptz default clock_timestamp())
+returns jsonb language sql as $$
+  select public.review_admin_competition_roster_transfer(40,pg_temp.actor_id(p_actor),pg_temp.session_id(p_session),'8040',p_checked,p_roster,p_digest)
+$$;
+create function pg_temp.apply_transfer(p_token text,p_digest text default repeat('d',64),p_session integer default 1)
+returns jsonb language sql as $$
+  select public.apply_admin_competition_roster_transfer(40,pg_temp.actor_id(),pg_temp.session_id(p_session),'8040',
+    clock_timestamp(),pg_temp.transfer_roster(),p_digest,p_token)
+$$;
+create function pg_temp.read_transfer(p_token text,p_digest text default repeat('d',64),p_session integer default 1)
+returns jsonb language sql as $$
+  select public.read_admin_competition_roster_transfer_receipt(40,pg_temp.actor_id(),pg_temp.session_id(p_session),'8040',p_token,p_digest)
+$$;
+
+do $$declare r text;
+begin
+  foreach r in array array['anon','authenticated','service_role'] loop
+    assert has_function_privilege(r,'public.review_admin_competition_roster_transfer(bigint,uuid,uuid,text,timestamptz,jsonb,text)','execute')=(r='service_role');
+    assert has_function_privilege(r,'public.apply_admin_competition_roster_transfer(bigint,uuid,uuid,text,timestamptz,jsonb,text,text)','execute')=(r='service_role');
+    assert has_function_privilege(r,'public.read_admin_competition_roster_transfer_receipt(bigint,uuid,uuid,text,text,text)','execute')=(r='service_role');
+    assert not has_table_privilege(r,'private.competition_roster_transfer_receipts','select');
+  end loop;
+end $$;
+set role service_role;
+select pg_temp.expect_error($q$select pg_temp.review_transfer(p_actor=>3,p_session=>3)$q$,'42501');
+select pg_temp.expect_error($q$select pg_temp.review_transfer(p_actor=>4,p_session=>4)$q$,'42501');
+select pg_temp.expect_error($q$select pg_temp.review_transfer(p_roster=>jsonb_set(pg_temp.transfer_roster(),'{totalPeople}','9'))$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.review_transfer(p_checked=>clock_timestamp()-interval '3 minutes')$q$,'40001');
+do $$declare review jsonb;
+begin
+  review:=pg_temp.review_transfer();
+  assert review->>'eventId'='40' and review->>'providerId'='8040';
+  assert review->>'existing'='2' and review->>'blocked'='6', review::text;
+  assert review->'entries'='[
+    {"classId":"710","entryId":"102","divisionName":"Open","players":["Player 3","Player 4"]},
+    {"classId":"712","entryId":"301","divisionName":"Mixed","players":["Player 16","Player 17"]}
+  ]'::jsonb, review::text;
+  assert not review::text like '%@fixture.invalid%' and not review ? 'registrations';
+  assert review->>'transferToken'<>pg_temp.review_transfer(null)->>'transferToken';
+  assert pg_temp.read_transfer(review->>'transferToken') is null;
+  perform set_config('fixture.transfer',review->>'transferToken',false);
+end $$;
+select pg_temp.expect_error($q$select pg_temp.apply_transfer(current_setting('fixture.transfer'),repeat('f',64))$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.apply_transfer(current_setting('fixture.transfer'),p_session=>11)$q$,'40001');
+reset role;
+
+update public.players set name='Changed local name' where id=3;
+set role service_role;
+select pg_temp.expect_error($q$select pg_temp.apply_transfer(current_setting('fixture.transfer'))$q$,'40001');
+reset role;
+update public.players set name='Player 3' where id=3;
+
+select dblink_connect('transfer_checkout_writer',format('dbname=%L user=%L port=%L host=%L',current_database(),current_user,
+  current_setting('port'),trim(split_part(current_setting('unix_socket_directories'),',',1))));
+select dblink_exec('transfer_checkout_writer','begin');
+select dblink_exec('transfer_checkout_writer',$$update public.payments set status='refunded' where receipt='unallocated'$$);
+set role service_role;
+select pg_temp.expect_error($q$select pg_temp.apply_transfer(current_setting('fixture.transfer'))$q$,'40001');
+reset role;
+select dblink_exec('transfer_checkout_writer','rollback');
+select dblink_disconnect('transfer_checkout_writer');
+
+create temporary table transfer_before_registrations as select * from public.event_registrations;
+create temporary table transfer_before_payment as select * from public.payments;
+create temporary table transfer_before_holds as select * from private.event_checkout_holds;
+set role service_role;
+do $$declare receipt jsonb; review jsonb;
+begin
+  receipt:=pg_temp.apply_transfer(current_setting('fixture.transfer'));
+  assert receipt='{"eventId":"40","providerId":"8040","transferred":2,"remaining":6}'::jsonb;
+  assert pg_temp.read_transfer(current_setting('fixture.transfer'))=receipt;
+  assert pg_temp.read_transfer(current_setting('fixture.transfer'),null) is null;
+  assert pg_temp.read_transfer(current_setting('fixture.transfer'),p_session=>11) is null;
+  assert pg_temp.apply_transfer(current_setting('fixture.transfer'))=receipt;
+  review:=pg_temp.review_transfer();
+  assert review->>'existing'='4' and review->>'blocked'='6' and jsonb_array_length(review->'entries')=0;
+end $$;
+reset role;
+
+do $$begin
+  assert (select rankedin_id from public.calendar where id=40)='8040';
+  assert not exists(select from private.event_competition_handovers where event_id=40);
+  assert not exists(select * from transfer_before_registrations except select * from public.event_registrations);
+  assert (select count(*) from (select * from public.event_registrations except select * from transfer_before_registrations) added)=4;
+  assert not exists((select * from transfer_before_payment except select * from public.payments)
+    union all (select * from public.payments except select * from transfer_before_payment));
+  assert not exists((select * from transfer_before_holds except select * from private.event_checkout_holds)
+    union all (select * from private.event_checkout_holds except select * from transfer_before_holds));
+  assert (select count(*) from public.event_registrations a join public.event_registrations b
+    on a.event_id=b.event_id and a.division_id=b.division_id and a.email=b.partner_email and b.email=a.partner_email
+    where a.event_id=40 and a.payment_status='pending' and b.payment_status='pending'
+      and a.partner_payment_status='pending' and a.registered_by='platform-a@fixture.invalid'
+      and a.payment_method is null and not a.is_test)=4;
+  assert (select count(*) from public.tournament_confirmations where event_id=40
+    and players_confirmed_at is null and seeds_confirmed_at is null and revision=6)=2;
+  assert (select count(*) from public.tournament_confirmations where event_id=40
+    and players_confirmed_at is not null and seeds_confirmed_at is not null and revision=5)=2;
+  assert (select count(*) from private.competition_roster_transfer_receipts where event_id=40
+    and export_digest=repeat('d',64) and jsonb_array_length(pairs)=2)=1;
+  assert (select count(*) from public.tournament_audit where event_id=40 and action='registration.rankedin_transfer')=1;
+end $$;
+select pg_temp.expect_error($q$
+  insert into public.payments(event_id,amount,receipt,payment_type,payment_method,status,metadata,player_id)
+  select 40,350,'too-early','event_entry_fee','paystack','pending',
+    jsonb_build_object('source','native_entry_balance','registration_id',r.id),3
+  from public.event_registrations r where r.event_id=40 and r.division_id=pg_temp.transfer_division(40)
+    and r.email='player3@fixture.invalid'
+$q$,'23514');
+select 'Reviewed RankedIn-only pairs transferred atomically as pending native entries' as result;
+
+-- Nationals-sized synthetic pairs exercise one reviewed transaction at the
+-- exact native caps. They use their own event, accounts and receipt.
+insert into public.calendar(id,event_name,slug,rankedin_id) values(50,'Nationals-sized transfer','nationals-sized-transfer','8050');
+insert into public.tournament_divisions(id,event_id,rankedin_class_id,name,entry_limit)
+select pg_temp.transfer_division(class_id),50,class_id::text,'Fixture division '||class_id,capacity
+from (values (751,19),(752,10),(753,47),(754,25)) divisions(class_id,capacity);
+insert into public.players
+select i,'Synthetic player '||i,'synthetic'||i||'@fixture.invalid',true,'player','R'||lpad(i::text,9,'0')
+from generate_series(1001,1202) i;
+create function pg_temp.nationals_transfer_roster() returns jsonb language sql immutable as $$
+  with source as (
+    select class_id,first_entry+place entry_id,1001+2*(first_entry+place) player_one,1002+2*(first_entry+place) player_two
+    from (values (751,19,0),(752,10,19),(753,47,29),(754,25,76)) divisions(class_id,capacity,first_entry)
+    cross join lateral generate_series(0,capacity-1) place
+  ), paired as (
+    select class_id,jsonb_agg(jsonb_build_object('entryId',(entry_id+1)::text,'players',jsonb_build_array(
+      'R'||lpad(player_one::text,9,'0'),'R'||lpad(player_two::text,9,'0')),'guestProof',null,'guestIdentity',null)
+      order by entry_id) entries
+    from source group by class_id
+  )
+  select jsonb_build_object('totalPeople',202,'classes',jsonb_agg(
+    jsonb_build_object('classId',class_id::text,'totalEntries',jsonb_array_length(entries),'entries',entries) order by class_id)) from paired
+$$;
+set role service_role;
+do $$declare checked jsonb; receipt jsonb;
+begin
+  checked:=public.review_admin_competition_roster_transfer(50,pg_temp.actor_id(),pg_temp.session_id(),'8050',
+    clock_timestamp(),pg_temp.nationals_transfer_roster(),null);
+  assert checked->>'existing'='0' and checked->>'blocked'='0' and jsonb_array_length(checked->'entries')=101;
+  receipt:=public.apply_admin_competition_roster_transfer(50,pg_temp.actor_id(),pg_temp.session_id(),'8050',
+    clock_timestamp(),pg_temp.nationals_transfer_roster(),null,checked->>'transferToken');
+  assert receipt='{"eventId":"50","providerId":"8050","transferred":101,"remaining":0}'::jsonb;
+  assert public.read_admin_competition_roster_transfer_receipt(50,pg_temp.actor_id(),pg_temp.session_id(),'8050',
+    checked->>'transferToken',null)=receipt;
+  assert public.review_admin_competition_handover_roster(50,pg_temp.actor_id(),pg_temp.session_id(),'8050',
+    clock_timestamp(),pg_temp.nationals_transfer_roster())->>'pairs'='101';
+end $$;
+reset role;
+do $$begin
+  assert (select count(*) from public.event_registrations where event_id=50 and status='registered' and payment_status='pending')=202;
+  assert not exists(select from public.payments where event_id=50);
+  assert not exists(select from private.rankedin_transfer_registration_context);
+end $$;
+select 'Nationals-sized transfer loaded and verified 101 pairs across four capped divisions' as result;

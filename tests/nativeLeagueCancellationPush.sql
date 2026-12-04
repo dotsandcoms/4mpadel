@@ -165,3 +165,156 @@ select pg_temp.expect_fee((select count(*)=1 from public.get_player_notification
   'the installed inbox shows one shared notification for the exact invited partner');
 reset role;
 \echo Native Team and Club League cancellation notification checks passed.
+
+-- A reviewed RankedIn transfer delegates the existing super-admin late-entry
+-- override to a service transaction for exactly two pending reciprocal rows.
+alter table public.calendar add column weekly_payment_policy text;
+alter table public.tournament_divisions add column entries_close_at timestamptz,add column entry_limit integer;
+alter table public.event_registrations add column full_name text,add column partner_name text,
+  add column registered_by text,add column payment_method text,add column is_test boolean;
+create table private.event_checkout_holds(
+  event_id bigint,division_id uuid,division text,email text,state text,expires_at timestamptz,payment_id uuid
+);
+-- The transfer and handover functions' own fixture tests their complete
+-- receipts. This test uses the exact fields read by the payment trigger.
+create table private.competition_roster_transfer_receipts(event_id bigint,provider_id text,pairs jsonb);
+create table private.event_competition_handovers(event_id bigint,provider_id text);
+create function public.account_is_active() returns boolean language sql stable as $$select auth.uid() is not null$$;
+create function private.verified_email_change_context() returns boolean language sql stable as $$select false$$;
+\ir ../mobile/supabase/migrations/20260928110000_free_entry_push_copy.sql
+\ir ../supabase/migrations/20260914160000_division_cancellation.sql
+\ir ../supabase/migrations/20261019050830_division_team_capacity.sql
+\ir ../supabase/migrations/20261019050836_registration_deadline_payment_access.sql
+\ir ../supabase/migrations/20261019054258_event_late_payment_setting.sql
+\ir ../supabase/migrations/20261019111524_super_admin_late_registration_override.sql
+\ir ../supabase/migrations/20261117110333_register_now_pay_later_event_policy.sql
+\ir ../supabase/migrations/20261203100900_protect_host_division_move_checkout.sql
+\ir ../supabase/migrations/20261204072118_protect_rankedin_roster_transfer_registration_triggers.sql
+
+insert into public.calendar(id,event_name,is_league,registration_closes_at) values
+  (986,'RankedIn Transfer fixture',false,now()-interval '1 hour'),
+  (987,'Open registration fixture',false,now()+interval '1 hour');
+insert into public.tournament_divisions(id,event_id,name,is_active,cancelled_at,entry_limit) values
+  (md5('transfer division')::uuid,986,'Open',true,null,1),
+  (md5('cancelled transfer division')::uuid,986,'Cancelled',false,now(),1),
+  (md5('ordinary division')::uuid,987,'Open',true,null,5);
+insert into private.event_checkout_holds(event_id,division_id,division,email,state,expires_at) values
+  (986,md5('transfer division')::uuid,'Open','transferred-a@example.invalid','active',now()-interval '5 minutes'),
+  (986,md5('transfer division')::uuid,'Open','transferred-b@example.invalid','active',now()-interval '5 minutes'),
+  (987,md5('ordinary division')::uuid,'Open','ordinary-entry@example.invalid','active',now()-interval '5 minutes');
+
+-- Neither a browser role nor a service client can establish the marker by
+-- itself. The checked transfer definer does so after its reviewed plan.
+do $$declare role_name text; begin
+  foreach role_name in array array['anon','authenticated','service_role'] loop
+    assert not has_table_privilege(role_name,'private.rankedin_transfer_registration_context','insert');
+    assert not has_function_privilege(role_name,'private.begin_rankedin_transfer_registrations(bigint,uuid,uuid,uuid)','execute');
+    assert not has_function_privilege(role_name,'private.end_rankedin_transfer_registrations(uuid)','execute');
+  end loop;
+end $$;
+
+select set_config('club_score.email','',false);
+select set_config('club_fee.actor','',false);
+select set_config('request.jwt.claims','{"role":"service_role"}',false);
+do $$declare first_id uuid:=md5('transferred-a')::uuid; second_id uuid:=md5('transferred-b')::uuid;
+  target uuid:=md5('transfer division')::uuid;
+begin
+  perform private.begin_rankedin_transfer_registrations(986,target,first_id,second_id);
+  -- The marker cannot be used for another row or a non-pending insert.
+  perform pg_temp.expect_signup_error($sql$
+    insert into public.event_registrations(id,event_id,division_id,division,email,status,payment_status)
+    values(md5('unmarked')::uuid,986,md5('transfer division')::uuid,'Open','unmarked@example.invalid','registered','pending')
+  $sql$,'P0001','Registration has closed%');
+  perform pg_temp.expect_signup_error($sql$
+    insert into public.event_registrations(id,event_id,division_id,division,email,status,payment_status)
+    values(md5('transferred-a')::uuid,986,md5('transfer division')::uuid,'Open','transferred-a@example.invalid','registered','paid')
+  $sql$,'P0001','Registration has closed%');
+
+  insert into public.event_registrations(id,event_id,division_id,division,email,full_name,partner_email,partner_name,status,payment_status,registered_by)
+  values
+    (first_id,986,target,'Open','transferred-a@example.invalid','Transfer A','transferred-b@example.invalid','Transfer B','registered','pending','platform@example.invalid'),
+    (second_id,986,target,'Open','transferred-b@example.invalid','Transfer B','transferred-a@example.invalid','Transfer A','registered','pending','platform@example.invalid');
+  perform private.end_rankedin_transfer_registrations(first_id);
+
+  perform private.begin_rankedin_transfer_registrations(986,target,md5('overflow-a')::uuid,md5('overflow-b')::uuid);
+  perform pg_temp.expect_signup_error($sql$
+    insert into public.event_registrations(id,event_id,division_id,division,email,status,payment_status)
+    values(md5('overflow-a')::uuid,986,md5('transfer division')::uuid,'Open','overflow-a@example.invalid','registered','pending')
+  $sql$,'P0001','%is full%');
+  perform private.end_rankedin_transfer_registrations(md5('overflow-a')::uuid);
+
+  perform private.begin_rankedin_transfer_registrations(986,md5('cancelled transfer division')::uuid,
+    md5('cancelled-a')::uuid,md5('cancelled-b')::uuid);
+  perform pg_temp.expect_signup_error($sql$
+    insert into public.event_registrations(id,event_id,division_id,division,email,status,payment_status)
+    values(md5('cancelled-a')::uuid,986,md5('cancelled transfer division')::uuid,'Cancelled','cancelled-a@example.invalid','registered','pending')
+  $sql$,'P0001','This division has been cancelled%');
+  perform private.end_rankedin_transfer_registrations(md5('cancelled-a')::uuid);
+end $$;
+
+do $$begin
+  assert (select count(*)=2 from public.event_registrations where event_id=986 and payment_status='pending');
+  assert not exists(select 1 from public.push_outbox
+    where email in ('transferred-a@example.invalid','transferred-b@example.invalid'));
+  assert (select count(*)=2 from private.event_checkout_holds where event_id=986 and state='active');
+  assert not exists(select 1 from private.rankedin_transfer_registration_context);
+end $$;
+-- Later activity on the transferred member and unrelated ordinary entries use
+-- the real existing push and checkout triggers.
+update public.event_registrations set payment_status='paid' where id=md5('transferred-a')::uuid;
+insert into public.event_registrations(id,event_id,division_id,division,email,full_name,status,payment_status,registered_by)
+values(md5('ordinary-entry')::uuid,987,md5('ordinary division')::uuid,'Open','ordinary-entry@example.invalid',
+  'Ordinary Entry','registered','pending','ordinary-entry@example.invalid');
+do $$begin
+  assert (select count(*)=1 from public.push_outbox where type='payment_confirmation'
+    and email='transferred-a@example.invalid');
+  assert (select count(*)=1 from public.push_outbox where type='event_registration'
+    and email='ordinary-entry@example.invalid');
+  assert (select count(*)=1 from private.event_checkout_holds where event_id=987 and state='converted');
+end $$;
+
+-- Until the matching reviewed handover, both installed payment paths and
+-- division-difference checkout are held for the exact imported registration.
+insert into private.competition_roster_transfer_receipts(event_id,provider_id,pairs)
+values (986,'98765',jsonb_build_array(jsonb_build_object('registrations',
+  jsonb_build_array(md5('transferred-a')::uuid,md5('transferred-b')::uuid))));
+create function pg_temp.transfer_checkout(p_reference text,p_event bigint,p_source text,p_status text,p_method text default 'paystack')
+returns void language plpgsql as $$
+declare entry_id uuid:=md5('transferred-b')::uuid;
+  checkout jsonb;
+begin
+  if p_event=987 then entry_id:=md5('ordinary-entry')::uuid; end if;
+  select case when p_source='manual_event' then
+    jsonb_build_object('source',p_source,'registration_rows',jsonb_build_array(jsonb_build_object(
+      'event_id',r.event_id,'division_id',r.division_id,'division',r.division,'email',r.email)))
+    when p_source='manual_event_cover' then
+    jsonb_build_object('source','manual_event','covers',jsonb_build_array(jsonb_build_object(
+      'type','entry','event_id',r.event_id,'division',r.division,'email',upper(r.email))))
+    else jsonb_build_object('source',p_source,'registration_id',r.id) end
+  into strict checkout from public.event_registrations r where r.id=entry_id;
+  insert into public.payments(event_id,reference,status,payment_type,payment_method,metadata)
+  values (p_event,p_reference,p_status,'event_entry_fee',p_method,checkout);
+end $$;
+
+do $$declare source text; begin
+  foreach source in array array['manual_event','manual_event_cover','native_entry_balance','division_switch'] loop
+    perform pg_temp.expect_signup_error(format('select pg_temp.transfer_checkout(%L,986,%L,%L)',
+      'staged-'||source,source,case when source='manual_event' then 'processing' else 'pending' end),
+      '23514','Contact the organiser to confirm payment for your transferred entry%');
+  end loop;
+end $$;
+update public.calendar set rankedin_id='87654' where id=986;
+insert into private.event_competition_handovers(event_id,provider_id) values(986,'87654');
+select pg_temp.expect_signup_error($sql$select pg_temp.transfer_checkout('foreign-handover',986,'native_entry_balance','pending')$sql$,
+  '23514','Contact the organiser to confirm payment for your transferred entry%');
+select pg_temp.transfer_checkout('unrelated-entry',987,'manual_event','pending');
+select pg_temp.transfer_checkout('recorded-receipt',986,'manual_event','success');
+select pg_temp.transfer_checkout('organiser-eft',986,'manual_event','success','eft');
+update private.event_competition_handovers set provider_id='98765' where event_id=986;
+select pg_temp.transfer_checkout('after-handover',986,'native_entry_balance','pending');
+do $$begin
+  assert (select count(*)=4 from public.payments
+    where reference in ('unrelated-entry','recorded-receipt','organiser-eft','after-handover'));
+  assert not exists (select 1 from public.payments where reference like 'staged-%' or reference='foreign-handover');
+end $$;
+\echo Reviewed RankedIn transfer trigger checks passed.

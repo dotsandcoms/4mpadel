@@ -30,6 +30,7 @@ const maxHandoverClasses = 24;
 const maxHandoverPairs = 4000;
 const maxRequestBytes = 2048;
 const maxExportRequestBytes = 160 * 1024;
+const transferActions = new Set(['transfer_review', 'transfer_confirm']);
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const json = (status, value) => new Response(JSON.stringify(value), {
     status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
@@ -71,13 +72,20 @@ async function readRequest(request) {
     }));
     const value = await new Response(body).json().catch(() => null);
     if (typeof value?.action !== 'string' || !exactId(value.eventId)) return null;
+    const { action, eventId, transferToken } = value;
+    const isTransfer = transferActions.has(action);
+    const transferKeys = action === 'transfer_confirm' ? ['action', 'eventId', 'transferToken', 'rosterExport']
+        : ['action', 'eventId', 'rosterExport'];
+    if (isTransfer && (Object.keys(value).some(key => !transferKeys.includes(key))
+        || (action === 'transfer_confirm' && !reviewHash(transferToken)))) return null;
     let rosterExport;
     if (Object.hasOwn(value, 'rosterExport')) {
-        if (!['review', 'confirm'].includes(value.action)
-            || Object.keys(value).some(key => !['action', 'eventId', 'reviewToken', 'rosterToken', 'rosterExport'].includes(key))) return null;
+        if (!isTransfer && (!['review', 'confirm'].includes(action)
+            || Object.keys(value).some(key => !['action', 'eventId', 'reviewToken', 'rosterToken', 'rosterExport'].includes(key)))) return null;
         rosterExport = normalizeRosterExport(value.rosterExport);
         if (!rosterExport) return null;
     } else if (size > maxRequestBytes) return null;
+    if (isTransfer) return { action, eventId, transferToken, rosterExport };
     if (['review', 'roster', 'guest_list'].includes(value.action)) return { action: value.action, eventId: value.eventId, rosterExport };
     if (value.action === 'confirm' && reviewHash(value.reviewToken)) {
         if (Object.hasOwn(value, 'rosterToken') && !reviewHash(value.rosterToken)) return null;
@@ -225,6 +233,63 @@ async function checkHandoverSource({ readEvidence, serviceClient, context, signa
         privateRosterToken: data.rosterToken,
         privateRoster: input.roster,
     };
+}
+
+function transferReceipt(data, { p_event: eventId, p_expected_provider_id: providerId }) {
+    const { transferred, remaining } = data || {};
+    if (data?.eventId !== eventId || data.providerId !== providerId || !count(transferred) || transferred < 1
+        || !count(remaining) || transferred + remaining > maxHandoverPairs) return null;
+    return { eventId, providerId, state: 'complete', transferred, remaining };
+}
+
+function transferPlan(data, { providerId, checkedAt }, eventId, source) {
+    const { transferToken, existing, blocked, entries } = data || {};
+    if (data?.eventId !== eventId || data.providerId !== providerId || !reviewHash(transferToken)
+        || !count(existing) || !count(blocked) || !Array.isArray(entries)
+        || existing + blocked + entries.length !== source.pairs) return null;
+    const allowed = new Set(source.roster.classes.flatMap(({ classId, entries: sourceEntries }) =>
+        sourceEntries.filter(entry => entry.guestProof === null).map(entry => `${classId}:${entry.entryId}`)));
+    const projection = [];
+    for (const entry of entries) {
+        const { classId, entryId, divisionName, players } = entry || {};
+        if (!exactId(classId) || !exactId(entryId) || !allowed.delete(`${classId}:${entryId}`)
+            || typeof divisionName !== 'string' || !divisionName.trim() || !Array.isArray(players) || players.length !== 2
+            || players.some(name => typeof name !== 'string' || !name.trim())) return null;
+        projection.push({ classId, entryId, divisionName, players });
+    }
+    return { eventId, providerId, state: 'ready', checkedAt, transferToken, existing, blocked, entries: projection };
+}
+
+async function handleRosterTransfer({ body, review, context, exportDigest, signal, readEvidence, serviceClient }) {
+    const { action, eventId, rosterExport, transferToken } = body;
+    const { providerId } = review;
+    if (!providerId) return changed();
+    const blocked = (reason, checkedAt = new Date().toISOString()) =>
+        json(200, { eventId, providerId, state: 'blocked', reason, checkedAt });
+    const confirmation = action === 'transfer_confirm';
+    const transferScope = { ...context, p_export_digest: exportDigest };
+    if (confirmation) {
+        const { data, error } = await serviceClient().rpc('read_admin_competition_roster_transfer_receipt', {
+            ...transferScope, p_transfer_token: transferToken,
+        });
+        if (error) return rpcError(error);
+        if (data !== null) {
+            const receipt = transferReceipt(data, context);
+            return receipt ? json(200, receipt) : unavailable();
+        }
+    }
+    if (review.state !== 'ready') return blocked('event_ineligible');
+    const { sourceCheck, input } = await checkSource(readEvidence, providerId, signal, rosterExport);
+    if (signal.aborted) return unavailable();
+    if (sourceCheck.state !== 'clear') return blocked(sourceCheck.reason, sourceCheck.checkedAt);
+    if (!input) return blocked('no_rankedin_pairs', sourceCheck.checkedAt);
+
+    const args = { ...transferScope, p_roster: input.roster, p_checked_at: sourceCheck.checkedAt };
+    const { data, error } = await serviceClient().rpc(confirmation ? 'apply_admin_competition_roster_transfer'
+        : 'review_admin_competition_roster_transfer', confirmation ? { ...args, p_transfer_token: transferToken } : args);
+    if (error) return rpcError(error);
+    const response = confirmation ? transferReceipt(data, context) : transferPlan(data, sourceCheck, eventId, input);
+    return response ? json(200, response) : unavailable();
 }
 
 function rpcError(error, operation = 'handover') {
@@ -528,9 +593,13 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
             if (action === 'review' && review.state !== 'ready') return json(200, { ...review, sourceCheck: null });
             const exportDigest = rosterExport && review.providerId
                 ? await evidenceDigest(['rankedin-player-export-v1', review.providerId, rosterExport.classes]) : null;
+            const sourceContext = { ...context, p_actor: actorId, p_session_id: session, p_expected_provider_id: review.providerId };
+            if (transferActions.has(action)) {
+                return await handleRosterTransfer({ body, review, context: sourceContext, exportDigest,
+                    signal: request.signal, readEvidence, serviceClient });
+            }
             if (review.state !== 'complete') {
                 if (review.state !== 'ready' || (action === 'confirm' && review.reviewToken !== reviewToken)) return changed();
-                const sourceContext = { ...context, p_actor: actorId, p_session_id: session, p_expected_provider_id: review.providerId };
                 const { sourceCheck, privateRoster, privateRosterToken, error: checkError } = await checkHandoverSource({
                     readEvidence, serviceClient, context: sourceContext, signal: request.signal, rosterExport, exportDigest,
                 });

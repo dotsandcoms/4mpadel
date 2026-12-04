@@ -1,7 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ExternalLink } from 'lucide-react';
 import { buildRankedinTournamentUrl } from '../../utils/rankedinLink.js';
-import { confirmCompetitionHandover, readCompetitionHandoverHistory, reviewCompetitionHandover } from './calendarCompetitionHandover.js';
+import {
+  CompetitionTransferChanged,
+  confirmCompetitionHandover,
+  confirmCompetitionRosterTransfer,
+  readCompetitionHandoverHistory,
+  reviewCompetitionHandover,
+  reviewCompetitionRosterTransfer,
+} from './calendarCompetitionHandover.js';
+import { calendarRankedinId } from './calendarRecordActions.js';
 import { maxRosterExportBytes, parseRankedinRosterExport } from './calendarCompetitionRosterExport.js';
 import { useEventOperation } from './useEventOperation.js';
 import './EventPaymentDialog.css';
@@ -9,6 +18,7 @@ import './EventPaymentDialog.css';
 const handoverDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
 const eventDay = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeZone: 'UTC' });
 const rosterCount = new Intl.NumberFormat('en-ZA');
+const pairLabel = count => `${rosterCount.format(count)} ${count === 1 ? 'pair' : 'pairs'}`;
 const sourceReasons = {
   draw_published: 'RankedIn already has a published draw for this tournament.',
   draw_exists: 'RankedIn already has a draw set up for this tournament.',
@@ -21,6 +31,12 @@ const sourceReasons = {
   identity_unverified: '4M could not verify the exact linked RankedIn tournament.',
   source_unavailable: 'RankedIn could not be reached. Check again when the source is available.',
   evidence_incomplete: 'RankedIn returned incomplete draw, schedule, results or registration information.',
+};
+const transferReasons = {
+  ...sourceReasons,
+  event_ineligible: 'This tournament is no longer eligible for pair transfer.',
+  no_rankedin_pairs: 'RankedIn has no pairs to bring into 4M.',
+  external_entries: '4M needs a complete RankedIn roster to verify which pairs can be transferred.',
 };
 
 function CheckedCompetitionSource({ check, afterConfirmation }) {
@@ -127,15 +143,123 @@ export default function CalendarCompetitionHandover(props) {
     || identity.accessToken !== accessToken || identity.scopeId !== scopeId) {
     setIdentity({ client, event, userId, accessToken, scopeId, revision: identity.revision + 1 });
   }
-  return <CompetitionHandoverDialog key={identity.revision} {...props} />;
+  return <CompetitionHandoverFlow key={identity.revision} {...props} />;
 }
 
-function CompetitionHandoverDialog({ client, event, session, scopeId, onCompareRoster, onClose }) {
+function CompetitionHandoverFlow({ onClose, ...props }) {
+  const [transfer, setTransfer] = useState(null);
+  const [rosterExport, setRosterExport] = useState(null);
+  const attemptedTransfer = useRef(false);
+  const close = response => onClose({ refresh: response.refresh || attemptedTransfer.current });
+  if (transfer) {
+    return <RosterTransferDialog key={transfer.revision} {...props} rosterExport={rosterExport}
+      onAttempt={() => { attemptedTransfer.current = true; }} onClose={close} onBack={() => setTransfer(null)}
+      onReviewAgain={() => setTransfer(previous => ({ revision: previous.revision + 1 }))} />;
+  }
+  return <CompetitionHandoverDialog {...props} initialRosterExport={rosterExport} onClose={close}
+    onReviewTransfer={membership => { setRosterExport(membership); setTransfer({ revision: 0 }); }} />;
+}
+
+function TransferablePairs({ review }) {
+  const divisions = new Map();
+  for (const entry of review.entries) {
+    if (!divisions.has(entry.classId)) divisions.set(entry.classId, { name: entry.divisionName, entries: [] });
+    divisions.get(entry.classId).entries.push(entry);
+  }
+  return <>
+    <dl className="cw-transfer-summary" aria-label="Pair transfer totals">
+      <div><dt>Ready to bring into 4M</dt><dd>{rosterCount.format(review.entries.length)}</dd></div>
+      <div><dt>Already in 4M</dt><dd>{rosterCount.format(review.existing)}</dd></div>
+      <div><dt>Need review</dt><dd>{rosterCount.format(review.blocked)}</dd></div>
+    </dl>
+    {review.entries.length > 0 ? <>
+      <p>Both players in each new pair will have pending payment entries in 4M. Review any RankedIn payments before handover opens online checkout.</p>
+      <div className="cw-transfer-pairs" aria-label="Pairs to bring into 4M">
+        {[...divisions].map(([classId, division], index) => <details key={classId} className="cw-transfer-division" open={index === 0}>
+          <summary><strong>{division.name}</strong> <span>· {pairLabel(division.entries.length)}</span></summary>
+          <ul>{division.entries.map(entry => <li key={entry.entryId}>{entry.players.join(' / ')}</li>)}</ul>
+        </details>)}
+      </div>
+    </> : <p role="status">There are no verified new pairs to bring into 4M.</p>}
+  </>;
+}
+
+function RosterTransferDialog({ client, event, eventManagerHref, session, scopeId, rosterExport, onAttempt, onClose, onBack, onReviewAgain }) {
   const title = useId();
   const expectedUserId = session?.user?.id;
   const [review, setReview] = useState(null);
   const [loadError, setLoadError] = useState('');
-  const [request, setRequest] = useState({ rosterExport: null, providerId: null });
+  const { bindDialog, busy, error, result, close, run } = useEventOperation({ client, event, session, scopeId, onClose });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const isCurrent = () => !controller.signal.aborted;
+    const timer = setTimeout(() => {
+      controller.abort();
+      setLoadError('The pair transfer review timed out. Review it again.');
+    }, 25_000);
+    reviewCompetitionRosterTransfer({ client, event, expectedUserId, scopeId, rosterExport, signal: controller.signal, isCurrent })
+      .then(response => { if (isCurrent()) setReview(response); })
+      .catch(issue => { if (isCurrent()) setLoadError(issue.message || 'The pairs could not be reviewed.'); })
+      .finally(() => clearTimeout(timer));
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [client, event, expectedUserId, scopeId, rosterExport]);
+
+  const current = result || review;
+  const completed = current?.state === 'complete';
+  const ready = current?.state === 'ready' && current.entries.length > 0;
+  const canReviewAgain = !error && (loadError || ['blocked', 'changed'].includes(current?.state));
+  function confirm(submitEvent) {
+    submitEvent.preventDefault();
+    if (!ready) return;
+    run(async checks => {
+      try {
+        return await confirmCompetitionRosterTransfer({ client, event, expectedUserId, scopeId, review, rosterExport, ...checks,
+          onAttempt: () => { onAttempt(); checks.onAttempt(); } });
+      } catch (issue) {
+        if (issue instanceof CompetitionTransferChanged) return { state: 'changed', message: issue.message };
+        throw issue;
+      }
+    });
+  }
+
+  return <dialog ref={bindDialog} className="ap-payment-dialog" aria-labelledby={title}
+    onCancel={event => { event.preventDefault(); close(); }}>
+    <header><div><p>{event.event_name}</p><h2 id={title}>Review pair transfer</h2></div>
+      <button type="button" className="ap-icon-button" aria-label="Close pair transfer" disabled={busy} onClick={close}>×</button>
+    </header>
+    <form onSubmit={confirm}>
+      {!current && !loadError && <p role="status">Checking RankedIn pairs against 4M entries…</p>}
+      {current?.state === 'ready' && <TransferablePairs review={current} />}
+      {current?.state === 'blocked' && <p role="status">{transferReasons[current.reason] || '4M could not verify the pairs for transfer.'}</p>}
+      {current?.state === 'changed' && <p role="alert">{current.message}</p>}
+      {completed && <div role="status">
+        <p><strong>{pairLabel(current.transferred)} added to 4M.</strong></p>
+        {current.remaining > 0 && <p>{pairLabel(current.remaining)} still {current.remaining === 1 ? 'needs' : 'need'} review before handover.</p>}
+      </div>}
+      {(loadError || error) && <p role="alert">{loadError || error}</p>}
+      <footer>
+        {completed && eventManagerHref && <Link className="ap-secondary" to={`${eventManagerHref}&tab=statement`}>Review payments</Link>}
+        {error ? <button type="button" className="ap-secondary" onClick={close}>Back to source</button>
+          : <button type="button" className={completed ? 'ap-primary' : 'ap-secondary'} disabled={busy} onClick={onBack}>
+            {completed ? 'Recheck handover' : 'Back to handover'}
+          </button>}
+        {canReviewAgain && <button type="button" className="ap-secondary" onClick={onReviewAgain}>Review again</button>}
+        {ready && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>
+          {busy ? 'Adding pairs…' : `Bring ${pairLabel(current.entries.length)} into 4M`}
+        </button>}
+      </footer>
+    </form>
+  </dialog>;
+}
+
+function CompetitionHandoverDialog({ client, event, session, scopeId, initialRosterExport, onReviewTransfer, onCompareRoster, onClose }) {
+  const title = useId();
+  const expectedUserId = session?.user?.id;
+  const [review, setReview] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [request, setRequest] = useState({ rosterExport: initialRosterExport,
+    providerId: initialRosterExport ? calendarRankedinId(event) : null });
   const { bindDialog, busy, error, result, close, run } = useEventOperation({ client, event, session, scopeId,
     onClose: response => onClose({ refresh: response.refresh || review?.state === 'complete' || review?.state === 'unlinked' }),
   });
@@ -194,6 +318,8 @@ function CompetitionHandoverDialog({ client, event, session, scopeId, onCompareR
         {onCompareRoster && ['external_entries', 'roster_mismatch', 'export_mismatch'].includes(check?.reason) && <button type="button" className="ap-secondary"
           disabled={busy} onClick={onCompareRoster}>Compare rosters</button>}
         {canRetry && <button type="button" className="ap-secondary" onClick={() => checkRoster()}>{request.rosterExport ? 'Check live roster again' : 'Review again'}</button>}
+        {!result && check?.reason === 'roster_mismatch' && <button type="button" className="ap-primary"
+          disabled={busy || Boolean(error)} onClick={() => onReviewTransfer(request.rosterExport)}>Review pair transfer</button>}
         {ready && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>{busy ? 'Moving to 4M…' : 'Confirm move to 4M'}</button>}
       </footer>
     </form>

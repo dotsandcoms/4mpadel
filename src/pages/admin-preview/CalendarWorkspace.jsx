@@ -160,6 +160,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
   </>}</div>}</div></div></footer>
   </Dialog>
   {sourceReview === 'handover' && canReviewHandover && <CalendarCompetitionHandover client={client} event={event} session={session} scopeId={scopeId}
+    eventManagerHref={eventManagerHref}
     onCompareRoster={canCompareRoster ? () => setSourceReview('roster') : undefined}
     onClose={({ refresh }) => {
       setSourceReview(null);

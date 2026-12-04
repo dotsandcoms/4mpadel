@@ -24,6 +24,10 @@ export class CompetitionHandoverUnavailable extends Error {
   constructor() { super('Competition handover is unavailable on this connection.'); }
 }
 
+export class CompetitionTransferChanged extends Error {
+  constructor() { super('The roster or 4M entries changed. Review the pair transfer again.'); }
+}
+
 function exactEventId(event) {
   const eventId = String(event.id);
   if (!exactId(eventId) || typeof event.id === 'number' && !Number.isSafeInteger(event.id)) {
@@ -69,23 +73,33 @@ export async function readCompetitionHandoverHistory({ client, event, expectedUs
   return decodeHandover(data, event);
 }
 
-async function callHandover({ client, event, expectedUserId, scopeId, isCurrent, signal, approved, rosterExport, onAttempt }) {
-  const eventId = exactEventId(event);
+async function invokeHandover({ client, expectedUserId, scopeId, isCurrent, signal }, body, {
+  onAttempt, transfer = false, rosterExport,
+} = {}) {
   await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
   signal?.throwIfAborted();
   if (!client.functions?.invoke) throw new CompetitionHandoverUnavailable();
-  if (approved) onAttempt?.();
-  const body = approved ? { action: 'confirm', eventId, reviewToken: approved.reviewToken,
-    ...(approved.sourceCheck.roster && { rosterToken: approved.sourceCheck.roster.rosterToken }) } : { action: 'review', eventId };
   if (rosterExport) {
     body.rosterExport = { classes: rosterExport.classes.map(({ name, players }) => ({ name, players })) };
   }
+  onAttempt?.();
   const { data, error } = await client.functions.invoke('event-competition-handover', { body, signal, timeout: 24_000 });
   if (!isCurrent()) throw new Error('The workspace changed. Open the Calendar record again.');
   const status = error?.context?.status;
   if (status === 401 || status === 403) throw new Error('A verified super-admin account is required.');
-  if (status === 409) throw new Error('This event or its roster changed after review.');
+  if (status === 409) {
+    if (transfer) throw new CompetitionTransferChanged();
+    throw new Error('This event or its roster changed after review.');
+  }
   if (error) throw new CompetitionHandoverUnavailable();
+  return data;
+}
+
+async function callHandover({ event, approved, rosterExport, onAttempt, ...access }) {
+  const eventId = exactEventId(event);
+  const body = approved ? { action: 'confirm', eventId, reviewToken: approved.reviewToken,
+    ...(approved.sourceCheck.roster && { rosterToken: approved.sourceCheck.roster.rosterToken }) } : { action: 'review', eventId };
+  const data = await invokeHandover(access, body, { onAttempt: approved ? onAttempt : undefined, rosterExport });
   return decodeHandover(data, event, { requireSource: true, approved, hasRosterExport: Boolean(rosterExport) });
 }
 
@@ -100,4 +114,54 @@ export async function confirmCompetitionHandover({ review, ...access }) {
     throw new Error('Review the exact competition source before confirming the move.');
   }
   return callHandover({ ...access, approved: review });
+}
+
+const pairCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 4000;
+const displayName = value => typeof value === 'string' && value.trim().length > 0;
+
+function decodeTransfer(data, event, review) {
+  const failure = 'The server did not verify this exact pair transfer.';
+  if (data?.eventId !== exactEventId(event) || data.providerId !== calendarRankedinId(event)) throw new Error(failure);
+  const { eventId, providerId, state } = data;
+  if (state === 'blocked' && timestamp(data.checkedAt) && typeof data.reason === 'string' && /^[a-z_]{1,60}$/.test(data.reason)) {
+    return { eventId, providerId, state, checkedAt: data.checkedAt, reason: data.reason };
+  }
+  if (review) {
+    if (state !== 'complete' || data.transferred !== review.entries.length || !pairCount(data.remaining)
+        || data.remaining !== review.blocked) throw new Error(failure);
+    return { eventId, providerId, state, transferred: data.transferred, remaining: data.remaining };
+  }
+  if (state !== 'ready' || !timestamp(data.checkedAt) || !reviewToken(data.transferToken)
+      || !pairCount(data.existing) || !pairCount(data.blocked) || !Array.isArray(data.entries)
+      || !pairCount(data.existing + data.blocked + data.entries.length)) throw new Error(failure);
+
+  const rows = new Set();
+  const divisions = new Map();
+  const entries = data.entries.map(entry => {
+    if (!exactId(entry?.classId) || !exactId(entry.entryId) || !displayName(entry.divisionName)
+      || !Array.isArray(entry.players) || entry.players.length !== 2 || !entry.players.every(displayName)) throw new Error(failure);
+    const row = `${entry.classId}:${entry.entryId}`;
+    if (rows.has(row) || (divisions.has(entry.classId) && divisions.get(entry.classId) !== entry.divisionName)) throw new Error(failure);
+    rows.add(row);
+    divisions.set(entry.classId, entry.divisionName);
+    return { classId: entry.classId, entryId: entry.entryId, divisionName: entry.divisionName, players: entry.players };
+  });
+  return { eventId, providerId, state, checkedAt: data.checkedAt, transferToken: data.transferToken,
+    existing: data.existing, blocked: data.blocked, entries };
+}
+
+export async function reviewCompetitionRosterTransfer({ event, rosterExport, ...access }) {
+  if (!canReviewCompetitionHandover(event)) throw new Error('Choose an upcoming 4M tournament with a RankedIn roster.');
+  const body = { action: 'transfer_review', eventId: exactEventId(event) };
+  const data = await invokeHandover(access, body, { transfer: true, rosterExport });
+  return decodeTransfer(data, event);
+}
+
+export async function confirmCompetitionRosterTransfer({ event, review, rosterExport, onAttempt, ...access }) {
+  if (!canReviewCompetitionHandover(event) || review?.state !== 'ready' || !reviewToken(review.transferToken)
+      || review.eventId !== exactEventId(event) || review.providerId !== calendarRankedinId(event)
+      || !review.entries?.length) throw new Error('Review the exact RankedIn pairs before bringing them into 4M.');
+  const body = { action: 'transfer_confirm', eventId: review.eventId, transferToken: review.transferToken };
+  const data = await invokeHandover(access, body, { transfer: true, rosterExport, onAttempt });
+  return decodeTransfer(data, event, review);
 }
