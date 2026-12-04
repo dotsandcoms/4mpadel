@@ -7,6 +7,8 @@ const fixtureUrl = 'http://calendar-handover.fixture.invalid/';
 const providerId = '9007199254741001';
 const providerUrl = 'https://www.rankedin.com/en/tournament/' + providerId;
 const reviewToken = 'd'.repeat(64);
+const initialRosterToken = 'a'.repeat(64);
+const refreshedRosterToken = 'b'.repeat(64);
 const guestLinkToken = '10000000-0000-4000-8000-000000000152';
 const guestRevokeToken = '10000000-0000-4000-8000-000000000153';
 
@@ -37,6 +39,7 @@ const fixture = `
     startDate: match.start_date, state: 'ready', providerId: '${providerId}', reason: null,
     reviewToken: '${reviewToken}', handedOverAt: null, sourceCheck: null, ...fields });
   const source = (state, reason = null) => ({ state, reason, providerId: '${providerId}', checkedAt: '2026-12-03T06:00:00Z' });
+  const currentRosterToken = () => window.mirrorChanged ? '${refreshedRosterToken}' : '${initialRosterToken}';
   const reconciliation = () => ({eventId:'101',providerId:'${providerId}',checkedAt:'2026-12-03T06:00:00Z',
     sourceCoverage:{state:'limited',knownPeople:4,reportedPeople:5,recoveredPeople:1},summary:{providerTeams:3,matched:1,needsReview:2,localOnly:null},classes:[
       {classId:'7001',name:'Open Doubles',divisionId:'10000000-0000-4000-8000-000000000001',divisionName:'4M Doubles',status:'mapped',teams:[
@@ -110,10 +113,15 @@ const fixture = `
         if(window.mode==='blocked')return {data:receipt({state:'blocked',reason:'A RankedIn result is already recorded.',reviewToken:null})};
         if(window.providerDown)return {data:receipt({sourceCheck:source('unavailable','source_unavailable')})};
         if(window.foreignSource)return {data:receipt({sourceCheck:{...source('clear'),providerId:'7620'}})};
+        if(window.mode==='mirrored')return {data:receipt({sourceCheck:window.mirrorReady
+          ? {...source('clear'),roster:{pairs:16,reviewedGuests:7,rosterToken:currentRosterToken()}}
+          : source('blocked','roster_mismatch')})};
         return {data:receipt({sourceCheck:source('clear')})};
       }
       if(body.action==='confirm'){
         if(body.reviewToken!=='${reviewToken}')throw Error('The request escaped its exact review');
+        if(window.mode==='mirrored'&&body.rosterToken!==currentRosterToken())return {error:{context:{status:409}}};
+        if(window.mode!=='mirrored'&&body.rosterToken!==undefined)throw Error('An empty roster handover sent an unexpected proof');
         if(window.stale)return {error:{context:{status:409}}};
         if(window.enteredSinceReview)return {data:receipt({sourceCheck:source('blocked','external_entries')})};
         if(window.foreignReceipt)return {data:receipt({state:'complete',providerId:'102',reviewToken:null,handedOverAt:'2026-12-03T06:00:00Z'})};
@@ -282,6 +290,31 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     assert.equal(await page.$('dialog.ap-payment-dialog'), null);
     assert.deepEqual(await calls(page, 'edge-roster'), [{ action: 'roster', eventId: '101' }]);
     assert.deepEqual(await calls(page, confirmCall), [{ action: 'confirm', eventId: '101', reviewToken }]);
+  }));
+
+  await t.test('checks a populated roster with reviewed guests and requires its exact review again after a change', () => withPage('mirrored', 320, async page => {
+    await click(page, 'Review move to 4M');
+    await wait(page, '.ap-payment-dialog', 'matching 4M pair or a reviewed guest link');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    await click(page, 'Compare rosters');
+    await wait(page, '.rr-dialog', 'Limited source coverage');
+    await page.evaluate(() => { window.mirrorReady = true; });
+    await click(page, 'Check handover');
+    await wait(page, '.ap-payment-dialog', '16 RankedIn pairs verified in 4M');
+    await wait(page, '.ap-payment-dialog', '7 reviewed guest links');
+    assert.equal(await page.$eval('.ap-payment-dialog', node => node.scrollWidth <= node.clientWidth), true);
+    await page.evaluate(() => { window.mirrorChanged = true; });
+    await click(page, 'Confirm move to 4M');
+    await wait(page, '.ap-payment-dialog [role=alert]', 'roster changed after review');
+    assert.equal(await page.$('.ap-payment-dialog [aria-label="Historical competition source"]'), null);
+    await click(page, 'Back to source');
+    await click(page, 'Review move to 4M');
+    await click(page, 'Confirm move to 4M');
+    await page.waitForFunction(() => typeof window.finishHandover === 'function');
+    await page.evaluate(() => window.finishHandover());
+    await wait(page, '.ap-payment-dialog [role=status]', 'results now run from 4M');
+    assert.deepEqual(await calls(page, confirmCall), [initialRosterToken, refreshedRosterToken].map(rosterToken =>
+      ({ action: 'confirm', eventId: '101', reviewToken, rosterToken })));
   }));
 
   await t.test('compares published or imported rosters, separates issues from matched pairs, and retries read-only', async () => {

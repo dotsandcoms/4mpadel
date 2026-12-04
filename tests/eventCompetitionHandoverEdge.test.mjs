@@ -11,6 +11,8 @@ const reviewToken = 'a'.repeat(64);
 const checkedAt = '2026-12-04T08:00:00Z';
 const reviewName = 'review_admin_event_competition_handover';
 const clearanceName = 'record_admin_competition_handover_clearance';
+const handoverRosterReviewName = 'review_admin_competition_handover_roster';
+const handoverRosterClearanceName = 'record_admin_competition_handover_roster_clearance';
 const confirmName = 'confirm_admin_event_competition_handover';
 const rosterSourceName = 'review_admin_event_roster_source';
 const rosterReviewName = 'review_admin_event_roster_reconciliation';
@@ -44,6 +46,8 @@ function makeFixture(overrides = {}) {
                     if (name === guestReviewName) return overrides.guestResult;
                     if (name === guestListName) return overrides.guestListResult;
                     if (name === savedGuestName) return overrides.savedGuestResult;
+                    if (name === handoverRosterReviewName) return overrides.handoverRosterResult;
+                    if (name === handoverRosterClearanceName) return overrides.handoverRosterClearance || { data: true };
                     assert.equal(name, clearanceName);
                     return overrides.clearanceResult || { data: true };
                 } };
@@ -64,7 +68,9 @@ function makeFixture(overrides = {}) {
                 },
             };
         },
-        readEvidence: async id => {
+        readEvidence: async (id, { signal, allowRegisteredRoster }) => {
+            assert.equal(signal instanceof AbortSignal, true);
+            assert.equal(allowRegisteredRoster, true);
             calls.push(['RankedIn', id]);
             if (overrides.sourceThrows) throw new Error('raw-private-source-error');
             return { ...(overrides.source || clear), ignored: 'raw-private-provider-data' };
@@ -94,8 +100,8 @@ function submit(handler, body, token = tokenFor()) {
     }));
 }
 
-function confirm(handler, token = reviewToken) {
-    return submit(handler, { action: 'confirm', eventId, reviewToken: token });
+function confirm(handler, token = reviewToken, rosterToken) {
+    return submit(handler, { action: 'confirm', eventId, reviewToken: token, rosterToken });
 }
 
 function reviewRoster(handler, token = tokenFor()) {
@@ -676,5 +682,114 @@ test('saved guest operations verify operator and source, and reject malformed or
         assert.equal(response.status, status);
         assert.deepEqual(await response.json(), { code });
         assert.equal(fixture.calls.some(([name]) => name.startsWith('RankedIn')), false);
+    }
+});
+
+const mirrorToken = '9'.repeat(64);
+const guestIdentityHash = '2'.repeat(64);
+const handoverRoster = { totalPeople: 4, classes: [{ classId, totalEntries: 2, entries: [
+    { entryId: '931', players: [rankedinPlayer(1), rankedinPlayer(2)], guestProof: null, guestIdentity: null },
+    { entryId: guestEntryId, players: [null, rankedinPlayer(3)], guestProof: officialGuest.sourceProof, guestIdentity: guestIdentityHash },
+] }] };
+const mirrorReview = { eventId, providerId, pairs: 2, reviewedGuests: 1, rosterToken: mirrorToken };
+const mirrorSource = { ...clear, roster: { ...handoverRoster, privateAudit: 'private-roster-audit',
+    classes: [{ ...handoverRoster.classes[0], privateClassContact: 'private@fixture.invalid', entries: [
+        handoverRoster.classes[0].entries[0], { ...handoverRoster.classes[0].entries[1], guestAlias: officialGuest.fakePlayerId },
+    ] }] } };
+const mirrorScope = { ...guestScope, p_checked_at: checkedAt, p_roster: handoverRoster };
+const mirrorMismatch = { code: '40001', hint: 'roster_mismatch', message: 'Private mismatch diagnostics' };
+
+test('a captured registered roster is compared privately and the reviewed guest proof reaches the dedicated clearance only', async () => {
+    const fixture = makeFixture({ source: mirrorSource, handoverRosterResult: { data: { ...mirrorReview, privateSource: mirrorSource } } });
+    const preview = await submit(fixture.handler, { action: 'review', eventId, roster: handoverRoster, providerId: '50' });
+    assert.equal(preview.status, 200);
+    const expected = { ...clear, roster: { pairs: 2, reviewedGuests: 1, rosterToken: mirrorToken } };
+    const review = await preview.json();
+    assert.deepEqual(review, { ...ready, sourceCheck: expected });
+    assert.doesNotMatch(JSON.stringify(review), /guestProof|guestIdentity|2{64}|F000003123|R00000000|private-roster-audit|@fixture/);
+    assert.deepEqual(fixture.calls, [
+        ['auth'], [reviewName, { p_event: eventId }], ['RankedIn', providerId], ['service client'],
+        [handoverRosterReviewName, mirrorScope],
+    ]);
+
+    const moved = await confirm(fixture.handler, review.reviewToken, review.sourceCheck.roster.rosterToken);
+    assert.equal(moved.status, 200);
+    assert.deepEqual(await moved.json(), { ...complete, sourceCheck: null });
+    assert.deepEqual(fixture.calls.slice(5), [
+        ['auth'], [reviewName, { p_event: eventId }], ['RankedIn', providerId], ['service client'],
+        [handoverRosterReviewName, mirrorScope],
+        [handoverRosterClearanceName, { ...mirrorScope, p_review_token: reviewToken, p_roster_token: mirrorToken }],
+        [confirmName, { p_event: eventId, p_review_token: reviewToken }],
+    ]);
+});
+
+test('new provider roster mismatch is explicit through review, clearance and final recheck', async () => {
+    for (const [options, operation, finalCall] of [
+        [{ handoverRosterResult: { error: mirrorMismatch } }, 'review', handoverRosterReviewName],
+        [{ handoverRosterResult: { error: mirrorMismatch } }, 'confirm', handoverRosterReviewName],
+        [{ handoverRosterResult: { data: mirrorReview }, handoverRosterClearance: { error: mirrorMismatch } }, 'confirm', handoverRosterClearanceName],
+        [{ handoverRosterResult: { data: mirrorReview }, receiptResult: { error: mirrorMismatch } }, 'confirm', confirmName],
+    ]) {
+        const fixture = makeFixture({ source: mirrorSource, ...options });
+        const response = operation === 'review' ? await submit(fixture.handler, { action: 'review', eventId })
+            : await confirm(fixture.handler, reviewToken, mirrorToken);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { ...ready, sourceCheck: { ...clear, state: 'blocked', reason: 'roster_mismatch' } });
+        assert.equal(fixture.calls.at(-1)[0], finalCall);
+        assert.equal(fixture.calls.some(([name]) => name === clearanceName), false);
+    }
+});
+
+test('confirmation rejects stale or missing mirrored-roster token and roster-presence changes before clearance', async () => {
+    for (const [options, bodyToken, last] of [
+        [{ source: mirrorSource, handoverRosterResult: { data: mirrorReview } }, '8'.repeat(64), handoverRosterReviewName],
+        [{ source: mirrorSource, handoverRosterResult: { data: mirrorReview } }, undefined, handoverRosterReviewName],
+        [{ source: clear }, mirrorToken, 'RankedIn'],
+    ]) {
+        const fixture = makeFixture(options);
+        const response = await confirm(fixture.handler, reviewToken, bodyToken);
+        assert.equal(response.status, 409);
+        assert.deepEqual(await response.json(), { code: 'review_changed' });
+        assert.equal(fixture.calls.at(-1)[0], last);
+    }
+    const malformed = makeFixture();
+    assert.equal((await confirm(malformed.handler, reviewToken, null)).status, 400);
+    assert.deepEqual(malformed.calls, []);
+});
+
+test('incomplete roster evidence never downgrades into an empty populated-roster clearance', async () => {
+    const invalidGuest = { ...handoverRoster, classes: [{ ...handoverRoster.classes[0], entries: [
+        handoverRoster.classes[0].entries[0], { ...handoverRoster.classes[0].entries[1], guestProof: null },
+    ] }] };
+    const invalidGuestIdentity = { ...handoverRoster, classes: [{ ...handoverRoster.classes[0], entries: [
+        handoverRoster.classes[0].entries[0], { ...handoverRoster.classes[0].entries[1], guestIdentity: null },
+    ] }] };
+    const invalidCanonicalIdentity = { ...handoverRoster, classes: [{ ...handoverRoster.classes[0], entries: [
+        { ...handoverRoster.classes[0].entries[0], guestIdentity: undefined }, handoverRoster.classes[0].entries[1],
+    ] }] };
+    const invalidCount = { ...handoverRoster, classes: [{ ...handoverRoster.classes[0], totalEntries: 3 }] };
+    for (const roster of [null, {}, invalidGuest, invalidGuestIdentity, invalidCanonicalIdentity, invalidCount,
+        { ...handoverRoster, totalPeople: 0 }]) {
+        const fixture = makeFixture({ source: { ...clear, roster } });
+        const response = await confirm(fixture.handler, reviewToken, mirrorToken);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { ...ready, sourceCheck: { ...clear, state: 'unavailable', reason: 'evidence_incomplete' } });
+        assert.deepEqual(fixture.calls, [['auth'], [reviewName, { p_event: eventId }], ['RankedIn', providerId]]);
+    }
+});
+
+test('populated-roster comparison still rechecks session authority and rejects foreign or stale receipts', async () => {
+    for (const [result, status, code] of [
+        [{ error: { code: '42501', message: 'Private session detail' } }, 403, 'not_authorized'],
+        [{ error: { code: '40001', message: 'Private local state changed' } }, 409, 'review_changed'],
+        [{ data: { ...mirrorReview, providerId: '31' } }, 503, 'handover_unavailable'],
+        [{ data: { ...mirrorReview, reviewedGuests: 0 } }, 503, 'handover_unavailable'],
+        [{ data: { ...mirrorReview, pairs: 1 } }, 503, 'handover_unavailable'],
+    ]) {
+        const fixture = makeFixture({ source: mirrorSource, handoverRosterResult: result });
+        const response = await confirm(fixture.handler, reviewToken, mirrorToken);
+        assert.equal(response.status, status);
+        assert.deepEqual(await response.json(), { code });
+        assert.equal(fixture.calls.at(-1)[0], handoverRosterReviewName);
     }
 });

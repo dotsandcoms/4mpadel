@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readRankedinHandoverEvidence } from '../supabase/functions/event-competition-handover/provider.mjs';
+import { readRankedinHandoverEvidence, readRankedinHandoverGuestEvidence } from '../supabase/functions/event-competition-handover/provider.mjs';
 
 const providerId = '76918';
 const classIds = ['183267', '183268'];
@@ -128,4 +128,166 @@ test('reports transport failures and malformed, stale or oversized bodies as una
   const report = await readRankedinHandoverEvidence(providerId, { fetcher, signal: AbortSignal.abort() });
   assert.equal(report.reason, 'source_unavailable');
   assert.equal(calls.length, 0);
+});
+
+const alice = 'R000000021';
+const bob = 'R000000022';
+const carol = 'R000000023';
+const dan = 'R000000024';
+const guest = 'F000000030';
+const [open, advanced] = classIds;
+const openEntry = '31';
+const advancedEntry = '32';
+const side = (RankedinId, Id) => ({ RankedinId, Id, HasAccepted: true, Name: 'Fixture private name', Contact: 'fixture@invalid' });
+const pair = (id, first, second) => ({ Participant: {
+  TournamentPlayerId: id, EventParticipantId: 0, FirstPlayer: first, SecondPlayer: second, DoublesPaidSum: 12,
+} });
+
+function populatedProvider({ rowsByClass = {
+  [open]: [pair(openEntry, side(alice, 211), side(bob, 212))],
+  [advanced]: [pair(advancedEntry, side(alice, 211), side(carol, 213))],
+}, totalPeople = 3, transform = (_route, _query, data) => Response.json(data), profiles = {} } = {}) {
+  const source = provider((route, query, data, calls) => {
+    if (route === 'GetInfoAsync') data.TournamentSidebarModel.TotalUniquePersonsInTournament = totalPeople;
+    if (route === 'GetPlayersForClassAsync') {
+      data.Participants = structuredClone(rowsByClass[query.tournamentClassId]);
+      data.TotalCount = data.Participants.length;
+      // The exact count attests the array including when a no-more alias is absent.
+      if (query.tournamentClassId === open) data.HasMore = false;
+    }
+    return transform(route, query, data, calls);
+  });
+  const reads = [];
+  const fetcher = async (url, options) => {
+    if (url.pathname !== '/v1/player/playerprofileinfoasync') return source.fetcher(url, options);
+    const rankedinId = url.searchParams.get('rankedinId');
+    assert.equal(url.hostname, 'api.rankedin.com');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(url.searchParams.get('language'), 'en');
+    reads.push(rankedinId);
+    return profiles[rankedinId] ? Response.json(profiles[rankedinId]) : new Response(null, { status: 404 });
+  };
+  return { fetcher, calls: source.calls, reads };
+}
+
+test('only the opt-in path carries complete exact registered pairs, including a player registered in two classes', async () => {
+  const { fetcher, calls, reads } = populatedProvider();
+  const previous = await readRankedinHandoverEvidence(providerId, { fetcher });
+  assert.equal(previous.state, 'blocked');
+  assert.equal(previous.reason, 'external_entries');
+  assert.equal(previous.roster, undefined);
+  assert.equal(calls.some(([route]) => route === 'GetPlayersForClassAsync'), false);
+
+  const report = await readRankedinHandoverEvidence(providerId, { fetcher, allowRegisteredRoster: true });
+  assert.equal(report.state, 'clear');
+  assert.deepEqual(report.roster, { totalPeople: 3, classes: [
+    { classId: open, totalEntries: 1, entries: [{ entryId: openEntry, players: [alice, bob], guestProof: null, guestIdentity: null }] },
+    { classId: advanced, totalEntries: 1, entries: [{ entryId: advancedEntry, players: [alice, carol], guestProof: null, guestIdentity: null }] },
+  ] });
+  assert.doesNotMatch(JSON.stringify(report), /DoublesPaidSum|Fixture private name|fixture@invalid|\[211,212\]/);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(calls.filter(([route]) => route === 'GetPlayersForClassAsync').map(([, query]) => query.tournamentClassId),
+    [open, advanced, open, advanced]);
+  assert.equal(calls.filter(([route]) => route === 'GetResultsAsync').length, 8);
+
+  const empty = provider();
+  const emptyReport = await readRankedinHandoverEvidence(providerId, { fetcher: empty.fetcher, allowRegisteredRoster: true });
+  assert.equal(emptyReport.state, 'clear');
+  assert.equal(emptyReport.roster, undefined);
+  assert.equal(empty.calls.filter(([route]) => route === 'GetPlayersForClassAsync').length, 2);
+});
+
+const guestPairs = { [open]: [pair(openEntry, side(guest, 230), side(alice, 211))], [advanced]: [] };
+const officialProfiles = {
+  [alice]: { IsFake: false, Id: 211, Header: { PlayerId: 211, RankedinId: alice } },
+  [guest]: { IsFake: true, Id: 230, Header: { PlayerId: 0, RankedinId: guest } },
+};
+
+test('retains the guest slot orientation and the exact same proof as dedicated owner review', async () => {
+  const { fetcher, reads } = populatedProvider({ rowsByClass: guestPairs, totalPeople: 2, profiles: officialProfiles });
+  const reviewedGuest = await readRankedinHandoverGuestEvidence(providerId, { classId: open, entryId: openEntry, fetcher });
+  const report = await readRankedinHandoverEvidence(providerId, { allowRegisteredRoster: true, fetcher });
+  assert.equal(report.state, 'clear');
+  const { guestIdentity } = report.roster.classes[0].entries[0];
+  assert.deepEqual(report.roster, { totalPeople: 2, classes: [
+    { classId: open, totalEntries: 1, entries: [{ entryId: openEntry, players: [null, alice], guestProof: reviewedGuest.sourceProof, guestIdentity }] },
+    { classId: advanced, totalEntries: 0, entries: [] },
+  ] });
+  assert.match(report.roster.classes[0].entries[0].guestProof, /^[a-f0-9]{64}$/);
+  assert.match(guestIdentity, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(report), /F000000030|Fixture private name|(?:"|:)(?:211|230)(?=[,}"])/);
+  assert.deepEqual(reads, [alice, guest, alice, guest]);
+});
+
+test('elides guest identifiers while allowing the same proved guest to enter a second class', async () => {
+  const { fetcher, reads } = populatedProvider({ rowsByClass: {
+    [open]: guestPairs[open],
+    [advanced]: [pair(advancedEntry, side(bob, 212), side(guest, 230))],
+  }, totalPeople: 3, profiles: { ...officialProfiles, [bob]: { IsFake: false, Id: 212, Header: { PlayerId: 212, RankedinId: bob } } } });
+  const report = await readRankedinHandoverEvidence(providerId, { allowRegisteredRoster: true, fetcher });
+  assert.equal(report.state, 'clear');
+  const [first, second] = report.roster.classes.map(division => division.entries[0]);
+  assert.deepEqual(second.players, [bob, null]);
+  assert.equal(first.guestIdentity, second.guestIdentity);
+  assert.notEqual(first.guestProof, second.guestProof);
+  assert.deepEqual(reads.sort(), [alice, bob, guest].sort());
+});
+
+test('fails closed if exact per-class coverage, membership or guest profile evidence is missing', async () => {
+  const variants = [
+    { transform: (route, _query, data) => {
+      if (route === 'GetPlayersForClassAsync') delete data.TotalCount;
+      return Response.json(data);
+    } },
+    { transform: (route, _query, data) => Response.json(route === 'GetPlayersForClassAsync' ? { ...data, HasNextPage: true } : data) },
+    { transform: (route, _query, data) => Response.json(route === 'GetPlayersForClassAsync'
+      ? { ...data, IsVisible: false } : data) },
+    { totalPeople: 4 },
+    { rowsByClass: { [open]: [pair(openEntry, side(alice, 211), null)], [advanced]: [] }, totalPeople: 2 },
+    { rowsByClass: { [open]: [pair(openEntry, side(alice, 211), side(bob, 211))], [advanced]: [] }, totalPeople: 2 },
+    { rowsByClass: { [open]: [pair(openEntry, side(alice, 211), side(bob, 212))],
+      [advanced]: [pair(advancedEntry, side(carol, 212), side(dan, 214))] }, totalPeople: 4 },
+    { rowsByClass: guestPairs, totalPeople: 2, profiles: { ...officialProfiles, [guest]: { ...officialProfiles[guest], Id: 999 } } },
+  ];
+  for (const scenario of variants) {
+    const { fetcher } = populatedProvider(scenario);
+    const report = await readRankedinHandoverEvidence(providerId, { allowRegisteredRoster: true, fetcher });
+    assert.equal(report.state, 'blocked');
+    assert.equal(report.reason, 'external_entries');
+    assert.equal(report.roster, undefined);
+  }
+});
+
+test('checks the whole exact roster again and detects draws, fixtures and rankings released after initial checks', async () => {
+  const cases = [
+    ['GetPlayersForClassAsync', 'external_entries', (data, query) => {
+      if (query.tournamentClassId === open) data.Participants[0] = pair(openEntry, side(dan, 214), side(alice, 211));
+    }],
+    ['GetInfoAsync', 'external_entries', data => { data.TournamentSidebarModel.TotalUniquePersonsInTournament = 3; }],
+    ['GetClassesAndDrawNamesAsync', 'draw_published', data => { data[0].IsPublished = true; }],
+    ['GetMatchesSectionAsync', 'schedule_exists', data => { data.IsSchedulePublished = true; }],
+    ['GetResultsAsync', 'results_exist', data => { data.Data = [{ Standing: 1 }]; }],
+  ];
+  for (const [target, reason, publish] of cases) {
+    const { fetcher, reads } = populatedProvider({ rowsByClass: guestPairs, totalPeople: 2, profiles: officialProfiles,
+      transform: (route, query, data, calls) => {
+        if (route === target && calls.filter(([name, earlierQuery]) => name === route
+          && JSON.stringify(earlierQuery) === JSON.stringify(query)).length > 1) publish(data, query);
+        return Response.json(data);
+      } });
+    const report = await readRankedinHandoverEvidence(providerId, { allowRegisteredRoster: true, fetcher });
+    assert.equal(report.state, 'blocked');
+    assert.equal(report.reason, reason);
+    assert.equal(report.roster, undefined);
+    assert.deepEqual(reads, [alice, guest]);
+  }
+
+  const earlyDraw = populatedProvider({ transform: (route, _query, data) => {
+    if (route === 'GetClassesAndDrawNamesAsync') data[0].TournamentDraws = [{}];
+    return Response.json(data);
+  } });
+  const refused = await readRankedinHandoverEvidence(providerId, { allowRegisteredRoster: true, fetcher: earlyDraw.fetcher });
+  assert.equal(refused.reason, 'draw_exists');
+  assert.equal(earlyDraw.calls.filter(([route]) => route === 'GetPlayersForClassAsync').length, 0);
 });

@@ -8,6 +8,11 @@ const reviewToken = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(
 const states = ['ready', 'blocked', 'complete', 'unlinked'];
 const sourceStates = ['clear', 'blocked', 'unavailable'];
 
+function validRosterReview(roster) {
+  return Number.isSafeInteger(roster?.pairs) && roster.pairs > 0 && Number.isSafeInteger(roster.reviewedGuests)
+    && roster.reviewedGuests >= 0 && roster.reviewedGuests <= roster.pairs && reviewToken(roster.rosterToken);
+}
+
 export const hasTournamentHandoverSource = event => event?.is_manual === true && !event._demo
   && !event.is_weekly && !event.series_id && !event.is_quick_event && !event.is_league;
 
@@ -38,6 +43,7 @@ function decodeHandover(data, event, { requireSource, approved } = {}) {
       || (requireSource && (data.state === 'ready' ? !check || !sourceStates.includes(check.state)
         || check.providerId !== data.providerId || !timestamp(check.checkedAt)
         || (check.state === 'clear' ? check.reason !== null : typeof check.reason !== 'string' || !/^[a-z_]{1,60}$/.test(check.reason))
+        || (check.roster != null && (check.state !== 'clear' || !validRosterReview(check.roster)))
         : check !== null))
       || (approved && (data.providerId !== approved.providerId || data.eventName !== approved.eventName || data.startDate !== approved.startDate
         || (data.state !== 'complete' && (data.state !== 'ready' || check?.state === 'clear' || data.reviewToken !== approved.reviewToken))))) {
@@ -67,12 +73,13 @@ async function callHandover({ client, event, expectedUserId, scopeId, isCurrent,
   signal?.throwIfAborted();
   if (!client.functions?.invoke) throw new CompetitionHandoverUnavailable();
   if (approved) onAttempt?.();
-  const body = approved ? { action: 'confirm', eventId, reviewToken: approved.reviewToken } : { action: 'review', eventId };
+  const body = approved ? { action: 'confirm', eventId, reviewToken: approved.reviewToken,
+    ...(approved.sourceCheck.roster && { rosterToken: approved.sourceCheck.roster.rosterToken }) } : { action: 'review', eventId };
   const { data, error } = await client.functions.invoke('event-competition-handover', { body, signal, timeout: 24_000 });
   if (!isCurrent()) throw new Error('The workspace changed. Open the Calendar record again.');
   const status = error?.context?.status;
   if (status === 401 || status === 403) throw new Error('A verified super-admin account is required.');
-  if (status === 409) throw new Error('This event changed after review.');
+  if (status === 409) throw new Error('This event or its roster changed after review.');
   if (error) throw new CompetitionHandoverUnavailable();
   return decodeHandover(data, event, { requireSource: true, approved });
 }
@@ -82,7 +89,8 @@ export const reviewCompetitionHandover = access => callHandover(access);
 export async function confirmCompetitionHandover({ review, ...access }) {
   if (review?.state !== 'ready' || review.sourceCheck?.state !== 'clear' || !reviewToken(review.reviewToken)
       || review.eventId !== String(access.event.id) || !canReviewCompetitionHandover(access.event)
-      || review.providerId !== calendarRankedinId(access.event) || review.sourceCheck.providerId !== review.providerId) {
+      || review.providerId !== calendarRankedinId(access.event) || review.sourceCheck.providerId !== review.providerId
+      || (review.sourceCheck.roster != null && !validRosterReview(review.sourceCheck.roster))) {
     throw new Error('Review the exact competition source before confirming the move.');
   }
   return callHandover({ ...access, approved: review });

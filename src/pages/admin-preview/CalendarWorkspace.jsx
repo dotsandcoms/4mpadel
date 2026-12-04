@@ -167,6 +167,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
     }} />}
   {sourceReview === 'roster' && canCompareRoster && <RosterReconciliationDialog key={`${event.id}:${activeRankedinId}:${session?.user?.id}:${scopeId}`}
     client={client} event={event} session={session} scopeId={scopeId} eventManagerHref={eventManagerHref}
+    onReviewHandover={canReviewHandover ? () => setSourceReview('handover') : undefined}
     onClose={() => setSourceReview(null)} />}
   </>;
 }

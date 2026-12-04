@@ -4,6 +4,7 @@ const maxDivisions = 24;
 const maxResultFeeds = 24;
 const maxRosterRows = 2000;
 const maxIdentityRows = 16;
+const maxGuestProfiles = 48;
 const requestConcurrency = 4;
 const checkTimeoutMs = 16_000;
 const identityTimeoutMs = 7_000;
@@ -149,18 +150,19 @@ function reportedPeople(summary) {
   return people;
 }
 
-async function readMetadata(get, providerId) {
+async function readMetadata(get, providerId, allowRegisteredRoster) {
   const { summary, standings } = await readTournamentContext(get, providerId);
   if (flag(standings.IsFinished)) block('results_exist');
   if (flag(standings.IsActive)) block('source_started');
   const start = sourceDate(summary.StartDate);
   if (start <= Date.now()) block('source_started');
-  if (reportedPeople(summary) > 0) block('external_entries');
+  const people = reportedPeople(summary);
+  if (people > 0 && allowRegisteredRoster !== true) block('external_entries');
   const divisions = rosterScope(summary, standings);
   const rankings = identifiedRows(standings.Rankings, maxResultFeeds);
   sameScope(rankings, identifiedRows(summary.Rankings, maxResultFeeds));
   if (divisions.size * Math.max(1, rankings.size) > maxResultFeeds) incomplete();
-  return { divisions, rankings, start };
+  return { divisions, rankings, start, people };
 }
 
 async function readPublicationState(get, providerId, divisions) {
@@ -214,35 +216,60 @@ async function readClassResults(get, providerId, classId, rankingId) {
   requireCompleteEmpty(result);
 }
 
+async function checkResultFeeds(get, providerId, divisions, rankings, { emptyRoster }) {
+  const rankingIds = rankings.size ? [...rankings.keys()] : ['0'];
+  const checks = [];
+  for (const [classId, division] of divisions) {
+    if (emptyRoster) checks.push(() => readClassRoster(get, providerId, classId, division));
+    for (const rankingId of rankingIds) checks.push(() => readClassResults(get, providerId, classId, rankingId));
+  }
+  for (let i = 0; i < checks.length; i += requestConcurrency) {
+    await Promise.all(checks.slice(i, i + requestConcurrency).map(check => check()));
+  }
+}
+
+async function checkRosterClassScope(get, providerId, divisions) {
+  const rosterClasses = identifiedRows(await get('GetPlayersTabAsync', { id: providerId, language: 'en' }), maxDivisions);
+  sameScope(divisions, rosterClasses);
+  for (const [classId, division] of divisions) {
+    verifyScope(division, providerId, classId);
+    verifyScope(rosterClasses.get(classId), providerId, classId);
+  }
+}
+
 /** Confirm public evidence for an exact tournament, with the provider read again at handover. */
-export async function readRankedinHandoverEvidence(providerId, { fetcher = fetch, signal } = {}) {
+export async function readRankedinHandoverEvidence(providerId, { fetcher = fetch, signal, allowRegisteredRoster = false } = {}) {
   const receipt = (state, reason, id = providerId) => ({ state, reason, providerId: id, checkedAt: new Date().toISOString() });
   if (typeof providerId !== 'string' || !exactId(providerId)) return receipt('unavailable', 'identity_unverified', null);
 
   try {
-    await withRankedinSource(fetcher, signal, async get => {
-      const { divisions, rankings, start } = await readMetadata(get, providerId);
+    const roster = await withRankedinSource(fetcher, signal, async get => {
+      const { divisions, rankings, start, people } = await readMetadata(get, providerId, allowRegisteredRoster);
       await readPublicationState(get, providerId, divisions);
-      const rosterClasses = identifiedRows(await get('GetPlayersTabAsync', { id: providerId, language: 'en' }), maxDivisions);
-      sameScope(divisions, rosterClasses);
-      const rankingIds = rankings.size ? [...rankings.keys()] : ['0'];
-      const checks = [];
-      for (const [classId, division] of divisions) {
-        checks.push(() => readClassRoster(get, providerId, classId, division));
-        for (const rankingId of rankingIds) checks.push(() => readClassResults(get, providerId, classId, rankingId));
-      }
-      for (let i = 0; i < checks.length; i += requestConcurrency) {
-        await Promise.all(checks.slice(i, i + requestConcurrency).map(check => check()));
-      }
-      const final = await readMetadata(get, providerId);
+      await checkRosterClassScope(get, providerId, divisions);
+      const populated = people > 0;
+      const expectedRoster = populated ? await readExactPopulatedRoster(get, providerId, divisions, people) : null;
+      await checkResultFeeds(get, providerId, divisions, rankings, { emptyRoster: !populated });
+      const guestProofs = populated ? await verifyPopulatedGuests(get, providerId, expectedRoster) : null;
+      const final = await readMetadata(get, providerId, allowRegisteredRoster);
       sameScope(divisions, final.divisions);
       sameScope(rankings, final.rankings);
+      if (final.people !== people) block('external_entries');
       if (final.start !== start || [...divisions].some(([id, row]) => final.divisions.get(id).ParticipantsType !== row.ParticipantsType)) {
         incomplete();
       }
+      if (populated) {
+        await checkRosterClassScope(get, providerId, final.divisions);
+        const finalRoster = await readExactPopulatedRoster(get, providerId, final.divisions, people);
+        if (populatedRosterFingerprint(providerId, finalRoster) !== populatedRosterFingerprint(providerId, expectedRoster)) {
+          block('external_entries');
+        }
+        await checkResultFeeds(get, providerId, final.divisions, rankings, { emptyRoster: false });
+      }
       await readPublicationState(get, providerId, divisions);
+      return populated ? projectPopulatedRoster(people, expectedRoster, guestProofs) : null;
     });
-    return receipt('clear', null);
+    return roster ? { ...receipt('clear', null), roster } : receipt('clear', null);
   } catch (error) {
     return error instanceof EvidenceIssue ? receipt(error.state, error.reason) : receipt('unavailable', 'source_unavailable');
   }
@@ -302,10 +329,11 @@ function normalizedRosterRow(source, providerId, classId) {
   const identityEligible = Boolean(exactId(team.TournamentPlayerId) || exactId(team.EventParticipantId))
     && ![source, team, ...sides].some(hiddenRosterRecord);
   const guestIds = [first.guestId, second.guestId];
-  const acceptedPair = sides.length === 2 && sides.every(side => side?.HasAccepted === true)
+  const exactPairShape = sides.length === 2
     && !first.registeredAliasConflict && !second.registeredAliasConflict && !(namedSlots && Object.hasOwn(team, 'Players'));
+  const acceptedPair = exactPairShape && sides.every(side => side?.HasAccepted === true);
   const acceptedGuests = acceptedPair ? [first.confirmedGuest, second.confirmedGuest] : [];
-  return { providerEntryId, playerA: first.id, playerB: second.id, issue, internalIds, identityEligible, guestIds, acceptedGuests };
+  return { providerEntryId, playerA: first.id, playerB: second.id, issue, internalIds, identityEligible, exactPairShape, guestIds, acceptedGuests };
 }
 
 function optionalRosterCount(payload) {
@@ -594,6 +622,115 @@ function guestProofInput(providerId, { slot, knownInternalId, missingSide, guest
     slot.knownProviderId, knownInternalId, guestId, slot.missingInternalId]);
 }
 
+function readPublicProfile(get, id) {
+  return get('../player/playerprofileinfoasync', { rankedinId: id, language: 'en' });
+}
+
+async function guestProfilesAgree(readProfile, { slot, guestId, knownInternalId }) {
+  const [known, fake] = await Promise.all([readProfile(slot.knownProviderId), readProfile(guestId)]);
+  return verifiedProfileInternalId(known, slot.knownProviderId) === knownInternalId
+    && verifiedGuestInternalId(fake, guestId) === slot.missingInternalId;
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function exactPopulatedClass(roster, providerId, classId) {
+  const snapshot = normalizedRosterDivision(roster, providerId, classId, '');
+  if (!snapshot.complete || !snapshot.classAcceptsIdentities) block('external_entries');
+  const guests = new Map(guestDivisionSlots(snapshot).map(entry => [entry.row, entry]));
+  const sourceRows = snapshot.division.rows.map(row => {
+    const guest = guests.get(row) ?? null;
+    const ordinaryPair = row.matchable && !row.guestIds.some(Boolean);
+    if (!row.providerEntryId || !row.identityEligible || !row.exactPairShape || !(ordinaryPair || guest)) {
+      block('external_entries');
+    }
+    return { entryId: row.providerEntryId, players: [row.playerA, row.playerB], internalIds: row.internalIds, guest };
+  });
+  return { classId, totalEntries: snapshot.division.reportedRows, sourceRows };
+}
+
+function requireConsistentPeople(classes, totalPeople) {
+  const people = new Set();
+  const byProviderId = new Map();
+  const byInternalId = new Map();
+  for (const { sourceRows } of classes) {
+    for (const { players, internalIds, guest } of sourceRows) {
+      for (const [index, player] of players.entries()) {
+        const id = player ?? guest?.guestId;
+        if (!id) block('external_entries');
+        people.add(id);
+        const internalId = internalIds[index];
+        if (!internalId) continue;
+        const identityKey = `${id[0]}:${internalId}`;
+        if (byProviderId.has(id) && byProviderId.get(id) !== internalId
+            || byInternalId.has(identityKey) && byInternalId.get(identityKey) !== id) block('external_entries');
+        byProviderId.set(id, internalId);
+        byInternalId.set(identityKey, id);
+      }
+    }
+  }
+  if (people.size !== totalPeople) block('external_entries');
+}
+
+async function readExactPopulatedRoster(get, providerId, divisions, totalPeople) {
+  const entries = [...divisions];
+  const classes = [];
+  let rowCount = 0;
+  for (let index = 0; index < entries.length; index += requestConcurrency) {
+    const batch = await Promise.all(entries.slice(index, index + requestConcurrency).map(async ([classId, division]) => {
+      const roster = await readClassRosterFeed(get, providerId, classId, division);
+      return exactPopulatedClass(roster, providerId, classId);
+    }));
+    rowCount += batch.reduce((count, item) => count + item.totalEntries, 0);
+    if (rowCount > maxRosterRows) block('external_entries');
+    classes.push(...batch);
+  }
+  requireConsistentPeople(classes, totalPeople);
+  classes.sort((left, right) => left.classId.localeCompare(right.classId));
+  for (const { sourceRows } of classes) sourceRows.sort((left, right) => left.entryId.localeCompare(right.entryId));
+  return classes;
+}
+
+function populatedRosterFingerprint(providerId, classes) {
+  return JSON.stringify(classes.map(({ classId, totalEntries, sourceRows }) => [classId, totalEntries,
+    sourceRows.map(({ entryId, players, internalIds, guest }) => [entryId, players, internalIds, guest ? guestProofInput(providerId, guest) : null]),
+  ]));
+}
+
+async function verifyPopulatedGuests(get, providerId, classes) {
+  const guests = classes.flatMap(({ sourceRows }) => sourceRows.flatMap(({ guest }) => guest ? [guest] : []));
+  const ids = new Set(guests.flatMap(guest => [guest.slot.knownProviderId, guest.guestId]));
+  if (ids.size > maxGuestProfiles) block('external_entries');
+  const profiles = new Map();
+  const readProfile = id => {
+    if (!profiles.has(id)) profiles.set(id, readPublicProfile(get, id));
+    return profiles.get(id);
+  };
+  const proofs = new Map();
+  const perBatch = Math.floor(requestConcurrency / 2);
+  for (let i = 0; i < guests.length; i += perBatch) {
+    await Promise.all(guests.slice(i, i + perBatch).map(async guest => {
+      if (!await guestProfilesAgree(readProfile, guest)) block('external_entries');
+      const guestProof = await sha256Hex(guestProofInput(providerId, guest));
+      const guestIdentity = await sha256Hex(JSON.stringify(['rankedin-guest-identity-v1', providerId, guest.guestId, guest.slot.missingInternalId]));
+      proofs.set(guest, { guestProof, guestIdentity });
+    }));
+  }
+  return proofs;
+}
+
+function projectPopulatedRoster(totalPeople, classes, guestProofs) {
+  return { totalPeople, classes: classes.map(({ classId, totalEntries, sourceRows }) => ({ classId, totalEntries,
+    entries: sourceRows.map(({ entryId, players, guest }) => {
+      const proof = guest ? guestProofs.get(guest) : { guestProof: null, guestIdentity: null };
+      return { entryId, players, guestProof: proof.guestProof, guestIdentity: proof.guestIdentity };
+    }),
+  })) };
+}
+
 /** Fresh public proof for one exact provider guest slot. The guest identifiers stay in the source layer. */
 export async function readRankedinHandoverGuestEvidence(providerId, { classId, entryId, fetcher = fetch, signal } = {}) {
   if ([providerId, classId, entryId].some(id => typeof id !== 'string' || !exactId(id))) return null;
@@ -601,18 +738,13 @@ export async function readRankedinHandoverGuestEvidence(providerId, { classId, e
     return await withRankedinSource(fetcher, signal, async get => {
       const guest = await readScopedGuest(get, providerId, classId, entryId);
       if (!guest) return null;
-      const { slot, guestId, knownInternalId } = guest;
-      const profile = id => get('../player/playerprofileinfoasync', { rankedinId: id, language: 'en' });
-      const [known, fake] = await Promise.all([profile(slot.knownProviderId), profile(guestId)]);
-      if (verifiedProfileInternalId(known, slot.knownProviderId) !== knownInternalId
-          || verifiedGuestInternalId(fake, guestId) !== slot.missingInternalId) return null;
+      if (!await guestProfilesAgree(id => readPublicProfile(get, id), guest)) return null;
 
       const proof = guestProofInput(providerId, guest);
       const latest = await readScopedGuest(get, providerId, classId, entryId);
       if (!latest || guestProofInput(providerId, latest) !== proof) return null;
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(proof));
-      const sourceProof = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-      return { providerId, classId, entryId, knownProviderId: slot.knownProviderId, sourceProof, checkedAt: new Date().toISOString() };
+      return { providerId, classId, entryId, knownProviderId: guest.slot.knownProviderId, sourceProof: await sha256Hex(proof),
+        checkedAt: new Date().toISOString() };
     });
   } catch {
     return null;

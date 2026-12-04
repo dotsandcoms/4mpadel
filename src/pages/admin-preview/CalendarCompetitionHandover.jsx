@@ -7,6 +7,7 @@ import './EventPaymentDialog.css';
 
 const handoverDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
 const eventDay = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeZone: 'UTC' });
+const rosterCount = new Intl.NumberFormat('en-ZA');
 const sourceReasons = {
   draw_published: 'RankedIn already has a published draw for this tournament.',
   draw_exists: 'RankedIn already has a draw set up for this tournament.',
@@ -14,6 +15,7 @@ const sourceReasons = {
   results_exist: 'RankedIn already has results for this tournament.',
   source_started: 'The linked RankedIn tournament has started.',
   external_entries: 'RankedIn has registrations that need to be reconciled before the tournament moves.',
+  roster_mismatch: 'The RankedIn roster has entries that need a matching 4M pair or a reviewed guest link.',
   identity_unverified: '4M could not verify the exact linked RankedIn tournament.',
   source_unavailable: 'RankedIn could not be reached. Check again when the source is available.',
   evidence_incomplete: 'RankedIn returned incomplete draw, schedule, results or registration information.',
@@ -25,6 +27,9 @@ function CheckedCompetitionSource({ check, afterConfirmation }) {
   return <section className="cw-division" aria-label="Live RankedIn check">
     <h3>Live RankedIn check</h3>
     <p role="status"><strong>{label}</strong> · <time dateTime={check.checkedAt}>{handoverDate.format(new Date(check.checkedAt))} SAST</time></p>
+    {check.roster && <p><strong>{rosterCount.format(check.roster.pairs)} RankedIn {check.roster.pairs === 1 ? 'pair' : 'pairs'} verified in 4M</strong>
+      {check.roster.reviewedGuests > 0 && <> · {rosterCount.format(check.roster.reviewedGuests)} reviewed guest {check.roster.reviewedGuests === 1 ? 'link' : 'links'}</>}
+    </p>}
     {!clear && <p>{afterConfirmation && '4M checked RankedIn again before moving the tournament. '}{sourceReasons[check.reason] || '4M needs a complete check of the linked RankedIn tournament.'}</p>}
     <a className="ap-secondary cw-handover-link" href={buildRankedinTournamentUrl(check.providerId)} target="_blank" rel="noreferrer">
       <span>Open RankedIn event #{check.providerId}</span> <ExternalLink size={15} aria-hidden="true" />
@@ -111,7 +116,7 @@ export default function CalendarCompetitionHandover({ client, event, session, sc
       {(loadError || error) && <p role="alert">{loadError || error}</p>}
       <footer>
         <button type="button" className="ap-secondary" disabled={busy} onClick={close}>{complete ? 'Done' : 'Back to source'}</button>
-        {onCompareRoster && current?.sourceCheck?.reason === 'external_entries' && <button type="button" className="ap-secondary"
+        {onCompareRoster && ['external_entries', 'roster_mismatch'].includes(current?.sourceCheck?.reason) && <button type="button" className="ap-secondary"
           disabled={busy} onClick={onCompareRoster}>Compare rosters</button>}
         {canRetry && <button type="button" className="ap-secondary" onClick={retry}>Review again</button>}
         {ready && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>{busy ? 'Moving to 4M…' : 'Confirm move to 4M'}</button>}

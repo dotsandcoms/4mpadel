@@ -1,0 +1,296 @@
+\set ON_ERROR_STOP on
+set client_min_messages=warning;
+do $$begin
+  if current_database()<>'fourm_admin_event_competition_handover_roster_test'
+    or exists(select from pg_namespace where nspname in ('auth','private'))
+    or exists(select from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public') then
+    raise exception 'Use the empty disposable fourm_admin_event_competition_handover_roster_test database.';
+  end if;
+  if not exists(select from pg_roles where rolname='anon') then create role anon; end if;
+  if not exists(select from pg_roles where rolname='authenticated') then create role authenticated; end if;
+  if not exists(select from pg_roles where rolname='service_role') then create role service_role; end if;
+end $$;
+
+create extension dblink;
+create schema auth;
+create schema private;
+create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('fixture.actor',true),'')::uuid$$;
+create function auth.email() returns text language sql stable as $$select current_setting('fixture.email',true)$$;
+create function auth.jwt() returns jsonb language sql stable as $$
+  select jsonb_build_object('session_id',current_setting('fixture.session',true))
+$$;
+create table auth.users(id uuid primary key,email text,deleted_at timestamptz,banned_until timestamptz,is_anonymous boolean);
+create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id),not_after timestamptz);
+insert into auth.users(id,email) values
+  ('93000000-0000-4000-8000-000000000001','platform-a@fixture.invalid'),
+  ('93000000-0000-4000-8000-000000000002','platform-b@fixture.invalid'),
+  ('93000000-0000-4000-8000-000000000003','host@fixture.invalid'),
+  ('93000000-0000-4000-8000-000000000004','expired-platform@fixture.invalid');
+insert into auth.sessions values
+  ('94000000-0000-4000-8000-000000000001','93000000-0000-4000-8000-000000000001',null),
+  ('94000000-0000-4000-8000-000000000002','93000000-0000-4000-8000-000000000002',null),
+  ('94000000-0000-4000-8000-000000000003','93000000-0000-4000-8000-000000000003',null),
+  ('94000000-0000-4000-8000-000000000004','93000000-0000-4000-8000-000000000004',now()-interval '1 minute'),
+  ('94000000-0000-4000-8000-000000000011','93000000-0000-4000-8000-000000000001',null);
+create function private.permission_actor_active() returns boolean language sql stable as $$
+  select exists(select from auth.users u join auth.sessions s on s.user_id=u.id where u.id=auth.uid()
+    and u.email=auth.email() and s.id::text=auth.jwt()->>'session_id' and (s.not_after is null or s.not_after>now())
+    and u.deleted_at is null and (u.banned_until is null or u.banned_until<now()) and not coalesce(u.is_anonymous,false))
+$$;
+create function public.is_super_admin(p_email text) returns boolean language sql immutable as $$
+  select p_email in ('platform-a@fixture.invalid','platform-b@fixture.invalid','expired-platform@fixture.invalid')
+$$;
+create function private.public_fixture_timestamp(p_value text) returns timestamptz language sql immutable strict
+as $$select p_value::timestamptz$$;
+
+create table public.calendar (
+  id bigint primary key,event_name text not null default 'Fixture Open',slug text,
+  is_manual boolean default true,is_quick_event boolean default false,is_weekly boolean default false,is_league boolean default false,
+  rankedin_id text,rankedin_url text,description text,organiser_email text,entry_fee numeric,registration_closes_at timestamptz,
+  start_date date default (now() at time zone 'Africa/Johannesburg')::date+6,end_date date default (now() at time zone 'Africa/Johannesburg')::date+7,
+  event_status text default 'active',is_visible boolean default true,cancelled_at timestamptz,
+  sanction_status text default 'approved',registration_access text default 'public'
+);
+create table public.tournament_divisions(id uuid primary key default gen_random_uuid(),event_id bigint not null references public.calendar(id),
+  is_active boolean default true,cancelled_at timestamptz,rankedin_class_id text,name text);
+create table public.draws(id uuid primary key default gen_random_uuid(),event_id bigint,division_id uuid,format text,status text);
+create table public.tournament_confirmations(event_id bigint,division_id uuid,configuration jsonb);
+create table public.draw_player_reviews(event_id bigint,division_id uuid,state jsonb);
+create table public.players(id bigint primary key,name text,email text,approved boolean,account_type text,rankedin_id text);
+create table public.event_registrations(id uuid primary key,event_id bigint,division_id uuid,email text,partner_email text,partner_name text,
+  status text,is_test boolean,created_at timestamptz default now(),payment_status text default 'pending');
+create table public.payments(event_id bigint,amount numeric,receipt text);
+create table public.rankedin_results_cache(id uuid default gen_random_uuid(),event_id bigint primary key references public.calendar(id),
+  rankedin_id varchar(255),classes jsonb,winners jsonb,has_draw boolean,has_results boolean,upcoming_matches jsonb,
+  last_synced_at timestamptz,created_at timestamptz,updated_at timestamptz);
+create table public.rankedin_cache(id bigint generated always as identity,url text primary key,payload jsonb,
+  created_at timestamptz,updated_at timestamptz);
+alter table public.rankedin_results_cache enable row level security;
+create policy public_read on public.rankedin_results_cache for select to anon,authenticated using (true);
+create policy service_write on public.rankedin_results_cache for all to service_role using (true) with check (true);
+grant select on public.rankedin_results_cache to anon,authenticated;
+grant select,insert,update on public.rankedin_results_cache to service_role;
+grant select,insert,update on public.calendar to authenticated,service_role;
+
+\ir ../supabase/migrations/20261123114507_rankedin_history_archive.sql
+\ir ../supabase/migrations/20261202170000_admin_event_migration_sources.sql
+\ir ../supabase/migrations/20261203080809_event_competition_handover.sql
+\ir ../supabase/migrations/20261204051529_public_event_competition_handover_batch.sql
+
+insert into public.calendar(id,event_name,slug) values(31,'Previously handed over','previously-handed-over');
+insert into private.event_competition_handovers(event_id,provider_id,original_rankedin_id,event_name,event_slug,
+  start_date,handed_over_by,review_token)
+select 31,'7031','7031',event_name,slug,start_date,'93000000-0000-4000-8000-000000000001',repeat('f',64)
+from public.calendar where id=31;
+\ir ../supabase/migrations/20261204054611_require_live_rankedin_event_handover_clearance.sql
+\ir ../supabase/migrations/20261204055800_review_exact_rankedin_roster_reconciliation.sql
+\ir ../supabase/migrations/20261204062753_review_rankedin_roster_guest_decisions.sql
+\ir ../supabase/migrations/20261204064512_handover_verified_populated_rankedin_rosters.sql
+
+insert into public.calendar(id,event_name,slug,rankedin_id) values
+  (1,'Populated fixture','populated-fixture','8001'),(2,'Empty compatibility','empty-compatibility','8002');
+insert into public.tournament_divisions(id,event_id,rankedin_class_id,name) values
+  ('a0000000-0000-4000-8000-000000000001',1,'501','Open'),
+  ('a0000000-0000-4000-8000-000000000002',1,'502','Mixed'),
+  ('a0000000-0000-4000-8000-000000000003',1,'503','Local division'),
+  ('a0000000-0000-4000-8000-000000000004',2,'601','Empty compatibility');
+insert into public.players
+select i,'Player '||i,'player'||i||'@fixture.invalid',true,'player','R'||lpad(i::text,9,'0')
+from generate_series(1,10) i;
+insert into public.event_registrations(id,event_id,division_id,email,partner_email,partner_name,status,is_test)
+select ('b0000000-0000-4000-8000-'||lpad(r.id::text,12,'0'))::uuid,r.event_id,
+  ('a0000000-0000-4000-8000-00000000000'||r.division)::uuid,' PLAYER'||r.owner||'@fixture.invalid ',
+  'player'||r.partner||'@fixture.invalid',case when r.partner is not null then 'Fixture partner '||r.partner end,r.status,r.is_test
+from (values
+  (1,1,1,1,2,'registered',false),(2,1,1,2,1,'registered',false),(3,1,1,2,null,'registered',false),
+  (4,1,1,3,4,'registered',false),(5,1,2,4,5,'registered',false),
+  (6,1,1,6,7,'registered',false),(7,1,3,8,9,'registered',false),(8,2,4,1,2,'registered',false),
+  (9,1,1,1,10,'withdrawn',false),(10,1,1,2,10,'registered',true)
+) r(id,event_id,division,owner,partner,status,is_test);
+insert into public.payments values(1,285.75,'synthetic-populated'),(2,430.75,'synthetic-empty');
+create temporary table original_registrations as select * from public.event_registrations;
+create temporary table original_players as select * from public.players;
+create temporary table original_payments as select * from public.payments;
+create temporary table original_event as select to_jsonb(c)-array['rankedin_id','rankedin_url'] data from public.calendar c where c.id=1;
+
+create function pg_temp.actor_id(p_index integer default 1) returns uuid language sql immutable as $$
+  select ('93000000-0000-4000-8000-'||lpad(p_index::text,12,'0'))::uuid
+$$;
+create function pg_temp.session_id(p_index integer default 1) returns uuid language sql immutable as $$
+  select ('94000000-0000-4000-8000-'||lpad(p_index::text,12,'0'))::uuid
+$$;
+create function pg_temp.roster(p_reverse boolean default false) returns jsonb language sql immutable as $$
+  select case when p_reverse then
+    '{"totalPeople":6,"classes":[{"classId":"502","totalEntries":1,"entries":[{"entryId":"201","players":["R000000004","R000000005"],"guestProof":null,"guestIdentity":null}]},
+      {"classId":"501","totalEntries":2,"entries":[{"entryId":"102","players":[null,"R000000003"],"guestProof":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","guestIdentity":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},
+      {"entryId":"101","players":["R000000002","R000000001"],"guestProof":null,"guestIdentity":null}]}]}'::jsonb
+  else
+    '{"totalPeople":6,"classes":[{"classId":"501","totalEntries":2,"entries":[{"entryId":"101","players":["R000000002","R000000001"],"guestProof":null,"guestIdentity":null},
+      {"entryId":"102","players":[null,"R000000003"],"guestProof":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","guestIdentity":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}]},
+      {"classId":"502","totalEntries":1,"entries":[{"entryId":"201","players":["R000000004","R000000005"],"guestProof":null,"guestIdentity":null}]}]}'::jsonb end
+$$;
+create function pg_temp.roster_review(p_roster jsonb,p_event bigint default 1,p_provider text default '8001',p_actor integer default 1,
+  p_session integer default 1,p_checked timestamptz default clock_timestamp()) returns jsonb language sql as $$
+  select public.review_admin_competition_handover_roster(p_event,pg_temp.actor_id(p_actor),pg_temp.session_id(p_session),p_provider,p_checked,p_roster)
+$$;
+create function pg_temp.record_clearance(p_roster jsonb,p_roster_token text,p_event bigint default 1,p_provider text default '8001',
+  p_checked timestamptz default clock_timestamp()) returns boolean language sql as $$
+  select public.record_admin_competition_handover_roster_clearance(p_event,pg_temp.actor_id(),pg_temp.session_id(),p_provider,p_checked,
+    current_setting('fixture.event_'||p_event),p_roster_token,p_roster)
+$$;
+create function pg_temp.guest(p_class text,p_entry text,p_known text,p_proof text,p_action text default 'review',p_token text default null)
+returns jsonb language sql as $$
+  select public.review_admin_event_roster_guest(1,pg_temp.actor_id(),pg_temp.session_id(),'8001',p_class,p_entry,p_known,p_proof,
+    clock_timestamp(),p_action,p_token,case when p_action<>'review' then 'original_event_record' end,
+    case when p_action<>'review' then 'Fixture record '||p_entry end)
+$$;
+create function pg_temp.expect_error(p_sql text,p_state text,p_hint text default null) returns void language plpgsql as $$
+declare hint text;
+begin
+  begin execute p_sql;
+  exception when others then
+    get stacked diagnostics hint=pg_exception_hint;
+    if sqlstate=p_state and (p_hint is null or hint=p_hint) then return; end if;
+    raise;
+  end;
+  raise exception 'Expected % from %',p_state,p_sql;
+end $$;
+
+do $$declare role_name text;
+begin
+  foreach role_name in array array['anon','authenticated','service_role'] loop
+    assert has_function_privilege(role_name,'public.review_admin_competition_handover_roster(bigint,uuid,uuid,text,timestamptz,jsonb)',
+      'execute')=(role_name='service_role');
+    assert has_function_privilege(role_name,'public.record_admin_competition_handover_roster_clearance(bigint,uuid,uuid,text,timestamptz,text,text,jsonb)',
+      'execute')=(role_name='service_role');
+    assert not has_function_privilege(role_name,'private.admin_competition_handover_roster_state(bigint,uuid,uuid,text,jsonb)','execute');
+    assert not has_table_privilege(role_name,'private.event_competition_handover_clearances','SELECT,INSERT,UPDATE,DELETE');
+  end loop;
+end $$;
+
+set role authenticated;
+select set_config('fixture.actor',pg_temp.actor_id()::text,false);
+select set_config('fixture.session',pg_temp.session_id()::text,false);
+set fixture.email='platform-a@fixture.invalid';
+select set_config('fixture.event_1',public.review_admin_event_competition_handover(1)->>'reviewToken',false);
+select set_config('fixture.event_2',public.review_admin_event_competition_handover(2)->>'reviewToken',false);
+select pg_temp.expect_error($q$select pg_temp.roster_review(pg_temp.roster())$q$,'42501');
+select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))$q$,'40001');
+do $$begin assert public.confirm_admin_event_competition_handover(31,repeat('f',64))->>'state'='complete'; end $$;
+reset role;
+
+set role service_role;
+select pg_temp.expect_error($q$select pg_temp.roster_review(pg_temp.roster())$q$,'40001','roster_mismatch');
+do $$declare reviewed jsonb; changed jsonb; added_class jsonb;
+begin
+  assert pg_temp.guest('501','102','R000000003',repeat('b',64),'link',
+    pg_temp.guest('501','102','R000000003',repeat('b',64))->>'reviewToken')->>'state'='linked';
+  assert pg_temp.guest('503','301','R000000008',repeat('c',64),'link',
+    pg_temp.guest('503','301','R000000008',repeat('c',64))->>'reviewToken')->>'state'='linked';
+  reviewed:=pg_temp.roster_review(pg_temp.roster());
+  assert reviewed-'rosterToken'='{"eventId":"1","providerId":"8001","pairs":3,"reviewedGuests":1}'::jsonb;
+  assert (reviewed->>'rosterToken') ~ '^[a-f0-9]{64}$';
+  assert pg_temp.roster_review(pg_temp.roster(true))=reviewed;
+  assert pg_temp.roster_review(pg_temp.roster(),p_actor=>2,p_session=>2)->>'rosterToken'<>reviewed->>'rosterToken';
+  assert pg_temp.roster_review(pg_temp.roster(),p_actor=>1,p_session=>11)->>'rosterToken'<>reviewed->>'rosterToken';
+  perform set_config('fixture.roster',reviewed->>'rosterToken',false);
+  added_class:=jsonb_build_object('classId','503','totalEntries',1,'entries',jsonb_build_array(jsonb_build_object('entryId','301',
+    'players',jsonb_build_array('R000000008',null),'guestProof',repeat('c',64),'guestIdentity',repeat('f',64))));
+  changed:=jsonb_build_object('totalPeople',8,'classes',(pg_temp.roster()->'classes')||jsonb_build_array(added_class));
+  assert pg_temp.roster_review(changed)->>'reviewedGuests'='2';
+  changed:=jsonb_set(jsonb_set(changed,'{classes,2,entries,0,guestIdentity}',to_jsonb(repeat('e',64))),'{totalPeople}','7');
+  perform pg_temp.expect_error(format('select pg_temp.roster_review(%L)',changed),'40001','roster_mismatch');
+  changed:=jsonb_set(jsonb_set(pg_temp.roster(),'{classes,0,totalEntries}','3'),'{classes,0,entries}',(pg_temp.roster()#>'{classes,0,entries}')||
+    '[{"entryId":"103","players":["R000000003","R000000004"],"guestProof":null,"guestIdentity":null}]'::jsonb);
+  changed:=jsonb_set(changed,'{totalPeople}','6');
+  perform pg_temp.expect_error(format('select pg_temp.roster_review(%L)',changed),'40001','roster_mismatch');
+end $$;
+select pg_temp.expect_error($q$select pg_temp.roster_review(pg_temp.roster(),p_actor=>3,p_session=>3)$q$,'42501');
+select pg_temp.expect_error($q$select pg_temp.roster_review(pg_temp.roster(),p_session=>2)$q$,'42501');
+select pg_temp.expect_error($q$select pg_temp.roster_review(pg_temp.roster(),p_provider=>'8002')$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.roster_review(pg_temp.roster(),p_checked=>clock_timestamp()-interval '2 minutes')$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.roster_review(pg_temp.roster(),p_checked=>clock_timestamp()+interval '6 seconds')$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.roster_review(jsonb_set(pg_temp.roster(),'{totalPeople}','5'))$q$,'40001','roster_mismatch');
+select pg_temp.expect_error($q$select pg_temp.roster_review(jsonb_set(pg_temp.roster(),'{classes,1,classId}','"507"'))$q$,'40001','roster_mismatch');
+select pg_temp.expect_error($q$select pg_temp.roster_review(jsonb_set(pg_temp.roster(),'{classes,0,entries,0,players,1}','"R000000007"'))$q$,'40001','roster_mismatch');
+select pg_temp.expect_error($q$select pg_temp.roster_review(jsonb_set(pg_temp.roster(),'{classes,0,entries,0,entryId}','"102"'))$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.roster_review(jsonb_set(pg_temp.roster(),'{classes,0,entries,1,guestIdentity}','null'))$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.record_clearance(pg_temp.roster(),repeat('f',64))$q$,'40001');
+do $$begin assert pg_temp.record_clearance(pg_temp.roster(true),current_setting('fixture.roster')); end $$;
+reset role;
+
+update public.event_registrations set partner_name='Different local binding' where id='b0000000-0000-4000-8000-000000000001';
+set role service_role;
+select pg_temp.expect_error($q$select pg_temp.record_clearance(pg_temp.roster(),current_setting('fixture.roster'))$q$,'40001');
+reset role;
+set role authenticated;
+select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))$q$,'40001');
+reset role;
+update public.event_registrations set partner_name='Fixture partner 2' where id='b0000000-0000-4000-8000-000000000001';
+
+set role service_role;
+do $$begin
+  assert pg_temp.guest('501','102','R000000003',repeat('b',64),'revoke',
+    pg_temp.guest('501','102','R000000003',repeat('b',64))->>'reviewToken')->>'state'='ready';
+end $$;
+reset role;
+set role authenticated;
+select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))$q$,'40001','roster_mismatch');
+reset role;
+set role service_role;
+do $$declare reviewed jsonb; empty_scope jsonb; same_checked timestamptz:=clock_timestamp();
+begin
+  assert pg_temp.guest('501','102','R000000003',repeat('b',64),'link',
+    pg_temp.guest('501','102','R000000003',repeat('b',64))->>'reviewToken')->>'state'='linked';
+  reviewed:=pg_temp.roster_review(pg_temp.roster());
+  assert reviewed->>'rosterToken'<>current_setting('fixture.roster');
+  assert pg_temp.record_clearance(pg_temp.roster(),reviewed->>'rosterToken');
+  perform set_config('fixture.roster',reviewed->>'rosterToken',false);
+  empty_scope:='{"totalPeople":2,"classes":[{"classId":"601","totalEntries":1,"entries":[{"entryId":"1",
+    "players":["R000000001","R000000002"],"guestProof":null,"guestIdentity":null}]}]}'::jsonb;
+  assert pg_temp.record_clearance(empty_scope,pg_temp.roster_review(empty_scope,2,'8002')->>'rosterToken',2,'8002',same_checked);
+  assert public.record_admin_competition_handover_clearance(2,pg_temp.actor_id(),pg_temp.session_id(),current_setting('fixture.event_2'),'8002',same_checked);
+end $$;
+reset role;
+do $$begin
+  assert (select roster is null and roster_token is null from private.event_competition_handover_clearances where event_id=2);
+  assert (select roster is not null and roster_token=current_setting('fixture.roster') from private.event_competition_handover_clearances where event_id=1);
+  assert not exists(select from private.event_competition_handovers where event_id=1);
+end $$;
+
+select dblink_connect('handover_roster_writer',format('dbname=%L user=%L port=%L host=%L',current_database(),current_user,
+  current_setting('port'),trim(split_part(current_setting('unix_socket_directories'),',',1))));
+select dblink_exec('handover_roster_writer','begin');
+select dblink_exec('handover_roster_writer',$$update public.event_registrations set partner_name='Competing update'
+  where id='b0000000-0000-4000-8000-000000000001'$$);
+set role authenticated;
+select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))$q$,'40001');
+reset role;
+select dblink_exec('handover_roster_writer','rollback');
+select dblink_disconnect('handover_roster_writer');
+
+set role authenticated;
+do $$declare receipt jsonb;
+begin
+  assert public.confirm_admin_event_competition_handover(2,current_setting('fixture.event_2'))->>'state'='complete';
+  receipt:=public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'));
+  assert receipt->>'state'='complete' and receipt->>'providerId'='8001';
+  assert public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))=receipt;
+end $$;
+reset role;
+set role service_role;
+do $$begin assert pg_temp.record_clearance(pg_temp.roster(),current_setting('fixture.roster')); end $$;
+reset role;
+
+do $$begin
+  assert (select rankedin_id is null and rankedin_url is null from public.calendar where id=1);
+  assert (select to_jsonb(c)-array['rankedin_id','rankedin_url'] from public.calendar c where id=1)=(select data from original_event);
+  assert not exists(select from private.event_competition_handover_clearances where event_id in (1,2));
+  assert not exists((select * from public.event_registrations except select * from original_registrations)
+    union all (select * from original_registrations except select * from public.event_registrations));
+  assert not exists((select * from public.players except select * from original_players)
+    union all (select * from original_players except select * from public.players));
+  assert not exists((select * from public.payments except select * from original_payments)
+    union all (select * from original_payments except select * from public.payments));
+end $$;
+select 'Populated RankedIn roster reviewed and rechecked atomically before handover' as result;
