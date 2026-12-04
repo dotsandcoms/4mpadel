@@ -8,7 +8,7 @@ const scopes = {
 
 export const canScheduleNativeMatch = match => Boolean(match?.entry_one_id && match.entry_two_id && activeMatchStatuses.includes(match.status));
 export const canEditNativeMatchTiming = match => canScheduleNativeMatch(match) && ['pending', 'scheduled'].includes(match.status)
-  && !match.winner_entry_id && !match.score_sets?.length;
+  && !match.winner_entry_id && !match.result_type && !match.result_summary && !match.score_sets?.length;
 
 export function nativeCourtDateInput(iso) {
   const time = Date.parse(iso);
@@ -65,7 +65,7 @@ function matchTiming(match, form, start, playDays) {
   return fields;
 }
 
-export function planNativeMatchSchedule(matches, playDays, mode, form) {
+export function planNativeMatchSchedule(matches, playDays, mode, form, { host = false } = {}) {
   const court = courtInput(form.court);
   const start = parseTime(form.start, 'scheduled start');
   if (mode === 'individual') {
@@ -73,6 +73,16 @@ export function planNativeMatchSchedule(matches, playDays, mode, form) {
     if (!canScheduleNativeMatch(match)) throw new Error('This match is unavailable for court setup.');
     const fields = matchTiming(match, form, start, playDays);
     if (court !== (match.court_name ?? null)) fields.court_name = court;
+    if (host) {
+      if (!canEditNativeMatchTiming(match)) throw new Error('Match timing is locked once play starts or a score is recorded.');
+      if (match.scheduled_start && (!start || !court)) throw new Error('Keep a court and start time for this booked match.');
+      if ('scheduled_start' in fields || 'scheduled_end' in fields || court && 'court_name' in fields) {
+        const end = 'scheduled_end' in fields ? fields.scheduled_end : match.scheduled_end;
+        if (!start || !end || !/^Court [1-9][0-9]*$/.test(court || '')) {
+          throw new Error('Choose a court number and a start time with a match duration.');
+        }
+      }
+    }
     return rowHasChanged(match, fields) ? [{ match, fields }] : [];
   }
 

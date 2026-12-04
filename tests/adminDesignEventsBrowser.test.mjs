@@ -14,6 +14,7 @@ const awardReviewRpc = 'review_admin_native_ranking_awards';
 const awardConfirmRpc = 'confirm_admin_native_ranking_awards';
 const awardScope = { p_event:'11', p_division:'51', p_draw:'draw-a' };
 const firstAwardToken = '90000000-aaaa-4aaa-8aaa-000000000001';
+const matchTimingRpc = 'native_save_reviewed_match_schedule';
 let browser;
 
 before(async () => {
@@ -339,10 +340,20 @@ before(async () => {
                     }
                     if (name==='admin_organisation_host_builder') {
                         if ((window.kind==='host-native' || window.kind==='host-draw-complete'
-                            || window.kind.startsWith('host-plate-') || window.kind.startsWith('host-main-result-')) && !window.hostPlatesRevoked) {
+                            || window.kind.startsWith('host-plate-') || window.kind.startsWith('host-main-result-')
+                            || window.kind.startsWith('host-court-')) && !window.hostPlatesRevoked && !window.hostTimingRevoked) {
                             return {data:{organisation:{id:'org-a',status:'approved'},event_id:11}};
                         }
                         return {error:{message:'Current owner or admin access to the host organisation is required.'}};
+                    }
+                    if (name==='native_save_reviewed_match_schedule') {
+                        const organisationId=window.kind.startsWith('host-court-')?'org-a':null;
+                        if (args.p_organisation_id!==organisationId || args.p_event_id!==11 || args.p_draw_id!=='draw-a' ||
+                            args.p_match_id!=='match-tm-1' || args.p_expected_draw!=='draw-v1' || args.p_expected_match!=='match-v1') {
+                            return {error:{message:'The reviewed scope or timing changed.'}};
+                        }
+                        return {data:{eventId:11,drawId:'draw-a',matchId:window.hostTimingWrongReceipt?'other-match':'match-tm-1',
+                            updatedAt:'2035-01-01T00:02:00+00:00',needsSchedulePublication:window.kind==='host-court-owner'}};
                     }
                     if (name==='native_manage_organisation_draw') {
                         let status=args.p_action==='complete'?'completed':'in_progress';
@@ -480,6 +491,11 @@ before(async () => {
                                 {matchId:match.id,side:2,entryId:match.entry_two_id}]),scheduleNeedsReview:true}};
                     }
                     if (name==='tm_host_schedule') {
+                        if (window.kind.startsWith('host-court-') && args.p_organisation==='org-a' && args.p_event===11 && args.p_action==='snapshot') {
+                            if (window.kind==='host-court-snapshot-unavailable') return {error:{message:'The timetable could not be loaded'}};
+                            return {data:{hostSchedule:true,organisationId:'org-a',event,divisions:[division],
+                                playDays:[{play_date:'2035-01-21',is_active:true,match_duration_minutes:45}]}};
+                        }
                         if (!hostTournament.hostSchedule) return {error:{code:'PGRST202',message:'Host schedule is not installed'}};
                         if (args.p_organisation!=='org-a' || String(args.p_event)!=='505' || window.hostScheduleRevoked)
                             return {error:{code:'42501',message:'Current owner or admin access is required'}};
@@ -630,6 +646,9 @@ before(async () => {
                     if (table==='event_registrations' && window.kind.startsWith('payment-')) rows=[paid];
                     if (table==='payments' && window.kind.startsWith('payment-')) rows=[window.kind==='payment-stale' ? {...receipt, payment_method:'cash'} : receipt];
                     if (table==='draw_matches') rows=window.kind.startsWith('court-bulk') ? courtMatches : [nativeMatch];
+                    if (window.kind==='host-court-clear-unbooked' && table==='draw_matches') {
+                        rows=[{...savedTiming,status:'pending',court_name:null,scheduled_start:null,scheduled_end:null}];
+                    }
                     if (window.kind.startsWith('court-timing-')) {
                         if (table==='draws' && window.courtTimingConflict) rows.push(secondNativeDraw);
                         if (table==='draw_matches') {
@@ -1093,10 +1112,10 @@ before(async () => {
                     ? {...event, rankedin_id:'75314', rankedin_url:'https://www.rankedin.com/en/tournament/75314'} : event} divisions={[division]}
                     draws={[kind==='public-draw-live'?nativeDraw:{...nativeDraw,status:'draft'},otherNativeDraw]}
                     registrationCount={()=>4} onDrawDetails={()=>{}} />;
-                if (['host-plate-enable-route','host-plate-score-silver'].includes(kind) || kind.startsWith('host-main-result-')) return <LiveEventCommandCentre event={event} divisions={[division]}
-                    registrations={[]} activity={[]} payments={[]} draws={[{...nativeDraw,status:'completed'}]} go={()=>{}}
+                if (['host-plate-enable-route','host-plate-score-silver','host-court-owner'].includes(kind) || kind.startsWith('host-main-result-')) return <LiveEventCommandCentre event={event} divisions={[division]}
+                    registrations={[]} activity={[]} payments={[]} draws={[kind==='host-court-owner'?nativeDraw:{...nativeDraw,status:'completed'}]} go={()=>{}}
                     canOperateHostDraw client={client} session={session} scopeId="org:org-a" initialTab="draws" />;
-                if (kind==='native-draw' || kind.startsWith('special-') || kind.startsWith('court-') || kind.startsWith('host-') || ['draw-complete','draw-ranking'].includes(kind)) return <NativeDrawOperationsDialog client={client} session={session} event={['host-foreign','host-plate-foreign'].includes(kind)?other:kind==='court-timing-no-default'?{...event,start_date:'2035-01-20'}:event}
+                if (kind==='native-draw' || kind.startsWith('special-') || kind.startsWith('court-') || kind.startsWith('host-') || ['draw-complete','draw-ranking'].includes(kind)) return <NativeDrawOperationsDialog client={client} session={session} event={['host-foreign','host-plate-foreign','host-court-foreign'].includes(kind)?other:kind==='court-timing-no-default'?{...event,start_date:'2035-01-20'}:event}
                     scopeId={kind.startsWith('host-')||['court-tenant','special-enable-silver-tenant'].includes(kind)?'org:org-a':'all'} onClose={()=>window.calls.push(['closed'])} />;
                 if (kind.startsWith('rankedin-')) return <MemoryRouter><CalendarWorkspace session={session} client={client}
                   scope={{id:'all'}} permissions={{role:'super_admin'}} scopeId="all" canManageEvents /></MemoryRouter>;
@@ -2553,20 +2572,25 @@ test('per-match court setup saves only the reviewed fixture and preserves a star
         await clickText(page, 'Back');
         assert.equal(await page.$eval(courtInput, input => input.value), 'Court 3');
         await clickText(page, 'Review court changes');
-        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
+        assert.deepEqual(await matchTimingWrites(page), []);
         await clickText(page, 'Confirm draw action');
         await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === 'Match court setup saved.', { polling: 50 });
-        const update = await page.evaluate(() => window.calls.find(call => call[0] === 'update'));
-        assert.deepEqual(update[2], {id:'match-tm-1',draw_id:'draw-a',status:'scheduled',updated_at:'match-v1'});
-        assert.equal(update[3].court_name, 'Court 3');
-        assert.equal(update[3].scheduled_start, undefined);
+        assert.deepEqual(await matchTimingWrites(page), [[matchTimingRpc, platformMatchTiming({court_name:'Court 3'})]]);
     } finally { await page.close(); }
 });
 
-async function openMatchCourtSetup(page) {
+const matchTimingWrites = page => page.evaluate(rpc => window.calls.filter(([name]) => name === rpc || name === 'update'), matchTimingRpc);
+const platformMatchTiming = changes => ({p_organisation_id:null,p_event_id:11,p_draw_id:'draw-a',p_expected_draw:'draw-v1',
+    p_match_id:'match-tm-1',p_expected_match:'match-v1',p_changes:changes});
+
+async function selectNativeFinal(page) {
     await page.waitForFunction(() => [...document.querySelectorAll('dialog label')].some(label => label.textContent.startsWith('Match')), { polling: 50 });
     await page.evaluate(() => [...document.querySelectorAll('dialog label')].find(label => label.textContent.startsWith('Match')).querySelector('button').click());
     await clickText(page, 'Final · First Pair vs Second Pair', '[role=option]');
+}
+
+async function openMatchCourtSetup(page) {
+    await selectNativeFinal(page);
     await clickText(page, 'Match court setup');
 }
 
@@ -2591,18 +2615,89 @@ test('individual timing review saves the exact duration, earliest start and deri
         await clickText(page, 'Review court changes');
         const review = await page.$eval('.ap-native-court-review', node => node.textContent);
         assert.match(review, /14:30 SAST.*Scheduled end 2035-01-21 15:45 SAST.*75 minutes.*Earliest start 2035-01-21 14:30 SAST/);
-        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
+        assert.deepEqual(await matchTimingWrites(page), []);
         await clickText(page, 'Confirm draw action');
         await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === 'Match court setup saved.', { polling: 50 });
-        const updates = await page.evaluate(() => window.calls.filter(call => call[0] === 'update'));
-        assert.equal(updates.length, 1);
-        const [, table, filters, { updated_at: updatedAt, ...fields }] = updates[0];
-        assert.equal(table, 'draw_matches');
-        assert.deepEqual(filters, {id:'match-tm-1',draw_id:'draw-a',status:'scheduled',updated_at:'match-v1'});
-        assert.ok(updatedAt);
-        assert.deepEqual(fields, {scheduled_start:'2035-01-21T12:30:00.000Z', scheduled_end:'2035-01-21T13:45:00.000Z',
-            match_duration_minutes:75, not_before:'2035-01-21T12:30:00.000Z'});
+        assert.deepEqual(await matchTimingWrites(page), [[matchTimingRpc, platformMatchTiming({
+            scheduled_start:'2035-01-21T12:30:00.000Z', scheduled_end:'2035-01-21T13:45:00.000Z',
+            match_duration_minutes:75, not_before:'2035-01-21T12:30:00.000Z',
+        })]]);
     } finally { await page.close(); }
+});
+
+test('an organisation owner reviews the exact match timing in Event Manager and confirms a scoped receipt', async () => {
+    const page = await open('host-court-owner');
+    try {
+        await clickText(page, 'Manage native draw');
+        await openMatchCourtSetup(page);
+        assert.doesNotMatch(await page.$eval('dialog', dialog => dialog.textContent), /Bulk court setup/);
+        await enterMatchTiming(page, 'Scheduled start (SAST)', '');
+        await clickText(page, 'Review court changes');
+        assert.match(await page.$eval('.ap-native-court-setup [role=alert]', node => node.textContent), /Keep a court and start time/);
+        await enterMatchTiming(page, 'Scheduled start (SAST)', '2035-01-21T15:00');
+        await enterMatchTiming(page, 'Earliest start (SAST)', '2035-01-21T14:30');
+        await clickText(page, 'Review court changes');
+        assert.match(await page.$eval('.ap-native-court-review', node => node.textContent), /Court 1 · 2035-01-21 15:00 SAST.*Scheduled end 2035-01-21 15:45 SAST.*Earliest start 2035-01-21 14:30 SAST/);
+        assert.deepEqual(await matchTimingWrites(page), []);
+        await clickText(page, 'Confirm draw action');
+        await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent.includes('Open Schedule, rebuild the draft and publish it'), { polling: 50 });
+        assert.deepEqual(await matchTimingWrites(page), [[matchTimingRpc, {...platformMatchTiming({
+            scheduled_start:'2035-01-21T13:00:00.000Z', scheduled_end:'2035-01-21T13:45:00.000Z', not_before:'2035-01-21T12:30:00.000Z',
+        }),p_organisation_id:'org-a'}]]);
+    } finally { await page.close(); }
+});
+
+test('an organisation host can clear overrides for an unbooked match', async () => {
+    const page = await open('host-court-clear-unbooked');
+    try {
+        await openMatchCourtSetup(page);
+        await enterMatchTiming(page, 'Match duration (minutes)', '');
+        await enterMatchTiming(page, 'Earliest start (SAST)', '');
+        await clickText(page, 'Review court changes');
+        await clickText(page, 'Confirm draw action');
+        await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === 'Match court setup saved.', { polling: 50 });
+        assert.deepEqual(await matchTimingWrites(page), [[matchTimingRpc, {...platformMatchTiming({
+            match_duration_minutes:null, not_before:null,
+        }),p_organisation_id:'org-a'}]]);
+    } finally { await page.close(); }
+});
+
+test('an unavailable organisation timetable leaves match scoring available', async () => {
+    const page = await open('host-court-snapshot-unavailable');
+    try {
+        await selectNativeFinal(page);
+        assert.match(await page.$eval('dialog [role=status]', node => node.textContent), /Match timing is unavailable/);
+        assert.doesNotMatch(await page.$eval('dialog', dialog => dialog.textContent), /Match court setup/);
+        await clickText(page, 'Mark match live');
+        assert.equal(await page.$eval('dialog h3', heading => heading.textContent), 'Mark match live');
+        assert.deepEqual(await matchTimingWrites(page), []);
+    } finally { await page.close(); }
+});
+
+test('organisation match timing requires current host access and a matching receipt', async () => {
+    for (const [kind, signal, message, writes] of [
+        ['host-court-revoked', 'hostTimingRevoked', 'host organisation is required', 0],
+        ['host-court-wrong-receipt', 'hostTimingWrongReceipt', 'Could not verify the reviewed match timing change', 1],
+    ]) {
+        const page = await open(kind);
+        try {
+            await openMatchCourtSetup(page);
+            await enterMatchTiming(page, 'Match duration (minutes)', '75');
+            await clickText(page, 'Review court changes');
+            await page.evaluate(signal => { window[signal] = true; }, signal);
+            await clickText(page, 'Confirm draw action');
+            await page.waitForFunction(message => document.querySelector('dialog [role=alert]')?.textContent.includes(message), { polling: 50 }, message);
+            const requests = await matchTimingWrites(page);
+            assert.equal(requests.length, writes);
+            assert.ok(requests.every(([name]) => name === matchTimingRpc));
+        } finally { await page.close(); }
+    }
+    const foreign = await open('host-court-foreign');
+    try {
+        await foreign.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('no longer available'), { polling: 50 });
+        assert.doesNotMatch(await foreign.$eval('dialog', dialog => dialog.textContent), /Match court setup/);
+        assert.deepEqual(await matchTimingWrites(foreign), []);
+    } finally { await foreign.close(); }
 });
 
 test('moving a custom-duration match keeps its length and rechecks later bookings before saving', async () => {
@@ -2615,7 +2710,7 @@ test('moving a custom-duration match keeps its length and rechecks later booking
         await page.evaluate(() => { window.courtTimingConflict = true; });
         await clickText(page, 'Confirm draw action');
         await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('overlap on Court 1'), { polling: 50 });
-        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
+        assert.deepEqual(await matchTimingWrites(page), []);
     } finally { await page.close(); }
 });
 
@@ -2629,9 +2724,9 @@ test('clearing individual timing uses the play-day duration and keeps the existi
         assert.match(await page.$eval('.ap-native-court-review', node => node.textContent), /Scheduled end 2035-01-21 15:45 SAST.*Use the play-day duration.*Earliest start cleared/);
         await clickText(page, 'Confirm draw action');
         await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === 'Match court setup saved.', { polling: 50 });
-        const { updated_at: updatedAt, ...fields } = await page.evaluate(() => window.calls.find(call => call[0] === 'update')[3]);
-        assert.ok(updatedAt);
-        assert.deepEqual(fields, { scheduled_end:'2035-01-21T13:45:00.000Z', match_duration_minutes:null, not_before:null });
+        assert.deepEqual(await matchTimingWrites(page), [[matchTimingRpc, platformMatchTiming({
+            scheduled_end:'2035-01-21T13:45:00.000Z', match_duration_minutes:null, not_before:null,
+        })]]);
     } finally { await page.close(); }
 });
 
@@ -2642,17 +2737,28 @@ test('clearing a duration with no play-day default leaves the booked match uncha
         await enterMatchTiming(page, 'Match duration (minutes)', '');
         await clickText(page, 'Review court changes');
         await page.waitForFunction(() => document.querySelector('.ap-native-court-setup [role=alert]')?.textContent.includes('Set a default match duration'), { polling: 50 });
-        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
+        assert.deepEqual(await matchTimingWrites(page), []);
     } finally { await page.close(); }
 });
 
-test('live fixtures keep their timing fields locked', async () => {
+test('live fixtures keep their timing locked and preserve the platform court-label edit', async () => {
     const page = await open('court-timing-live');
     try {
         await openMatchCourtSetup(page);
         assert.equal(await page.$eval('.ap-native-court-setup input[type=datetime-local]', input => input.disabled), true);
         assert.equal(await page.$('.ap-native-court-setup input[type=number]'), null);
-        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
+        await enterMatchTiming(page, 'Court name', 'Centre Court');
+        await clickText(page, 'Review court changes');
+        await clickText(page, 'Confirm draw action');
+        await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === 'Match court setup saved.', { polling: 50 });
+        const writes = await matchTimingWrites(page);
+        assert.equal(writes.length, 1);
+        const [method, table, filters, { updated_at: updatedAt, ...fields }] = writes[0];
+        assert.equal(method, 'update');
+        assert.equal(table, 'draw_matches');
+        assert.deepEqual(filters, {id:'match-tm-1',draw_id:'draw-a',status:'in_progress',updated_at:'match-v1'});
+        assert.ok(updatedAt);
+        assert.deepEqual(fields, {court_name:'Centre Court'});
     } finally { await page.close(); }
 });
 
@@ -2665,7 +2771,7 @@ test('a fixture that starts after timing review cannot be rescheduled', async ()
         await page.evaluate(() => { window.courtTimingStarted = true; });
         await clickText(page, 'Confirm draw action');
         await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('timing is locked'), { polling: 50 });
-        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
+        assert.deepEqual(await matchTimingWrites(page), []);
     } finally { await page.close(); }
 });
 

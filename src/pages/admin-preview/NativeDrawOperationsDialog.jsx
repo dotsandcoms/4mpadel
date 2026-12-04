@@ -186,7 +186,9 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
             client={client} event={event} draw={selected.draw} session={session} scopeId={scopeId}
             overrides={rankingOverrides} setOverrides={setRankingOverrides} onReview={setReview}
           /> : <button type="button" className="ap-secondary" onClick={() => setRankingOpen(true)}>Review ranking points</button>)}
-          {platform && canScheduleNativeDraw(selected.draw) && <NativeDrawCourtSetup key={drawId + ':' + matchId} match={match} snapshot={selected} previousReview={courtReview} onReview={setReview} />}
+          {selected.courtSetupAvailable && <NativeDrawCourtSetup key={drawId + ':' + matchId} match={match} snapshot={selected}
+            previousReview={courtReview} onReview={setReview} allowBulk={platform} />}
+          {selected.courtSetupUnavailable && <p role="status">Match timing is unavailable on this connection.</p>}
           {platform && (selected.announcements ? <section className="ap-draw-announcements">
             <h3>Public announcements</h3>
             {selected.announcements.length > 0 && <ul>{selected.announcements.map(item => <li key={item.id}>

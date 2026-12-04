@@ -5,13 +5,14 @@ import { canEditNativeMatchTiming, canScheduleNativeMatch, nativeCourtDateInput,
 const bulkInitial = { scope: 'missing', court: '', start: '', intervalMinutes: 60, overwriteCourts: false, overwriteTimes: false };
 const bulkScopes = { missing: 'Missing a court or time', group: 'Group matches', elimination: 'Elimination and placement', all: 'All playable matches' };
 
-export default function NativeDrawCourtSetup({ match, snapshot, previousReview, onReview }) {
+export default function NativeDrawCourtSetup({ match, snapshot, previousReview, onReview, allowBulk }) {
   const [mode, setMode] = useState(previousReview?.mode || null);
   const [draft, setDraft] = useState(previousReview?.form || null);
   const [error, setError] = useState('');
   const playable = snapshot.matches.some(canScheduleNativeMatch);
   const editTiming = mode === 'individual' && canEditNativeMatchTiming(match);
-  if (!playable) return null;
+  const canEditMatch = allowBulk ? canScheduleNativeMatch(match) : canEditNativeMatchTiming(match);
+  if (!playable || !allowBulk && !canEditMatch) return null;
 
   const enter = nextMode => {
     setMode(nextMode);
@@ -26,7 +27,7 @@ export default function NativeDrawCourtSetup({ match, snapshot, previousReview, 
   const change = (field, value) => setDraft(current => ({ ...current, [field]: value }));
   const review = () => {
     try {
-      const plan = planNativeMatchSchedule(snapshot.matches, snapshot.playDays, mode, draft);
+      const plan = planNativeMatchSchedule(snapshot.matches, snapshot.playDays, mode, draft, { host: !allowBulk });
       if (!plan.length) throw new Error('No matches need the selected changes.');
       setError('');
       onReview({
@@ -39,8 +40,8 @@ export default function NativeDrawCourtSetup({ match, snapshot, previousReview, 
 
   return <section className="ap-native-court-setup" aria-label="Court setup">
     <div className="ap-modal-actions">
-      {canScheduleNativeMatch(match) && <button type="button" className="ap-secondary" onClick={() => enter('individual')}>Match court setup</button>}
-      <button type="button" className="ap-secondary" onClick={() => enter('bulk')}>Bulk court setup</button>
+      {canEditMatch && <button type="button" className="ap-secondary" onClick={() => enter('individual')}>Match court setup</button>}
+      {allowBulk && <button type="button" className="ap-secondary" onClick={() => enter('bulk')}>Bulk court setup</button>}
     </div>
     {draft && <>
       {mode === 'bulk' && <label>Matches to update<SearchableDropdown value={draft.scope} onChange={event => change('scope', event.target.value)}>
