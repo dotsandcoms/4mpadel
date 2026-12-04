@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
-import { isNativePlayerFixture, loadProfileMatchSources, nativePlayerFixtureHref, profileFixtureDateLabel, profileFixtureStatusLabel } from '../utils/playerProfileMatchSources.js';
+import { isNativePlayerFixture, loadProfileMatchSources, nativePlayerFixtureHref, nativePlayerResultHref, profileFixtureDateLabel, profileFixtureStatusLabel } from '../utils/playerProfileMatchSources.js';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import usePublishedPlayerRankings from '../hooks/usePublishedPlayerRankings';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
@@ -57,9 +57,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                     };
 
                     const { upcoming, history, events, upcomingUnavailable } = await loadProfileMatchSources({
-                        client: supabase, playerId: player.id, rankedinId: player.rankedin_id,
+                        client: supabase, playerId: player.player_id_text ?? player.id, rankedinId: player.rankedin_id,
                         getPlayerMatches, getPlayerEvents: getPlayerEventsAsync, signal: controller.signal,
-                        onArchive: matches => setMatchHistory({ upcoming: [], history: matches, archived: true }),
+                        onPastPreview: ({ matches, archived }) => setMatchHistory({ upcoming: [], history: [...matches].sort((a, b) => parseDate(b.Info?.Date) - parseDate(a.Info?.Date)), archived }),
                     });
                     if (controller.signal.aborted) return;
 
@@ -117,7 +117,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
             fetchMatches();
         } else setLoadingMatches(false);
         return () => controller.abort();
-    }, [player?.id, player?.rankedin_id, activeTab, matchRefresh, getPlayerMatches, getPlayerEventsAsync]);
+    }, [player?.id, player?.player_id_text, player?.rankedin_id, activeTab, matchRefresh, getPlayerMatches, getPlayerEventsAsync]);
 
     const tabs = [
         { id: 'info', label: 'Info' },
@@ -593,7 +593,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                 </button>
                                             </div>
 
-                                            {loadingMatches && (matchViewTab === 'upcoming' || !matchHistory.archived) ? (
+                                            {loadingMatches && (matchViewTab === 'upcoming' || (!matchHistory.archived && !matchHistory.history.length)) ? (
                                                 <div className="flex justify-center py-8">
                                                     <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-padel-green"></div>
                                                 </div>
@@ -608,8 +608,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                         (matchViewTab === 'upcoming' ? matchHistory.upcoming : matchHistory.history).map((match, idx) => {
                                                             const info = match.Info || {};
                                                             const fixtureHref = nativePlayerFixtureHref(match);
+                                                            const resultHref = nativePlayerResultHref(match);
                                                             return (
-                                                                <div key={idx} className="bg-white/5 border border-white/10 rounded-2xl p-4">
+                                                                <div key={match.MatchId || idx} className="bg-white/5 border border-white/10 rounded-2xl p-4">
                                                                     <div className="flex justify-between items-start mb-2">
                                                                         <div className="text-[10px] text-gray-400 font-bold uppercase">{profileFixtureDateLabel(match)}</div>
                                                                         <div className="text-[10px] font-black text-padel-green uppercase tracking-widest text-right truncate max-w-[120px] sm:max-w-[150px]">{info.EventName}</div>
@@ -642,12 +643,16 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                                     {matchViewTab === 'past' && match.Score?.Score && match.Score.Score.length > 0 && (
                                                                         <div className="mt-3 pt-3 border-t border-white/5 flex justify-center gap-2">
                                                                             {match.Score.Score.map((set, sIdx) => (
-                                                                                <div key={sIdx} className="text-[11px] font-black bg-white/10 px-2 py-0.5 rounded text-white border border-white/10">
+                                                                                <div key={sIdx} title={match.Score.IsSummary ? 'Result' : `Set ${sIdx + 1}`} className="text-[11px] font-black bg-white/10 px-2 py-0.5 rounded text-white border border-white/10">
                                                                                     {set.Score1}-{set.Score2}
                                                                                 </div>
                                                                             ))}
                                                                         </div>
                                                                     )}
+                                                                    {resultHref && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2 text-xs">
+                                                                        <span className="text-gray-300">{[info.IsWinner ? 'Victory' : 'Defeat', info.NativeDivisionName, info.NativeRoundLabel, info.NativeRetired && 'Retirement'].filter(Boolean).join(' · ')}</span>
+                                                                        <a href={resultHref} className="font-bold text-padel-green underline">View result</a>
+                                                                    </div>}
                                                                 </div>
                                                             );
                                                         })

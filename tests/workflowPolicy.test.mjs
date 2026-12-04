@@ -24,7 +24,8 @@ test('app-only changes skip web; shared API clients always validate all consumer
 test('native helpers imported by the web are included and trigger both build checks', () => {
   const included = readFileSync(path.join(root, '.vercelignore'), 'utf8').split(/\r?\n/);
   const files = execFileSync('git', ['grep', '-hoE', `mobile/src/lib/[^'" ]+\\.(js|ts)['"]`, '--', 'src', 'api'], { cwd: root, encoding: 'utf8' });
-  for (const file of new Set(files.trim().split('\n').map(match => match.slice(0, -1)))) {
+  const indirectWinnerInputs = ['mobile/src/lib/native-event-winners.ts', 'mobile/src/lib/query-result.ts'];
+  for (const file of new Set([...files.trim().split('\n').map(match => match.slice(0, -1)), ...indirectWinnerInputs])) {
     assert.deepEqual(classifyPaths([file]), { web: true, mobile: true, backend: false, workflow: true }, file);
     assert.equal(skipWebBuild([file]), false);
     assert.ok(included.includes(`!${file}`));

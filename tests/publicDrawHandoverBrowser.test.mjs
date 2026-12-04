@@ -5,6 +5,7 @@ import puppeteer from 'puppeteer';
 
 const uuid = suffix => `30000000-0000-4000-8000-${String(suffix).padStart(12, '0')}`;
 const drawId = uuid(1), matchId = uuid(2), divisionId = uuid(3);
+const exactEventId = '9007199254740993';
 
 test('public event pages and full draw links follow a tournament handover', async t => {
     const bundle = await build({ stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
@@ -37,15 +38,16 @@ test('public event pages and full draw links follow a tournament handover', asyn
                 export const useRankedin=()=>client;
             ` };
             return { contents: `
-                const { phase, drawId, matchId, divisionId } = window.fixture;
-                const moved = { id:470, slug:'moved-open', event_name:'Moved Open', is_manual:true, is_visible:true,
+                const { phase, path, drawId, matchId, divisionId, exactEventId } = window.fixture;
+                const eventId = path.startsWith('/native-draws/'+exactEventId) ? exactEventId : 470;
+                const moved = { id:Number(eventId), event_id_text:String(eventId), slug:'moved-open', event_name:'Moved Open', is_manual:true, is_visible:true,
                     rankedin_id:null, rankedin_url:null, registration_access:'public', start_date:'2099-05-01', end_date:'2099-05-02' };
                 const historical = { id:471, slug:'historical-open', event_name:'Historical Open', is_manual:false, is_visible:true,
                     rankedin_id:'70008', start_date:'2001-02-01', end_date:'2001-02-02' };
                 const match = { id:matchId, draw_id:drawId, stage:'knockout', round_number:1, round_label:'Final', bracket_position:1, status:'completed',
                     entry_one_id:'native-a', entry_two_id:'native-b', winner_entry_id:'native-a', scheduled_start:'2099-05-01T09:00:00Z', court_name:'Court 4' };
-                const mockTables = { calendar:[moved,historical], tournament_divisions:[{ id:divisionId, event_id:470, name:'Native Open', is_active:true }],
-                    draws:[{ id:drawId, event_id:470, division_id:divisionId, draw_kind:'main', format:'knockout', status:phase, tournament_divisions:{name:'Native Open'} },
+                const mockTables = { calendar:[moved,historical], tournament_divisions:[{ id:divisionId, event_id:eventId, name:'Native Open', is_active:true }],
+                    draws:[{ id:drawId, event_id:eventId, division_id:divisionId, draw_kind:'main', format:'knockout', status:phase, tournament_divisions:{name:'Native Open'} },
                         { id:'foreign', event_id:999, status:'completed', tournament_divisions:{name:'Foreign Open'} }],
                     draw_entries:[{ id:'native-a', draw_id:drawId, player_one_name:'Native Winner', team_name:'Native Winner' }, { id:'native-b', draw_id:drawId, player_one_name:'Native Opponent', team_name:'Native Opponent' }],
                     draw_matches:[match], draw_match_sets:[{ id:'set-one', match_id:matchId, set_number:1, entry_one_games:6, entry_two_games:3 }],
@@ -61,7 +63,7 @@ test('public event pages and full draw links follow a tournament handover', asyn
                     from(table) {
                         let rows = mockTables[table] || [];
                         window.dbReads.push(table);
-                        const query={select(){return query;}, eq(key,value){rows=rows.filter(row=>String(row[key])===String(value));return query;},
+                        const query={select(){return query;}, eq(key,value){rows=rows.filter(row=>String(table==='calendar'&&key==='id' ? row.event_id_text??row.id : row[key])===String(value));return query;},
                             in(key,values){rows=rows.filter(row=>values.includes(row[key]));return query;},
                             ilike(key,value){rows=rows.filter(row=>String(row[key]||'').toLowerCase().includes(value.replaceAll('%','').toLowerCase()));return query;},
                             neq(){return query;},or(){return query;}, gt(){return query;},gte(){return query;},order(){return query;},limit(){return query;},is(){return query;}, abortSignal(){return query;},
@@ -97,7 +99,7 @@ test('public event pages and full draw links follow a tournament handover', asyn
             page.on('request', request => request.url() === 'http://handover.fixture.invalid/'
                 ? request.respond({ contentType: 'text/html', body: '<main id="root"></main>' }) : request.abort());
             await page.goto('http://handover.fixture.invalid/');
-            await page.evaluate(fixture => { window.fixture = fixture; }, { path, phase, drawId, matchId, divisionId });
+            await page.evaluate(fixture => { window.fixture = fixture; }, { path, phase, drawId, matchId, divisionId, exactEventId });
             await page.addScriptTag({ content: bundle.outputFiles[0].text });
             await check(page);
         } finally { await page.close(); }
@@ -138,6 +140,12 @@ test('public event pages and full draw links follow a tournament handover', asyn
             assert.match(await page.$eval('.pt-detail-winner', node => node.textContent), /Native Winner.*6/);
             assert.deepEqual(await page.evaluate(() => window.rpcReads.filter(([name]) => name==='get_public_event_competition_handover')),
                 [['get_public_event_competition_handover', { p_provider_id: '75153' }]]);
+            await noFormerProvider(page);
+        });
+        await withPage(`/native-draws/${exactEventId}?tab=results&match=${matchId}`, 'completed', async page => {
+            await page.waitForSelector('#tournament-panel-results');
+            await page.waitForSelector('.pt-detail-winner');
+            assert.match(await page.$eval('.pt-detail-winner', node => node.textContent), /Native Winner.*6/);
             await noFormerProvider(page);
         });
     });

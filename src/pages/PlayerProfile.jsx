@@ -15,7 +15,7 @@ import CoachProfileModal from '../components/CoachProfileModal';
 import OrgHostBanner from '../components/OrgHostBanner';
 import heroBg from '../assets/hero_bg.png';
 import { useRankedin } from '../hooks/useRankedin';
-import { isNativePlayerFixture, loadProfileMatchSources, nativePlayerFixtureHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
+import { isNativePlayerFixture, loadProfileMatchSources, nativePlayerFixtureHref, nativePlayerResultHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { resultRankingKey } from '../utils/rankedinResults';
@@ -90,6 +90,7 @@ const isFutureProfileMatch = (match) => {
 
 const getProfileMatchDedupeKey = (match) => {
     const info = match.Info || {};
+    if (info.NativeResultId) return info.NativeResultId;
     return `${info.EventName || ''}|${info.Date || ''}|${info.Challenger?.Name || ''}|${info.Challenged?.Name || ''}`;
 };
 
@@ -324,7 +325,7 @@ const PlayerProfile = () => {
 
             const { data: playerData, error } = await supabase
                 .from('players')
-                .select('*')
+                .select('*,player_id_text:id::text')
                 .ilike('email', emailToFetch)
                 .maybeSingle();
 
@@ -896,9 +897,9 @@ const PlayerProfile = () => {
                 setLoadingMatches(true);
                 try {
                     const { upcoming, history, events, archived, upcomingUnavailable } = await loadProfileMatchSources({
-                        client: supabase, playerId: player.id, rankedinId: player.rankedin_id,
+                        client: supabase, playerId: player.player_id_text ?? player.id, rankedinId: player.rankedin_id,
                         getPlayerMatches, getPlayerEvents: getPlayerEventsAsync, signal: controller.signal,
-                        onArchive: matches => setMatchHistory({ upcoming: [], history: matches, archived: true }),
+                        onPastPreview: ({ matches, archived }) => setMatchHistory({ upcoming: [], history: [...matches].sort((a, b) => getProfileMatchSortTime(b) - getProfileMatchSortTime(a)), archived }),
                     });
                     if (controller.signal.aborted) return;
 
@@ -914,7 +915,7 @@ const PlayerProfile = () => {
 
                     const enrichWithEventDate = (match) => {
                         const info = match.Info || {};
-                        if (parseProfileMatchDate(info.Date) || info.EventStartDate) return match;
+                        if (info.NativeResultId || parseProfileMatchDate(info.Date) || info.EventStartDate) return match;
                         const eventStart = eventDateByName.get(info.EventName?.toLowerCase().trim());
                         if (!eventStart) return match;
                         return { ...match, Info: { ...info, EventStartDate: eventStart } };
@@ -949,7 +950,7 @@ const PlayerProfile = () => {
             fetchMatches();
         } else setLoadingMatches(false);
         return () => controller.abort();
-    }, [player?.id, player?.rankedin_id, matchRefresh, getPlayerMatches, getPlayerEventsAsync]);
+    }, [player?.id, player?.player_id_text, player?.rankedin_id, matchRefresh, getPlayerMatches, getPlayerEventsAsync]);
 
     const handleInitiatePasswordReset = async () => {
         if (!player?.email) return;
@@ -973,7 +974,7 @@ const PlayerProfile = () => {
         const emailToFetch = testEmail || session?.user?.email;
 
         if (!emailToFetch) return;
-        const { data } = await supabase.from('players').select('*').ilike('email', emailToFetch).maybeSingle();
+        const { data } = await supabase.from('players').select('*,player_id_text:id::text').ilike('email', emailToFetch).maybeSingle();
         if (data) setPlayer(data);
     };
 
@@ -1513,15 +1514,9 @@ const PlayerProfile = () => {
     const lossesCount = decidedMatches.length - winsCount;
     const winRatio = decidedMatches.length > 0 ? ((winsCount / decidedMatches.length) * 100).toFixed(1) : "0.0";
     
-    // Extract the Last 5 Matches form
-    let lastFiveForm = [];
-    if (player?.match_form) {
-        // Use the scraped match_form from Rankedin to ensure 1:1 parity
-        lastFiveForm = player.match_form.split(/[\s/]+/).filter(f => f === 'W' || f === 'L');
-    } else {
-        // Fallback to dynamic calculation
-        lastFiveForm = decidedMatches.slice(0, 5).reverse().map(isWinner => isWinner ? 'W' : 'L');
-    }
+    const lastFiveForm = player?.match_form && !completedMatches.some(match => match.Info?.NativeResultId)
+        ? player.match_form.split(/[\s/]+/).filter(form => form === 'W' || form === 'L')
+        : decidedMatches.slice(0, 5).reverse().map(isWinner => isWinner ? 'W' : 'L');
 
     if (!player) {
         return (
@@ -2094,7 +2089,7 @@ const PlayerProfile = () => {
                                             The 4M match schedule could not be loaded. <button type="button" onClick={retryMatches} className="font-bold text-padel-green underline">Retry</button>
                                         </p>
                                     )}
-                                    {loadingMatches && (matchViewTab === 'upcoming' || !matchHistory.archived) ? (
+                                    {loadingMatches && (matchViewTab === 'upcoming' || (!matchHistory.archived && !matchHistory.history.length)) ? (
                                         <div className="flex items-center justify-center py-12">
                                             <div className="w-6 h-6 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
                                         </div>
@@ -2104,6 +2099,7 @@ const PlayerProfile = () => {
                                                 const info = match.Info || {};
                                                 const date = profileFixtureDateLabel(match);
                                                 const fixtureHref = nativePlayerFixtureHref(match);
+                                                const resultHref = nativePlayerResultHref(match);
                                                 const isArchivedPast = matchViewTab === 'past' && matchHistory.archived;
                                                 const isWinner = profileMatchOutcome(match, isArchivedPast);
                                                 const hasResult = match.Score?.Score && match.Score.Score.length > 0;
@@ -2113,7 +2109,7 @@ const PlayerProfile = () => {
 
 
                                                 return (
-                                                    <div key={idx} className="bg-slate-900/60 border border-white/10 rounded-2xl p-4 space-y-3.5 shadow-lg backdrop-blur-xl group">
+                                                    <div key={match.MatchId || idx} className="bg-slate-900/60 border border-white/10 rounded-2xl p-4 space-y-3.5 shadow-lg backdrop-blur-xl group">
                                                         {/* Header Details */}
                                                         <div className="flex flex-wrap items-center gap-2 text-[7.5px] font-black uppercase tracking-widest border-b border-white/5 pb-2.5">
                                                             {date && (
@@ -2177,12 +2173,12 @@ const PlayerProfile = () => {
 
                                                             {/* Right Side Column: Scores & Badge */}
                                                             <div className="shrink-0 flex flex-col items-end justify-center min-w-[70px] border-l border-white/5 pl-4 gap-2">
-                                                                {hasResult || isArchivedPast ? (
+                                                                {hasResult || isArchivedPast || resultHref ? (
                                                                     <>
                                                                         {/* Set Scores */}
                                                                         <div className="flex items-center gap-1.5">
                                                                             {match.Score?.Score?.map((set, sIdx) => (
-                                                                                <div key={sIdx} className="bg-white/[0.04] backdrop-blur-md px-1.5 py-1 rounded-lg text-[9px] font-black text-white border border-white/5 flex flex-col items-center min-w-[20px] leading-tight">
+                                                                                <div key={sIdx} title={match.Score.IsSummary ? 'Result' : `Set ${sIdx + 1}`} className="bg-white/[0.04] backdrop-blur-md px-1.5 py-1 rounded-lg text-[9px] font-black text-white border border-white/5 flex flex-col items-center min-w-[20px] leading-tight">
                                                                                     <span className={set.Score1 > set.Score2 ? 'text-padel-green' : 'text-white/60'}>{set.Score1}</span>
                                                                                     <div className="w-full h-[0.5px] bg-white/10 my-0.5" />
                                                                                     <span className={set.Score2 > set.Score1 ? 'text-padel-green' : 'text-white/60'}>{set.Score2}</span>
@@ -2205,10 +2201,10 @@ const PlayerProfile = () => {
                                                                 )}
                                                             </div>
                                                         </div>
-                                                        {fixtureHref && (
+                                                        {(fixtureHref || resultHref) && (
                                                             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2 text-xs">
-                                                                <span className="text-white/70">{[info.NativeDivisionName, info.NativeRoundLabel, info.Court].filter(Boolean).join(' · ')}</span>
-                                                                <Link to={fixtureHref} className="font-bold text-padel-green underline">View fixture</Link>
+                                                                <span className="text-white/70">{[info.NativeDivisionName, info.NativeRoundLabel, info.Court, info.NativeRetired && 'Retirement'].filter(Boolean).join(' · ')}</span>
+                                                                <Link to={fixtureHref || resultHref} className="font-bold text-padel-green underline">{resultHref ? 'View result' : 'View fixture'}</Link>
                                                             </div>
                                                         )}
                                                     </div>
@@ -4780,7 +4776,7 @@ const PlayerProfile = () => {
                                                         exit={{ height: 0, opacity: 0 }}
                                                         className="overflow-hidden pt-6"
                                                     >
-                                                        {loadingMatches && (matchViewTab === 'upcoming' || !matchHistory.archived) ? (
+                                                        {loadingMatches && !matchHistory.archived && !matchHistory.history.length ? (
                                                             <div className="flex items-center justify-center py-12">
                                                                 <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-orange-500"></div>
                                                             </div>
@@ -4813,7 +4809,9 @@ const PlayerProfile = () => {
                                                                         The 4M match schedule could not be loaded. <button type="button" onClick={retryMatches} className="font-bold text-padel-green underline">Retry</button>
                                                                     </p>
                                                                 )}
-                                                                {(matchViewTab === 'upcoming' ? matchHistory.upcoming : matchHistory.history).length > 0 ? (
+                                                                {loadingMatches && matchViewTab === 'upcoming' ? (
+                                                                    <p role="status" className="py-6 text-center text-sm text-gray-300">Loading upcoming matches…</p>
+                                                                ) : (matchViewTab === 'upcoming' ? matchHistory.upcoming : matchHistory.history).length > 0 ? (
                                                                     <div className="space-y-4 max-h-[800px] overflow-y-auto pr-2 sm:pr-4 custom-scrollbar scroll-smooth">
                                                                         {matchViewTab === 'upcoming' ? (
                                                                             matchHistory.upcoming.map((match, idx) => {
@@ -4888,20 +4886,20 @@ const PlayerProfile = () => {
                                                                             <>
                                                                                 {currentMatchesHistoryList.map((match, idx) => {
                                                                                     const info = match.Info || {};
+                                                                                    const resultHref = nativePlayerResultHref(match);
                                                                                     const team1Won = info.Challenger?.IsWinner === true;
                                                                                     const team2Won = info.Challenged?.IsWinner === true;
                                                                                     const playerName = player?.name?.toLowerCase().trim();
                                                                                     const isOnTeam1 = info.Challenger?.Name?.toLowerCase().trim() === playerName || info.Challenger1?.Name?.toLowerCase().trim() === playerName;
                                                                                     const isOnTeam2 = info.Challenged?.Name?.toLowerCase().trim() === playerName || info.Challenged1?.Name?.toLowerCase().trim() === playerName;
-                                                                                    // Fallback: if somehow we can't map the user, we just check if Team 1 won (old behavior)
-                                                                                    const isProfileOwnerWinner = (isOnTeam1 || isOnTeam2) 
-                                                                                        ? ((isOnTeam1 && team1Won) || (isOnTeam2 && team2Won))
-                                                                                        : team1Won;
-                                                                                    const date = info.Date;
+                                                                                    const isProfileOwnerWinner = typeof info.IsWinner === 'boolean' ? info.IsWinner
+                                                                                        : matchHistory.archived ? undefined
+                                                                                        : isOnTeam1 || isOnTeam2 ? (isOnTeam1 && team1Won) || (isOnTeam2 && team2Won) : team1Won;
+                                                                                    const date = profileFixtureDateLabel(match);
                                                                                     const hasResult = match.Score?.Score && match.Score.Score.length > 0;
 
                                                                                     return (
-                                                                                        <div key={`history-${idx}`} className="bg-white/[0.03] backdrop-blur-md border border-white/10 rounded-2xl p-6 hover:bg-white/[0.08] hover:border-white/20 transition-all duration-300 group">
+                                                                                        <div key={match.MatchId || `history-${idx}`} className="bg-white/[0.03] backdrop-blur-md border border-white/10 rounded-2xl p-6 hover:bg-white/[0.08] hover:border-white/20 transition-all duration-300 group">
                                                                                             <div className="flex flex-col lg:flex-row justify-between gap-6">
                                                                                                 <div className="flex-1 min-w-0">
                                                                                                     <div className="flex items-center gap-3 mb-3 flex-wrap">
@@ -4955,23 +4953,23 @@ const PlayerProfile = () => {
                                                                                                 </div>
 
                                                                                                 <div className="flex flex-col items-center lg:items-end justify-center min-w-[140px] pt-4 lg:pt-0 border-t lg:border-t-0 border-white/10">
-                                                                                                    {hasResult ? (
+                                                                                                    {hasResult || resultHref && typeof isProfileOwnerWinner === 'boolean' ? (
                                                                                                         <div className="flex flex-col items-center lg:items-end w-full gap-3">
                                                                                                             <div className="flex items-center gap-1.5">
                                                                                                                 {match.Score?.Score?.map((set, sIdx) => (
-                                                                                                                    <div key={sIdx} className="bg-white/[0.05] backdrop-blur-md px-2.5 py-1.5 rounded-lg text-xs font-black text-white border border-white/10 shadow-inner flex flex-col items-center min-w-[32px]">
+                                                                                                                    <div key={sIdx} title={match.Score.IsSummary ? 'Result' : `Set ${sIdx + 1}`} className="bg-white/[0.05] backdrop-blur-md px-2.5 py-1.5 rounded-lg text-xs font-black text-white border border-white/10 shadow-inner flex flex-col items-center min-w-[32px]">
                                                                                                                         <span className={set.Score1 > set.Score2 ? 'text-padel-green' : 'text-white/60'}>{set.Score1}</span>
                                                                                                                         <div className="w-full h-[1px] bg-white/10 my-0.5" />
                                                                                                                         <span className={set.Score2 > set.Score1 ? 'text-padel-green' : 'text-white/60'}>{set.Score2}</span>
                                                                                                                     </div>
                                                                                                                 ))}
                                                                                                             </div>
-                                                                                                            <div className={`px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.15em] shadow-lg ${isProfileOwnerWinner
+                                                                                                            {typeof isProfileOwnerWinner === 'boolean' && <div className={`px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.15em] shadow-lg ${isProfileOwnerWinner
                                                                                                                 ? 'bg-padel-green text-black ring-1 ring-white/20'
                                                                                                                 : 'bg-red-500/10 text-red-500 border border-red-500/20'
                                                                                                                 }`}>
                                                                                                                 {isProfileOwnerWinner ? 'Victory' : 'Defeat'}
-                                                                                                            </div>
+                                                                                                            </div>}
                                                                                                         </div>
                                                                                                     ) : (
                                                                                                         <div className="flex items-center gap-2 text-gray-500 bg-white/[0.03] backdrop-blur-md px-4 py-2 rounded-full border border-white/10">
@@ -4979,6 +4977,10 @@ const PlayerProfile = () => {
                                                                                                             <span className="text-[10px] font-black uppercase tracking-widest">Played</span>
                                                                                                         </div>
                                                                                                     )}
+                                                                                                    {resultHref && <div className="mt-2 flex flex-col items-center gap-1 text-xs lg:items-end">
+                                                                                                        <span className="text-white/70">{[info.NativeDivisionName, info.NativeRoundLabel, info.NativeRetired && 'Retirement'].filter(Boolean).join(' · ')}</span>
+                                                                                                        <Link to={resultHref} className="font-bold text-padel-green underline">View result</Link>
+                                                                                                    </div>}
                                                                                                 </div>
                                                                                             </div>
                                                                                         </div>
@@ -5019,7 +5021,6 @@ const PlayerProfile = () => {
                                                                             <p className="text-gray-500 font-black uppercase tracking-[0.2em] text-[10px]">
                                                                                 {matchViewTab === 'upcoming' ? (matchHistory.upcomingUnavailable ? 'Schedule unavailable' : 'No upcoming matches listed') : 'No past matches listed'}
                                                                             </p>
-                                                                            <p className="text-gray-600 text-[9px] mt-2 font-bold uppercase tracking-widest">Linked ID: {player?.rankedin_id || 'Not Linked'}</p>
                                                                         </div>
                                                                     </div>
                                                                 )}

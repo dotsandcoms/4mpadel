@@ -11,11 +11,12 @@ import { canPayReviewedDivisionBalance } from './entry-balance-contract';
 import type { EntryBalance } from '@/lib/events';
 import { formatMoney } from '@/lib/event-rules';
 import { resultHighlights, resultPortraits, type ResultHighlight } from './home-results';
-import { loadNativeWinnerRows } from './native-event-winners';
-import type { EventDrawSource } from './event-draws';
+import { readPublishedEventWinnerEvidence } from './published-event-winners';
+import { rankedinEventId, type EventDrawSource } from './event-draws';
 
 const CALENDAR_FIELDS =
   'id, event_name, start_date, end_date, city, venue, sapa_status, slug, registered_players, featured_event, is_spotlight, is_manual, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, registration_access, rankedin_id, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
+const RESULT_CALENDAR_FIELDS = `${CALENDAR_FIELDS}, event_status, is_league, is_visible, sanction_status`;
 
 const RANKEDIN_PROFILE =
   'https://api.rankedin.com/v1/player/playerprofileinfoasync';
@@ -569,7 +570,7 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
     const responses = await Promise.all([
       supabase
         .from('calendar')
-        .select(CALENDAR_FIELDS)
+        .select(RESULT_CALENDAR_FIELDS)
         .or('featured_result.eq.true,show_in_recent_results.eq.true')
         .or('sanction_status.eq.approved,sanction_status.is.null')
         .neq('is_visible', false)
@@ -577,7 +578,7 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
         .limit(10),
       supabase
         .from('calendar')
-        .select(CALENDAR_FIELDS)
+        .select(RESULT_CALENDAR_FIELDS)
         .in('sapa_status', ['Gold', 'Super Gold', 'S Gold', 'Major'])
         .or('sanction_status.eq.approved,sanction_status.is.null')
         .neq('is_visible', false)
@@ -616,26 +617,24 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
 
 /** One read path for Home previews and the native all-winners sheet. */
 async function withPublishedResults(events: CalendarEvent[], strict = false): Promise<CalendarEvent[]> {
-  const publicEvents = events.filter(event => !event.registration_access || event.registration_access === 'public');
-  const manualIds = publicEvents.filter(event => event.is_manual).map(event => event.id);
-  const nativeWinners = manualIds.length ? await loadNativeWinnerRows(supabase, manualIds) : new Map<number, unknown>();
-  const rankedinIds = publicEvents.filter(event => !nativeWinners.has(event.id)).map(event => event.id);
-  const winnersByEvent = new Map<number, unknown>(nativeWinners);
+  const { evidence, legacyEvents } = await readPublishedEventWinnerEvidence(supabase, events, strict);
+  const legacyById = new Map(legacyEvents.map(event => [event.id, rankedinEventId(event)]));
+  const winnersByEvent = new Map<number, unknown>([...evidence].map(([id, result]) => [id, result.winners]));
   try {
-    const { data: cache, error } = rankedinIds.length ? await supabase
+    const { data: cache, error } = legacyById.size ? await supabase
       .from('rankedin_results_cache')
-      .select('event_id, winners')
+      .select('event_id, rankedin_id, winners')
       .eq('has_results', true)
-      .in('event_id', rankedinIds) : { data: [], error: null };
-    if (error && strict) throw error;
+      .in('event_id', [...legacyById.keys()]) : { data: [], error: null };
+    if (error) throw error;
     for (const row of cache ?? []) {
-      const id = (row as { event_id?: number }).event_id;
-      if (typeof id === 'number' && rankedinIds.includes(id)) {
-        winnersByEvent.set(id, (row as { winners?: unknown }).winners);
+      const { event_id: id, rankedin_id: cachedId, winners } = row as { event_id?: number; rankedin_id?: string | null; winners?: unknown };
+      if (typeof id === 'number' && legacyById.has(id) && (!legacyById.get(id) || String(cachedId) === legacyById.get(id))) {
+        winnersByEvent.set(id, winners);
       }
     }
   } catch (error) {
-    if (strict) throw error;
+    if (strict && ![...evidence.values()].some(result => result.winners.length)) throw error;
   }
 
   const highlights = new Map(events.map(event => [event.id, resultHighlights(winnersByEvent.get(event.id))]));
@@ -654,14 +653,14 @@ async function withPublishedResults(events: CalendarEvent[], strict = false): Pr
     const divisions = (highlights.get(event.id) ?? []).map(result => resultPortraits(result, portraits));
     return { ...event, winnerName: divisions[0]?.winners.map(player => player.name).join(' & ') ?? null,
       resultHighlight: divisions[0] ?? null, resultDivisions: divisions,
-      resultSource: nativeWinners.has(event.id) ? 'native' : 'rankedin' };
+      resultSource: evidence.get(event.id)?.source === 'native' ? 'native' : 'rankedin' };
   });
 }
 
 /** Fallback for a reopened sheet; ordinary Home taps reuse its account-scoped cache. */
 export async function fetchEventWinners(eventId: number): Promise<CalendarEvent | null> {
   if (!Number.isSafeInteger(eventId) || eventId <= 0) return null;
-  const { data, error } = await supabase.from('calendar').select(CALENDAR_FIELDS)
+  const { data, error } = await supabase.from('calendar').select(RESULT_CALENDAR_FIELDS)
     .eq('id', eventId).or('sanction_status.eq.approved,sanction_status.is.null')
     .neq('is_visible', false).maybeSingle();
   if (error) throw error;

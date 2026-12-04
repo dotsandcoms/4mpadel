@@ -3,10 +3,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
-function load(file) {
+function load(file, modules = {}) {
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: id => id === './club-league-publication' ? load('src/lib/club-league-publication.ts') : ({}) });
+    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: id => modules[id]
+      ?? (id === './club-league-publication' ? load('src/lib/club-league-publication.ts') : {}) });
   return mod.exports;
 }
 
@@ -39,6 +40,19 @@ const { homeEventState, homeFeedSource, homeTourEvents, tourPath, tourSource, to
 const { resultHighlight, resultHighlights, resultPortraits, resultHighlightKey } = load('src/lib/home-results.ts');
 const { createHomePortraitCache } = load('src/lib/home-pro-portraits.ts');
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+
+function loadHomeWinnerFeed(api) {
+  const drawings = load('src/lib/event-draws.ts');
+  const native = load('src/lib/native-event-winners.ts', {
+    './event-draws': drawings, './query-result': load('src/lib/query-result.ts'),
+  });
+  return load('src/lib/home.ts', {
+    '@/lib/supabase': { supabase: api }, './home-results': { resultHighlights, resultPortraits }, './event-draws': drawings,
+    './published-event-winners': load('src/lib/published-event-winners.ts', {
+      './event-draws': drawings, './native-event-winners': native,
+    }),
+  });
+}
 
 test('Premier Padel news uses official photos and renders published story blocks as native text', () => {
   const mod = { exports: {} };
@@ -309,7 +323,7 @@ test('every division receives exact public portraits and keeps ambiguous identit
 });
 
 test('Home fetches and decorates every published division using only the required public portraits', async () => {
-  const mod = { exports: {} }, queried = [];
+  const queried = [];
   const winners = ['Women’s Open', 'Mixed Open', 'Juniors', 'Men 40+', 'Men’s Open'].map((division, i) => ({ className: division, winners: `Winner ${i} & Partner ${i}` }));
   const people = winners.flatMap((_, i) => [{ id: i * 2, name: `Winner ${i}`, image_url: `winner-${i}.jpg` }, { id: i * 2 + 1, name: `Partner ${i}`, image_url: `partner-${i}.jpg` }]);
   const api = { from(table) {
@@ -322,9 +336,7 @@ test('Home fetches and decorates every published division using only the require
       } };
     return query;
   } };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/home.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, Date, Map, Set, require: id => id === '@/lib/supabase' ? { supabase: api } : id === './home-results' ? { resultHighlights, resultPortraits } : {} });
-  const events = await mod.exports.fetchRecentResults(true);
+  const events = await loadHomeWinnerFeed(api).fetchRecentResults(true);
   assert.equal(events.length, 1);
   assert.equal(events[0].resultDivisions.length, 5);
   assert.equal(events[0].resultHighlight.division, 'Women’s Open');
@@ -335,7 +347,7 @@ test('Home fetches and decorates every published division using only the require
 });
 
 test('a reopened winners sheet scopes its reads to one visible event and surfaces result errors', async () => {
-  const mod = { exports: {} }, calls = []; let denied = false, unavailable = false;
+  const calls = []; let denied = false, unavailable = false;
   const api = { from(table) {
     const query = { select(fields) { calls.push([table, 'select', fields]); return query; }, eq(field, value) { calls.push([table, 'eq', field, value]); return query; },
       or(value) { calls.push([table, 'or', value]); return query; }, neq(field, value) { calls.push([table, 'neq', field, value]); return query; },
@@ -344,18 +356,17 @@ test('a reopened winners sheet scopes its reads to one visible event and surface
         error: denied && table === 'rankedin_results_cache' ? new Error('Unavailable') : null }).then(resolve, reject); } };
     return query;
   } };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/home.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, require: id => id === '@/lib/supabase' ? { supabase: api } : id === './home-results' ? { resultHighlights, resultPortraits } : {} });
-  assert.equal(await mod.exports.fetchEventWinners(-1), null);
+  const { fetchEventWinners } = loadHomeWinnerFeed(api);
+  assert.equal(await fetchEventWinners(-1), null);
   assert.equal(calls.length, 0);
-  assert.equal((await mod.exports.fetchEventWinners(7)).resultDivisions[0].division, 'Mixed');
+  assert.equal((await fetchEventWinners(7)).resultDivisions[0].division, 'Mixed');
   assert.ok(calls.some(row => row[0] === 'calendar' && row[1] === 'eq' && row[2] === 'id' && row[3] === 7));
   assert.ok(calls.some(row => row[0] === 'calendar' && row[1] === 'neq' && row[2] === 'is_visible' && row[3] === false));
   assert.ok(calls.some(row => row[0] === 'rankedin_results_cache' && row[1] === 'in' && row[3].length === 1 && row[3][0] === 7));
   denied = true;
-  await assert.rejects(mod.exports.fetchEventWinners(7), /Unavailable/);
+  await assert.rejects(fetchEventWinners(7), /Unavailable/);
   unavailable = true; calls.length = 0;
-  assert.equal(await mod.exports.fetchEventWinners(7), null);
+  assert.equal(await fetchEventWinners(7), null);
   assert.ok(calls.every(row => row[0] === 'calendar'));
 });
 
@@ -366,6 +377,10 @@ test('Home and the winners sheet use exact final results for published 4M events
     { id: 13, start_date: '2026-11-18', is_manual: false, rankedin_id: '75157' },
     { id: 14, start_date: '2026-11-17', is_manual: true, registration_access: 'code' },
     { id: 15, start_date: '2026-11-16', is_manual: true, rankedin_id: '75159' },
+    { id: 16, start_date: '2026-11-15', is_manual: false, rankedin_url: 'https://www.rankedin.com/en/tournament/75161/doubles' },
+    { id: 17, start_date: '2026-11-14', is_manual: false, rankedin_id: '75162', event_status: 'cancelled' },
+    { id: 18, start_date: '2026-11-13', is_manual: true },
+    { id: 19, start_date: '2026-11-12', rankedin_id: '75163' },
   ];
   const main = { id: 'main', event_id: 11, draw_kind: 'main', status: 'completed', tournament_divisions: { name: 'Open' } };
   const final = { draw_id: 'main', stage: 'knockout', round_label: 'Final', status: 'completed', entry_one_id: 'one', entry_two_id: 'two', winner_entry_id: 'two' };
@@ -375,39 +390,51 @@ test('Home and the winners sheet use exact final results for published 4M events
       { ...main, id: 'code', event_id: 14 }, { ...main, id: 'unfinished', event_id: 15, status: 'in_progress' }],
     draw_matches: [final, { ...final, draw_id: 'silver' }, { ...final, stage: 'placement' }],
     draw_entries: [{ id: 'one', draw_id: 'main', player_one_name: 'Sam', player_two_name: 'Jo' }, { id: 'two', draw_id: 'main', player_one_name: 'Ava', player_two_name: 'Mia' }],
-    rankedin_results_cache: events.map(event => ({ event_id: event.id, has_results: true, winners: [{ className: 'Archived Open', winners: 'Archived & Winners' }] })),
+    rankedin_results_cache: events.map(event => ({ event_id: event.id, rankedin_id: event.id === 19 ? '999' : event.rankedin_id,
+      has_results: true, winners: [{ className: 'Legacy Open', winners: 'Legacy & Winners' }] })),
   };
   const calls = [];
-  const api = { from(table) {
+  let legacyUnavailable = false;
+  const api = { async rpc(name, args) {
+    calls.push([name, args.p_event, args.p_rankedin_id, args.p_section]);
+    assert.equal(name, 'get_rankedin_event_publication');
+    if (args.p_event === 19) return { data: null };
+    if (![12, 13, 16].includes(args.p_event)) throw new Error('An unexpected event requested archived results');
+    const payload = { classes: [], winners: [{ className: 'Archived Open', winners: 'Verified & Archive' }], hasResults: args.p_event !== 16 };
+    return { data: { source: 'archive', section: 'summary', eventId: args.p_event === 13 ? 999 : args.p_event,
+      providerId: args.p_rankedin_id, updatedAt: '2026-12-01T07:00:00Z', payload } };
+  }, from(table) {
     let rows = tables[table] ?? [], single = false;
     const query = { select() { return this; }, or() { return this; }, neq() { return this; }, order() { return this; }, limit() { return this; },
       eq(field, value) { rows = rows.filter(row => row[field] === value); return this; },
       in(field, values) { calls.push([table, field, Array.from(values)]); rows = rows.filter(row => values.includes(row[field])); return this; },
       maybeSingle() { single = true; return this; },
-      then(resolve, reject) { return Promise.resolve({ data: single ? rows[0] ?? null : rows, error: null }).then(resolve, reject); },
+      then(resolve, reject) { return Promise.resolve({ data: single ? rows[0] ?? null : rows,
+        error: legacyUnavailable && table === 'rankedin_results_cache' ? new Error('Legacy unavailable') : null }).then(resolve, reject); },
     };
     return query;
   } };
-  const native = { exports: {} };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/native-event-winners.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: native, exports: native.exports, require: id => id === './event-draws' ? load('src/lib/event-draws.ts') : load('src/lib/query-result.ts') });
-  const mod = { exports: {} };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/home.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, Date, Map, Set, require: id => id === '@/lib/supabase' ? { supabase: api }
-      : id === './home-results' ? { resultHighlights, resultPortraits } : id === './native-event-winners' ? native.exports : {} });
-
-  const recent = await mod.exports.fetchRecentResults(true);
+  const { fetchRecentResults, fetchEventWinners } = loadHomeWinnerFeed(api);
+  const recent = await fetchRecentResults(true);
   assert.deepEqual(Array.from(recent, row => [row.id, row.winnerName]),
-    [[11, 'Ava & Mia'], [12, 'Archived & Winners'], [13, 'Archived & Winners'], [14, null], [15, null]]);
+    [[11, 'Ava & Mia'], [12, 'Verified & Archive'], [13, 'Legacy & Winners'], [14, null], [15, null], [16, null], [17, null], [18, null], [19, null]]);
   assert.equal(recent[0].resultDivisions[0].runnerUp, 'Sam & Jo');
   assert.equal(recent[0].resultSource, 'native');
   assert.equal(recent[2].resultSource, 'rankedin');
-  assert.ok(calls.some(row => row[0] === 'draws' && row[1] === 'event_id' && row[2].join() === '11,12,15'));
+  assert.ok(calls.some(row => row[0] === 'draws' && row[1] === 'event_id' && row[2].join() === '11,12,15,18'));
   assert.ok(calls.some(row => row[0] === 'draw_matches' && row[1] === 'draw_id' && row[2].join() === 'main'));
-  assert.ok(calls.some(row => row[0] === 'rankedin_results_cache' && row[1] === 'event_id' && row[2].join() === '12,13'));
+  assert.deepEqual(calls.filter(row => row[0] === 'get_rankedin_event_publication'), [
+    ['get_rankedin_event_publication', 12, '75155', 'summary'], ['get_rankedin_event_publication', 13, '75157', 'summary'],
+    ['get_rankedin_event_publication', 16, '75161', 'summary'], ['get_rankedin_event_publication', 19, '75163', 'summary'],
+  ]);
+  assert.ok(calls.some(row => row[0] === 'rankedin_results_cache' && row[1] === 'event_id' && row[2].join() === '13,19'));
   calls.length = 0;
-  assert.equal((await mod.exports.fetchEventWinners(11)).winnerName, 'Ava & Mia');
+  assert.equal((await fetchEventWinners(11)).winnerName, 'Ava & Mia');
+  assert.equal((await fetchEventWinners(12)).winnerName, 'Verified & Archive');
   assert.equal(calls.some(row => row[0] === 'rankedin_results_cache'), false);
+  legacyUnavailable = true;
+  assert.deepEqual(Array.from((await fetchRecentResults(true)).slice(0, 3), row => row.winnerName),
+    ['Ava & Mia', 'Verified & Archive', null]);
 });
 
 test('compact result cards open the all-winners sheet and keep full-results navigation separate', () => {

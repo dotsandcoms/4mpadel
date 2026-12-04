@@ -7,6 +7,13 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const positiveId = /^[1-9]\d{0,18}$/;
 const calendarId = value => typeof value === 'string' && positiveId.test(value)
     && (value.length < 19 || value <= '9223372036854775807');
+const calendarFields = '*,event_id_text:id::text';
+
+function withExactCalendarId(row) {
+    if (!row) return null;
+    const { event_id_text: exactId, ...event } = row;
+    return calendarId(exactId) && !Number.isSafeInteger(event.id) ? { ...event, id: exactId } : event;
+}
 
 export async function loadPublicNativeDrawStatus(client, event) {
     if (!event?.is_manual) return null;
@@ -53,22 +60,30 @@ export async function loadFeaturedEventDrawLink(client, event, getTournamentClas
     return { label: hasResults ? 'Results' : 'Draws', href: `/${hasResults ? 'results' : 'draws'}/${reference}` };
 }
 
-export async function resolvePublicDrawRoute(client, reference, nativeRoute) {
+export async function resolvePublicDrawRoute(client, reference, nativeRoute, preview = false) {
     const numeric = /^\d+$/.test(reference);
     const providerReference = numeric && !nativeRoute;
     const column = providerReference ? 'rankedin_id' : nativeRoute && (numeric || uuid.test(reference)) ? 'id' : 'slug';
-    const lookup = await client.from('calendar').select('*').eq(column, reference).maybeSingle();
+    const lookup = await client.from('calendar').select(calendarFields).eq(column, reference).maybeSingle();
     if (lookup.error && !(providerReference && lookup.error.code === 'PGRST116')) throw lookup.error;
 
-    let event = lookup.data || null;
+    let event = withExactCalendarId(lookup.data);
     if (!event && providerReference && !lookup.error) {
-        const { data: linked, error } = await client.from('calendar').select('*')
+        const { data: linked, error } = await client.from('calendar').select(calendarFields)
             .ilike('rankedin_url', `%tournament/${reference}%`).maybeSingle();
         if (error && error.code !== 'PGRST116') throw error;
-        if ((extractRankedinId(linked?.rankedin_id) || extractRankedinId(linked?.rankedin_url)) === reference) event = linked;
+        if ((extractRankedinId(linked?.rankedin_id) || extractRankedinId(linked?.rankedin_url)) === reference) event = withExactCalendarId(linked);
     }
 
-    if (nativeRoute) return event ? { source: 'native', event } : null;
+    if (nativeRoute) {
+        if (!event || (numeric && String(event.id) !== reference)) return null;
+        const status = String(event.event_status ?? '').toLowerCase();
+        if (!preview && (event.is_visible === false || event.cancelled_at != null
+            || ['draft', 'pending', 'private', 'withdrawn', 'cancelled', 'canceled'].includes(status)
+            || (event.registration_access && event.registration_access !== 'public')
+            || (event.sanction_status && event.sanction_status !== 'approved'))) return null;
+        return { source: 'native', event };
+    }
     if (isRankedinClubLeague(event)) return { source: 'clubleague', event };
 
     if (providerReference && !event && calendarId(reference) && typeof client.rpc === 'function') {
@@ -79,8 +94,9 @@ export async function resolvePublicDrawRoute(client, reference, nativeRoute) {
                 || (handover.slug !== null && (typeof handover.slug !== 'string' || !handover.slug.trim()))) {
                 throw new Error('Could not verify the moved tournament.');
             }
-            const { data: moved, error: movedError } = await client.from('calendar').select('*').eq('id', handover.eventId).maybeSingle();
+            const { data, error: movedError } = await client.from('calendar').select(calendarFields).eq('id', handover.eventId).maybeSingle();
             if (movedError) throw movedError;
+            const moved = withExactCalendarId(data);
             if (!moved || String(moved.id) !== handover.eventId || moved.is_manual !== true || moved.is_visible === false
                 || ['cancelled', 'canceled', 'archived'].includes(String(moved.event_status ?? '').toLowerCase())
                 || moved.cancelled_at != null || moved.rankedin_id || moved.rankedin_url

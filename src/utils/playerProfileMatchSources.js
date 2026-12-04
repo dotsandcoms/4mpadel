@@ -1,4 +1,5 @@
 import { readArchivedPlayerHistory } from '../../mobile/src/lib/player-match-archive.ts';
+import { readPlayerCompletedMatches } from '../../mobile/src/lib/player-completed-matches.ts';
 import { mergePlayerUpcomingFixtures, readPlayerUpcomingFixtures } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
 
 const nativeFixtureDate = new Intl.DateTimeFormat('en-ZA', {
@@ -20,10 +21,17 @@ export function isNativePlayerFixture(match) {
     return Boolean(info?.NativeFixtureId && (info.NativeFixtureKind === 'tournament' || info.NativeFixtureKind === 'league'));
 }
 
+export function nativePlayerResultHref(match) {
+    const { NativeEventId: eventId, NativeResultId: resultId } = match.Info || {};
+    if (typeof eventId !== 'string' || !calendarIdPattern.test(eventId)
+        || typeof resultId !== 'string' || !fixtureIdPattern.test(resultId)) return null;
+    return `/native-draws/${eventId}?tab=results&match=${resultId}`;
+}
+
 export function profileFixtureDateLabel(match) {
     const date = match.Info?.Date;
     const time = Date.parse(date);
-    return isNativePlayerFixture(match) && Number.isFinite(time) ? `${nativeFixtureDate.format(time)} SAST` : date;
+    return (isNativePlayerFixture(match) || nativePlayerResultHref(match)) && Number.isFinite(time) ? `${nativeFixtureDate.format(time)} SAST` : date;
 }
 
 export function profileFixtureStatusLabel(match) {
@@ -38,15 +46,52 @@ export function profileMatchOutcome(match, archived) {
     return info.Challenger?.IsWinner;
 }
 
-export async function loadProfilePastMatches({ client, playerId, rankedinId, getPlayerMatches, onArchive, signal, take }) {
-    if (!rankedinId) return { matches: [], archived: false };
-    const archive = await readArchivedPlayerHistory(client, playerId, rankedinId, signal, take);
-    if (signal?.aborted) return { matches: [], archived: false };
-    if (archive) {
-        onArchive?.(archive.matches);
-        return { matches: archive.matches, archived: true };
-    }
-    return { matches: await getPlayerMatches(rankedinId, true, take, signal) || [], archived: false };
+function nativeResultRow(result) {
+    const [first, firstPartner] = result.teamOne;
+    const [second, secondPartner] = result.teamTwo;
+    const summarized = !result.sets.length && result.resultSummary !== null;
+    const scores = summarized ? [result.resultSummary] : result.sets;
+    return {
+        MatchId: result.id,
+        Info: {
+            EventName: result.eventName, Date: result.playedAt,
+            Challenger: { Name: first, IsWinner: result.winnerTeam === 1 },
+            Challenged: { Name: second, IsWinner: result.winnerTeam === 2 },
+            ...(firstPartner && { Challenger1: { Name: firstPartner } }),
+            ...(secondPartner && { Challenged1: { Name: secondPartner } }),
+            IsWinner: result.winnerTeam === result.playerTeam,
+            NativeEventId: result.eventId, NativeResultId: result.id, NativeDivisionName: result.divisionName,
+            NativeRoundLabel: result.roundLabel, NativeRetired: result.retired,
+        },
+        Score: { Score: scores.map(([Score1, Score2]) => ({ Score1, Score2 })), IsSummary: summarized },
+    };
+}
+
+export async function loadProfilePastMatches({ client, playerId, rankedinId, getPlayerMatches, onPastPreview, signal, take }) {
+    let native = [];
+    let historical = [];
+    let archived = false;
+    const results = () => ({ matches: [...native, ...historical], archived });
+    const nativeRequest = readPlayerCompletedMatches(client, playerId, signal).catch(() => null).then(receipt => {
+        if (signal?.aborted || !receipt?.matches.length) return;
+        native = receipt.matches.map(nativeResultRow);
+        onPastPreview?.(results());
+    });
+    const historicalRequest = async () => {
+        if (!rankedinId) return;
+        const archive = await readArchivedPlayerHistory(client, playerId, rankedinId, signal, take).catch(() => null);
+        if (signal?.aborted) return;
+        if (archive) {
+            historical = archive.matches;
+            archived = true;
+            onPastPreview?.(results());
+        } else {
+            const matches = await getPlayerMatches(rankedinId, true, take, signal);
+            if (Array.isArray(matches)) historical = matches;
+        }
+    };
+    await Promise.all([nativeRequest, historicalRequest().catch(() => {})]);
+    return signal?.aborted ? { matches: [], archived: false } : results();
 }
 
 export async function loadProfileUpcomingMatches({ client, playerId, rankedinId, getPlayerMatches, signal, take }) {
@@ -64,10 +109,10 @@ export async function loadProfileUpcomingMatches({ client, playerId, rankedinId,
     };
 }
 
-export async function loadProfileMatchSources({ client, playerId, rankedinId, getPlayerMatches, getPlayerEvents, onArchive, signal }) {
+export async function loadProfileMatchSources({ client, playerId, rankedinId, getPlayerMatches, getPlayerEvents, onPastPreview, signal }) {
     const [upcoming, past, events] = await Promise.all([
         loadProfileUpcomingMatches({ client, playerId, rankedinId, getPlayerMatches, signal }),
-        loadProfilePastMatches({ client, playerId, rankedinId, getPlayerMatches, onArchive, signal }).catch(() => ({ matches: [], archived: false })),
+        loadProfilePastMatches({ client, playerId, rankedinId, getPlayerMatches, onPastPreview, signal }),
         rankedinId && getPlayerEvents ? Promise.resolve().then(() => getPlayerEvents(rankedinId, signal)).catch(() => []) : [],
     ]);
     return { upcoming: upcoming.matches, upcomingUnavailable: upcoming.unavailable, history: past.matches, events: events || [], archived: past.archived };

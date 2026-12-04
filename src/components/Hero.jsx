@@ -7,7 +7,7 @@ import { supabase } from '../supabaseClient';
 import { PlayCircle, Calendar, ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, ExternalLink, Trophy, MapPin, Swords, Star, BarChart2, CreditCard, User } from 'lucide-react';
 import VideoModal from './VideoModal';
 import { useRankedin } from '../hooks/useRankedin';
-import { isNativePlayerFixture, loadProfilePastMatches, loadProfileUpcomingMatches, nativePlayerFixtureHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
+import { isNativePlayerFixture, loadProfilePastMatches, loadProfileUpcomingMatches, nativePlayerFixtureHref, nativePlayerResultHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
 import { readSavedSapaMovement } from '../utils/savedSapaMovement.js';
 import { usePendingPayments } from '../hooks/usePendingPayments';
 import HappeningNowWidget from './HappeningNowWidget';
@@ -204,10 +204,10 @@ const Hero = () => {
         setUpcomingUnavailable(false);
         setUpcomingEvents([]);
         setPastEvents([]);
+        setPastMatchesList([]);
+        setPastMatchesArchived(false);
         if (!session?.user) {
             setNextMatch(null);
-            setPastMatchesList([]);
-            setPastMatchesArchived(false);
             setMatchesCount(0);
             setEventsLoading(false);
             return;
@@ -243,10 +243,10 @@ const Hero = () => {
                     }
                 } catch (_) { }
 
-                if (!playerData || !playerData.rankedin_id) {
+                if (!playerData?.rankedin_id || typeof playerData.player_id_text !== 'string') {
                     const { data, error } = await supabase
                         .from('players')
-                        .select('id, rankedin_id, email, name')
+                        .select('id, player_id_text:id::text, rankedin_id, email, name')
                         .ilike('email', targetEmail)
                         .maybeSingle();
 
@@ -291,8 +291,14 @@ const Hero = () => {
                             setPastEvents(agenda.past);
                         },
                     }),
-                    loadProfileUpcomingMatches({ client: supabase, playerId: playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 20 }),
-                    loadProfilePastMatches({ client: supabase, playerId: playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 200 }).catch(() => ({ matches: [], archived: false })),
+                    loadProfileUpcomingMatches({ client: supabase, playerId: playerData.player_id_text ?? playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 20 }),
+                    loadProfilePastMatches({ client: supabase, playerId: playerData.player_id_text ?? playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 200,
+                        onPastPreview: ({ matches, archived }) => {
+                            if (!isCurrent()) return;
+                            setPastMatchesList([...matches].sort((a, b) => parseMatchDate(b.Info?.Date) - parseMatchDate(a.Info?.Date)).slice(0, 15));
+                            setPastMatchesArchived(archived);
+                        },
+                    }),
                     playerData.rankedin_id ? getPlayerProfile(playerData.rankedin_id, signal).catch(() => null) : null,
                 ]);
                 if (!isCurrent()) return;
@@ -309,6 +315,7 @@ const Hero = () => {
 
                 const getMatchDedupeKey = (match) => {
                     const info = match.Info || {};
+                    if (info.NativeResultId) return info.NativeResultId;
                     return `${info.EventName || ''}|${info.Date || ''}|${info.Challenger?.Name || ''}|${info.Challenged?.Name || ''}`;
                 };
 
@@ -373,7 +380,7 @@ const Hero = () => {
                     localStorage.setItem(PAST_EVENTS_CACHE_KEY, JSON.stringify({ ts: Date.now(), events: pastFiltered.filter(event => !event.participationStatus) }));
                     const legacyUpcoming = upcomingMatchesOnly.filter((match) => !isNativePlayerFixture(match));
                     localStorage.setItem(MATCH_CACHE_KEY, JSON.stringify({ ts: Date.now(), match: legacyUpcoming[0] || null, count: legacyUpcoming.length, winLoss: winLossStr }));
-                    localStorage.setItem(PAST_MATCHES_CACHE_KEY, JSON.stringify({ ts: Date.now(), matches: validPastMatches, archived: past.archived }));
+                    localStorage.setItem(PAST_MATCHES_CACHE_KEY, JSON.stringify({ ts: Date.now(), matches: validPastMatches.filter(match => !nativePlayerResultHref(match)), archived: past.archived }));
                 } catch (_) { }
             } catch (err) {
                 if (!isCurrent() || err.name === 'AbortError') return;
@@ -816,6 +823,7 @@ const Hero = () => {
                     {sets.map((set, sIdx) => (
                         <div
                             key={sIdx}
+                            title={match.Score.IsSummary ? 'Result' : `Set ${sIdx + 1}`}
                             className="bg-white/[0.04] px-1.5 py-1 rounded-lg text-[9px] font-black text-white border border-white/5 flex flex-col items-center min-w-[20px] leading-tight"
                         >
                             <span className={set.Score1 > set.Score2 ? 'text-padel-green' : 'text-white/60'}>{set.Score1}</span>
@@ -836,11 +844,13 @@ const Hero = () => {
     const renderCompactMatchRow = (match, idx, total) => {
         const info = match.Info || {};
         const fixtureHref = nativePlayerFixtureHref(match);
+        const resultHref = nativePlayerResultHref(match);
         const matchDate = parseMatchDate(info.Date);
-        const timeZone = fixtureHref ? 'Africa/Johannesburg' : undefined;
-        const day = Number.isNaN(matchDate.getTime()) ? '—' : matchDate.toLocaleDateString('en-GB', { day: 'numeric', timeZone });
-        const month = Number.isNaN(matchDate.getTime()) ? '' : matchDate.toLocaleDateString('en-GB', { month: 'short', timeZone }).toUpperCase();
-        const weekday = Number.isNaN(matchDate.getTime()) ? '' : matchDate.toLocaleDateString('en-GB', { weekday: 'short', timeZone }).toUpperCase();
+        const timeZone = fixtureHref || resultHref ? 'Africa/Johannesburg' : undefined;
+        const dated = Boolean(info.Date) && Number.isFinite(matchDate.getTime());
+        const day = dated ? matchDate.toLocaleDateString('en-GB', { day: 'numeric', timeZone }) : '—';
+        const month = dated ? matchDate.toLocaleDateString('en-GB', { month: 'short', timeZone }).toUpperCase() : '';
+        const weekday = dated ? matchDate.toLocaleDateString('en-GB', { weekday: 'short', timeZone }).toUpperCase() : '';
         const isWinner = profileMatchOutcome(match, scheduleTimeFilter === 'past' && pastMatchesArchived);
         const hasResult = match.Score?.Score && match.Score.Score.length > 0;
         const showPastResult = scheduleTimeFilter === 'past' && (hasResult || isWinner !== undefined);
@@ -848,7 +858,7 @@ const Hero = () => {
         return (
             <Link
                 key={match.MatchId || `${info.EventName}_${info.Date}_${idx}`}
-                to={fixtureHref || '/profile?tab=matches'}
+                to={fixtureHref || resultHref || '/profile?tab=matches'}
                 className={`flex items-center gap-4 p-4 hover:bg-white/5 transition-colors text-left group w-full ${idx !== total - 1 ? 'border-b border-white/10' : ''}`}
             >
                 <div className="flex items-center gap-3 shrink-0">
@@ -865,6 +875,7 @@ const Hero = () => {
                         {(info.Challenger?.Name || 'TBD')} vs {(info.Challenged?.Name || 'TBD')}
                     </p>
                     {fixtureHref && <p className="text-[11px] text-white/70 mt-1">{[profileFixtureStatusLabel(match), profileFixtureDateLabel(match), info.Court].filter(Boolean).join(' · ')}</p>}
+                    {resultHref && <p className="text-[11px] text-white/70 mt-1">{[info.NativeDivisionName, info.NativeRoundLabel, info.NativeRetired && 'Retirement'].filter(Boolean).join(' · ')}</p>}
                 </div>
                 {showPastResult && renderMatchScoreColumn(match, isWinner)}
                 <ChevronRight size={18} className="text-orange-400 shrink-0 transition-transform group-hover:translate-x-0.5" />

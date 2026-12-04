@@ -79,6 +79,16 @@ test('event teasers distinguish native publication from completed results and ig
     assert.deepEqual(await loadPublicNativeDrawStatus(fixture().client, linkedEvent), { hasResults: true });
 });
 
+test('a result bookmark respects current visibility and approved preview remains separately scoped', async () => {
+    for (const changes of [{ is_visible: false }, { registration_access: 'code' }, { event_status: 'canceled' },
+        { event_status: 'draft' }, { cancelled_at: '2026-12-02' }, { sanction_status: 'pending' }]) {
+        const event = { ...linkedEvent, ...changes };
+        const { client } = fixture({ events: [event] });
+        assert.equal(await resolvePublicDrawRoute(client, '123', true), null);
+        assert.deepEqual(await resolvePublicDrawRoute(client, '123', true, true), { source: 'native', event });
+    }
+});
+
 test('legacy URL-only references require the complete matching provider ID', async () => {
     const historical = { ...linkedEvent, rankedin_id: null, rankedin_url: 'https://www.rankedin.com/en/tournament/75314/archive' };
     const { client } = fixture({ events: [historical] });

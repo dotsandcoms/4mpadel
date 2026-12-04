@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readArchivedPlayerHistory } from '../mobile/src/lib/player-match-archive.ts';
-import { loadProfileMatchSources, loadProfilePastMatches, loadProfileUpcomingMatches, nativePlayerFixtureHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../src/utils/playerProfileMatchSources.js';
+import { loadProfileMatchSources, loadProfilePastMatches, loadProfileUpcomingMatches, nativePlayerFixtureHref, nativePlayerResultHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../src/utils/playerProfileMatchSources.js';
 
 const playerId = 34;
 const rankedinId = 'R000000034';
@@ -16,7 +16,7 @@ function fixture(change = value => value) {
     const calls = [];
     const client = { async rpc(name, args) {
         calls.push([name, args]);
-        if (name === 'get_public_player_upcoming_fixtures') return { data: null, error: { code: 'PGRST202' } };
+        if (['get_public_player_upcoming_fixtures', 'get_public_player_completed_matches'].includes(name)) return { data: null, error: { code: 'PGRST202' } };
         assert.equal(name, 'get_public_player_rankedin_match_history');
         assert.equal(args.p_rankedin_id, rankedinId);
         assert.equal(args.p_player_id, playerId);
@@ -55,8 +55,8 @@ test('verified archived matches appear before the optional live schedule and sur
         assert.equal(id, rankedinId);
         assert.equal(past, false);
         return schedule;
-    }, getPlayerEvents: async () => { throw new Error('Provider offline'); }, onArchive: signalReady });
-    assert.deepEqual(await ready, matches);
+    }, getPlayerEvents: async () => { throw new Error('Provider offline'); }, onPastPreview: signalReady });
+    assert.deepEqual(await ready, { matches, archived: true });
     rejectSchedule(new Error('Schedule offline'));
     assert.deepEqual(await pending, { upcoming: [], upcomingUnavailable: false, history: matches, events: [], archived: true });
 });
@@ -65,7 +65,7 @@ test('My Schedule reads only the requested recent archive rows with no provider 
     const { client, calls } = fixture();
     const result = await loadProfilePastMatches({ client, playerId, rankedinId, take: 15, getPlayerMatches: () => assert.fail('provider contacted') });
     assert.deepEqual(result, { archived: true, matches: matches.slice(0, 15) });
-    assert.equal(calls.length, 1);
+    assert.equal(calls.filter(([name]) => name === 'get_public_player_rankedin_match_history').length, 1);
 });
 
 test('a missing archive preserves old profile history and an explicitly verified empty archive stays empty', async () => {
@@ -95,11 +95,64 @@ const native = { id: nativeId, eventId: '89', kind: 'tournament', eventName: 'Na
 
 function nativeClient(result) {
     return { async rpc(name, args) {
+        if (name === 'get_public_player_completed_matches') return { data: null, error: { code: 'PGRST202' } };
         assert.equal(name, 'get_public_player_upcoming_fixtures');
         assert.deepEqual(args, { p_player_id: '34' });
         return result;
     } };
 }
+
+const completedId = '00000000-0000-4000-8000-000000000090';
+const exactEventId = '9007199254740993';
+const completed = { id: completedId, eventId: exactEventId, eventName: '4M Nationals Final',
+    divisionName: 'Premier Doubles', roundLabel: 'Final', playedAt: '2026-12-01T19:15:00Z',
+    teamOne: ['Identical Display Name', 'First Partner'], teamTwo: ['Identical Display Name', 'Second Partner'],
+    playerTeam: 2, winnerTeam: 1, retired: true, sets: [[6, 0], [4, 1]], resultSummary: [1, 0] };
+
+test('4M completed results retain exact player side, scores and event links without RankedIn', async () => {
+    const client = { async rpc(name, args) {
+        assert.equal(name, 'get_public_player_completed_matches');
+        assert.deepEqual(args, { p_player_id: '34' });
+        return { data: { playerId: '34', matches: [completed] } };
+    } };
+    const result = await loadProfilePastMatches({ client, playerId, getPlayerMatches: () => assert.fail('provider contacted') });
+    const [match] = result.matches;
+    assert.equal(profileMatchOutcome(match, false), false);
+    assert.equal(match.Info.Challenger.IsWinner, true);
+    assert.equal(match.Info.NativeRetired, true);
+    assert.deepEqual(match.Score.Score, [{ Score1: 6, Score2: 0 }, { Score1: 4, Score2: 1 }]);
+    assert.equal(nativePlayerFixtureHref(match), null);
+    assert.equal(nativePlayerResultHref(match), `/native-draws/${exactEventId}?tab=results&match=${completedId}`);
+    assert.match(profileFixtureDateLabel(match), /21:15 SAST$/);
+});
+
+test('published 4M results arrive before a slow provider and preserve verified historic rows', async () => {
+    let finishArchive, reveal;
+    const preview = new Promise(resolve => { reveal = resolve; });
+    const archiveWait = new Promise(resolve => { finishArchive = resolve; });
+    const client = { rpc(name, args) {
+        if (name === 'get_public_player_completed_matches') return Promise.resolve({ data: { playerId: '34', matches: [completed] } });
+        return archiveWait.then(() => fixture().client.rpc(name, args));
+    } };
+    const pending = loadProfilePastMatches({ client, playerId, rankedinId, take: 2, onPastPreview: reveal,
+        getPlayerMatches: () => assert.fail('provider contacted instead of the verified archive') });
+    assert.equal((await preview).matches[0].MatchId, completedId);
+    finishArchive();
+    const result = await pending;
+    assert.equal(result.archived, true);
+    assert.deepEqual(result.matches.slice(1), matches.slice(0, 2));
+});
+
+test('a foreign or malformed native receipt cannot replace a compatible history source', async () => {
+    for (const native of [{ playerId: '35', matches: [completed] }, { playerId: '34', matches: [completed, completed] }]) {
+        const client = { rpc(name, args) {
+            if (name === 'get_public_player_completed_matches') return Promise.resolve({ data: native });
+            return fixture().client.rpc(name, args);
+        } };
+        const result = await loadProfilePastMatches({ client, playerId, rankedinId, take: 2 });
+        assert.deepEqual(result, { archived: true, matches: matches.slice(0, 2) });
+    }
+});
 
 test('native upcoming fits the exact local player and keeps a started fixture with no RankedIn link', async () => {
     const client = nativeClient({ data: { playerId: '34', fixtures: [native] } });

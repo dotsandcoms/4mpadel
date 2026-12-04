@@ -106,6 +106,10 @@ The app uses published 4M data for event Draws, Results, Activity and the offici
 
 Mobile player profiles show up to 20 recent published 4M matches by exact profile ID, including for approved players without a RankedIn link. The history keeps team order and set scores and excludes unpublished, private and cancelled matches.
 
+The website profile, player card and Home schedule also show up to 20 recent published 4M fixed-pair results alongside available history. The public result feed identifies the exact player's side, so shared display names cannot change a win into a loss. Each result opens its own match on the public tournament page. A delayed provider history request does not block the first-party result from arriving.
+
+Recent Results on web and mobile uses published 4M winners first, then the exact event archive. Archived championships remain available if RankedIn is offline. A verified competition without published winners stays out of the highlights until results are available.
+
 Web and mobile now prefer saved completed-match history when the archive verifies the player identity, match IDs, total and full pagination. The public API requires the exact approved, listed profile and a unique provider link. One read-only sample from the public Nationals roster returned two placeholder rows with no total. The participation feed listed 19 events, including one team league. The published Nationals match feed verified four scored matches toward the 62 career matches reported on the profile. The player-history fallback remains available while that coverage is incomplete.
 
 ### Upcoming player fixtures

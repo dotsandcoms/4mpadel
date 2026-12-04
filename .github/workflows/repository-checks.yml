@@ -219,6 +219,8 @@ jobs:
           psql -X -q -d fourm_native_sapa_draw_seeding_test -f tests/tournament/native-sapa-seeding.sql
           createdb fourm_public_player_upcoming_fixtures_test
           psql -X -q -d fourm_public_player_upcoming_fixtures_test -f tests/publicPlayerUpcomingFixtures.sql
+          createdb fourm_public_player_completed_matches_test
+          psql -X -q -d fourm_public_player_completed_matches_test -f tests/publicPlayerCompletedMatches.sql
           createdb fourm_my_calendar_participation_test
           psql -X -q -d fourm_my_calendar_participation_test -f tests/myCalendarParticipation.sql
       - name: Verify event migration status, reviewed archive requests and competition handover

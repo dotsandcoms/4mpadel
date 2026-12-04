@@ -5,7 +5,8 @@ import puppeteer from 'puppeteer';
 
 const tournamentId = '024b17aa-6887-47b0-b12f-a51378034c7f';
 const leagueId = '0b846a45-7028-47e7-acab-251f77e799bf';
-const player = { id: 34, name: 'Synthetic Club Player', email: 'player@fixture.invalid', region: 'Gauteng', rankings: [] };
+const exactPlayerId = '9007199254740995';
+const player = { id: Number(exactPlayerId), player_id_text: exactPlayerId, name: 'Synthetic Club Player', email: 'player@fixture.invalid', region: 'Gauteng', rankings: [] };
 const tournament = {
     id: tournamentId, kind: 'tournament', eventId: '612', eventName: 'Synthetic Nationals Main',
     divisionName: 'Advanced Doubles', roundLabel: 'Quarterfinal', court: 'Centre Court', startsAt: '2020-12-01T19:15:00Z',
@@ -18,6 +19,12 @@ const league = {
 };
 const tournamentHref = `/native-draws/612?tab=order-of-play&match=${tournamentId}`;
 const leagueHref = `/calendar/613?tab=fixtures&match=${leagueId}`;
+const resultId = '866b177a-194e-4808-99de-1e87abc2ad52';
+const completed = { id: resultId, eventId: '9007199254740993', eventName: 'Synthetic Completed Nationals',
+    divisionName: 'Premier Doubles', roundLabel: 'Final', playedAt: '2020-12-04T19:15:00Z',
+    teamOne: ['Same Display Name', 'Opposing Partner'], teamTwo: ['Same Display Name', '4M Partner'], playerTeam: 2,
+    winnerTeam: 1, retired: true, sets: [[6, 0], [4, 1]], resultSummary: [1, 0] };
+const resultHref = `/native-draws/${completed.eventId}?tab=results&match=${resultId}`;
 
 test('web player surfaces show and refresh exact published 4M fixtures', async t => {
     const bundle = await build({
@@ -42,6 +49,10 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
                     },
                 },
                 async rpc(name,args) {
+                    if (name === 'get_public_player_completed_matches') {
+                        window.nativeReads.push([name,args]);
+                        return { data: { playerId: player.player_id_text, matches: window.completedMatches } };
+                    }
                     if (name !== 'get_public_player_upcoming_fixtures') return { data:null };
                     window.nativeReads.push([name,args]);
                     if (window.deferNextSchedule) {
@@ -105,7 +116,7 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         if (!button) throw Error(`Missing button ${label}`);
         button.click();
     }, label);
-    const receipt = fixtures => ({ data: { playerId: String(player.id), fixtures } });
+    const receipt = fixtures => ({ data: { playerId: exactPlayerId, fixtures } });
     const focus = (page, schedule) => page.evaluate(schedule => {
         window.schedule = schedule;
         window.dispatchEvent(new Event('focus'));
@@ -124,13 +135,13 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
             page.on('request', request => request.url() === url
                 ? request.respond({ contentType: 'text/html', body: '<main id="root"></main>' }) : request.abort());
             await page.goto(url);
-            await page.evaluate((scenario,schedule) => { window.scenario = scenario; window.schedule = schedule; },
-                { mode, player: { ...player, rankedin_id: linked ? 'R000000034' : null } }, receipt([tournament, league]));
+            await page.evaluate((scenario,schedule,completed) => { window.scenario = scenario; window.schedule = schedule; window.completedMatches = [completed]; },
+                { mode, player: { ...player, rankedin_id: linked ? 'R000000034' : null } }, receipt([tournament, league]), completed);
             await page.addScriptTag({ content: bundle.outputFiles[0].text });
             await assertions(page);
             assert.deepEqual(errors, []);
             assert.ok((await page.evaluate(() => window.nativeReads)).every(([name,args]) =>
-                name === 'get_public_player_upcoming_fixtures' && args.p_player_id === '34'));
+                ['get_public_player_upcoming_fixtures', 'get_public_player_completed_matches'].includes(name) && args.p_player_id === exactPlayerId));
         } catch (error) {
             if (errors.length) throw new AggregateError([error, ...errors.map(message => new Error(message))], `${mode} rendered with browser errors`);
             throw error;
@@ -167,6 +178,29 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, tournamentHref);
     }));
 
+    await t.test('the website profile shows a 4M result with its exact outcome and opens the scored match', () => withSurface('profile', false, async page => {
+        await wait(page, 'button', 'Past (1)');
+        await click(page, 'Past (1)');
+        await wait(page, 'main', 'Synthetic Completed Nationals');
+        await wait(page, 'main', 'Defeat');
+        await wait(page, 'main', 'Retirement');
+        assert.deepEqual(await page.evaluate(() => window.providerReads), []);
+        await page.$eval(selector(resultHref), node => node.click());
+        await wait(page, 'output', 'Opened exact draw');
+        assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, resultHref);
+    }));
+
+    await t.test('Home keeps 4M scores when RankedIn is offline and rechecks before displaying them from a saved session', () => withSurface('home', true, async page => {
+        await wait(page, 'button', 'My Schedule');
+        await page.evaluate(() => [...document.querySelectorAll('button')].find(node => node.textContent.includes('My Schedule')).click());
+        await wait(page, selector(tournamentHref), 'In progress');
+        await click(page, 'Past');
+        await wait(page, selector(resultHref), 'Defeat');
+        await wait(page, selector(resultHref), 'Retirement');
+        const cache = await page.evaluate(() => JSON.parse(localStorage.getItem('hero_past_matches_player@fixture.invalid')));
+        assert.deepEqual(cache.matches, []);
+    }));
+
     await t.test('the player card rejects a foreign refresh, retries and shows a verified empty agenda', () => withSurface('modal', false, async page => {
         await wait(page, 'button', 'Matches');
         await click(page, 'Matches');
@@ -174,6 +208,11 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         await wait(page, 'main', '21:15 SAST');
         await page.waitForSelector(selector(leagueHref));
         assert.deepEqual(await page.evaluate(() => window.providerReads), []);
+        await click(page, 'Past (1)');
+        await wait(page, 'main', '6-0');
+        await wait(page, 'main', 'Defeat');
+        await page.waitForSelector(selector(resultHref));
+        await click(page, 'Upcoming (2)');
         await focus(page, { data: { playerId: '35', fixtures: [tournament] } });
         await wait(page, '[role="status"]', 'The 4M match schedule could not be loaded.');
         assert.equal(await page.$(selector(tournamentHref)), null);

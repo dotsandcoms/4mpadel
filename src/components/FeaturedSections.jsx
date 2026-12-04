@@ -9,7 +9,7 @@ import { getYoutubeEmbedUrl } from '../utils/youtube';
 import { getEventImage, getDefaultEventBackground } from '../utils/imageUtils';
 import CommunityCtaBanner from './CommunityCtaBanner';
 import { fetchEventEntryCounts } from '../utils/calendarEvents';
-import { areRankedinResultsPublished, hasVerifiedRankedinWinners } from '../utils/rankedinTournamentResults';
+import { loadRecentWinnerSources } from '../utils/recentWinnerSources';
 import {
     isCalendarEventFinished,
     isRecentResultsAutoTier,
@@ -198,17 +198,6 @@ const formatTournamentDate = (startDate, endDate) => {
     }
 
     return `${startDay} ${startMonth} - ${endDay} ${endMonth}`;
-};
-
-// Finds the Men's Open category in a RankedIn winners payload and returns the winning team's name (e.g. "Adam Van Harte / Warren van Heerden")
-const findMensOpenWinner = (winners) => {
-    if (!Array.isArray(winners)) return null;
-    const match = winners.find(w => {
-        const cat = (w.CategoryName || w.className || '').toLowerCase();
-        return cat.includes('men') && !cat.includes('wom') && cat.includes('open');
-    });
-    if (!match) return null;
-    return match.Winner?.Name || match.winners || null;
 };
 
 const renderBrollTitle = (title, tag) => {
@@ -1545,37 +1534,22 @@ const FeaturedSections = ({ session = null }) => {
                     .slice(0, 10);
 
                 if (mergedResults.length > 0 && !error) {
-                    // Pull cached RankedIn winners so we can surface the Men's Open champions on each result card
-                    const { data: resultsCache } = await supabase
-                        .from('rankedin_results_cache')
-                        .select('event_id, rankedin_id, has_results, winners')
-                        .in('event_id', mergedResults.map(t => t.id));
-
-                    const publishedResults = await Promise.all(mergedResults.map(async (event) => {
-                        const cached = resultsCache?.find((row) => row.event_id === event.id);
-                        const rankedinId = event.rankedin_id || cached?.rankedin_id || extractRankedinId(event.rankedin_url);
-                        if (!rankedinId) return { event, winners: cached?.winners || [] };
-                        const standings = await getTournamentStandings(rankedinId);
-                        if (!areRankedinResultsPublished(standings)) return null;
-                        const winners = hasVerifiedRankedinWinners(cached)
-                            ? cached.winners
-                            : await getTournamentWinners(rankedinId, standings);
-                        return winners.length > 0 ? { event, winners } : null;
-                    }));
+                    const publishedResults = await loadRecentWinnerSources(supabase, mergedResults,
+                        { getTournamentStandings, getTournamentWinners });
 
                     // Map calendar events to the format expected by TournamentCard for results
-                    const mappedResults = publishedResults.filter(Boolean).map(({ event: t, winners }) => ({
+                    const mappedResults = publishedResults.map(({ event: t, href, winnerName }) => ({
                         eventId: t.id,
                         eventName: t.event_name,
                         city: t.city,
                         date: formatTournamentDate(t.start_date, t.end_date),
                         start_date: t.start_date,
-                        customLink: `/calendar/${t.slug || t.id}`,
+                        customLink: href,
                         sapaStatus: t.sapa_status,
                         registeredPlayers: t.registered_players,
                         venue: t.venue || t.clubName,
                         organiserName: t.organiser_name,
-                        winnerName: findMensOpenWinner(winners),
+                        winnerName,
                     }));
                     setLiveTournaments(mappedResults);
                 } else {

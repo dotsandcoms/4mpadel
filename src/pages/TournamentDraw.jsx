@@ -25,11 +25,11 @@ function TournamentDraw() {
 
     useEffect(() => {
         let active = true;
-        resolvePublicDrawRoute(supabase, idOrSlug, isNativeRoute)
+        resolvePublicDrawRoute(supabase, idOrSlug, isNativeRoute, isPreview)
             .then(route => { if (active) setLookup({ key, route }); })
             .catch(() => { if (active) setLookup({ key, failed: true }); });
         return () => { active = false; };
-    }, [idOrSlug, isNativeRoute, key]);
+    }, [idOrSlug, isNativeRoute, isPreview, key]);
 
     if (!current?.route) {
         return <main className="pt-page"><div className="pt-shell"><div className="pt-loading" role="status">

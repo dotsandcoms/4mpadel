@@ -37,10 +37,16 @@ mobile/src/lib/*
 !mobile/src/lib/club-league-time-proposals.ts
 !mobile/src/lib/use-club-league-fee.ts
 !mobile/src/lib/native-team-league-standings.ts
+!mobile/src/lib/event-draws.ts
+!mobile/src/lib/home-results.ts
+!mobile/src/lib/native-event-winners.ts
+!mobile/src/lib/player-completed-matches.ts
 !mobile/src/lib/player-match-archive.ts
 !mobile/src/lib/player-ranking-results-archive.ts
 !mobile/src/lib/native-player-ranking-results.ts
 !mobile/src/lib/player-upcoming-fixtures.ts
+!mobile/src/lib/published-event-winners.ts
+!mobile/src/lib/query-result.ts
 !mobile/src/lib/sapa-main-ranking-edition.ts
 !mobile/src/lib/sapa-main-draw-seeds.ts
 !mobile/src/lib/sapa-main-ranking.ts
