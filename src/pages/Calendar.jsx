@@ -10,14 +10,15 @@ import { useMembersOnly } from '../context/MembersOnlyContext';
 import { toast } from 'sonner';
 import { fetchEventEntryCounts, matchesCalendarStatus } from '../utils/calendarEvents';
 import { PUBLIC_EVENT_SANCTIONS } from '../lib/public-directory.js';
-import { loadFeaturedEventDrawLink } from '../utils/publicDrawRoute.js';
+import { loadFeaturedEventDrawLink, withExactCalendarId } from '../utils/publicDrawRoute.js';
+import { loadPlayerCalendar, playerEventProviderLink } from '../utils/playerCalendar.js';
 import {
     fetchScheduledEventIds,
     toggleEventOnSchedule,
     SCHEDULE_CHANGED_EVENT,
 } from '../utils/playerSchedule';
 
-import { GitBranch, Map } from 'lucide-react';
+import { GitBranch, Map as MapIcon } from 'lucide-react';
 import featuredBg from '../assets/featuredbg.jpeg';
 import calBg from '../assets/calbg-hero.png';
 
@@ -343,6 +344,9 @@ const FeaturedCarousel = ({ events }) => {
     );
 };
 
+const calendarEventPath = event => playerEventProviderLink(event)
+    || `/calendar/${encodeURIComponent(event.slug || event.db_id || event.id)}`;
+
 const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBusy }) => {
     const isCancelled = event.event_status === 'cancelled';
     let tierColor = 'border-white/10';
@@ -357,7 +361,7 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
 
     const statusColors = getStatusColors(event.sapa_status);
 
-    const detailsPath = event.slug ? `/calendar/${event.slug}` : (event.eventId ? `https://rankedin.com/tournament/${event.eventId}` : `/calendar/${event.id}`);
+    const detailsPath = calendarEventPath(event);
 
     const dateStr = event.start_date || event.startDate;
     let dayNum = '--';
@@ -389,13 +393,14 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
         >
             <Link
                 to={detailsPath}
-                target={event.slug ? "_self" : (event.eventId ? "_blank" : "_self")}
+                target={event.eventKey ? '_blank' : undefined}
+                rel={event.eventKey ? 'noopener noreferrer' : undefined}
                 className={`group block bg-[#141414] hover:bg-[#1a1a1a] border ${tierColor} rounded-2xl py-3 px-4 transition-all duration-300 shadow-xl overflow-hidden relative cursor-pointer`}
             >
                 <div className={`absolute inset-0 ${bgGradient} opacity-10 group-hover:opacity-30 transition-opacity`}></div>
 
                 {/* Add / remove from My Schedule */}
-                {!isCancelled && <button
+                {!isCancelled && !event.eventKey && <button
                     type="button"
                     onClick={handleScheduleClick}
                     disabled={scheduleBusy}
@@ -486,7 +491,7 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
 
                             {event.city && (
                                 <div className="flex items-center gap-1 shrink-0 text-[#CCFF00]/80">
-                                    <Map className="w-3 sm:w-3.5 h-3 sm:h-3.5 shrink-0" />
+                                    <MapIcon className="w-3 sm:w-3.5 h-3 sm:h-3.5 shrink-0" />
                                     <span className="truncate max-w-[80px] sm:max-w-[120px]">{event.city}</span>
                                 </div>
                             )}
@@ -547,10 +552,14 @@ const Calendar = () => {
     const itemsPerPage = 9;
 
     // Personalized State
-    const [userProfile, setUserProfile] = useState(null);
-    const [sessionEmail, setSessionEmail] = useState(null);
-    const [personalEvents, setPersonalEvents] = useState([]);
-    const [personalLoading, setPersonalLoading] = useState(false);
+    const [account, setAccount] = useState(undefined);
+    const [profileRead, setProfileRead] = useState(null);
+    const [personalRead, setPersonalRead] = useState(null);
+    const sessionEmail = account?.email;
+    const profile = profileRead && profileRead.account === account ? profileRead.player : null;
+    const isMyCalendar = activeTab === 'my-calendar';
+    const personalEvents = personalRead && personalRead.account === account ? personalRead.events : null;
+    const personalLoading = account === undefined || (account !== null && personalEvents === null);
     const [scheduledEventIds, setScheduledEventIds] = useState(() => new Set());
     const [scheduleBusyId, setScheduleBusyId] = useState(null);
 
@@ -559,28 +568,41 @@ const Calendar = () => {
 
     useEffect(() => {
         fetchEvents();
-        checkUserStatus();
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+            const user = session?.user;
+            const testEmail = sessionStorage.getItem('admin_test_login_email');
+            const impersonating = Boolean(testEmail && (user?.email?.includes('admin') || user?.email?.includes('bradein')));
+            const email = impersonating ? testEmail : user?.email;
+            setAccount(current => {
+                if (!email) return null;
+                if (current?.userId === user.id && current.email === email && current.impersonating === impersonating) return current;
+                return { userId: user.id, email, impersonating };
+            });
+        });
+        return () => subscription.unsubscribe();
     }, []);
 
-    const loadScheduledIds = async (email) => {
-        if (!email) {
+    useEffect(() => {
+        if (!sessionEmail) {
             setScheduledEventIds(new Set());
             return;
         }
-        try {
-            const ids = await fetchScheduledEventIds(email);
-            setScheduledEventIds(new Set(ids.map(Number)));
-        } catch (err) {
-            console.warn('Failed to load My Schedule ids:', err);
-        }
-    };
-
-    useEffect(() => {
-        if (!sessionEmail) return undefined;
-        loadScheduledIds(sessionEmail);
-        const onScheduleChanged = () => loadScheduledIds(sessionEmail);
-        window.addEventListener(SCHEDULE_CHANGED_EVENT, onScheduleChanged);
-        return () => window.removeEventListener(SCHEDULE_CHANGED_EVENT, onScheduleChanged);
+        let active = true;
+        const loadScheduledIds = async () => {
+            try {
+                const ids = await fetchScheduledEventIds(sessionEmail);
+                if (active) setScheduledEventIds(new Set(ids.map(String)));
+            } catch (err) {
+                console.warn('Failed to load My Schedule ids:', err);
+            }
+        };
+        setScheduledEventIds(new Set());
+        loadScheduledIds();
+        window.addEventListener(SCHEDULE_CHANGED_EVENT, loadScheduledIds);
+        return () => {
+            active = false;
+            window.removeEventListener(SCHEDULE_CHANGED_EVENT, loadScheduledIds);
+        };
     }, [sessionEmail]);
 
     const handleToggleSchedule = async (event) => {
@@ -588,9 +610,9 @@ const Calendar = () => {
             promptMembersOnly();
             return;
         }
-        if (!event?.id) return;
+        if (event.eventKey) return;
 
-        const eventId = Number(event.id);
+        const eventId = String(event.db_id ?? event.id);
         const currentlyOn = scheduledEventIds.has(eventId);
         setScheduleBusyId(eventId);
         // Optimistic UI
@@ -619,66 +641,53 @@ const Calendar = () => {
         }
     };
 
-    const checkUserStatus = async () => {
-        const { data: { session } } = await supabase.auth.getSession();
-
-        // ADMIN IMPERSONATION CHECK
-        const impersonationEmail = sessionStorage.getItem('admin_test_login_email');
-        const isAdmin = session?.user?.email?.includes('admin') || session?.user?.email?.includes('bradein');
-
-        let targetEmail = session?.user?.email;
-        if (impersonationEmail && isAdmin) {
-            targetEmail = impersonationEmail;
-        }
-
-        setSessionEmail(targetEmail || null);
-
-        if (targetEmail) {
-            const { data: profile } = await supabase
-                .from('players')
-                .select('*')
-                .ilike('email', targetEmail)
-                .single();
-
-            if (profile) {
-                setUserProfile(profile);
-
-                // Track activity if it's the real user
-                if (!impersonationEmail && profile.email === session?.user?.email) {
-                    await supabase
-                        .from('players')
-                        .update({ last_login: new Date().toISOString() })
-                        .eq('id', profile.id);
-                }
+    useEffect(() => {
+        if (!account) return;
+        let active = true;
+        const loadProfile = async () => {
+            const { data } = await supabase.from('players')
+                .select('id, player_id_text:id::text, email, rankedin_id')
+                .ilike('email', account.email.replace(/[\\%_]/g, '\\$&'))
+                .maybeSingle();
+            if (!active) return;
+            setProfileRead({ account, player: { ...data, email: account.email } });
+            if (!account.impersonating && data?.email === account.email) {
+                await supabase.from('players').update({ last_login: new Date().toISOString() })
+                    .eq('id', data.player_id_text ?? data.id);
             }
-        }
-    };
+        };
+        loadProfile().catch(error => {
+            console.error('Error loading Calendar profile:', error);
+            if (active) setProfileRead(previous => previous?.account === account ? previous : { account, player: { email: account.email } });
+        });
+        return () => { active = false; };
+    }, [account]);
 
     useEffect(() => {
-        if (activeTab === 'my-calendar' && userProfile?.rankedin_id && personalEvents.length === 0) {
-            fetchPersonalEvents();
-        }
-    }, [activeTab, userProfile]);
-
-    const fetchPersonalEvents = async () => {
-        if (!userProfile?.rankedin_id) return;
-        try {
-            setPersonalLoading(true);
-            const data = await getPlayerEventsAsync(userProfile.rankedin_id);
-            setPersonalEvents((data || []).filter(e => e.state !== 2));
-        } catch (err) {
-            console.error('Error fetching personal events:', err);
-        } finally {
-            setPersonalLoading(false);
-        }
-    };
+        setPersonalRead(null);
+        if (!isMyCalendar || !profile) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        const showRows = events => {
+            if (!signal.aborted) setPersonalRead({ account, events });
+        };
+        loadPlayerCalendar({
+            client: supabase, player: profile, getPlayerEvents: getPlayerEventsAsync, signal,
+            includeParticipation: !account.impersonating, includeScheduled: false, includeCancelledLinks: true,
+            onFirstParty: events => { if (events.length) showRows(events); },
+        }).then(showRows).catch(error => {
+            console.error('Error fetching personal events:', error);
+            if (!signal.aborted) setPersonalRead(previous => previous?.account === account ? previous : { account, events: [] });
+        });
+        return () => controller.abort();
+    }, [account, getPlayerEventsAsync, isMyCalendar, profile]);
 
     const fetchEvents = async () => {
         try {
             setLoading(true);
             const { data, error } = await supabase
                 .from('calendar')
-                .select('*')
+                .select('*,event_id_text:id::text')
                 .neq('is_visible', false)
                 .or(PUBLIC_EVENT_SANCTIONS)
                 .order('start_date', { ascending: true })
@@ -686,7 +695,7 @@ const Calendar = () => {
 
             if (error) throw error;
 
-            let eventsData = data || [];
+            let eventsData = (data || []).map(withExactCalendarId);
 
             // Calculate dynamic registration counts for manual events
             const manualEventIds = eventsData.filter(e => e.is_manual).map(e => e.id);
@@ -719,46 +728,15 @@ const Calendar = () => {
         const today = new Date();
         today.setHours(0, 0, 0, 0);
 
-        const isMyCalendar = activeTab === 'my-calendar';
-
-        const sourceEvents = isMyCalendar ? personalEvents.map(pe => {
-            // Find a matching local event for internal routing
-            const localEvent = events.find(le =>
-                (le.rankedin_id && pe.eventId && le.rankedin_id.toString() === pe.eventId.toString()) ||
-                (le.event_name === pe.event_name) ||
-                (le.eventName === pe.event_name)
-            );
-
-            if (localEvent) {
-                return {
-                    ...pe,
-                    slug: localEvent.slug,
-                    event_status: localEvent.event_status,
-                    id: localEvent.id,
-                    image_url: localEvent.image_url,
-                    custom_image_url: localEvent.custom_image_url,
-                    posterUrl: getEventImage(localEvent),
-                    venue: localEvent.venue || localEvent.clubName,
-                    sapa_status: localEvent.sapa_status || pe.sapa_status,
-                    is_league: localEvent.is_league ?? pe.is_league,
-                    live_youtube_url: localEvent.live_youtube_url,
-                    featured_live: localEvent.featured_live,
-                    youtube_playlist_url: localEvent.youtube_playlist_url,
-                    start_date: localEvent.start_date || pe.startDate,
-                    end_date: localEvent.end_date || pe.endDate,
-                    rankedin_id: localEvent.rankedin_id || pe.eventId,
-                    rankedin_url: localEvent.rankedin_url,
-                    city: localEvent.city,
-                    registered_players: localEvent.registered_players,
-                    organiser_name: localEvent.organiser_name,
-                    event_dates: localEvent.event_dates
-                };
-            }
-            return pe;
+        const publicById = isMyCalendar ? new Map(events.map(event => [String(event.id), event])) : null;
+        const sourceEvents = isMyCalendar ? (personalEvents || []).map(event => {
+            if (event.eventKey) return { ...event, is_league: event.providerType === 2 || event.providerType === 3 };
+            const publicEvent = publicById.get(String(event.db_id));
+            return { ...publicEvent, ...event, registered_players: publicEvent?.registered_players ?? event.registered_players };
         }) : events;
 
         return sourceEvents.filter(event => {
-            if (!matchesCalendarStatus(event, eventStateFilter)) return false;
+            if ((isMyCalendar && event.state === 2) || !matchesCalendarStatus(event, eventStateFilter)) return false;
             // Map Rankedin fields to local fields if needed
             const eventName = event.event_name || event.eventName || '';
             const venueName = event.venue || event.clubName || '';
@@ -775,12 +753,13 @@ const Calendar = () => {
                 organiser.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 eventType.toLowerCase().includes(searchTerm.toLowerCase());
 
-            const matchesStatus = (activeTab === 'all' || activeTab === 'All Events') ? true : status === activeTab;
+            const matchesStatus = isMyCalendar || activeTab === 'all' || activeTab === 'All Events' || status === activeTab;
             // Additional fallback if statusFilters from Drawer are still active
             const matchesDrawerStatus = statusFilters.length === 0 || statusFilters.includes(status);
 
             const matchesCity = cityFilter === 'All' || city === cityFilter;
-            const matchesSchedule = !scheduleOnly || (event.event_status !== 'cancelled' && scheduledEventIds.has(Number(event.id)));
+            const matchesSchedule = !scheduleOnly || (!event.eventKey && event.event_status !== 'cancelled'
+                && scheduledEventIds.has(String(event.db_id ?? event.id)));
 
 
             const endDateStr = event.end_date || event.endDate || event.start_date || event.startDate;
@@ -800,7 +779,7 @@ const Calendar = () => {
             const dateB = new Date(b.start_date || b.startDate).getTime();
             return timingFilter === 'Past' ? dateB - dateA : dateA - dateB;
         });
-    }, [events, personalEvents, activeTab, searchTerm, statusFilters, cityFilter, leagueFilter, timingFilter, scheduleOnly, scheduledEventIds, eventStateFilter]);
+    }, [events, personalEvents, isMyCalendar, activeTab, searchTerm, statusFilters, cityFilter, leagueFilter, timingFilter, scheduleOnly, scheduledEventIds, eventStateFilter]);
 
     const spotlightEvents = useMemo(() => {
         return events.filter(event => event.is_spotlight === true);
@@ -813,7 +792,7 @@ const Calendar = () => {
         today.setHours(0, 0, 0, 0);
         return events.filter((event) => {
             if (event.event_status === 'cancelled') return false;
-            if (!scheduledEventIds.has(Number(event.id))) return false;
+            if (!scheduledEventIds.has(String(event.id))) return false;
             const endDate = new Date(event.end_date || event.start_date);
             endDate.setHours(23, 59, 59, 999);
             return !isNaN(endDate.getTime()) && (timingFilter === 'Past' ? endDate < today : endDate >= today);
@@ -907,8 +886,10 @@ const Calendar = () => {
 
                             return (
                                 <Link
-                                    key={ev.id}
-                                    to={`/calendar/${ev.slug || ev.id}`}
+                                    key={ev.eventKey || ev.id}
+                                    to={calendarEventPath(ev)}
+                                    target={ev.eventKey ? '_blank' : undefined}
+                                    rel={ev.eventKey ? 'noopener noreferrer' : undefined}
                                     className={`text-[10px] md:text-xs truncate block px-1.5 py-1 rounded bg-black/40 border border-white/10 ${glowClass} transition-all flex items-center gap-1.5`}
                                     title={ev.event_name}
                                 >
@@ -1211,7 +1192,7 @@ const Calendar = () => {
                             { id: 'Silver', label: 'Silver', icon: Trophy },
                             { id: 'Bronze', label: 'Bronze', icon: Trophy },
                             { id: 'FIP event', label: 'FIP', icon: Globe },
-                            ...(userProfile?.rankedin_id ? [{ id: 'my-calendar', label: 'My Calendar', icon: User }] : [])
+                            ...(sessionEmail ? [{ id: 'my-calendar', label: 'My Calendar', icon: User }] : [])
                         ].map((tab) => {
                             const Icon = tab.icon;
                             // Trophy tabs (Major/Super Gold/Gold/Silver/Bronze) pick up their
@@ -1239,12 +1220,12 @@ const Calendar = () => {
                 </div>
 
                 {/* Content Area */}
-                {(loading || personalLoading) ? (
+                {(isMyCalendar ? personalLoading : loading) ? (
                     <div className="flex flex-col items-center justify-center h-64 text-gray-400">
                         <Loader className="w-10 h-10 animate-spin mb-4 text-padel-green" />
                         <p>Loading events...</p>
                     </div>
-                ) : error ? (
+                ) : error && !isMyCalendar ? (
                     <div className="flex flex-col items-center justify-center h-64 text-red-400 bg-red-900/10 border border-red-500/20 rounded-3xl">
                         <AlertCircle className="w-10 h-10 mb-4" />
                         <p>{error}</p>
@@ -1301,12 +1282,12 @@ const Calendar = () => {
                                 <AnimatePresence mode="popLayout">
                                     {paginatedEvents.map((event, index) => (
                                         <CalendarEventItem
-                                            key={event.id}
+                                            key={event.eventKey || event.id}
                                             event={event}
                                             index={index}
                                             onSchedule={handleToggleSchedule}
-                                            isOnSchedule={event.event_status !== 'cancelled' && scheduledEventIds.has(Number(event.id))}
-                                            scheduleBusy={scheduleBusyId === Number(event.id)}
+                                            isOnSchedule={event.event_status !== 'cancelled' && scheduledEventIds.has(String(event.db_id ?? event.id))}
+                                            scheduleBusy={scheduleBusyId === String(event.db_id ?? event.id)}
                                         />
                                     ))}
                                 </AnimatePresence>

@@ -12,16 +12,16 @@ export function dispatchScheduleChanged() {
 
 /**
  * @param {string} email
- * @returns {Promise<number[]>} calendar event ids on the user's schedule
+ * @returns {Promise<(number|string)[]>} calendar event ids on the user's schedule
  */
 export async function fetchScheduledEventIds(email) {
     if (!email) return [];
     const { data, error } = await supabase
         .from('player_schedule_events')
-        .select('event_id')
+        .select('event_id, event_id_text:event_id::text')
         .ilike('user_email', email);
     if (error) throw error;
-    return (data || []).map((row) => row.event_id).filter(Boolean);
+    return (data || []).map(row => Number.isSafeInteger(row.event_id) ? row.event_id : row.event_id_text ?? row.event_id).filter(Boolean);
 }
 
 /**
@@ -47,13 +47,11 @@ export async function fetchScheduledEventsWithCalendar(email, client = supabase,
  */
 export async function addEventToSchedule(email, eventId) {
     if (!email || eventId == null) throw new Error('Email and event are required');
-    const numericId = Number(eventId);
-
     const { data: existing, error: lookupErr } = await supabase
         .from('player_schedule_events')
         .select('id')
         .ilike('user_email', email)
-        .eq('event_id', numericId)
+        .eq('event_id', eventId)
         .maybeSingle();
     if (lookupErr) throw lookupErr;
     if (existing) {
@@ -63,7 +61,7 @@ export async function addEventToSchedule(email, eventId) {
 
     const { error } = await supabase
         .from('player_schedule_events')
-        .insert({ user_email: email, event_id: numericId });
+        .insert({ user_email: email, event_id: eventId });
     if (error && error.code !== '23505') throw error;
     dispatchScheduleChanged();
 }
@@ -79,7 +77,7 @@ export async function removeEventFromSchedule(email, eventId) {
         .from('player_schedule_events')
         .delete()
         .ilike('user_email', email)
-        .eq('event_id', Number(eventId));
+        .eq('event_id', eventId);
     if (error) throw error;
     dispatchScheduleChanged();
 }

@@ -36,10 +36,10 @@ export function playerEventProviderLink(event) {
     return reference?.url || null;
 }
 
-const publicForParticipation = event => event.is_visible !== false && (!event.sanction_status || event.sanction_status === 'approved')
-    && (!event.registration_access || event.registration_access === 'public') && event.event_status !== 'cancelled';
+const publicForParticipation = (event, includeCancelled = false) => event.is_visible !== false && (!event.sanction_status || event.sanction_status === 'approved')
+    && (!event.registration_access || event.registration_access === 'public') && (includeCancelled || event.event_status !== 'cancelled');
 
-export function mergePlayerCalendar({ email, provider = [], calendars = [], scheduled = [], registrations = [], participation = [], legacyPaidIds = [] }) {
+export function mergePlayerCalendar({ email, provider = [], calendars = [], scheduled = [], registrations = [], participation = [], legacyPaidIds = [], includeCancelledLinks = false }) {
     const accountEmail = address(email);
     const byId = new Map();
     for (const calendar of [...scheduled.map(joinedCalendar), ...registrations.map(joinedCalendar), ...calendars]) {
@@ -49,7 +49,7 @@ export function mergePlayerCalendar({ email, provider = [], calendars = [], sche
     const byProvider = new Map();
     for (const [id, calendar] of byId) {
         const reference = calendarReference(calendar);
-        if (!reference || !publicForParticipation(calendar)) continue;
+        if (!reference || !publicForParticipation(calendar, includeCancelledLinks)) continue;
         const key = providerKey(reference);
         byProvider.set(key, byProvider.has(key) ? null : id);
     }
@@ -156,12 +156,12 @@ async function readAccountParticipation(client, email, signal) {
     return !after.error && current?.id === actor.id && address(current.email) === email ? participation : null;
 }
 
-export async function loadPlayerCalendar({ client, player, getPlayerEvents, signal, onFirstParty, includeParticipation = true }) {
+export async function loadPlayerCalendar({ client, player, getPlayerEvents, signal, onFirstParty, includeParticipation = true, includeScheduled = true, includeCancelledLinks = false }) {
     const email = address(player?.email);
     if (!email || signal?.aborted) return [];
     const providerRequest = player.rankedin_id ? getPlayerEvents(player.rankedin_id, signal).catch(() => []) : [];
     const [scheduled, registrations, participation] = await Promise.all([
-        fetchScheduledEventsWithCalendar(email, client, signal).catch(() => []),
+        includeScheduled ? fetchScheduledEventsWithCalendar(email, client, signal).catch(() => []) : [],
         queryRows(client.from('event_registrations')
             .select(`event_id,email,partner_email,payment_status,partner_payment_status,status,calendar(${calendarFields})`)
             .or(`email.ilike.${email},partner_email.ilike.${email}`), signal),
@@ -210,6 +210,6 @@ export async function loadPlayerCalendar({ client, player, getPlayerEvents, sign
             || !row.profile_id && address(row.email) === email), ...payments];
     }));
     if (signal?.aborted) return [];
-    return mergePlayerCalendar({ ...sources, provider, calendars: allCalendars,
+    return mergePlayerCalendar({ ...sources, provider, calendars: allCalendars, includeCancelledLinks,
         legacyPaidIds: paidRows.flat().map(row => row.event_id) });
 }
