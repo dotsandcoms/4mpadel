@@ -165,6 +165,13 @@ test('Broadcast history and messages collapse independently with visible deliver
     const secondRow = '.ap-push-history > li:nth-child(2) summary';
     const detail = '.ap-push-history > li:first-child .ap-push-history-detail';
     const preview = row + ' .ap-push-history-preview';
+    await page.waitForSelector(history + ' .ap-push-history-count', { visible: true });
+    assert.equal(await page.$eval(history + ' .ap-push-history-count', count => count.textContent.trim()), '8 broadcasts');
+    await page.waitForSelector(history + ' .ap-push-history-show', { visible: true });
+    await page.waitForSelector(row, { hidden: true });
+    assert.equal(await page.$eval(history, node => node.open), false);
+    await page.focus(history + ' > summary');
+    await page.keyboard.press('Enter');
     await page.waitForSelector(row, { visible: true });
     await page.waitForSelector(history + ' .ap-push-history-hide', { visible: true });
     assert.equal(await page.$eval(row + ' strong', title => title.textContent), 'Campaign page 1');
@@ -201,6 +208,9 @@ test('Broadcast history and messages collapse independently with visible deliver
     await page.keyboard.press('Space');
     await page.waitForSelector(detail, { hidden: true });
     await page.waitForSelector(preview, { visible: true });
+    await click(page, 'Refresh history');
+    await page.waitForSelector(row, { visible: true });
+    assert.equal(await page.$eval(history, node => node.open), true);
     assert.equal(await page.evaluate(() => window.calls.some(call => call.name === 'send_push_broadcast')), false);
   } finally { await page.close(); }
 });
@@ -212,6 +222,7 @@ test('New Admin Push retains history paging, self-test confirmation and idempote
     await page.setContent('<div id="root"></div>');
     await page.addScriptTag({ path: bundle });
     await page.waitForFunction(() => document.body.textContent.includes('Campaign page 1'));
+    await page.click('.ap-push-history-heading');
     await click(page, 'Next');
     await page.waitForFunction(() => document.body.textContent.includes('Campaign page 2'));
     await enter(page, 'input[maxlength="80"]', 'Fictional push title');

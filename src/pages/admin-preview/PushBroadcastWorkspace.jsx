@@ -17,13 +17,21 @@ const historyStatuses = [
 
 function PushHistory({ history, page, onPage, onRefresh }) {
   return <section className="ap-push-history-panel">
-    <details open>
+    <details>
       <summary className="ap-push-history-heading">
-        <h2>Broadcast history <span className="ap-push-history-toggle" aria-hidden="true">
-          <span className="ap-push-history-show">Show history</span>
-          <span className="ap-push-history-hide">Hide history</span>
-          <ChevronDown size={18} />
-        </span></h2>
+        <h2>
+          <span className="ap-push-history-heading-label">
+            Broadcast history
+            {history.total !== undefined && <span className="ap-push-history-count">
+              {history.total.toLocaleString('en-ZA')} {history.total === 1 ? 'broadcast' : 'broadcasts'}
+            </span>}
+          </span>
+          <span className="ap-push-history-toggle" aria-hidden="true">
+            <span className="ap-push-history-show">Show history</span>
+            <span className="ap-push-history-hide">Hide history</span>
+            <ChevronDown size={18} />
+          </span>
+        </h2>
       </summary>
       {history.loading && <p role="status">Loading history…</p>}
       {history.error && <p role="alert">{history.error}</p>}
