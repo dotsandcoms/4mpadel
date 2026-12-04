@@ -255,6 +255,8 @@ jobs:
         run: |
           createdb fourm_player_history_publication_test
           psql -X -q -d fourm_player_history_publication_test -f tests/rankedinPlayerMatchPublication.sql
+          createdb fourm_player_participation_publication_test
+          psql -X -q -d fourm_player_participation_publication_test -f tests/rankedinPlayerParticipationPublication.sql
           createdb fourm_admin_player_rankedin_history_coverage_test
           psql -X -q -d fourm_admin_player_rankedin_history_coverage_test -f tests/adminPlayerRankedinHistoryCoverage.sql
           createdb fourm_queue_reviewed_player_history_test

@@ -87,10 +87,11 @@ export async function loadProfilePastMatches({ client, playerId, rankedinId, get
             archived = true;
             onPastPreview?.(results());
         } else {
-            const matches = await getPlayerMatches(rankedinId, true, take, signal);
+            const matches = await getPlayerMatches(rankedinId, true, take, signal, playerId);
             if (Array.isArray(matches)) {
                 const handovers = await readUpcomingFixtureHandovers(client, matches, signal);
                 historical = excludeProviderTournaments(matches, handovers, providerTournamentFixtureId);
+                if (!signal?.aborted && historical.length) onPastPreview?.(results());
             }
         }
     };

@@ -1,5 +1,7 @@
 import { calendarParticipationId } from '../../mobile/src/lib/calendar-participation.ts';
+import { readArchivedPlayerParticipation } from '../../mobile/src/lib/player-participation-archive.ts';
 import { excludeProviderTournaments, providerParticipationTournamentId, rankedinTournamentReference, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
+import { archivedParticipationEvents } from './playerParticipationArchive.js';
 import { readArchivedRankedinPublication } from './rankedinEventPublication.js';
 import { normalizeRankedinMatchScore } from './rankedinMatchScore.js';
 
@@ -100,39 +102,62 @@ function tournamentFixtures(payload) {
     return Array.isArray(payload?.Matches?.Matches) ? payload.Matches.Matches : [];
 }
 
-async function loadTournamentHistory({ client, apiBase, fetchWithCache, getPlayerEvents, rankedinId, playerId, verifiedIdentity, signal }) {
-    const events = await getPlayerEvents(rankedinId, signal);
-    if (signal?.aborted || !Array.isArray(events)) return [];
+async function liveTournamentResults({ event, apiBase, fetchWithCache, playerId, signal, tournamentOnly }) {
+    if (signal?.aborted || (tournamentOnly && event.providerType !== 4)) return [];
+    const id = calendarParticipationId(event.id);
+    if (!id) return [];
+    const teamChallenge = id === '68674' || event.event_name?.toLowerCase().includes('north vs south');
+    const url = teamChallenge
+        ? `${apiBase}/tournament/GetTournamentTeamsMatchesAsync?tournamentId=${id}&challengeId=6404918&language=en`
+        : `${apiBase}/tournament/GetMatchesSectionAsync?Id=${id}&LanguageCode=en&IsReadonly=true`;
+    const payload = await fetchWithCache(url, { signal }).catch(() => null);
+    return signal?.aborted ? [] : playerResults(tournamentFixtures(payload), event, playerId, false);
+}
+
+async function verifiedTournamentResults({ client, events, playerId, verifiedIdentity, signal, verifiedParticipation = false }) {
+    if (signal?.aborted || !Array.isArray(events)) return { matches: [], missing: [], more: false };
     const elapsed = events.filter(event => matchDate(event?.start_date)?.getTime() < Date.now());
-    const handovers = await readTournamentHandovers(client, elapsed.flatMap(event => providerParticipationTournamentId(event) ?? []), signal);
-    if (signal?.aborted) return [];
-    const recent = excludeProviderTournaments(elapsed, handovers, providerParticipationTournamentId)
-        .sort((a, b) => matchDate(b.start_date) - matchDate(a.start_date)).slice(0, HISTORY_EVENTS_LIMIT);
-    const archives = verifiedIdentity ? await linkedArchivedEvents(client, recent, signal).catch(() => new Map()) : new Map();
+    const ids = elapsed.flatMap(event => providerParticipationTournamentId(event) ?? []);
+    const handovers = verifiedParticipation ? undefined : await readTournamentHandovers(client, ids, signal);
+    if (signal?.aborted) return { matches: [], missing: [], more: false };
+    const ordered = excludeProviderTournaments(elapsed, handovers, providerParticipationTournamentId)
+        .sort((a, b) => matchDate(b.start_date) - matchDate(a.start_date));
+    const recent = ordered.slice(0, HISTORY_EVENTS_LIMIT);
+    const needCalendar = verifiedParticipation ? recent.filter(event => !event.calendarId) : recent;
+    const archives = verifiedIdentity ? await linkedArchivedEvents(client, needCalendar, signal).catch(() => new Map()) : new Map();
     const results = await Promise.allSettled(recent.map(async event => {
         if (signal?.aborted) return [];
         const tournamentId = providerParticipationTournamentId(event);
-        const calendar = archives.get(tournamentId);
-        if (calendar) {
-            const publication = await readArchivedRankedinPublication(client, calendar, tournamentId, 'matches');
-            if (signal?.aborted) return [];
-            const results = playerResults(publication?.stale === false ? publication.payload : [], event, playerId, true);
-            if (results.length) return results;
-        }
-        const id = calendarParticipationId(event.id);
-        if (!id) return [];
-        const teamChallenge = id === '68674' || event.event_name?.toLowerCase().includes('north vs south');
-        const url = teamChallenge
-            ? `${apiBase}/tournament/GetTournamentTeamsMatchesAsync?tournamentId=${id}&challengeId=6404918&language=en`
-            : `${apiBase}/tournament/GetMatchesSectionAsync?Id=${id}&LanguageCode=en&IsReadonly=true`;
-        const payload = await fetchWithCache(url, { signal }).catch(() => null);
-        if (signal?.aborted) return [];
-        return playerResults(tournamentFixtures(payload), event, playerId, false);
+        const calendar = verifiedParticipation && event.calendarId && tournamentId
+            ? { id: event.calendarId } : archives.get(tournamentId);
+        if (!calendar) return [];
+        const publication = await readArchivedRankedinPublication(client, calendar, tournamentId, 'matches');
+        return !signal?.aborted && publication?.stale === false ? playerResults(publication.payload, event, playerId, true) : [];
     }));
+    const rows = results.map(result => result.status === 'fulfilled' ? result.value : []);
+    return { matches: rows.flat(), missing: recent.filter((_, i) => !rows[i].length), more: ordered.length > recent.length };
+}
+
+async function directPlayerMatches({ apiBase, fetchWithCache, getAnonymousToken, playerId, history, take, signal }) {
+    const token = await getAnonymousToken();
+    if (signal?.aborted) return [];
+    const url = `${apiBase}/player/GetPlayerMatchesAsync?playerid=${playerId}&takehistory=${history}&skip=0&take=${take}&language=en`;
+    const headers = { Accept: 'application/json', ...(token && { 'x-anonymous-token': token }) };
+    const response = await fetchWithCache(url, { signal, headers }, MATCH_CACHE_MS);
+    return Array.isArray(response?.Payload) ? response.Payload.filter(publicMatch) : [];
+}
+
+const mergeMatchHistory = (verified, supplemental) => {
+    const ids = new Set(verified.flatMap(match => calendarParticipationId(match.ChallengeId) ?? []));
+    return [...verified, ...supplemental.filter(match => !ids.has(calendarParticipationId(match.ChallengeId)))];
+};
+
+async function liveResultsFor(events, options) {
+    const results = await Promise.allSettled(events.map(event => liveTournamentResults({ ...options, event })));
     return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
 }
 
-export async function loadRankedinPlayerMatches({ client, apiBase, fetchWithCache, getAnonymousToken, getPlayerEvents, rankedinId, history, take, signal }) {
+export async function loadRankedinPlayerMatches({ client, apiBase, fetchWithCache, getAnonymousToken, getPlayerEvents, rankedinId, localPlayerId, history, take, signal }) {
     let cached = [];
     try {
         const query = client.from('player_matches').select('*').eq('rankedin_id', rankedinId).maybeSingle();
@@ -147,18 +172,30 @@ export async function loadRankedinPlayerMatches({ client, apiBase, fetchWithCach
     if (signal?.aborted) return [];
 
     try {
+        const options = { client, apiBase, fetchWithCache, getAnonymousToken, history, take, signal };
+        const participation = history && await readArchivedPlayerParticipation(client, localPlayerId, rankedinId, signal);
+        if (signal?.aborted) return [];
+        if (participation) {
+            const player = { ...options, playerId: participation.providerPlayerId };
+            const archived = await verifiedTournamentResults({ ...player, events: archivedParticipationEvents(participation),
+                verifiedIdentity: true, verifiedParticipation: true });
+            if (signal?.aborted) return [];
+            if (!archived.missing.length && !archived.more) return sortedMatches(archived.matches, true);
+            const direct = await directPlayerMatches(player).catch(() => []);
+            if (signal?.aborted) return [];
+            const supplemental = direct.length ? direct : await liveResultsFor(archived.missing, { ...player, tournamentOnly: true });
+            if (signal?.aborted) return [];
+            return sortedMatches(mergeMatchHistory(archived.matches, supplemental.length ? supplemental : cached), true);
+        }
+
         const profile = await fetchWithCache(`${apiBase}/player/playerprofileinfoasync?rankedinId=${encodeURIComponent(rankedinId)}&language=en`, { signal });
         const playerId = calendarParticipationId(profile?.Id || profile?.Header?.PlayerId);
         if (!playerId) throw new Error('Could not extract the RankedIn player ID.');
-        const token = await getAnonymousToken();
-        const url = `${apiBase}/player/GetPlayerMatchesAsync?playerid=${playerId}&takehistory=${history}&skip=0&take=${take}&language=en`;
-        const headers = { Accept: 'application/json', ...(token && { 'x-anonymous-token': token }) };
-        const response = await fetchWithCache(url, { signal, headers }, MATCH_CACHE_MS).catch(error => {
+        const matches = await directPlayerMatches({ ...options, playerId }).catch(error => {
             if (!history) throw error;
-            return null;
+            return [];
         });
         if (signal?.aborted) return [];
-        const matches = Array.isArray(response?.Payload) ? response.Payload.filter(publicMatch) : [];
         if (!history || matches.length) return sortedMatches(matches, history);
 
         const requestedId = rankedinId.trim().toUpperCase();
@@ -166,7 +203,10 @@ export async function loadRankedinPlayerMatches({ client, apiBase, fetchWithCach
         const headerId = profile.Header?.PlayerId;
         const verifiedIdentity = !profile.IsFake && /^R\d{9}$/.test(requestedId) && claimedId === requestedId
             && (headerId == null || calendarParticipationId(headerId) === playerId);
-        const results = await loadTournamentHistory({ client, apiBase, fetchWithCache, getPlayerEvents, rankedinId, playerId, verifiedIdentity, signal });
+        const events = await getPlayerEvents(rankedinId, signal);
+        const archived = await verifiedTournamentResults({ ...options, events, playerId, verifiedIdentity });
+        const live = await liveResultsFor(archived.missing, { ...options, playerId });
+        const results = [...archived.matches, ...live];
         return signal?.aborted ? [] : sortedMatches(results.length ? results : cached, true);
     } catch (error) {
         if (signal?.aborted) return [];

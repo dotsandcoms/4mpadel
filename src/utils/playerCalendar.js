@@ -1,5 +1,7 @@
 import { calendarParticipationId, readMyCalendarParticipation } from '../../mobile/src/lib/calendar-participation.ts';
+import { readArchivedPlayerParticipation } from '../../mobile/src/lib/player-participation-archive.ts';
 import { excludeProviderTournaments, providerParticipationTournamentId, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
+import { archivedParticipationEvents } from './playerParticipationArchive.js';
 import { fetchScheduledEventsWithCalendar } from './playerSchedule';
 
 const calendarFields = 'id, event_id_text:id::text, slug, event_name, start_date, end_date, rankedin_id, rankedin_url, city, venue, registered_players, organiser_name, sapa_status, image_url, entry_fee, category_fees, is_manual, is_league, is_visible, event_status, registration_access, sanction_status, allow_payments';
@@ -103,7 +105,7 @@ export function mergePlayerCalendar({ email, provider = [], calendars = [], sche
             const event = savedEntry(id);
             if (!event.hasCalendarRegistration && !event.participationStatus && !event.fromSchedule && !event.is_manual) event.state = item.state;
         } else if (!external.has(key)) {
-            const { slug, ...fields } = item;
+            const { slug: _slug, ...fields } = item;
             external.set(key, { ...fields, eventKey: key, providerUrl: reference.url, providerType: reference.kind === 'teamleague' ? 3 : reference.kind === 'clubleague' ? 2 : 4 });
         }
     }
@@ -145,6 +147,18 @@ async function queryRows(request, signal) {
     }
 }
 
+async function linkedProviderCalendars(calendar, events, signal) {
+    const refs = new Map();
+    for (const item of events) {
+        const reference = providerReference(item.id, item.providerUrl, providerKinds[item.providerType]);
+        if (reference) refs.set(providerKey(reference), reference);
+    }
+    return (await Promise.all(chunks([...refs.values()]).map(batch => queryRows(calendar().or([
+        `rankedin_id.in.(${[...new Set(batch.map(reference => reference.id))].join(',')})`,
+        ...batch.map(reference => `rankedin_url.ilike.*/${reference.kind}/${reference.id}*`),
+    ].join(',')), signal)))).flat();
+}
+
 async function readAccountParticipation(client, email, signal) {
     const before = await client.auth.getSession();
     const actor = before.data?.session?.user;
@@ -160,6 +174,7 @@ export async function loadPlayerCalendar({ client, player, getPlayerEvents, sign
     const email = address(player?.email);
     if (!email || signal?.aborted) return [];
     const providerRequest = player.rankedin_id ? getPlayerEvents(player.rankedin_id, signal).catch(() => []) : [];
+    const archivedRequest = readArchivedPlayerParticipation(client, player.player_id_text ?? player.id, player.rankedin_id, signal);
     const [scheduled, registrations, participation] = await Promise.all([
         includeScheduled ? fetchScheduledEventsWithCalendar(email, client, signal).catch(() => []) : [],
         queryRows(client.from('event_registrations')
@@ -176,23 +191,24 @@ export async function loadPlayerCalendar({ client, player, getPlayerEvents, sign
     const sources = { email, scheduled, registrations, participation: participation || [] };
     onFirstParty?.(mergePlayerCalendar({ ...sources, calendars }));
 
+    const archive = await archivedRequest;
+    if (signal?.aborted) return [];
+    const archived = archive ? archivedParticipationEvents(archive) : [];
+    const archivedCalendars = await linkedProviderCalendars(calendar, archived, signal);
+    if (signal?.aborted) return [];
+    if (archived.length) onFirstParty?.(mergePlayerCalendar({ ...sources, calendars: [...calendars, ...archivedCalendars],
+        provider: archived, includeCancelledLinks }));
+
     const events = await providerRequest;
-    const candidates = Array.isArray(events) ? events : [];
+    const live = Array.isArray(events) ? events : [];
+    const candidates = archive ? splitPlayerCalendar(live).upcoming : live;
     if (signal?.aborted) return [];
     const handovers = await readTournamentHandovers(client, candidates.flatMap(item => providerParticipationTournamentId(item) ?? []), signal);
     if (signal?.aborted) return [];
     const provider = excludeProviderTournaments(candidates, handovers, providerParticipationTournamentId);
-    const refs = new Map();
-    for (const item of provider) {
-        const reference = providerReference(item.id, item.providerUrl, providerKinds[item.providerType]);
-        if (reference) refs.set(providerKey(reference), reference);
-    }
-    const linkedCalendars = (await Promise.all(chunks([...refs.values()]).map(batch => queryRows(calendar().or([
-        `rankedin_id.in.(${[...new Set(batch.map(reference => reference.id))].join(',')})`,
-        ...batch.map(reference => `rankedin_url.ilike.*/${reference.kind}/${reference.id}*`),
-    ].join(',')), signal)))).flat();
+    const linkedCalendars = await linkedProviderCalendars(calendar, provider, signal);
     if (signal?.aborted) return [];
-    const allCalendars = [...calendars, ...linkedCalendars];
+    const allCalendars = [...calendars, ...archivedCalendars, ...linkedCalendars];
     const eventIds = [...new Set([...knownIds, ...allCalendars.map(calendarRowId)].filter(Boolean))];
     const currentIds = new Set((participation || []).map(item => item.eventId));
     const registrationIds = new Set(registrations.map(row => calendarRowId(joinedCalendar(row))));
@@ -210,6 +226,6 @@ export async function loadPlayerCalendar({ client, player, getPlayerEvents, sign
             || !row.profile_id && address(row.email) === email), ...payments];
     }));
     if (signal?.aborted) return [];
-    return mergePlayerCalendar({ ...sources, provider, calendars: allCalendars, includeCancelledLinks,
+    return mergePlayerCalendar({ ...sources, provider: [...archived, ...provider], calendars: allCalendars, includeCancelledLinks,
         legacyPaidIds: paidRows.flat().map(row => row.event_id) });
 }

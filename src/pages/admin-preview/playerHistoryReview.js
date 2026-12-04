@@ -78,6 +78,24 @@ export async function loadPlayerHistoryReview({ client, search, status, page, si
   return { total: expectedTotal, summary, rows };
 }
 
+export async function loadPlayerParticipationEvidence({ client, playerId, rankedinId, signal }) {
+  if (!exactId(playerId) || !providerId(rankedinId) || signal?.aborted) return null;
+  try {
+    const request = client.rpc('get_public_player_rankedin_participation', {
+      p_player_id: playerId, p_rankedin_id: rankedinId, p_offset: 0, p_limit: 1,
+    });
+    const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);
+    if (signal?.aborted || error || data?.source !== 'archive' || data.coverage !== 'complete-provider-feed'
+      || data.playerId !== playerId || data.rankedinId !== rankedinId || !exactId(data.providerPlayerId)
+      || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(data.snapshotId ?? '')
+      || !/^[0-9a-f]{32}$/.test(data.projectionId ?? '') || !timestamp(data.updatedAt)
+      || !count(data.total) || data.total > 10000 || !Array.isArray(data.events) || data.events.length !== Math.min(1, data.total)) return null;
+    return { total: data.total, updatedAt: data.updatedAt };
+  } catch {
+    return null;
+  }
+}
+
 export async function queueReviewedPlayerHistory({ client, row, expectedUserId, scopeId, isCurrent }) {
   if (!row || !exactId(row.playerId) || !providerId(row.rankedinId) || !validToken(row.reviewToken)
     || !captureStages.includes(row.captureStage) || !['verified', 'unavailable'].includes(row.status)) {

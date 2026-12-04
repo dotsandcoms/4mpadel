@@ -48,9 +48,12 @@ test('historical archive worker and fixture changes run the database rehearsal',
   for (const file of [
     'scripts/syncRankedinHistory.mjs',
     'scripts/lib/rankedin-history-publication.mjs',
+    'scripts/lib/rankedin-history-participation-publication.mjs',
     'tests/fixtures/build-rankedin-event-publication.mjs',
     'tests/fixtures/rankedin-event-publication.mjs',
     'tests/rankedinEventPublication.sql',
+    'tests/fixtures/build-rankedin-player-participation.mjs',
+    'tests/rankedinPlayerParticipationPublication.sql',
   ]) {
     assert.deepEqual(classifyPaths([file]), { web: true, mobile: false, backend: true, workflow: true }, file);
   }

@@ -1,6 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import { LIVE_AFTER_MS } from '@/lib/when';
+import { calendarParticipationId } from './calendar-participation';
 import { readArchivedPlayerHistory } from './player-match-archive';
+import { readArchivedPlayerParticipation } from './player-participation-archive';
 import { mergePlayerUpcomingFixtures, providerTournamentFixtureId, readPlayerUpcomingFixtures, readUpcomingFixtureHandovers, type NativeFixtureFields } from './player-upcoming-fixtures';
 import { rankedinEventId, readRankedinDrawArchive } from './event-draws';
 import { excludeProviderTournaments, providerParticipationTournamentId, readTournamentHandovers } from './tournament-handovers';
@@ -56,7 +58,8 @@ export type MatchLists = {
 
 const EMPTY: MatchLists = { upcoming: [], past: [] };
 type LoadedMatches = { matches: MatchLists; upcomingAvailable: boolean; historyComplete: boolean; elapsedAgenda?: PlayerMatch[] };
-const requests = new Map<string, Promise<LoadedMatches>>();
+type PendingMatchRequest = { result: Promise<LoadedMatches>; archived?: Promise<ArchivedTournamentHistory | null> };
+const requests = new Map<string, PendingMatchRequest>();
 const results = new Map<string, { value: LoadedMatches; fetchedAt: number }>();
 
 type MatchOptions = {
@@ -132,27 +135,41 @@ async function fetchProviderPlayerMatches(rankedinId?: string | null, options?: 
       return { ...schedule, historyComplete: true, matches: { ...archived, upcoming: schedule.matches.upcoming } };
     }
   }
-  const requestKey = `${rankedinId}:${includeHistory ? 'all' : 'upcoming'}`;
+  const localPlayerId = includeHistory ? calendarParticipationId(options?.localPlayerId) : null;
+  const requestKey = `${rankedinId}:${includeHistory ? 'all' : 'upcoming'}:${localPlayerId ?? ''}`;
   const saved = results.get(requestKey);
-  let result = saved && Date.now() - saved.fetchedAt < CACHE_MS ? saved.value : undefined;
-  if (!result) {
-    let request = requests.get(requestKey);
-    if (!request) {
-      request = loadPlayerMatches(rankedinId, includeHistory).then(value => {
-        if (value.historyComplete && value.upcomingAvailable) {
-          results.set(requestKey, { value, fetchedAt: Date.now() });
-          if (results.size > 24) results.delete(results.keys().next().value!);
-        }
-        return value;
-      }).finally(() => requests.delete(requestKey));
-      requests.set(requestKey, request);
-    }
-    result = await request;
+  if (saved && Date.now() - saved.fetchedAt < CACHE_MS) return saved.value;
+
+  let request = requests.get(requestKey);
+  if (!request) {
+    const archived = localPlayerId ? readArchivedTournamentHistory(rankedinId, localPlayerId).catch(() => null) : undefined;
+    const result = loadPlayerMatches(rankedinId, includeHistory, archived).then(value => {
+      if (value.historyComplete && value.upcomingAvailable) {
+        results.set(requestKey, { value, fetchedAt: Date.now() });
+        if (results.size > 24) results.delete(results.keys().next().value!);
+      }
+      return value;
+    }).finally(() => requests.delete(requestKey));
+    request = { result, archived };
+    requests.set(requestKey, request);
   }
-  return result;
+
+  let finished = false;
+  if (options?.onArchivedHistory && request.archived) {
+    void request.archived.then(history => {
+      if (!finished && !options.signal?.aborted && history?.matches.length) {
+        options.onArchivedHistory?.({ past: mergePast(history.matches, []) });
+      }
+    }).catch(() => {});
+  }
+  try {
+    return await request.result;
+  } finally {
+    finished = true;
+  }
 }
 
-async function loadPlayerMatches(rankedinId: string, includeHistory: boolean): Promise<LoadedMatches> {
+async function loadPlayerMatches(rankedinId: string, includeHistory: boolean, archived?: PendingMatchRequest['archived']): Promise<LoadedMatches> {
   const [cached, profile] = await Promise.all([
     readCache(rankedinId),
     fetchJson(`${RANKEDIN_PROFILE}?rankedinId=${encodeURIComponent(rankedinId)}&language=en`).catch(() => null),
@@ -162,17 +179,24 @@ async function loadPlayerMatches(rankedinId: string, includeHistory: boolean): P
   const historyFresh = cached.pastFresh && career !== undefined && cached.past.length >= career.played;
   const live = cached.upcomingFresh && (!includeHistory || historyFresh)
     ? {}
-    : await fetchLive(profile, !cached.upcomingFresh, includeHistory && !historyFresh, career?.played);
+    : await fetchLive(profile, !cached.upcomingFresh, includeHistory && !historyFresh);
+  const directComplete = live.past !== undefined && (career ? live.past.length >= career.played : live.past.length > 0);
+  const needsFallback = includeHistory && !historyFresh && !directComplete;
+  // Keep complete direct history responsive when the optional archive read is still pending.
+  const discovered = needsFallback ? await fetchTournamentHistory(profile, archived).catch(() => undefined)
+    : archived ? (await Promise.race([archived, null]))?.matches : undefined;
+  const restored = discovered?.length ? preservePublishedScores(discovered, live.past ?? []) : live.past;
   const upcoming = live.upcoming ?? cached.upcoming;
   // An empty/placeholder history response must not erase previously published results.
-  const past = live.past?.length ? preservePublishedScores(live.past, cached.past) : cached.past;
+  const past = restored?.length ? preservePublishedScores(restored, cached.past) : cached.past;
   const now = Date.now();
   return {
     matches: { upcoming: splitUpcoming(upcoming, now), past: includeHistory ? mergePast(past, []) : [], career },
     // Keep elapsed schedule rows separate until the fresh handover lookup has checked their source.
     elapsedAgenda: includeHistory ? upcoming.filter(match => isRealMatch(match) && !isUpcomingMatch(match, now)) : [],
     upcomingAvailable: live.upcoming !== undefined || cached.upcomingAvailable,
-    historyComplete: !includeHistory || historyFresh || (live.past !== undefined && (career === undefined || live.past.length >= career.played)),
+    // Recheck participation and each publication after a reconstructed history.
+    historyComplete: !includeHistory || ((historyFresh || directComplete) && !discovered?.length),
   };
 }
 
@@ -187,9 +211,9 @@ function careerStatistics(stats?: Record<string, unknown>): MatchLists['career']
 }
 
 function sameMatch(first: PlayerMatch, second: PlayerMatch) {
-  const firstId = first.ChallengeId || first.MatchId;
-  const secondId = second.ChallengeId || second.MatchId;
-  return firstId && secondId ? String(firstId) === String(secondId) : matchKey(first, 0) === matchKey(second, 0);
+  const firstId = first.ChallengeId ? `challenge:${first.ChallengeId}` : first.MatchId ? `match:${first.MatchId}` : null;
+  const secondId = second.ChallengeId ? `challenge:${second.ChallengeId}` : second.MatchId ? `match:${second.MatchId}` : null;
+  return firstId && secondId ? firstId === secondId : matchKey(first, 0) === matchKey(second, 0);
 }
 
 function preservePublishedScores(live: PlayerMatch[], saved: PlayerMatch[]) {
@@ -321,7 +345,7 @@ async function fetchJson(url: string, headers?: Record<string, string>) {
 
 type RankedInProfile = { Id?: number; Header?: { PlayerId?: number }; Statistics?: Record<string, unknown> };
 
-async function fetchLive(profile: RankedInProfile | null, upcoming: boolean, past: boolean, played?: number): Promise<Partial<MatchLists>> {
+async function fetchLive(profile: RankedInProfile | null, upcoming: boolean, past: boolean): Promise<Partial<MatchLists>> {
   try {
     const internalId = profile?.Id || profile?.Header?.PlayerId;
     if (!internalId) return {};
@@ -338,12 +362,7 @@ async function fetchLive(profile: RankedInProfile | null, upcoming: boolean, pas
       upcoming ? load(false) : undefined,
       past ? load(true) : undefined,
     ]);
-    const tournamentHistory = past && (directHistory === undefined || (played !== undefined && directHistory.length < played))
-      ? await fetchTournamentHistory(internalId).catch(() => undefined)
-      : undefined;
-    const pastList = tournamentHistory === undefined ? directHistory
-      : preservePublishedScores(tournamentHistory, directHistory || []);
-    return { upcoming: upcomingList, past: pastList };
+    return { upcoming: upcomingList, past: directHistory };
   } catch {
     return {};
   }
@@ -365,16 +384,20 @@ async function fetchPages<T>(url: string, take: number, headers: Record<string, 
   }
 }
 
-type PlayerEvent = { Id: number | string; Name: string; StartDate?: string; Link?: string; Type?: number | string };
-type TournamentSide = { Name?: string; Player2Name?: string; Player1Id?: number | string; Player2Id?: number | string; Player1Url?: string };
+type PlayerEvent = { Id: number | string; Name: string; StartDate?: string; Link?: string; Type?: number | string; calendarId?: string };
+type TournamentSide = {
+  Name?: string; Player2Name?: string; Player1Id?: number | string; Player2Id?: number | string;
+  Player1Url?: string; Id?: number | string; EventParticipantId?: number | string;
+};
 type TournamentScore = {
   FirstParticipantScore?: number; SecondParticipantScore?: number; IsFirstParticipantWinner?: boolean;
+  WinnerParticipantId?: number | string;
   DetailedScoring?: Array<{ FirstParticipantScore: number; SecondParticipantScore: number }>;
 };
 type TournamentMatch = {
   Id: number | string; Date?: string; Court?: string; Challenger?: TournamentSide; Challenged?: TournamentSide;
-  ShowResult?: boolean;
-  MatchResult?: { IsPlayed?: boolean; IsFirstParticipantWinner?: boolean; Score?: TournamentScore };
+  ShowResult?: boolean; Cancellation?: boolean;
+  MatchResult?: { IsPlayed?: boolean; IsFirstParticipantWinner?: boolean; HasCancellation?: boolean; WinnerParticipantId?: number | string; Score?: TournamentScore };
 };
 
 type TournamentPayload = { Matches?: TournamentMatch[] | { Matches?: TournamentMatch[] } } | TournamentPayload[];
@@ -409,65 +432,117 @@ async function readHistoricalCalendarIds(events: PlayerEvent[]) {
   return calendarIds;
 }
 
-async function archivedTournamentMatches(eventId: number, providerId: string): Promise<TournamentMatch[]> {
+async function archivedTournamentMatches(eventId: number | string, providerId: string): Promise<TournamentMatch[] | null> {
   const archive = await readRankedinDrawArchive(supabase, eventId, providerId, 'matches');
-  return Array.isArray(archive?.payload) ? archive.payload as TournamentMatch[] : [];
+  return Array.isArray(archive?.payload) ? archive.payload as TournamentMatch[] : null;
 }
 
-function playerTournamentResults(event: PlayerEvent, fixtures: TournamentMatch[], internalId: number) {
-  const playerId = String(internalId);
-  const includesPlayer = (side?: TournamentSide) => [side?.Player1Id, side?.Player2Id].some(id => String(id) === playerId);
+function playerTournamentResults(event: PlayerEvent, fixtures: TournamentMatch[], playerId: string, archived = false) {
+  const includesPlayer = (side?: TournamentSide) => [side?.Player1Id, side?.Player2Id].some(id => calendarParticipationId(id) === playerId);
   return fixtures.flatMap(fixture => {
-    if (fixture?.MatchResult?.IsPlayed !== true || fixture.ShowResult === false || !/^[1-9]\d*$/.test(String(fixture.Id))) return [];
+    if (fixture?.MatchResult?.IsPlayed !== true || fixture.ShowResult === false || !calendarParticipationId(fixture.Id)) return [];
     const onFirst = includesPlayer(fixture.Challenger);
-    return onFirst === includesPlayer(fixture.Challenged) ? [] : [normalizeTournamentMatch(event, fixture, onFirst)];
+    if (onFirst === includesPlayer(fixture.Challenged)) return [];
+    const match = normalizeTournamentMatch(event, fixture, onFirst);
+    if (archived && (fixture.Cancellation || fixture.MatchResult.HasCancellation || !match.Score?.Score?.length
+      || match.Score.Score.some(set => ![set.Score1, set.Score2].every(value => Number.isSafeInteger(value) && value >= 0)))) return [];
+    return [match];
   });
 }
 
-async function fetchTournamentHistory(internalId: number): Promise<PlayerMatch[]> {
-  const events = await fetchPages<PlayerEvent>(`${RANKEDIN_API}/player/ParticipatedEventsAsync?playerId=${internalId}&language=en`, 100, undefined,
-    value => Array.isArray(value) ? value.filter(event => event?.Id && event?.Name) : null,
-    event => `${event.Type ?? ''}:${event.Id}`);
+async function pastTournamentEvents(events: PlayerEvent[]) {
   const elapsed = events.filter(event => parseMatchDate(event.StartDate).getTime() <= Date.now());
   const handovers = await readTournamentHandovers(supabase, elapsed.flatMap(event => historyTournamentId(event) ?? []));
-  const pastEvents = excludeProviderTournaments(elapsed, handovers, historyTournamentId);
-  const calendarIds = await readHistoricalCalendarIds(pastEvents).catch(() => null);
-  const matches: PlayerMatch[] = [];
+  return excludeProviderTournaments(elapsed, handovers, historyTournamentId);
+}
+
+async function mapHistoricalEvents<T>(events: PlayerEvent[], load: (event: PlayerEvent) => Promise<T>) {
+  const results = new Array<T | null>(events.length).fill(null);
   let nextEvent = 0;
-  // Keep the public API workload bounded while loading every participated event.
-  await Promise.all(Array.from({ length: Math.min(3, pastEvents.length) }, async () => {
-    while (nextEvent < pastEvents.length) {
-      const event = pastEvents[nextEvent++];
+  await Promise.all(Array.from({ length: Math.min(3, events.length) }, async () => {
+    while (nextEvent < events.length) {
+      const index = nextEvent++;
       try {
-        const providerId = historyTournamentId(event);
-        const calendarId = providerId ? calendarIds?.get(providerId) : null;
-        const archived = providerId && calendarId ? await archivedTournamentMatches(calendarId, providerId) : [];
-        const results = playerTournamentResults(event, archived, internalId);
-        if (results.length) {
-          matches.push(...results);
-          continue;
-        }
-        const eventId = encodeURIComponent(String(event.Id));
-        const fixtures = tournamentMatches(await fetchJson(`${RANKEDIN_API}/tournament/GetMatchesSectionAsync?Id=${eventId}&LanguageCode=en&IsReadonly=true`));
-        const teamFixtures = fixtures.filter(match => match.Challenger?.Player1Url?.includes('/team/') || match.Challenged?.Player1Url?.includes('/team/'));
-        for (const team of teamFixtures) {
-          try {
-            fixtures.push(...tournamentMatches(await fetchJson(`${RANKEDIN_API}/tournament/GetTournamentTeamsMatchesAsync?tournamentId=${eventId}&challengeId=${encodeURIComponent(String(team.Id))}&language=en`)));
-          } catch { /* Keep other published results when a team draw is unavailable. */ }
-        }
-        matches.push(...playerTournamentResults(event, fixtures, internalId));
+        results[index] = await load(events[index]);
       } catch { /* A failed event must not discard results from the other events. */ }
     }
   }));
+  return results;
+}
+
+async function readPublishedTournamentResults(event: PlayerEvent, calendarId: string | number | null | undefined, providerPlayerId: string) {
+  const providerId = historyTournamentId(event);
+  const archive = providerId && calendarId ? await archivedTournamentMatches(calendarId, providerId) : null;
+  return archive === null ? null : playerTournamentResults(event, archive, providerPlayerId, true);
+}
+
+function uniqueTournamentMatches(matches: PlayerMatch[]) {
   return [...new Map(matches.map(match => [String(match.ChallengeId), match])).values()];
 }
 
+type ArchivedTournamentHistory = { providerPlayerId: string; matches: PlayerMatch[]; uncovered: PlayerEvent[] };
+
+async function readArchivedTournamentHistory(rankedinId: string, localPlayerId: string): Promise<ArchivedTournamentHistory | null> {
+  const saved = await readArchivedPlayerParticipation(supabase, localPlayerId, rankedinId);
+  if (!saved) return null;
+  const events = await pastTournamentEvents(saved.events.flatMap(event => event.kind === 'tournament' ? [{
+    Id: event.providerId, Type: 4, Name: event.name, StartDate: event.startDate, calendarId: event.calendarId,
+  }] : []));
+  const publications = await mapHistoricalEvents(events, event => readPublishedTournamentResults(event, event.calendarId, saved.providerPlayerId));
+  return {
+    providerPlayerId: saved.providerPlayerId,
+    matches: uniqueTournamentMatches(publications.flatMap(rows => rows ?? [])),
+    uncovered: events.filter((_, index) => publications[index] === null),
+  };
+}
+
+async function fetchLiveTournamentResults(event: PlayerEvent, providerPlayerId: string) {
+  const eventId = encodeURIComponent(String(event.Id));
+  const fixtures = tournamentMatches(await fetchJson(`${RANKEDIN_API}/tournament/GetMatchesSectionAsync?Id=${eventId}&LanguageCode=en&IsReadonly=true`));
+  const teamFixtures = fixtures.filter(match => match.Challenger?.Player1Url?.includes('/team/') || match.Challenged?.Player1Url?.includes('/team/'));
+  for (const team of teamFixtures) {
+    try {
+      fixtures.push(...tournamentMatches(await fetchJson(`${RANKEDIN_API}/tournament/GetTournamentTeamsMatchesAsync?tournamentId=${eventId}&challengeId=${encodeURIComponent(String(team.Id))}&language=en`)));
+    } catch { /* Keep other published results when a team draw is unavailable. */ }
+  }
+  return playerTournamentResults(event, fixtures, providerPlayerId);
+}
+
+async function fetchTournamentHistory(profile: RankedInProfile | null, archived?: PendingMatchRequest['archived']): Promise<PlayerMatch[]> {
+  const saved = await archived;
+  if (saved) {
+    const live = await mapHistoricalEvents(saved.uncovered, event => fetchLiveTournamentResults(event, saved.providerPlayerId));
+    return uniqueTournamentMatches([...live.flatMap(rows => rows ?? []), ...saved.matches]);
+  }
+  const internalId = calendarParticipationId(profile?.Id || profile?.Header?.PlayerId);
+  if (!internalId) return [];
+
+  const events = await fetchPages<PlayerEvent>(`${RANKEDIN_API}/player/ParticipatedEventsAsync?playerId=${internalId}&language=en`, 100, undefined,
+    value => Array.isArray(value) ? value.filter(event => event?.Id && event?.Name) : null, event => `${event.Type ?? ''}:${event.Id}`);
+  const past = await pastTournamentEvents(events);
+  const calendarIds = await readHistoricalCalendarIds(past).catch(() => null);
+  const matches = await mapHistoricalEvents(past, async event => {
+    const providerId = historyTournamentId(event);
+    const published = await readPublishedTournamentResults(event, providerId ? calendarIds?.get(providerId) : null, internalId);
+    return published?.length ? published : fetchLiveTournamentResults(event, internalId);
+  });
+  return uniqueTournamentMatches(matches.flatMap(rows => rows ?? []));
+}
+
 function normalizeTournamentMatch(event: PlayerEvent, match: TournamentMatch, onFirst: boolean): PlayerMatch {
+  const tournamentId = historyTournamentId(event);
   const score = match.MatchResult?.Score;
   // Team-match result flags can disagree with the published individual score.
-  const firstWon = score?.IsFirstParticipantWinner
-    ?? (score?.FirstParticipantScore !== undefined && score?.SecondParticipantScore !== undefined ? score.FirstParticipantScore > score.SecondParticipantScore : match.MatchResult?.IsFirstParticipantWinner);
-  const date = parseMatchDate(match.Date).getTime() ? parseMatchDate(match.Date) : parseMatchDate(event.StartDate);
+  const winnerId = calendarParticipationId(match.MatchResult?.WinnerParticipantId ?? score?.WinnerParticipantId);
+  const won = (side?: TournamentSide) => winnerId !== null
+    && [side?.Id, side?.EventParticipantId, side?.Player1Id].some(id => calendarParticipationId(id) === winnerId);
+  const firstSideWon = won(match.Challenger);
+  const firstWon = firstSideWon !== won(match.Challenged) ? firstSideWon : score?.IsFirstParticipantWinner
+    ?? (score?.FirstParticipantScore != null && score?.SecondParticipantScore != null && score.FirstParticipantScore !== score.SecondParticipantScore
+      ? score.FirstParticipantScore > score.SecondParticipantScore : match.MatchResult?.IsFirstParticipantWinner);
+  const matchDate = parseMatchDate(match.Date);
+  const start = event.StartDate ?? '';
+  const date = matchDate.getTime() ? matchDate : parseMatchDate(/^\d{4}-\d{2}-\d{2}$/.test(start) ? `${start}T00:00:00` : start);
   const label = date.getTime() ? `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` : '';
   const detailed = score?.DetailedScoring;
   const sets = detailed?.length ? detailed.map(set => ({ Score1: set.FirstParticipantScore, Score2: set.SecondParticipantScore }))
@@ -476,6 +551,7 @@ function normalizeTournamentMatch(event: PlayerEvent, match: TournamentMatch, on
     ChallengeId: match.Id,
     Info: {
       EventName: event.Name, EventStartDate: event.StartDate, Date: label, Court: match.Court,
+      ...(tournamentId && { TournamentId: tournamentId }),
       Challenger: { Name: match.Challenger?.Name, IsWinner: firstWon }, Challenger1: { Name: match.Challenger?.Player2Name },
       Challenged: { Name: match.Challenged?.Name, IsWinner: firstWon === undefined ? undefined : !firstWon }, Challenged1: { Name: match.Challenged?.Player2Name },
       IsWinner: firstWon === undefined ? undefined : onFirst ? firstWon : !firstWon,

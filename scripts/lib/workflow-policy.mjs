@@ -18,6 +18,7 @@ const sharedWebFiles = new Set([
   'mobile/src/lib/native-event-winners.ts',
   'mobile/src/lib/player-completed-matches.ts',
   'mobile/src/lib/player-match-archive.ts',
+  'mobile/src/lib/player-participation-archive.ts',
   'mobile/src/lib/player-ranking-results-archive.ts',
   'mobile/src/lib/native-player-ranking-results.ts',
   'mobile/src/lib/player-upcoming-fixtures.ts',
@@ -33,8 +34,10 @@ const sharedWebFiles = new Set([
 const archiveDatabaseInputs = new Set([
   'scripts/syncRankedinHistory.mjs',
   'tests/fixtures/build-rankedin-event-publication.mjs',
+  'tests/fixtures/build-rankedin-player-participation.mjs',
   'tests/fixtures/rankedin-event-publication.mjs',
   'tests/rankedinEventPublication.sql',
+  'tests/rankedinPlayerParticipationPublication.sql',
 ]);
 
 export function isWorkflowPath(path) {

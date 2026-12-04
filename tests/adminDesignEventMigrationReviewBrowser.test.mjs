@@ -72,6 +72,14 @@ const fixture = `
           const start=(args.p_page-1)*args.p_page_size;
           return {data:{page:args.p_page,pageSize:args.p_page_size,total:rows.length,summary,rows:rows.slice(start,start+args.p_page_size)}};
         }
+        if(name==='get_public_player_rankedin_participation'){
+          const row=window.fixturePlayers.find(player=>player.playerId===args.p_player_id&&player.rankedinId===args.p_rankedin_id);
+          if(row?.status!=='verified')return {data:null};
+          if(args.p_offset!==0||args.p_limit!==1)throw Error('The history review needs only the verified total');
+          return {data:{source:'archive',coverage:'complete-provider-feed',playerId:row.playerId,rankedinId:row.rankedinId,
+            providerPlayerId:'27',snapshotId:'01234567-0123-4123-8123-0123456789ab',projectionId:'0'.repeat(32),
+            updatedAt:'2026-12-04T08:00:00Z',total:3,events:[{providerId:'41',kind:'tournament',name:'Archived Open'}]}};
+        }
         if(name==='request_admin_player_history_capture'){
           const row=window.fixturePlayers.find(player=>player.playerId===args.p_player);
           if(!row?.reviewToken||row.reviewToken!==args.p_review_token||row.rankedinId!==args.p_expected_provider_id)throw Error('Player capture escaped exact review');
@@ -440,8 +448,10 @@ test('Calendar migration review shows authoritative evidence and queues only a d
     await wait(page, 'dialog nav', 'Page 2 of 2');
     await page.select('dialog select', 'verified');
     await wait(page, 'dialog nav', '1 player · Page 1 of 1');
+    assert.equal(await page.evaluate(() => window.calls.some(([name]) => name === 'get_public_player_rankedin_participation')), false);
     await review(page, 'Verified Player');
     await wait(page, '.emr-detail', '0 verified matches');
+    await wait(page, '.emr-detail', '3 verified past events');
     await page.select('dialog select', 'shared_link');
     await wait(page, '.emr-row-toggle', 'Duplicate Owner');
     await review(page, 'Duplicate Owner');
@@ -453,6 +463,7 @@ test('Calendar migration review shows authoritative evidence and queues only a d
     await wait(page, '.emr-row-toggle', 'Archive Candidate');
     await review(page, 'Archive Candidate');
     await wait(page, '.emr-warning', 'match total changed');
+    await wait(page, '.emr-detail', 'Past-event archive unavailable');
     await click(page, 'Review capture');
     await wait(page, '.emr-confirm', 'R123456789');
     await click(page, 'Cancel');

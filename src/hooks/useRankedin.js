@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
 import { loadRankedinPlayerMatches } from '../utils/rankedinPlayerMatches.js';
+import { rankedinEventTier } from '../utils/playerParticipationArchive.js';
 import { areRankedinResultsPublished, rankedinWinnersFromStandings } from '../utils/rankedinTournamentResults';
 import { publicRankedinClasses, publicRankedinMatches, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { rankedinLeaderboardCacheKey } from '../utils/rankedinLeaderboardCache.js';
@@ -437,29 +438,18 @@ export const useRankedin = () => {
 
             const rawEvents = data.Payload || data.payload || [];
 
-            return rawEvents.map(e => {
-                const n = (e.Name || '').toLowerCase();
-                let status = 'None';
-                if (n.includes('fip')) status = 'FIP event';
-                else if (n.includes('super gold') || n.includes('s gold') || n.includes('sgold')) status = 'Super Gold';
-                else if (n.includes('major')) status = 'Major';
-                else if (n.includes('gold')) status = 'Gold';
-                else if (n.includes('bronze')) status = 'Bronze';
-                else if (n.includes('key')) status = 'Key Event';
-
-                return {
-                    id: e.Id,
-                    event_name: e.Name,
-                    sapa_status: status,
-                    start_date: e.StartDate,
-                    end_date: e.EndDate || e.StartDate,
-                    slug: e.Link ? e.Link.split('/').pop() : null,
-                    eventId: e.Id, // For EventCard external link logic
-                    providerUrl: e.Link,
-                    providerType: e.Type,
-                    state: e.State
-                };
-            });
+            return rawEvents.map(e => ({
+                id: e.Id,
+                event_name: e.Name,
+                sapa_status: rankedinEventTier(e.Name),
+                start_date: e.StartDate,
+                end_date: e.EndDate || e.StartDate,
+                slug: e.Link ? e.Link.split('/').pop() : null,
+                eventId: e.Id,
+                providerUrl: e.Link,
+                providerType: e.Type,
+                state: e.State,
+            }));
         } catch (err) {
             console.error('Error fetching player events:', err);
             setError(err.message);
@@ -548,14 +538,14 @@ export const useRankedin = () => {
      * @param {number} take Number of matches to fetch
      * @returns {Promise<Array>} Array of matches
      */
-    const getPlayerMatches = useCallback(async (rankedinId, takeHistory = true, take = 20, signal) => {
+    const getPlayerMatches = useCallback(async (rankedinId, takeHistory = true, take = 20, signal, localPlayerId) => {
         if (!rankedinId) return [];
         setLoading(true);
         setError(null);
         try {
             return await loadRankedinPlayerMatches({
                 client: supabase, apiBase: API_BASE, fetchWithCache, getAnonymousToken,
-                getPlayerEvents: getPlayerEventsAsync, rankedinId, history: takeHistory, take, signal,
+                getPlayerEvents: getPlayerEventsAsync, rankedinId, localPlayerId, history: takeHistory, take, signal,
             });
         } catch (err) {
             console.error('Error fetching player matches:', err);

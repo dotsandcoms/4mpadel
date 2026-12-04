@@ -40,6 +40,7 @@ test('website My Calendar uses exact 4M participation and keeps external events'
                 },
                 async rpc(name, args) {
                     window.rpcReads.push([name, args ?? null]);
+                    if (name === 'get_public_player_rankedin_participation') return { error: { code: 'PGRST202' } };
                     if (name === 'get_my_calendar_participation') {
                         return { data: { events: [{ eventId: event.event_id_text, kind: 'tournament', status: 'registered' }] } };
                     }
@@ -138,6 +139,7 @@ test('website My Calendar uses exact 4M participation and keeps external events'
         assert.equal(await page.$$eval(localLink, links => links.length), 1);
         assert.doesNotMatch(await page.$eval('main', main => main.textContent), /Old RankedIn Championship/);
         assert.deepEqual(await page.evaluate(() => window.rpcReads), [
+            ['get_public_player_rankedin_participation', { p_player_id: '5', p_rankedin_id: 'R000000023', p_offset: 0, p_limit: 100 }],
             ['get_my_calendar_participation', null], ['get_public_event_competition_handovers', { p_provider_ids: [providerId] }],
         ]);
     }));

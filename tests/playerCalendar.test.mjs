@@ -125,6 +125,42 @@ test('the 4M event schedule becomes available while the provider is still pendin
     assert.deepEqual(await agenda, first);
 });
 
+test('past Calendar entries load from 4M while future provider events are still pending', async () => {
+    let resolveProvider;
+    const live = new Promise(resolve => { resolveProvider = resolve; });
+    const player = { id: '9007199254740993', email, rankedin_id: 'R000000001' };
+    const saved = calendar(31, { rankedin_id: '831', start_date: '2025-02-10', end_date: '2025-02-11', event_status: 'finished' });
+    const client = {
+        rpc(name) {
+            if (name === 'get_public_event_competition_handovers') return Promise.resolve({ data: {} });
+            assert.equal(name, 'get_public_player_rankedin_participation');
+            return Promise.resolve({ data: { source: 'archive', coverage: 'complete-provider-feed', playerId: player.id,
+                rankedinId: player.rankedin_id, providerPlayerId: '123', snapshotId: '01234567-0123-4123-8123-0123456789ab',
+                projectionId: '0'.repeat(32), updatedAt: '2025-03-07T12:34:56Z', total: 1,
+                events: [{ kind: 'tournament', providerId: '831', startDate: '2025-02-10', endDate: null, name: 'Past Major' }],
+            } });
+        },
+        from(table) {
+            const data = table === 'calendar' ? [saved] : [];
+            const request = { select: () => request, or: () => request, in: () => request, eq: () => request,
+                then: resolve => resolve({ data }) };
+            return request;
+        },
+    };
+    let resolveArchived;
+    const ready = new Promise(resolve => { resolveArchived = resolve; });
+    const running = loadPlayerCalendar({ client, player, includeParticipation: false, getPlayerEvents: () => live,
+        onFirstParty: rows => { if (rows.some(row => row.db_id === 31)) resolveArchived(rows); } });
+    assert.deepEqual(splitPlayerCalendar(await ready).past.map(row => row.db_id), [31]);
+    resolveProvider([
+        { id: '3111', event_name: 'Stale historical entry', start_date: '2025-03-01', state: 4, providerType: 4 },
+        { id: '3112', event_name: 'External upcoming event', start_date: '2031-03-03', state: 1, providerType: 4 },
+    ]);
+    const agenda = splitPlayerCalendar(await running);
+    assert.deepEqual(agenda.past.map(row => row.db_id), [31]);
+    assert.deepEqual(agenda.upcoming.map(row => row.eventKey), ['tournament:3112']);
+});
+
 test('handover keeps exact 4M bookings and fees while suppressing retired provider-only participation', async () => {
     const eventId = '9007199254740993';
     const own = calendar(Number(eventId), { event_id_text: eventId, is_manual: true, entry_fee: 100, allow_payments: true });

@@ -7,8 +7,10 @@ const player = 'R000000123';
 const event = { event_key: 'tournament:825', event_id: '825' };
 
 test('SAPA catalogue and player history continue using the provider totals', async () => {
-    const source = { get: async (_, query) => {
-        const row = { Id: query.skip + 825, Name: 'Open', Link: '/en/tournament/' + (query.skip + 825) + '/open' };
+    const source = { get: async (route, query) => {
+        if (route === 'player/playerprofileinfoasync') return { Id: 123, Header: { RankedinId: player } };
+        const row = { Id: query.skip + 825, Type: 4, Name: 'Open', StartDate: '2025-01-01',
+            Link: '/en/tournament/' + (query.skip + 825) + '/open' };
         return { Payload: [row], TotalCount: 2 };
     } };
     const task = job('participation', player, { player_id: player, internal_id: '123' });

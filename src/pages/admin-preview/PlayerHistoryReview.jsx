@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, RefreshCw } from 'lucide-react';
 import { Dialog } from './PlayersWorkspace.jsx';
 import RecordLoading from './RecordLoading.jsx';
-import { loadPlayerHistoryReview, playerHistoryPageSize, playerHistoryStatuses, queueReviewedPlayerHistory } from './playerHistoryReview.js';
+import { loadPlayerHistoryReview, loadPlayerParticipationEvidence, playerHistoryPageSize, playerHistoryStatuses, queueReviewedPlayerHistory } from './playerHistoryReview.js';
 import './EventMigrationReview.css';
 
 const number = new Intl.NumberFormat('en-ZA');
@@ -38,7 +38,21 @@ function CaptureTime({ value }) {
   return <time dateTime={value}>{date.format(new Date(value))} SAST</time>;
 }
 
-function PlayerHistoryRow({ row, open, confirmed, busy, onToggle, onReview, onCancel, onQueue }) {
+function ParticipationEvidence({ client, playerId, rankedinId }) {
+  const [coverage, setCoverage] = useState(undefined);
+  useEffect(() => {
+    const controller = new AbortController();
+    loadPlayerParticipationEvidence({ client, playerId, rankedinId, signal: controller.signal }).then(result => {
+      if (!controller.signal.aborted) setCoverage(result);
+    });
+    return () => controller.abort();
+  }, [client, playerId, rankedinId]);
+  if (coverage === undefined) return <p>Checking the past-event archive…</p>;
+  if (!coverage) return <p>Past-event archive unavailable.</p>;
+  return <p>{number.format(coverage.total)} verified past {coverage.total === 1 ? 'event' : 'events'} · Updated <CaptureTime value={coverage.updatedAt} /></p>;
+}
+
+function PlayerHistoryRow({ client, row, open, confirmed, busy, onToggle, onReview, onCancel, onQueue }) {
   const detailId = useId();
   const reviewButton = useRef(null);
   const cancelButton = useRef(null);
@@ -62,6 +76,8 @@ function PlayerHistoryRow({ row, open, confirmed, busy, onToggle, onReview, onCa
         <div className="emr-detail-context">
           {hasEvidence ? <p>{number.format(matches)} verified {matches === 1 ? 'match' : 'matches'} · Updated <CaptureTime value={row.verifiedAt} /></p>
             : <p>{evidenceNotes[row.unavailableReason || row.status]}</p>}
+          {row.rankedinId && ['verified', 'unavailable'].includes(row.status) && <ParticipationEvidence
+            key={`${row.playerId}:${row.rankedinId}`} client={client} playerId={row.playerId} rankedinId={row.rankedinId} />}
           {row.captureAt && <span>Last capture <CaptureTime value={row.captureAt} /></span>}
         </div>
         {row.captureIssue && <p className="emr-warning">{issueLabels[row.captureIssue] || 'The worker recorded a source issue while capturing this history.'}</p>}
@@ -155,7 +171,7 @@ export default function PlayerHistoryReview({ client, expectedUserId, scopeId, o
     onClose={() => { if (!active.current) onClose(); }}>
     <div className="emr-body">
       <div className="emr-intro">
-        <p>Check which player match histories are available in 4M and capture missing records from RankedIn.</p>
+        <p>Check saved match histories and past events. Review a player to see archive coverage and match capture status.</p>
         <button type="button" className="ap-secondary" disabled={busy || !current} onClick={() => changeQuery({ page: query.page })}>
           <RefreshCw size={16} aria-hidden="true" /> Refresh history status
         </button>
@@ -179,7 +195,7 @@ export default function PlayerHistoryReview({ client, expectedUserId, scopeId, o
       {current?.error && <p role="alert" className="emr-warning">{current.error}</p>}
       {result?.rows.length === 0 && <p className="emr-message">No player histories match these filters.</p>}
       {result?.rows.length > 0 && <ul className="emr-events" aria-label="Player histories">
-        {result.rows.map(row => <PlayerHistoryRow key={row.playerId} row={row} open={openId === row.playerId}
+        {result.rows.map(row => <PlayerHistoryRow key={row.playerId} client={client} row={row} open={openId === row.playerId}
           confirmed={confirmedId === row.playerId} busy={busy} onReview={() => setConfirmedId(row.playerId)} onCancel={() => setConfirmedId(null)}
           onToggle={() => { setConfirmedId(null); setOpenId(openId === row.playerId ? null : row.playerId); }} onQueue={() => queue(row)} />)}
       </ul>}

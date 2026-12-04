@@ -17,7 +17,7 @@ export type ArchivedRosterDivision = { classId: string; name: string; teams: {
 }[] };
 
 export async function readRankedinDrawArchive(
-  client: Partial<Pick<SupabaseClient, 'rpc'>>, eventId: number, providerId: string,
+  client: Partial<Pick<SupabaseClient, 'rpc'>>, eventId: number | string, providerId: string,
   section: 'summary' | 'classes' | 'matches' | 'draw' | 'points' | 'roster', choice?: { classId: string; stage: number; strength: number },
 ): Promise<ArchiveSection | null> {
   if (!client.rpc) return null;

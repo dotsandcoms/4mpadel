@@ -25,6 +25,8 @@ function loadLibrary(file, dependencies = {}) {
  return module.exports;
 }
 const draws = loadLibrary('event-draws', { './club-league-publication': loadLibrary('club-league-publication') });
+const calendarParticipation = loadLibrary('calendar-participation');
+const participation = loadLibrary('player-participation-archive');
 const old = { Info: { EventName: 'Pretoria Major', Date: '14/08/2026', Challenger: { Name: 'A' }, Challenged: { Name: 'B' } }, Score: { Score: [{ Score1: 2, Score2: 1 }], IsSummary: true } };
 function setup(row, live = {}) {
  const module = { exports: {} }; const calls = [], archiveCalls = [], fixtureCalls = [], handoverCalls = [], calendarCalls = [];
@@ -50,9 +52,11 @@ function setup(row, live = {}) {
     return live.handoverResponse?.(name, args) ?? { data: null, error: { code: 'PGRST202' } };
    }
    archiveCalls.push([name, args]);
+   if (name === 'get_public_player_rankedin_participation') return live.participationResponse?.(args) ?? { data: null };
    return { data: name === 'get_rankedin_event_publication' ? live.eventArchives?.[args.p_rankedin_id] : live.archive };
   }} }
   : name === './player-match-archive' ? archiveModule.exports : name === './player-upcoming-fixtures' ? nativeModule.exports
+  : name === './calendar-participation' ? calendarParticipation : name === './player-participation-archive' ? participation
   : name === './tournament-handovers' ? handoverModule.exports : name === './event-draws' ? draws : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
  fetch: async (url, options) => { calls.push(url); if(live.fail)throw Error('offline');
  let data = url.includes('playerprofileinfo') ? (await live.profileResponse || live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
@@ -103,6 +107,150 @@ test('following upcoming fixtures does not download each followed player’s car
 });
 
 const fixture=(id,player=123,onFirst=true)=>({Id:id,Date:'0001-01-01T00:00:00',Challenger:{Name:'A',Player2Name:'B',Player1Id:onFirst?player:456},Challenged:{Name:'C',Player2Name:'D',Player2Id:onFirst?789:player},MatchResult:{IsPlayed:true,IsFirstParticipantWinner:true,Score:{FirstParticipantScore:2,SecondParticipantScore:1,DetailedScoring:[]}}});
+
+const participationEvent = (providerId, fields = {}) => ({
+ providerId: String(providerId), kind: 'tournament', name: `Archived Open ${providerId}`,
+ startDate: '2026-01-10', endDate: '2026-01-11', ...fields,
+});
+const participationPage = (events, fields = {}) => ({
+ source: 'archive', coverage: 'complete-provider-feed', playerId: '12', rankedinId: 'R000000012', providerPlayerId: '123',
+ snapshotId: '00000000-0000-4000-8000-000000000012', projectionId: 'a'.repeat(32), updatedAt: '2026-12-01T12:00:00Z',
+ total: events.length, events, ...fields,
+});
+
+test('archived participation joins verified event results while all RankedIn requests fail', async () => {
+ const archived = { source: 'archive', section: 'matches', eventId: '9223372036854775807', providerId: '75314', updatedAt: '2026-12-01T12:00:00Z',
+  payload: [fixture('51', '123', false), fixture('52', 999), { ...fixture('53'), ShowResult: false }, { ...fixture('54'), Cancellation: true }],
+ };
+ const h = setup(cache(0, { past_matches: [] }), {
+  fail: true,
+  participationResponse: () => ({ data: participationPage([
+   participationEvent('75314', { calendarId: '9223372036854775807' }),
+   participationEvent('75315'),
+   participationEvent('75314', { kind: 'teamleague' }),
+   participationEvent('75317'),
+  ]) }),
+  eventArchives: { '75314': archived },
+  handoverResponse: () => ({ data: { '75317': { status: 'moved', eventId: '912', slug: null } } }),
+ });
+ const { past } = await h.api.fetchPlayerMatches('R000000012', { localPlayerId: '12' });
+ assert.deepEqual(Array.from(past, match => match.ChallengeId), ['51']);
+ assert.equal(past[0].Info.TournamentId, '75314');
+ assert.equal(past[0].Info.Date, '10/01/2026 00:00');
+ assert.equal(past[0].Info.IsWinner, false);
+ assert.equal(past[0].Score.Score[0].Score1, 2);
+ assert.deepEqual(h.calls.filter(url => url.includes('GetMatchesSection')).map(url => new URL(url).searchParams.get('Id')), ['75315']);
+ assert(!h.calls.some(url => url.includes('ParticipatedEvents')));
+ assert.equal(h.calendarCalls.length, 0);
+});
+
+test('verified tournament scores reach the native Matches preview while the provider profile is unresolved', async () => {
+ let finishProfile;
+ const profileResponse = new Promise(resolve => { finishProfile = resolve; });
+ const profile = { Id: 123, Statistics: { CareerWinLossDoubles: '2-0' } };
+ const providerMatch = { ...old, ChallengeId: 51, Score: { Score: [{ Score1: 0, Score2: 2 }], IsSummary: true } };
+ const leagueMatch = { ...old, MatchId: 51, Info: { ...old.Info, EventName: 'Provider League', TeamLeagueId: 11 } };
+ const future = { ...old, ChallengeId: 52, Info: { ...old.Info, EventName: 'Upcoming RankedIn Open', Date: '01/01/2099' } };
+ const h = setup(cache(360000, { past_matches: [] }), {
+  profileResponse, past: { Payload: [providerMatch, leagueMatch] }, upcoming: { Payload: [future] },
+  participationResponse: () => ({ data: participationPage([participationEvent('75314', { calendarId: '42' })]) }),
+  eventArchives: { '75314': { source: 'archive', section: 'matches', eventId: '42', providerId: '75314', updatedAt: '2026-12-01T12:00:00Z', payload: [fixture('51')] } },
+ });
+ const previews = [];
+ const cancelled = [];
+ const controller = new AbortController();
+ const pending = h.api.fetchPlayerMatches('R000000012', { localPlayerId: '12', onArchivedHistory: rows => previews.push(rows) });
+ const departed = h.api.fetchPlayerMatches('R000000012', { localPlayerId: '12', signal: controller.signal, onArchivedHistory: rows => cancelled.push(rows) });
+ try {
+  controller.abort();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(previews.length, 1);
+  assert.deepEqual(Array.from(previews[0].past, match => match.ChallengeId), ['51']);
+  assert.equal(previews[0].past[0].Score.Score[0].Score1, 2);
+  assert.deepEqual(cancelled, []);
+  assert.equal(h.calls.length, 1);
+  assert(h.calls[0].includes('playerprofileinfoasync'));
+ } finally {
+  finishProfile(profile);
+ }
+ const final = await pending;
+ assert.equal((await departed).past.length, 0);
+ assert.deepEqual(Array.from(final.past, match => match.Info.EventName).sort(), ['Archived Open 75314', 'Provider League']);
+ assert.equal(final.past.find(match => match.ChallengeId === '51').Score.Score[0].Score1, 2);
+ assert.deepEqual(Array.from(final.upcoming, match => match.ChallengeId), [52]);
+ assert.equal(h.archiveCalls.filter(([name]) => name === 'get_public_player_rankedin_participation').length, 1);
+ assert.equal(h.archiveCalls.filter(([name]) => name === 'get_rankedin_event_publication').length, 1);
+ assert.equal(h.calls.filter(url => url.includes('takehistory=true')).length, 1);
+ assert(!h.calls.some(url => url.includes('ParticipatedEvents') || url.includes('GetMatchesSection')));
+});
+
+test('a valid empty participation receipt skips live participation and keeps direct matches', async () => {
+ const direct = { ...old, ChallengeId: '51' };
+ const h = setup(cache(0, { past_matches: [] }), {
+  profile: { Id: 123, Statistics: { CareerWinLossDoubles: '2-0' } },
+  past: { Payload: [direct] },
+  participationResponse: () => ({ data: participationPage([]) }),
+ });
+ const { past } = await h.api.fetchPlayerMatches('R000000012', { localPlayerId: '12' });
+ assert.deepEqual(Array.from(past), [direct]);
+ assert(h.archiveCalls.some(([name]) => name === 'get_public_player_rankedin_participation'));
+ assert(!h.calls.some(url => url.includes('ParticipatedEvents') || url.includes('GetMatchesSection')));
+});
+
+test('complete direct history returns while the optional participation archive is still pending', async () => {
+ let finishParticipation;
+ const delayedParticipation = new Promise(resolve => { finishParticipation = resolve; });
+ const direct = { ...old, ChallengeId: '51' };
+ const h = setup(cache(0, { past_matches: [] }), {
+  past: { Payload: [direct] },
+  participationResponse: () => delayedParticipation,
+ });
+ try {
+  const pending = h.api.fetchPlayerMatches('R000000012', { localPlayerId: '12' });
+  const result = await Promise.race([pending, new Promise(resolve => setImmediate(() => resolve(null)))]);
+  assert(result, 'Direct history should finish before the pending participation archive');
+  assert.deepEqual(Array.from(result.past), [direct]);
+  assert(!h.calls.some(url => url.includes('ParticipatedEvents') || url.includes('GetMatchesSection')));
+ } finally {
+  finishParticipation({ data: null });
+ }
+});
+
+test('participation reader verifies each page against the same player, snapshot and public projection', async () => {
+ const playerId = '9223372036854775807';
+ const first = Array.from({ length: 100 }, (_, index) => participationEvent(index + 1));
+ const last = participationEvent('101');
+ const offsets = [];
+ const controller = new AbortController();
+ let override;
+ const client = { rpc(name, args) {
+  assert.equal(name, 'get_public_player_rankedin_participation');
+  assert.equal(args.p_player_id, playerId);
+  assert.equal(args.p_rankedin_id, 'R000000012');
+  assert.equal(args.p_limit, 100);
+  offsets.push(args.p_offset);
+  return { abortSignal(signal) {
+   assert.equal(signal, controller.signal);
+   return Promise.resolve({ data: participationPage(args.p_offset ? [last] : first, {
+    playerId, total: 101, ...(args.p_offset && override),
+   }) });
+  } };
+ } };
+ const read = () => participation.readArchivedPlayerParticipation(client, playerId, ' r000000012 ', controller.signal);
+ const saved = await read();
+ assert.deepEqual(offsets, [0, 100]);
+ assert.equal(saved.total, 101);
+ assert.equal(saved.events.at(-1).providerId, '101');
+ for (override of [{ playerId: '13' }, { providerPlayerId: '124' }, { projectionId: 'b'.repeat(32) },
+  { snapshotId: '00000000-0000-4000-8000-000000000013' }, { events: [first[0]] }, { events: [] }]) {
+  assert.equal(await read(), null);
+ }
+ controller.abort();
+ offsets.length = 0;
+ assert.equal(await read(), null);
+ assert.deepEqual(offsets, []);
+});
+
 test('placeholder history falls back to every participated event and individual team results', async () => {
  const events=Array.from({length:7},(_,index)=>({Id:index+1,Name:`Event ${index+1}`,StartDate:'2026-01-10T09:00:00'}));
  const h=setup(cache(0,{past_matches:[]}),{

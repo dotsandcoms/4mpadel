@@ -21,10 +21,18 @@ const receipt = (id, provider, payload) => ({
 });
 const placeholder = { Info: { EventName: 'EventName' } };
 const cachedMatch = { Info: { EventName: 'Saved match', Date: '2025-10-19' }, Score: { Score: [{ Score1: 6, Score2: 1 }] } };
+const localPlayerId = '9007199254740993';
+const pastEvent = (providerId, kind = 'tournament') => ({ providerId, kind, name: `Past ${kind} ${providerId}`,
+    startDate: '2025-10-18', endDate: null });
+const participation = events => ({
+    source: 'archive', coverage: 'complete-provider-feed', playerId: localPlayerId, rankedinId: player, providerPlayerId: '197',
+    snapshotId: '01234567-0123-4123-8123-0123456789ab', projectionId: '0'.repeat(32), updatedAt: '2025-10-20T12:34:56Z',
+    total: events.length, events,
+});
 
 function setup({ direct = [placeholder], events = [], calendars = [], receipts = {}, replies = {}, cache = null, handovers = { data: {} },
-    header = { PlayerId: 197, RankedinId: player }, calendarError = null } = {}) {
-    const calls = { calendar: [], rpc: [], live: [], participation: 0 };
+    header = { PlayerId: 197, RankedinId: player }, calendarError = null, archivePage = null } = {}) {
+    const calls = { calendar: [], rpc: [], live: [], playerFeed: [], participation: 0 };
     const client = {
         from(table) {
             if (table === 'player_matches') return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: cache }) }) }) };
@@ -37,6 +45,7 @@ function setup({ direct = [placeholder], events = [], calendars = [], receipts =
         },
         async rpc(name, args) {
             calls.rpc.push([name, args]);
+            if (name === 'get_public_player_rankedin_participation') return { data: archivePage };
             if (['get_public_event_competition_handovers', 'get_public_event_competition_handover'].includes(name)) return handovers;
             assert.equal(name, 'get_rankedin_event_publication');
             return receipts[args.p_event] ?? { data: null, error: { code: 'PGRST202' } };
@@ -46,8 +55,9 @@ function setup({ direct = [placeholder], events = [], calendars = [], receipts =
         client, apiBase, rankedinId: player, history: true, take: 20, getAnonymousToken: async () => '',
         async getPlayerEvents(id) { assert.equal(id, player); calls.participation++; return events; },
         async fetchWithCache(url) {
-            if (url.includes('playerprofileinfoasync')) return { Id: 197, Header: header };
+            if (url.includes('playerprofileinfoasync')) { calls.playerFeed.push(url); return { Id: 197, Header: header }; }
             if (url.includes('GetPlayerMatchesAsync')) {
+                calls.playerFeed.push(url);
                 if (direct instanceof Error) throw direct;
                 return { Payload: direct };
             }
@@ -92,6 +102,50 @@ test('website history reads an exact completed tournament archive after the play
         { p_event: '201', p_rankedin_id: event.id, p_section: 'matches' },
         { p_event: '301', p_rankedin_id: other.id, p_section: 'matches' },
     ]);
+});
+
+test('verified archived participation and scores load the exact local player without a RankedIn call', async () => {
+    const event = { ...pastEvent('75314'), calendarId: '201' };
+    const h = setup({ archivePage: participation([event]),
+        receipts: { 201: { data: receipt(201, event.providerId, [fixture('2001'), fixture('2002', { ShowResult: false })]) } },
+    });
+    const results = await h.load({ localPlayerId });
+    assert.deepEqual(results.map(match => match.ChallengeId), ['2001']);
+    assert.deepEqual(h.calls.playerFeed, []);
+    assert.deepEqual(h.calls.live, []);
+    assert.deepEqual(h.calls.calendar, []);
+    assert.equal(h.calls.participation, 0);
+    assert.deepEqual(h.calls.rpc[0], ['get_public_player_rankedin_participation', {
+        p_player_id: localPlayerId, p_rankedin_id: player, p_offset: 0, p_limit: 100,
+    }]);
+});
+
+test('an uncovered event can use known provider results while archive scores survive the other outage', async () => {
+    const archived = pastEvent('75314');
+    const league = pastEvent('75314', 'teamleague');
+    const uncovered = pastEvent('75316');
+    const h = setup({ archivePage: participation([archived, league, uncovered]), calendars: [linked(201, archived.providerId)],
+        receipts: { 201: { data: receipt(201, archived.providerId, [fixture('2001')]) } },
+        direct: new Error('Provider player feed offline'), replies: { '75316': { Matches: [fixture('2002')] } },
+    });
+    const results = await h.load({ localPlayerId });
+    assert.deepEqual(results.map(match => match.ChallengeId), ['2001', '2002']);
+    assert.equal(h.calls.playerFeed.length, 1);
+    assert.match(h.calls.playerFeed[0], /GetPlayerMatchesAsync\?playerid=197&/);
+    assert.deepEqual(h.calls.live.map(([id]) => id), ['75316']);
+    assert.equal(h.calls.participation, 0);
+});
+
+test('a verified empty archive suppresses provider discovery, while misbound evidence uses the existing path', async () => {
+    const empty = setup({ archivePage: participation([]) });
+    assert.deepEqual(await empty.load({ localPlayerId }), []);
+    assert.deepEqual(empty.calls.playerFeed, []);
+    assert.equal(empty.calls.participation, 0);
+
+    const wrong = setup({ archivePage: { ...participation([]), playerId: '9007199254740992' },
+        events: [tournament('75314')], replies: { '75314': { Matches: [fixture('2001')] } } });
+    assert.deepEqual((await wrong.load({ localPlayerId })).map(match => match.ChallengeId), ['2001']);
+    assert.equal(wrong.calls.participation, 1);
 });
 
 test('absence of verified archive evidence preserves the direct provider and event fallback paths', async () => {
