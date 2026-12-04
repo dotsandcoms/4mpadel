@@ -6,9 +6,9 @@ import NativeTeamLeagueRegistration from './NativeTeamLeagueRegistration.jsx';
 import RecordLoading from './RecordLoading.jsx';
 import { useEventOperation } from './useEventOperation.js';
 import {
-  canReviewLeagueSignup, findTeamLeaguePlayers, leagueFixtureReadiness, leagueRuleFields, leagueScheduleRow, loadFixtureCaptainLineups, loadLeagueRegistration,
+  canMoveTeamLeagueFixture, canReviewLeagueSignup, findTeamLeaguePlayers, leagueFixtureReadiness, leagueRuleFields, leagueScheduleRow, loadFixtureCaptainLineups, loadLeagueRegistration,
   loadNativeTeamLeague, planFixtureSchedule, rebaseLeagueSignupDraft, reviewedFixtureSchedule,
-  reviewedLeagueScore, reviewedSetup, saveLeagueRegistration, saveNativeTeamLeague,
+  reviewedLeagueScore, reviewedSetup, reviewedTeamLeagueFixtureMove, saveLeagueRegistration, saveNativeTeamLeague,
 } from './nativeTeamLeague.js';
 import './NativeTeamLeagueWorkspace.css';
 
@@ -168,7 +168,7 @@ function ScheduleAutofill({ event, season, setRows }) {
   </details>;
 }
 
-function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openReview, signupBlocker, openSignup, openTeamSetup }) {
+function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openReview, openFixtureMove, signupBlocker, openSignup, openTeamSetup }) {
   const [chosenRound, setChosenRound] = useState(null);
   const [poolFilter, setPoolFilter] = useState('all');
   const [error, setError] = useState('');
@@ -180,6 +180,7 @@ function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openR
   const byFixture = new Map(rows.map(row => [row.id, row]));
   const savedCount = season.fixtures.filter(fixture => fixture.startsAt && fixture.court).length;
   const draft = season.state === 'draft';
+  const published = season.state === 'published';
   const courtCount = rows.filter(row => row.starts && row.court.trim()).length;
   const publicationBlocker = event.is_visible === false || (event.registration_access && event.registration_access !== 'public')
     ? 'Make the event visible with public registration access before publishing the league.'
@@ -260,7 +261,7 @@ function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openR
       </div>
     </header>
     {draft && !rows.some(row => row.starts || row.court.trim()) && <ScheduleAutofill event={event} season={season} setRows={setRows} />}
-    <div className="ap-league-table"><table><thead><tr><th>Fixture</th>{pools.length > 0 && <th>Pool</th>}<th>Starts (SAST)</th><th>Court</th><th>Duration (min)</th></tr></thead><tbody>
+    <div className="ap-league-table"><table><thead><tr><th>Fixture</th>{pools.length > 0 && <th>Pool</th>}<th>Starts (SAST)</th><th>Court</th><th>Duration (min)</th>{published && <th>Booking</th>}</tr></thead><tbody>
       {visibleFixtures.filter(fixture => fixture.round === round).map(fixture => {
         const name = teamPair(season, fixture).map(team => team.name).join(' vs ');
         const row = byFixture.get(fixture.id);
@@ -274,7 +275,10 @@ function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openR
             onChange={event => edit(fixture.id, { court: event.target.value })} /> : fixture.court}</td>
           <td>{draft ? <input aria-label={`${name} duration (minutes)`} type="number" min={1} max={1440} value={row.duration}
             disabled={!row.starts && !row.court.trim()} onChange={event => edit(fixture.id, { duration: event.target.value })} />
-            : fixture.durationMinutes ?? '—'}</td></tr>;
+            : fixture.durationMinutes ?? '—'}</td>
+          {published && <td>{canMoveTeamLeagueFixture(season, fixture)
+            ? <button type="button" className="ap-secondary" aria-label={`Move fixture for ${name}`} onClick={() => openFixtureMove(fixture)}>Move fixture</button>
+            : 'Result recorded'}</td>}</tr>;
       })}
     </tbody></table></div>
     {error && <p role="alert">{error}</p>}
@@ -396,6 +400,68 @@ function CaptainLineupReview({ context, season, fixture, home, away, games, appl
       })}</div>
     </>}
   </section>;
+}
+
+function FixtureMoveDialog({ context, season, moveFixture, onSaved, onClose }) {
+  const titleId = useId();
+  const [booking, setBooking] = useState(() => leagueScheduleRow(moveFixture));
+  const [review, setReview] = useState(null);
+  const [validation, setValidation] = useState('');
+  const { bindDialog, busy, error, result, close, run } = useEventOperation({
+    ...context, session: { user: { id: context.actorId } }, onClose: state => onClose(state.refresh && !result), onSaved,
+  });
+  const { event } = context;
+  const teams = teamPair(season, moveFixture).map(team => team.name).join(' vs ');
+  const pool = season.pools?.find(row => row.id === moveFixture.poolId);
+  const edit = (field, value) => {
+    setValidation('');
+    setBooking(row => ({ ...row, [field]: value }));
+  };
+  const bookingLine = fixture => `${fixtureTime.format(new Date(fixture.startsAt))} SAST · ${fixture.court}${fixture.durationMinutes ? ` · ${fixture.durationMinutes} min` : ''}`;
+
+  function submit(event) {
+    event.preventDefault();
+    if (review) {
+      run(({ isCurrent, onAttempt }) => saveNativeTeamLeague({ ...context, isCurrent }, season.revision,
+        'move_fixture', review, onAttempt));
+      return;
+    }
+    try { setReview(reviewedTeamLeagueFixtureMove(booking, season, context.event)); setValidation(''); }
+    catch (problem) { setValidation(problem.message); }
+  }
+
+  return <dialog ref={bindDialog} className="ap-payment-dialog ap-league-dialog" aria-labelledby={titleId}
+    onCancel={event => { event.preventDefault(); close(); }}>
+    <header><div><p>{event.event_name}</p><h2 id={titleId}>Move fixture</h2>
+      <p>{teams} · {pool && `${pool.name} · `}Round {moveFixture.round}</p></div>
+      <button type="button" className="ap-icon-button" aria-label="Close league review" disabled={busy} onClick={close}>×</button>
+    </header>
+    <form onSubmit={submit}>
+      {result ? <p role="status">Fixture moved. The published schedule is updated.</p> : <>
+        <ul className="ap-league-review-list">
+          <li><strong>Current booking</strong><span>{bookingLine(moveFixture)}</span></li>
+          {review && <li><strong>New booking</strong><span>{bookingLine(review)}</span></li>}
+        </ul>
+        {review ? <p>The new court and time will appear in the published schedule.</p> : <div className="ap-league-grid">
+          <label>New start time (SAST)<input type="datetime-local" required value={booking.starts}
+            min={event.start_date ? `${event.start_date}T00:00` : undefined}
+            max={event.end_date ? `${event.end_date}T23:59` : undefined}
+            onChange={event => edit('starts', event.target.value)} /></label>
+          <label>Court<input required maxLength={120} value={booking.court} onChange={event => edit('court', event.target.value)} /></label>
+          <label>Duration (minutes)<input type="number" required min={1} max={1440} value={booking.duration}
+            onChange={event => edit('duration', event.target.value)} /></label>
+        </div>}
+      </>}
+      {(validation || error) && <p role="alert">{error || validation}</p>}
+      <footer>
+        <button type="button" className="ap-secondary" disabled={busy} onClick={close}>{result ? 'Done' : 'Cancel'}</button>
+        {review && !result && !error && <button type="button" className="ap-secondary" disabled={busy} onClick={() => setReview(null)}>Edit booking</button>}
+        {!result && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>
+          {busy ? 'Moving fixture…' : review ? 'Confirm fixture move' : 'Review fixture move'}
+        </button>}
+      </footer>
+    </form>
+  </dialog>;
 }
 
 function LeagueDialog({ context, season, review, scoreFixture, onSaved, onClose }) {
@@ -548,6 +614,7 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
   };
   const openReview = review => setDialog({ review, season, context });
   const openScore = scoreFixture => setDialog({ scoreFixture, season, context });
+  const openFixtureMove = moveFixture => setDialog({ moveFixture, season, context });
   const refreshSignup = () => {
     setSignupView({ context, revision: seasonRevision, loading: true });
     setSignupRefresh(value => value + 1);
@@ -596,6 +663,7 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
         : signup.data?.open && pendingSignup ? 'Close signup and review the pending requests before generating fixtures.'
           : signup.data?.open ? 'Close player signup before generating fixtures.'
             : pendingSignup ? 'Review the pending signup requests before generating fixtures.' : '');
+  const ActiveDialog = dialog?.moveFixture ? FixtureMoveDialog : LeagueDialog;
 
   return <div className="ap-team-league" aria-label="Team league workspace">
     <header className="ap-tab-heading"><div><h2>Team league</h2><p>{statusNames[season.state]}</p></div></header>
@@ -609,7 +677,7 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
     {active === 'signup' && <NativeTeamLeagueRegistration event={event} season={season} teams={teams} signup={signup} setupDirty={setupDirty}
       onSetup={() => setPanel('setup')} onReview={reviewSignup} onRetry={refreshSignup} onRefresh={reviewSignupRefresh} onFixtures={() => setPanel('fixtures')} />}
     {active === 'fixtures' && <LeagueSchedule event={event} season={season} rows={rows} setRows={setRows} dirty={scheduleDirty} setupDirty={setupDirty}
-      openReview={openReview} signupBlocker={signupBlocker} openSignup={() => setPanel('signup')} openTeamSetup={teamId => {
+      openReview={openReview} openFixtureMove={openFixtureMove} signupBlocker={signupBlocker} openSignup={() => setPanel('signup')} openTeamSetup={teamId => {
         if (teamId) setSelectedTeam(teamId);
         setPanel('setup');
       }} />}
@@ -619,7 +687,7 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
       </Suspense>
       : <LeagueResults season={season} openReview={openReview} openScore={openScore}
         openParticipation={() => setParticipation({ context, revision: season.revision })} />)}
-    {dialog?.context === context && <LeagueDialog {...dialog} onClose={closeReview} onSaved={saved => {
+    {dialog?.context === context && <ActiveDialog {...dialog} onClose={closeReview} onSaved={saved => {
       if (dialog.review?.runSignup) {
         accept(saved.season, saved.draft);
         onSaved?.(saved.season);

@@ -11,7 +11,7 @@ export const leagueRuleFields = [
 const playerId = value => /^[1-9][0-9]*$/.test(String(value))
   && (typeof value !== 'number' || Number.isSafeInteger(value));
 const leagueStates = ['draft', 'published', 'completed'];
-const writeState = { save_setup: 'draft', generate: 'draft', reset: 'draft', save_schedule: 'draft', publish: 'published', save_result: 'published', complete: 'completed' };
+const writeState = { save_setup: 'draft', generate: 'draft', reset: 'draft', save_schedule: 'draft', publish: 'published', move_fixture: 'published', save_result: 'published', complete: 'completed' };
 const exactFields = (items, fields) => items.map(item => fields.map(key => item[key]));
 const equal = (first, second) => JSON.stringify(first) === JSON.stringify(second);
 const fullStamp = value => value?.replace(/\.(\d{3})Z$/, (_, milliseconds) => `.${milliseconds}000Z`) ?? null;
@@ -70,6 +70,10 @@ function matchesUnchangedSeason(season, action, payload) {
     case 'save_schedule': {
       const schedule = fixtures => fixtures.map(row => [row.id, fullStamp(row.startsAt), row.court, row.durationMinutes ?? null]);
       return equal(schedule(season.fixtures), schedule(payload.fixtures));
+    }
+    case 'move_fixture': {
+      const fixture = season.fixtures.find(row => row.id === payload.fixtureId);
+      return canMoveTeamLeagueFixture(season, fixture) && sameFixtureBooking(fixture, payload);
     }
     case 'save_result': {
       const fixture = season.fixtures.find(row => row.id === payload.fixtureId);
@@ -226,7 +230,7 @@ export async function saveNativeTeamLeague(context, revision, action, payload, o
   check();
   if (error) throw new Error(error.message || 'The league change could not be confirmed.');
   const saved = confirmSeason(data, context.event);
-  const verifyPayload = action === 'save_schedule' || (action === 'save_setup' && Object.hasOwn(payload, 'pools'));
+  const verifyPayload = ['save_schedule', 'move_fixture'].includes(action) || (action === 'save_setup' && Object.hasOwn(payload, 'pools'));
   if (saved.state !== writeState[action] || (action === 'save_setup' && verifyPayload && !Object.hasOwn(saved, 'pools'))
       || (verifyPayload && !matchesUnchangedSeason(saved, action, payload))
       || (saved.revision !== revision + 1
@@ -349,6 +353,27 @@ export function reviewedFixtureSchedule(rows, season, event) {
     }
   }
   return schedule;
+}
+
+export function canMoveTeamLeagueFixture(season, fixture) {
+  return season.state === 'published' && Array.isArray(fixture?.games) && fixture.games.length === 0;
+}
+
+function sameFixtureBooking(first, second) {
+  return fullStamp(first.startsAt) === fullStamp(second.startsAt)
+    && first.court === second.court && first.durationMinutes === second.durationMinutes;
+}
+
+export function reviewedTeamLeagueFixtureMove(booking, season, event) {
+  const fixture = season.fixtures.find(row => row.id === booking.id);
+  if (!canMoveTeamLeagueFixture(season, fixture)) throw new Error('Choose an unscored fixture in the published league.');
+  const rows = season.fixtures.map(row => row.id === fixture.id ? booking : leagueScheduleRow(row));
+  const changed = reviewedFixtureSchedule(rows, season, event).find(row => row.id === fixture.id);
+  if (!changed.startsAt || !changed.court || !Number.isInteger(changed.durationMinutes)) {
+    throw new Error('Enter the start time, court and duration for the new booking.');
+  }
+  if (sameFixtureBooking(fixture, changed)) throw new Error('Change the start time, court or duration before reviewing.');
+  return { fixtureId: fixture.id, startsAt: changed.startsAt, court: changed.court, durationMinutes: changed.durationMinutes };
 }
 
 export function planFixtureSchedule(fixtures, event, { date, time, every, minutes, courtNames }) {

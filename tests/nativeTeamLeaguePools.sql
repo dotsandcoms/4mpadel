@@ -115,6 +115,8 @@ begin
 end $$;
 create temporary table prior_publication as select public.get_public_native_team_league(302) as receipt;
 \ir ../supabase/migrations/20261202110000_native_team_league_pools.sql
+\ir ../supabase/migrations/20261204104311_native_team_league_published_fixture_moves.sql
+\ir ../supabase/migrations/20261204104948_protect_released_team_league_calendar.sql
 
 do $$begin
   if public.get_public_native_team_league(302) is distinct from (select receipt from prior_publication)
@@ -272,6 +274,8 @@ declare
   published jsonb:=public.get_public_native_team_league_with_pools(301);
   fixture_a jsonb:=published#>'{fixtures,0}'; fixture_b jsonb:=published#>'{fixtures,3}';
   mine jsonb; saved jsonb; reviewed jsonb; games_a jsonb; games_b jsonb; captain_id text;
+  booking jsonb; moved jsonb; changed_fixture jsonb; unchanged_fields text[]:=array['startsAt','court','durationMinutes'];
+  denied_actor text;
 begin
   select t->>'captainId' into captain_id from jsonb_array_elements(published->'teams') t
     where t->>'id'=fixture_a->>'homeTeamId';
@@ -301,15 +305,70 @@ begin
     raise exception 'Staff review crossed a season or pool fixture boundary';
   end if;
 
-  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(301,10,''save_result'',%L)',
+  booking:=jsonb_build_object('fixtureId',fixture_a->'id',
+    'startsAt',to_char((current_date+3)::timestamp+interval '8 hours','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+    'court','Court 3','durationMinutes',60);
+  foreach denied_actor in array array['player1@example.invalid','staff@example.invalid','expired@example.invalid','foreign@example.invalid'] loop
+    perform set_config('pool_test.email',denied_actor,true);
+    perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(301,10,''move_fixture'',%L)',booking),'42501');
+  end loop;
+  perform set_config('pool_test.email','host@example.invalid',true);
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(303,4,''move_fixture'',%L)',booking),'42501');
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(302,4,''move_fixture'',%L)',booking),
+    'P0001','Choose a fixture from this league');
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(304,0,''move_fixture'',%L)',booking),
+    'P0001','Only a published league fixture%');
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(301,10,''move_fixture'',%L)',booking-'startsAt'),
+    'P0001','Review one fixture%');
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(301,10,''move_fixture'',%L)',
+    booking||jsonb_build_object('games',games_a)),'P0001','Review one fixture%');
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(301,10,''move_fixture'',%L)',
+    booking||jsonb_build_object('startsAt',fixture_b->'startsAt','court',lower(fixture_b->>'court'))),
+    'P0001','A court has overlapping%');
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(301,10,''move_fixture'',%L)',
+    booking||jsonb_build_object('startsAt',published#>'{fixtures,1,startsAt}')),'P0001','A team has overlapping%');
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(301,10,''move_fixture'',%L)',
+    booking||jsonb_build_object('startsAt',to_char(current_date+12,'YYYY-MM-DD')||'T10:00:00+02:00')),
+    'P0001','Schedule league fixtures within the event dates');
+  if public.get_public_native_team_league_with_pools(301) is distinct from published then
+    raise exception 'A rejected booking modified the live league';
+  end if;
+
+  moved:=public.manage_native_team_league(301,10,'move_fixture',booking);
+  changed_fixture:=moved#>'{fixtures,0}';
+  if moved->'revision' is distinct from '11'::jsonb or moved-'revision'-'fixtures' is distinct from published-'revision'-'fixtures'
+    or (moved->'fixtures')-0 is distinct from (published->'fixtures')-0
+    or changed_fixture-unchanged_fields is distinct from fixture_a-unchanged_fields
+    or (changed_fixture->>'startsAt')::timestamptz is distinct from (booking->>'startsAt')::timestamptz
+    or changed_fixture->'court' is distinct from booking->'court'
+    or changed_fixture->'durationMinutes' is distinct from booking->'durationMinutes'
+    or public.get_public_native_team_league_with_pools(301) is distinct from moved then
+    raise exception 'The published move did not update exactly the reviewed booking';
+  end if;
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(301,10,''move_fixture'',%L)',booking),'40001');
+  if public.manage_native_team_league(301,11,'move_fixture',booking) is distinct from moved then
+    raise exception 'The same booking changed the published revision again';
+  end if;
+  perform set_config('pool_test.email','player'||captain_id||'@example.invalid',true);
+  select f into mine from jsonb_array_elements(public.get_my_native_team_league_lineups(301)->'fixtures') f
+    where f->'id'=fixture_a->'id';
+  if mine->'startsAt' is distinct from changed_fixture->'startsAt' or mine->'court' is distinct from booking->'court'
+    or mine->'pairs' is distinct from saved->'pairs' or mine->'revision' is distinct from saved->'revision' then
+    raise exception 'Moving the fixture changed the saved captain lineup or left its booking stale';
+  end if;
+
+  perform set_config('pool_test.email','host@example.invalid',true);
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(301,11,''save_result'',%L)',
     jsonb_build_object('fixtureId',fixture_a->'id','games',games_b)),'P0001','A game lineup must contain%');
-  published:=public.manage_native_team_league(301,10,'save_result',jsonb_build_object('fixtureId',fixture_a->'id','games',games_a));
+  published:=public.manage_native_team_league(301,11,'save_result',jsonb_build_object('fixtureId',fixture_a->'id','games',games_a));
   if published#>'{fixtures,0,games}' is distinct from games_a
     or published#>'{fixtures,3,games}' is distinct from '[]'::jsonb
     or published#>'{fixtures,3,poolId}' is distinct from fixture_b->'poolId' then
     raise exception 'Recording a result in Pool A affected Pool B';
   end if;
-  perform pg_temp.expect_pool_error('select public.manage_native_team_league(301,11,''complete'')','P0001','Record the results for every%');
+  perform pg_temp.expect_pool_error(format('select public.manage_native_team_league(301,12,''move_fixture'',%L)',booking),
+    'P0001','A fixture with recorded games%');
+  perform pg_temp.expect_pool_error('select public.manage_native_team_league(301,12,''complete'')','P0001','Record the results for every%');
 end $$;
 reset role;
 
@@ -338,11 +397,61 @@ begin
       jsonb_build_object('fixtureId',fixture->'id','games',pg_temp.pool_games(season,fixture)));
   end loop;
   season:=public.manage_native_team_league(301,(season->>'revision')::integer,'complete');
-  if season->>'state' is distinct from 'completed' or season->'revision' is distinct from '15'::jsonb
+  if season->>'state' is distinct from 'completed' or season->'revision' is distinct from '16'::jsonb
     or season is distinct from public.get_public_native_team_league_with_pools(301)
     or exists(select 1 from jsonb_array_elements(season->'fixtures') f where jsonb_array_length(f->'games')<>1)
     or public.get_public_native_team_league(301) is not null then
     raise exception 'The exact multi-pool season did not finish with four official results';
   end if;
+end $$;
+
+do $$
+declare before_move jsonb; after_move jsonb; booking jsonb;
+begin
+  perform set_config('pool_test.email','host@example.invalid',true);
+  before_move:=public.get_public_native_team_league(302);
+  booking:=jsonb_build_object('fixtureId',before_move#>'{fixtures,0,id}',
+    'startsAt',before_move#>'{fixtures,0,startsAt}','court','Legacy Centre Court','durationMinutes',70);
+  after_move:=public.manage_native_team_league(302,4,'move_fixture',booking);
+  if public.get_public_native_team_league(302) is distinct from after_move-'pools'
+    or after_move#>'{fixtures,0,court}' is distinct from booking->'court' then
+    raise exception 'The older single-pool reader missed its fixture move';
+  end if;
+end $$;
+reset role;
+
+-- Calendar deletion must leave both released season states and their fixtures intact.
+insert into public.calendar(id,is_manual,is_league,event_status) values (305,true,false,'active');
+grant select,delete on public.calendar to authenticated;
+
+set local role authenticated;
+do $$
+declare completed jsonb; published jsonb; draft jsonb; deleted_count integer;
+begin
+  perform set_config('pool_test.email','platform@example.invalid',true);
+  completed:=public.get_public_native_team_league_with_pools(301);
+  published:=public.get_public_native_team_league_with_pools(302);
+  draft:=public.manage_native_team_league(304,0,'save_setup',pg_temp.pool_setup(2,false));
+  assert completed->>'state'='completed' and published->>'state'='published' and draft->>'state'='draft';
+
+  perform pg_temp.expect_pool_error('delete from public.calendar where id=301',
+    'PCL01','This event has a published Team League. Hide the event from the website to keep its fixtures and standings.');
+  perform pg_temp.expect_pool_error('delete from public.calendar where id=302', 'PCL01');
+  perform pg_temp.expect_pool_error('delete from public.calendar where id in (301,304)', 'PCL01');
+  assert public.get_public_native_team_league_with_pools(301) is not distinct from completed;
+  assert public.get_public_native_team_league_with_pools(302) is not distinct from published;
+  assert public.get_native_team_league(304) is not distinct from draft;
+
+  delete from public.calendar where id in (304,305);
+  get diagnostics deleted_count=row_count;
+  assert deleted_count=2, 'Draft seasons and ordinary Calendar events should remain deletable.';
+end $$;
+reset role;
+
+do $$begin
+  assert not exists(select from private.native_team_leagues where event_id=304);
+  assert not has_function_privilege('anon','private.protect_released_team_league_delete()','EXECUTE');
+  assert not has_function_privilege('authenticated','private.protect_released_team_league_delete()','EXECUTE');
+  assert not has_function_privilege('service_role','private.protect_released_team_league_delete()','EXECUTE');
 end $$;
 rollback;

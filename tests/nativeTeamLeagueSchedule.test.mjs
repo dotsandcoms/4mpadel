@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { leagueScheduleRow, planFixtureSchedule, reviewedFixtureSchedule } from '../src/pages/admin-preview/nativeTeamLeague.js';
+import { leagueScheduleRow, planFixtureSchedule, reviewedFixtureSchedule, reviewedTeamLeagueFixtureMove, saveNativeTeamLeague } from '../src/pages/admin-preview/nativeTeamLeague.js';
 
 const event = { start_date: '2035-01-21', end_date: '2035-01-23' };
 const season = {
@@ -62,4 +62,40 @@ test('autofill reserves complete blocks and protects the event end boundary', ()
   assert.doesNotThrow(() => reviewedFixtureSchedule(endBooking, season, event));
   endBooking[0].duration = '31';
   assert.throws(() => reviewedFixtureSchedule(endBooking, season, event), /within the event dates/);
+});
+
+test('a published move sends one exact booking and still accounts for fixtures in every round', () => {
+  const saved = { ...season, state: 'published', fixtures: season.fixtures.map((fixture, index) => ({
+    ...fixture, games: index === 1 ? [{}] : [], startsAt: `2035-01-21T0${7 + index}:00:00.000000Z`,
+    court: 'Court A', durationMinutes: 60,
+  })) };
+  const booking = { ...leagueScheduleRow(saved.fixtures[0]), starts: '2035-01-21T09:01' };
+  assert.throws(() => reviewedTeamLeagueFixtureMove(booking, saved, event), /Court A has overlapping/);
+  assert.throws(() => reviewedTeamLeagueFixtureMove({ ...booking, id: 'second' }, saved, event), /unscored/);
+  assert.throws(() => reviewedTeamLeagueFixtureMove({ ...booking, id: 'foreign' }, saved, event), /unscored/);
+  assert.throws(() => reviewedTeamLeagueFixtureMove(booking, { ...saved, state: 'completed' }, event), /unscored/);
+  assert.throws(() => reviewedTeamLeagueFixtureMove(leagueScheduleRow(saved.fixtures[0]), saved, event), /Change the start time/);
+  assert.deepEqual(reviewedTeamLeagueFixtureMove({ ...booking, court: 'Court B', duration: '55' }, saved, event), {
+    fixtureId: 'first', startsAt: '2035-01-21T07:01:00.000Z', court: 'Court B', durationMinutes: 55,
+  });
+});
+
+test('the confirmation requires the exact published fixture booking in the returned revision', async () => {
+  const booking = { fixtureId: 'first', startsAt: '2035-01-21T07:01:00.000Z', court: 'Court B', durationMinutes: 55 };
+  const receipt = { eventId: 71, revision: 5, state: 'published', teams: season.teams,
+    rules: { gamesPerFixture: 1, winPoints: 2, drawPoints: 1, lossPoints: 0 },
+    fixtures: [{ ...season.fixtures[0], startsAt: '2035-01-21T07:01:00.000000Z', court: 'Court B', durationMinutes: 55, games: [] }],
+  };
+  const context = { actorId: 'host', scopeId: 'all', event: { ...event, id: 71, is_manual: true, is_league: true },
+    client: { auth: { getUser: async () => ({ data: { user: { id: 'host' } } }) },
+      rpc: async (fn, args) => {
+        assert.equal(fn, 'manage_native_team_league');
+        assert.deepEqual(args, { p_event: 71, p_expected_revision: 4, p_action: 'move_fixture', p_data: booking });
+        return { data: receipt };
+      },
+    },
+  };
+  assert.equal(await saveNativeTeamLeague(context, 4, 'move_fixture', booking, () => {}), receipt);
+  receipt.fixtures[0].court = 'Different court';
+  await assert.rejects(saveNativeTeamLeague(context, 4, 'move_fixture', booking, () => {}), /saved league change could not be verified/);
 });

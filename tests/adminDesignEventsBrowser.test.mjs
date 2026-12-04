@@ -314,6 +314,12 @@ before(async () => {
                         }
                         if (action==='save_schedule') leagueSeason.fixtures=leagueSeason.fixtures.map(fixture => ({...fixture,...data.fixtures.find(row=>row.id===fixture.id)}));
                         if (action==='publish') leagueSeason.state='published';
+                        if (action==='move_fixture') {
+                            const fixture=leagueSeason.fixtures.find(row=>row.id===data.fixtureId);
+                            if (leagueSeason.state!=='published' || !fixture || fixture.games.length) return {error:{message:'Choose an unscored published fixture.'}};
+                            const { startsAt, court, durationMinutes }=data;
+                            Object.assign(fixture,{ startsAt, court, durationMinutes });
+                        }
                         if (action==='save_result') {
                             const fixture=leagueSeason.fixtures.find(fixture=>fixture.id===data.fixtureId);
                             if (JSON.stringify(fixture.games)===JSON.stringify(data.games)) return {data:structuredClone(leagueSeason)};
@@ -812,7 +818,7 @@ before(async () => {
                     </MemoryRouter>;
                 }
                 if (kind.startsWith('native-team-league-')) {
-                    const host=['native-team-league-host','native-team-league-foreign','native-team-league-signup','native-team-league-signup-empty','native-team-league-lineups-refresh','native-team-league-pools','native-team-league-participation'].includes(kind);
+                    const host=['native-team-league-host','native-team-league-foreign','native-team-league-signup','native-team-league-signup-empty','native-team-league-lineups-refresh','native-team-league-pools','native-team-league-participation','native-team-league-move-published'].includes(kind);
                     const permissions=host ? { role:'org_owner', orgs:[{id:'org-a',name:'Fixture Club',member_role:'owner',status:'approved'}] }
                         : kind==='native-team-league-unassigned' ? { role:'custom',allowed_tabs:['event-mgmt'] } : {role:'super_admin'};
                     const route=kind==='native-team-league-platform' ? '/admin-preview/events'
@@ -822,7 +828,7 @@ before(async () => {
                             players:leaguePlayers.slice(index*2,index*2+2).map(player=>({...player,id:String(player.id)}))}));
                         leagueSeason.fixtures=[{id:'hidden-01',round:1,homeTeamId:'West',awayTeamId:'East',startsAt:'2035-01-21T08:00:00.000000Z',court:'Court 1',games:[]}];
                     }
-                    if (kind==='native-team-league-overlap' && !leagueSeason.fixtures.length) {
+                    if (['native-team-league-overlap','native-team-league-move-published'].includes(kind) && !leagueSeason.fixtures.length) {
                         leagueSeason.revision=4;
                         leagueSeason.teams=['West','East','North','South'].map((name,index)=>({id:name,name,captainId:String(index*2+301),
                             players:[301,302].map(id=>({id:String(id+index*2),name:name+' '+id}))}));
@@ -832,6 +838,11 @@ before(async () => {
                             ['third',2,'West','North','09:30','Show Court',45],
                         ].map(([id,round,homeTeamId,awayTeamId,time,court,durationMinutes])=>({id,round,homeTeamId,awayTeamId,
                             startsAt:'2035-01-21T'+time+':00.000000Z',court,durationMinutes,games:[]}));
+                        if (kind==='native-team-league-move-published') {
+                            leagueSeason.state='published';
+                            leagueSeason.rules.gamesPerFixture=1;
+                            leagueSeason.fixtures[1].games=[{homePlayerIds:['305','306'],awayPlayerIds:['307','308'],sets:[[6,4],[6,4]]}];
+                        }
                     }
                     if (kind.startsWith('native-team-league-lineups') && !leagueSeason.fixtures.length) {
                         leagueSeason.revision=6;
@@ -1498,6 +1509,60 @@ test('native team league runs from platform Event Manager through reviewed stand
         ]);
         assert.deepEqual(calls[2].p_data, { fixtures:[{id:'fixture-01',startsAt:'2035-01-21T08:00:00.000Z',court:'Centre Court',durationMinutes:90}] });
         assert.deepEqual(calls[4].p_data, { fixtureId:'fixture-01',games:[{homePlayerIds:['301','302'],awayPlayerIds:['303','304'],sets:[[6,2],[7,6]]}] });
+    } finally { await page.close(); }
+});
+
+test('the organiser reviews a published fixture move, preserves scored bookings and refreshes after a stale change', async () => {
+    const page = await open('native-team-league-move-published');
+    const dialog = 'dialog.ap-league-dialog';
+    const schedule = '[aria-label="Fixtures and schedule"]';
+    const waitText = (selector, text) => page.waitForFunction((selector, text) =>
+        document.querySelector(selector)?.textContent.includes(text), { polling: 50 }, selector, text);
+    const button = '[aria-label="Move fixture for West vs East"]';
+    try {
+        await clickText(page, 'Fixtures & schedule');
+        await page.waitForSelector(button);
+        assert.equal(await page.$('[aria-label="Move fixture for North vs South"]'), null);
+        await waitText(schedule, 'Result recorded');
+        await page.click(button);
+        await waitText(dialog, 'West vs East');
+        await setLeagueInput(page, `${dialog} input[type=datetime-local]`, '2035-01-21T09:01');
+        await clickText(page, 'Review fixture move', `${dialog} button`);
+        await waitText(`${dialog} [role=alert]`, 'Centre Court has overlapping fixture bookings');
+        assert.deepEqual(await leagueCalls(page), []);
+
+        await setLeagueInput(page, `${dialog} input[type=datetime-local]`, '2035-01-21T10:00');
+        await setLeagueInput(page, `${dialog} input[maxlength="120"]`, 'Court 3');
+        await setLeagueInput(page, `${dialog} input[type=number]`, '60');
+        await clickText(page, 'Review fixture move', `${dialog} button`);
+        await waitText(dialog, 'Current booking');
+        await waitText(dialog, 'New booking');
+        await waitText(dialog, 'Court 3');
+        assert.deepEqual(await leagueCalls(page), []);
+        await clickText(page, 'Edit booking', `${dialog} button`);
+        assert.equal(await page.$eval(`${dialog} input[maxlength="120"]`, node => node.value), 'Court 3');
+        await clickText(page, 'Review fixture move', `${dialog} button`);
+        await clickText(page, 'Confirm fixture move', `${dialog} button`);
+        await waitText(dialog, 'Fixture moved. The published schedule is updated.');
+        await clickText(page, 'Done', `${dialog} button`);
+        await waitText(schedule, 'Court 3');
+        await waitText(schedule, 'Result recorded');
+        assert.deepEqual((await leagueCalls(page)).map(([, args]) => args), [{
+            p_event: 71, p_expected_revision: 4, p_action: 'move_fixture',
+            p_data: { fixtureId: 'first', startsAt: '2035-01-21T08:00:00.000Z', court: 'Court 3', durationMinutes: 60 },
+        }]);
+
+        await page.click(button);
+        await setLeagueInput(page, `${dialog} input[maxlength="120"]`, 'Court 4');
+        await clickText(page, 'Review fixture move', `${dialog} button`);
+        await page.evaluate(() => { window.staleLeague = true; });
+        await clickText(page, 'Confirm fixture move', `${dialog} button`);
+        await waitText(`${dialog} [role=alert]`, 'The team league changed.');
+        assert.equal(await page.$$eval(`${dialog} button`, nodes => nodes.find(node => node.textContent.includes('Confirm fixture move')).disabled), true);
+        await clickText(page, 'Cancel', `${dialog} button`);
+        await waitText(schedule, 'Court 3');
+        assert.equal(await page.$eval(schedule, node => node.textContent.includes('Court 4')), false);
+        assert.equal((await leagueCalls(page)).length, 2);
     } finally { await page.close(); }
 });
 
