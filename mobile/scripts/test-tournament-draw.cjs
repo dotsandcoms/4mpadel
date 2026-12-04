@@ -224,10 +224,11 @@ function drawLinks({ receipt, event } = {}) {
     vm.runInNewContext(code, { module, exports: module.exports, URL, AbortController, setTimeout, clearTimeout, require: key => modules[key] });
     return module.exports;
   };
+  const sharedLinks = load('shared-links');
   const { openSitePath } = load('site', {
     'expo-router': { router: { push: route => routes.push(JSON.parse(JSON.stringify(route))) } },
     'expo-web-browser': { openBrowserAsync: url => browsers.push(url), WebBrowserPresentationStyle: { AUTOMATIC: 'automatic' } },
-    './shared-links': load('shared-links'),
+    './shared-links': sharedLinks,
     './tournament-handovers': load('tournament-handovers'),
     './supabase': { supabase: {
       async rpc(name, args) {
@@ -245,7 +246,7 @@ function drawLinks({ receipt, event } = {}) {
       },
     } },
   });
-  return { openSitePath, routes, browsers, requests };
+  return { openSitePath, routes, browsers, requests, ...sharedLinks };
 }
 
 test('website draw and event links open the requested native tab and preserve native notification targets', async () => {
@@ -265,6 +266,39 @@ test('website draw and event links open the requested native tab and preserve na
   await openSitePath('/calendar/nationals?tab=unsupported');
   assert.deepEqual(routes[6], { pathname: '/events/[id]', params: { id: 'nationals' } });
   assert.deepEqual(requests, []);
+});
+
+test('official Calendar fixture links keep one exact fixture in the native Draws tab', async () => {
+  const { openSitePath, routes, browsers, requests, sharedLinkDestination, deferSharedLink, consumeSharedLink } = drawLinks();
+  const match = 'b3000000-0000-4000-8000-000000000026';
+  const origin = 'https://4mpadel.co.za';
+  const cases = [
+    [`?tab=Fixtures&match=${match.toUpperCase()}#fixtures`, { tab: 'Draws', match }],
+    [`?tab=Draws&match=${match}&drawSource=rankedin`, { tab: 'Draws', match }],
+    [`?tab=Draws&match=${match}&%6datch=${match}`, { tab: 'Draws' }],
+    [`?tab=Draws&match=${match}&match=%ZZ`, { tab: 'Draws' }],
+    [`?tab=Draws&tab=results&match=${match}`, { tab: 'Draws' }],
+    ['?tab=fixtures&match=75218', { tab: 'Draws' }],
+    [`?tab=fixtures&match=${match}=unexpected`, { tab: 'Draws' }],
+    [`?tab=Results&match=${match}`, { tab: 'Results' }],
+    [`?match=${match}`, {}],
+    [`#?tab=Draws&match=${match}`, {}],
+  ];
+  for (const [query, params] of cases) {
+    const path = `/calendar/club-league${query}`;
+    await openSitePath(path);
+    assert.deepEqual(routes.at(-1), { pathname: '/events/[id]', params: { id: 'club-league', ...params } });
+    const expected = `/events/club-league${params.tab ? `?tab=${params.tab}` : ''}${params.match ? `&match=${params.match}` : ''}`;
+    const destination = sharedLinkDestination(`${origin}${path}`);
+    assert.equal(destination, expected);
+    deferSharedLink(destination);
+    assert.equal(consumeSharedLink(), expected);
+    assert.equal(consumeSharedLink(), null);
+  }
+  assert.equal(sharedLinkDestination(`https://4mpadel.co.za.invalid/calendar/club-league?tab=draws&match=${match}`), null);
+  assert.deepEqual(requests, []);
+  await openSitePath(`/calendar/club-league?tab=fixtures&match=${match}`, { forceBrowser: true });
+  assert.deepEqual(browsers, [`${origin}/calendar/club-league?tab=fixtures&match=${match}`]);
 });
 
 const movedEvent = { id: 470, is_manual: true, is_visible: true, registration_access: 'public' };

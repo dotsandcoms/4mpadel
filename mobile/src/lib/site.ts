@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { sharedCompetitionTab } from './shared-links';
+import { sharedCalendarCompetitionParams, sharedCompetitionTab } from './shared-links';
 import { supabase } from './supabase';
 import { readTournamentHandovers } from './tournament-handovers';
 
@@ -95,8 +95,8 @@ export async function openSitePath(path: string, options?: { forceBrowser?: bool
   }
   const match = /^\/calendar\/([^/?#]+)(?:[?#].*)?$/.exec(path);
   if (match && !options?.forceBrowser) {
-    const tab = sharedCompetitionTab(new URL(siteUrl(path)).searchParams.get('tab'));
-    router.push({ pathname: '/events/[id]', params: { id: decodeURIComponent(match[1]), ...(tab ? { tab } : {}) } });
+    const selection = sharedCalendarCompetitionParams(path);
+    router.push({ pathname: '/events/[id]', params: { id: decodeURIComponent(match[1]), ...selection } });
     return;
   }
   await WebBrowser.openBrowserAsync(siteUrl(path), {

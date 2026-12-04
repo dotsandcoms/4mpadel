@@ -463,7 +463,9 @@ test('native Teams, Fixtures and Standings render saved pairs, set scores and ex
   const { renderToStaticMarkup } = require('react-dom/server');
   const View = ({ children }) => React.createElement('div', null, children);
   const Text = ({ children, accessibilityLabel }) => React.createElement('span', { 'aria-label': accessibilityLabel }, children);
-  const Pressable = ({ children, accessibilityState }) => React.createElement('button', { 'aria-expanded': accessibilityState?.expanded }, children);
+  const Pressable = ({ children, accessibilityState }) => React.createElement('button', {
+    'aria-expanded': accessibilityState?.expanded, 'aria-pressed': accessibilityState?.selected,
+  }, children);
   const { NativeTeamLeague } = load('src/components/events/native-team-league.tsx', {
     'react-native': { View, Pressable, ScrollView: View, StyleSheet: { create: value => value } },
     './native-captain-lineups': { NativeCaptainFixtures: ({ season, children }) =>
@@ -494,7 +496,14 @@ test('native Teams, Fixtures and Standings render saved pairs, set scores and ex
   assert.match(poolRender('Teams'), /<select aria-label="Pool".*False Bay.*Cape Point/);
   assert.doesNotMatch(poolRender('Teams'), /Highveld Aces/);
 
-  const linkedFixtures = poolRender('Fixtures', target.id);
+  const { sharedLinkDestination } = load('src/lib/shared-links.ts', {}, { URL });
+  const linked = new URL(sharedLinkDestination(`https://4mpadel.co.za/calendar/41?tab=fixtures&match=${target.id}`), 'https://4mpadel.co.za');
+  assert.equal(linked.pathname, '/events/41');
+  const { requestedEventDetailTab, nativeLeagueSection } = makeLeagueApi(pooledSeason);
+  const tab = requestedEventDetailTab(linked.searchParams.get('tab'), linked.searchParams.has('match'));
+  const linkedFixtures = poolRender(nativeLeagueSection(tab, pooledSeason), linked.searchParams.get('match'));
+  assert.match(linkedFixtures, new RegExp(`<option value="${pools[1].id}" selected="">Highveld</option>`));
+  assert.match(linkedFixtures, /<button aria-pressed="true"><span>Round 2<\/span><\/button>/);
   assert.match(linkedFixtures, /Highveld Aces vs Pretoria Spinners.*Highveld Court 2/);
   assert.match(linkedFixtures, new RegExp(`data-fixture="${target.id}" data-season-fixtures="6"`));
   assert.doesNotMatch(linkedFixtures, /Joburg Racquets|Coastal Court/);
