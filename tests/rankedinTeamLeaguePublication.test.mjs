@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fetchArchivePage, pilotTargets } from '../scripts/lib/rankedin-history-worker.mjs';
-import { readKitKatSeason } from '../src/utils/kitKatLeagueData.js';
+import { kitKatCompetitionPath, kitKatCompetitionTab, readKitKatCalendarSeason, readKitKatSeason } from '../src/utils/kitKatLeagueData.js';
 import { teamLeagueFixture } from './fixtures/teamLeagueSeason.mjs';
 
 const [task] = pilotTargets('team-league-publication:940:12616');
@@ -34,6 +34,30 @@ test('the released team archive captures all public fixtures and precise score f
     assert.equal(await use(receipt), receipt);
     assert.equal(await use({ ...receipt, poolId: '9999' }), null);
     assert.equal(await use({ ...receipt, games: {} }), null);
+});
+
+test('only the exact public imported KitKat league can link to its archived pool', async () => {
+    const result = await fetchArchivePage(task, teamLeagueFixture().source);
+    const archive = { source: 'archive', ...result.records[0].data.publication };
+    const url = 'https://www.rankedin.com/en/teamleague/940/kit-kat-elite-padel-league';
+    const event = { id: 365, is_manual: false, is_league: true, is_visible: true, event_status: 'active', rankedin_id: '940', rankedin_url: url };
+    const calls = [];
+    const client = { rpc: async (name, args) => { calls.push([name, args]); return { data: archive }; } };
+    assert.equal(await readKitKatCalendarSeason(client, event), archive);
+    assert.equal(await readKitKatCalendarSeason(client, { ...event, rankedin_id: null, rankedin_url: `${url}?pool=12616` }), archive);
+    for (const fields of [
+        { is_manual: true }, { is_league: false }, { is_visible: false }, { event_status: 'cancelled' },
+        { registration_access: 'code' }, { sanction_status: 'pending' }, { rankedin_id: '941' },
+        { rankedin_url: null }, { rankedin_url: url.replace('/teamleague/', '/tournament/') },
+        { rankedin_url: url.replace('/940/', '/9400/') }, { rankedin_url: url.replace('rankedin.com', 'rankedin.com.invalid') },
+        { rankedin_url: `${url}?pool=12617` }, { rankedin_url: `${url}?pool=12616&Pool=12616` },
+    ]) assert.equal(await readKitKatCalendarSeason(client, { ...event, ...fields }), null);
+    assert.deepEqual(calls, Array(2).fill(['get_public_team_league_season', { p_league: 940, p_pool: 12616 }]));
+    assert.equal(await readKitKatCalendarSeason({ rpc: async () => ({ error: { code: 'PGRST202' } }) }, event), null);
+    assert.equal(kitKatCompetitionPath('results'), '/tournaments/kit-kat-league?tab=standings');
+    assert.equal(kitKatCompetitionPath('overview'), null);
+    assert.equal(kitKatCompetitionTab('fixtures'), 'fixtures');
+    assert.equal(kitKatCompetitionTab('wrong'), 'teams');
 });
 
 for (const [name, modify, issue] of [

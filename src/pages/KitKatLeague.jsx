@@ -2,13 +2,13 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Navbar from '../components/Navbar';
 import { Trophy, Calendar, Users, MapPin, ChevronRight, Search, Activity, Swords, User, ChevronDown } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import kitkatLogo from '../assets/kitkat_logo.png';
 import sapaLogo from '../assets/sapa-logo.svg';
 import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import { fetchAllRows } from '../utils/fetchAllRows';
-import { KIT_KAT_LEAGUE_ID, KIT_KAT_POOL_ID, leaguePlayerId, readKitKatSeason } from '../utils/kitKatLeagueData.js';
+import { KIT_KAT_LEAGUE_ID, KIT_KAT_POOL_ID, kitKatCompetitionTab, leaguePlayerId, readKitKatSeason } from '../utils/kitKatLeagueData.js';
 import PlayerModal from '../components/PlayerModal';
 
 const kitkatRed = '#D41B2C';
@@ -25,7 +25,8 @@ const TEAM_VISUALS = {
 };
 
 const KitKatLeague = () => {
-    const [activeTab, setActiveTab] = useState('teams');
+    const [search, setSearch] = useSearchParams();
+    const activeTab = kitKatCompetitionTab(search.get('tab'));
     const [playerSearch, setPlayerSearch] = useState('');
     const { getTeamLeagueStandings, getTeamLeagueTeams, getTeamMatchResults } = useRankedin();
     const [teamsData, setTeamsData] = useState([]);
@@ -379,7 +380,12 @@ const KitKatLeague = () => {
                         ].map((tab) => (
                             <button
                                 key={tab.id}
-                                onClick={() => setActiveTab(tab.id)}
+                                onClick={() => setSearch(current => {
+                                    const next = new URLSearchParams(current);
+                                    next.set('tab', tab.id);
+                                    return next;
+                                })}
+                                aria-current={activeTab === tab.id ? 'page' : undefined}
                                 className={`relative flex-1 md:flex-none px-2 sm:px-8 py-3 rounded-full font-black text-[9px] xs:text-[10px] sm:text-xs tracking-[0.1em] sm:tracking-[0.15em] uppercase transition-all duration-300 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 ${activeTab === tab.id ? 'text-white' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
                                     }`}
                             >

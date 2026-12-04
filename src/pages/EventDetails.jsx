@@ -4,7 +4,7 @@ import { legacyEventCheckout } from '../utils/legacyEventCheckout';
 import { eventPaymentReference } from '../utils/eventPaymentReference';
 import { eventLicense } from '../utils/licenses';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useNavigate, useParams, useLocation, Link } from 'react-router-dom';
+import { useNavigate, useParams, useLocation, Link, Navigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
@@ -18,6 +18,7 @@ import { useRankedin } from '../hooks/useRankedin';
 import { publicRankedinResultsCache, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { loadPublicNativeDrawStatus, publicNativeDrawPath } from '../utils/publicDrawRoute.js';
 import { readArchivedRankedinPublication, readArchivedRankedinRoster } from '../utils/rankedinEventPublication.js';
+import { kitKatCompetitionPath, readKitKatCalendarSeason } from '../utils/kitKatLeagueData.js';
 import { areRankedinResultsPublished, hasVerifiedRankedinWinners } from '../utils/rankedinTournamentResults';
 import { Calendar as CalendarIcon, MapPin, Loader, Phone, Mail, Globe, Share2, ArrowLeft, ArrowRight, X, CheckCircle, CreditCard, Cloud, CloudRain, CloudLightning, CloudSnow, GitBranch, PlayCircle, Play, ImageIcon, ChevronDown, ChevronUp, FileText, User, Users, UserPlus, Trophy, AlertCircle, Heart, ChevronRight, Gift, Award, Layout, Circle, Check, Clock, Crown, Coins, Grid2x2, Plus, LockKeyhole } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
@@ -680,7 +681,10 @@ const EventDetails = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const [licensePurchase, setLicensePurchase] = useState(() => new URLSearchParams(window.location.search).has('license_payment') ? {} : null);
-    const [event, setEvent] = useState(null);
+    const [eventRead, setEventRead] = useState(null);
+    const currentEventRead = eventRead?.slug === slug ? eventRead : null;
+    const event = currentEventRead?.event ?? null;
+    const hasKitKatArchive = currentEventRead?.hasKitKatArchive === true;
     const trackedEvent = useRef(null);
     useEffect(() => {
         if (!event?.id || trackedEvent.current === event.id) return;
@@ -1948,7 +1952,7 @@ const EventDetails = () => {
     // Check registration on mount/email change
     useEffect(() => {
         if (!event) return;
-        const rId = isClubLeague || waitingClubRead ? null : event.rankedin_id || extractRankedinId(event.rankedin_url);
+        const rId = isClubLeague || waitingClubRead || hasKitKatArchive ? null : event.rankedin_id || extractRankedinId(event.rankedin_url);
 
         const checkStatus = async () => {
             const { data: { session } } = await supabase.auth.getSession();
@@ -2115,7 +2119,7 @@ const EventDetails = () => {
             }
         };
         checkStatus();
-    }, [event?.id, formData.email, loggedInPlayer, getTournamentParticipants, getTournamentPlayerTabs, isClubLeague, waitingClubRead]);
+    }, [event?.id, formData.email, loggedInPlayer, getTournamentParticipants, getTournamentPlayerTabs, isClubLeague, waitingClubRead, hasKitKatArchive]);
 
     // Debounced email lookup
     useEffect(() => {
@@ -2207,6 +2211,7 @@ const EventDetails = () => {
     }, [event?.youtube_playlist_url]);
 
     useEffect(() => {
+        let active = true;
         const fetchEventDetails = async () => {
             try {
                 let query = supabase
@@ -2228,9 +2233,10 @@ const EventDetails = () => {
                 query = query.or('sanction_status.eq.approved,sanction_status.is.null');
 
                 const { data, error } = await query.maybeSingle();
+                if (!active) return;
                 if (error) throw error;
                 if (!data) {
-                    setEvent(null);
+                    setEventRead(null);
                     return;
                 }
 
@@ -2241,23 +2247,28 @@ const EventDetails = () => {
                     const impersonationEmail = sessionStorage.getItem('admin_test_login_email');
                     const viewerEmail = impersonationEmail || session?.user?.email;
                     const canPreview = await canAccessHiddenEvents(viewerEmail);
+                    if (!active) return;
                     if (!canPreview) {
-                        setEvent(null);
+                        setEventRead(null);
                         return;
                     }
                 }
 
-                setEvent(data);
+                const season = await readKitKatCalendarSeason(supabase, data);
+                if (active) setEventRead({ slug, event: data, hasKitKatArchive: Boolean(season) });
             } catch (error) {
-                console.error('Error fetching event details:', error);
-                setEvent(null);
+                if (active) {
+                    console.error('Error fetching event details:', error);
+                    setEventRead(null);
+                }
             } finally {
-                setLoading(false);
+                if (active) setLoading(false);
             }
         };
 
         setLoading(true);
         fetchEventDetails();
+        return () => { active = false; };
     }, [slug, manualUserEmail]);
 
     useEffect(() => {
@@ -2277,7 +2288,7 @@ const EventDetails = () => {
             setHasResults(false);
             setTournamentClasses([]);
             setUpcomingMatches([]);
-            if (isClubLeague || waitingClubRead) { setFetchingRankedinData(false); return; }
+            if (isClubLeague || waitingClubRead || hasKitKatArchive) { setFetchingRankedinData(false); return; }
             const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
 
             setFetchingRankedinData(true);
@@ -2473,12 +2484,12 @@ const EventDetails = () => {
         };
         checkDrawStatus();
         return () => { active = false; };
-    }, [event, getTournamentClasses, getTournamentWinners, getTournamentMatches, getTournamentInfo, getTournamentStandings, isEventPassed, isClubLeague, waitingClubRead]);
+    }, [event, getTournamentClasses, getTournamentWinners, getTournamentMatches, getTournamentInfo, getTournamentStandings, isEventPassed, isClubLeague, waitingClubRead, hasKitKatArchive]);
 
     useEffect(() => {
         let active = true;
         const fetchParticipantsData = async () => {
-            if (!event || isClubLeague || waitingClubRead) return;
+            if (!event || isClubLeague || waitingClubRead || hasKitKatArchive) return;
 
             setFetchingParticipants(true);
             try {
@@ -2779,7 +2790,7 @@ const EventDetails = () => {
 
         fetchParticipantsData();
         return () => { active = false; };
-    }, [event, getTournamentParticipants, getTournamentPlayerTabs, participantsRefreshKey, isClubLeague, waitingClubRead]);
+    }, [event, getTournamentParticipants, getTournamentPlayerTabs, participantsRefreshKey, isClubLeague, waitingClubRead, hasKitKatArchive]);
 
     useEffect(() => {
         const fetchFourMPlayers = async () => {
@@ -3534,7 +3545,7 @@ const EventDetails = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [event?.id, event?.is_manual, loading, location.state?.eventCta, manualUserEmail, teamLeagueEventId, currentLeagueRegistration, holdGenericLeagueRegistration, openLeagueRegistration, clubRegistration]);
 
-    if (loading) {
+    if (loading || (eventRead && !currentEventRead)) {
         return (
             <div className="min-h-screen bg-gray-50 flex items-center justify-center text-slate-800">
                 <Loader className="w-10 h-10 animate-spin text-padel-green" />
@@ -3552,6 +3563,9 @@ const EventDetails = () => {
             </div>
         );
     }
+
+    const kitKatView = hasKitKatArchive && kitKatCompetitionPath(leagueLink.tab);
+    if (kitKatView) return <Navigate replace to={kitKatView} />;
 
     const handleRankedinRedirect = () => {
         if (isCancelled) {
@@ -4375,6 +4389,11 @@ const EventDetails = () => {
                                         className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-slate-950">
                                         <CalendarIcon aria-hidden="true" size={16} /> {cancelledClub ? 'Completed Club League rounds' : 'Club League fixtures'} <ArrowRight aria-hidden="true" size={16} />
                                     </button>
+                                ) : hasKitKatArchive ? (
+                                    <Link to={kitKatCompetitionPath('results')}
+                                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-slate-950">
+                                        <Trophy aria-hidden="true" size={16} /> League standings <ArrowRight aria-hidden="true" size={16} />
+                                    </Link>
                                 ) : <TournamentProgressBar event={event} accentColor={theme.fill} drawPublished={hasDraw} />}
                             </div>
                         </div>
@@ -4390,14 +4409,23 @@ const EventDetails = () => {
                                 { id: 'league-teams', label: 'Teams' },
                                 { id: 'league-fixtures', label: 'Fixtures' },
                                 { id: 'league-standings', label: 'Standings' },
+                            ] : hasKitKatArchive ? [
+                                { id: 'players', label: 'Teams', href: kitKatCompetitionPath('players') },
+                                { id: 'draws', label: 'Fixtures', href: kitKatCompetitionPath('draws') },
+                                { id: 'results', label: 'Standings', href: kitKatCompetitionPath('results') },
                             ] : [
                                 { id: 'players', label: 'Players' },
                                 { id: 'draws', label: showClubCompetition ? 'Fixtures' : 'Draws' },
                                 { id: 'results', label: 'Results' },
                             ]),
                             { id: 'media', label: 'Media' },
-                        ].map(({ id, label }) => {
+                        ].map(({ id, label, href }) => {
                             const active = currentTab === id;
+                            const className = `flex-1 py-4 text-sm font-semibold border-b-2 transition-all whitespace-nowrap text-center ${active
+                                ? 'text-[#0a0a0a] border-[#0a0a0a]'
+                                : 'border-transparent text-gray-400 hover:text-gray-700 hover:border-gray-300'
+                                }`;
+                            if (href) return <Link key={id} to={href} className={className}>{label}</Link>;
                             return (
                                 <button
                                     key={id}
@@ -4406,10 +4434,7 @@ const EventDetails = () => {
                                         setActiveTab(id);
                                     }}
                                     aria-current={active ? 'page' : undefined}
-                                    className={`flex-1 py-4 text-sm font-semibold border-b-2 transition-all whitespace-nowrap text-center ${active
-                                        ? 'text-[#0a0a0a] border-[#0a0a0a]'
-                                        : 'border-transparent text-gray-400 hover:text-gray-700 hover:border-gray-300'
-                                        }`}
+                                    className={className}
                                 >
                                     {label}
                                 </button>
