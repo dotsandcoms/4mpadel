@@ -27,6 +27,9 @@ const setupReviewName = 'review_admin_event_rankedin_divisions';
 const setupApplyName = 'apply_admin_event_rankedin_divisions';
 const receiptLinkReviewName = 'review_admin_external_competition_receipt_links';
 const receiptLinkApplyName = 'apply_admin_external_competition_receipt_links';
+const paidPairReviewName = 'review_admin_external_competition_paid_pair_transfer';
+const paidPairApplyName = 'apply_admin_external_competition_paid_pair_transfer';
+const paidPairReceiptName = 'read_admin_external_competition_paid_pair_transfer_receipt';
 const rosterReviewName = 'review_admin_event_roster_reconciliation';
 const identityCandidatesName = 'review_admin_event_roster_identity_candidates';
 const guestReviewName = 'review_admin_event_roster_guest';
@@ -69,6 +72,9 @@ function makeFixture(overrides = {}) {
                     if (name === setupApplyName) return overrides.setupApplyResult;
                     if (name === receiptLinkReviewName) return overrides.receiptLinkReviewResult;
                     if (name === receiptLinkApplyName) return overrides.receiptLinkApplyResult;
+                    if (name === paidPairReviewName) return overrides.paidPairReviewResult;
+                    if (name === paidPairApplyName) return overrides.paidPairApplyResult;
+                    if (name === paidPairReceiptName) return overrides.paidPairReceiptResult || { data: null };
                     assert.equal(name, clearanceName);
                     return overrides.clearanceResult || { data: true };
                 } };
@@ -875,6 +881,72 @@ const receiptRow = { receiptId: '10000000-0000-4000-8000-000000000087', receiptR
     playerName: 'Fixture Player', divisionName: '4M Open', amount: 410.35, currency: 'ZAR' };
 const receiptReviewRequest = { action: 'paid_receipt_review', eventId };
 const receiptApplyRequest = { action: 'paid_receipt_confirm', eventId, reviewToken, receiptIds: [receiptRow.receiptId] };
+const paidPair = { classId, entryId: '931', divisionName: '4M Open', players: ['Fixture Player', 'Fixture Partner'], payments: [
+    { status: 'paid', receiptReference: receiptRow.receiptReference, amount: 410.35, currency: 'ZAR' }, { status: 'pending' },
+] };
+const paidPairsRead = { action: 'paid_pair_review', eventId };
+const paidPairsApply = { action: 'paid_pair_confirm', eventId, reviewToken, pairs: [{ classId, entryId: '931' }] };
+
+test('paid pair review displays separate payment states and sends only exact selected source pairs', async () => {
+    const reviews = [];
+    const fixture = makeFixture({
+        reviewResult: { data: externalReview },
+        onReadEvidence: (file, requireClosure, includeMembers) => {
+            assert.equal(requireClosure, true);
+            assert.equal(includeMembers, true);
+            reviews.push(file);
+            return { ...mirrorSource, registrationClosed: true, receiptMembers };
+        },
+        paidPairReviewResult: { data: { eventId, providerId, reviewToken, entries: [{ ...paidPair, privatePaymentIds: ['private'],
+            payments: [{ ...paidPair.payments[0], receiptId: receiptRow.receiptId }, { status: 'pending', payout: 'private' }] }],
+            moreAvailable: false } },
+        paidPairApplyResult: { data: { eventId, providerId, transferred: 1, remaining: 0 } },
+    });
+    const reviewed = await submit(fixture.handler, { ...paidPairsRead, rosterExport: csvMembership });
+    assert.equal(reviewed.status, 200);
+    assert.deepEqual(await reviewed.json(), { eventId, providerId, state: 'ready', reviewToken, checkedAt, entries: [paidPair],
+        moreAvailable: false });
+    const confirmed = await submit(fixture.handler, { ...paidPairsApply, rosterExport: csvMembership });
+    assert.equal(confirmed.status, 200);
+    assert.deepEqual(await confirmed.json(), { eventId, providerId, state: 'complete', checkedAt, transferred: 1, remaining: 0 });
+    assert.equal(reviews.length, 2);
+    const scope = { ...mirrorScope, p_registration_closed_at: checkedAt, p_members: receiptMembers };
+    assert.deepEqual(fixture.calls.filter(([name]) => [paidPairReviewName, paidPairApplyName].includes(name)), [
+        [paidPairReviewName, scope], [paidPairApplyName, { ...scope, p_review_token: reviewToken, p_pairs: paidPairsApply.pairs }],
+    ]);
+});
+
+test('paid pair transfer rejects fabricated payments, mismatched source pairs and stale confirmed counts', async () => {
+    const base = { reviewResult: { data: externalReview }, source: { ...mirrorSource, registrationClosed: true, receiptMembers } };
+    const fixture = makeFixture(base);
+    for (const invalid of [
+        { ...paidPairsRead, amount: 800 },
+        { ...paidPairsApply, pairs: [paidPairsApply.pairs[0], paidPairsApply.pairs[0]] },
+        { ...paidPairsApply, pairs: [{ classId, entryId: '931', status: 'paid' }] },
+    ]) assert.equal((await submit(fixture.handler, invalid)).status, 400);
+    assert.deepEqual(fixture.calls, []);
+    const unknown = await submit(fixture.handler, { ...paidPairsApply, pairs: [{ classId, entryId: guestEntryId }] });
+    assert.equal(unknown.status, 409);
+    assert.ok(!fixture.calls.some(([name]) => name === paidPairApplyName));
+    const badProof = makeFixture({ ...base, paidPairReviewResult: { data: { eventId, providerId, reviewToken, moreAvailable: false,
+        entries: [{ ...paidPair, payments: [{ status: 'pending' }, { status: 'pending' }] }] } } });
+    assert.equal((await submit(badProof.handler, paidPairsRead)).status, 503);
+    const stale = makeFixture({ ...base, paidPairApplyResult: { error: { code: '40001' } } });
+    assert.equal((await submit(stale.handler, paidPairsApply)).status, 409);
+    const foreign = makeFixture({ ...base, paidPairApplyResult: { data: { eventId, providerId, transferred: 2, remaining: 0 } } });
+    assert.equal((await submit(foreign.handler, paidPairsApply)).status, 503);
+});
+
+test('a lost paid pair receipt can be recovered without checking RankedIn or reapplying the transfer', async () => {
+    const fixture = makeFixture({ reviewResult: { data: externalComplete }, sourceThrows: true,
+        paidPairReceiptResult: { data: { eventId, providerId, transferred: 1, remaining: 0 } } });
+    const response = await submit(fixture.handler, paidPairsApply);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { eventId, providerId, state: 'complete', transferred: 1, remaining: 0 });
+    assert.deepEqual(fixture.calls.slice(-2), [['service client'], [paidPairReceiptName,
+        { ...guestScope, p_review_token: reviewToken, p_pairs: paidPairsApply.pairs }]]);
+    assert.ok(!fixture.calls.some(([name]) => name === 'RankedIn' || name === paidPairApplyName));
+});
 
 test('receipt linking verifies the provider closure and sends exact private members only to the service', async () => {
     const reads = [];

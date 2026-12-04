@@ -32,6 +32,10 @@ export class CompetitionReceiptLinksChanged extends Error {
   constructor() { super('The roster or receipts changed. Review the current receipt links again.'); }
 }
 
+export class CompetitionPaidPairsChanged extends Error {
+  constructor() { super('The roster or receipts changed. Review the paid pairs again.'); }
+}
+
 function exactEventId(event) {
   const eventId = String(event.id);
   if (!exactId(eventId) || typeof event.id === 'number' && !Number.isSafeInteger(event.id)) {
@@ -239,4 +243,61 @@ export async function confirmCompetitionReceiptLinks({ event, review, receiptIds
   const body = { action: 'paid_receipt_confirm', eventId: review.eventId, reviewToken: review.reviewToken, receiptIds };
   const data = await invokeHandover(access, body, { onConflict: () => new CompetitionReceiptLinksChanged(), rosterExport, onAttempt });
   return decodeReceiptLinks(data, event, approvedLinks);
+}
+
+const maxPaidPairs = 50;
+export const paidPairKey = ({ classId, entryId }) => `${classId}:${entryId}`;
+const paidPairFailure = () => new Error('The server did not verify these exact paid pairs.');
+
+function decodePaidPairs(data, event, selectedCount) {
+  const eventId = exactEventId(event);
+  const providerId = calendarRankedinId(event);
+  if (data?.eventId !== eventId || data.providerId !== providerId) throw paidPairFailure();
+  const { state, checkedAt, reason } = data;
+  if (state === 'blocked' && timestamp(checkedAt) && typeof reason === 'string' && /^[a-z_]{1,60}$/.test(reason)) {
+    return { eventId, providerId, state, checkedAt, reason };
+  }
+  if (selectedCount) {
+    if (state !== 'complete' || data.transferred !== selectedCount || !Number.isSafeInteger(data.remaining)
+      || data.remaining < 0) throw paidPairFailure();
+    return { eventId, providerId, state, transferred: data.transferred, remaining: data.remaining };
+  }
+  if (state !== 'ready' || !timestamp(checkedAt) || !reviewToken(data.reviewToken)
+      || !Array.isArray(data.entries) || data.entries.length > maxPaidPairs || typeof data.moreAvailable !== 'boolean'
+      || (data.moreAvailable && data.entries.length !== maxPaidPairs)) throw paidPairFailure();
+  const seen = new Set();
+  const entries = data.entries.map(row => {
+    const { classId, entryId, divisionName, players, payments } = row || {};
+    const key = paidPairKey({ classId, entryId });
+    if (!exactId(classId) || !exactId(entryId) || seen.has(key) || !receiptLabel(divisionName, 512)
+      || !Array.isArray(players) || players.length !== 2 || players.some(name => !receiptLabel(name, 200))
+      || !Array.isArray(payments) || payments.length !== 2 || !payments.some(payment => payment?.status === 'paid')) throw paidPairFailure();
+    seen.add(key);
+    return { classId, entryId, divisionName, players, payments: payments.map(payment => {
+      const { status, receiptReference, amount, currency } = payment || {};
+      if (status === 'pending') return { status };
+      if (status !== 'paid' || !receiptLabel(receiptReference, 160) || !receiptAmount(amount) || currency !== 'ZAR') throw paidPairFailure();
+      return { status, receiptReference, amount, currency };
+    }) };
+  });
+  return { eventId, providerId, state, checkedAt, reviewToken: data.reviewToken, entries, moreAvailable: data.moreAvailable };
+}
+
+export async function reviewCompetitionPaidPairs({ event, rosterExport, ...access }) {
+  if (!canReviewExternalReceipts(event)) throw new Error('Choose an upcoming tournament with RankedIn registration.');
+  const data = await invokeHandover(access, { action: 'paid_pair_review', eventId: exactEventId(event) },
+    { onConflict: () => new CompetitionPaidPairsChanged(), rosterExport });
+  return decodePaidPairs(data, event);
+}
+
+export async function confirmCompetitionPaidPairs({ event, review, pairs, rosterExport, onAttempt, ...access }) {
+  if (!canReviewExternalReceipts(event) || review?.state !== 'ready' || !reviewToken(review.reviewToken)
+    || review.eventId !== exactEventId(event) || review.providerId !== calendarRankedinId(event)
+    || !Array.isArray(pairs) || !pairs.length || pairs.length > maxPaidPairs) throw paidPairFailure();
+  const reviewed = new Set(review.entries.map(paidPairKey));
+  if (pairs.some(pair => !reviewed.delete(paidPairKey(pair)))) throw paidPairFailure();
+  const body = { action: 'paid_pair_confirm', eventId: review.eventId, reviewToken: review.reviewToken,
+    pairs: pairs.map(({ classId, entryId }) => ({ classId, entryId })) };
+  const data = await invokeHandover(access, body, { onConflict: () => new CompetitionPaidPairsChanged(), rosterExport, onAttempt });
+  return decodePaidPairs(data, event, pairs.length);
 }

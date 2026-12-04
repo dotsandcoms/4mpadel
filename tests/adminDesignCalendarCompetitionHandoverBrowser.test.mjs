@@ -30,6 +30,12 @@ const fixtureReceipts = [
   { receiptId: '10000000-0000-4000-8000-000000000192', receiptReference: 'MANUAL-RANKEDIN-SECOND',
     playerName: 'Fixture Paid Partner', divisionName: 'Coastal Doubles', amount: 330, currency: 'ZAR' },
 ];
+const paidPairToken = '6'.repeat(64);
+const fixturePaidPair = { classId: '8001', entryId: '6101', divisionName: 'Coastal Doubles',
+  players: ['Fixture Paid Player', 'Fixture Pending Partner'], payments: [
+    { status: 'paid', receiptReference: fixtureReceipts[0].receiptReference, amount: 410.5, currency: 'ZAR' },
+    { status: 'pending' },
+  ] };
 const guestLinkToken = '10000000-0000-4000-8000-000000000152';
 const guestRevokeToken = '10000000-0000-4000-8000-000000000153';
 
@@ -47,11 +53,13 @@ const fixture = `
   if(window.mode==='weekly')Object.assign(match,{is_weekly:true,series_id:'new-synthetic-series'});
   if(window.mode==='quick')match.is_quick_event=true;
   if(window.mode==='league')match.is_league=true;
-  const receiptExport=window.mode==='receipt-export';
+  const paidPairExport=window.mode==='paid-pair-export';
+  const receiptExport=window.mode==='receipt-export'||paidPairExport;
   const externalSignup=window.mode==='imported'||receiptExport;
   if(externalSignup)match.is_manual=false;
   if(window.mode==='unlinked')Object.assign(match,{rankedin_id:null,rankedin_url:null});
   let committed = null;
+  let paidPairStaged = false;
   const offersDivisionChoices = window.mode==='division-choices';
   const candidateDivisions = [
     {divisionId:'${linkedSetupDivision}',divisionName:'Open Doubles'},
@@ -131,6 +139,17 @@ const fixture = `
     functions: { async invoke(name,{body}) {
       if(name!=='event-competition-handover'||body.eventId!=='101')throw Error('A different event escaped its exact review');
       window.calls.push(['edge-'+body.action,body]);
+      if(body.action.startsWith('paid_pair_')){
+        if(!paidPairExport||JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport))throw Error('Paid pair review escaped its exact roster');
+        const base={eventId:'101',providerId:'${providerId}',checkedAt:'2026-12-03T06:00:00Z'};
+        if(body.action==='paid_pair_review')return {data:{...base,state:'ready',reviewToken:'${paidPairToken}',
+          entries:paidPairStaged?[]:[${JSON.stringify(fixturePaidPair)}],moreAvailable:false}};
+        if(body.reviewToken!=='${paidPairToken}' || JSON.stringify(body.pairs)!==JSON.stringify([{classId:'8001',entryId:'6101'}]))
+          throw Error('Paid pair confirmation escaped its exact selection');
+        if(window.paidPairStale)return {error:{context:{status:409}}};
+        paidPairStaged=true;
+        return {data:{...base,state:'complete',transferred:1,remaining:0}};
+      }
       if(body.action.startsWith('paid_receipt_')){
         if(!externalSignup|| (receiptExport
           ? JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport)
@@ -235,6 +254,7 @@ const fixture = `
           if(receiptExport){
             if(!body.rosterExport)return {data:receipt({sourceCheck:source('blocked','external_entries')})};
             if(JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport))throw Error('Receipt export retained unrelated CSV fields');
+            if(paidPairExport&&!paidPairStaged)return {data:receipt({sourceCheck:{...source('blocked','roster_mismatch'),registrationClosed:true}})};
             check.roster={pairs:1,reviewedGuests:0,rosterToken:'${initialRosterToken}',exportDigest:'${exportDigest}'};
           }
           return {data:receipt({sourceCheck:check})};
@@ -729,6 +749,42 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     await wait(page, '.ap-payment-dialog [role=status]', 'Registration is closed until you reopen it');
     assert.deepEqual(await calls(page, confirmCall), Array(3).fill({ action: 'confirm', eventId: '101', reviewToken }));
   }));
+
+  await t.test('brings a mixed-payment paid pair into 4M using the reviewed player export', () =>
+    withPage('paid-pair-export', 320, async page => {
+      const dialog = '.cw-receipt-links';
+      const read = { action: 'paid_pair_review', eventId: '101', rosterExport: transferRosterExport };
+      const confirm = { action: 'paid_pair_confirm', eventId: '101', rosterExport: transferRosterExport, reviewToken: paidPairToken,
+        pairs: [{ classId: fixturePaidPair.classId, entryId: fixturePaidPair.entryId }] };
+      await page.evaluate(() => { window.signupClosed = true; window.paidPairStale = true; });
+      await click(page, 'Review move to 4M');
+      await wait(page, '.ap-payment-dialog', 'Check a RankedIn players export');
+      await chooseRosterCsv(page, transferExportCsv);
+      await page.click(attestationSelector);
+      await click(page, 'Check export');
+      await click(page, 'Review paid pairs');
+      await wait(page, `${dialog} .cw-receipt-list`, fixturePaidPair.payments[0].receiptReference);
+      await wait(page, `${dialog} .cw-receipt-list`, 'Payment pending');
+      assert.equal(await page.$eval(dialog, node => node.scrollWidth <= node.clientWidth), true);
+      assert.equal(await page.$eval(`${dialog} button[type=submit]`, button => button.disabled), true);
+      await page.focus(`${dialog} input[type=checkbox]`);
+      await page.keyboard.press('Space');
+      await click(page, 'Bring 1 pair into 4M');
+      await wait(page, `${dialog} [role=alert]`, 'roster or receipts changed');
+      await page.evaluate(() => { window.paidPairStale = false; });
+      await click(page, 'Review again');
+      await wait(page, `${dialog} .cw-receipt-list`, 'Payment pending');
+      assert.equal(await page.$eval(`${dialog} input[type=checkbox]`, input => input.checked), false);
+      await page.click(`${dialog} input[type=checkbox]`);
+      await click(page, 'Bring 1 pair into 4M');
+      await wait(page, `${dialog} [role=status]`, '1 pair added to 4M.');
+      await click(page, 'Recheck handover');
+      await wait(page, '.ap-payment-dialog', '4M verified the players list export against RankedIn’s current roster');
+      assert.deepEqual(await calls(page, 'edge-paid_pair_review'), [read, read]);
+      assert.deepEqual(await calls(page, 'edge-paid_pair_confirm'), [confirm, confirm]);
+      assert.deepEqual((await calls(page, reviewCall)).at(-1), { action: 'review', eventId: '101', rosterExport: transferRosterExport });
+      assert.deepEqual(await calls(page, confirmCall), []);
+    }));
 
   await t.test('links only selected existing receipts and rechecks handover with the same export', () =>
     withPage('receipt-export', 320, async page => {

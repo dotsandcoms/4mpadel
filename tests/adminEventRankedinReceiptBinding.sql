@@ -8,6 +8,7 @@ create table public.payment_refunds(payment_id uuid,event_registration_id uuid,p
 create table private.event_checkout_security_quotes(payment_id uuid);
 create table private.verified_payment_entry_transfers(payment_id uuid,registration_id uuid);
 \ir ../supabase/migrations/20261204083432_bind_verified_rankedin_manual_entry_receipts.sql
+\ir ../supabase/migrations/20261204084458_share_rankedin_manual_receipt_proof.sql
 
 insert into public.calendar(id,event_name,slug,rankedin_id,is_manual,entry_fee)
 values (91,'Receipt link rehearsal','receipt-link-rehearsal','8091',false,410);

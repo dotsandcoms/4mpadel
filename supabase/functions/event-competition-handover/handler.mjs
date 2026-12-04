@@ -36,6 +36,8 @@ const maxExportRequestBytes = 160 * 1024;
 const transferActions = new Set(['transfer_review', 'transfer_confirm']);
 const receiptLinkActions = new Set(['paid_receipt_review', 'paid_receipt_confirm']);
 const maxReceiptLinks = 100;
+const paidPairActions = new Set(['paid_pair_review', 'paid_pair_confirm']);
+const maxPaidPairs = 50;
 const divisionSetupActions = new Set(['division_setup_review', 'division_setup_confirm']);
 const divisionSetupStatuses = new Set(['mapped', 'create', 'link', 'blocked']);
 const maxDivisionSetupDestinations = 64;
@@ -90,7 +92,9 @@ async function readRequest(request) {
     if (isTransfer && (Object.keys(value).some(key => !transferKeys.includes(key))
         || (action === 'transfer_confirm' && !reviewHash(transferToken)))) return null;
     const isReceiptLink = receiptLinkActions.has(action);
+    const isPaidPair = paidPairActions.has(action);
     let receiptIds;
+    let pairs;
     if (isReceiptLink) {
         const confirmation = action === 'paid_receipt_confirm';
         const allowed = ['action', 'eventId', 'rosterExport', ...(confirmation ? ['reviewToken', 'receiptIds'] : [])];
@@ -103,14 +107,33 @@ async function readRequest(request) {
             if (new Set(receiptIds).size !== receiptIds.length) return null;
         }
     }
+    if (isPaidPair) {
+        const confirmation = action === 'paid_pair_confirm';
+        const allowed = ['action', 'eventId', 'rosterExport', ...(confirmation ? ['reviewToken', 'pairs'] : [])];
+        if (Object.keys(value).some(key => !allowed.includes(key))) return null;
+        if (confirmation) {
+            if (!reviewHash(value.reviewToken) || !Array.isArray(value.pairs)
+                || !value.pairs.length || value.pairs.length > maxPaidPairs) return null;
+            pairs = [];
+            const seen = new Set();
+            for (const pair of value.pairs) {
+                if (!pair || Object.keys(pair).length !== 2 || !exactId(pair.classId) || !exactId(pair.entryId)) return null;
+                const key = `${pair.classId}:${pair.entryId}`;
+                if (seen.has(key)) return null;
+                seen.add(key);
+                pairs.push({ classId: pair.classId, entryId: pair.entryId });
+            }
+        }
+    }
     let rosterExport;
     if (Object.hasOwn(value, 'rosterExport')) {
-        if (!isTransfer && !isReceiptLink && (!['review', 'confirm'].includes(action)
+        if (!isTransfer && !isReceiptLink && !isPaidPair && (!['review', 'confirm'].includes(action)
             || Object.keys(value).some(key => !['action', 'eventId', 'reviewToken', 'rosterToken', 'rosterExport'].includes(key)))) return null;
         rosterExport = normalizeRosterExport(value.rosterExport);
         if (!rosterExport) return null;
-    } else if (size > (isReceiptLink ? maxReceiptLinkBytes : maxRequestBytes)) return null;
+    } else if (size > (isReceiptLink || isPaidPair ? maxReceiptLinkBytes : maxRequestBytes)) return null;
     if (isReceiptLink) return { action, eventId, rosterExport, reviewToken: value.reviewToken, receiptIds };
+    if (isPaidPair) return { action, eventId, rosterExport, reviewToken: value.reviewToken, pairs };
     if (isTransfer) return { action, eventId, transferToken, rosterExport };
     if (['review', 'roster', 'guest_list'].includes(value.action)) return { action: value.action, eventId: value.eventId, rosterExport };
     if (value.action === 'confirm' && reviewHash(value.reviewToken)) {
@@ -369,8 +392,7 @@ function projectReceiptLinks(data, { eventId, providerId, receiptIds, maxRows })
     for (const row of rows) {
         const { receiptId, receiptReference, playerName, divisionName, amount, currency } = row || {};
         if (!uuid(receiptId) || !shortLabel(receiptReference, 160) || !shortLabel(playerName, 200)
-            || !shortLabel(divisionName, 512) || !Number.isFinite(amount) || amount <= 0 || currency !== 'ZAR'
-            || !Number.isSafeInteger(Math.round(amount * 100)) || Number(amount.toFixed(2)) !== amount) return null;
+            || !shortLabel(divisionName, 512) || !validZarAmount(amount, currency)) return null;
         const key = receiptId.toLowerCase();
         if (seen.has(key) || (receiptIds && !expected.delete(key))) return null;
         seen.add(key);
@@ -381,12 +403,56 @@ function projectReceiptLinks(data, { eventId, providerId, receiptIds, maxRows })
             ...(data.moreAvailable !== undefined && { moreAvailable: data.moreAvailable }) };
 }
 
-async function handleReceiptLinks({ body, review, context, signal, readEvidence, serviceClient }) {
-    const { eventId, rosterExport, reviewToken, receiptIds } = body;
+function validZarAmount(amount, currency) {
+    return Number.isFinite(amount) && amount > 0 && currency === 'ZAR'
+        && Number.isSafeInteger(Math.round(amount * 100)) && Number(amount.toFixed(2)) === amount;
+}
+
+function projectPaidPairReceipt(data, { eventId, providerId, pairs }, maxPairs) {
+    if (data?.eventId !== eventId || data.providerId !== providerId || data.transferred !== pairs.length
+        || !count(data.remaining) || data.remaining + data.transferred > maxPairs) return null;
+    return { eventId, providerId, state: 'complete', transferred: data.transferred, remaining: data.remaining };
+}
+
+function projectPaidPairs(data, { eventId, providerId, members }) {
+    if (data?.eventId !== eventId || data.providerId !== providerId) return null;
+    if (!reviewHash(data.reviewToken) || !Array.isArray(data.entries) || data.entries.length > maxPaidPairs
+        || typeof data.moreAvailable !== 'boolean' || (data.moreAvailable && data.entries.length !== maxPaidPairs)) return null;
+    const available = new Set(members.map(({ classId, entryId }) => `${classId}:${entryId}`));
+    const entries = [];
+    for (const row of data.entries) {
+        const { classId, entryId, divisionName, players, payments } = row || {};
+        if (!exactId(classId) || !exactId(entryId) || !available.delete(`${classId}:${entryId}`) || !shortLabel(divisionName, 512)
+            || !Array.isArray(players) || players.length !== 2 || players.some(name => !shortLabel(name, 200))
+            || !Array.isArray(payments) || payments.length !== 2 || !payments.some(payment => payment?.status === 'paid')) return null;
+        const projected = [];
+        for (const payment of payments) {
+            const { status, receiptReference, amount, currency } = payment || {};
+            if (status === 'pending') projected.push({ status });
+            else if (status === 'paid' && shortLabel(receiptReference, 160) && validZarAmount(amount, currency)) {
+                projected.push({ status, receiptReference, amount, currency });
+            } else return null;
+        }
+        entries.push({ classId, entryId, divisionName, players, payments: projected });
+    }
+    return { eventId, providerId, state: 'ready', reviewToken: data.reviewToken, entries, moreAvailable: data.moreAvailable };
+}
+
+async function handleManualPaymentReview({ body, review, context, signal, readEvidence, serviceClient }) {
+    const { action, eventId, rosterExport, reviewToken, receiptIds, pairs } = body;
     const { providerId } = review;
     if (!providerId || review.registrationSource !== 'rankedin') return changed();
     const blocked = (reason, checkedAt = new Date().toISOString()) =>
         json(200, { eventId, providerId, state: 'blocked', reason, checkedAt });
+    if (pairs) {
+        const { data, error } = await serviceClient().rpc('read_admin_external_competition_paid_pair_transfer_receipt',
+            { ...context, p_review_token: reviewToken, p_pairs: pairs });
+        if (error) return error.code === '22023' ? invalidRequest() : rpcError(error);
+        if (data !== null) {
+            const receipt = projectPaidPairReceipt(data, { eventId, providerId, pairs }, maxHandoverPairs);
+            return receipt ? json(200, receipt) : unavailable();
+        }
+    }
     if (review.state !== 'ready') return blocked('event_ineligible');
 
     const { sourceCheck, input, receiptMembers } = await checkSource(readEvidence, providerId, signal, rosterExport, true, true);
@@ -397,13 +463,24 @@ async function handleReceiptLinks({ body, review, context, signal, readEvidence,
     if (!input) return blocked('no_rankedin_pairs', checkedAt);
     const members = receiptMembersInput(receiptMembers, input.roster);
     if (!members) return blocked('evidence_incomplete', checkedAt);
+    const transferringPairs = paidPairActions.has(action);
+    const confirming = Boolean(receiptIds || pairs);
+    const resource = transferringPairs ? 'paid_pair_transfer' : 'receipt_links';
     const maxRows = Math.min(members.length * 2, maxReceiptLinks);
     if (receiptIds && receiptIds.length > maxRows) return changed();
-    const method = receiptIds ? 'apply_admin_external_competition_receipt_links' : 'review_admin_external_competition_receipt_links';
+    if (pairs) {
+        const available = new Set(members.map(({ classId, entryId }) => `${classId}:${entryId}`));
+        if (pairs.some(({ classId, entryId }) => !available.has(`${classId}:${entryId}`))) return changed();
+    }
+    const method = `${confirming ? 'apply' : 'review'}_admin_external_competition_${resource}`;
     const { data, error } = await serviceClient().rpc(method, { ...context, p_checked_at: checkedAt, p_registration_closed_at: checkedAt,
-        p_roster: input.roster, p_members: members, ...(receiptIds && { p_review_token: reviewToken, p_receipt_ids: receiptIds }) });
+        p_roster: input.roster, p_members: members, ...(confirming && { p_review_token: reviewToken }),
+        ...(receiptIds && { p_receipt_ids: receiptIds }), ...(pairs && { p_pairs: pairs }) });
     if (error) return error.code === '22023' ? invalidRequest() : rpcError(error);
-    const response = projectReceiptLinks(data, { eventId, providerId, receiptIds, maxRows });
+    let response;
+    if (pairs) response = projectPaidPairReceipt(data, { eventId, providerId, pairs }, members.length);
+    else if (transferringPairs) response = projectPaidPairs(data, { eventId, providerId, members });
+    else response = projectReceiptLinks(data, { eventId, providerId, receiptIds, maxRows });
     return response ? json(200, { ...response, checkedAt }) : unavailable();
 }
 
@@ -847,8 +924,8 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
                 return await handleRosterTransfer({ body, review, context: sourceContext, exportDigest,
                     signal: request.signal, readEvidence, serviceClient });
             }
-            if (receiptLinkActions.has(action)) {
-                return await handleReceiptLinks({ body, review, context: sourceContext,
+            if (receiptLinkActions.has(action) || paidPairActions.has(action)) {
+                return await handleManualPaymentReview({ body, review, context: sourceContext,
                     signal: request.signal, readEvidence, serviceClient });
             }
             if (review.state !== 'complete') {

@@ -13,6 +13,7 @@ import {
 import { calendarRankedinId } from './calendarRecordActions.js';
 import { maxRosterExportBytes, parseRankedinRosterExport } from './calendarCompetitionRosterExport.js';
 import CalendarReceiptLinksDialog from './CalendarReceiptLinksDialog.jsx';
+import CalendarPaidPairsDialog from './CalendarPaidPairsDialog.jsx';
 import { useEventOperation } from './useEventOperation.js';
 import './EventPaymentDialog.css';
 
@@ -49,6 +50,7 @@ const receiptReasons = {
   event_ineligible: 'This tournament is no longer eligible for receipt linking.',
   no_rankedin_pairs: 'There are no verified RankedIn pairs to match to paid 4M entries.',
 };
+const handoverSteps = { transfer: RosterTransferDialog, receipts: CalendarReceiptLinksDialog, paidPairs: CalendarPaidPairsDialog };
 
 function CheckedCompetitionSource({ check, afterConfirmation }) {
   const clear = check.state === 'clear';
@@ -167,13 +169,14 @@ function CompetitionHandoverFlow({ onClose, ...props }) {
     setStep({ name, revision: 0 });
   }
   if (step) {
-    const ReviewDialog = step.name === 'receipts' ? CalendarReceiptLinksDialog : RosterTransferDialog;
+    const ReviewDialog = handoverSteps[step.name];
     return <ReviewDialog key={step.revision} {...props} rosterExport={rosterExport} blockedReasons={receiptReasons}
       onAttempt={() => { attemptedChange.current = true; }} onClose={close} onBack={() => setStep(null)}
       onReviewAgain={() => setStep(previous => ({ ...previous, revision: previous.revision + 1 }))} />;
   }
   return <CompetitionHandoverDialog {...props} initialRosterExport={rosterExport} onClose={close}
     onReviewTransfer={membership => openStep('transfer', membership)}
+    onReviewPaidPairs={membership => openStep('paidPairs', membership)}
     onReviewReceiptLinks={membership => openStep('receipts', membership)} />;
 }
 
@@ -271,7 +274,8 @@ function RosterTransferDialog({ client, event, eventManagerHref, session, scopeI
 }
 
 function CompetitionHandoverDialog({
-  client, event, eventManagerHref, session, scopeId, initialRosterExport, onReviewTransfer, onReviewReceiptLinks, onCompareRoster, onClose,
+  client, event, eventManagerHref, session, scopeId, initialRosterExport, onReviewTransfer, onReviewPaidPairs, onReviewReceiptLinks, onCompareRoster,
+  onClose,
 }) {
   const title = useId();
   const expectedUserId = session?.user?.id;
@@ -355,6 +359,9 @@ function CompetitionHandoverDialog({
         {canRetry && <button type="button" className="ap-secondary" onClick={() => checkRoster()}>{request.rosterExport ? 'Check live roster again' : 'Review again'}</button>}
         {!result && check?.reason === 'roster_mismatch' && <button type="button" className="ap-primary"
           disabled={busy || Boolean(error)} onClick={() => onReviewTransfer(request.rosterExport)}>Review pair transfer</button>}
+        {!result && external && check?.registrationClosed && check.reason === 'roster_mismatch'
+          && <button type="button" className="ap-secondary" disabled={busy || Boolean(error)}
+            onClick={() => onReviewPaidPairs(request.rosterExport)}>Review paid pairs</button>}
         {ready && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>{busy ? 'Moving to 4M…' : 'Confirm move to 4M'}</button>}
       </footer>
     </form>
