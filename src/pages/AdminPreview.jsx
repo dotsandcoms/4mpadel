@@ -49,7 +49,7 @@ import EventActivityLog from './admin-preview/EventActivityLog.jsx';
 import { loadEventActivity } from './admin-preview/reviewAuditData.js';
 import ReviewIntegrationsWorkspace from './admin-preview/ReviewIntegrationsWorkspace.jsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, LayoutGroup, motion as Motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, motion as Motion, useIsPresent, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle, ArrowLeft, ArrowRight, Banknote, Bell, Building2, CalendarDays,
   Check, CheckCircle2, ChevronDown, ChevronRight, CircleDollarSign, Clock3,
@@ -556,6 +556,7 @@ function EventCommandCentre({ event, registrations, go }) {
 
 export function EventDemoModal({ action, event, divisions, onClose, onExport, onPaymentAction, onSaveEntry, onMove, onRemove, onPair, onMerge, onSplit, onReplace, onRehearsal, onMessages, onHelp, onEditDetails, onCancelScope, leagueCancellation, onOpenDraw, canExportFinance = true }) {
   const closeRef = useRef(null);
+  const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
   const [complete, setComplete] = useState(false);
   const [entryDraft, setEntryDraft] = useState(null);
@@ -564,17 +565,18 @@ export function EventDemoModal({ action, event, divisions, onClose, onExport, on
   const closeEntry = () => { if (!entryBusy) onClose({ refresh: entrySaveAttempted.current }); };
   useEffect(() => { closeRef.current?.focus(); }, []);
   useEffect(() => {
+    if (!isPresent) return;
     const onKey = (e) => e.key === 'Escape' && !entryBusy && onClose({ refresh: entrySaveAttempted.current });
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, entryBusy]);
+  }, [onClose, entryBusy, isPresent]);
   const registration = action?.registration;
   const titleByType = {
     note: 'Payment note',
     add: 'Add player or team', sync: 'Sync to RankedIn', export: 'Export event',
     move: 'Move registration', remove: 'Remove registration', draw: 'Draw details', team: 'Team details', settings: 'Event options',
   };
-  return <Motion.div className="ap-modal-layer" role="presentation" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduceMotion ? 0 : .16 }}>
+  return <Motion.div className="ap-modal-layer" role="presentation" inert={!isPresent} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduceMotion ? 0 : .16 }}>
     <button className="ap-modal-scrim" aria-label="Close dialog" disabled={entryBusy} onClick={closeEntry} />
     <Motion.section className={`ap-modal${action?.type === 'note' ? ' ap-note-modal' : action?.type === 'team' ? ' ap-team-details-dialog' : ''}`} role="dialog" aria-modal="true" aria-labelledby="event-modal-title" initial={{ opacity: 0, y: reduceMotion ? 0 : 12, scale: reduceMotion ? 1 : .99 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: reduceMotion ? 0 : 8 }} transition={{ duration: reduceMotion ? 0 : .16 }}>
       <header><div><p className="ap-kicker">{eventName(event)}</p><h2 id="event-modal-title">{titleByType[action?.type] || 'Event action'}</h2></div><button ref={closeRef} className="ap-icon-button" disabled={entryBusy} onClick={closeEntry} aria-label="Close dialog"><X size={18} /></button></header>
