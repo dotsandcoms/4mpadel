@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { createHistoryRepair, isRealHistory, preserveHistoryScores } from './lib/matchCacheRepair.js';
+import { loadUniqueRankedinPlayers, normalizeRankedinPlayerId } from './lib/rankedin-player-links.mjs';
 import * as dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -48,23 +49,7 @@ async function getAnonToken() {
 async function run() {
     console.log("Starting Player Matches Synchronization...");
     try {
-        // Paginate past PostgREST's default 1000-row cap.
-        const pageSize = 1000;
-        let players = [];
-        let from = 0;
-        while (true) {
-            const { data: page, error } = await supabase
-                .from('players')
-                .select('id, name, rankedin_id')
-                .not('rankedin_id', 'is', null)
-                .order('id', { ascending: true })
-                .range(from, from + pageSize - 1);
-            if (error) throw error;
-            if (!page?.length) break;
-            players = players.concat(page);
-            if (page.length < pageSize) break;
-            from += pageSize;
-        }
+        const players = [...(await loadUniqueRankedinPlayers(supabase)).values()];
 
         console.log(`Found ${players.length} players with a Rankedin ID.`);
 
@@ -85,11 +70,12 @@ async function run() {
 
             try {
                 // Step 1: Get internal PlayerId
-                const profileData = await fetchWithRetry(`${API_BASE}/player/playerprofileinfoasync?rankedinId=${player.rankedin_id}&language=en`);
+                const id = player.rankedinPlayerId;
+                const profileData = await fetchWithRetry(`${API_BASE}/player/playerprofileinfoasync?rankedinId=${id}&language=en`);
                 const internalId = profileData.Id || profileData.Header?.PlayerId;
 
-                if (!internalId) {
-                    throw new Error("Could not extract internal PlayerId");
+                if (!internalId || profileData.IsFake || normalizeRankedinPlayerId(profileData.Header?.RankedinId) !== id) {
+                    throw new Error("Could not verify the linked Rankedin profile");
                 }
 
                 // Step 2: Fetch Matches
@@ -97,7 +83,7 @@ async function run() {
                 const historyRaw = await fetchWithRetry(`${API_BASE}/player/GetPlayerMatchesAsync?playerid=${internalId}&takehistory=true&skip=0&take=30&language=en`, { headers });
 
                 const { data: saved, error: cacheError } = await supabase.from('player_matches')
-                    .select('past_matches,past_matches_updated_at,upcoming_matches_updated_at,updated_at').eq('rankedin_id', player.rankedin_id).maybeSingle();
+                    .select('past_matches,past_matches_updated_at,upcoming_matches_updated_at,updated_at').eq('rankedin_id', id).maybeSingle();
                 if (cacheError) throw cacheError;
                 const hasLiveHistory = isRealHistory(historyRaw?.Payload);
                 const history = preserveHistoryScores(historyRaw?.Payload, saved?.past_matches);
@@ -105,7 +91,7 @@ async function run() {
                 const upcoming = upcomingRaw?.Payload;
                 const validUpcoming = Array.isArray(upcoming) && (upcoming.length === 0 || isRealHistory(upcoming));
                 const nowIso = new Date().toISOString();
-                const update = { rankedin_id: player.rankedin_id, updated_at: nowIso };
+                const update = { rankedin_id: id, updated_at: nowIso };
                 if (saved && !hasLiveHistory) {
                     update.past_matches_updated_at = saved.past_matches_updated_at || saved.updated_at || new Date(0).toISOString();
                 }

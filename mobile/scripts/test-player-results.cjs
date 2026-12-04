@@ -358,6 +358,8 @@ test('the published leaderboard opens the exact native results edition and legac
     '@/lib/analytics': { trackEvent() {} }, '@/hooks/use-analytics-search': { useAnalyticsSearch() {} },
     '@/components/events/website-ui': { EventText: 'Text', EventIcon: 'EventIcon', Fade: 'Fade', WebsiteHeader: 'WebsiteHeader' },
     '@/components/rankings/ranking-details': { RankingDetails: 'LegacyRankingDetails' },
+    '@/lib/federation-branding': { fetchPublishedFederationBranding: async () => assert.fail('embedded rankings do not load federation branding') },
+    '@/lib/supabase': { supabase: {} },
     '@/lib/rankings': { attachRankingProfiles: rows => rows, fetchRankingProfiles: async () => [],
       categoriesFor: () => [{ type: 3, age: 82, label: 'Men' }, { type: 4, age: 83, label: 'Women' }], organisations: [],
       fetchRankingBoard: async (_organisation, category) => category.type === 3

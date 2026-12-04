@@ -228,6 +228,7 @@ test('the app leaderboard opens the exact 4M player results edition for a publis
   '@/components/rankings/ranking-details': elements('RankingDetails'),
   '@/components/players/local-follow-button': elements('LocalFollowButton'),
   '@/theme/tokens': {},
+  '@/lib/federation-branding': { fetchPublishedFederationBranding: async () => null },
   '@/lib/rankings': { ...api, fetchRankingProfiles: async () => [] },
  };
  const exports = {};

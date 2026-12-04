@@ -1,6 +1,13 @@
 html:has(.app-landing) {
-  background: #f8f9f5;
+  --landing-paper: #f8f9f5;
+  --landing-ink: #203d35;
+  --landing-muted: #50645a;
+  --landing-rule: #d5ded5;
+  --landing-sage: #edf2ec;
+  --landing-clay: #9d5845;
+  background: var(--landing-paper);
   color-scheme: light;
+  scrollbar-gutter: stable;
 }
 
 body:has(.app-landing) {
@@ -8,12 +15,6 @@ body:has(.app-landing) {
 }
 
 .app-landing {
-  --landing-paper: #f8f9f5;
-  --landing-ink: #203d35;
-  --landing-muted: #50645a;
-  --landing-rule: #d5ded5;
-  --landing-sage: #edf2ec;
-  --landing-clay: #9d5845;
   --landing-gutter: clamp(1.125rem, 4.7vw, 5rem);
   --landing-anchor-offset: 5.75rem;
   min-height: 100vh;
@@ -195,6 +196,12 @@ body:has(.app-landing) {
   font-weight: 750;
 }
 
+.app-landing .landing-status-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 clamp(.9rem, 2.5vw, 2rem);
+}
+
 .app-landing :where(h1, h2) {
   font-weight: 650;
   letter-spacing: -.062em;
@@ -279,13 +286,19 @@ body:has(.app-landing) {
   box-shadow: 0 0 0 .125rem var(--landing-ink);
 }
 
+.app-landing .landing-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.375rem;
+  margin-top: .75rem;
+}
+
 .app-landing .landing-organiser-link,
 .app-landing .landing-enquiry {
   display: inline-flex;
   min-height: 2.75rem;
   align-items: center;
   gap: .45rem;
-  margin-top: .75rem;
   font-size: .9375rem;
   font-weight: 750;
 }
@@ -501,6 +514,77 @@ body:has(.app-landing) {
   margin: .85rem 0 1.25rem;
 }
 
+.app-download-page h1 {
+  font-size: clamp(2.5rem, 5vw, 4.75rem);
+}
+
+.app-download-page .landing-header-inner {
+  grid-template-columns: 1fr auto;
+}
+
+.landing-error-page {
+  display: grid;
+  min-height: 100svh;
+  grid-template-rows: auto 1fr;
+}
+
+.app-landing.landing-error-page .landing-header-inner {
+  grid-template-columns: 1fr auto;
+}
+
+.app-landing.landing-error-page .landing-header-get {
+  display: inline-flex;
+}
+
+.app-landing .landing-error {
+  display: grid;
+  align-items: center;
+  background: var(--landing-sage);
+}
+
+.app-landing .landing-error-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(2rem, 7vw, 7rem);
+  max-width: 72rem;
+  padding-block: clamp(3rem, 8vw, 7rem);
+}
+
+.app-landing .landing-error h1 {
+  font-size: clamp(2.65rem, 5.3vw, 5.3rem);
+  font-weight: 765;
+  letter-spacing: -.04em;
+}
+
+.app-landing .landing-error .landing-copy {
+  margin-block: 1rem 1.6rem;
+}
+
+.app-landing .landing-error-home {
+  display: inline-flex;
+  min-height: 2.875rem;
+  align-items: center;
+  gap: .75rem;
+  padding-inline: 1.125rem;
+  border-radius: .4375rem;
+  background: var(--landing-ink);
+  color: var(--landing-paper);
+  font-size: .9375rem;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.app-landing .landing-error-home:hover {
+  background: #305348;
+  color: var(--landing-paper);
+}
+
+.app-landing .landing-error-art {
+  width: min(100%, 24rem);
+  justify-self: center;
+}
+
 .app-landing .landing-qr {
   min-width: 18rem;
   padding-inline-start: clamp(1rem, 4vw, 4rem);
@@ -714,8 +798,21 @@ html:has(.landing-privacy-dialog[open]) {
 
 @media (max-width: 46rem) {
   .app-landing .landing-hero,
-  .app-landing .landing-player-extras {
+  .app-landing .landing-player-extras,
+  .app-landing .landing-error-inner {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-landing .landing-error {
+    align-items: start;
+  }
+
+  .app-landing .landing-error-inner {
+    gap: 1.5rem;
+  }
+
+  .app-landing .landing-error-art {
+    width: min(68%, 14rem);
   }
 
   .app-landing .landing-hero {

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { rankedInAgeGroupLabel } from '../src/utils/playerRankingSelection.js';
 import { rankedinLeaderboardCacheRows } from '../src/utils/rankedinLeaderboardCache.js';
 import { fetchCountedResults, findResultRanking, needsResultsRefresh, mergeResultRanking, pointsDetailsUrl } from './lib/rankedin-results.mjs';
+import { loadUniqueRankedinPlayers, rankedinLeaderboardPlayerId, updateLinkedRankedinPlayer } from './lib/rankedin-player-links.mjs';
 import { collectSapaMainRankingEdition, publishSapaMainRankingEdition, sapaMainSourceCategory } from './lib/sapa-main-rankings.mjs';
 let syncFailures = 0;
 
@@ -138,7 +139,7 @@ async function fetchRankingPage(url) {
     return response.json();
 }
 
-async function syncCategory(rankingId, type, ageGroup, categoryName) {
+async function syncCategory(linkedPlayers, rankingId, type, ageGroup, categoryName) {
     console.log(`\n--- Syncing ${categoryName} (Ranking ID: ${rankingId}) ---`);
     const pageUrl = (offset, take) => `https://api.rankedin.com/v1/Ranking/GetRankingsAsync?rankingId=${rankingId}&rankingType=${type}&ageGroup=${ageGroup}&weekFromNow=0&language=en&skip=${offset}&take=${take}`;
     const url = pageUrl(0, 1000);
@@ -182,44 +183,7 @@ async function syncCategory(rankingId, type, ageGroup, categoryName) {
             const name = p.Name;
             const points = Math.round(parseFloat(p.ParticipantPoints?.Points) || 0);
             const rank = p.Standing;
-            const rankedinId = p.RankedinId || p.Participant?.Id;
-            const profileUrl = p.ParticipantUrl ? `https://www.rankedin.com${p.ParticipantUrl}` : null;
-
-            let playerToUpdate = null;
-
-            // 1. Try finding by Rankedin ID first
-            if (rankedinId) {
-                const { data: idMatch } = await supabase
-                    .from('players')
-                    .select('id, name, preferred_ranking, rankedin_id, rankings')
-                    .eq('rankedin_id', rankedinId.toString())
-                    .eq('approved', true)
-                    .maybeSingle();
-
-                if (idMatch) {
-                    playerToUpdate = idMatch;
-                }
-            }
-
-            // 2. Fallback to Name matching if no ID match found
-            if (!playerToUpdate) {
-                const nameParts = name.split(/\s+/).filter(Boolean);
-                let query = supabase
-                    .from('players')
-                    .select('id, name, preferred_ranking, rankedin_id, rankings')
-                    .eq('approved', true);
-                
-                // Add an ilike for each part of the name
-                nameParts.forEach(part => {
-                    query = query.ilike('name', "%" + part + "%");
-                });
-
-                const { data: nameMatches } = await query;
-
-                if (nameMatches && nameMatches.length > 0) {
-                    playerToUpdate = nameMatches.find(ep => ep.name.replace(/\s+/g, ' ').trim().toLowerCase() === name.replace(/\s+/g, ' ').trim().toLowerCase()) || nameMatches[0];
-                }
-            }
+            const playerToUpdate = linkedPlayers.get(rankedinLeaderboardPlayerId(p));
 
             if (playerToUpdate) {
                 const writeFlatPoints = shouldWriteFlatPoints(
@@ -230,11 +194,6 @@ async function syncCategory(rankingId, type, ageGroup, categoryName) {
                 );
 
                 if (!writeFlatPoints) {
-                    // Keep Rankedin ID linked, but never overwrite Main profile points
-                    // with an age-group / secondary list.
-                    if (!playerToUpdate.rankedin_id && rankedinId) {
-                        await supabase.from('players').update({ rankedin_id: rankedinId.toString() }).eq('id', playerToUpdate.id);
-                    }
                     skipCount++;
                     continue;
                 }
@@ -277,22 +236,17 @@ async function syncCategory(rankingId, type, ageGroup, categoryName) {
                     rankings: mergeResultRanking(playerToUpdate.rankings, previous, snapshot),
                     points: points,
                     rank_label: rank.toString(),
-                    rankedin_id: rankedinId ? rankedinId.toString() : null
                 };
-                if (profileUrl) {
-                    updateData.rankedin_profile_url = profileUrl;
-                }
-
-                const { error: updateError } = await supabase
-                    .from('players')
-                    .update(updateData)
-                    .eq('id', playerToUpdate.id);
+                const { data: updated, error: updateError } = await updateLinkedRankedinPlayer(supabase, playerToUpdate, updateData);
 
                 if (updateError) {
                     syncFailures++;
                     console.error(`Failed to update ${name}:`, updateError.message);
-                } else {
+                } else if (updated) {
+                    playerToUpdate.rankings = updateData.rankings;
                     updateCount++;
+                } else {
+                    skipCount++;
                 }
             } else {
                 skipCount++;
@@ -312,9 +266,10 @@ async function run() {
         ? 'Starting Rankedin Sync: SAPA Men-Main + Women-Main only…'
         : 'Starting Rankedin Sync for all featured rankings and all categories…');
 
+    const linkedPlayers = await loadUniqueRankedinPlayers(supabase, 'preferred_ranking,rankings');
     if (mainOnly) {
-        await syncCategory(15809, 3, 82, "SAPA Men's Main");
-        await syncCategory(15809, 4, 83, "SAPA Women's Main");
+        await syncCategory(linkedPlayers, 15809, 3, 82, "SAPA Men's Main");
+        await syncCategory(linkedPlayers, 15809, 4, 83, "SAPA Women's Main");
         console.log(`\nMain-only sync finished. Failures: ${syncFailures}.`);
         return;
     }
@@ -333,7 +288,7 @@ async function run() {
         console.log(`Found Men's Age Groups: ${[...menAgeGroups].join(', ')}`);
         
         for (const ageGroup of menAgeGroups) {
-            await syncCategory(ranking.id, 3, ageGroup, `${ranking.name} Men's (Category ID ${ageGroup})`);
+            await syncCategory(linkedPlayers, ranking.id, 3, ageGroup, `${ranking.name} Men's (Category ID ${ageGroup})`);
         }
 
         const womenAgeGroups = new Set(await getValidAgeGroups(ranking.id, 4));
@@ -341,7 +296,7 @@ async function run() {
         console.log(`Found Women's Age Groups: ${[...womenAgeGroups].join(', ')}`);
         
         for (const ageGroup of womenAgeGroups) {
-            await syncCategory(ranking.id, 4, ageGroup, `${ranking.name} Women's (Category ID ${ageGroup})`);
+            await syncCategory(linkedPlayers, ranking.id, 4, ageGroup, `${ranking.name} Women's (Category ID ${ageGroup})`);
         }
     }
 

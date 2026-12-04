@@ -134,6 +134,8 @@ jobs:
       - run: npm run test:data-api
       - run: npm run test:data-api:db
       - run: psql -X -q -v ON_ERROR_STOP=1 -d fourm_data_api_grant_test -f tests/refundReadAuthorization.sql
+      - name: Verify Rankedin player claims and repairs
+        run: psql -X -q -d fourm_data_api_grant_test -f tests/rankedinPlayerIdentity.sql
       - name: Verify organiser cancellation and late checkout handling
         run: |
           createdb fourm_admin_event_cancellation_operation_test
@@ -324,6 +326,11 @@ jobs:
         run: |
           createdb fourm_paystack_routing_test
           psql -X -q -d fourm_paystack_routing_test -f tests/paystackSubaccounts.sql
+
+      - name: Verify annual licence confirmations
+        run: |
+          createdb fourm_license_dashboard_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_license_dashboard_test -f tests/licenses/dashboard.sql -f tests/licenses/confirmation-email.sql
 
   gate:
     name: Repository checks

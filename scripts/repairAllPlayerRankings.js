@@ -17,6 +17,7 @@ import * as dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { fetchCountedResults, findResultRanking, pointsDetailsUrl } from './lib/rankedin-results.mjs';
+import { loadUniqueRankedinPlayers, normalizeRankedinPlayerId, rankedinLeaderboardPlayerId, updateLinkedRankedinPlayer } from './lib/rankedin-player-links.mjs';
 import { findPreferredRanking, rankedInAgeGroupLabel, rankingRowKey } from '../src/utils/playerRankingSelection.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -94,9 +95,8 @@ async function run() {
     const skipDetails = process.argv.includes('--skip-details');
 
     console.log('Downloading Rankedin category lists…');
-    /** @type {Map<string, Array>} keyed by rankedin_id and by lowercased name */
+    /** @type {Map<string, Array>} keyed by Rankedin player ID */
     const byId = new Map();
-    const byName = new Map();
 
     for (const list of LISTS) {
         process.stdout.write(`  ${list.orgName} ${list.ageLabel}… `);
@@ -111,38 +111,23 @@ async function run() {
                 rpId: hit.Participant?.Id || hit.ParticipantPoints?.RankingParticipantId,
                 rankingDate: hit.ParticipantPoints?.RankingDate || null,
             };
-            const rid = hit.RankedinId ? String(hit.RankedinId) : null;
-            const nameKey = (hit.Name || '').trim().toLowerCase();
+            const rid = rankedinLeaderboardPlayerId(hit);
             if (rid) {
                 if (!byId.has(rid)) byId.set(rid, []);
                 byId.get(rid).push(entryMeta);
-            }
-            if (nameKey) {
-                if (!byName.has(nameKey)) byName.set(nameKey, []);
-                byName.get(nameKey).push(entryMeta);
             }
         }
         await sleep(200);
     }
 
     console.log('\nLoading local players…');
-    const players = [];
-    const PAGE = 500;
-    for (let from = 0; ; from += PAGE) {
-        const { data, error } = await supabase
-            .from('players')
-            .select('id, name, rankings, rankedin_id, skill_rating, preferred_ranking, active_ranking_label, category')
-            .eq('approved', true)
-            .range(from, from + PAGE - 1);
-        if (error) throw error;
-        if (!data?.length) break;
-        players.push(...data);
-        if (data.length < PAGE) break;
-    }
+    const linkedPlayers = await loadUniqueRankedinPlayers(
+        supabase, 'rankings,skill_rating,preferred_ranking,active_ranking_label,category',
+    );
 
-    let targets = players.filter((p) => p.rankedin_id || p.name);
+    let targets = [...linkedPlayers.values()];
     if (onlyBad) targets = targets.filter((p) => isBadRankings(p.rankings) || Number(p.skill_rating) === 26.94);
-    if (onlyRankedInId) targets = targets.filter((p) => String(p.rankedin_id || '') === onlyRankedInId);
+    if (onlyRankedInId) targets = targets.filter((p) => p.rankedinPlayerId === normalizeRankedinPlayerId(onlyRankedInId));
     targets = targets.slice(0, limit);
     console.log(`Repairing ${targets.length} players…`);
 
@@ -152,12 +137,7 @@ async function run() {
 
     for (const player of targets) {
         try {
-            const rid = player.rankedin_id ? String(player.rankedin_id) : null;
-            const nameKey = (player.name || '').trim().toLowerCase();
-            const matches = [
-                ...(rid && byId.has(rid) ? byId.get(rid) : []),
-                ...(nameKey && byName.has(nameKey) ? byName.get(nameKey) : []),
-            ];
+            const matches = byId.get(player.rankedinPlayerId) ?? [];
             // de-dupe by org+age
             const seen = new Set();
             const unique = [];
@@ -234,8 +214,12 @@ async function run() {
             if (dryRun) {
                 console.log(`DRY RUN ${player.name}:`, JSON.stringify(patch, null, 2));
             } else {
-                const { error } = await supabase.from('players').update(patch).eq('id', player.id);
+                const { data: updated, error } = await updateLinkedRankedinPlayer(supabase, player, patch);
                 if (error) throw error;
+                if (!updated) {
+                    console.warn(`${player.name}: Rankedin link changed during the run; skipped.`);
+                    continue;
+                }
             }
             ok++;
             if (ok <= 30 || ok % 25 === 0) {

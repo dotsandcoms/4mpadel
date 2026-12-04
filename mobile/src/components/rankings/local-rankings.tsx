@@ -8,6 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EventText as Text, EventIcon, Fade, WebsiteHeader } from '@/components/events/website-ui';
 import { RankingDetails } from '@/components/rankings/ranking-details';
 import { attachRankingProfiles, categoriesFor, fetchRankingBoard, fetchRankingProfiles, organisations, type RankingPlayer } from '@/lib/rankings';
+import { fetchPublishedFederationBranding } from '@/lib/federation-branding';
+import { supabase } from '@/lib/supabase';
 import { rankingTiers } from '@/lib/website/ranking-tiers';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
 import { LocalRankingRow } from '@/components/rankings/local-ranking-row';
@@ -23,6 +25,16 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
  const players = currentBoard?.rows ?? [];
  const edition = currentBoard?.edition;
  const activeSearch=embedded?query:search;
+ const [sapaLogoUrl, setSapaLogoUrl] = useState<string | null>(null);
+ useEffect(() => {
+   if (embedded || org !== 15809) return;
+   let live = true;
+   fetchPublishedFederationBranding(supabase).catch(() => null).then(branding => {
+     if (live) setSapaLogoUrl(branding?.logoUrl ?? null);
+   });
+   return () => { live = false; };
+ }, [embedded, org, reload]);
+ const rankingLogo = org === 15809 && sapaLogoUrl ? { uri: sapaLogoUrl } : org === 16317 ? require('@/assets/images/BrollLogo.png') : null;
  useEffect(()=>{setPage(1);},[query,gender]);
  useEffect(()=>{let live=true;fetchRankingProfiles().then(p=>{if(live)setProfiles(p);}).catch(()=>{});return()=>{live=false;};},[]);
  useEffect(() => {
@@ -70,7 +82,7 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
  ListHeaderComponent={<>
  {!embedded&&<View style={{paddingHorizontal:16,paddingTop:8,paddingBottom:20}}>
  <View style={{padding:12,borderRadius:16,backgroundColor:'#FFFFFF',borderWidth:1,borderColor:'#16251f18'}}><View style={{flexDirection:'row',alignItems:'center',paddingHorizontal:12,gap:10,backgroundColor:'#16251f0d',borderWidth:1,borderColor:'#16251f18',borderRadius:12}}><EventIcon name="magnifyingglass" color={muted}/><TextInput accessibilityLabel="Search player name" placeholder="Search player name..." placeholderTextColor="#6b7280" value={search} onChangeText={v=>{setSearch(v);setPage(1);}} autoCorrect={false} style={{flex:1,color:'#16251F',fontFamily:'ui-rounded',fontSize:16,height:46}}/>{!!search&&<Pressable accessibilityLabel="Clear search" onPress={()=>{setSearch('');setPage(1);}}><Text style={{color:muted,fontSize:20}}>×</Text></Pressable>}</View></View>
- <View style={{flexDirection:'row',gap:8,marginTop:12}}><Pressable accessibilityRole="button" accessibilityLabel="Select ranking organisation" onPress={()=>setShowOrgs(true)} style={{flex:1,minHeight:44,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:10,borderRadius:8,backgroundColor:'#16251f0d',borderWidth:1,borderColor:'#16251f18'}}>{org!==16482&&<Image source={org===15809?require('@/assets/sapa-logo.svg'):require('@/assets/images/BrollLogo.png')} style={{width:16,height:16,marginRight:6}} contentFit="contain"/>}<Text numberOfLines={1} style={{fontSize:11,flex:1}}>Official {organisations.find(o=>o.id===org)?.label} Rankings</Text><EventIcon name="chevron.down" size={12} color={muted}/></Pressable><View style={{flexDirection:'row',backgroundColor:'#16251f0d',padding:4,borderRadius:12,borderWidth:1,borderColor:'#16251f18'}}>{['Overview','Rankings'].map(t=><Pressable key={t} accessibilityRole="tab" accessibilityState={{selected:mainTab===t}} onPress={()=>{void trackEvent('feature_interaction',{feature:'rankings',action:'tab',selection:t.toLowerCase()});setMainTab(t);}} style={{paddingHorizontal:10,justifyContent:'center',borderRadius:8,backgroundColor:mainTab===t?selection:'transparent'}}><Text style={{fontSize:9,color:mainTab===t?'#FFFFFF':muted}}>{t.toUpperCase()}</Text></Pressable>)}</View></View></View>}
+ <View style={{flexDirection:'row',gap:8,marginTop:12}}><Pressable accessibilityRole="button" accessibilityLabel="Select ranking organisation" onPress={()=>setShowOrgs(true)} style={{flex:1,minHeight:44,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:10,borderRadius:8,backgroundColor:'#16251f0d',borderWidth:1,borderColor:'#16251f18'}}>{rankingLogo && <Image source={rankingLogo} style={{width:16,height:16,marginRight:6}} contentFit="contain"/>}<Text numberOfLines={1} style={{fontSize:11,flex:1}}>Official {organisations.find(o=>o.id===org)?.label} Rankings</Text><EventIcon name="chevron.down" size={12} color={muted}/></Pressable><View style={{flexDirection:'row',backgroundColor:'#16251f0d',padding:4,borderRadius:12,borderWidth:1,borderColor:'#16251f18'}}>{['Overview','Rankings'].map(t=><Pressable key={t} accessibilityRole="tab" accessibilityState={{selected:mainTab===t}} onPress={()=>{void trackEvent('feature_interaction',{feature:'rankings',action:'tab',selection:t.toLowerCase()});setMainTab(t);}} style={{paddingHorizontal:10,justifyContent:'center',borderRadius:8,backgroundColor:mainTab===t?selection:'transparent'}}><Text style={{fontSize:9,color:mainTab===t?'#FFFFFF':muted}}>{t.toUpperCase()}</Text></Pressable>)}</View></View></View>}
  {mainTab==='Overview'?<RankingOverview/>:<>{!embedded&&<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{paddingHorizontal:16,gap:6,paddingBottom:24,flexGrow:1}}>{categories.map((c,i)=><Pressable key={c.id} accessibilityRole="tab" accessibilityState={{selected:categoryIndex===i}} onPress={()=>{void trackEvent('feature_interaction',{feature:'rankings',action:'filter'});setCategoryIndex(i);setPage(1);}} style={{flex:org===16482?undefined:1,alignItems:'center',paddingHorizontal:28,paddingVertical:12,borderRadius:10,backgroundColor:categoryIndex===i?selection:'#16251f0d'}}><Text style={{color:categoryIndex===i?'#FFFFFF':muted,fontSize:10}}>{c.label.toUpperCase()}</Text></Pressable>)}</ScrollView>}
  <View onLayout={e=>{tableOffset.current=e.nativeEvent.layout.y;}} />
  {edition && <Text style={{ paddingHorizontal: 16, paddingBottom: 8, fontSize: 13, color: muted }}>{currentBoard?.source === '4m' && org !== 15809 ? `Published by 4M · ${edition}` : `SAPA edition ${edition}`}</Text>}

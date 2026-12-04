@@ -1,5 +1,35 @@
 {
   "ignoreCommand": "node scripts/workflow-vercel-ignore.mjs",
+  "trailingSlash": false,
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.4mpadel.co.za"
+        }
+      ],
+      "destination": "https://4mpadel.co.za/",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.4mpadel.co.za"
+        }
+      ],
+      "destination": "https://4mpadel.co.za/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:page(app|rankings|calendar).html",
+      "destination": "/:page",
+      "permanent": true
+    }
+  ],
   "headers": [
     {
       "source": "/.well-known/:file(apple-app-site-association|assetlinks\\.json)",
@@ -42,7 +72,23 @@
       "destination": "/api/pro-share-image"
     },
     {
-      "source": "/pro/:proPath*",
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
+    },
+    {
+      "source": "/app",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/rankings",
+      "destination": "/rankings.html"
+    },
+    {
+      "source": "/calendar",
+      "destination": "/calendar.html"
+    },
+    {
+      "source": "/pro/:proPath(rankings|following|results|calendar|compare|players/[0-9]+(?:/[^/]+)?)?",
       "has": [
         {
           "type": "header",
@@ -75,7 +121,7 @@
       "destination": "/api/seo-preview?type=album&slug=:slug"
     },
     {
-      "source": "/:path*",
+      "source": "/:path(players|gallery|blog(?:/[^/]+)?|contact|profile|academy/(?:coaches|videos|register)|tournaments/(?:broll|kit-kat-league|north-vs-south|ladies|juniors|mens40|all))",
       "has": [
         {
           "type": "header",
@@ -83,10 +129,34 @@
           "value": ".*(WhatsApp|facebookexternalhit|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot).*"
         }
       ],
-      "destination": "/api/seo-preview?path=:path*"
+      "destination": "/api/seo-preview?path=:path"
     },
     {
-      "source": "/((?!assets/|api/|\\.well-known/).*)",
+      "source": "/:page(reports|admin|players|pro|organisations|federations|clubs|groups|blog|gallery|contact|profile|reset-password|claim-club)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/:policy([Pp][Rr][Ii][Vv][Aa][Cc][Yy]-[Pp][Oo][Ll][Ii][Cc][Yy])",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/:section(calendar|organisations|federations|clubs|groups|blog|gallery|results|draws|draws-preview|native-draws)/:id",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/pro/:section(rankings|following|results|calendar|compare)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/pro/players/:id(\\d+)/:slug?",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/tournaments/:page(broll|kit-kat-league|north-vs-south|ladies|juniors|mens40|all)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/academy/:page(coaches|videos|register)",
       "destination": "/index.html"
     }
   ],

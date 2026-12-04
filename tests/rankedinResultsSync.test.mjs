@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as results from '../scripts/lib/rankedin-results.mjs';
+import * as links from '../scripts/lib/rankedin-player-links.mjs';
 import * as sapaMain from '../scripts/lib/sapa-main-rankings.mjs';
 import { findPreferredRanking } from '../src/utils/playerRankingSelection.js';
 import { rankedinLeaderboardCacheRows } from '../src/utils/rankedinLeaderboardCache.js';
@@ -15,10 +16,10 @@ const hit = {
 const old = { org:'SAPA ranking', ranking_id:15809, age_group:'Men-Main', age_group_id:82, ranking_type:3, ranking_participant_id:201351, points:'12620', details:[{name:'Old edition',points:12620}], ranking_date:'2026-10-12', synced_at:new Date().toISOString() };
 const other = { org:'Club ranking', details:[{name:'Club win',place:1}] };
 
-function syncHarness({ fail = false, leaderboard = { TotalCount: 1, Payload: [hit] }, publicationError = null } = {}) {
-    const updates=[], invalidations=[], cacheWrites=[], publications=[];
+function syncHarness({ fail = false, remote = hit, leaderboard = { TotalCount: 1, Payload: [remote] }, publicationError = null, linked, changed = false } = {}) {
+    const updates=[], invalidations=[], cacheWrites=[], publications=[], writeFilters=[];
     const player={id:293, name:hit.Name, rankedin_id:hit.RankedinId, rankings:[old,other]};
-    const query={select(){return this;},eq(){return this;},async maybeSingle(){return {data:player};},delete(){return {in:async(...args)=>{invalidations.push(args);return {};}};},update(patch){updates.push(patch);return {eq:async()=>({})};}};
+    const query={select(){return this;},eq(...args){writeFilters.push(args);return this;},async maybeSingle(){return {data:changed ? null : player};},delete(){return {in:async(...args)=>{invalidations.push(args);return {};}};},update(patch){updates.push(patch);return this;}};
     const cache = { ...query, async upsert(rows, options) { cacheWrites.push({ rows, options }); return {}; } };
     const source=fs.readFileSync(new URL('../scripts/syncRankedinRankings.js',import.meta.url),'utf8');
     const code=source.slice(source.indexOf('async function fetchRankingPage('),source.indexOf('async function run()'));
@@ -30,11 +31,12 @@ function syncHarness({ fail = false, leaderboard = { TotalCount: 1, Payload: [hi
             return { data: publicationError ? null : { category, edition, sourceCount }, error: publicationError };
         },
     };
-    const context={...results,...sapaMain,rankedinLeaderboardCacheRows,syncFailures:0,supabase,shouldWriteFlatPoints:()=>true,rankedInAgeGroupLabel:()=> 'Men-Main',fetch:async()=>({ok:true,json:async()=>leaderboard}),console:{log(){},error(){},warn(){}},Date,AbortSignal,
+    const context={...results,...links,...sapaMain,rankedinLeaderboardCacheRows,syncFailures:0,supabase,shouldWriteFlatPoints:()=>true,rankedInAgeGroupLabel:()=> 'Men-Main',fetch:async()=>({ok:true,json:async()=>leaderboard}),console:{log(){},error(){},warn(){}},Date,AbortSignal,
         fetchCountedResults:async()=>{if(fail)throw new Error('Provider unavailable');return [{name:'Nationals',points:2600},{name:'Other counted events',points:11720}];},
     };
     vm.createContext(context);vm.runInContext(code,context);
-    return {updates,invalidations,cacheWrites,publications,context,run:()=>context.syncCategory(15809,3,82,'SAPA Main')};
+    const players = links.uniqueRankedinPlayerLinks(linked ?? [player]).players;
+    return {updates,invalidations,cacheWrites,publications,writeFilters,players,context,run:()=>context.syncCategory(players,15809,3,82,'SAPA Main')};
 }
 
 test('interday sync updates headline and saved Best 8 in the same player write',async()=>{
@@ -48,6 +50,49 @@ test('interday sync updates headline and saved Best 8 in the same player write',
 
 test('a failed results fetch preserves the existing player snapshot and fails the job',async()=>{
     const h=syncHarness({fail:true});await h.run();assert.equal(h.updates.length,0);assert.equal(h.invalidations.length,0);assert.equal(h.context.syncFailures,1);
+});
+
+test('a name match cannot assign an ID or receive points from the interday leaderboard', async () => {
+    const h = syncHarness({ remote: { ...hit, Name: 'Chris Bodenham', RankedinId: 'R000352558' }, linked: [
+        { id: 1476, name: 'J Bodenham', rankedin_id: null },
+        { id: 2, name: 'Chris Bodenham', rankedin_id: 'R000000002' },
+    ] });
+    await h.run();
+    assert.equal(h.updates.length, 0);
+    assert.equal(h.invalidations.length, 0);
+});
+
+test('interday writes are conditional on the original link still belonging to the same approved profile', async () => {
+    const h = syncHarness({changed:true});
+    await h.run();
+    assert.deepEqual(h.writeFilters, [
+        ['id', 293], ['rankedin_id', hit.RankedinId], ['approved', true], ['account_type', 'player'],
+    ]);
+    assert.equal(h.players.get(hit.RankedinId).rankings[0], old);
+    assert.equal(h.context.syncFailures, 0);
+});
+
+test('all members of a shared ID are excluded, even with an exact name or differently formatted ID', async () => {
+    const linked = [
+        { id: 1, name: hit.Name, rankedin_id: hit.RankedinId },
+        { id: 2, name: 'Another profile', rankedin_id: ` ${hit.RankedinId.toLowerCase()} ` },
+        { id: 3, name: hit.Name, rankedin_id: hit.RankedinId },
+    ];
+    const h = syncHarness({ linked });
+    await h.run();
+    assert.equal(h.updates.length, 0);
+    const repair = repairHarness({ extraPlayers: linked.slice(1) });
+    await repair.run();
+    assert.equal(repair.updates.length, 0);
+});
+
+test('provider profile links must agree with the player ID and stay on the official host', () => {
+    assert.equal(links.rankedinLeaderboardPlayerId(hit), hit.RankedinId);
+    assert.equal(links.rankedinLeaderboardPlayerId({ Participant: { Id: 201351 } }), undefined);
+    assert.equal(links.rankedinLeaderboardPlayerId({ ParticipantUrl: '/en/player/R000352558/chris-bodenham' }), 'R000352558');
+    assert.equal(links.rankedinLeaderboardPlayerId({ ...hit, ParticipantUrl: '/en/player/R000352558/chris-bodenham' }), undefined);
+    assert.equal(links.rankedinLeaderboardPlayerId({ ParticipantUrl: 'https://other.invalid/en/player/R000352558' }), undefined);
+    assert.equal(links.rankedinProfileUrl(hit.RankedinId, '/en/player/R000352558/chris-bodenham'), `https://www.rankedin.com/en/player/${hit.RankedinId}`);
 });
 
 test('interday sync publishes the same edition to installed and versioned leaderboard keys', async () => {
@@ -172,13 +217,13 @@ test('merging a category preserves uncovered ranking rows',()=>{
     assert.equal(updated.length,2);assert.equal(updated[0],other);assert.equal(updated[1].points,'14320');
 });
 
-function repairHarness({fail=false,skipDetails=false,playerOverrides={}}={}) {
+function repairHarness({fail=false,skipDetails=false,playerOverrides={},extraPlayers=[]}={}) {
     const updates=[];
     const player={id:293,name:hit.Name,rankedin_id:hit.RankedinId,category:'Men',rankings:[old,other],...playerOverrides};
-    const query={select(){return this;},eq(){return this;},async range(){return {data:[player]};},delete(){return {in:async()=>({})};},update(patch){updates.push(patch);return {eq:async()=>({})};}};
+    const query={select(){return this;},eq(){return this;},not(){return this;},order(){return this;},async range(){return {data:[player,...extraPlayers]};},async maybeSingle(){return {data:player};},delete(){return {in:async()=>({})};},update(patch){updates.push(patch);return this;}};
     const source=fs.readFileSync(new URL('../scripts/repairAllPlayerRankings.js',import.meta.url),'utf8');
     const code=source.slice(source.indexOf('async function run()'),source.indexOf('\nrun().catch'));
-    const context={...results,process:{argv:['node','repair',...(skipDetails?['--skip-details']:[])],stdout:{write(){}},exitCode:undefined},console:{log(){},error(){}},supabase:{from:()=>query},Date,
+    const context={...results,...links,process:{argv:['node','repair',...(skipDetails?['--skip-details']:[])],stdout:{write(){}},exitCode:undefined},console:{log(){},warn(){},error(){}},supabase:{from:()=>query},Date,
         LISTS:[{orgId:15809,orgName:'SAPA ranking',type:3,age:82,ageLabel:'Men-Main',match:'Men-Doubles'}],
         fetchList:async()=>[hit],sleep:async()=>{},keepUncoveredRows:rows=>rows.filter(row=>row.org!=='SAPA ranking'),
         findPreferredRanking,rankingRowKey:row=>`${row.org}|${row.age_group}|${row.match_type}`,

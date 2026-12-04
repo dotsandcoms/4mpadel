@@ -3,6 +3,7 @@
  */
 
 import { supabase } from '../supabaseClient';
+import { PUBLIC_CLUB_STATUSES } from '../lib/public-directory.js';
 
 /** Canonical club status values stored on `clubs.status`. */
 export const CLUB_STATUSES = [
@@ -14,7 +15,7 @@ export const CLUB_STATUSES = [
 ];
 
 /** Statuses visible on the public clubs directory / club pages. */
-export const PUBLIC_CLUB_STATUSES = ['published', '4m_approved', '4m_premium'];
+export { PUBLIC_CLUB_STATUSES };
 
 /** Statuses that can appear in claim / registration search. */
 export const CLAIMABLE_CLUB_STATUSES = ['unclaimed', 'published', '4m_approved', '4m_premium', 'draft', 'archived'];
@@ -155,6 +156,27 @@ export async function fetchPublishedClubs() {
         .order('name', { ascending: true });
     if (error) throw error;
     return data || [];
+}
+
+/** Clubs without an owner or admin, using the public membership view. */
+export async function fetchUnclaimedClubs(signal) {
+    const pageSize = 200;
+    const clubs = [];
+    for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase
+            .from('clubs')
+            .select('id, name, short_name, city, province, logo_url, management:club_members_public()')
+            .in('status', CLAIMABLE_CLUB_STATUSES)
+            .in('management.role', ['owner', 'admin'])
+            .is('management', null)
+            .order('name')
+            .order('id')
+            .range(offset, offset + pageSize - 1)
+            .abortSignal(signal);
+        if (error) throw error;
+        clubs.push(...data);
+        if (data.length < pageSize) return clubs;
+    }
 }
 
 /**

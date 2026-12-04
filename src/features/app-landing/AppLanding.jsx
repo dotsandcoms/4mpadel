@@ -6,6 +6,7 @@ import sapaLogo from '../../assets/sapa-logo.svg';
 import AppFeatureShowcase from './AppFeatureShowcase.jsx';
 import CourtModel from './CourtModel.jsx';
 import PrivacyPolicyDialog from './PrivacyPolicyDialog.jsx';
+import LandingRegistration from './LandingRegistration.jsx';
 import SampleSchedule from './SampleSchedule.jsx';
 import appStoreBadge from './assets/app-store-badge.svg';
 import appStoreQr from './assets/app-store-qr.png';
@@ -16,6 +17,7 @@ import padelBallCan from './assets/padel-ball-can.webp';
 import padelRacket from './assets/padel-racket.webp';
 import padelTrophy from './assets/padel-trophy.webp';
 import whatsappMark from './assets/whatsapp.svg';
+import { getWhatsAppLink, whatsappUrl } from './whatsapp.js';
 import './fonts/fonts.css';
 import './app-landing.css';
 
@@ -37,11 +39,10 @@ const stores = [
 ];
 
 const supportEmail = 'info@4mpadel.co.za';
-const whatsappUrl = 'https://wa.me/27837909091';
 const tournamentEnquiryMessage = 'Hi, Id like to find out more about using 4M to run my Padel Tournaments';
-const tournamentEnquiryUrl = `${whatsappUrl}?text=${encodeURIComponent(tournamentEnquiryMessage)}`;
+const tournamentEnquiryUrl = getWhatsAppLink(tournamentEnquiryMessage);
 const sapaEnquiryMessage = 'Hi, I’d like to find out more about getting my padel tournament sanctioned by SAPA.';
-const sapaEnquiryUrl = `${whatsappUrl}?text=${encodeURIComponent(sapaEnquiryMessage)}`;
+const sapaEnquiryUrl = getWhatsAppLink(sapaEnquiryMessage);
 
 function followSectionLink(event, navigate) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -97,7 +98,7 @@ export default function AppLanding() {
         return;
       }
       if (target instanceof HTMLDetailsElement) target.open = true;
-      target.scrollIntoView({ block: 'start' });
+      target.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
 
     function revealSchedule() {
@@ -114,7 +115,8 @@ export default function AppLanding() {
     if (!landing || !window.IntersectionObserver ||
         window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    const targets = landing.querySelectorAll('.landing-download-inner');
+    const entranceSelector = '.landing-download-inner, .landing-registration-option';
+    const targets = landing.querySelectorAll(entranceSelector);
     const threshold = 0.18;
     const timers = new Set();
     const settled = new WeakSet();
@@ -135,7 +137,7 @@ export default function AppLanding() {
 
     function settleOnKeyboardFocus(event) {
       if (!event.target.matches(':focus-visible')) return;
-      const target = event.target.closest('.landing-download-inner');
+      const target = event.target.closest(entranceSelector);
       if (!target) return;
 
       settled.add(target);
@@ -188,7 +190,7 @@ export default function AppLanding() {
             <a href="#organisers">For organisers</a>
             <a href="#support">Support</a>
           </nav>
-          <a className="landing-header-get" href="#download"><Smartphone size={17} aria-hidden="true" /> Get the app</a>
+          <a className="landing-header-get" href="/app"><Smartphone size={17} aria-hidden="true" /> Get the app</a>
         </div>
       </header>
 
@@ -196,7 +198,10 @@ export default function AppLanding() {
         <div className="landing-status">
           <div className="landing-wrap landing-status-inner">
             <p><HardHat size={21} strokeWidth={1.8} aria-hidden="true" /> <strong>New website under construction</strong></p>
-            <a href="#download">Get the 4M Padel app <ArrowRight size={17} aria-hidden="true" /></a>
+            <nav className="landing-status-links" aria-label="4M Padel shortcuts">
+              <a href="/app">4M Padel App <ArrowRight size={17} aria-hidden="true" /></a>
+              <Link to="/rankings">4M Padel Rankings <ArrowRight size={17} aria-hidden="true" /></Link>
+            </nav>
           </div>
         </div>
         <section className="landing-wrap landing-hero" aria-labelledby="landing-title">
@@ -207,7 +212,10 @@ export default function AppLanding() {
             </h1>
             <p className="landing-intro">Discover tournaments, enter with your partner and follow draws and results in the 4M Padel app.</p>
             <StoreLinks />
-            <a className="landing-organiser-link" href="#organisers">Running a tournament?</a>
+            <div className="landing-hero-actions">
+              <a className="landing-organiser-link" href="#organisers">Running a tournament?</a>
+              <a className="landing-organiser-link" href="#register">Register with 4M</a>
+            </div>
             <aside className="landing-sapa" aria-labelledby="landing-sapa-title">
               <img src={sapaLogo} alt="" width="56" height="56" />
               <h2 id="landing-sapa-title">4M powers SAPA, the South African Padel Association.</h2>
@@ -248,6 +256,8 @@ export default function AppLanding() {
           </div>
           <img className="landing-object landing-object--trophy" src={padelTrophy} width="649" height="520" alt="" loading="lazy" decoding="async" />
         </section>
+
+        <LandingRegistration />
 
         <section className="landing-download" id="download" aria-labelledby="landing-download-title" tabIndex={-1}>
           <div className="landing-wrap landing-download-inner">

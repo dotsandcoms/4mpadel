@@ -9,6 +9,8 @@ export type EventDetail = CalendarEvent & {
   image?: string | null;
   event_dates?: string | null;
   organisation_id?: string | null;
+  federation_id?: string | null;
+  federation_sanction_status?: string | null;
   sponsor_logos?: string[] | null;
   is_quick_event?: boolean | null;
   indoor_outdoor?: string | null;
