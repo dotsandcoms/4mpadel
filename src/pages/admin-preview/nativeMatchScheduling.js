@@ -7,6 +7,8 @@ const scopes = {
 };
 
 export const canScheduleNativeMatch = match => Boolean(match?.entry_one_id && match.entry_two_id && activeMatchStatuses.includes(match.status));
+export const canEditNativeMatchTiming = match => canScheduleNativeMatch(match) && ['pending', 'scheduled'].includes(match.status)
+  && !match.winner_entry_id && !match.score_sets?.length;
 
 export function nativeCourtDateInput(iso) {
   const time = Date.parse(iso);
@@ -16,31 +18,61 @@ export function nativeCourtDateInput(iso) {
 const courtInput = raw => String(raw || '').trim() || null;
 const rowHasChanged = (row, fields) => Object.entries(fields).some(([field, value]) => (row[field] ?? null) !== value);
 
-function parseStart(input) {
+function parseTime(input, label) {
   if (!input) return null;
   const time = Date.parse(input + ':00+02:00');
-  if (!Number.isFinite(time) || nativeCourtDateInput(timeToIso(time)) !== input) throw new Error('Enter a valid South African date and start time.');
+  if (!Number.isFinite(time) || nativeCourtDateInput(timeToIso(time)) !== input) throw new Error('Enter a valid ' + label + ' in SAST.');
   return time;
 }
 
 const timeToIso = time => new Date(time).toISOString();
 
-function scheduleTimes(start, playDays, fallbackDuration = null) {
+function scheduleTimes(start, playDays, duration, fallbackDuration = null) {
   if (start == null) return { scheduled_start: null, scheduled_end: null };
   const scheduled_start = timeToIso(start);
   const day = playDays.find(day => day.play_date === nativeCourtDateInput(scheduled_start).slice(0, 10));
-  const duration = Number(day?.match_duration_minutes) || fallbackDuration;
-  return { scheduled_start, scheduled_end: duration > 0 ? timeToIso(start + duration * 60000) : null };
+  const minutes = duration ?? (Number(day?.match_duration_minutes) || fallbackDuration);
+  return { scheduled_start, scheduled_end: minutes > 0 ? timeToIso(start + minutes * 60000) : null };
+}
+
+function matchTiming(match, form, start, playDays) {
+  const fields = {};
+  const startChanged = nativeCourtDateInput(match.scheduled_start) !== (form.start || '');
+  const duration = form.duration == null ? match.match_duration_minutes : form.duration === '' ? null : Number(form.duration);
+  if (duration != null && (!Number.isInteger(duration) || duration < 1 || duration > 2147483647)) {
+    throw new Error('Enter a positive whole number for match minutes.');
+  }
+  const durationChanged = (duration ?? null) !== (match.match_duration_minutes ?? null);
+  const earliestChanged = form.notBefore != null && nativeCourtDateInput(match.not_before) !== form.notBefore;
+  if (!startChanged && !durationChanged && !earliestChanged) return fields;
+  if (!canEditNativeMatchTiming(match)) throw new Error('Match timing is locked once play starts or a score is recorded.');
+
+  const notBefore = earliestChanged ? parseTime(form.notBefore, 'earliest start') : Date.parse(match.not_before);
+  const booking = startChanged ? start : match.scheduled_start ? Date.parse(match.scheduled_start) : null;
+  if (booking != null && Number.isFinite(notBefore) && booking < notBefore) {
+    throw new Error('Move the scheduled start to or after the earliest start.');
+  }
+  if (startChanged || durationChanged && booking != null) {
+    const times = scheduleTimes(booking, playDays, duration);
+    if (durationChanged && booking != null && !times.scheduled_end) {
+      throw new Error('Set a default match duration for this play day before clearing the override.');
+    }
+    if (startChanged) fields.scheduled_start = times.scheduled_start;
+    fields.scheduled_end = times.scheduled_end;
+  }
+  if (durationChanged) fields.match_duration_minutes = duration;
+  if (earliestChanged) fields.not_before = notBefore == null ? null : timeToIso(notBefore);
+  return fields;
 }
 
 export function planNativeMatchSchedule(matches, playDays, mode, form) {
   const court = courtInput(form.court);
-  const start = parseStart(form.start);
+  const start = parseTime(form.start, 'scheduled start');
   if (mode === 'individual') {
     const match = matches.find(row => row.id === form.matchId);
     if (!canScheduleNativeMatch(match)) throw new Error('This match is unavailable for court setup.');
-    const local = nativeCourtDateInput(match.scheduled_start);
-    const fields = { court_name: court, ...(local === (form.start || '') ? {} : scheduleTimes(start, playDays)) };
+    const fields = matchTiming(match, form, start, playDays);
+    if (court !== (match.court_name ?? null)) fields.court_name = court;
     return rowHasChanged(match, fields) ? [{ match, fields }] : [];
   }
 
@@ -57,8 +89,12 @@ export function planNativeMatchSchedule(matches, playDays, mode, form) {
   for (const match of ordered) {
     const fields = {};
     if (court && (form.overwriteCourts || !match.court_name)) fields.court_name = court;
-    if (start != null && (form.overwriteTimes || !match.scheduled_start)) {
-      Object.assign(fields, scheduleTimes(start + offset * interval * 60000, playDays, interval));
+    if (start != null && canEditNativeMatchTiming(match) && (form.overwriteTimes || !match.scheduled_start)) {
+      const scheduledStart = start + offset * interval * 60000;
+      if (scheduledStart < Date.parse(match.not_before)) {
+        throw new Error((match.label || match.round_label || 'A reviewed match') + ' would start before its earliest start.');
+      }
+      Object.assign(fields, scheduleTimes(scheduledStart, playDays, match.match_duration_minutes, interval));
       offset++;
     }
     if (rowHasChanged(match, fields)) updates.push({ match, fields });

@@ -112,6 +112,10 @@ before(async () => {
             const manualLinked = { ...event, id:21, slug:'rankedin-manual', event_name:'Manual Linked Cup', rankedin_id:'8903', rankedin_url:'https://www.rankedin.com/en/tournament/8903' };
             const nativeDraw = { ...tournamentDraw, event_id:11, tournament_divisions:{name:'Open'} };
             const nativeMatch = { ...tournamentMatch, is_featured:false };
+            const savedTiming = { ...nativeMatch, match_duration_minutes:75, not_before:'2035-01-21T12:30:00Z',
+                scheduled_start:'2035-01-21T13:00:00Z', scheduled_end:'2035-01-21T14:15:00Z' };
+            const overlappingMatch = { ...nativeMatch, id:'other-booking', draw_id:'second-draw',
+                scheduled_start:'2035-01-21T14:30:00Z', scheduled_end:'2035-01-21T15:15:00Z' };
             const completedMatch = { ...nativeMatch, status:'completed', winner_entry_id:'tm-1', loser_entry_id:'tm-2', round_code:'final' };
             const linkedPlateMatches = [
                 { ...completedMatch, id:'plate-first', entry_one_id:'plate-1', entry_two_id:'plate-2', winner_entry_id:'plate-1', bracket_position:1 },
@@ -134,6 +138,7 @@ before(async () => {
                 { ...nativeMatch, id:'court-other', draw_id:'other-draw', court_name:null, scheduled_start:null, scheduled_end:null },
             ];
             const otherNativeDraw = { ...nativeDraw, id:'other-draw', event_id:13, tournament_divisions:{name:'Other org'} };
+            const secondNativeDraw = { ...nativeDraw, id:'second-draw', division_id:52, tournament_divisions:{name:'Advanced'} };
             const existingAnnouncement = { id:'announcement-1', event_id:11, division_id:51, draw_id:draw.id, message:'Use court entrance', updated_at:'notice-v1' };
             window.calls = [];
             const verifyAccess = async () => ({ event });
@@ -625,6 +630,15 @@ before(async () => {
                     if (table==='event_registrations' && window.kind.startsWith('payment-')) rows=[paid];
                     if (table==='payments' && window.kind.startsWith('payment-')) rows=[window.kind==='payment-stale' ? {...receipt, payment_method:'cash'} : receipt];
                     if (table==='draw_matches') rows=window.kind.startsWith('court-bulk') ? courtMatches : [nativeMatch];
+                    if (window.kind.startsWith('court-timing-')) {
+                        if (table==='draws' && window.courtTimingConflict) rows.push(secondNativeDraw);
+                        if (table==='draw_matches') {
+                            rows = window.kind==='court-timing-new' ? [nativeMatch] : window.kind==='court-timing-live'
+                                ? [{...savedTiming,status:'in_progress'}] : [savedTiming];
+                            if (window.courtTimingStarted) rows=[{...savedTiming,status:'in_progress',updated_at:'match-v2'}];
+                            if (window.courtTimingConflict) rows.push(overlappingMatch);
+                        }
+                    }
                     if (window.kind==='draw-ranking' && table==='draws') { nativeDraw.status='completed'; }
                     if (['draw-ranking','draw-complete','host-draw-complete','tournament-ranking'].includes(window.kind) && table==='draw_matches') rows=[window.changeResultRevision ? { ...completedMatch, updated_at:'match-v2' } : completedMatch];
                     if (table==='tournament_divisions') rows=[{id:51,event_id:11,ranking_tier_id:'tier-a',ranking_category:1}];
@@ -637,6 +651,7 @@ before(async () => {
                         throw new Error('The New Admin must use the server ranking award RPC');
                     }
                     if (table==='event_play_days') rows=[{event_id:11,play_date:'2035-01-21',match_duration_minutes:45,is_active:true}];
+                    if (table==='event_play_days' && window.kind==='court-timing-no-default') rows=[];
                     if (table==='draw_entries') rows=(['draw-ranking','tournament-ranking'].includes(window.kind)?rankingEntries:tournament.entries).map(row=>({...row,draw_id:draw.id}));
                     if (window.kind.startsWith('special-') && table==='draws') {
                         if (window.kind==='special-days' || window.kind==='special-division' || window.kind==='special-remove') rows=[];
@@ -1081,7 +1096,7 @@ before(async () => {
                 if (['host-plate-enable-route','host-plate-score-silver'].includes(kind) || kind.startsWith('host-main-result-')) return <LiveEventCommandCentre event={event} divisions={[division]}
                     registrations={[]} activity={[]} payments={[]} draws={[{...nativeDraw,status:'completed'}]} go={()=>{}}
                     canOperateHostDraw client={client} session={session} scopeId="org:org-a" initialTab="draws" />;
-                if (kind==='native-draw' || kind.startsWith('special-') || kind.startsWith('court-') || kind.startsWith('host-') || ['draw-complete','draw-ranking'].includes(kind)) return <NativeDrawOperationsDialog client={client} session={session} event={['host-foreign','host-plate-foreign'].includes(kind)?other:event}
+                if (kind==='native-draw' || kind.startsWith('special-') || kind.startsWith('court-') || kind.startsWith('host-') || ['draw-complete','draw-ranking'].includes(kind)) return <NativeDrawOperationsDialog client={client} session={session} event={['host-foreign','host-plate-foreign'].includes(kind)?other:kind==='court-timing-no-default'?{...event,start_date:'2035-01-20'}:event}
                     scopeId={kind.startsWith('host-')||['court-tenant','special-enable-silver-tenant'].includes(kind)?'org:org-a':'all'} onClose={()=>window.calls.push(['closed'])} />;
                 if (kind.startsWith('rankedin-')) return <MemoryRouter><CalendarWorkspace session={session} client={client}
                   scope={{id:'all'}} permissions={{role:'super_admin'}} scopeId="all" canManageEvents /></MemoryRouter>;
@@ -2545,6 +2560,112 @@ test('per-match court setup saves only the reviewed fixture and preserves a star
         assert.deepEqual(update[2], {id:'match-tm-1',draw_id:'draw-a',status:'scheduled',updated_at:'match-v1'});
         assert.equal(update[3].court_name, 'Court 3');
         assert.equal(update[3].scheduled_start, undefined);
+    } finally { await page.close(); }
+});
+
+async function openMatchCourtSetup(page) {
+    await page.waitForFunction(() => [...document.querySelectorAll('dialog label')].some(label => label.textContent.startsWith('Match')), { polling: 50 });
+    await page.evaluate(() => [...document.querySelectorAll('dialog label')].find(label => label.textContent.startsWith('Match')).querySelector('button').click());
+    await clickText(page, 'Final · First Pair vs Second Pair', '[role=option]');
+    await clickText(page, 'Match court setup');
+}
+
+function enterMatchTiming(page, label, value) {
+    return page.evaluate((text, next) => {
+        const input = [...document.querySelectorAll('.ap-native-court-setup label')].find(node => node.textContent === text).querySelector('input');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, next);
+        input.dispatchEvent(new Event('input', {bubbles:true}));
+        input.dispatchEvent(new Event('change', {bubbles:true}));
+    }, label, value);
+}
+
+test('individual timing review saves the exact duration, earliest start and derived end together', async () => {
+    const page = await open('court-timing-new');
+    try {
+        await openMatchCourtSetup(page);
+        await enterMatchTiming(page, 'Match duration (minutes)', '75');
+        await enterMatchTiming(page, 'Earliest start (SAST)', '2035-01-21T14:30');
+        await clickText(page, 'Review court changes');
+        await page.waitForFunction(() => document.querySelector('.ap-native-court-setup [role=alert]')?.textContent.includes('earliest start'), { polling: 50 });
+        await enterMatchTiming(page, 'Scheduled start (SAST)', '2035-01-21T14:30');
+        await clickText(page, 'Review court changes');
+        const review = await page.$eval('.ap-native-court-review', node => node.textContent);
+        assert.match(review, /14:30 SAST.*Scheduled end 2035-01-21 15:45 SAST.*75 minutes.*Earliest start 2035-01-21 14:30 SAST/);
+        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
+        await clickText(page, 'Confirm draw action');
+        await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === 'Match court setup saved.', { polling: 50 });
+        const updates = await page.evaluate(() => window.calls.filter(call => call[0] === 'update'));
+        assert.equal(updates.length, 1);
+        const [, table, filters, { updated_at: updatedAt, ...fields }] = updates[0];
+        assert.equal(table, 'draw_matches');
+        assert.deepEqual(filters, {id:'match-tm-1',draw_id:'draw-a',status:'scheduled',updated_at:'match-v1'});
+        assert.ok(updatedAt);
+        assert.deepEqual(fields, {scheduled_start:'2035-01-21T12:30:00.000Z', scheduled_end:'2035-01-21T13:45:00.000Z',
+            match_duration_minutes:75, not_before:'2035-01-21T12:30:00.000Z'});
+    } finally { await page.close(); }
+});
+
+test('moving a custom-duration match keeps its length and rechecks later bookings before saving', async () => {
+    const page = await open('court-timing-saved');
+    try {
+        await openMatchCourtSetup(page);
+        await enterMatchTiming(page, 'Scheduled start (SAST)', '2035-01-21T16:00');
+        await clickText(page, 'Review court changes');
+        assert.match(await page.$eval('.ap-native-court-review', node => node.textContent), /16:00 SAST.*Scheduled end 2035-01-21 17:15 SAST/);
+        await page.evaluate(() => { window.courtTimingConflict = true; });
+        await clickText(page, 'Confirm draw action');
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('overlap on Court 1'), { polling: 50 });
+        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
+    } finally { await page.close(); }
+});
+
+test('clearing individual timing uses the play-day duration and keeps the existing start', async () => {
+    const page = await open('court-timing-saved');
+    try {
+        await openMatchCourtSetup(page);
+        await enterMatchTiming(page, 'Match duration (minutes)', '');
+        await enterMatchTiming(page, 'Earliest start (SAST)', '');
+        await clickText(page, 'Review court changes');
+        assert.match(await page.$eval('.ap-native-court-review', node => node.textContent), /Scheduled end 2035-01-21 15:45 SAST.*Use the play-day duration.*Earliest start cleared/);
+        await clickText(page, 'Confirm draw action');
+        await page.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent === 'Match court setup saved.', { polling: 50 });
+        const { updated_at: updatedAt, ...fields } = await page.evaluate(() => window.calls.find(call => call[0] === 'update')[3]);
+        assert.ok(updatedAt);
+        assert.deepEqual(fields, { scheduled_end:'2035-01-21T13:45:00.000Z', match_duration_minutes:null, not_before:null });
+    } finally { await page.close(); }
+});
+
+test('clearing a duration with no play-day default leaves the booked match unchanged', async () => {
+    const page = await open('court-timing-no-default');
+    try {
+        await openMatchCourtSetup(page);
+        await enterMatchTiming(page, 'Match duration (minutes)', '');
+        await clickText(page, 'Review court changes');
+        await page.waitForFunction(() => document.querySelector('.ap-native-court-setup [role=alert]')?.textContent.includes('Set a default match duration'), { polling: 50 });
+        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
+    } finally { await page.close(); }
+});
+
+test('live fixtures keep their timing fields locked', async () => {
+    const page = await open('court-timing-live');
+    try {
+        await openMatchCourtSetup(page);
+        assert.equal(await page.$eval('.ap-native-court-setup input[type=datetime-local]', input => input.disabled), true);
+        assert.equal(await page.$('.ap-native-court-setup input[type=number]'), null);
+        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
+    } finally { await page.close(); }
+});
+
+test('a fixture that starts after timing review cannot be rescheduled', async () => {
+    const page = await open('court-timing-saved');
+    try {
+        await openMatchCourtSetup(page);
+        await enterMatchTiming(page, 'Scheduled start (SAST)', '2035-01-21T16:00');
+        await clickText(page, 'Review court changes');
+        await page.evaluate(() => { window.courtTimingStarted = true; });
+        await clickText(page, 'Confirm draw action');
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('timing is locked'), { polling: 50 });
+        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'update')), false);
     } finally { await page.close(); }
 });
 

@@ -1,3 +1,4 @@
+import { validateScheduleChanges } from '../../utils/drawScheduleBoard.js';
 import { buildEventPlayDays, mergeEventPlayDays } from '../../utils/nativeDrawScheduler.js';
 import { planNativeMatchSchedule, sameReviewedSchedule } from './nativeMatchScheduling.js';
 import { nativeAutoBookingRows, prepareNativeAutoCourtPlan, readNativeAutoCourtPlan } from './nativeAutoCourtPlan.js';
@@ -10,7 +11,7 @@ import { organisationDrawScope, saveOrganisationDrawOperation, verifyOrganisatio
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
 
 const drawFields = 'id,event_id,division_id,draw_kind,format,status,updated_at,scoring_rules,tournament_divisions(name,is_active)';
-const matchFields = 'id,draw_id,entry_one_id,entry_two_id,round_label,round_number,bracket_position,stage,round_code,winner_entry_id,status,court_name,scheduled_start,scheduled_end,updated_at';
+const matchFields = 'id,draw_id,entry_one_id,entry_two_id,round_label,round_number,bracket_position,stage,round_code,winner_entry_id,status,court_name,scheduled_start,scheduled_end,match_duration_minutes,not_before,updated_at';
 const scoreFields = 'result_summary,result_type,score_sets:draw_match_sets(match_id,set_number,entry_one_games,entry_two_games,entry_one_tiebreak,entry_two_tiebreak,duration_minutes)';
 const announcementFields = 'id,event_id,division_id,draw_id,title,message,is_pinned,is_active,created_at,updated_at';
 const liveStatuses = ['pending', 'scheduled', 'in_progress'];
@@ -133,6 +134,18 @@ async function applyNativeMatchSchedule({ client, event, draw, operation, isCurr
   const [matches, playDays] = await Promise.all([nativeMatches(client, draw, signal), nativeEventPlayDays(client, event, signal)]);
   const plan = planNativeMatchSchedule(matches, playDays, operation.mode, operation.form);
   if (!plan.length || !sameReviewedSchedule(operation.plan, plan)) throw new Error('The bookings changed after review. Reload before continuing.');
+  if (plan.some(({ match, fields }) => 'match_duration_minutes' in fields || 'not_before' in fields
+      || 'scheduled_start' in fields && (match.match_duration_minutes != null || match.not_before))) {
+    const calendar = await readNativeAutoCourtPlan(client, event, signal);
+    const current = new Map(calendar.matches.map(match => [match.id, match]));
+    if (plan.some(({ match }) => current.get(match.id)?.updated_at !== match.updated_at || current.get(match.id)?.status !== match.status)
+        || !sameReviewedSchedule(plan, planNativeMatchSchedule(matches, calendar.playDays, operation.mode, operation.form))) {
+      throw new Error('The bookings changed after review. Reload before continuing.');
+    }
+    const changes = Object.fromEntries(plan.map(({ match, fields }) => [match.id, fields]));
+    const issues = validateScheduleChanges({ ...calendar, changes });
+    if (issues.length) throw new Error(issues[0]);
+  }
   const confirmedDraw = await readNativeDraw(client, event, draw.id);
   if (confirmedDraw.updated_at !== draw.updated_at || confirmedDraw.status !== draw.status || !isCurrent()) {
     throw new Error('The draw changed after review.');
