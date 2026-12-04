@@ -13,7 +13,9 @@ const reviewName = 'review_admin_event_competition_handover';
 const clearanceName = 'record_admin_competition_handover_clearance';
 const handoverRosterReviewName = 'review_admin_competition_handover_roster';
 const handoverRosterClearanceName = 'record_admin_competition_handover_roster_clearance';
+const handoverExportClearanceName = 'record_admin_competition_handover_export_clearance';
 const confirmName = 'confirm_admin_event_competition_handover';
+const exportConfirmName = 'confirm_admin_event_competition_handover_export';
 const rosterSourceName = 'review_admin_event_roster_source';
 const rosterReviewName = 'review_admin_event_roster_reconciliation';
 const identityCandidatesName = 'review_admin_event_roster_identity_candidates';
@@ -48,6 +50,7 @@ function makeFixture(overrides = {}) {
                     if (name === savedGuestName) return overrides.savedGuestResult;
                     if (name === handoverRosterReviewName) return overrides.handoverRosterResult;
                     if (name === handoverRosterClearanceName) return overrides.handoverRosterClearance || { data: true };
+                    if (name === handoverExportClearanceName) return overrides.handoverExportClearance || { data: true };
                     assert.equal(name, clearanceName);
                     return overrides.clearanceResult || { data: true };
                 } };
@@ -63,16 +66,17 @@ function makeFixture(overrides = {}) {
                     calls.push([name, args]);
                     if (name === reviewName) return overrides.reviewResult || { data: { ...ready, ignored: 'local-private-data' } };
                     if (name === rosterSourceName) return overrides.rosterSourceResult || { data: { eventId, providerId } };
-                    assert.equal(name, confirmName);
+                    assert.ok(name === confirmName || name === exportConfirmName);
                     return overrides.receiptResult || { data: { ...complete, ignored: 'actual-private-receipt' } };
                 },
             };
         },
-        readEvidence: async (id, { signal, allowRegisteredRoster }) => {
+        readEvidence: async (id, { signal, allowRegisteredRoster, rosterExport }) => {
             assert.equal(signal instanceof AbortSignal, true);
             assert.equal(allowRegisteredRoster, true);
             calls.push(['RankedIn', id]);
             if (overrides.sourceThrows) throw new Error('raw-private-source-error');
+            if (overrides.onReadEvidence) return overrides.onReadEvidence(rosterExport);
             return { ...(overrides.source || clear), ignored: 'raw-private-provider-data' };
         },
         readRoster: async (id, { signal, findIdentityCandidates }) => {
@@ -698,6 +702,97 @@ const mirrorSource = { ...clear, roster: { ...handoverRoster, privateAudit: 'pri
     ] }] } };
 const mirrorScope = { ...guestScope, p_checked_at: checkedAt, p_roster: handoverRoster };
 const mirrorMismatch = { code: '40001', hint: 'roster_mismatch', message: 'Private mismatch diagnostics' };
+const csvMembership = { classes: [{ name: 'Open doubles', players: [
+    rankedinPlayer(2), rankedinPlayer(1), rankedinPlayer(3), officialGuest.fakePlayerId,
+] }] };
+
+test('an administrator reviews canonical CSV coverage and records only its digest with the live roster', async () => {
+    const inputs = [];
+    const sorted = { classes: [{ name: 'Open doubles', players: [...csvMembership.classes[0].players].sort() }] };
+    const fixture = makeFixture({
+        onReadEvidence: value => { inputs.push(value); return mirrorSource; },
+        handoverRosterResult: { data: mirrorReview },
+    });
+    const checked = await submit(fixture.handler, { action: 'review', eventId, rosterExport: csvMembership });
+    assert.equal(checked.status, 200);
+    const { sourceCheck } = await checked.json();
+    const { rosterToken, exportDigest } = sourceCheck.roster;
+    assert.match(exportDigest, /^[a-f0-9]{64}$/);
+    assert.match(rosterToken, /^[a-f0-9]{64}$/);
+    assert.notEqual(rosterToken, mirrorToken);
+    assert.deepEqual(inputs, [sorted]);
+    assert.doesNotMatch(JSON.stringify(sourceCheck), /classes|Open doubles|[RF]0{6}|guestProof/);
+    assert.equal(fixture.calls.at(-1)[0], handoverRosterReviewName);
+
+    const resubmitted = { classes: [{ name: ' Open doubles ', players: [...sorted.classes[0].players].reverse() }] };
+    const moved = await submit(fixture.handler, { action: 'confirm', eventId, reviewToken, rosterToken, rosterExport: resubmitted });
+    assert.equal(moved.status, 200);
+    assert.deepEqual(await moved.json(), { ...complete, sourceCheck: null });
+    assert.deepEqual(inputs, [sorted, sorted]);
+    assert.deepEqual(fixture.calls.slice(-2), [
+        [handoverExportClearanceName, { ...mirrorScope, p_review_token: reviewToken, p_roster_token: mirrorToken, p_export_digest: exportDigest }],
+        [exportConfirmName, { p_event: eventId, p_review_token: reviewToken, p_roster_token: rosterToken, p_export_digest: exportDigest }],
+    ]);
+
+    const completed = makeFixture({ reviewResult: { data: complete }, sourceThrows: true });
+    const retry = await submit(completed.handler, { action: 'confirm', eventId, reviewToken, rosterToken, rosterExport: csvMembership });
+    assert.deepEqual(await retry.json(), { ...complete, sourceCheck: null });
+    assert.deepEqual(completed.calls, [
+        ['auth'], [reviewName, { p_event: eventId }],
+        [exportConfirmName, { p_event: eventId, p_review_token: reviewToken, p_roster_token: rosterToken, p_export_digest: exportDigest }],
+    ]);
+});
+
+test('CSV coverage cannot be changed, added, or removed between handover review and confirmation', async () => {
+    const fixture = makeFixture({ source: mirrorSource, handoverRosterResult: { data: mirrorReview } });
+    const reviewed = await submit(fixture.handler, { action: 'review', eventId, rosterExport: csvMembership });
+    const { sourceCheck: { roster: { rosterToken } } } = await reviewed.json();
+    const swapped = { classes: [{ ...csvMembership.classes[0], name: 'Different division' }] };
+    for (const [token, rosterExport] of [[rosterToken, swapped], [rosterToken, undefined], [mirrorToken, csvMembership]]) {
+        const response = await submit(fixture.handler, { action: 'confirm', eventId, reviewToken, rosterToken: token, rosterExport });
+        assert.equal(response.status, 409);
+        assert.deepEqual(await response.json(), { code: 'review_changed' });
+    }
+    assert.equal(fixture.calls.some(([name]) => [confirmName, exportConfirmName, clearanceName, handoverRosterClearanceName,
+        handoverExportClearanceName].includes(name)), false);
+});
+
+test('CSV uploads require exact eligibility and never substitute for missing live evidence', async () => {
+    const noAccess = makeFixture({ reviewResult: { error: { code: '42501' } } });
+    assert.equal((await submit(noAccess.handler, { action: 'review', eventId, rosterExport: csvMembership })).status, 403);
+    assert.deepEqual(noAccess.calls.map(([name]) => name), ['auth', reviewName]);
+    for (const source of [clear, { ...clear, state: 'blocked', reason: 'export_mismatch' }, {
+        ...clear, state: 'blocked', reason: 'draw_published',
+    }]) {
+        const fixture = makeFixture({ source });
+        const response = await submit(fixture.handler, { action: 'confirm', eventId, reviewToken, rosterToken: mirrorToken, rosterExport: csvMembership });
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { ...ready, sourceCheck: { ...clear, state: 'blocked',
+            reason: source.reason || 'export_mismatch' } });
+        assert.deepEqual(fixture.calls.map(([name]) => name), ['auth', reviewName, 'RankedIn']);
+    }
+});
+
+test('Edge accepts a roster-sized request and rejects extra export fields, invalid memberships and oversized uploads', async () => {
+    const fixture = makeFixture({ source: { ...clear, state: 'blocked', reason: 'export_mismatch' } });
+    const firstClass = csvMembership.classes[0];
+    for (const rosterExport of [
+        null, { classes: [] }, { classes: [firstClass], rawCsv: 'private' },
+        { classes: [{ ...firstClass, email: 'private@fixture.invalid' }] },
+        { classes: [firstClass, { ...firstClass, name: ' Open doubles ' }] },
+        { classes: [{ ...firstClass, players: [rankedinPlayer(1), rankedinPlayer(1)] }] },
+        { classes: [{ ...firstClass, players: ['F000000000'] }] },
+        { classes: [{ ...firstClass, name: 'Open\nDoubles' }] },
+    ]) assert.equal((await submit(fixture.handler, { action: 'review', eventId, rosterExport })).status, 400);
+    assert.equal((await submit(fixture.handler, { action: 'roster', eventId, rosterExport: csvMembership })).status, 400);
+    assert.equal((await submit(fixture.handler, { action: 'confirm', eventId, reviewToken, rosterExport: csvMembership })).status, 400);
+    assert.equal((await submit(fixture.handler, { action: 'review', eventId, rosterExport: csvMembership, rawCsv: 'x'.repeat(170000) })).status, 400);
+    assert.deepEqual(fixture.calls, []);
+    const large = { classes: [{ name: 'Open doubles', players: Array.from({ length: 8000 }, (_, index) => rankedinPlayer(index + 1)) }] };
+    const checked = await submit(fixture.handler, { action: 'review', eventId, rosterExport: large });
+    assert.equal(checked.status, 200);
+    assert.equal((await checked.json()).sourceCheck.reason, 'export_mismatch');
+});
 
 test('a captured registered roster is compared privately and the reviewed guest proof reaches the dedicated clearance only', async () => {
     const fixture = makeFixture({ source: mirrorSource, handoverRosterResult: { data: { ...mirrorReview, privateSource: mirrorSource } } });

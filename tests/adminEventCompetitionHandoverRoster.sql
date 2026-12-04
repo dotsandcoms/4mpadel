@@ -86,6 +86,7 @@ from public.calendar where id=31;
 \ir ../supabase/migrations/20261204055800_review_exact_rankedin_roster_reconciliation.sql
 \ir ../supabase/migrations/20261204062753_review_rankedin_roster_guest_decisions.sql
 \ir ../supabase/migrations/20261204064512_handover_verified_populated_rankedin_rosters.sql
+\ir ../supabase/migrations/20261204065821_audit_rankedin_roster_export_handover.sql
 
 insert into public.calendar(id,event_name,slug,rankedin_id) values
   (1,'Populated fixture','populated-fixture','8001'),(2,'Empty compatibility','empty-compatibility','8002');
@@ -138,6 +139,18 @@ create function pg_temp.record_clearance(p_roster jsonb,p_roster_token text,p_ev
   select public.record_admin_competition_handover_roster_clearance(p_event,pg_temp.actor_id(),pg_temp.session_id(),p_provider,p_checked,
     current_setting('fixture.event_'||p_event),p_roster_token,p_roster)
 $$;
+create function pg_temp.record_export(p_roster jsonb,p_roster_token text,p_digest text,p_event bigint default 1,p_provider text default '8001',
+  p_checked timestamptz default clock_timestamp(),p_session integer default 1) returns boolean language sql as $$
+  select public.record_admin_competition_handover_export_clearance(p_event,pg_temp.actor_id(),pg_temp.session_id(p_session),p_provider,
+    p_checked,current_setting('fixture.event_'||p_event),p_roster_token,p_roster,p_digest)
+$$;
+create function pg_temp.export_token(p_roster_token text,p_digest text) returns text language sql immutable as $$
+  select encode(sha256(convert_to('["rankedin-export-handover-v1","'||p_roster_token||'","'||p_digest||'"]','UTF8')),'hex')
+$$;
+create function pg_temp.confirm_export(p_digest text,p_token text default null) returns jsonb language sql as $$
+  select public.confirm_admin_event_competition_handover_export(1,current_setting('fixture.event_1'),
+    coalesce(p_token,pg_temp.export_token(current_setting('fixture.roster'),p_digest)),p_digest)
+$$;
 create function pg_temp.guest(p_class text,p_entry text,p_known text,p_proof text,p_action text default 'review',p_token text default null)
 returns jsonb language sql as $$
   select public.review_admin_event_roster_guest(1,pg_temp.actor_id(),pg_temp.session_id(),'8001',p_class,p_entry,p_known,p_proof,
@@ -163,9 +176,17 @@ begin
       'execute')=(role_name='service_role');
     assert has_function_privilege(role_name,'public.record_admin_competition_handover_roster_clearance(bigint,uuid,uuid,text,timestamptz,text,text,jsonb)',
       'execute')=(role_name='service_role');
+    assert has_function_privilege(role_name,'public.record_admin_competition_handover_export_clearance(bigint,uuid,uuid,text,timestamptz,text,text,jsonb,text)',
+      'execute')=(role_name='service_role');
+    assert has_function_privilege(role_name,'public.confirm_admin_event_competition_handover_export(bigint,text,text,text)',
+      'execute')=(role_name='authenticated');
+    assert not has_function_privilege(role_name,'private.confirm_admin_event_competition_handover(bigint,text,text,text)','execute');
     assert not has_function_privilege(role_name,'private.admin_competition_handover_roster_state(bigint,uuid,uuid,text,jsonb)','execute');
     assert not has_table_privilege(role_name,'private.event_competition_handover_clearances','SELECT,INSERT,UPDATE,DELETE');
+    assert not has_table_privilege(role_name,'private.event_competition_handovers','SELECT,INSERT,UPDATE,DELETE');
   end loop;
+  assert private.admin_competition_handover_export_token(repeat('a',64),repeat('b',64))
+    ='19e699796216ff9522f7858a62c7d241d7fa48e00e9fa17d2a8b3af058b17757';
 end $$;
 
 set role authenticated;
@@ -175,6 +196,7 @@ set fixture.email='platform-a@fixture.invalid';
 select set_config('fixture.event_1',public.review_admin_event_competition_handover(1)->>'reviewToken',false);
 select set_config('fixture.event_2',public.review_admin_event_competition_handover(2)->>'reviewToken',false);
 select pg_temp.expect_error($q$select pg_temp.roster_review(pg_temp.roster())$q$,'42501');
+select pg_temp.expect_error($q$select pg_temp.record_export(pg_temp.roster(),repeat('f',64),repeat('a',64))$q$,'42501');
 select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))$q$,'40001');
 do $$begin assert public.confirm_admin_event_competition_handover(31,repeat('f',64))->>'state'='complete'; end $$;
 reset role;
@@ -216,7 +238,41 @@ select pg_temp.expect_error($q$select pg_temp.roster_review(jsonb_set(pg_temp.ro
 select pg_temp.expect_error($q$select pg_temp.roster_review(jsonb_set(pg_temp.roster(),'{classes,0,entries,0,entryId}','"102"'))$q$,'22023');
 select pg_temp.expect_error($q$select pg_temp.roster_review(jsonb_set(pg_temp.roster(),'{classes,0,entries,1,guestIdentity}','null'))$q$,'22023');
 select pg_temp.expect_error($q$select pg_temp.record_clearance(pg_temp.roster(),repeat('f',64))$q$,'40001');
-do $$begin assert pg_temp.record_clearance(pg_temp.roster(true),current_setting('fixture.roster')); end $$;
+select pg_temp.expect_error($q$select pg_temp.record_export(pg_temp.roster(),repeat('f',64),repeat('a',64))$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.record_export(pg_temp.roster(),current_setting('fixture.roster'),repeat('A',64))$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.record_export(pg_temp.roster(),current_setting('fixture.roster'),null)$q$,'22023');
+select pg_temp.expect_error($q$select pg_temp.record_export(pg_temp.roster(),current_setting('fixture.roster'),repeat('a',64),p_session=>2)$q$,'42501');
+do $$begin assert pg_temp.record_export(pg_temp.roster(true),current_setting('fixture.roster'),repeat('a',64)); end $$;
+reset role;
+do $$begin
+  assert (select roster_export_digest=repeat('a',64) from private.event_competition_handover_clearances where event_id=1);
+end $$;
+set role authenticated;
+select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.confirm_export(repeat('a',64),repeat('f',64))$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.confirm_export(repeat('b',64))$q$,'40001');
+set fixture.session='94000000-0000-4000-8000-000000000011';
+select pg_temp.expect_error($q$select pg_temp.confirm_export(repeat('a',64))$q$,'40001');
+select set_config('fixture.session',pg_temp.session_id()::text,false);
+reset role;
+set role service_role;
+do $$begin assert pg_temp.record_clearance(pg_temp.roster(),current_setting('fixture.roster')); end $$;
+reset role;
+do $$begin
+  assert (select roster is not null and roster_export_digest is null from private.event_competition_handover_clearances where event_id=1);
+end $$;
+set role authenticated;
+select pg_temp.expect_error($q$select pg_temp.confirm_export(repeat('a',64))$q$,'40001');
+reset role;
+set role service_role;
+do $$declare same_checked timestamptz:=clock_timestamp();
+begin
+  assert pg_temp.record_export(pg_temp.roster(true),current_setting('fixture.roster'),repeat('a',64),p_checked=>same_checked);
+  assert pg_temp.record_export(pg_temp.roster(true),current_setting('fixture.roster'),repeat('c',64),p_checked=>same_checked);
+end $$;
+reset role;
+set role authenticated;
+select pg_temp.expect_error($q$select pg_temp.confirm_export(repeat('a',64))$q$,'40001');
 reset role;
 
 update public.event_registrations set partner_name='Different local binding' where id='b0000000-0000-4000-8000-000000000001';
@@ -224,7 +280,7 @@ set role service_role;
 select pg_temp.expect_error($q$select pg_temp.record_clearance(pg_temp.roster(),current_setting('fixture.roster'))$q$,'40001');
 reset role;
 set role authenticated;
-select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.confirm_export(repeat('c',64))$q$,'40001');
 reset role;
 update public.event_registrations set partner_name='Fixture partner 2' where id='b0000000-0000-4000-8000-000000000001';
 
@@ -235,7 +291,7 @@ do $$begin
 end $$;
 reset role;
 set role authenticated;
-select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))$q$,'40001','roster_mismatch');
+select pg_temp.expect_error($q$select pg_temp.confirm_export(repeat('c',64))$q$,'40001','roster_mismatch');
 reset role;
 set role service_role;
 do $$declare reviewed jsonb; empty_scope jsonb; same_checked timestamptz:=clock_timestamp();
@@ -244,17 +300,19 @@ begin
     pg_temp.guest('501','102','R000000003',repeat('b',64))->>'reviewToken')->>'state'='linked';
   reviewed:=pg_temp.roster_review(pg_temp.roster());
   assert reviewed->>'rosterToken'<>current_setting('fixture.roster');
-  assert pg_temp.record_clearance(pg_temp.roster(),reviewed->>'rosterToken');
+  assert pg_temp.record_export(pg_temp.roster(),reviewed->>'rosterToken',repeat('b',64));
   perform set_config('fixture.roster',reviewed->>'rosterToken',false);
   empty_scope:='{"totalPeople":2,"classes":[{"classId":"601","totalEntries":1,"entries":[{"entryId":"1",
     "players":["R000000001","R000000002"],"guestProof":null,"guestIdentity":null}]}]}'::jsonb;
-  assert pg_temp.record_clearance(empty_scope,pg_temp.roster_review(empty_scope,2,'8002')->>'rosterToken',2,'8002',same_checked);
+  assert pg_temp.record_export(empty_scope,pg_temp.roster_review(empty_scope,2,'8002')->>'rosterToken',repeat('c',64),2,'8002',same_checked);
   assert public.record_admin_competition_handover_clearance(2,pg_temp.actor_id(),pg_temp.session_id(),current_setting('fixture.event_2'),'8002',same_checked);
 end $$;
 reset role;
 do $$begin
-  assert (select roster is null and roster_token is null from private.event_competition_handover_clearances where event_id=2);
-  assert (select roster is not null and roster_token=current_setting('fixture.roster') from private.event_competition_handover_clearances where event_id=1);
+  assert (select roster is null and roster_token is null and roster_export_digest is null
+    from private.event_competition_handover_clearances where event_id=2);
+  assert (select roster is not null and roster_token=current_setting('fixture.roster') and roster_export_digest=repeat('b',64)
+    from private.event_competition_handover_clearances where event_id=1);
   assert not exists(select from private.event_competition_handovers where event_id=1);
 end $$;
 
@@ -264,7 +322,7 @@ select dblink_exec('handover_roster_writer','begin');
 select dblink_exec('handover_roster_writer',$$update public.event_registrations set partner_name='Competing update'
   where id='b0000000-0000-4000-8000-000000000001'$$);
 set role authenticated;
-select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.confirm_export(repeat('b',64))$q$,'40001');
 reset role;
 select dblink_exec('handover_roster_writer','rollback');
 select dblink_disconnect('handover_roster_writer');
@@ -273,17 +331,32 @@ set role authenticated;
 do $$declare receipt jsonb;
 begin
   assert public.confirm_admin_event_competition_handover(2,current_setting('fixture.event_2'))->>'state'='complete';
-  receipt:=public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'));
+  receipt:=pg_temp.confirm_export(repeat('b',64));
   assert receipt->>'state'='complete' and receipt->>'providerId'='8001';
-  assert public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))=receipt;
+  assert not receipt ?| array['roster_export_digest','roster_export_token'];
+  assert not receipt::text like '%'||repeat('b',64)||'%';
+  assert pg_temp.confirm_export(repeat('b',64))=receipt;
 end $$;
+select pg_temp.expect_error($q$select public.confirm_admin_event_competition_handover(1,current_setting('fixture.event_1'))$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.confirm_export(repeat('b',64),repeat('f',64))$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.confirm_export(repeat('c',64))$q$,'40001');
 reset role;
 set role service_role;
-do $$begin assert pg_temp.record_clearance(pg_temp.roster(),current_setting('fixture.roster')); end $$;
+do $$begin
+  assert pg_temp.record_clearance(pg_temp.roster(),current_setting('fixture.roster'));
+  assert pg_temp.record_export(pg_temp.roster(),current_setting('fixture.roster'),repeat('b',64));
+end $$;
+select pg_temp.expect_error($q$select pg_temp.record_export(pg_temp.roster(),current_setting('fixture.roster'),repeat('c',64))$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.record_export(pg_temp.roster(),repeat('f',64),repeat('b',64))$q$,'40001');
 reset role;
 
 do $$begin
   assert (select rankedin_id is null and rankedin_url is null from public.calendar where id=1);
+  assert (select roster_export_digest=repeat('b',64) from private.event_competition_handovers where event_id=1);
+  assert (select roster_export_token=pg_temp.export_token(current_setting('fixture.roster'),repeat('b',64))
+    from private.event_competition_handovers where event_id=1);
+  assert (select roster_export_digest is null from private.event_competition_handovers where event_id=2);
+  assert (select roster_export_digest is null from private.event_competition_handovers where event_id=31);
   assert (select to_jsonb(c)-array['rankedin_id','rankedin_url'] from public.calendar c where id=1)=(select data from original_event);
   assert not exists(select from private.event_competition_handover_clearances where event_id in (1,2));
   assert not exists((select * from public.event_registrations except select * from original_registrations)

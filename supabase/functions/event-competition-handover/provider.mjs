@@ -8,6 +8,7 @@ const maxGuestProfiles = 48;
 const requestConcurrency = 4;
 const checkTimeoutMs = 16_000;
 const identityTimeoutMs = 7_000;
+const rosterCountKeys = ['TotalCount', 'totalCount'];
 
 class EvidenceIssue extends Error {
   constructor(reason, state = 'unavailable') {
@@ -136,11 +137,19 @@ async function readTournamentContext(get, providerId) {
   return { summary, standings };
 }
 
-function rosterScope(summary, standings) {
+function rosterScope(summary, standings, matchExportNames = false) {
   const classes = identifiedRows(summary.Classes, maxDivisions);
   const divisions = identifiedRows(standings.Classes, maxDivisions);
   sameScope(classes, divisions);
   if (!divisions.size || [...divisions.values()].some(row => !Number.isInteger(row.ParticipantsType))) incomplete();
+  if (matchExportNames) {
+    const names = new Set();
+    for (const [id, division] of divisions) {
+      const name = rosterClassName(division.Name);
+      if (!name || names.has(name) || rosterClassName(classes.get(id).Name) !== name) block('export_mismatch');
+      names.add(name);
+    }
+  }
   return divisions;
 }
 
@@ -150,7 +159,7 @@ function reportedPeople(summary) {
   return people;
 }
 
-async function readMetadata(get, providerId, allowRegisteredRoster) {
+async function readMetadata(get, providerId, allowRegisteredRoster, matchExportNames) {
   const { summary, standings } = await readTournamentContext(get, providerId);
   if (flag(standings.IsFinished)) block('results_exist');
   if (flag(standings.IsActive)) block('source_started');
@@ -158,7 +167,7 @@ async function readMetadata(get, providerId, allowRegisteredRoster) {
   if (start <= Date.now()) block('source_started');
   const people = reportedPeople(summary);
   if (people > 0 && allowRegisteredRoster !== true) block('external_entries');
-  const divisions = rosterScope(summary, standings);
+  const divisions = rosterScope(summary, standings, matchExportNames);
   const rankings = identifiedRows(standings.Rankings, maxResultFeeds);
   sameScope(rankings, identifiedRows(summary.Rankings, maxResultFeeds));
   if (divisions.size * Math.max(1, rankings.size) > maxResultFeeds) incomplete();
@@ -228,30 +237,38 @@ async function checkResultFeeds(get, providerId, divisions, rankings, { emptyRos
   }
 }
 
-async function checkRosterClassScope(get, providerId, divisions) {
+async function checkRosterClassScope(get, providerId, divisions, matchExportNames) {
   const rosterClasses = identifiedRows(await get('GetPlayersTabAsync', { id: providerId, language: 'en' }), maxDivisions);
   sameScope(divisions, rosterClasses);
   for (const [classId, division] of divisions) {
     verifyScope(division, providerId, classId);
     verifyScope(rosterClasses.get(classId), providerId, classId);
+    if (matchExportNames && rosterClassName(division.Name) !== rosterClassName(rosterClasses.get(classId).Name)) {
+      block('export_mismatch');
+    }
   }
 }
 
 /** Confirm public evidence for an exact tournament, with the provider read again at handover. */
-export async function readRankedinHandoverEvidence(providerId, { fetcher = fetch, signal, allowRegisteredRoster = false } = {}) {
+export async function readRankedinHandoverEvidence(providerId, {
+  fetcher = fetch, signal, allowRegisteredRoster = false, rosterExport,
+} = {}) {
   const receipt = (state, reason, id = providerId) => ({ state, reason, providerId: id, checkedAt: new Date().toISOString() });
   if (typeof providerId !== 'string' || !exactId(providerId)) return receipt('unavailable', 'identity_unverified', null);
 
   try {
+    const exportMembership = readExportMembership(rosterExport);
+    const matchExportNames = exportMembership !== null;
     const roster = await withRankedinSource(fetcher, signal, async get => {
-      const { divisions, rankings, start, people } = await readMetadata(get, providerId, allowRegisteredRoster);
+      const { divisions, rankings, start, people } = await readMetadata(get, providerId, allowRegisteredRoster, matchExportNames);
       await readPublicationState(get, providerId, divisions);
-      await checkRosterClassScope(get, providerId, divisions);
+      await checkRosterClassScope(get, providerId, divisions, matchExportNames);
       const populated = people > 0;
-      const expectedRoster = populated ? await readExactPopulatedRoster(get, providerId, divisions, people) : null;
+      if (!populated && exportMembership) block('export_mismatch');
+      const expectedRoster = populated ? await readExactPopulatedRoster(get, providerId, divisions, people, exportMembership) : null;
       await checkResultFeeds(get, providerId, divisions, rankings, { emptyRoster: !populated });
       const guestProofs = populated ? await verifyPopulatedGuests(get, providerId, expectedRoster) : null;
-      const final = await readMetadata(get, providerId, allowRegisteredRoster);
+      const final = await readMetadata(get, providerId, allowRegisteredRoster, matchExportNames);
       sameScope(divisions, final.divisions);
       sameScope(rankings, final.rankings);
       if (final.people !== people) block('external_entries');
@@ -259,8 +276,8 @@ export async function readRankedinHandoverEvidence(providerId, { fetcher = fetch
         incomplete();
       }
       if (populated) {
-        await checkRosterClassScope(get, providerId, final.divisions);
-        const finalRoster = await readExactPopulatedRoster(get, providerId, final.divisions, people);
+        await checkRosterClassScope(get, providerId, final.divisions, matchExportNames);
+        const finalRoster = await readExactPopulatedRoster(get, providerId, final.divisions, people, exportMembership);
         if (populatedRosterFingerprint(providerId, finalRoster) !== populatedRosterFingerprint(providerId, expectedRoster)) {
           block('external_entries');
         }
@@ -337,7 +354,7 @@ function normalizedRosterRow(source, providerId, classId) {
 }
 
 function optionalRosterCount(payload) {
-  const raw = ['TotalCount', 'totalCount'].filter(key => Object.hasOwn(payload, key)).map(key => payload[key]);
+  const raw = rosterCountKeys.filter(key => Object.hasOwn(payload, key)).map(key => payload[key]);
   const counts = raw.map(value => typeof value === 'string' && /^(?:0|[1-9]\d*)$/.test(value) ? Number(value) : value);
   return counts.length && counts.every(value => Number.isSafeInteger(value) && value >= 0 && value === counts[0]) ? counts[0] : null;
 }
@@ -359,9 +376,31 @@ function flagDuplicates(rows) {
   });
 }
 
+function rosterClassName(value) {
+  const name = typeof value === 'string' && !/[\p{Cc}\p{Cf}]/u.test(value) ? value.trim().normalize('NFC') : '';
+  return name && name.length <= 160 ? name : null;
+}
+
 function rosterLabel(value, classId) {
-  const name = typeof value === 'string' && !/[\p{Cc}\p{Cf}]/u.test(value) ? value.trim() : '';
-  return name && name.length <= 160 ? name : `Division #${classId}`;
+  return rosterClassName(value) ?? `Division #${classId}`;
+}
+
+function readExportMembership(value) {
+  if (value == null) return null;
+  if (!Array.isArray(value.classes) || !value.classes.length || value.classes.length > maxDivisions) block('export_mismatch');
+  const membership = new Map();
+  let playerRows = 0;
+  for (const item of value.classes) {
+    const name = rosterClassName(item?.name);
+    if (!name || membership.has(name) || !Array.isArray(item.players) || !item.players.length) block('export_mismatch');
+    playerRows += item.players.length;
+    if (playerRows > 2 * maxRosterRows) block('export_mismatch');
+    const players = new Set(item.players);
+    if (players.size !== item.players.length || [...players].some(id => typeof id !== 'string'
+      || (publicPlayerId(id) ?? guestPlayerId(id)) !== id)) block('export_mismatch');
+    membership.set(name, players);
+  }
+  return membership;
 }
 
 function normalizedRosterDivision(roster, providerId, classId, name) {
@@ -382,15 +421,19 @@ function normalizedRosterDivision(roster, providerId, classId, name) {
   }
   const rows = flagDuplicates(first.length ? first : second ?? first);
   const reportedRows = optionalRosterCount(roster);
+  const countAgrees = rosterCountKeys.every(key => !Object.hasOwn(roster, key)) || reportedRows === rows.length;
   const classAcceptsIdentities = !hiddenRosterRecord(roster)
     && roster.HasNotConfirmedParticipants === false && roster.HasInvalidLicenseParticipants === false
     && !(first.length && second?.length);
-  const pagingClear = ['HasMore', 'hasMore', 'HasNextPage', 'hasNextPage'].every(key => !Object.hasOwn(roster, key) || roster[key] === false);
+  const pagingClear = ['HasMore', 'hasMore', 'HasNextPage', 'hasNextPage', 'IsTruncated', 'isTruncated', 'IsPartial', 'isPartial']
+    .every(key => !Object.hasOwn(roster, key) || roster[key] === false)
+    && ['IsComplete', 'isComplete'].every(key => !Object.hasOwn(roster, key) || roster[key] === true);
   const complete = reportedRows === rows.length && pagingClear
     && roster.HasNotConfirmedParticipants === false && roster.HasInvalidLicenseParticipants === false;
-  const classAcceptsGuests = classAcceptsIdentities && pagingClear && (reportedRows === null || reportedRows === rows.length)
+  const classAcceptsGuests = classAcceptsIdentities && pagingClear && countAgrees
     && rows.every(row => row.issue !== 'invalid_row');
-  return { complete, classAcceptsIdentities, classAcceptsGuests, division: { providerClassId: classId, name, reportedRows, rows } };
+  return { complete, classAcceptsIdentities, classAcceptsGuests, countAgrees, pagingClear,
+    division: { providerClassId: classId, name, reportedRows, rows } };
 }
 
 async function readRosterContext(get, providerId) {
@@ -637,9 +680,10 @@ async function sha256Hex(value) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function exactPopulatedClass(roster, providerId, classId) {
+function exactPopulatedClass(roster, providerId, classId, exportedPlayers) {
   const snapshot = normalizedRosterDivision(roster, providerId, classId, '');
-  if (!snapshot.complete || !snapshot.classAcceptsIdentities) block('external_entries');
+  if (!snapshot.classAcceptsIdentities || !snapshot.countAgrees || !snapshot.pagingClear
+      || (!snapshot.complete && exportedPlayers === null)) block('external_entries');
   const guests = new Map(guestDivisionSlots(snapshot).map(entry => [entry.row, entry]));
   const sourceRows = snapshot.division.rows.map(row => {
     const guest = guests.get(row) ?? null;
@@ -649,7 +693,12 @@ function exactPopulatedClass(roster, providerId, classId) {
     }
     return { entryId: row.providerEntryId, players: [row.playerA, row.playerB], internalIds: row.internalIds, guest };
   });
-  return { classId, totalEntries: snapshot.division.reportedRows, sourceRows };
+  if (exportedPlayers !== null) {
+    const livePlayers = sourceRows.flatMap(({ players, guest }) => players.map(id => id ?? guest?.guestId));
+    if (livePlayers.length !== exportedPlayers.size || new Set(livePlayers).size !== exportedPlayers.size
+        || livePlayers.some(id => !exportedPlayers.has(id))) block('export_mismatch');
+  }
+  return { classId, totalEntries: sourceRows.length, sourceRows };
 }
 
 function requireConsistentPeople(classes, totalPeople) {
@@ -675,14 +724,24 @@ function requireConsistentPeople(classes, totalPeople) {
   if (people.size !== totalPeople) block('external_entries');
 }
 
-async function readExactPopulatedRoster(get, providerId, divisions, totalPeople) {
+async function readExactPopulatedRoster(get, providerId, divisions, totalPeople, exportMembership) {
+  if (exportMembership) {
+    const knownNames = new Set([...divisions.values()].map(division => rosterClassName(division.Name)));
+    const exportedPeople = new Set();
+    for (const [name, players] of exportMembership) {
+      if (!knownNames.has(name)) block('export_mismatch');
+      for (const id of players) exportedPeople.add(id);
+    }
+    if (exportedPeople.size !== totalPeople) block('export_mismatch');
+  }
   const entries = [...divisions];
   const classes = [];
   let rowCount = 0;
   for (let index = 0; index < entries.length; index += requestConcurrency) {
     const batch = await Promise.all(entries.slice(index, index + requestConcurrency).map(async ([classId, division]) => {
       const roster = await readClassRosterFeed(get, providerId, classId, division);
-      return exactPopulatedClass(roster, providerId, classId);
+      const exportedPlayers = exportMembership ? exportMembership.get(rosterClassName(division.Name)) ?? new Set() : null;
+      return exactPopulatedClass(roster, providerId, classId, exportedPlayers);
     }));
     rowCount += batch.reduce((count, item) => count + item.totalEntries, 0);
     if (rowCount > maxRosterRows) block('external_entries');

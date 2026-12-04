@@ -18,6 +18,11 @@
 .ap-secondary.cw-handover-link { max-width: 100%; white-space: normal; }
 .cw-handover-link span { overflow-wrap: anywhere; }
 .cw-handover-link svg { flex-shrink: 0; }
+.cw-division.cw-roster-export { display: grid; gap: 12px; min-width: 0; margin: 0; }
+.cw-roster-export h3 { margin: 0; font-size: 16px; }
+.cw-roster-export input[type=file] { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; font: inherit; }
+.ap-payment-dialog .cw-roster-export-attestation { display: flex; align-items: flex-start; gap: 8px; }
+.cw-roster-export-attestation input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--ap-green, #567322); }
 
 .ap-draw-announcements { display: grid; gap: 12px; }
 .ap-draw-announcements h3 { margin: 0; }

@@ -9,6 +9,11 @@ const providerUrl = 'https://www.rankedin.com/en/tournament/' + providerId;
 const reviewToken = 'd'.repeat(64);
 const initialRosterToken = 'a'.repeat(64);
 const refreshedRosterToken = 'b'.repeat(64);
+const exportDigest = 'e'.repeat(64);
+const rosterExport = { classes: [{ name: 'Open Doubles', players: ['R000000001', 'F000000002'] }] };
+const exportCsv = 'Id,SPIN,Name,Class,TeamId,TeamName,EntryDate,EntryInfo,PaymentDate,PaymentInfo\n'
+  + 'R000000001,,Fixture Name,Open Doubles,1,Fixture team,2099-09-01,,,Private ledger\n'
+  + 'F000000002,,Other Fixture Name,Open Doubles,1,Fixture team,2099-09-01,,,Private ledger\n';
 const guestLinkToken = '10000000-0000-4000-8000-000000000152';
 const guestRevokeToken = '10000000-0000-4000-8000-000000000153';
 
@@ -116,12 +121,23 @@ const fixture = `
         if(window.mode==='mirrored')return {data:receipt({sourceCheck:window.mirrorReady
           ? {...source('clear'),roster:{pairs:16,reviewedGuests:7,rosterToken:currentRosterToken()}}
           : source('blocked','roster_mismatch')})};
+        if(window.mode==='export'){
+          if(!body.rosterExport)return {data:receipt({sourceCheck:source('blocked','external_entries')})};
+          if(JSON.stringify(body.rosterExport)!==JSON.stringify(${JSON.stringify(rosterExport)}))throw Error('Export retained unrelated CSV fields');
+          if(window.holdExport)await new Promise(resolve=>{window.releaseExportCheck=resolve;});
+          return {data:receipt({sourceCheck:window.exportMatches
+            ? {...source('clear'),roster:{pairs:1,reviewedGuests:1,rosterToken:'${initialRosterToken}',
+              ...(window.omitExportDigest ? {} : {exportDigest:'${exportDigest}'})}}
+            : source('blocked',window.exportRosterMismatch?'roster_mismatch':'export_mismatch')})};
+        }
         return {data:receipt({sourceCheck:source('clear')})};
       }
       if(body.action==='confirm'){
         if(body.reviewToken!=='${reviewToken}')throw Error('The request escaped its exact review');
         if(window.mode==='mirrored'&&body.rosterToken!==currentRosterToken())return {error:{context:{status:409}}};
-        if(window.mode!=='mirrored'&&body.rosterToken!==undefined)throw Error('An empty roster handover sent an unexpected proof');
+        if(window.mode==='export'&&(body.rosterToken!=='${initialRosterToken}'
+          ||JSON.stringify(body.rosterExport)!==JSON.stringify(${JSON.stringify(rosterExport)})))throw Error('Export confirmation lost its exact review');
+        if(!['mirrored','export'].includes(window.mode)&&body.rosterToken!==undefined)throw Error('An empty roster handover sent an unexpected proof');
         if(window.stale)return {error:{context:{status:409}}};
         if(window.enteredSinceReview)return {data:receipt({sourceCheck:source('blocked','external_entries')})};
         if(window.foreignReceipt)return {data:receipt({state:'complete',providerId:'102',reviewToken:null,handedOverAt:'2026-12-03T06:00:00Z'})};
@@ -154,6 +170,18 @@ const calls = (page, method) => page.evaluate(method => window.calls.filter(([na
 const reviewCall = 'edge-review';
 const confirmCall = 'edge-confirm';
 const historyCall = 'review_admin_event_competition_handover';
+const uploadSelector = '.cw-roster-export input[type=file]';
+const attestationSelector = '.cw-roster-export input[type=checkbox]';
+
+async function chooseRosterCsv(page, csv) {
+  await page.$eval(uploadSelector, (input, content) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([content], 'fixture-players.csv', { type: 'text/csv' }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, csv);
+  await wait(page, '.cw-roster-export [role=status]', '2 player entries in 1 class');
+}
 
 test('Calendar competition handover uses an exact reviewed source', async t => {
   const bundle = await build({
@@ -290,6 +318,60 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     assert.equal(await page.$('dialog.ap-payment-dialog'), null);
     assert.deepEqual(await calls(page, 'edge-roster'), [{ action: 'roster', eventId: '101' }]);
     assert.deepEqual(await calls(page, confirmCall), [{ action: 'confirm', eventId: '101', reviewToken }]);
+  }));
+
+  await t.test('checks an attested players export at phone width and confirms only its reviewed class memberships', () => withPage('export', 320, async page => {
+    await click(page, 'Review move to 4M');
+    await wait(page, '.ap-payment-dialog', 'Check a RankedIn players export');
+    await chooseRosterCsv(page, exportCsv);
+    assert.equal(await page.$eval(uploadSelector, input => input.files.length), 1);
+    assert.equal(await page.$eval('.cw-roster-export button', button => button.disabled), true);
+    await page.click(attestationSelector);
+    await click(page, 'Check export');
+    await wait(page, '.ap-payment-dialog', 'The export does not match the current RankedIn players in each class.');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    await chooseRosterCsv(page, exportCsv);
+    assert.equal(await page.$eval(attestationSelector, input => input.checked), false);
+    await page.evaluate(() => { window.exportRosterMismatch = true; });
+    await page.click(attestationSelector);
+    await click(page, 'Check export');
+    await wait(page, '.ap-payment-dialog', 'matching 4M pair or a reviewed guest link');
+    assert.ok(await page.$(uploadSelector));
+    await page.evaluate(() => { window.exportMatches = true; });
+    await click(page, 'Check export');
+    await wait(page, '.ap-payment-dialog', '1 RankedIn pair verified in 4M');
+    await wait(page, '.ap-payment-dialog', '4M verified the players list export against RankedIn’s current roster in every class.');
+    assert.equal(await page.$eval('.ap-payment-dialog', node => node.scrollWidth <= node.clientWidth), true);
+    assert.equal(await page.$(uploadSelector), null);
+    await click(page, 'Confirm move to 4M');
+    await page.waitForFunction(() => typeof window.finishHandover === 'function');
+    await page.evaluate(() => window.finishHandover());
+    await wait(page, '.ap-payment-dialog [role=status]', 'results now run from 4M');
+    assert.deepEqual(await calls(page, reviewCall), [{ action: 'review', eventId: '101' },
+      ...Array.from({ length: 3 }, () => ({ action: 'review', eventId: '101', rosterExport }))]);
+    assert.deepEqual(await calls(page, confirmCall), [{ action: 'confirm', eventId: '101', reviewToken,
+      rosterToken: initialRosterToken, rosterExport }]);
+  }));
+
+  await t.test('ignores an old export review after closing and requires the server’s exact export receipt', () => withPage('export', 430, async page => {
+    await click(page, 'Review move to 4M');
+    await wait(page, '.ap-payment-dialog', 'Check a RankedIn players export');
+    await chooseRosterCsv(page, exportCsv);
+    await page.evaluate(() => { window.exportMatches = true; window.holdExport = true; });
+    await page.click(attestationSelector);
+    await click(page, 'Check export');
+    await page.waitForFunction(() => typeof window.releaseExportCheck === 'function');
+    await click(page, 'Back to source');
+    await click(page, 'Review move to 4M');
+    await wait(page, '.ap-payment-dialog', 'Check a RankedIn players export');
+    await page.evaluate(() => { window.releaseExportCheck(); window.holdExport = false; window.omitExportDigest = true; });
+    assert.equal(await page.$(attestationSelector), null);
+    await chooseRosterCsv(page, exportCsv);
+    await page.click(attestationSelector);
+    await click(page, 'Check export');
+    await wait(page, '.ap-payment-dialog [role=alert]', 'did not confirm this exact event handover');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    assert.deepEqual(await calls(page, confirmCall), []);
   }));
 
   await t.test('checks a populated roster with reviewed guests and requires its exact review again after a change', () => withPage('mirrored', 320, async page => {

@@ -4,18 +4,19 @@ import { readRankedinHandoverEvidence, readRankedinHandoverGuestEvidence } from 
 
 const providerId = '76918';
 const classIds = ['183267', '183268'];
+const classNames = ["Men's Open", "Men's Advanced"];
 const rankingIds = ['15809', '15810'];
 const fixtures = {
   GetInfoAsync: { TournamentSidebarModel: {
     TournamentId: Number(providerId), StartDate: '2099-12-07T06:00:00', TotalUniquePersonsInTournament: 0,
-    Classes: classIds.map(Id => ({ Id: Number(Id), MatchType: 0 })),
+    Classes: classIds.map((Id, i) => ({ Id: Number(Id), Name: classNames[i], MatchType: 0 })),
     Rankings: rankingIds.map(Id => ({ Id: Number(Id), IsApproved: false })),
   } },
   GetStandingsAsync: { TournamentId: Number(providerId), IsActive: false, IsFinished: false,
-    Classes: classIds.map(Id => ({ Id: Number(Id), ParticipantsType: 4 })), Rankings: rankingIds.map(Id => ({ Id: Number(Id) })) },
+    Classes: classIds.map((Id, i) => ({ Id: Number(Id), Name: classNames[i], ParticipantsType: 4 })), Rankings: rankingIds.map(Id => ({ Id: Number(Id) })) },
   GetClassesAndDrawNamesAsync: classIds.map(Id => ({ Id: Number(Id), IsPublished: false, ShowDraws: false, TournamentDraws: [] })),
   GetMatchesSectionAsync: { Matches: [], AreMatchesPublished: false, IsSchedulePublished: false, AnyLineUpPublication: false },
-  GetPlayersTabAsync: classIds.map(Id => ({ Id: Number(Id) })),
+  GetPlayersTabAsync: classIds.map((Id, i) => ({ Id: Number(Id), Name: classNames[i] })),
   GetPlayersForClassAsync: { ParticipantType: 4, Participants: [], Teams: [], HasRating: false,
     HasNotConfirmedParticipants: false, HasInvalidLicenseParticipants: false },
   GetResultsAsync: { CanEdit: false, RatingId: null, AgeGroup: 0, Data: [], StartDate: '0001-01-01T00:00:00' },
@@ -203,6 +204,141 @@ const officialProfiles = {
   [alice]: { IsFake: false, Id: 211, Header: { PlayerId: 211, RankedinId: alice } },
   [guest]: { IsFake: true, Id: 230, Header: { PlayerId: 0, RankedinId: guest } },
 };
+
+const rosterExport = { classes: [
+  { name: classNames[1], players: [carol, alice] },
+  { name: classNames[0], players: [bob, alice] },
+] };
+
+function withoutClassCounts(route, _query, data) {
+  if (route === 'GetPlayersForClassAsync') delete data.TotalCount;
+  return Response.json(data);
+}
+
+test('uses the exact exported membership of each class when public RankedIn exposes no class totals', async () => {
+  const { fetcher, calls } = populatedProvider({ transform: withoutClassCounts });
+  const report = await readRankedinHandoverEvidence(providerId, { fetcher, allowRegisteredRoster: true, rosterExport });
+  assert.equal(report.state, 'clear');
+  assert.deepEqual(report.roster, { totalPeople: 3, classes: [
+    { classId: open, totalEntries: 1, entries: [{ entryId: openEntry, players: [alice, bob], guestProof: null, guestIdentity: null }] },
+    { classId: advanced, totalEntries: 1, entries: [{ entryId: advancedEntry, players: [alice, carol], guestProof: null, guestIdentity: null }] },
+  ] });
+  assert.deepEqual(calls.filter(([route]) => route === 'GetPlayersForClassAsync').map(([, params]) => params.tournamentClassId),
+    [open, advanced, open, advanced]);
+  assert.doesNotMatch(JSON.stringify(report), /Men's|fixture@invalid/);
+});
+
+test('checks the uploaded classes even if RankedIn publishes complete counts for both classes', async () => {
+  const { fetcher } = populatedProvider();
+  const options = { allowRegisteredRoster: true, fetcher };
+  const correct = await readRankedinHandoverEvidence(providerId, { ...options, rosterExport });
+  assert.equal(correct.state, 'clear');
+  const invalidExports = [
+    // The same tournament-wide identities in different classes cannot prove a roster.
+    { classes: rosterExport.classes.map(({ name, players }, i) => ({ name: classNames[i], players })) },
+    { classes: [...rosterExport.classes, { name: 'Unknown class', players: [alice, bob] }] },
+    { classes: [...rosterExport.classes, rosterExport.classes[0]] },
+    { classes: [{ name: classNames[0], players: [alice, bob, bob] }] },
+    { classes: [{ name: classNames[0], players: [alice, 'R000000000'] }] },
+    { classes: [{ name: classNames[0], players: [alice, 'r000000022'] }] },
+    { classes: [] },
+  ];
+  for (const upload of invalidExports) {
+    const result = await readRankedinHandoverEvidence(providerId, { ...options, rosterExport: upload });
+    assert.equal(result.state, 'blocked');
+    assert.equal(result.reason, 'export_mismatch');
+    assert.equal(result.roster, undefined);
+  }
+  const empty = await readRankedinHandoverEvidence(providerId,
+    { ...options, rosterExport, fetcher: provider().fetcher });
+  assert.equal(empty.state, 'blocked');
+  assert.equal(empty.reason, 'export_mismatch');
+});
+
+test('requires every populated class even if missing memberships are all repeated in another class', async () => {
+  const { fetcher } = populatedProvider({ rowsByClass: {
+    [open]: [pair(openEntry, side(alice, 211), side(bob, 212))],
+    [advanced]: [pair(advancedEntry, side(alice, 211), side(bob, 212))],
+  }, totalPeople: 2, transform: withoutClassCounts });
+  const report = await readRankedinHandoverEvidence(providerId, {
+    allowRegisteredRoster: true, fetcher, rosterExport: { classes: [rosterExport.classes[1]] },
+  });
+  assert.equal(report.state, 'blocked');
+  assert.equal(report.reason, 'export_mismatch');
+  assert.equal(report.roster, undefined);
+});
+
+test('requires exact and unambiguous class names from all public RankedIn class lists', async () => {
+  for (const changes of [
+    { GetInfoAsync: data => { data.TournamentSidebarModel.Classes[1].Name = 'Different class'; } },
+    { GetStandingsAsync: data => { delete data.Classes[1].Name; } },
+    { GetPlayersTabAsync: data => { data[1].Name = 'Other class'; } },
+    {
+      GetInfoAsync: data => { data.TournamentSidebarModel.Classes[1].Name = classNames[0]; },
+      GetStandingsAsync: data => { data.Classes[1].Name = classNames[0]; },
+      GetPlayersTabAsync: data => { data[1].Name = classNames[0]; },
+    },
+  ]) {
+    const { fetcher } = populatedProvider({ transform: (route, query, data) => {
+      changes[route]?.(data);
+      return withoutClassCounts(route, query, data);
+    } });
+    const result = await readRankedinHandoverEvidence(providerId, { allowRegisteredRoster: true, fetcher, rosterExport });
+    assert.equal(result.reason, 'export_mismatch');
+    assert.equal(result.roster, undefined);
+  }
+});
+
+test('an export cannot override a malformed count, hidden roster or truncated page', async () => {
+  for (const fields of [
+    { TotalCount: 0 }, { totalCount: 2 }, { TotalCount: '01' }, { TotalCount: null }, { HasMore: null }, { HasNextPage: true },
+    { IsTruncated: true }, { IsComplete: false }, { IsVisible: false }, { HasNotConfirmedParticipants: true },
+  ]) {
+    const { fetcher } = populatedProvider({ transform: (route, _query, data) => Response.json(route === 'GetPlayersForClassAsync'
+      ? { ...data, ...fields } : data) });
+    const result = await readRankedinHandoverEvidence(providerId, { allowRegisteredRoster: true, fetcher, rosterExport });
+    assert.equal(result.state, 'blocked');
+    assert.equal(result.reason, 'external_entries');
+    assert.equal(result.roster, undefined);
+  }
+});
+
+test('matches a guest from the export only with fresh guest profile evidence and verifies an omitted empty class', async () => {
+  const exportWithGuest = { classes: [{ name: classNames[0], players: [guest, alice] }] };
+  const options = { allowRegisteredRoster: true, rosterExport: exportWithGuest };
+  const source = { rowsByClass: guestPairs, totalPeople: 2, transform: withoutClassCounts };
+  const verified = populatedProvider({ ...source, profiles: officialProfiles });
+  const result = await readRankedinHandoverEvidence(providerId, { ...options, fetcher: verified.fetcher });
+  assert.equal(result.state, 'clear');
+  assert.deepEqual(result.roster.classes[1], { classId: advanced, totalEntries: 0, entries: [] });
+  assert.match(result.roster.classes[0].entries[0].guestIdentity, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(result), /F000000030/);
+  assert.deepEqual(verified.reads, [alice, guest]);
+  const denied = await readRankedinHandoverEvidence(providerId,
+    { ...options, fetcher: populatedProvider(source).fetcher });
+  assert.equal(denied.state, 'unavailable');
+  assert.equal(denied.reason, 'source_unavailable');
+  assert.equal(denied.roster, undefined);
+});
+
+test('checks the exact doubles pairings again even when all exported class members still match', async () => {
+  const { fetcher } = populatedProvider({ rowsByClass: {
+    [open]: [pair(openEntry, side(alice, 211), side(bob, 212)), pair('33', side(carol, 213), side(dan, 214))],
+    [advanced]: [],
+  }, totalPeople: 4, transform: (route, query, data, calls) => {
+    if (route === 'GetPlayersForClassAsync' && query.tournamentClassId === open
+        && calls.filter(([name, prior]) => name === route && prior.tournamentClassId === open).length === 2) {
+      data.Participants = [pair(openEntry, side(alice, 211), side(carol, 213)), pair('33', side(bob, 212), side(dan, 214))];
+    }
+    return withoutClassCounts(route, query, data);
+  } });
+  const result = await readRankedinHandoverEvidence(providerId, {
+    allowRegisteredRoster: true, fetcher, rosterExport: { classes: [{ name: classNames[0], players: [alice, bob, carol, dan] }] },
+  });
+  assert.equal(result.state, 'blocked');
+  assert.equal(result.reason, 'external_entries');
+  assert.equal(result.roster, undefined);
+});
 
 test('retains the guest slot orientation and the exact same proof as dedicated owner review', async () => {
   const { fetcher, reads } = populatedProvider({ rowsByClass: guestPairs, totalPeople: 2, profiles: officialProfiles });
