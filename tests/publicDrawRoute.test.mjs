@@ -190,10 +190,23 @@ test('featured Calendar links to the exact archived results without calling Rank
 
 test('featured Calendar skips hidden, protected, unapproved, and cancelled events before any read', async () => {
     const { client, calls } = fixture();
-    for (const fields of [{ is_visible: false }, { registration_access: 'code' }, { sanction_status: 'pending' }, { event_status: 'cancelled' }]) {
+    for (const fields of [{ is_visible: false }, { registration_access: 'code' }, { sanction_status: 'pending' },
+        { event_status: 'cancelled' }, { event_status: 'Canceled' }, { event_status: 'draft' }, { cancelled_at: '2026-12-04' }]) {
         assert.equal(await loadFeaturedEventDrawLink(client, { ...linkedEvent, ...fields }, () => assert.fail('unexpected RankedIn read')), null);
     }
     assert.equal(calls.length, 0);
+});
+
+test('featured actions use the correct underlying ID when a slug is numeric', async () => {
+    const numericSlug = { ...linkedEvent, slug: '777' };
+    const { client } = fixture();
+    assert.deepEqual(await loadFeaturedEventDrawLink(client, numericSlug, () => assert.fail('Unexpected provider read')), {
+        label: 'Results', href: '/native-draws/123?tab=results',
+    });
+    assert.deepEqual(await loadFeaturedEventDrawLink(client, { ...numericSlug, is_manual: false }, id => {
+        assert.equal(id, linkedEvent.rankedin_id);
+        return [{ IsPublished: true, TournamentDraws: [{}] }];
+    }), { label: 'Draws', href: `/draws/${linkedEvent.rankedin_id}` });
 });
 
 

@@ -4,15 +4,24 @@ import { clubLeagueCalendarScope, isRankedinClubLeague, readPublicClubLeagueRoun
 
 const published = ['published', 'in_progress', 'completed'];
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const isNumericReference = reference => /^\d+$/.test(reference);
 const positiveId = /^[1-9]\d{0,18}$/;
 const calendarId = value => typeof value === 'string' && positiveId.test(value)
     && (value.length < 19 || value <= '9223372036854775807');
 const calendarFields = '*,event_id_text:id::text';
 
-function withExactCalendarId(row) {
+export function withExactCalendarId(row) {
     if (!row) return null;
     const { event_id_text: exactId, ...event } = row;
     return calendarId(exactId) && !Number.isSafeInteger(event.id) ? { ...event, id: exactId } : event;
+}
+
+function isPublicDrawEvent(event) {
+    const status = String(event?.event_status ?? '').toLowerCase();
+    return event && event.is_visible !== false && event.cancelled_at == null
+        && !['draft', 'pending', 'private', 'withdrawn', 'cancelled', 'canceled'].includes(status)
+        && (!event.registration_access || event.registration_access === 'public')
+        && (!event.sanction_status || event.sanction_status === 'approved');
 }
 
 export async function loadPublicNativeDrawStatus(client, event) {
@@ -24,13 +33,13 @@ export async function loadPublicNativeDrawStatus(client, event) {
 }
 
 export function publicNativeDrawPath(event) {
-    return `/native-draws/${encodeURIComponent(event.slug || event.id)}`;
+    const slug = event.slug;
+    const reference = slug && !isNumericReference(slug) && !uuid.test(slug) ? slug : event.id;
+    return `/native-draws/${encodeURIComponent(reference)}`;
 }
 
 export async function loadFeaturedEventDrawLink(client, event, getTournamentClasses) {
-    if (event.is_visible === false || event.event_status === 'cancelled'
-        || (event.sanction_status && event.sanction_status !== 'approved')
-        || (event.registration_access && event.registration_access !== 'public')) return null;
+    if (!isPublicDrawEvent(event)) return null;
 
     if (isRankedinClubLeague(event)) {
         const scope = clubLeagueCalendarScope(event);
@@ -46,9 +55,9 @@ export async function loadFeaturedEventDrawLink(client, event, getTournamentClas
 
     const rankedinId = extractRankedinId(event.rankedin_id) || extractRankedinId(event.eventId) || extractRankedinId(event.rankedin_url);
     if (!rankedinId) return null;
+    const reference = encodeURIComponent(event.slug && !isNumericReference(event.slug) ? event.slug : rankedinId);
     const archive = await readArchivedRankedinPublication(client, event, rankedinId, 'summary');
     if (archive) {
-        const reference = encodeURIComponent(event.slug || rankedinId);
         return { label: archive.payload.hasResults ? 'Results' : 'Draws', href: `/${archive.payload.hasResults ? 'results' : 'draws'}/${reference}` };
     }
     const classes = await getTournamentClasses(rankedinId);
@@ -56,12 +65,11 @@ export async function loadFeaturedEventDrawLink(client, event, getTournamentClas
     const hasResults = publishedClasses.some(division => division.HasResults === true);
     const hasDraw = publishedClasses.some(division => Array.isArray(division.TournamentDraws) && division.TournamentDraws.length > 0);
     if (!hasResults && !hasDraw) return null;
-    const reference = encodeURIComponent(event.slug || rankedinId);
     return { label: hasResults ? 'Results' : 'Draws', href: `/${hasResults ? 'results' : 'draws'}/${reference}` };
 }
 
 export async function resolvePublicDrawRoute(client, reference, nativeRoute, preview = false) {
-    const numeric = /^\d+$/.test(reference);
+    const numeric = isNumericReference(reference);
     const providerReference = numeric && !nativeRoute;
     const column = providerReference ? 'rankedin_id' : nativeRoute && (numeric || uuid.test(reference)) ? 'id' : 'slug';
     const lookup = await client.from('calendar').select(calendarFields).eq(column, reference).maybeSingle();
@@ -77,11 +85,7 @@ export async function resolvePublicDrawRoute(client, reference, nativeRoute, pre
 
     if (nativeRoute) {
         if (!event || (numeric && String(event.id) !== reference)) return null;
-        const status = String(event.event_status ?? '').toLowerCase();
-        if (!preview && (event.is_visible === false || event.cancelled_at != null
-            || ['draft', 'pending', 'private', 'withdrawn', 'cancelled', 'canceled'].includes(status)
-            || (event.registration_access && event.registration_access !== 'public')
-            || (event.sanction_status && event.sanction_status !== 'approved'))) return null;
+        if (!preview && !isPublicDrawEvent(event)) return null;
         return { source: 'native', event };
     }
     if (isRankedinClubLeague(event)) return { source: 'clubleague', event };

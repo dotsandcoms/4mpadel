@@ -9,6 +9,7 @@ import { getYoutubeEmbedUrl } from '../utils/youtube';
 import { getEventImage, getDefaultEventBackground } from '../utils/imageUtils';
 import CommunityCtaBanner from './CommunityCtaBanner';
 import { fetchEventEntryCounts } from '../utils/calendarEvents';
+import { loadFeaturedEventDrawLink, withExactCalendarId } from '../utils/publicDrawRoute.js';
 import { loadRecentWinnerSources } from '../utils/recentWinnerSources';
 import {
     isCalendarEventFinished,
@@ -167,13 +168,6 @@ const FallbackImage = ({ src, alt, className, title }) => {
     );
 };
 
-const extractRankedinId = (url) => {
-    if (!url) return null;
-    // Matches /tournament/123, /clubleague/123, /draws/123, or just 123 at the end of a path
-    const match = url.match(/\/(?:tournament|clubleague|draws|results)\/(\d+)/) || url.match(/\/(\d+)(?:\/|$)/);
-    return match ? match[1] : null;
-};
-
 const formatTournamentDate = (startDate, endDate) => {
     if (!startDate) return null;
 
@@ -222,33 +216,24 @@ const renderBrollTitle = (title, tag) => {
 
 // VideoModal is now shared from ./VideoModal.jsx
 
-const TournamentCard = ({ index, title, label, date = null, image, linkPath, drawPath = null, isLive = false, youtubeUrl = null, livePlayers = null, nextMatch = null, onWatchLive = null, buttonLabel = "VIEW DETAILS", status = 'Gold', registeredPlayers = null, rankedinId = null, venue = null, organiserName = null, city = null }) => {
-    const navigate = useNavigate();
+function useFeaturedDrawLink(event) {
     const { getTournamentClasses } = useRankedin();
-    const [hasDraw, setHasDraw] = useState(false);
-    const [hasResults, setHasResults] = useState(false);
+    const [drawLink, setDrawLink] = useState(null);
 
     useEffect(() => {
-        const checkStatus = async () => {
-            const rId = rankedinId || extractRankedinId(drawPath) || extractRankedinId(linkPath);
-            if (rId) {
-                const classes = await getTournamentClasses(rId);
-                const drawAvailable = classes && classes.some(c =>
-                    c.IsPublished &&
-                    Array.isArray(c.TournamentDraws) &&
-                    c.TournamentDraws.length > 0
-                );
-                setHasDraw(drawAvailable);
+        if (!event) return;
+        let active = true;
+        loadFeaturedEventDrawLink(supabase, event, getTournamentClasses)
+            .then(action => { if (active) setDrawLink({ event, action }); })
+            .catch(() => { if (active) setDrawLink(null); });
+        return () => { active = false; };
+    }, [event, getTournamentClasses]);
 
-                const resultsAvailable = classes && classes.some(c =>
-                    c.IsPublished &&
-                    c.HasResults === true
-                );
-                setHasResults(resultsAvailable);
-            }
-        };
-        checkStatus();
-    }, [drawPath, linkPath, getTournamentClasses, rankedinId]);
+    return drawLink && drawLink.event === event ? drawLink.action : null;
+}
+
+const TournamentCard = ({ event, index, title, label, date = null, image, linkPath, isLive = false, buttonLabel = "VIEW DETAILS", status = 'Gold', registeredPlayers = null, venue = null, city = null }) => {
+    const drawLink = useFeaturedDrawLink(event);
 
     let tierColor = 'border-white/10';
     let badgeColor = 'bg-white/10 text-gray-400';
@@ -300,8 +285,7 @@ const TournamentCard = ({ index, title, label, date = null, image, linkPath, dra
             transition={{ delay: index * 0.1 }}
             className="h-full"
         >
-            <Link
-                to={linkPath}
+            <div
                 className={`group relative flex flex-row items-stretch h-full min-h-[140px] sm:min-h-[160px] bg-[#0a0a0a] rounded-[20px] sm:rounded-[24px] overflow-hidden border-2 ${tierColor} transition-all duration-500 hover:scale-[1.02] shadow-xl ${glowColor}`}
             >
                 {/* Poster Image Container */}
@@ -376,26 +360,28 @@ const TournamentCard = ({ index, title, label, date = null, image, linkPath, dra
                                         <span className="text-white font-bold text-[9px] sm:text-[10px]">{registeredPlayers}</span>
                                     </div>
                                 )}
-                                {drawPath && (hasDraw || hasResults) && (
+                                {drawLink && (
                                     <Link
-                                        to={drawPath}
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="flex items-center gap-1 text-[8px] sm:text-[9px] font-black text-white/50 hover:text-padel-green transition-colors uppercase tracking-widest border border-white/10 hover:border-padel-green/30 bg-white/5 px-2 py-0.5 rounded-full"
+                                        to={drawLink.href}
+                                        aria-label={`${drawLink.label} for ${title}`}
+                                        className="relative z-30 inline-flex min-h-6 items-center gap-1 text-[8px] sm:text-[9px] font-black text-white/50 hover:text-padel-green transition-colors uppercase tracking-widest border border-white/10 hover:border-padel-green/30 bg-white/5 px-2 py-0.5 rounded-full"
                                     >
                                         <GitBranch className="w-2.5 h-2.5 text-padel-green" />
-                                        <span>Draws</span>
+                                        <span>{drawLink.label}</span>
                                     </Link>
                                 )}
                             </div>
 
-                            <div className="flex items-center gap-1 text-padel-green font-black text-[9px] sm:text-[10px] uppercase tracking-widest group-hover:translate-x-1 transition-transform">
-                                <span>{buttonLabel}</span>
-                                <ArrowRight className="w-3 h-3" />
-                            </div>
+                            <Link to={linkPath} aria-label={`${buttonLabel} for ${title}`} className="after:absolute after:inset-0 after:z-20 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-padel-green">
+                                <span className="flex items-center gap-1 text-padel-green font-black text-[9px] sm:text-[10px] uppercase tracking-widest group-hover:translate-x-1 transition-transform">
+                                    <span>{buttonLabel}</span>
+                                    <ArrowRight className="w-3 h-3" />
+                                </span>
+                            </Link>
                         </div>
                     </div>
                 </div>
-            </Link>
+            </div>
         </motion.div>
     );
 };
@@ -533,9 +519,7 @@ const UpcomingEventListItem = ({ title, label, startDateStr, linkPath, status, v
 
 const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournaments, liveFeaturedTournaments, onWatchLive }) => {
     const navigate = useNavigate();
-    const { getTournamentClasses } = useRankedin();
-    const [hasDraw, setHasDraw] = useState(false);
-    const [hasResults, setHasResults] = useState(false);
+    const drawLink = useFeaturedDrawLink(liveFeaturedTournaments?.length === 1 ? liveFeaturedTournaments[0] : null);
     const scrollRef = useRef(null);
     const [canScrollLeft, setCanScrollLeft] = useState(false);
     const [canScrollRight, setCanScrollRight] = useState(true);
@@ -564,31 +548,6 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
             scrollRef.current.scrollTo({ left: scrollTo, behavior: 'smooth' });
         }
     };
-
-    useEffect(() => {
-        const checkStatus = async () => {
-            // Only check for single blocks (where data.linkPath or data.rankedin_url exists)
-            if (data.id !== 'recent-results' && !(data.id === 'upcoming-events' && featuredTournaments?.length > 1) && !(data.id === 'featured-live' && liveFeaturedTournaments?.length > 1)) {
-                const rId = data.rankedinId || extractRankedinId(data.rankedin_url) || extractRankedinId(data.linkPath);
-                if (rId) {
-                    const classes = await getTournamentClasses(rId);
-                    const drawAvailable = classes && classes.some(c =>
-                        c.IsPublished &&
-                        Array.isArray(c.TournamentDraws) &&
-                        c.TournamentDraws.length > 0
-                    );
-                    setHasDraw(drawAvailable);
-
-                    const resultsAvailable = classes && classes.some(c =>
-                        c.IsPublished &&
-                        c.HasResults === true
-                    );
-                    setHasResults(resultsAvailable);
-                }
-            }
-        };
-        checkStatus();
-    }, [data.rankedin_url, data.linkPath, data.id, data.rankedinId, featuredTournaments, getTournamentClasses]);
 
     useEffect(() => {
         const el = scrollRef.current;
@@ -795,19 +754,17 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
                             }`}
                     >
                         <TournamentCard
+                            event={t}
                             index={i}
                             title={t.event_name || t.eventName}
                             label={t.sapa_status || t.sapaStatus || 'Tournament'}
                             date={t.start_date ? formatTournamentDate(t.start_date, t.end_date) : t.date}
                             image={getEventImage(t) || t.image || `https://rankedin-prod-cdn-adavg8d3dwfegkbd.z01.azurefd.net/images/upload/tournament/${t.eventId}.png`}
                             linkPath={t.customLink || (t.event_name ? `/calendar/${t.slug || t.id}` : `/draws/${t.eventId}`)}
-                            drawPath={t.event_name ? ((t.rankedin_id || extractRankedinId(t.rankedin_url)) ? `/draws/${t.slug || t.rankedin_id || extractRankedinId(t.rankedin_url)}` : null) : null}
                             buttonLabel={t.event_name ? "VIEW DETAILS" : "VIEW RESULTS"}
                             status={t.sapa_status || t.sapaStatus || 'Gold'}
                             registeredPlayers={t.registered_players || t.registeredPlayers}
-                            rankedinId={t.rankedin_id || t.eventId}
                             venue={t.venue || t.clubName}
-                            organiserName={t.organiser_name || t.organiserName}
                             city={t.city}
                         />
                     </div>
@@ -920,46 +877,38 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
                     </div>
                 )}
 
-                <div className="mt-auto pt-10 flex items-center gap-4 pointer-events-auto flex-wrap">
-                    {(() => {
-                        const rId = data.rankedinId || extractRankedinId(data.rankedin_url) || extractRankedinId(data.linkPath);
-                        const slugMatch = data.linkPath?.match(/\/calendar\/([^\/]+)/);
-                        const slug = slugMatch ? slugMatch[1] : null;
+                <div className="mt-auto pt-10 flex flex-col sm:flex-row items-center gap-4 pointer-events-auto">
+                    {data.id === 'featured-live' && (
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                if (data.youtubeUrl) {
+                                    if (onWatchLive) onWatchLive(data.youtubeUrl, data.cardTitle || data.title);
+                                    else window.open(data.youtubeUrl, '_blank');
+                                } else if (data.linkPath) {
+                                    navigate(data.linkPath);
+                                }
+                            }}
+                            className="group/btn relative flex items-center justify-center w-full bg-red-600 border border-red-600 hover:bg-white px-6 py-4 rounded-2xl transition-all duration-300 shadow-xl shadow-red-600/20"
+                        >
+                            <Play className="absolute left-6 w-5 h-5 text-white group-hover:text-red-600 transition-colors fill-current" />
+                            <span className="text-sm font-black text-white group-hover:text-red-600 transition-colors uppercase tracking-[0.2em]">{data.youtubeUrl ? 'WATCH LIVE NOW' : 'WATCH LIVE SOON'}</span>
+                            <ChevronRight className="absolute right-6 w-5 h-5 text-white group-hover:text-red-600 group-hover:translate-x-1.5 transition-all duration-500" />
+                        </button>
+                    )}
 
-                        return (
-                            <div className="flex flex-col sm:flex-row items-center gap-4 w-full">
-                                {data.id === 'featured-live' && (
-                                    <button
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (data.youtubeUrl) {
-                                                if (onWatchLive) onWatchLive(data.youtubeUrl, data.cardTitle || data.title);
-                                                else window.open(data.youtubeUrl, '_blank');
-                                            } else {
-                                                navigate(data.linkPath || `/calendar/${slug || rId}`);
-                                            }
-                                        }}
-                                        className="group/btn relative flex items-center justify-center w-full bg-red-600 border border-red-600 hover:bg-white px-6 py-4 rounded-2xl transition-all duration-300 shadow-xl shadow-red-600/20"
-                                    >
-                                        <Play className="absolute left-6 w-5 h-5 text-white group-hover:text-red-600 transition-colors fill-current" />
-                                        <span className="text-sm font-black text-white group-hover:text-red-600 transition-colors uppercase tracking-[0.2em]">{data.youtubeUrl ? 'WATCH LIVE NOW' : 'WATCH LIVE SOON'}</span>
-                                        <ChevronRight className="absolute right-6 w-5 h-5 text-white group-hover:text-red-600 group-hover:translate-x-1.5 transition-all duration-500" />
-                                    </button>
-                                )}
-
-                                {(hasDraw || hasResults) && rId && (
-                                    <button
-                                        onClick={(e) => { e.stopPropagation(); navigate(`/draws/${slug || rId}`); }}
-                                        className={`group/btn relative flex items-center justify-center w-full bg-white/5 border-2 ${statusColors.border} hover:${statusColors.solid} px-6 py-4 rounded-2xl transition-all duration-300 shadow-xl ${statusColors.glow}`}
-                                    >
-                                        <GitBranch className={`absolute left-6 w-5 h-5 ${statusColors.text} group-hover:${statusColors.solidText} transition-colors`} />
-                                        <span className={`text-sm font-black ${statusColors.text} group-hover:${statusColors.solidText} transition-colors uppercase tracking-[0.2em]`}>DRAWS & RESULTS</span>
-                                        <ChevronRight className={`absolute right-6 w-5 h-5 ${statusColors.text} group-hover:${statusColors.solidText} group-hover:translate-x-1.5 transition-all duration-500`} />
-                                    </button>
-                                )}
-                            </div>
-                        );
-                    })()}
+                    {drawLink && (
+                        <Link
+                            to={drawLink.href}
+                            onClick={(e) => e.stopPropagation()}
+                            className={`group/btn relative flex items-center justify-center w-full bg-white/5 border-2 ${statusColors.border} hover:${statusColors.solid} px-6 py-4 rounded-2xl transition-all duration-300 shadow-xl ${statusColors.glow}`}
+                        >
+                            <GitBranch className={`absolute left-6 w-5 h-5 ${statusColors.text} group-hover:${statusColors.solidText} transition-colors`} />
+                            <span className={`text-sm font-black ${statusColors.text} group-hover:${statusColors.solidText} transition-colors uppercase tracking-[0.2em]`}>{drawLink.label}</span>
+                            <ChevronRight className={`absolute right-6 w-5 h-5 ${statusColors.text} group-hover:${statusColors.solidText} group-hover:translate-x-1.5 transition-all duration-500`} />
+                        </Link>
+                    )}
                 </div>
             </div>
         </motion.div>
@@ -1613,9 +1562,7 @@ const FeaturedSections = ({ session = null }) => {
                                     date: formatTournamentDate(singleEvent.start_date, singleEvent.end_date),
                                     image: getEventImage(singleEvent) || newData[featuredIndex].image,
                                     linkPath: `/calendar/${singleEvent.slug || singleEvent.id}`,
-                                    rankedin_url: singleEvent.rankedin_url,
                                     registeredPlayers: singleEvent.registered_players,
-                                    rankedinId: singleEvent.rankedin_id || extractRankedinId(singleEvent.rankedin_url),
                                     city: singleEvent.city,
                                     venue: singleEvent.venue || singleEvent.clubName,
                                     organiserName: singleEvent.organiser_name
@@ -1636,7 +1583,7 @@ const FeaturedSections = ({ session = null }) => {
             try {
                 const { data, error } = await supabase
                     .from('calendar')
-                    .select('*, registered_players, start_date, end_date')
+                    .select('*,event_id_text:id::text')
                     .eq('featured_live', true)
                     .or('sanction_status.eq.approved,sanction_status.is.null')
                     .neq('is_visible', false)
@@ -1644,10 +1591,11 @@ const FeaturedSections = ({ session = null }) => {
                     .limit(10);
 
                 if (data && !error) {
-                    setLiveFeaturedTournaments(data);
+                    const events = data.map(withExactCalendarId);
+                    setLiveFeaturedTournaments(events);
 
-                    if (data.length === 1) {
-                        const singleEvent = data[0];
+                    if (events.length === 1) {
+                        const singleEvent = events[0];
                         setFeaturedData(prevData => {
                             const newData = [...prevData];
                             const liveIndex = newData.findIndex(item => item.id === 'featured-live');
@@ -1664,9 +1612,7 @@ const FeaturedSections = ({ session = null }) => {
                                     livePlayers: singleEvent.live_players,
                                     nextMatch: singleEvent.next_match,
                                     tournament_tag: singleEvent.tournament_tag,
-                                    rankedin_url: singleEvent.rankedin_url,
                                     registeredPlayers: singleEvent.registered_players,
-                                    rankedinId: singleEvent.rankedin_id || extractRankedinId(singleEvent.rankedin_url),
                                     city: singleEvent.city,
                                     venue: singleEvent.venue || singleEvent.clubName,
                                     organiserName: singleEvent.organiser_name
