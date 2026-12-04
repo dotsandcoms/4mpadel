@@ -261,6 +261,8 @@ jobs:
           psql -X -q -d fourm_admin_player_rankedin_history_coverage_test -f tests/adminPlayerRankedinHistoryCoverage.sql
           createdb fourm_queue_reviewed_player_history_test
           psql -X -q -d fourm_queue_reviewed_player_history_test -f tests/queueReviewedPlayerHistory.sql
+          createdb fourm_queue_reviewed_player_participation_test
+          psql -X -q -d fourm_queue_reviewed_player_participation_test -f tests/queueReviewedPlayerParticipation.sql
       - name: Verify historic Club League publication and archive review
         run: |
           createdb fourm_club_league_round_test

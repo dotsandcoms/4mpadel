@@ -10,6 +10,8 @@ export const playerHistoryStatuses = {
 const captureStatuses = ['idle', 'queued', 'running', 'retry', 'gap', 'complete', 'blocked'];
 const unavailableReasons = ['profile_unverified', 'archive_missing', 'archive_unverified'];
 const captureStages = ['profile', 'matches'];
+const participationStages = ['profile', 'participation'];
+const availableParticipationStatuses = ['idle', 'queued', 'gap', 'complete'];
 const receipts = ['queued', 'running', 'already_queued'];
 export const playerHistoryPageSize = 25;
 
@@ -78,7 +80,7 @@ export async function loadPlayerHistoryReview({ client, search, status, page, si
   return { total: expectedTotal, summary, rows };
 }
 
-export async function loadPlayerParticipationEvidence({ client, playerId, rankedinId, signal }) {
+async function loadPlayerParticipationEvidence({ client, playerId, rankedinId, signal }) {
   if (!exactId(playerId) || !providerId(rankedinId) || signal?.aborted) return null;
   try {
     const request = client.rpc('get_public_player_rankedin_participation', {
@@ -94,6 +96,32 @@ export async function loadPlayerParticipationEvidence({ client, playerId, ranked
   } catch {
     return null;
   }
+}
+
+export const canQueuePlayerParticipation = capture => Boolean(capture?.reviewToken
+  && availableParticipationStatuses.includes(capture.captureStatus));
+
+export async function loadPlayerParticipationArchive({ client, playerId, rankedinId, signal }) {
+  signal.throwIfAborted();
+  const request = client.rpc('review_admin_player_participation_capture', {
+    p_player: playerId, p_expected_provider_id: rankedinId,
+  });
+  const { data, error } = await (request.abortSignal ? request.abortSignal(signal) : request);
+  signal.throwIfAborted();
+  if (!error && data?.playerId === playerId && data.providerId === rankedinId && participationStages.includes(data.stage)
+    && captureStatuses.includes(data.captureStatus) && nullable(data.captureAt, timestamp)
+    && nullable(data.captureIssue, value => typeof value === 'string' && /^[a-z0-9_]{1,100}$/.test(value))
+    && nullable(data.reviewToken, validToken)
+    && (data.verifiedEvents === null ? data.verifiedAt === null
+      : count(data.verifiedEvents) && data.verifiedEvents <= 10000 && timestamp(data.verifiedAt))) {
+    const coverage = data.verifiedEvents === null ? null : { total: data.verifiedEvents, updatedAt: data.verifiedAt };
+    return { capture: data, coverage };
+  }
+  const coverage = await loadPlayerParticipationEvidence({ client, playerId, rankedinId, signal });
+  if (missing(error)) return { coverage, error: 'Past-event capture is unavailable on this connection.' };
+  if (error?.code === '42501') return { coverage, error: 'Your account no longer has access to review past-event capture.' };
+  if (['40001', '22023'].includes(error?.code)) return { coverage, error: 'The player’s RankedIn link changed. Refresh history status to review the updated record.' };
+  return { coverage, error: 'Could not confirm past-event capture status. Refresh history status to try again.' };
 }
 
 export async function queueReviewedPlayerHistory({ client, row, expectedUserId, scopeId, isCurrent }) {
@@ -114,6 +142,29 @@ export async function queueReviewedPlayerHistory({ client, row, expectedUserId, 
   if (data?.playerId !== playerId || data.providerId !== rankedinId || data.stage !== captureStage
     || !receipts.includes(data.status) || !timestamp(data.requestedAt)) {
     throw new Error('The server did not confirm this exact capture. Check the refreshed status.');
+  }
+  return data.status;
+}
+
+export async function queueReviewedPlayerParticipation({ client, row, capture, expectedUserId, scopeId, isCurrent }) {
+  if (!exactId(row.playerId) || !providerId(row.rankedinId) || capture?.playerId !== row.playerId
+    || capture.providerId !== row.rankedinId || !validToken(capture.reviewToken)
+    || !participationStages.includes(capture.stage) || !canQueuePlayerParticipation(capture)) {
+    throw new Error('Review the player’s past-event capture before queuing it.');
+  }
+  const { playerId, providerId: rankedinId, stage, reviewToken } = capture;
+  await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
+  const { data, error } = await client.rpc('request_admin_player_participation_capture', {
+    p_player: playerId, p_expected_provider_id: rankedinId, p_review_token: reviewToken,
+  });
+  if (!isCurrent()) throw new Error('The workspace changed. Reopen player history review.');
+  if (missing(error)) throw new Error('Past-event capture is unavailable on this connection.');
+  if (error?.code === '42501') throw new Error('Your account no longer has access to queue past-event capture.');
+  if (['40001', '22023'].includes(error?.code)) throw new Error('The player or past-event capture status changed. Review the updated record.');
+  if (error) throw new Error('Could not confirm the past-event capture request. Check the refreshed status before trying again.');
+  if (data?.playerId !== playerId || data.providerId !== rankedinId || data.stage !== stage
+    || !receipts.includes(data.status) || !timestamp(data.requestedAt)) {
+    throw new Error('The server did not confirm this exact past-event capture. Check the refreshed status.');
   }
   return data.status;
 }

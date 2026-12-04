@@ -42,6 +42,14 @@ const fixturePlayers = [
   player({ playerId: '203', displayName: 'Duplicate Owner', rankedinId: 'R323456789', status: 'shared_link' }),
   ...Array.from({ length: 23 }, (_, index) => player({ playerId: String(204 + index), displayName: `4M player ${index + 1}` })),
 ];
+const fixtureParticipation = [
+  { playerId: fixturePlayers[0].playerId, providerId: fixturePlayers[0].rankedinId, stage: 'participation',
+    captureStatus: 'gap', captureIssue: 'player_participation_rows_unverified', captureAt: publishedAt,
+    reviewToken: 'c'.repeat(64), verifiedEvents: null, verifiedAt: null },
+  { playerId: fixturePlayers[1].playerId, providerId: fixturePlayers[1].rankedinId, stage: 'participation',
+    captureStatus: 'complete', captureIssue: null, captureAt: publishedAt,
+    reviewToken: 'd'.repeat(64), verifiedEvents: 3, verifiedAt: publishedAt },
+];
 
 const fixture = `
   import React from 'react';
@@ -79,6 +87,25 @@ const fixture = `
           return {data:{source:'archive',coverage:'complete-provider-feed',playerId:row.playerId,rankedinId:row.rankedinId,
             providerPlayerId:'27',snapshotId:'01234567-0123-4123-8123-0123456789ab',projectionId:'0'.repeat(32),
             updatedAt:'2026-12-04T08:00:00Z',total:3,events:[{providerId:'41',kind:'tournament',name:'Archived Open'}]}};
+        }
+        if(name==='review_admin_player_participation_capture'){
+          if(window.pauseParticipationRead)await new Promise(resolve=>{window.resumeParticipationRead=resolve;});
+          if(window.participationReadError)return {error:{code:window.participationReadError}};
+          const capture=window.fixtureParticipation.find(job=>job.playerId===args.p_player&&job.providerId===args.p_expected_provider_id);
+          if(!capture)throw Error('Participation lookup escaped the exact linked player');
+          return {data:{...capture,...window.foreignParticipationReview&&{providerId:'R000000001'}}};
+        }
+        if(name==='request_admin_player_participation_capture'){
+          const capture=window.fixtureParticipation.find(job=>job.playerId===args.p_player&&job.providerId===args.p_expected_provider_id);
+          if(!capture?.reviewToken||capture.reviewToken!==args.p_review_token)throw Error('Participation request escaped exact review');
+          if(window.pauseParticipationRequest)await new Promise(resolve=>{window.resumeParticipationRequest=resolve;});
+          if(window.participationRequestError)return {error:{code:window.participationRequestError}};
+          const receipt={playerId:capture.playerId,providerId:capture.providerId,stage:capture.stage,status:'queued',requestedAt:'2026-12-04T08:00:00Z'};
+          if(window.foreignParticipationReceipt)return {data:{...receipt,stage:'profile'}};
+          capture.captureStatus='queued';
+          capture.captureIssue=null;
+          capture.reviewToken=null;
+          return {data:receipt};
         }
         if(name==='request_admin_player_history_capture'){
           const row=window.fixturePlayers.find(player=>player.playerId===args.p_player);
@@ -160,6 +187,11 @@ const review = (page, eventName) => page.evaluate(name => {
 }, eventName);
 const queueCalls = page => page.evaluate(() => window.calls.filter(([name]) => name === 'request_admin_event_archive').map(([,args]) => args));
 const batchCalls = page => page.evaluate(() => window.calls.filter(([name]) => name === 'request_admin_event_archives').map(([,args]) => args));
+const participationCalls = (page, operation) => page.evaluate(operation => window.calls
+  .filter(([name]) => name === operation).map(([, args]) => args), operation);
+const participationReviews = page => participationCalls(page, 'review_admin_player_participation_capture');
+const participationRequests = page => participationCalls(page, 'request_admin_player_participation_capture');
+const archiveSection = 'section[aria-label="Past-event archive"]';
 const target = ({ eventId, providerId, eventType }) => ({ eventId, providerId, eventType });
 const archiveCheckbox = name => `dialog input[aria-label=${JSON.stringify('Select archive for ' + name)}]`;
 const checkArchive = async (page, name) => {
@@ -194,7 +226,8 @@ test('Calendar migration review shows authoritative evidence and queues only a d
         ? request.respond({ contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1"><main id="root"></main>' }) : request.abort());
       await page.goto(fixtureUrl);
       await page.evaluate((mode, events) => { window.mode = mode; window.fixtureEvents = events; window.calls = []; }, mode, fixtureEvents);
-      await page.evaluate(players => { window.fixturePlayers = players; }, fixturePlayers);
+      await page.evaluate((players, participation) => { window.fixturePlayers = players; window.fixtureParticipation = participation; },
+        fixturePlayers, fixtureParticipation);
       await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
       await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
       await wait(page, 'h1', 'Calendar');
@@ -488,5 +521,139 @@ test('Calendar migration review shows authoritative evidence and queues only a d
     assert.equal(await page.$eval('dialog .emr-body', el => el.scrollWidth <= el.clientWidth), true);
     await click(page, 'Done');
     assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Player history review');
+  }));
+
+  await t.test('past-event capture uses the reviewed player and keeps verified events visible while queuing', () => withPage('admin', 390, async page => {
+    await click(page, 'Player history review');
+    await wait(page, '.emr-row-toggle', 'Verified Player');
+    assert.deepEqual(await participationReviews(page), []);
+    await review(page, 'Verified Player');
+    await wait(page, archiveSection, '3 verified past events');
+    await wait(page, `${archiveSection} [role=status]`, 'Past-event capture finished');
+    assert.deepEqual(await participationReviews(page), [{ p_player: '202', p_expected_provider_id: 'R223456789' }]);
+    assert.deepEqual(await participationCalls(page, 'get_public_player_rankedin_participation'), []);
+    await click(page, 'Review past-event capture');
+    await wait(page, '.emr-confirm', 'Queue past-event capture for Verified Player?');
+    await wait(page, '.emr-confirm', 'R223456789');
+    await page.waitForFunction(() => document.activeElement.textContent.trim() === 'Cancel');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement.textContent.trim() === 'Review past-event capture');
+    assert.deepEqual(await participationRequests(page), []);
+    await click(page, 'Review past-event capture');
+    await page.evaluate(() => { window.pauseParticipationRequest = true; });
+    await click(page, 'Queue past-event capture');
+    await page.waitForFunction(() => Boolean(window.resumeParticipationRequest));
+    await wait(page, archiveSection, '3 verified past events');
+    await wait(page, '.emr-detail', '0 verified matches');
+    assert.equal(await page.$eval('.emr-confirm .ap-primary', node => node.disabled), true);
+    await page.evaluate(() => { window.pauseParticipationRead = true; window.resumeParticipationRequest(); });
+    await wait(page, 'dialog .emr-notice', 'Past-event capture queued for Verified Player.');
+    await wait(page, archiveSection, 'Checking the past-event archive');
+    await wait(page, archiveSection, '3 verified past events');
+    await page.waitForFunction(() => Boolean(window.resumeParticipationRead));
+    await page.evaluate(() => window.resumeParticipationRead());
+    await wait(page, `${archiveSection} [role=status]`, 'Past-event capture queued');
+    assert.deepEqual(await participationRequests(page), [
+      { p_player: '202', p_expected_provider_id: 'R223456789', p_review_token: 'd'.repeat(64) },
+    ]);
+    assert.deepEqual(await participationCalls(page, 'request_admin_player_history_capture'), []);
+    assert.equal(await page.$(`${archiveSection} button`), null);
+    await click(page, 'Review capture');
+    await wait(page, '.emr-confirm', 'capture the match history');
+    assert.equal(await page.$eval('dialog .emr-body', node => node.scrollWidth <= node.clientWidth), true);
+  }));
+
+  await t.test('past-event retry checks authority and refreshes stale or mismatched requests', () => withPage('admin', 800, async page => {
+    await click(page, 'Player history review');
+    await wait(page, '.emr-row-toggle', 'Archive Candidate');
+    await review(page, 'Archive Candidate');
+    await wait(page, archiveSection, 'Some past-event records could not be verified');
+    await click(page, 'Review past-event capture');
+    await page.evaluate(() => { window.revoked = true; });
+    await click(page, 'Retry past-event capture');
+    await wait(page, 'dialog [role=alert]', 'verified super-admin');
+    assert.deepEqual(await participationRequests(page), []);
+
+    await page.evaluate(() => { window.revoked = false; window.participationRequestError = '42501'; });
+    await click(page, 'Review past-event capture');
+    await click(page, 'Retry past-event capture');
+    await wait(page, 'dialog [role=alert]', 'no longer has access to queue past-event capture');
+
+    await page.evaluate(() => { window.participationRequestError = '40001'; });
+    await click(page, 'Review past-event capture');
+    await click(page, 'Retry past-event capture');
+    await wait(page, 'dialog [role=alert]', 'past-event capture status changed');
+
+    await page.evaluate(() => { window.participationRequestError = null; window.foreignParticipationReceipt = true; });
+    await click(page, 'Review past-event capture');
+    await click(page, 'Retry past-event capture');
+    await wait(page, 'dialog [role=alert]', 'did not confirm this exact past-event capture');
+
+    await page.evaluate(() => { window.foreignParticipationReceipt = false; });
+    await click(page, 'Review past-event capture');
+    await click(page, 'Retry past-event capture');
+    await wait(page, `${archiveSection} [role=status]`, 'Past-event capture queued');
+    assert.deepEqual(await participationRequests(page), Array(4).fill({
+      p_player: '9007199254741008', p_expected_provider_id: 'R123456789', p_review_token: 'c'.repeat(64),
+    }));
+    assert.equal((await participationReviews(page)).length, 6);
+    await click(page, 'Review capture');
+    await wait(page, '.emr-confirm', 'capture the match history');
+  }));
+
+  await t.test('a queued routine capture can be prioritized once', () => withPage('admin', 390, async page => {
+    await page.evaluate(() => { window.fixtureParticipation[1].captureStatus = 'queued'; });
+    await click(page, 'Player history review');
+    await wait(page, '.emr-row-toggle', 'Verified Player');
+    await review(page, 'Verified Player');
+    await wait(page, archiveSection, 'Past-event capture queued');
+    await click(page, 'Review past-event capture');
+    await wait(page, '.emr-confirm', 'This moves the queued job ahead of routine captures.');
+    await click(page, 'Prioritize past-event capture');
+    await wait(page, 'dialog .emr-notice', 'Past-event capture prioritized for Verified Player.');
+    await wait(page, archiveSection, 'Past-event capture queued');
+    assert.equal(await page.$(`${archiveSection} button`), null);
+    assert.deepEqual(await participationRequests(page), [{
+      p_player: '202', p_expected_provider_id: 'R223456789', p_review_token: 'd'.repeat(64),
+    }]);
+  }));
+
+  await t.test('past-event loading and unsupported or mismatched review preserve match controls', () => withPage('admin', 390, async page => {
+    await page.evaluate(() => { window.pauseParticipationRead = true; window.participationReadError = 'PGRST202'; });
+    await click(page, 'Player history review');
+    await wait(page, '.emr-row-toggle', 'Verified Player');
+    await review(page, 'Verified Player');
+    await wait(page, archiveSection, 'Checking the past-event archive');
+    assert.equal(await page.$(`${archiveSection} button`), null);
+    await click(page, 'Review capture');
+    await wait(page, '.emr-confirm', 'capture the match history');
+    await click(page, 'Cancel');
+    await page.evaluate(() => { window.pauseParticipationRead = false; window.resumeParticipationRead(); });
+    await wait(page, archiveSection, 'Past-event capture is unavailable on this connection');
+    await wait(page, archiveSection, '3 verified past events');
+    assert.equal(await page.$(`${archiveSection} button`), null);
+    assert.deepEqual(await participationCalls(page, 'get_public_player_rankedin_participation'), [
+      { p_player_id: '202', p_rankedin_id: 'R223456789', p_limit: 1, p_offset: 0 },
+    ]);
+    await page.evaluate(() => { window.participationReadError = null; window.foreignParticipationReview = true; });
+    await click(page, 'Refresh history status');
+    await wait(page, archiveSection, 'Could not confirm past-event capture status');
+    assert.equal(await page.$(`${archiveSection} button`), null);
+    assert.deepEqual(await participationRequests(page), []);
+    await page.evaluate(() => {
+      window.foreignParticipationReview = false;
+      window.fixtureParticipation[1].verifiedEvents = 0;
+    });
+    await click(page, 'Refresh history status');
+    await wait(page, archiveSection, '0 verified past events');
+    await page.evaluate(() => {
+      Object.assign(window.fixtureParticipation[0], { stage: 'profile', captureStatus: 'idle', captureIssue: null, captureAt: null });
+    });
+    await review(page, 'Archive Candidate');
+    await wait(page, archiveSection, 'RankedIn profile check available');
+    await click(page, 'Review past-event capture');
+    await wait(page, '.emr-confirm', 'check the linked profile before capturing past events');
+    await click(page, 'Queue past-event capture');
+    await wait(page, 'dialog .emr-notice', 'RankedIn profile check queued for Archive Candidate.');
   }));
 });

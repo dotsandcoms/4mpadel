@@ -47,6 +47,8 @@
 .emr-detail { padding: 12px 14px 14px; border-top: 1px solid var(--ap-line); }
 .emr-detail-context { align-items: flex-start; }
 .emr-detail-context > div { display: flex; flex-wrap: wrap; gap: 5px 12px; }
+.emr-player-archive { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ap-line); }
+.emr-player-archive .emr-detail-context { justify-content: flex-start; }
 .emr-evidence { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px 14px; margin: 14px 0; }
 .emr-evidence > div { min-width: 0; }
 .emr-evidence dd { margin: 4px 0 0; }

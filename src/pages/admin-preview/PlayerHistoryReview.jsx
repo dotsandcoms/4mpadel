@@ -2,7 +2,10 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, RefreshCw } from 'lucide-react';
 import { Dialog } from './PlayersWorkspace.jsx';
 import RecordLoading from './RecordLoading.jsx';
-import { loadPlayerHistoryReview, loadPlayerParticipationEvidence, playerHistoryPageSize, playerHistoryStatuses, queueReviewedPlayerHistory } from './playerHistoryReview.js';
+import {
+  canQueuePlayerParticipation, loadPlayerHistoryReview, loadPlayerParticipationArchive,
+  playerHistoryPageSize, playerHistoryStatuses, queueReviewedPlayerHistory, queueReviewedPlayerParticipation,
+} from './playerHistoryReview.js';
 import './EventMigrationReview.css';
 
 const number = new Intl.NumberFormat('en-ZA');
@@ -30,38 +33,101 @@ const issueLabels = {
   player_match_career_incomplete: 'The career record and captured matches do not agree.',
   player_match_profile_unavailable: 'RankedIn’s player profile was unavailable during verification.',
   player_match_cursor_incomplete: 'Some match pages are missing from the capture.',
+  player_participation_cursor_incomplete: 'Some past-event pages are missing from the capture.',
+  player_participation_total_missing: 'RankedIn did not provide a verifiable past-event total.',
+  player_participation_total_inconsistent: 'The past-event total changed between RankedIn pages.',
+  player_participation_rows_unverified: 'Some past-event records could not be verified.',
+  player_participation_duplicate_event: 'RankedIn returned duplicate past-event records.',
+  player_participation_identity_unverified: '4M could not confirm that the captured events belong to this player.',
+  player_participation_profile_unavailable: 'RankedIn’s player profile was unavailable during verification.',
   rate_limited: 'RankedIn paused requests. The worker will retry when the wait ends.',
 };
 const receiptLabels = { queued: 'Capture queued', running: 'Capture already running', already_queued: 'Capture already scheduled' };
+const archiveStatusLabels = {
+  idle: 'available', queued: 'queued', running: 'in progress', retry: 'retry scheduled',
+  gap: 'needs review', complete: 'finished', blocked: 'blocked',
+};
+const archiveReceiptLabels = { queued: 'queued', running: 'already running', already_queued: 'already scheduled' };
+const archiveStageLabel = stage => stage === 'profile' ? 'RankedIn profile check' : 'Past-event capture';
+const archiveQueueLabels = {
+  idle: 'Queue past-event capture', queued: 'Prioritize past-event capture',
+  gap: 'Retry past-event capture', complete: 'Queue past-event capture',
+};
 
 function CaptureTime({ value }) {
   return <time dateTime={value}>{date.format(new Date(value))} SAST</time>;
 }
 
-function ParticipationEvidence({ client, playerId, rankedinId }) {
-  const [coverage, setCoverage] = useState(undefined);
-  useEffect(() => {
-    const controller = new AbortController();
-    loadPlayerParticipationEvidence({ client, playerId, rankedinId, signal: controller.signal }).then(result => {
-      if (!controller.signal.aborted) setCoverage(result);
-    });
-    return () => controller.abort();
-  }, [client, playerId, rankedinId]);
-  if (coverage === undefined) return <p>Checking the past-event archive…</p>;
-  if (!coverage) return <p>Past-event archive unavailable.</p>;
-  return <p>{number.format(coverage.total)} verified past {coverage.total === 1 ? 'event' : 'events'} · Updated <CaptureTime value={coverage.updatedAt} /></p>;
-}
-
-function PlayerHistoryRow({ client, row, open, confirmed, busy, onToggle, onReview, onCancel, onQueue }) {
-  const detailId = useId();
+function CaptureAction({ confirmed, busy, reviewLabel, queueLabel, title, onReview, onCancel, onQueue, children }) {
+  const titleId = useId();
   const reviewButton = useRef(null);
   const cancelButton = useRef(null);
+  useEffect(() => { if (confirmed) cancelButton.current?.focus(); }, [confirmed]);
+
+  if (!confirmed) return <div className="emr-row-actions">
+    <button type="button" ref={reviewButton} className="ap-secondary" onClick={onReview} disabled={busy}>{reviewLabel}</button>
+  </div>;
+  return <section className="emr-confirm" aria-labelledby={titleId}>
+    <h3 id={titleId}>{title}</h3>
+    {children}
+    <div className="emr-row-actions">
+      <button type="button" ref={cancelButton} className="ap-secondary" disabled={busy} onClick={() => {
+        onCancel();
+        requestAnimationFrame(() => reviewButton.current?.focus());
+      }}>Cancel</button>
+      <button type="button" className="ap-primary" onClick={onQueue} disabled={busy}>{busy ? 'Queuing…' : queueLabel}</button>
+    </div>
+  </section>;
+}
+
+function ParticipationArchive({ client, row, refresh, confirmed, busy, onReview, onCancel, onQueue }) {
+  const [response, setResponse] = useState(null);
+  const { playerId, rankedinId, displayName } = row;
+  useEffect(() => {
+    const controller = new AbortController();
+    const fail = message => setResponse(previous => ({ coverage: previous?.coverage, error: message, refresh }));
+    const timer = setTimeout(() => {
+      controller.abort();
+      fail('Checking past-event capture timed out. Refresh history status to try again.');
+    }, 20000);
+    loadPlayerParticipationArchive({ client, playerId, rankedinId, signal: controller.signal }).then(result => {
+      if (!controller.signal.aborted) setResponse({ ...result, refresh });
+    }).catch(() => {
+      if (!controller.signal.aborted) fail('Could not load past-event capture. Refresh history status to try again.');
+    }).finally(() => clearTimeout(timer));
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [client, playerId, rankedinId, refresh]);
+
+  const current = response?.refresh === refresh ? response : null;
+  const coverage = response?.coverage;
+  const capture = current?.capture;
+  const queueLabel = archiveQueueLabels[capture?.captureStatus];
+  return <section className="emr-player-archive" aria-label="Past-event archive">
+    <div className="emr-detail-context">
+      {coverage ? <p>{number.format(coverage.total)} verified past {coverage.total === 1 ? 'event' : 'events'} · Updated <CaptureTime value={coverage.updatedAt} /></p>
+        : response && <p>Past-event archive unavailable.</p>}
+      <p role="status">{!current ? 'Checking the past-event archive…'
+        : capture && `${archiveStageLabel(capture.stage)} ${archiveStatusLabels[capture.captureStatus]}`}</p>
+      {capture?.captureAt && <span>Last attempt <CaptureTime value={capture.captureAt} /></span>}
+    </div>
+    {current?.error && <p className="emr-warning" role="status">{current.error}</p>}
+    {capture?.captureIssue && <p className="emr-warning">{issueLabels[capture.captureIssue] || 'The worker recorded a source issue while capturing past events.'}</p>}
+    {canQueuePlayerParticipation(capture) && <CaptureAction confirmed={confirmed} busy={busy}
+      reviewLabel="Review past-event capture" queueLabel={queueLabel} title={`${queueLabel} for ${displayName}?`}
+      onReview={onReview} onCancel={onCancel} onQueue={() => onQueue(capture)}>
+      <p>4M will {capture.stage === 'profile' ? 'check the linked profile before capturing past events' : 'capture the published past events'} for RankedIn {rankedinId} in the background.</p>
+      {capture.captureStatus === 'queued' && <p>This moves the queued job ahead of routine captures.</p>}
+      {coverage && <p>The verified past events stay available while the capture runs.</p>}
+    </CaptureAction>}
+  </section>;
+}
+
+function PlayerHistoryRow({ client, row, open, confirmed, busy, refresh, onToggle, onReview, onCancel, onQueue }) {
+  const detailId = useId();
   const { label, tone } = playerHistoryStatuses[row.status];
-  const matches = row.verifiedMatches;
   const canRequest = row.reviewToken && !['queued', 'running', 'retry', 'blocked'].includes(row.captureStatus);
   const hasEvidence = row.status === 'verified';
-
-  useEffect(() => { if (confirmed) cancelButton.current?.focus(); }, [confirmed]);
+  const matches = row.verifiedMatches;
 
   return <li className="emr-row">
     <button type="button" className="emr-row-toggle" aria-expanded={open} aria-controls={detailId} disabled={busy} onClick={onToggle}>
@@ -76,26 +142,17 @@ function PlayerHistoryRow({ client, row, open, confirmed, busy, onToggle, onRevi
         <div className="emr-detail-context">
           {hasEvidence ? <p>{number.format(matches)} verified {matches === 1 ? 'match' : 'matches'} · Updated <CaptureTime value={row.verifiedAt} /></p>
             : <p>{evidenceNotes[row.unavailableReason || row.status]}</p>}
-          {row.rankedinId && ['verified', 'unavailable'].includes(row.status) && <ParticipationEvidence
-            key={`${row.playerId}:${row.rankedinId}`} client={client} playerId={row.playerId} rankedinId={row.rankedinId} />}
           {row.captureAt && <span>Last capture <CaptureTime value={row.captureAt} /></span>}
         </div>
         {row.captureIssue && <p className="emr-warning">{issueLabels[row.captureIssue] || 'The worker recorded a source issue while capturing this history.'}</p>}
-        {canRequest && !confirmed && <div className="emr-row-actions">
-          <button type="button" ref={reviewButton} className="ap-secondary" onClick={onReview} disabled={busy}>Review capture</button>
-        </div>}
-        {canRequest && confirmed && <section className="emr-confirm" aria-label="Confirm player history capture">
-          <h3>Queue history capture for {row.displayName}?</h3>
+        {canRequest && <CaptureAction confirmed={confirmed === 'history'} busy={busy} reviewLabel="Review capture" queueLabel="Queue capture"
+          title={`Queue history capture for ${row.displayName}?`} onReview={() => onReview('history')} onCancel={onCancel} onQueue={() => onQueue()}>
           <p>4M will {row.captureStage === 'profile' ? 'check the linked profile' : 'capture the match history'} for RankedIn {row.rankedinId} in the background.</p>
           {hasEvidence && <p>The verified history stays available while the capture runs.</p>}
-          <div className="emr-row-actions">
-            <button type="button" ref={cancelButton} className="ap-secondary" disabled={busy} onClick={() => {
-              onCancel();
-              requestAnimationFrame(() => reviewButton.current?.focus());
-            }}>Cancel</button>
-            <button type="button" className="ap-primary" onClick={onQueue} disabled={busy}>{busy ? 'Queuing…' : 'Queue capture'}</button>
-          </div>
-        </section>}
+        </CaptureAction>}
+        {row.rankedinId && ['verified', 'unavailable'].includes(row.status) && <ParticipationArchive
+          key={row.rankedinId} client={client} row={row} refresh={refresh} confirmed={confirmed === 'participation'}
+          busy={busy} onReview={() => onReview('participation')} onCancel={onCancel} onQueue={onQueue} />}
       </>}
     </div>
   </li>;
@@ -104,22 +161,24 @@ function PlayerHistoryRow({ client, row, open, confirmed, busy, onToggle, onRevi
 export default function PlayerHistoryReview({ client, expectedUserId, scopeId, onClose }) {
   const [draft, setDraft] = useState('');
   const [query, setQuery] = useState({ search: '', status: '', page: 1 });
+  const [refresh, setRefresh] = useState(0);
   const [response, setResponse] = useState(null);
   const [openId, setOpenId] = useState(null);
-  const [confirmedId, setConfirmedId] = useState(null);
+  const [confirmed, setConfirmed] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
   const active = useRef(null);
   const feedbackRef = useRef(null);
   const current = response?.query === query ? response : null;
   const result = current?.result;
+  const refreshing = current?.refresh !== refresh;
   const pages = Math.max(1, Math.ceil((result?.total || 0) / playerHistoryPageSize));
 
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();
-      setResponse({ query, error: 'Loading timed out. Refresh to try again.' });
+      setResponse({ query, refresh, error: 'Loading timed out. Refresh to try again.' });
     }, 20000);
     loadPlayerHistoryReview({ client, ...query, signal: controller.signal }).then(result => {
       const lastPage = Math.max(1, Math.ceil(result.total / playerHistoryPageSize));
@@ -127,42 +186,48 @@ export default function PlayerHistoryReview({ client, expectedUserId, scopeId, o
       if (query.page > lastPage) {
         setQuery({ ...query, page: lastPage });
       } else {
-        setResponse({ query, result });
+        setResponse({ query, refresh, result });
       }
     }).catch(error => {
-      if (!controller.signal.aborted) setResponse({ query, error: error.message });
+      if (!controller.signal.aborted) setResponse({ query, refresh, error: error.message });
     }).finally(() => clearTimeout(timer));
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [client, query]);
+  }, [client, query, refresh]);
 
   useEffect(() => () => { active.current = null; }, [client, expectedUserId, scopeId]);
   useEffect(() => { if (feedback) feedbackRef.current?.focus(); }, [feedback]);
 
   function changeQuery(change) {
     setOpenId(null);
-    setConfirmedId(null);
+    setConfirmed(null);
     setFeedback(null);
     setQuery({ ...query, page: 1, ...change });
   }
 
-  async function queue(row) {
-    if (active.current || confirmedId !== row.playerId || !result?.rows.includes(row)) return;
+  async function queue(row, capture) {
+    const action = capture ? 'participation' : 'history';
+    if (active.current || refreshing || openId !== row.playerId || confirmed !== action || !result?.rows.includes(row)) return;
     const request = {};
     active.current = request;
     const isCurrent = () => active.current === request;
     setBusy(true);
     setFeedback(null);
     try {
-      const receipt = await queueReviewedPlayerHistory({ client, row, expectedUserId, scopeId, isCurrent });
-      if (isCurrent()) setFeedback({ message: `${receiptLabels[receipt]} for ${row.displayName}.` });
+      const requestContext = { client, row, expectedUserId, scopeId, isCurrent };
+      const receipt = capture ? await queueReviewedPlayerParticipation({ ...requestContext, capture })
+        : await queueReviewedPlayerHistory(requestContext);
+      const prioritized = capture?.captureStatus === 'queued' && receipt === 'queued';
+      const label = capture ? `${archiveStageLabel(capture.stage)} ${prioritized ? 'prioritized' : archiveReceiptLabels[receipt]}`
+        : receiptLabels[receipt];
+      if (isCurrent()) setFeedback({ message: `${label} for ${row.displayName}.` });
     } catch (error) {
       if (isCurrent()) setFeedback({ error: true, message: error.message });
     } finally {
       if (isCurrent()) {
         active.current = null;
         setBusy(false);
-        setConfirmedId(null);
-        setQuery({ ...query });
+        setConfirmed(null);
+        setRefresh(value => value + 1);
       }
     }
   }
@@ -171,8 +236,12 @@ export default function PlayerHistoryReview({ client, expectedUserId, scopeId, o
     onClose={() => { if (!active.current) onClose(); }}>
     <div className="emr-body">
       <div className="emr-intro">
-        <p>Check saved match histories and past events. Review a player to see archive coverage and match capture status.</p>
-        <button type="button" className="ap-secondary" disabled={busy || !current} onClick={() => changeQuery({ page: query.page })}>
+        <p>Review a player’s verified match and past-event archives or queue a RankedIn capture.</p>
+        <button type="button" className="ap-secondary" disabled={busy || refreshing} onClick={() => {
+          setConfirmed(null);
+          setFeedback(null);
+          setRefresh(value => value + 1);
+        }}>
           <RefreshCw size={16} aria-hidden="true" /> Refresh history status
         </button>
       </div>
@@ -196,8 +265,10 @@ export default function PlayerHistoryReview({ client, expectedUserId, scopeId, o
       {result?.rows.length === 0 && <p className="emr-message">No player histories match these filters.</p>}
       {result?.rows.length > 0 && <ul className="emr-events" aria-label="Player histories">
         {result.rows.map(row => <PlayerHistoryRow key={row.playerId} client={client} row={row} open={openId === row.playerId}
-          confirmed={confirmedId === row.playerId} busy={busy} onReview={() => setConfirmedId(row.playerId)} onCancel={() => setConfirmedId(null)}
-          onToggle={() => { setConfirmedId(null); setOpenId(openId === row.playerId ? null : row.playerId); }} onQueue={() => queue(row)} />)}
+          confirmed={openId === row.playerId ? confirmed : null} busy={busy || refreshing} refresh={refresh}
+          onReview={setConfirmed} onCancel={() => setConfirmed(null)}
+          onToggle={() => { setConfirmed(null); setOpenId(openId === row.playerId ? null : row.playerId); }}
+          onQueue={capture => queue(row, capture)} />)}
       </ul>}
     </div>
     <footer className="emr-footer">

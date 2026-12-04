@@ -38,6 +38,7 @@ const archiveDatabaseInputs = new Set([
   'tests/fixtures/rankedin-event-publication.mjs',
   'tests/rankedinEventPublication.sql',
   'tests/rankedinPlayerParticipationPublication.sql',
+  'tests/queueReviewedPlayerParticipation.sql',
 ]);
 
 export function isWorkflowPath(path) {
