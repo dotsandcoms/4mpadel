@@ -5,7 +5,6 @@ import { SettingsPage } from '@/components/settings-ui';
 import { messaging, MESSAGING_RULES_VERSION } from '@/lib/messaging';
 import { useMessagingInbox } from '@/components/messaging/messaging-provider';
 import { ChatButton, ChatNotice } from '@/components/messaging/ui';
-import { MfaVerification } from '@/components/messaging/mfa-verification';
 import { ErrorBanner } from '@/components/error-banner';
 import { usePrivateMessagingScreen } from '@/hooks/use-private-messaging-screen';
 import { lightBrand as b } from '@/theme/tokens';
@@ -44,7 +43,6 @@ export default function MessagingSettings() {
         </View>}
         {status.consents.filter(c => c.active).map(consent => <View style={panel} key={consent.id}><Text style={heading}>{consent.name}</Text><Text style={copy}>Messaging consent is active. Revoking it immediately stops this player’s interactive messaging.</Text><ChatButton danger disabled={busy} onPress={() => void run(() => messaging('guardian_revoke', { id: consent.id }))}>Revoke consent</ChatButton></View>)}
         <View style={panel}><Text style={heading}>Blocked players</Text><ChatButton quiet disabled={busy} onPress={() => void run(async current => { const rows = await messaging<{ id: string; name: string }[]>('blocked_players'); if (current()) setBlocked(rows); })}>Review blocked players</ChatButton>{blocked.map(player => <View key={player.id} style={{ gap: 8 }}><Text style={copy}>{player.name}</Text><ChatButton quiet disabled={busy} onPress={() => void run(async current => { await messaging('unblock', { playerId: Number(player.id) }); if (current()) setBlocked(rows => rows.filter(p => p.id !== player.id)); })}>Unblock</ChatButton></View>)}</View>
-        <MfaVerification onVerified={() => void inbox.refresh()} onError={setError} />
       </>}
       <View style={{ gap: 10 }}><Text style={heading}>Your privacy</Text><Text style={copy}>Your phone number, email, date of birth and identity details are excluded from chat profiles. Notifications contain no message previews. Messages are encrypted in transit and storage; they are not end-to-end encrypted.</Text><Text style={copy}>DMs expire after 12 months. Event content expires 90 days after the event. Reported evidence is retained separately for moderation. Authorised recipients can still copy or photograph a message.</Text><ChatButton quiet onPress={() => router.push({ pathname: '/legal', params: { kind: 'privacy' } })}>Privacy policy</ChatButton><ChatButton quiet onPress={() => router.push('/help')}>Contact support</ChatButton></View>
     </>}

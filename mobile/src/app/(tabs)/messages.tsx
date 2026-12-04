@@ -1,6 +1,5 @@
 import { useHelpInbox } from '@/components/help-inbox-provider';
 import { helpApi } from '@/lib/help-requests';
-import { MfaVerification } from '@/components/messaging/mfa-verification';
 import { conversationFilter } from '@/lib/help-inbox';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TourTarget, ContextualTip } from '@/components/guided-tour';
@@ -30,7 +29,6 @@ export default function MessagesScreen() {
   const previewRequests = __DEV__ && requestPreview === '1';
   const [previewReplay, setPreviewReplay] = useState(0);
   const inbox = useMessagingInbox(), help = useHelpInbox();
-  const [verifyHelp, setVerifyHelp] = useState(false);
   const [filter, setFilter] = useState<InboxFilter>('All'), [query, setQuery] = useState('');
   const [eventChatType, setEventChatType] = useState<EventChatType>('all');
   const list = useRef<FlatList<Conversation>>(null), filterScroll = useRef<ScrollView>(null);
@@ -137,7 +135,6 @@ export default function MessagesScreen() {
             <ChatButton quiet style={{ flex: 1 }} onPress={() => router.setParams({ requestPreview: '' })}>Exit preview</ChatButton>
           </View>
         </View>}
-        {filter === 'Help' && help.needsVerification && <View style={{ gap: 12 }}><ChatButton quiet onPress={() => setVerifyHelp(value => !value)}>Verify to manage event requests</ChatButton>{verifyHelp && <MfaVerification purpose="help" onVerified={() => { setVerifyHelp(false); void help.refresh(); }} onError={setMenuError} />}</View>}
         {!!help.error && filter === 'Help' && <Text style={{ color: b.muted }}>{help.error}</Text>}
         {!!inbox.error && <ChatButton quiet onPress={() => void inbox.refresh()}>Try again</ChatButton>}
       </View>}

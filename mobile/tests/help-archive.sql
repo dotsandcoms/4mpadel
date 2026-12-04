@@ -27,8 +27,6 @@ select pg_temp.expect((public.help_api('inbox','{"countsOnly":true}')->>'unread'
 select pg_temp.login(3);
 select pg_temp.reject(format('select public.help_api(''archive'',%L::jsonb)',jsonb_build_object('id',:'archive_ticket_id','archived',true)),'unavailable');
 select pg_temp.login(2);
-select pg_temp.reject(format('select public.help_api(''archive'',%L::jsonb)',jsonb_build_object('id',:'archive_ticket_id','archived',true)),'unavailable');
-select pg_temp.login(2,'aal2');
 select pg_temp.reject(format('select public.help_api(''archive'',%L::jsonb)',jsonb_build_object('id',:'archive_ticket_id','archived','false')),'Choose whether');
 select public.help_api('reply',jsonb_build_object('id',:'archive_ticket_id','body','One more update','clientId','96000000-0000-0000-0000-000000000003'));
 select pg_temp.expect(not (public.help_api('read',jsonb_build_object('id',:'archive_ticket_id'))->'request'->>'archived')::boolean,'sending another reply restores the author inbox too');
