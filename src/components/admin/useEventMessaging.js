@@ -13,6 +13,7 @@ async function rpc(action, data = {}) {
 }
 export function useEventMessaging({ initialEventId = '', initialActorId = null } = {}) {
     const [workspace, setWorkspace] = useState('events');
+    const [moderating, setModerating] = useState(false);
     const [events, setEvents] = useState([]), [eventId, setEventId] = useState(initialEventId), [channels, setChannels] = useState([]), [kind, setKind] = useState('event_announcements');
     const [page, setPage] = useState(null), [body, setBody] = useState(''), [review, setReview] = useState(false), [status, setStatus] = useState(null);
     const [error, setError] = useState(''), [authError, setAuthError] = useState(''), [busy, setBusy] = useState(false), [feedback, setFeedback] = useState('');
@@ -24,26 +25,36 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
     const [accountEmail, setAccountEmail] = useState(''), [authReady, setAuthReady] = useState(false);
     const [authenticator, setAuthenticator] = useState(emptyMessagingAuthenticator), [code, setCode] = useState(''), [verified, setVerified] = useState(false);
     const { factor, secret, qrCode, factors } = authenticator;
+    const eventReady = Boolean(status?.enabled);
+    const needsVerification = moderating && !verified;
     const version = useRef(0), alive = useRef(true), sending = useRef(false), retry = useRef(null), owner = useRef(initialActorId);
     const conversation = channels.find(c => c.kind === kind);
     // Event selection clears the previous conversation, while account changes
     // and backgrounding also clear authentication and private support evidence.
     const clearEvent = useCallback(() => { version.current++; audienceEpoch.current++; setAudience(null); setTargetDivisions(null); setAnalytics(null); setPage(null); setBody(''); setReply(null); setReports([]); setEntrants([]); setChannels([]); setReview(false); setError(''); setFeedback(''); retry.current = null; }, []);
-    const clear = useCallback((keepEnrollment = false) => { authEpoch.current++; directoryEpoch.current++; clearEvent(); setSupport([]); setAuthenticator(previous => keepEnrollment && previous.secret ? previous : emptyMessagingAuthenticator()); setCode(''); setVerified(false); setAuthReady(false); setBusy(false); setAuthError(''); }, [clearEvent]);
+    const clear = useCallback((keepEnrollment = false) => { authEpoch.current++; directoryEpoch.current++; clearEvent(); setSupport([]); setAuthenticator(previous => keepEnrollment && previous.secret ? previous : emptyMessagingAuthenticator()); setCode(''); setVerified(false); setAuthReady(false); if (!keepEnrollment) setModerating(false); setStatus(null); setBusy(false); setAuthError(''); }, [clearEvent]);
     const load = useCallback(async () => {
         if (document.hidden) return;
         const epoch = ++authEpoch.current;
         setAuthReady(false); setAuthError('');
+        let accessReady = false;
         try {
             const s = await rpc('status');
+            if (!alive.current || epoch !== authEpoch.current || document.hidden) return;
+            setStatus(s); if (!s.supportAllowed) setSupport([]);
+            if (!s.enabled) return;
+            accessReady = true;
 
             const [assurance, factors, session] = await Promise.all([supabase.auth.mfa.getAuthenticatorAssuranceLevel(), supabase.auth.mfa.listFactors(), supabase.auth.getSession()]);
             if (assurance.error || factors.error || session.error) throw new Error('Could not check this account’s authenticator. Refresh and try again.');
             if (!alive.current || epoch !== authEpoch.current || document.hidden) return;
             setAccountEmail(session.data?.session?.user?.email || ''); setAuthReady(true);
-            setStatus(s); if (!s.supportAllowed) setSupport([]);
             setVerified(assurance.data?.currentLevel === 'aal2'); setAuthenticator(previous => resolveMessagingAuthenticator(factors.data, previous));
-        } catch (e) { if (alive.current && epoch === authEpoch.current) { version.current++; setVerified(false); setAuthError(e.message); } }
+        } catch (e) { if (alive.current && epoch === authEpoch.current) {
+            setVerified(false);
+            if (accessReady) setAuthError(e.message);
+            else { setStatus(null); setError(e.message); }
+        } }
     }, []);
     useEffect(() => {
         alive.current = true;
@@ -57,7 +68,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         return () => { alive.current = false; data.subscription.unsubscribe(); document.removeEventListener('visibilitychange', hidden); };
     }, [load, clear]);
     const open = useCallback(async () => {
-        if (!eventId || !verified || document.hidden) return;
+        if (!eventId || !eventReady || document.hidden) return;
         const epoch = ++version.current;
         try {
             const event = Number(eventId);
@@ -73,10 +84,10 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
             setChannels(next); setPage(result); setAnalytics(stats); setError('');
             if (selected && result?.messages?.length) await rpc('mark_read', { conversationId: selected.id, seq: result.messages.at(-1).seq });
         } catch (e) { if (alive.current && epoch === version.current) { clearEvent(); setError(e.message); } }
-    }, [clearEvent, eventId, kind, verified]);
+    }, [clearEvent, eventId, kind, eventReady]);
     useEffect(() => { audienceEpoch.current++; setTargetDivisions(null); setAudience(null); setPage(null); setChannels([]); setBody(''); setReply(null); setReview(false); setReports([]); setEntrants([]); void open(); }, [open]);
     useEffect(() => {
-        if (!status?.enabled || !verified) return;
+        if (!eventReady) return;
         const epoch = ++directoryEpoch.current;
         setDirectoryLoading(true);
         const timer = setTimeout(() => {
@@ -86,11 +97,11 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
                 .finally(() => { if (alive.current && epoch === directoryEpoch.current) setDirectoryLoading(false); });
         }, 250);
         return () => { clearTimeout(timer); if (directoryEpoch.current === epoch) directoryEpoch.current = epoch + 1; };
-    }, [verified, status, eventQuery]);
+    }, [eventReady, status, eventQuery]);
     const targetKey = targetDivisions === null ? 'all' : targetDivisions.join(',');
     useEffect(() => {
         const request = ++audienceEpoch.current;
-        if (!verified || kind !== 'event_announcements' || !conversation?.id) { setAudience(null); setAudienceLoading(false); return; }
+        if (!eventReady || kind !== 'event_announcements' || !conversation?.id) { setAudience(null); setAudienceLoading(false); return; }
         setAudienceLoading(true);
         const timer = setTimeout(() => {
             void rpc('audience', { conversationId: conversation.id, divisionIds: targetKey === 'all' || !targetKey ? null : targetKey.split(',') })
@@ -99,10 +110,10 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
                 .finally(() => { if (alive.current && request === audienceEpoch.current) setAudienceLoading(false); });
         }, 180);
         return () => clearTimeout(timer);
-    }, [verified, kind, conversation?.id, targetKey, analytics?.generatedAt]);
+    }, [eventReady, kind, conversation?.id, targetKey, analytics?.generatedAt]);
     const topicIds = channels.map(row => row.id).sort().join(',');
     useEffect(() => {
-        if (!verified || !eventId) return;
+        if (!eventReady || !eventId) return;
         let cancelled = false, debounce, repair;
         const sockets = [], joined = new Set();
         let expected = 1;
@@ -126,8 +137,12 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         const focus = () => refresh();
         window.addEventListener('focus', focus);
         return () => { cancelled = true; clearTimeout(debounce); clearTimeout(repair); window.removeEventListener('focus', focus); for (const socket of sockets) void supabase.removeChannel(socket); };
-    }, [verified, eventId, topicIds, open]);
+    }, [eventReady, eventId, topicIds, open]);
     const act = async (action, payload = {}, success = 'Saved') => {
+        if (!verified && ['pause', 'pin', 'remove', 'approve', 'resolve_report', 'support_resolve', 'support_suspend'].includes(action)) {
+            setModerating(true);
+            return;
+        }
         if (sending.current) return; sending.current = true; setBusy(true); setError(''); setFeedback('');
         const epoch = version.current;
         try {
@@ -156,7 +171,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         try {
             const result = await supabase.auth.mfa.challengeAndVerify({ factorId: factor, code: code.trim() });
             if (result.error) throw new Error('The authenticator code could not be verified.');
-            if (alive.current && owner.current === verifyingOwner) { setVerified(true); setAuthenticator(previous => ({ ...previous, secret: '', qrCode: '' })); setCode(''); void load(); }
+            if (alive.current && owner.current === verifyingOwner) { setVerified(true); setModerating(false); setAuthenticator(previous => ({ ...previous, secret: '', qrCode: '' })); setCode(''); void load(); }
         } catch (e) { if (alive.current && owner.current === verifyingOwner) setError(e.message); }
         finally { if (alive.current && owner.current === verifyingOwner) setBusy(false); }
     };
@@ -170,8 +185,8 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         } catch (e) { if (alive.current && owner.current === enrollingOwner) setError(e.message); }
         finally { if (alive.current && owner.current === enrollingOwner) setBusy(false); }
     };
-    const loadReports = async () => { const epoch = version.current; try { const rows = await rpc('reports', { conversationId: conversation.id }); if (alive.current && epoch === version.current) setReports(rows); } catch (e) { if (alive.current && epoch === version.current) setError(e.message); } };
-    const loadEntrants = async () => { const epoch = version.current; try { const rows = await rpc('entrants', { conversationId: conversation.id }); if (alive.current && epoch === version.current) setEntrants(rows); } catch (e) { if (alive.current && epoch === version.current) setError(e.message); } };
+    const loadReports = async () => { if (!verified) { setModerating(true); return; } const epoch = version.current; try { const rows = await rpc('reports', { conversationId: conversation.id }); if (alive.current && epoch === version.current) setReports(rows); } catch (e) { if (alive.current && epoch === version.current) setError(e.message); } };
+    const loadEntrants = async () => { if (!verified) { setModerating(true); return; } const epoch = version.current; try { const rows = await rpc('entrants', { conversationId: conversation.id }); if (alive.current && epoch === version.current) setEntrants(rows); } catch (e) { if (alive.current && epoch === version.current) setError(e.message); } };
     const eventPanel = {
         events, selected: analytics?.event || events.find(event => String(event.id) === eventId),
         directoryLoading, analytics, page, channels, kind, audience, targetDivisions, audienceLoading,
@@ -182,7 +197,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         onCancelReply: () => { setReply(null); setReview(false); },
         body, onBody: value => { setBody(value); setReview(false); }, review, busy,
         onPublish: () => { if (review) void publish(); else setReview(true); }, onRefresh: open, onAction: act,
-        onReports: loadReports, onEntrants: loadEntrants, reports, entrants, approval, onApproval: setApproval,
+        onReports: loadReports, onEntrants: loadEntrants, reports: verified ? reports : [], entrants: verified ? entrants : [], approval, onApproval: setApproval,
         onEarlier: async () => {
             if (!conversation || !page?.next) return;
             const epoch = version.current;
@@ -193,6 +208,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         },
     };
     const loadSupport = async () => {
+        if (!verified) { setModerating(true); return; }
         const epoch = version.current;
         try {
             const rows = await rpc('support_reports');
@@ -200,8 +216,8 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         } catch (e) { if (alive.current && epoch === version.current) setError(e.message); }
     };
     return {
-        workspace, setWorkspace, status, authError, error, feedback, authReady, verified, busy,
+        workspace, setWorkspace, status, authError: needsVerification ? authError : '', error, feedback, authReady, verified, needsVerification, busy,
         accountEmail, factor, factors, secret, qrCode, code, setCode, setAuthenticator, setError,
-        verify, enrol, owner, rpc, eventId, open, load, act, support, eventPanel, loadSupport
+        verify, enrol, owner, rpc, eventId, open, load, act, support: verified ? support : [], eventPanel, loadSupport
     };
 }

@@ -162,7 +162,7 @@ function SupportEvidence({ state }) {
   return <details className="ap-section ap-comms-panel">
     <summary>Reported private-message evidence</summary>
     <p className="ap-comms-subtext">Only evidence submitted with a report is available here.</p>
-    <button type="button" className="ap-secondary" disabled={state.busy || !state.verified} onClick={state.loadSupport}>Review reported evidence</button>
+    <button type="button" className="ap-secondary" disabled={state.busy} onClick={state.loadSupport}>Review reported evidence</button>
     {state.support.map(report => <article key={report.id} className="ap-comms-message">
       <strong>{report.reason}</strong><p>{report.evidence?.body}</p><div className="ap-comms-actions">
         <button type="button" className="ap-secondary" disabled={state.busy} onClick={() => void state.act('support_resolve', { reportId: report.id }, 'Report reviewed.')}>Mark reviewed</button>
@@ -174,9 +174,9 @@ function SupportEvidence({ state }) {
 
 function Messenger({ actor, initialEventId }) {
   const state = useEventMessaging({ initialEventId, initialActorId: actor.id });
-  const { status, workspace, setWorkspace, verified, authReady, authError, error, feedback, busy, code, setCode,
+  const { status, workspace, setWorkspace, needsVerification, authReady, authError, error, feedback, busy, code, setCode,
     accountEmail, factor, factors, secret, qrCode, setAuthenticator, setError } = state;
-  const refresh = () => void (authReady && verified && state.eventId ? state.open() : state.load());
+  const refresh = () => void (status?.enabled && !authError && state.eventId ? state.open() : state.load());
   return <section className="ap-communications" aria-label="Messaging">
     <CommunicationHeading eyebrow="Operate" title="Messaging" description="Event announcements, player conversations and group messages." onRefresh={refresh} refreshing={busy} />
     <CommunicationFeedback error={authError || error} message={feedback} />
@@ -187,17 +187,17 @@ function Messenger({ actor, initialEventId }) {
       {!status.rulesAccepted && <section className="ap-section ap-comms-panel"><h2>Messaging community rules</h2><p>Respect other players. Threats, harassment, exploitation, scams, spam and sharing private contact or identity details are prohibited. Authorised teams review reports.</p>
         <div className="ap-comms-actions"><button className="ap-primary" type="button" disabled={busy} onClick={() => void state.act('accept_rules', { version: '2026-11-05' }, 'Messaging rules accepted.')}>Accept messaging rules</button></div>
       </section>}
-      {!verified && !authReady && !authError && <p role="status">Checking authenticator setup…</p>}
-      {!verified && authReady && <PreviewAuthenticator
+      {needsVerification && !authReady && !authError && <p role="status">Checking authenticator setup…</p>}
+      {needsVerification && authReady && <PreviewAuthenticator
         accountEmail={accountEmail} factor={factor} factors={factors} secret={secret} qrCode={qrCode} code={code} busy={busy}
         onSetup={state.enrol} onFactorChange={id => { setAuthenticator(previous => ({ ...previous, factor: id })); setCode(''); setError(''); }}
         onCode={setCode} onVerify={state.verify} />}
-      {verified && status.groupsEnabled && <nav className="ap-record-tabs ap-comms-tab-bar" aria-label="Messaging workspace">
+      {status.groupsEnabled && <nav className="ap-record-tabs ap-comms-tab-bar" aria-label="Messaging workspace">
         <button type="button" className={workspace === 'events' ? 'is-active' : ''} aria-pressed={workspace === 'events'} onClick={() => setWorkspace('events')}>Event messages</button>
         <button type="button" className={workspace === 'players' ? 'is-active' : ''} aria-pressed={workspace === 'players'} onClick={() => setWorkspace('players')}>Player messages</button>
       </nav>}
-      {verified && workspace === 'players' && status.groupsEnabled && <PlayerMessagesWorkspace rpc={state.rpc} owner={state.owner.current} />}
-      {verified && workspace === 'events' && <EventMessages view={state.eventPanel} />}
+      {workspace === 'players' && status.groupsEnabled && <PlayerMessagesWorkspace rpc={state.rpc} owner={state.owner.current} />}
+      {workspace === 'events' && <EventMessages view={state.eventPanel} />}
       {status.supportAllowed && <SupportEvidence state={state} />}
     </>}
   </section>;

@@ -82,8 +82,7 @@ insert into public.event_registrations(event_id,email,payment_status) values(100
 update public.organisations set name=case when created_by=9 then 'Organisation A' else 'Organisation B' end;
 set local role authenticated;
 select pg_temp.login(9);
-select pg_temp.reject($q$select public.messaging_api('admin_scopes')$q$,'two-factor');
-select pg_temp.login(9,'aal2');
+select pg_temp.expect(jsonb_array_length(public.messaging_api('admin_scopes'))=1,'organisation can open its own outreach scope without MFA');
 select pg_temp.expect(jsonb_array_length(public.messaging_api('admin_inbox','{"scope":"org:30000000-0000-0000-0000-000000000001"}'))=0,'opening admin player messaging loads an empty authorised inbox');
 select pg_temp.expect(jsonb_array_length(public.messaging_api('admin_players','{"scope":"org:30000000-0000-0000-0000-000000000001","query":"Group player"}'))=2,'admin search returns its own eligible players only');
 select pg_temp.reject($q$select public.messaging_api('admin_players','{"scope":"org:30000000-0000-0000-0000-000000000002","query":"Group"}')$q$,'access denied');
