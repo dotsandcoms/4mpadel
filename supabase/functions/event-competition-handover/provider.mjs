@@ -2,6 +2,7 @@ const api = 'https://api.rankedin.com/v1/tournament/';
 const maxBytes = 512 * 1024;
 const maxDivisions = 24;
 const maxResultFeeds = 24;
+const maxRosterRows = 2000;
 const requestConcurrency = 4;
 const checkTimeoutMs = 16_000;
 
@@ -107,7 +108,20 @@ async function readJson(fetcher, route, parameters, signal) {
   }
 }
 
-async function readMetadata(get, providerId) {
+async function withRankedinSource(fetcher, signal, read) {
+  const controller = new AbortController();
+  const deadline = AbortSignal.timeout(checkTimeoutMs);
+  const requestSignal = AbortSignal.any(signal ? [deadline, controller.signal, signal] : [deadline, controller.signal]);
+  try {
+    const result = await read((route, parameters) => readJson(fetcher, route, parameters, requestSignal));
+    requestSignal.throwIfAborted();
+    return result;
+  } finally {
+    controller.abort();
+  }
+}
+
+async function readTournamentContext(get, providerId) {
   const [info, standings] = await Promise.all([
     get('GetInfoAsync', { id: providerId, language: 'en' }),
     get('GetStandingsAsync', { id: providerId }),
@@ -116,17 +130,31 @@ async function readMetadata(get, providerId) {
   if (exactId(summary.TournamentId) !== providerId || exactId(standings?.TournamentId) !== providerId) {
     throw new EvidenceIssue('identity_unverified');
   }
-  if (flag(standings.IsFinished)) block('results_exist');
-  if (flag(standings.IsActive)) block('source_started');
-  const start = sourceDate(summary.StartDate);
-  if (start <= Date.now()) block('source_started');
-  const people = summary.TotalUniquePersonsInTournament;
-  if (!Number.isSafeInteger(people) || people < 0) incomplete();
-  if (people > 0) block('external_entries');
+  return { summary, standings };
+}
+
+function rosterScope(summary, standings) {
   const classes = identifiedRows(summary.Classes, maxDivisions);
   const divisions = identifiedRows(standings.Classes, maxDivisions);
   sameScope(classes, divisions);
   if (!divisions.size || [...divisions.values()].some(row => !Number.isInteger(row.ParticipantsType))) incomplete();
+  return divisions;
+}
+
+function reportedPeople(summary) {
+  const people = summary.TotalUniquePersonsInTournament;
+  if (!Number.isSafeInteger(people) || people < 0) incomplete();
+  return people;
+}
+
+async function readMetadata(get, providerId) {
+  const { summary, standings } = await readTournamentContext(get, providerId);
+  if (flag(standings.IsFinished)) block('results_exist');
+  if (flag(standings.IsActive)) block('source_started');
+  const start = sourceDate(summary.StartDate);
+  if (start <= Date.now()) block('source_started');
+  if (reportedPeople(summary) > 0) block('external_entries');
+  const divisions = rosterScope(summary, standings);
   const rankings = identifiedRows(standings.Rankings, maxResultFeeds);
   sameScope(rankings, identifiedRows(summary.Rankings, maxResultFeeds));
   if (divisions.size * Math.max(1, rankings.size) > maxResultFeeds) incomplete();
@@ -158,12 +186,17 @@ async function readPublicationState(get, providerId, divisions) {
   }
 }
 
-async function readClassRoster(get, providerId, classId, division) {
+async function readClassRosterFeed(get, providerId, classId, division) {
   const roster = record(await get('GetPlayersForClassAsync', {
     tournamentId: providerId, tournamentClassId: classId, language: 'en',
   }));
   verifyScope(roster, providerId, classId);
   if (roster.ParticipantType !== division.ParticipantsType) incomplete();
+  return roster;
+}
+
+async function readClassRoster(get, providerId, classId, division) {
+  const roster = await readClassRosterFeed(get, providerId, classId, division);
   if (list(roster.Participants).length || list(roster.Teams).length
       || flag(roster.HasNotConfirmedParticipants) || flag(roster.HasInvalidLicenseParticipants)) block('external_entries');
   if (roster.AreParticipantsPublished === false || roster.IsPublished === false) incomplete();
@@ -184,36 +217,176 @@ export async function readRankedinHandoverEvidence(providerId, { fetcher = fetch
   const receipt = (state, reason, id = providerId) => ({ state, reason, providerId: id, checkedAt: new Date().toISOString() });
   if (typeof providerId !== 'string' || !exactId(providerId)) return receipt('unavailable', 'identity_unverified', null);
 
-  const controller = new AbortController();
-  const deadline = AbortSignal.timeout(checkTimeoutMs);
-  const requestSignal = AbortSignal.any(signal ? [deadline, controller.signal, signal] : [deadline, controller.signal]);
-  const get = (route, parameters) => readJson(fetcher, route, parameters, requestSignal);
   try {
-    const { divisions, rankings, start } = await readMetadata(get, providerId);
-    await readPublicationState(get, providerId, divisions);
-    const rosterClasses = identifiedRows(await get('GetPlayersTabAsync', { id: providerId, language: 'en' }), maxDivisions);
-    sameScope(divisions, rosterClasses);
-    const rankingIds = rankings.size ? [...rankings.keys()] : ['0'];
-    const checks = [];
-    for (const [classId, division] of divisions) {
-      checks.push(() => readClassRoster(get, providerId, classId, division));
-      for (const rankingId of rankingIds) checks.push(() => readClassResults(get, providerId, classId, rankingId));
-    }
-    for (let i = 0; i < checks.length; i += requestConcurrency) {
-      await Promise.all(checks.slice(i, i + requestConcurrency).map(check => check()));
-    }
-    const final = await readMetadata(get, providerId);
-    sameScope(divisions, final.divisions);
-    sameScope(rankings, final.rankings);
-    if (final.start !== start || [...divisions].some(([id, row]) => final.divisions.get(id).ParticipantsType !== row.ParticipantsType)) {
-      incomplete();
-    }
-    await readPublicationState(get, providerId, divisions);
-    requestSignal.throwIfAborted();
+    await withRankedinSource(fetcher, signal, async get => {
+      const { divisions, rankings, start } = await readMetadata(get, providerId);
+      await readPublicationState(get, providerId, divisions);
+      const rosterClasses = identifiedRows(await get('GetPlayersTabAsync', { id: providerId, language: 'en' }), maxDivisions);
+      sameScope(divisions, rosterClasses);
+      const rankingIds = rankings.size ? [...rankings.keys()] : ['0'];
+      const checks = [];
+      for (const [classId, division] of divisions) {
+        checks.push(() => readClassRoster(get, providerId, classId, division));
+        for (const rankingId of rankingIds) checks.push(() => readClassResults(get, providerId, classId, rankingId));
+      }
+      for (let i = 0; i < checks.length; i += requestConcurrency) {
+        await Promise.all(checks.slice(i, i + requestConcurrency).map(check => check()));
+      }
+      const final = await readMetadata(get, providerId);
+      sameScope(divisions, final.divisions);
+      sameScope(rankings, final.rankings);
+      if (final.start !== start || [...divisions].some(([id, row]) => final.divisions.get(id).ParticipantsType !== row.ParticipantsType)) {
+        incomplete();
+      }
+      await readPublicationState(get, providerId, divisions);
+    });
     return receipt('clear', null);
   } catch (error) {
     return error instanceof EvidenceIssue ? receipt(error.state, error.reason) : receipt('unavailable', 'source_unavailable');
-  } finally {
-    controller.abort();
+  }
+}
+
+function publicPlayerId(value) {
+  return typeof value === 'string' && /^R\d{9}$/i.test(value) && value.toUpperCase() !== 'R000000000'
+    ? value.toUpperCase() : null;
+}
+
+function normalizePlayer(side) {
+  const explicit = publicPlayerId(side?.RankedinId);
+  const profileUrl = typeof side?.PlayerUrl === 'string' ? side.PlayerUrl : '';
+  const route = profileUrl.match(/^(?:https:\/\/(?:www\.)?rankedin\.com)?\/(?:[a-z-]+\/)?player\/(R\d{9})(?=[/?#]|$)/i);
+  const linked = publicPlayerId(route?.[1]);
+  const conflict = Boolean(explicit && linked && explicit !== linked);
+  return { id: conflict ? null : explicit ?? linked, conflict };
+}
+
+function normalizedRosterRow(source, providerId, classId) {
+  if (source && typeof source === 'object' && !Array.isArray(source)) {
+    verifyScope(source, providerId, classId);
+  }
+  const team = source?.Participant ?? source;
+  if (!team || typeof team !== 'object' || Array.isArray(team)) {
+    return { providerEntryId: null, playerA: null, playerB: null, issue: 'invalid_row' };
+  }
+  verifyScope(team, providerId, classId);
+  const providerEntryId = exactId(team.TournamentPlayerId) ?? exactId(team.EventParticipantId) ?? exactId(team.TeamId);
+  const namedSlots = Object.hasOwn(team, 'FirstPlayer') || Object.hasOwn(team, 'SecondPlayer');
+  const sides = namedSlots ? [team.FirstPlayer, team.SecondPlayer] : team.Players;
+  if (!Array.isArray(sides) || sides.length > 2
+      || sides.some(side => side != null && (typeof side !== 'object' || Array.isArray(side)))) {
+    return { providerEntryId, playerA: null, playerB: null, issue: 'invalid_row' };
+  }
+  const first = normalizePlayer(sides[0]);
+  const second = normalizePlayer(sides[1]);
+  const withdrawn = team.HasCancelation === true || team.HasCancellation === true || Boolean(team.Cancelation ?? team.Cancellation);
+  let issue = null;
+  if (withdrawn) issue = 'withdrawn';
+  else if (first.conflict || second.conflict) issue = 'conflicting_player_link';
+  else if (!providerEntryId) issue = 'missing_entry_id';
+  else if (!first.id || !second.id) issue = 'missing_player';
+  else if (sides.some(side => side?.HasAccepted === false)) issue = 'unconfirmed_player';
+  return { providerEntryId, playerA: first.id, playerB: second.id, issue };
+}
+
+function optionalRosterCount(payload) {
+  const raw = ['TotalCount', 'totalCount'].filter(key => Object.hasOwn(payload, key)).map(key => payload[key]);
+  const counts = raw.map(value => typeof value === 'string' && /^(?:0|[1-9]\d*)$/.test(value) ? Number(value) : value);
+  return counts.length && counts.every(value => Number.isSafeInteger(value) && value >= 0 && value === counts[0]) ? counts[0] : null;
+}
+
+function flagDuplicates(rows) {
+  const entries = new Map();
+  const members = new Map();
+  for (const { providerEntryId, playerA, playerB } of rows) {
+    if (providerEntryId) entries.set(providerEntryId, (entries.get(providerEntryId) ?? 0) + 1);
+    for (const player of [playerA, playerB]) {
+      if (player) members.set(player, (members.get(player) ?? 0) + 1);
+    }
+  }
+  return rows.map(row => {
+    let issue = row.issue;
+    if (entries.get(row.providerEntryId) > 1) issue = 'duplicate_entry_id';
+    else if (members.get(row.playerA) > 1 || members.get(row.playerB) > 1) issue = 'duplicate_membership';
+    return { ...row, issue, matchable: issue === null };
+  });
+}
+
+function rosterLabel(value, classId) {
+  const name = typeof value === 'string' && !/[\p{Cc}\p{Cf}]/u.test(value) ? value.trim() : '';
+  return name && name.length <= 160 ? name : `Division #${classId}`;
+}
+
+function normalizedRosterDivision(roster, providerId, classId, name) {
+  if (roster.AreParticipantsPublished === false || roster.IsPublished === false) incomplete();
+  const feeds = ['Participants', 'Teams'].filter(key => Object.hasOwn(roster, key)).map(key => {
+    const items = list(roster[key]);
+    if (items.length > maxRosterRows) incomplete();
+    return items.map(row => normalizedRosterRow(row, providerId, classId));
+  });
+  if (!feeds.length) incomplete();
+  const [first, second] = feeds;
+  if (first.length && second?.length) {
+    const signatures = rows => rows.map(row => JSON.stringify([
+      row.providerEntryId, [row.playerA, row.playerB].sort(), row.issue,
+    ])).sort();
+    if ([...first, ...second].some(row => row.providerEntryId === null)
+        || JSON.stringify(signatures(first)) !== JSON.stringify(signatures(second))) incomplete();
+  }
+  const rows = flagDuplicates(first.length ? first : second ?? first);
+  const reportedRows = optionalRosterCount(roster);
+  const complete = reportedRows === rows.length && rows.every(row => row.matchable)
+    && ['HasMore', 'hasMore', 'HasNextPage', 'hasNextPage'].every(key => !Object.hasOwn(roster, key) || roster[key] === false)
+    && roster.HasNotConfirmedParticipants === false && roster.HasInvalidLicenseParticipants === false;
+  return { complete, division: { providerClassId: classId, name, reportedRows, rows } };
+}
+
+async function readRosterContext(get, providerId) {
+  const [{ summary, standings }, rawTabs] = await Promise.all([
+    readTournamentContext(get, providerId), get('GetPlayersTabAsync', { id: providerId, language: 'en' }),
+  ]);
+  const divisions = rosterScope(summary, standings);
+  const rosterClasses = identifiedRows(rawTabs, maxDivisions);
+  sameScope(divisions, rosterClasses);
+  for (const [classId, division] of divisions) {
+    verifyScope(division, providerId, classId);
+    verifyScope(rosterClasses.get(classId), providerId, classId);
+  }
+  return { divisions, rosterClasses, people: reportedPeople(summary) };
+}
+
+/** Read normalized pair review evidence. A ready review can still have limited roster coverage. */
+export async function readRankedinHandoverRoster(providerId, { fetcher = fetch, signal } = {}) {
+  const unavailable = (reason, id = providerId) => ({ providerId: id, checkedAt: new Date().toISOString(),
+    state: 'unavailable', reason, reportedPeople: null, knownPeople: 0, coverage: 'limited', divisions: [] });
+  if (typeof providerId !== 'string' || !exactId(providerId)) return unavailable('identity_unverified', null);
+
+  try {
+    const result = await withRankedinSource(fetcher, signal, async get => {
+      const { divisions, rosterClasses, people } = await readRosterContext(get, providerId);
+      const entries = [...divisions];
+      const normalized = [];
+      let rowCount = 0;
+      for (let i = 0; i < entries.length; i += requestConcurrency) {
+        const batch = await Promise.all(entries.slice(i, i + requestConcurrency).map(async ([classId, sourceClass]) => {
+          const roster = await readClassRosterFeed(get, providerId, classId, sourceClass);
+          const name = rosterLabel(rosterClasses.get(classId).Name ?? sourceClass.Name, classId);
+          return normalizedRosterDivision(roster, providerId, classId, name);
+        }));
+        rowCount += batch.reduce((count, { division }) => count + division.rows.length, 0);
+        if (rowCount > maxRosterRows) incomplete();
+        normalized.push(...batch);
+      }
+      const final = await readRosterContext(get, providerId);
+      sameScope(divisions, final.divisions);
+      if (final.people !== people || entries.some(([id, row]) => final.divisions.get(id).ParticipantsType !== row.ParticipantsType)) incomplete();
+
+      const rows = normalized.flatMap(({ division }) => division.rows);
+      const knownPeople = new Set(rows.flatMap(row => [row.playerA, row.playerB]).filter(Boolean)).size;
+      const coverage = knownPeople === people && normalized.every(item => item.complete) ? 'verified' : 'limited';
+      return { reportedPeople: people, knownPeople, coverage, divisions: normalized.map(({ division }) => division) };
+    });
+    return { providerId, checkedAt: new Date().toISOString(), state: 'ready', reason: null, ...result };
+  } catch (error) {
+    return unavailable(error instanceof EvidenceIssue ? error.reason : 'source_unavailable');
   }
 }

@@ -29,6 +29,8 @@ import EventMigrationReview from './EventMigrationReview.jsx';
 import PlayerHistoryReview from './PlayerHistoryReview.jsx';
 import CalendarCompetitionHandover, { CalendarCompetitionHistory } from './CalendarCompetitionHandover.jsx';
 import { canReviewCompetitionHandover, hasTournamentHandoverSource } from './calendarCompetitionHandover.js';
+import RosterReconciliationDialog from './RosterReconciliationDialog.jsx';
+import { canReviewRankedinRoster } from './calendarRosterReconciliation.js';
 
 const Tag = ({ tone = 'neutral', children }) => <span className={`ap-status ap-status--${tone}`}>{children}</span>;
 const phaseTone = phase => ({ Upcoming: 'positive', 'In progress': 'info', Cancelled: 'danger', Unscheduled: 'warning' }[phase] || 'neutral');
@@ -103,7 +105,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
   const [retry, setRetry] = useState(0);
   const [notice, setNotice] = useState('');
   const [actionsOpen, setActionsOpen] = useState(false);
-  const [handoverOpen, setHandoverOpen] = useState(false);
+  const [sourceReview, setSourceReview] = useState(null);
   const actionsRef = useRef(null);
   useEffect(() => {
     if (!actionsOpen) return;
@@ -123,6 +125,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
   const phase = eventPhase(event);
   const activeRankedinId = calendarRankedinId(event);
   const canReviewHandover = canManageRecords && canReviewCompetitionHandover(event);
+  const canCompareRoster = canManageRecords && canReviewRankedinRoster(event);
   const canReadHandoverHistory = canManageRecords && !activeRankedinId && hasTournamentHandoverSource(event);
   const copy = async () => { try { await navigator.clipboard.writeText(url); setNotice('Public event link copied.'); } catch { setNotice('Clipboard unavailable. Use the Public event link below.'); } };
   return <><Dialog title="Calendar event" onClose={onClose} drawer>
@@ -142,7 +145,8 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
         <Facts entries={[["Source", activeRankedinId ? 'RankedIn linked' : event.is_manual ? '4M' : 'Manual'], ['Calendar ID', event.id], ['RankedIn ID', event.rankedin_id], ['RankedIn URL', event.rankedin_url], ['Organisation', event._organisation?.name || event.organisation_id], ['Created by', event._audit?.creator_name || event._audit?.creator_email], ['Created at', event._audit?.created_at], ['Quick event', event.is_quick_event], ['Weekly series', event.series_id]]} />
         {canReadHandoverHistory && <CalendarCompetitionHistory client={client} event={event} session={session} scopeId={scopeId} />}
         <div className="cw-actions">
-          {canReviewHandover && <button type="button" className="ap-primary" disabled={refreshing} onClick={() => setHandoverOpen(true)}>Review move to 4M</button>}
+          {canReviewHandover && <button type="button" className="ap-primary" disabled={refreshing} onClick={() => setSourceReview('handover')}>Review move to 4M</button>}
+          {canCompareRoster && <button type="button" className="ap-secondary" disabled={refreshing} onClick={() => setSourceReview('roster')}>Compare RankedIn roster</button>}
           {canManageRecords && activeRankedinId && <button type="button" className="ap-secondary" disabled={refreshing} onClick={() => onAction('sync-source', event)}>Refresh RankedIn cache</button>}
         </div>
         <details className="cw-division"><summary>All recorded calendar fields <ChevronRight size={16} /></summary><Facts entries={Object.entries(event).filter(([k]) => !k.startsWith('_')).map(([k, v]) => [label(k), v])} /></details>
@@ -155,11 +159,15 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
     <button className="cw-action-delete" onClick={() => onAction('delete', event)}>Delete event</button>
   </>}</div>}</div></div></footer>
   </Dialog>
-  {handoverOpen && canReviewHandover && <CalendarCompetitionHandover client={client} event={event} session={session} scopeId={scopeId}
+  {sourceReview === 'handover' && canReviewHandover && <CalendarCompetitionHandover client={client} event={event} session={session} scopeId={scopeId}
+    onCompareRoster={canCompareRoster ? () => setSourceReview('roster') : undefined}
     onClose={({ refresh }) => {
-      setHandoverOpen(false);
+      setSourceReview(null);
       if (refresh) onHandoverRefresh();
     }} />}
+  {sourceReview === 'roster' && canCompareRoster && <RosterReconciliationDialog key={`${event.id}:${activeRankedinId}:${session?.user?.id}:${scopeId}`}
+    client={client} event={event} session={session} scopeId={scopeId} eventManagerHref={eventManagerHref}
+    onClose={() => setSourceReview(null)} />}
   </>;
 }
 

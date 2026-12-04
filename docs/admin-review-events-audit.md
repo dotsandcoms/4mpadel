@@ -246,6 +246,14 @@ The handover keeps the Calendar event, entries and payments together. 4M becomes
 
 Player agendas on the website, app and Watch check exact tournament handovers before displaying provider fixtures or registration placeholders. The former tournament disappears as soon as handover is confirmed, even before a 4M court booking is published. Independently saved 4M entries, payments and bookings remain visible. An unavailable handover cannot reveal its replacement record, and same-numbered external leagues are left alone. Home revalidates provider schedules on refresh before showing them again.
 
+### Compare RankedIn rosters
+
+In Calendar → Source, platform administrators can compare the current RankedIn roster with existing 4M registrations, including for imported events and tournaments with published draws. The review checks the exact class link and both registered player identities. It highlights incomplete partners, ambiguous or duplicate entries, missing division links and pairs that need review. Links to 4M Teams and the Income Statement support entry and payment verification.
+
+The review reports limited coverage when the provider omits class totals or complete player identities. It shows confirmed matches from the evidence available and reports 4M-only totals when the comparison supports them. The comparison is read-only. A reviewed roster transfer for unmatched records still needs exact player identities and a separate check of each entry's payment status.
+
+Read-only checks on 4 December matched 84 of 99 RankedIn entries to 4M pairs for Growthpoint SA Nationals 2026 – Open. Thirteen needed a player identity, one had an ambiguous player identity and one conflicted with a saved 4M pair. The EPIC Ladies Clash 2.0 check matched eight of 16 entries and flagged eight with missing player identities. Both source rosters had limited coverage.
+
 ## Organiser cancellation
 
 Approved organisation owners and admins can open Event Manager → Event options and review cancellation of their 4M event or one exact division. Reopening the review is required if the chosen division or staff authority changes. The cancellation closes the relevant entry scope before processing withdrawals or refunds and records an interrupted cancellation for administrator follow-up. Paystack settlement and cash or EFT follow-up are reported separately from the event or division status.

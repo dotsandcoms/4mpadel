@@ -12,6 +12,8 @@ const checkedAt = '2026-12-04T08:00:00Z';
 const reviewName = 'review_admin_event_competition_handover';
 const clearanceName = 'record_admin_competition_handover_clearance';
 const confirmName = 'confirm_admin_event_competition_handover';
+const rosterSourceName = 'review_admin_event_roster_source';
+const rosterReviewName = 'review_admin_event_roster_reconciliation';
 const ready = { eventId, eventName: 'Fixture Open', providerId, reviewToken, reason: null,
     startDate: '2026-12-12', state: 'ready', handedOverAt: null };
 const complete = { ...ready, reviewToken: null, state: 'complete', handedOverAt: checkedAt };
@@ -32,8 +34,9 @@ function makeFixture(overrides = {}) {
                 assert.equal(options.global, undefined);
                 calls.push(['service client']);
                 return { rpc: async (name, args) => {
-                    assert.equal(name, clearanceName);
                     calls.push([name, args]);
+                    if (name === rosterReviewName) return overrides.rosterResult;
+                    assert.equal(name, clearanceName);
                     return overrides.clearanceResult || { data: true };
                 } };
             }
@@ -47,6 +50,7 @@ function makeFixture(overrides = {}) {
                 rpc: async (name, args) => {
                     calls.push([name, args]);
                     if (name === reviewName) return overrides.reviewResult || { data: { ...ready, ignored: 'local-private-data' } };
+                    if (name === rosterSourceName) return overrides.rosterSourceResult || { data: { eventId, providerId } };
                     assert.equal(name, confirmName);
                     return overrides.receiptResult || { data: { ...complete, ignored: 'actual-private-receipt' } };
                 },
@@ -56,6 +60,12 @@ function makeFixture(overrides = {}) {
             calls.push(['RankedIn', id]);
             if (overrides.sourceThrows) throw new Error('raw-private-source-error');
             return { ...(overrides.source || clear), ignored: 'raw-private-provider-data' };
+        },
+        readRoster: async (id, { signal }) => {
+            assert.equal(signal instanceof AbortSignal, true);
+            calls.push(['RankedIn roster', id]);
+            if (overrides.rosterThrows) throw new Error('raw private roster provider error');
+            return overrides.roster;
         },
     });
     return { handler, calls };
@@ -70,6 +80,10 @@ function submit(handler, body, token = tokenFor()) {
 
 function confirm(handler, token = reviewToken) {
     return submit(handler, { action: 'confirm', eventId, reviewToken: token });
+}
+
+function reviewRoster(handler, token = tokenFor()) {
+    return submit(handler, { action: 'roster', eventId, providerId: '10', p_classes: [], sessionId: 'forged' }, token);
 }
 
 test('protocol rejects unsigned, malformed, oversized and anonymous requests before any evidence checks', async () => {
@@ -227,4 +241,136 @@ test('the Supabase client sends the user token for Auth, review and confirm, and
         }],
         ['/rest/v1/rpc/' + confirmName, callerKey, callerBearer, { p_event: eventId, p_review_token: reviewToken }],
     ]);
+});
+
+const classId = '94321';
+const divisionId = '10000000-0000-4000-8000-000000000009';
+const rankedinPlayer = n => 'R' + String(n).padStart(9, '0');
+const inputPlayer = providerId => ({ providerId, name: null });
+const roster = {
+    state: 'ready', reason: null, providerId, checkedAt, knownPeople: 9, reportedPeople: 10, coverage: 'limited',
+    divisions: [{ providerClassId: classId, name: 'Open doubles', rows: [
+        { providerEntryId: '931', playerA: rankedinPlayer(1), playerB: rankedinPlayer(2), matchable: true, issue: null,
+            email: 'source-contact@fixture.invalid' },
+        { providerEntryId: '932', playerA: rankedinPlayer(3), playerB: null, matchable: false, issue: 'missing_player' },
+        { providerEntryId: '933', playerA: rankedinPlayer(4), playerB: rankedinPlayer(5), matchable: false, issue: 'unconfirmed_player' },
+        { providerEntryId: '934', playerA: rankedinPlayer(6), playerB: rankedinPlayer(7), matchable: false, issue: 'duplicate_entry_id' },
+        { providerEntryId: '934', playerA: rankedinPlayer(8), playerB: rankedinPlayer(9), matchable: false, issue: 'duplicate_entry_id' },
+    ] }],
+};
+const rosterClasses = [{ classId, name: 'Open doubles', teams: [
+    { entryId: '931', players: [inputPlayer(rankedinPlayer(1)), inputPlayer(rankedinPlayer(2))] },
+    { entryId: '932', players: [inputPlayer(rankedinPlayer(3)), inputPlayer(null)] },
+    { entryId: null, players: [inputPlayer(rankedinPlayer(4)), inputPlayer(rankedinPlayer(5))] },
+    { entryId: '934', players: [inputPlayer(rankedinPlayer(6)), inputPlayer(rankedinPlayer(7))] },
+    { entryId: '934', players: [inputPlayer(rankedinPlayer(8)), inputPlayer(rankedinPlayer(9))] },
+] }];
+
+function rosterReceipt() {
+    const teams = rosterClasses[0].teams.map((team, index) => {
+        const status = ['matched', 'missing_player_identity', 'partial_team', 'duplicate_provider_entry', 'duplicate_provider_entry'][index];
+        const players = team.players.map((player, slot) => ({ ...player,
+            name: index === 0 ? `4M Player ${slot + 1}` : null,
+            playerId: index === 0 ? String(31 + slot) : null,
+            privateContact: 'private-player@fixture.invalid',
+        }));
+        return { entryId: team.entryId, status, players, payload: 'private-team' };
+    });
+    return { eventId, providerId, checkedAt: '2026-12-04T08:00:00.000000Z', auth: 'raw-sql-auth',
+        summary: { providerTeams: 5, matched: 1, needsReview: 4, localOnly: 6, session: 'private-summary' },
+        classes: [{ ...rosterClasses[0], status: 'mapped', divisionId, divisionName: 'Open pairs', teams, providerJson: 'private-class' }],
+    };
+}
+
+test('roster reviews published links and projects exact teams, partial slots, coverage and 4M names', async () => {
+    const fixture = makeFixture({ roster, rosterResult: { data: rosterReceipt() }, reviewResult: { data: complete } });
+    const response = await reviewRoster(fixture.handler);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    const result = await response.json();
+    assert.deepEqual(result.sourceCoverage, { state: 'limited', reportedPeople: 10, knownPeople: 9 });
+    assert.deepEqual(result.summary, { providerTeams: 5, matched: 1, needsReview: 4, localOnly: null });
+    assert.deepEqual(result.classes[0].teams.map(row => [row.entryId, row.status, row.sourceIssue]), [
+        ['931', 'matched', null], ['932', 'missing_player_identity', 'missing_player'], [null, 'partial_team', 'unconfirmed_player'],
+        ['934', 'duplicate_provider_entry', 'duplicate_entry_id'], ['934', 'duplicate_provider_entry', 'duplicate_entry_id'],
+    ]);
+    assert.deepEqual(result.classes[0].teams[0].players, [
+        { providerId: rankedinPlayer(1), playerId: '31', name: '4M Player 1' },
+        { providerId: rankedinPlayer(2), playerId: '32', name: '4M Player 2' },
+    ]);
+    assert.doesNotMatch(JSON.stringify(result), /private|payload|providerJson|@fixture/);
+    assert.deepEqual(fixture.calls, [
+        ['auth'], [rosterSourceName, { p_event: eventId }], ['RankedIn roster', providerId], ['service client'],
+        [rosterReviewName, { p_event: eventId, p_actor: operatorId, p_session_id: sessionId, p_expected_provider_id: providerId,
+            p_checked_at: checkedAt, p_classes: rosterClasses }],
+    ]);
+});
+
+test('verified empty source coverage preserves the reviewed count of exact 4M pairs', async () => {
+    const fixture = makeFixture({
+        roster: { ...roster, knownPeople: 0, reportedPeople: 0, coverage: 'verified', divisions: [{ ...roster.divisions[0], rows: [] }] },
+        rosterResult: { data: { ...rosterReceipt(), summary: { providerTeams: 0, matched: 0, needsReview: 0, localOnly: 2 },
+            classes: [{ ...rosterReceipt().classes[0], teams: [] }] } },
+    });
+    const response = await reviewRoster(fixture.handler);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(result.sourceCoverage, { state: 'verified', reportedPeople: 0, knownPeople: 0 });
+    assert.deepEqual(result.summary, { providerTeams: 0, matched: 0, needsReview: 0, localOnly: 2 });
+});
+
+test('roster authorization happens before the provider lookup and malformed source links fail closed', async () => {
+    const noToken = makeFixture();
+    assert.equal((await reviewRoster(noToken.handler, '')).status, 401);
+    assert.deepEqual(noToken.calls, []);
+    for (const [rosterSourceResult, status, code] of [
+        [{ error: { code: '42501', message: 'Expired administrator session' } }, 403, 'not_authorized'],
+        [{ error: { code: '40001' } }, 409, 'roster_source_changed'],
+        [{ data: { eventId: '10', providerId } }, 503, 'roster_review_unavailable'],
+        [{ data: { eventId, providerId: Number(providerId) } }, 503, 'roster_review_unavailable'],
+    ]) {
+        const fixture = makeFixture({ rosterSourceResult });
+        const response = await reviewRoster(fixture.handler);
+        assert.equal(response.status, status);
+        assert.deepEqual(await response.json(), { code });
+        assert.deepEqual(fixture.calls, [['auth'], [rosterSourceName, { p_event: eventId }]]);
+    }
+});
+
+test('unavailable, foreign or contradictory RankedIn roster evidence never reaches the comparison RPC', async () => {
+    for (const configuration of [
+        { roster: { ...roster, state: 'unavailable' } },
+        { roster: { ...roster, providerId: '31' } },
+        { roster: { ...roster, coverage: 'verified' } },
+        { roster: { ...roster, divisions: [] } },
+        { rosterThrows: true },
+    ]) {
+        const fixture = makeFixture(configuration);
+        const response = await reviewRoster(fixture.handler);
+        assert.equal(response.status, 502);
+        assert.deepEqual(await response.json(), { code: 'roster_source_unavailable' });
+        assert.deepEqual(fixture.calls, [['auth'], [rosterSourceName, { p_event: eventId }], ['RankedIn roster', providerId]]);
+    }
+});
+
+test('roster rechecks source and operator after fetching and rejects a cross-event or inconsistent comparison', async () => {
+    const missingRow = rosterReceipt();
+    missingRow.classes[0].teams.pop();
+    const unknownSlot = rosterReceipt();
+    unknownSlot.classes[0].teams[0].players[0].providerId = rankedinPlayer(99);
+    for (const [rosterResult, status, code] of [
+        [{ error: { code: '42501', message: 'Operator access revoked' } }, 403, 'not_authorized'],
+        [{ error: { code: '40001', message: 'Expired snapshot or changed local link' } }, 409, 'roster_source_changed'],
+        [{ data: { ...rosterReceipt(), providerId: '31' } }, 503, 'roster_review_unavailable'],
+        [{ data: { ...rosterReceipt(), checkedAt: '2026-12-04T09:01:00.000000Z' } }, 503, 'roster_review_unavailable'],
+        [{ data: missingRow }, 503, 'roster_review_unavailable'],
+        [{ data: unknownSlot }, 503, 'roster_review_unavailable'],
+    ]) {
+        const fixture = makeFixture({ roster, rosterResult });
+        const response = await reviewRoster(fixture.handler);
+        assert.equal(response.status, status);
+        assert.deepEqual(await response.json(), { code });
+        assert.equal(fixture.calls.at(-1)[0], rosterReviewName);
+        assert.equal(fixture.calls.some(([name]) => name === clearanceName || name === confirmName), false);
+    }
 });

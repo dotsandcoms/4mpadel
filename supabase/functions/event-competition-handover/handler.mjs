@@ -13,12 +13,22 @@ const providerReasons = {
     blocked: new Set(['draw_published', 'draw_exists', 'schedule_exists', 'results_exist', 'external_entries', 'source_started']),
     unavailable: new Set(['identity_unverified', 'source_unavailable', 'evidence_incomplete']),
 };
+const classStatuses = new Set(['mapped', 'missing_division', 'ambiguous_division']);
+const teamStatuses = new Set(['matched', 'invalid_class_link', 'partial_team', 'missing_player_identity',
+    'ambiguous_player_identity', 'duplicate_provider_entry', 'missing_native_pair', 'conflicting_native_pair']);
+const rosterIssues = new Set(['invalid_row', 'withdrawn', 'missing_entry_id', 'missing_player',
+    'conflicting_player_link', 'duplicate_membership', 'duplicate_entry_id', 'unconfirmed_player']);
+const providerPlayerId = value => typeof value === 'string' && /^R[0-9]{9}$/.test(value);
+const count = value => Number.isSafeInteger(value) && value >= 0;
 const json = (status, value) => new Response(JSON.stringify(value), {
     status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
 });
 const unavailable = () => json(503, { code: 'handover_unavailable' });
 const signInRequired = () => json(401, { code: 'sign_in_required' });
 const changed = () => json(409, { code: 'review_changed' });
+const rosterUnavailable = () => json(503, { code: 'roster_review_unavailable' });
+const rosterSourceUnavailable = () => json(502, { code: 'roster_source_unavailable' });
+const rosterChanged = () => json(409, { code: 'roster_source_changed' });
 
 // Auth must verify this exact bearer before its signed session claim is used.
 function sessionId(token, actorId) {
@@ -46,7 +56,7 @@ async function readRequest(request) {
     }));
     const value = await new Response(body).json().catch(() => null);
     if (!value || !exactId(value.eventId)) return null;
-    if (value.action === 'review') return { action: 'review', eventId: value.eventId };
+    if (['review', 'roster'].includes(value.action)) return { action: value.action, eventId: value.eventId };
     if (value.action === 'confirm' && reviewHash(value.reviewToken)) {
         return { action: 'confirm', eventId: value.eventId, reviewToken: value.reviewToken };
     }
@@ -77,14 +87,114 @@ async function checkSource(readEvidence, providerId, signal) {
     return { state: 'unavailable', reason: 'source_unavailable', providerId, checkedAt: new Date().toISOString() };
 }
 
-function rpcError(error) {
+function rpcError(error, roster = false) {
     if (error?.code === '42501') return json(403, { code: 'not_authorized' });
     if (['PGRST301', 'PGRST303'].includes(error?.code)) return signInRequired();
-    if (error?.code === '40001') return changed();
-    return unavailable();
+    if (error?.code === '40001') return roster ? rosterChanged() : changed();
+    return roster ? rosterUnavailable() : unavailable();
 }
 
-export function createCompetitionHandoverHandler({ createClient, url, key, serviceKey, readEvidence }) {
+function rosterInput(source, exactProvider) {
+    if (source?.state !== 'ready' || source.providerId !== exactProvider || !timestamp(source.checkedAt)
+        || !['verified', 'limited'].includes(source.coverage) || !count(source.knownPeople)
+        || (source.reportedPeople !== null && !count(source.reportedPeople))
+        || (source.coverage === 'verified' && source.reportedPeople !== source.knownPeople)
+        || !Array.isArray(source.divisions) || source.divisions.length === 0) return null;
+
+    const classes = [];
+    const sourceIssues = [];
+    const classIds = new Set();
+    for (const division of source.divisions) {
+        const classId = division?.providerClassId;
+        if (!exactId(classId) || classIds.has(classId) || typeof division.name !== 'string' || !division.name.trim()
+            || !Array.isArray(division.rows)) return null;
+        classIds.add(classId);
+        const entries = new Set();
+        const repeated = new Set();
+        for (const row of division.rows) {
+            if (exactId(row?.providerEntryId)) {
+                if (entries.has(row.providerEntryId)) repeated.add(row.providerEntryId);
+                entries.add(row.providerEntryId);
+            }
+        }
+        const teams = division.rows.map(row => {
+            const entryId = exactId(row?.providerEntryId) ? row.providerEntryId : null;
+            const first = providerPlayerId(row?.playerA) ? row.playerA : null;
+            const second = providerPlayerId(row?.playerB) ? row.playerB : null;
+            // Keep ambiguous duplicates and missing identities visible. A complete-looking but
+            // unverified row must lack the entry proof required for an exact match.
+            const canCompareEntry = row?.matchable === true || row?.issue === 'duplicate_membership'
+                || repeated.has(entryId) || !first || !second || first === second;
+            const reviewedEntryId = canCompareEntry ? entryId : null;
+            return { entryId: reviewedEntryId, players: [{ providerId: first, name: null }, { providerId: second, name: null }] };
+        });
+        classes.push({ classId, name: division.name, teams });
+        sourceIssues.push(division.rows.map(row => rosterIssues.has(row?.issue) ? row.issue : null));
+    }
+    return { classes, sourceIssues, checkedAt: source.checkedAt,
+        sourceCoverage: { state: source.coverage, reportedPeople: source.reportedPeople, knownPeople: source.knownPeople } };
+}
+
+function projectRoster(data, eventId, providerId, input) {
+    if (data?.eventId !== eventId || data.providerId !== providerId || !timestamp(data.checkedAt)
+        || Date.parse(data.checkedAt) !== Date.parse(input.checkedAt)
+        || !Array.isArray(data.classes) || data.classes.length !== input.classes.length) return null;
+
+    let providerTeams = 0;
+    let matched = 0;
+    const classes = [];
+    for (const [index, row] of data.classes.entries()) {
+        const expected = input.classes[index];
+        const { classId, name, status, divisionId, divisionName, teams } = row || {};
+        if (classId !== expected.classId || typeof name !== 'string' || !name.trim() || !classStatuses.has(status)
+            || (status === 'mapped' ? !uuid(divisionId) || typeof divisionName !== 'string' : divisionId !== null || divisionName !== null)
+            || !Array.isArray(teams) || teams.length !== expected.teams.length) return null;
+
+        const projectedTeams = [];
+        for (const [teamIndex, team] of teams.entries()) {
+            const { entryId, status: teamStatus, players } = team || {};
+            const sent = expected.teams[teamIndex];
+            if (entryId !== sent.entryId || !teamStatuses.has(teamStatus) || !Array.isArray(players)
+                || players.length !== sent.players.length || (teamStatus === 'matched' && (!entryId || status !== 'mapped'))) return null;
+            const projectedPlayers = [];
+            for (const [position, player] of players.entries()) {
+                const { providerId: playerProviderId, name: playerName, playerId } = player || {};
+                if (playerProviderId !== sent.players[position].providerId || (playerName !== null && typeof playerName !== 'string')
+                    || (playerId !== null && !exactId(playerId)) || (teamStatus === 'matched' && (!playerProviderId || !playerId))) return null;
+                projectedPlayers.push({ providerId: playerProviderId, name: playerName, playerId });
+            }
+            providerTeams++;
+            if (teamStatus === 'matched') matched++;
+            projectedTeams.push({ entryId, status: teamStatus, players: projectedPlayers, sourceIssue: input.sourceIssues[index][teamIndex] });
+        }
+        classes.push({ classId, name, status, divisionId, divisionName, teams: projectedTeams });
+    }
+    const { summary } = data;
+    if (summary?.providerTeams !== providerTeams || summary.matched !== matched || summary.needsReview !== providerTeams - matched
+        || (summary.localOnly !== null && !count(summary.localOnly))) return null;
+    const localOnly = input.sourceCoverage.state === 'verified' ? summary.localOnly : null;
+    return { eventId, providerId, checkedAt: data.checkedAt, sourceCoverage: input.sourceCoverage,
+        summary: { providerTeams, matched, needsReview: providerTeams - matched, localOnly }, classes };
+}
+
+async function reviewRoster({ actor, actorId, session, eventId, signal, readRoster, serviceClient }) {
+    const { data: source, error } = await actor.rpc('review_admin_event_roster_source', { p_event: eventId });
+    if (error) return rpcError(error, true);
+    if (source?.eventId !== eventId || !exactId(source.providerId)) return rosterUnavailable();
+    const roster = await Promise.resolve().then(() => readRoster(source.providerId, { signal })).catch(() => null);
+    const input = rosterInput(roster, source.providerId);
+    if (!input || signal.aborted) return rosterSourceUnavailable();
+
+    const { data: result, error: reconciliationError } = await serviceClient().rpc('review_admin_event_roster_reconciliation', {
+        p_event: eventId, p_actor: actorId, p_session_id: session, p_expected_provider_id: source.providerId,
+        p_checked_at: input.checkedAt, p_classes: input.classes,
+    });
+    if (reconciliationError) return rpcError(reconciliationError, true);
+    const review = projectRoster(result, eventId, source.providerId, input);
+    return review ? json(200, review) : rosterUnavailable();
+}
+
+export function createCompetitionHandoverHandler({ createClient, url, key, serviceKey, readEvidence, readRoster }) {
     return async request => {
         if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
         if (request.method !== 'POST') return json(405, { code: 'method_not_allowed' });
@@ -106,6 +216,11 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
             if (!session) return signInRequired();
 
             const { eventId, action, reviewToken } = body;
+            const serviceClient = () => createClient(url, serviceKey, { auth: authOptions });
+            if (action === 'roster') {
+                return await reviewRoster({ actor, actorId, session, eventId, signal: request.signal, readRoster, serviceClient })
+                    .catch(rosterUnavailable);
+            }
             const context = { p_event: eventId };
             const { data, error } = await actor.rpc('review_admin_event_competition_handover', context);
             if (error) return rpcError(error);
@@ -123,8 +238,7 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
                 if (sourceCheck.state !== 'clear') return json(200, { ...review, sourceCheck });
                 if (request.signal.aborted) return unavailable();
 
-                const service = createClient(url, serviceKey, { auth: authOptions });
-                const clearance = await service.rpc('record_admin_competition_handover_clearance', {
+                const clearance = await serviceClient().rpc('record_admin_competition_handover_clearance', {
                     ...context, p_actor: actorId, p_session_id: session,
                     p_review_token: reviewToken, p_expected_provider_id: review.providerId, p_checked_at: sourceCheck.checkedAt,
                 });

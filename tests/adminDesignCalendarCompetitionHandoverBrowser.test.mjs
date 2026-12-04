@@ -29,6 +29,19 @@ const fixture = `
     startDate: match.start_date, state: 'ready', providerId: '${providerId}', reason: null,
     reviewToken: '${reviewToken}', handedOverAt: null, sourceCheck: null, ...fields });
   const source = (state, reason = null) => ({ state, reason, providerId: '${providerId}', checkedAt: '2026-12-03T06:00:00Z' });
+  const reconciliation = () => ({eventId:'101',providerId:'${providerId}',checkedAt:'2026-12-03T06:00:00Z',
+    sourceCoverage:{state:'limited',knownPeople:4,reportedPeople:5},summary:{providerTeams:3,matched:1,needsReview:2,localOnly:null},classes:[
+      {classId:'7001',name:'Open Doubles',divisionId:'10000000-0000-4000-8000-000000000001',divisionName:'4M Doubles',status:'mapped',teams:[
+        {entryId:'150',status:'matched',sourceIssue:null,players:[{providerId:'R000000001',name:'Fixture One',playerId:'91'},
+          {providerId:'R000000002',name:'Fixture Two',playerId:'92'}]},
+        {entryId:'151',status:'partial_team',sourceIssue:'missing_player',players:[{providerId:'R000000003',name:'Fixture Solo',playerId:'93'},
+          {providerId:null,name:null,playerId:null}]},
+      ]},
+      {classId:'7002',name:'Unlinked division',divisionId:null,divisionName:null,status:'missing_division',teams:[
+        {entryId:'152',status:'invalid_class_link',sourceIssue:null,players:[{providerId:'R000000004',name:null,playerId:null},
+          {providerId:'R000000005',name:null,playerId:null}]},
+      ]},
+    ]});
   const client = {
     auth: { getUser:async()=>({data:{user}}) },
     from(table) {
@@ -53,6 +66,12 @@ const fixture = `
     functions: { async invoke(name,{body}) {
       if(name!=='event-competition-handover'||body.eventId!=='101')throw Error('A different event escaped its exact review');
       window.calls.push(['edge-'+body.action,body]);
+      if(body.action==='roster'){
+        if(window.rosterUnavailable)return {error:{context:{status:502}}};
+        const report=reconciliation();
+        if(window.foreignRoster)report.providerId='7620';
+        return {data:report};
+      }
       if(body.action==='review'){
         if(window.mode==='missing')return {error:{context:{status:404}}};
         if(window.foreignEvent)return {data:receipt({eventId:'102',sourceCheck:source('clear')})};
@@ -227,15 +246,53 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     await wait(page, '.ap-payment-dialog', 'RankedIn has registrations that need to be reconciled');
     assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
     assert.equal(await page.$('.ap-payment-dialog [aria-label="Historical competition source"]'), null);
-    await click(page, 'Back to source');
-    await wait(page, '.cw-record-body', 'RankedIn linked');
+    await click(page, 'Compare rosters');
+    await wait(page, '.rr-dialog', 'Limited source coverage');
+    assert.equal(await page.$('dialog.ap-payment-dialog'), null);
+    assert.deepEqual(await calls(page, 'edge-roster'), [{ action: 'roster', eventId: '101' }]);
     assert.deepEqual(await calls(page, confirmCall), [{ action: 'confirm', eventId: '101', reviewToken }]);
   }));
+
+  await t.test('compares published or imported rosters, separates issues from matched pairs, and retries read-only', async () => {
+    await withPage('blocked', 320, async page => {
+      await page.evaluate(() => { window.rosterUnavailable = true; });
+      await click(page, 'Compare RankedIn roster');
+      await wait(page, '.rr-dialog [role=alert]', 'RankedIn roster evidence is unavailable');
+      await page.evaluate(() => { window.rosterUnavailable = false; window.foreignRoster = true; });
+      await click(page, 'Compare again');
+      await wait(page, '.rr-dialog [role=alert]', 'could not verify this exact roster comparison');
+      await page.evaluate(() => { window.foreignRoster = false; });
+      await click(page, 'Compare again');
+      await wait(page, '.rr-dialog .rr-team', 'RankedIn player identity missing');
+      await wait(page, '.rr-dialog summary', 'Division link needed');
+      assert.equal(await page.$eval('.rr-dialog .rr-body', el => el.scrollWidth <= el.clientWidth), true);
+      assert.deepEqual(await page.$$eval('.rr-dialog .rr-metrics dd', nodes => nodes.map(node => node.textContent)), ['3', '1', '2', 'Unverified']);
+      assert.equal(await page.$$eval('.rr-dialog .rr-team strong', nodes => nodes.some(node => node.textContent.includes('Fixture One'))), false);
+      await click(page, 'All entries');
+      await wait(page, '.rr-dialog .rr-team', 'Fixture One / Fixture Two');
+      await wait(page, '.rr-dialog .rr-team', 'Pair matched');
+      assert.equal(await page.$eval('.rr-dialog a[href$="&tab=statement"]', link => link.textContent), 'Check payments');
+      assert.equal(await page.$eval('.rr-dialog a[href$="&tab=teams"]', link => link.textContent), 'Open 4M teams');
+      assert.deepEqual(await calls(page, reviewCall), []);
+      assert.deepEqual(await calls(page, confirmCall), []);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.rr-dialog', { hidden: true });
+      await page.waitForFunction(() => document.activeElement.textContent.trim() === 'Compare RankedIn roster');
+    });
+    await withPage('imported', 1280, async page => {
+      await click(page, 'Compare RankedIn roster');
+      await wait(page, '.rr-dialog', 'Matched pairs');
+      assert.deepEqual(await calls(page, 'edge-roster'), [{ action: 'roster', eventId: '101' }]);
+      assert.deepEqual(await calls(page, confirmCall), []);
+    });
+  });
 
   await t.test('calendar-only shapes and restricted workspaces expose no handover action', async () => {
     for (const mode of ['tenant', 'weekly', 'quick', 'league', 'imported']) await withPage(mode, 1280, async page => {
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')]
         .some(button => button.textContent.trim() === 'Review move to 4M')), false);
+      if (mode !== 'imported') assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')]
+        .some(button => button.textContent.trim() === 'Compare RankedIn roster')), false);
       assert.deepEqual(await calls(page, reviewCall), []);
     });
     await withPage('unlinked', 1280, async page => {

@@ -56,7 +56,7 @@ export function CalendarCompetitionHistory({ client, event, session, scopeId }) 
   return receipt ? <PreviousCompetitionSource receipt={receipt} /> : null;
 }
 
-export default function CalendarCompetitionHandover({ client, event, session, scopeId, onClose }) {
+export default function CalendarCompetitionHandover({ client, event, session, scopeId, onCompareRoster, onClose }) {
   const title = useId();
   const expectedUserId = session?.user?.id;
   const [review, setReview] = useState(null);
@@ -111,6 +111,8 @@ export default function CalendarCompetitionHandover({ client, event, session, sc
       {(loadError || error) && <p role="alert">{loadError || error}</p>}
       <footer>
         <button type="button" className="ap-secondary" disabled={busy} onClick={close}>{complete ? 'Done' : 'Back to source'}</button>
+        {onCompareRoster && current?.sourceCheck?.reason === 'external_entries' && <button type="button" className="ap-secondary"
+          disabled={busy} onClick={onCompareRoster}>Compare rosters</button>}
         {canRetry && <button type="button" className="ap-secondary" onClick={retry}>Review again</button>}
         {ready && <button type="submit" className="ap-primary" disabled={busy || Boolean(error)}>{busy ? 'Moving to 4M…' : 'Confirm move to 4M'}</button>}
       </footer>

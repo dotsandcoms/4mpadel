@@ -606,7 +606,7 @@ export function EventDemoModal({ action, event, divisions, onClose, onExport, on
 export function LiveEventCommandCentre({ event, registrations, payments, divisions, activity, draws = [], refunds = [], go, financeRestricted = false, canReadEventStatement = false, canManagePayments = false, canCancelHostEvent = false, canOperateHostDraw = false, canManageTeamLeague = false, session, scopeId = 'all', client = supabase, canRehearse = false, onOpenMessages, onOpenHelp, onOpenTournament, tournamentWorkspaces = [], onOpenPayouts, onOpenFinance, initialTab, initialAction, initialRegistrationId, onRefresh }) {
   const canManageLeague = Boolean(canManageTeamLeague && session?.user?.id && event.is_manual && event.is_league
     && !event.is_weekly && !event.is_quick_event && event.event_status !== 'cancelled');
-  const [requestedTab, setTab] = useState(({ statement: 'Income statement', draws: 'Draws', league: 'League',
+  const [requestedTab, setTab] = useState(({ statement: 'Income statement', teams: 'Teams', draws: 'Draws', league: 'League',
     'team-league': 'Team league', 'club-league': 'Club league' })[initialTab] || 'Overview');
   const [leagueView, setLeagueView] = useState(null);
   const [leagueReload, setLeagueReload] = useState(0);
