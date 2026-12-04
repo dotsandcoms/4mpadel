@@ -230,6 +230,12 @@ Platform admins can select up to 25 eligible events on the current Calendar Migr
 
 The public Growthpoint SA Nationals Open archive was captured read-only and passed through the queue, worker lease and verified report in disposable PostgreSQL. The report moved from RankedIn to archived and showed archived evidence for all five areas. The capture covered four published divisions, 206 match rows, 41 bracket sections, 99 roster pairs and 99 SAPA award rows. The temporary database and capture were removed after verification.
 
+### Player history review
+
+Calendar → Player history review shows platform administrators which approved, publicly listed players have verified RankedIn match history available in 4M. Search by player name, 4M ID or RankedIn ID. Missing, invalid and shared links have separate statuses. Players without a RankedIn link can have native 4M history.
+
+The review shows the verified match count and the latest capture outcome separately. Expand a player to check the evidence, then review and queue the exact profile or match capture. The worker keeps any previously verified history available during a retry. Resolve duplicate or invalid links on the player record before requesting a capture.
+
 ### Competition handover for upcoming tournaments
 
 Platform administrators can start a handover from the Source tab of an upcoming fixed-pair tournament that already uses 4M registration. The review identifies the exact 4M event and RankedIn tournament. It blocks conflicting links and checks saved provider evidence for a published draw or results. Before confirming, staff should also check the current provider page for anything published since the last saved evidence.

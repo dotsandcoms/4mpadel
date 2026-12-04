@@ -5,10 +5,10 @@ do $$begin
     or exists (select 1 from pg_tables where schemaname in ('public','private')) then
     raise exception 'Use an empty disposable player history database';
   end if;
+  if not exists (select 1 from pg_roles where rolname='anon') then create role anon; end if;
+  if not exists (select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if;
+  if not exists (select 1 from pg_roles where rolname='service_role') then create role service_role bypassrls; end if;
 end $$;
-create role anon;
-create role authenticated;
-create role service_role bypassrls;
 create table public.players (id bigint primary key, approved boolean, account_type text, rankedin_id text, listed boolean);
 create view public.players_public as select id from public.players where approved and listed;
 \ir ../supabase/migrations/20261123114507_rankedin_history_archive.sql

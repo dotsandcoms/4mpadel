@@ -26,6 +26,7 @@ import { calendarEditMode } from './calendarEditing';
 import { canOpenPreviewEventRecord } from './access.js';
 import CalendarImportedDetailsDialog from './CalendarImportedDetailsDialog.jsx';
 import EventMigrationReview from './EventMigrationReview.jsx';
+import PlayerHistoryReview from './PlayerHistoryReview.jsx';
 import CalendarCompetitionHandover, { CalendarCompetitionHistory } from './CalendarCompetitionHandover.jsx';
 import { canReviewCompetitionHandover, hasTournamentHandoverSource } from './calendarCompetitionHandover.js';
 
@@ -217,7 +218,7 @@ export default function CalendarWorkspace({ session, permissions, scope, scopeId
     if (mode === 'duplicate' && !canDuplicateCalendarEvent(event, canManageRecords)) return;
     if (mode === 'weekly-series' && !canReviewCalendarWeeklySeries(event, canManageRecords)) return;
     if (mode === 'visibility' && isLinkedWeeklyEvent(event)) return;
-    if (['delete', 'visibility', 'finance', 'sync-source', 'migration-review', ...rankedinBulkActions].includes(mode) && !canManageRecords) return;
+    if (['delete', 'visibility', 'finance', 'sync-source', 'migration-review', 'player-history-review', ...rankedinBulkActions].includes(mode) && !canManageRecords) return;
     if (mode !== 'edit') update({ calendarEvent: '' });
     setAction({ mode, event, section, initialDate: selectedDay });
   };
@@ -275,7 +276,12 @@ export default function CalendarWorkspace({ session, permissions, scope, scopeId
     {Object.keys(overrides).length > 0 && <div className="pp-notice">{Object.keys(overrides).length} local demo changes <button className="ap-text-button" onClick={() => { setOverrides({}); setNotice('Demo reset. Original records restored.'); }}>Reset demo</button></div>}
     <nav className="pp-tabs" aria-label="Calendar views">{[['dashboard','Dashboard'], ['month','Month view'], ['list','All events']].map(([id,name]) => <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ calView: id, calPage: '' })}>{name}</button>)}</nav>
     <div className="pp-load-status"><span role="status">{loading ? 'Reading calendar records…' : `${events.length.toLocaleString()} accessible events`}</span><button className="ap-text-button" disabled={loading} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={14} />Refresh calendar</button></div>
-    {canManageRecords && <div className="cw-actions cw-rankedin-actions"><button className="ap-secondary" onClick={() => chooseAction('migration-review')}>Migration review</button><button className="ap-secondary" disabled={loading || !data} onClick={() => chooseAction('import-rankedin')}>Import RankedIn events</button><button className="ap-secondary" disabled={loading || !data} onClick={() => chooseAction('refresh-past-rankedin')}>Refresh past RankedIn draws and results</button></div>}
+    {canManageRecords && <div className="cw-actions cw-rankedin-actions">
+      <button className="ap-secondary" onClick={() => chooseAction('migration-review')}>Migration review</button>
+      <button className="ap-secondary" onClick={() => chooseAction('player-history-review')}>Player history review</button>
+      <button className="ap-secondary" disabled={loading || !data} onClick={() => chooseAction('import-rankedin')}>Import RankedIn events</button>
+      <button className="ap-secondary" disabled={loading || !data} onClick={() => chooseAction('refresh-past-rankedin')}>Refresh past RankedIn draws and results</button>
+    </div>}
     {loading && <RecordLoading label="Loading calendar records…" detail="Reading accessible events and linked setup records. Existing results remain visible while refreshing."/>}
     {error && <p role="alert" className="cw-error">{error}</p>}{data?.warnings.map(w => <p className="pp-notice" key={w}>{w}</p>)}{notice && <p role="status" className="pp-notice">{notice}</p>}
     {data && <>{view === 'dashboard' ? <><div className="pp-stat-grid">{[['All events',events.length,{},'neutral'], ['Upcoming',events.filter(e=>eventPhase(e,today)==='Upcoming').length,{phase:'Upcoming'},'payment'], ['Homepage featured',events.filter(e=>e.featured_event).length,{flag:'featured_event'},'warning'], ['Featured live',events.filter(e=>e.featured_live).length,{flag:'featured_live'},'info']].map(([name,count,filter,tone]) => <button key={name} className={`pp-stat pp-stat--${tone}`} onClick={() => { update({cal_phase:'',cal_flag:'',cal_q:'',cal_tier:'',cal_source:'',cal_visibility:'',calView:'list',calPage:'',...Object.fromEntries(Object.entries(filter).map(([k,v])=>[`cal_${k}`,v]))}); }}><span>{name}<ArrowRight size={16} /></span><strong><AnimatedCount value={count} /></strong><small>{name==='Upcoming' ? 'Open upcoming events' : 'View matching events'}</small></button>)}</div>
@@ -296,7 +302,7 @@ export default function CalendarWorkspace({ session, permissions, scope, scopeId
     {action?.mode === 'edit' && canManageRecords && calendarEditMode(action.event, canManageEvents) === 'live-imported' &&
       <CalendarImportedDetailsDialog key={action.event.id} event={action.event} client={client} session={session} scopeId={scopeId}
         initialSection={action.section} onClose={closeEditor}/>}
-    {action && !['delete', 'visibility', 'finance', 'sync-source', 'duplicate', 'weekly-series', 'weekly-drafts', 'create', 'create-quick', 'migration-review', ...rankedinBulkActions].includes(action.mode) && (action.mode !== 'edit' || calendarEditMode(action.event, canManageEvents) === 'preview') && <SetupPreview key={action.event.id} event={action.event} mode={action.mode} onClose={()=>setAction(null)} onApply={draft=>{setOverrides(v=>({...v,[draft.id]:draft}));setAction(null);setNotice('Applied to this demo only. Reload or Reset demo to discard.');update({calendarEvent:String(draft.id)});}}/>}
+    {action?.event && !['delete', 'visibility', 'finance', 'sync-source', 'duplicate', 'weekly-series', 'weekly-drafts', 'create', 'create-quick', 'migration-review', ...rankedinBulkActions].includes(action.mode) && (action.mode !== 'edit' || calendarEditMode(action.event, canManageEvents) === 'preview') && <SetupPreview key={action.event.id} event={action.event} mode={action.mode} onClose={()=>setAction(null)} onApply={draft=>{setOverrides(v=>({...v,[draft.id]:draft}));setAction(null);setNotice('Applied to this demo only. Reload or Reset demo to discard.');update({calendarEvent:String(draft.id)});}}/>}
     {action?.mode === 'weekly-series' && canReviewCalendarWeeklySeries(action.event, canManageRecords) && <CalendarWeeklySeriesDialog
       key={action.event.id} client={client} event={action.event} session={session} scopeId={scopeId}
       onEdit={calendarEditMode(action.event, canManageEvents) === 'live' ? () => { open(action.event); chooseAction('edit', action.event); } : undefined}
@@ -307,6 +313,8 @@ export default function CalendarWorkspace({ session, permissions, scope, scopeId
     {action && canManageRecords && rankedinBulkActions.includes(action.mode) && <CalendarRankedinBulkDialog key={action.mode} client={client} session={session} scopeId={scopeId} mode={action.mode} events={data?.events || []} onClose={closeEditor} />}
     {action?.mode === 'migration-review' && canManageRecords && <EventMigrationReview key={`${sessionId}:${scopeId}`} client={client}
       expectedUserId={sessionId} scopeId={scopeId} onClose={closeEditor} getLinks={migrationLinks} />}
+    {action?.mode === 'player-history-review' && canManageRecords && <PlayerHistoryReview key={`${sessionId}:${scopeId}`} client={client}
+      expectedUserId={sessionId} scopeId={scopeId} onClose={closeEditor} />}
     {action && canManageRecords && ['delete', 'visibility', 'finance', 'sync-source'].includes(action.mode) && <CalendarRecordAction client={client} event={action.event} action={action.mode} session={session} scopeId={scopeId} onClose={closeEditor} />}
   </div>;
 }

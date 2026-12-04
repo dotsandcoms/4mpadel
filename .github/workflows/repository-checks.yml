@@ -237,6 +237,14 @@ jobs:
           psql -X -q -d fourm_admin_event_competition_handover_test -f tests/adminEventCompetitionHandover.sql
           createdb fourm_admin_sapa_award_identity_archive_refresh_test
           psql -X -q -d fourm_admin_sapa_award_identity_archive_refresh_test -f tests/adminSapaAwardIdentityArchiveRefresh.sql
+      - name: Verify player history publication, coverage and reviewed captures
+        run: |
+          createdb fourm_player_history_publication_test
+          psql -X -q -d fourm_player_history_publication_test -f tests/rankedinPlayerMatchPublication.sql
+          createdb fourm_admin_player_rankedin_history_coverage_test
+          psql -X -q -d fourm_admin_player_rankedin_history_coverage_test -f tests/adminPlayerRankedinHistoryCoverage.sql
+          createdb fourm_queue_reviewed_player_history_test
+          psql -X -q -d fourm_queue_reviewed_player_history_test -f tests/queueReviewedPlayerHistory.sql
       - name: Verify historic Club League publication and archive review
         run: |
           createdb fourm_club_league_round_test

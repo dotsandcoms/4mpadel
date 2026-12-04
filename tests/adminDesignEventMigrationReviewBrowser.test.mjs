@@ -31,6 +31,17 @@ const bulkTeam = event({ eventId: '203', eventName: 'Regional team league archiv
 const bulkQueued = event({ eventId: '204', eventName: 'Summer Open archive', providerId: '8004', state: 'rankedin', queueEligible: true });
 const bulkAnotherPage = event({ eventId: '250', eventName: 'Second page archive', providerId: '8050', state: 'rankedin', queueEligible: true });
 const bulkFirstPage = [bulkTournament, bulkClub, bulkTeam, bulkQueued, events[0], events[4], ...events.slice(5, 24)];
+const player = fields => ({ rankedinId: null, status: 'missing_link', verifiedMatches: null, verifiedAt: null,
+  captureStatus: null, captureStage: null, captureIssue: null, captureAt: null, unavailableReason: null, reviewToken: null, ...fields });
+const fixturePlayers = [
+  player({ playerId: '9007199254741008', displayName: 'Archive Candidate', rankedinId: 'R123456789', status: 'unavailable',
+    captureStatus: 'gap', captureStage: 'matches', captureIssue: 'player_match_total_inconsistent', captureAt: publishedAt,
+    unavailableReason: 'archive_missing', reviewToken: 'a'.repeat(64) }),
+  player({ playerId: '202', displayName: 'Verified Player', rankedinId: 'R223456789', status: 'verified',
+    verifiedMatches: 0, verifiedAt: publishedAt, captureStatus: 'complete', captureStage: 'matches', reviewToken: 'b'.repeat(64) }),
+  player({ playerId: '203', displayName: 'Duplicate Owner', rankedinId: 'R323456789', status: 'shared_link' }),
+  ...Array.from({ length: 23 }, (_, index) => player({ playerId: String(204 + index), displayName: `4M player ${index + 1}` })),
+];
 
 const fixture = `
   import React from 'react';
@@ -51,6 +62,23 @@ const fixture = `
       const pending=(async()=>{
         if(name==='account_is_active')return {data:!window.revoked};
         if(name==='is_super_admin')return {data:true};
+        if(name==='admin_preview_rankedin_player_history'){
+          const summary={total:0,verified:0,unavailable:0,sharedLink:0,invalidLink:0,missingLink:0};
+          const keys={verified:'verified',unavailable:'unavailable',shared_link:'sharedLink',invalid_link:'invalidLink',missing_link:'missingLink'};
+          const matched=window.fixturePlayers.filter(row=>[row.displayName,row.playerId,row.rankedinId].some(field=>
+            String(field||'').toLowerCase().includes((args.p_search||'').toLowerCase())));
+          for(const row of matched){summary.total++;summary[keys[row.status]]++;}
+          const rows=matched.filter(row=>!args.p_status||row.status===args.p_status);
+          const start=(args.p_page-1)*args.p_page_size;
+          return {data:{page:args.p_page,pageSize:args.p_page_size,total:rows.length,summary,rows:rows.slice(start,start+args.p_page_size)}};
+        }
+        if(name==='request_admin_player_history_capture'){
+          const row=window.fixturePlayers.find(player=>player.playerId===args.p_player);
+          if(!row?.reviewToken||row.reviewToken!==args.p_review_token||row.rankedinId!==args.p_expected_provider_id)throw Error('Player capture escaped exact review');
+          if(window.playerChanged)return {error:{code:'40001'}};
+          row.captureStatus='queued';
+          return {data:{playerId:row.playerId,providerId:row.rankedinId,status:'queued',requestedAt:'2026-12-04T08:00:00Z',stage:row.captureStage}};
+        }
         if(name==='get_admin_event_migration_review'){
           if(window.readError)return {error:{code:window.readError}};
           const matching=source.filter(row=>[row.eventName,row.eventId,row.providerId].some(field=>
@@ -158,10 +186,16 @@ test('Calendar migration review shows authoritative evidence and queues only a d
         ? request.respond({ contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1"><main id="root"></main>' }) : request.abort());
       await page.goto(fixtureUrl);
       await page.evaluate((mode, events) => { window.mode = mode; window.fixtureEvents = events; window.calls = []; }, mode, fixtureEvents);
+      await page.evaluate(players => { window.fixturePlayers = players; }, fixturePlayers);
       await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
       await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
       await wait(page, 'h1', 'Calendar');
-      await assertions(page);
+      try {
+        await assertions(page);
+      } catch (error) {
+        if (errors.length) error.message += `\nBrowser errors:\n${errors.join('\n')}`;
+        throw error;
+      }
       assert.deepEqual(errors, []);
     } finally { await page.close(); }
   }
@@ -393,7 +427,55 @@ test('Calendar migration review shows authoritative evidence and queues only a d
     });
     for (const mode of ['tenant', 'calendar-only']) await withPage(mode, 1280, async page => {
       assert.equal(await page.$$eval('button', nodes => nodes.some(node => node.textContent.trim() === 'Migration review')), false);
+      assert.equal(await page.$$eval('button', nodes => nodes.some(node => node.textContent.trim() === 'Player history review')), false);
       assert.deepEqual(await page.evaluate(() => window.calls), []);
     });
   });
+
+  await t.test('player history separates verified matches from capture gaps and rechecks the exact request', () => withPage('admin', 390, async page => {
+    const requests = () => page.evaluate(() => window.calls.filter(([name]) => name === 'request_admin_player_history_capture').map(([, args]) => args));
+    await click(page, 'Player history review');
+    await wait(page, 'dialog nav', '26 players · Page 1 of 2');
+    await click(page, 'Next');
+    await wait(page, 'dialog nav', 'Page 2 of 2');
+    await page.select('dialog select', 'verified');
+    await wait(page, 'dialog nav', '1 player · Page 1 of 1');
+    await review(page, 'Verified Player');
+    await wait(page, '.emr-detail', '0 verified matches');
+    await page.select('dialog select', 'shared_link');
+    await wait(page, '.emr-row-toggle', 'Duplicate Owner');
+    await review(page, 'Duplicate Owner');
+    await wait(page, '.emr-detail', 'Resolve the duplicate');
+    assert.equal(await page.$('.emr-row-actions'), null);
+    await page.select('dialog select', 'unavailable');
+    await page.type('dialog input[type=search]', '9007199254741008');
+    await click(page, 'Search');
+    await wait(page, '.emr-row-toggle', 'Archive Candidate');
+    await review(page, 'Archive Candidate');
+    await wait(page, '.emr-warning', 'match total changed');
+    await click(page, 'Review capture');
+    await wait(page, '.emr-confirm', 'R123456789');
+    await click(page, 'Cancel');
+    assert.deepEqual(await requests(), []);
+    await click(page, 'Review capture');
+    await page.evaluate(() => { window.revoked = true; });
+    await click(page, 'Queue capture');
+    await wait(page, 'dialog [role=alert]', 'verified super-admin');
+    assert.deepEqual(await requests(), []);
+    await page.evaluate(() => { window.revoked = false; window.playerChanged = true; });
+    await click(page, 'Review capture');
+    await click(page, 'Queue capture');
+    await wait(page, 'dialog [role=alert]', 'capture status changed');
+    await page.evaluate(() => { window.playerChanged = false; });
+    await click(page, 'Review capture');
+    await click(page, 'Queue capture');
+    await wait(page, 'dialog [role=status]', 'Capture queued for Archive Candidate');
+    await wait(page, '.emr-row-toggle', 'Capture queued');
+    assert.deepEqual(await requests(), Array(2).fill({
+      p_player: '9007199254741008', p_expected_provider_id: 'R123456789', p_review_token: 'a'.repeat(64),
+    }));
+    assert.equal(await page.$eval('dialog .emr-body', el => el.scrollWidth <= el.clientWidth), true);
+    await click(page, 'Done');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Player history review');
+  }));
 });

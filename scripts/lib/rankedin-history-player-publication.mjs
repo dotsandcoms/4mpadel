@@ -3,6 +3,10 @@ import { label, numericId, playerId, record, SourceIssue } from './rankedin-hist
 
 const sides = ['Challenger', 'Challenger1', 'Challenged', 'Challenged1'];
 const maxMatches = 10000;
+const rowsUnverified = { issue: 'player_match_rows_unverified' };
+const identityUnverified = { issue: 'player_match_identity_unverified' };
+const totalMissing = { issue: 'player_match_total_missing' };
+const totalInconsistent = { issue: 'player_match_total_inconsistent' };
 const publicText = (value, max = 250) => {
     const text = label(value);
     return text && text.length <= max ? text : undefined;
@@ -47,28 +51,28 @@ function publishedMatch(item, owner, internalId, now) {
     if (!EventName || /^eventname$/i.test(EventName) || !Number.isFinite(occurredAt) || occurredAt >= now
         || (!ChallengeId && !MatchId) || item.ShowResult === false || info.ShowResult === false
         || item.IsPublished === false || info.IsPublished === false
-        || item.IsPlayed === false || info.IsPlayed === false) return null;
+        || item.IsPlayed === false || info.IsPlayed === false) return rowsUnverified;
 
     const players = sides.map(key => publishedSide(info[key]));
-    if (!players[0] || !players[2]) return null;
+    if (!players[0] || !players[2]) return rowsUnverified;
     const owners = players.flatMap((side, index) => {
         if (!side) return [];
         const same = side.RankedinId ? side.RankedinId === owner : numericId(info[sides[index]].PlayerId) === internalId;
         return same ? [index] : [];
     });
-    if (owners.length !== 1) return null;
+    if (owners.length !== 1) return identityUnverified;
     players[owners[0]].RankedinId = owner;
     const wonFirst = players.slice(0, 2).some(side => side?.IsWinner === true);
     const wonSecond = players.slice(2).some(side => side?.IsWinner === true);
-    if (wonFirst && wonSecond) return null;
+    if (wonFirst && wonSecond) return rowsUnverified;
     const proven = wonFirst || wonSecond ? owners[0] < 2 ? wonFirst : wonSecond : undefined;
     const reported = typeof info.IsWinner === 'boolean' ? info.IsWinner : undefined;
-    if (reported !== undefined && proven !== undefined && reported !== proven) return null;
+    if (reported !== undefined && proven !== undefined && reported !== proven) return rowsUnverified;
     const IsWinner = proven ?? reported;
     const rawSets = item.Score?.Score;
     if (rawSets != null && (!Array.isArray(rawSets) || rawSets.some(set =>
-        ![set?.Score1, set?.Score2].every(points => Number.isSafeInteger(points) && points >= 0)))) return null;
-    if (!rawSets?.length && IsWinner === undefined) return null;
+        ![set?.Score1, set?.Score2].every(points => Number.isSafeInteger(points) && points >= 0)))) return rowsUnverified;
+    if (!rawSets?.length && IsWinner === undefined) return rowsUnverified;
 
     const Info = { EventName, Date };
     sides.forEach((key, index) => { if (players[index]) Info[key] = players[index]; });
@@ -82,7 +86,7 @@ function publishedMatch(item, owner, internalId, now) {
         Score: rawSets.map(({ Score1, Score2 }) => ({ Score1, Score2 })),
         IsSummary: item.Score.IsSummary === true,
     };
-    return projected;
+    return { match: projected };
 }
 
 function sourceCareer(stats) {
@@ -99,48 +103,63 @@ function sourceCareer(stats) {
 function collect(task, response, rows, owner, internalId, now) {
     const skip = task.cursor?.skip ?? 0;
     const saved = skip ? task.cursor?.publication : { total: null, matches: [] };
-    if (!Array.isArray(saved?.matches) || saved.matches.length !== skip || task.cursor?.issue) return null;
+    if (!Array.isArray(saved?.matches) || saved.matches.length !== skip) return { issue: 'player_match_cursor_incomplete' };
     const reportedTotal = response.TotalCount ?? response.totalCount;
     const hasMore = response.HasMore ?? response.hasMore;
-    if (reportedTotal != null && (!Number.isSafeInteger(reportedTotal) || reportedTotal < 0)) return null;
-    if (reportedTotal != null && saved.total != null && reportedTotal !== saved.total) return null;
-    const total = reportedTotal ?? saved.total;
+    if (response.TotalCount != null && response.totalCount != null && response.TotalCount !== response.totalCount) return totalInconsistent;
+    if (reportedTotal != null && saved.total != null && reportedTotal !== saved.total) return totalInconsistent;
+    const total = reportedTotal ?? saved.total ?? null;
     const end = skip + rows.length;
-    if (end > maxMatches || total > maxMatches || (total != null && end > total)) return null;
-    if (total == null && typeof hasMore !== 'boolean') return null;
-    if (hasMore != null && (typeof hasMore !== 'boolean' || total != null && hasMore !== (end < total))) return null;
-    const matches = [...saved.matches, ...rows.map(row => publishedMatch(row, owner, internalId, now))];
+    if (end > maxMatches || (total !== null && (!Number.isSafeInteger(total) || total < end || total > maxMatches))) {
+        return totalInconsistent;
+    }
+    if (total === null && hasMore == null) return totalMissing;
+    if ((response.HasMore != null && response.hasMore != null && response.HasMore !== response.hasMore)
+        || (hasMore != null && (typeof hasMore !== 'boolean' || total !== null && hasMore !== (end < total)))) {
+        return totalInconsistent;
+    }
+    const matches = [...saved.matches];
+    for (const row of rows) {
+        const projected = publishedMatch(row, owner, internalId, now);
+        if (projected.issue) return projected;
+        matches.push(projected.match);
+    }
     const seen = new Set();
     for (const match of matches) {
-        if (!match) return null;
+        if (!match) return rowsUnverified;
         const keys = [match.ChallengeId && 'c:' + match.ChallengeId, match.MatchId && 'm:' + match.MatchId].filter(Boolean);
-        if (keys.some(key => seen.has(key))) return null;
+        if (keys.some(key => seen.has(key))) return rowsUnverified;
         keys.forEach(key => seen.add(key));
     }
-    return { total, matches };
+    return { publication: { total, matches } };
 }
 
 export async function addPlayerMatchPublication(task, source, response, rows, result) {
+    if (task.cursor?.issue || result.issue) return result;
     const owner = playerId(task.args.player_id);
     const internalId = numericId(task.args.internal_id);
-    if (!owner || !internalId || result.issue) return result;
+    if (!owner || !internalId) return { ...result, ...identityUnverified };
     const now = Date.now();
-    const captured = collect(task, response, rows, owner, internalId, now);
-    if (!captured) return result;
+    const { publication: captured, issue } = collect(task, response, rows, owner, internalId, now);
+    if (issue) return { ...result, issue };
     if (result.state === 'page') return { ...result, cursor: { ...result.cursor, publication: captured } };
-    if (result.state !== 'done' || captured.total === null || captured.matches.length !== captured.total) return result;
+    if (result.state !== 'done') return result;
+    if (captured.total === null) return { ...result, ...totalMissing };
+    if (captured.matches.length !== captured.total) return { ...result, ...totalInconsistent };
 
     let profile;
     try {
         profile = await source.get('player/playerprofileinfoasync', { rankedinId: owner, language: 'en' });
     } catch (error) {
         if (!(error instanceof SourceIssue) || error.code === 'rate_limited' || error.code === 'batch_deadline') throw error;
-        return result;
+        return { ...result, issue: 'player_match_profile_unavailable' };
     }
     if (profile?.IsFake || numericId(profile?.Id ?? profile?.Header?.PlayerId) !== internalId
-        || playerId(profile?.Header?.RankedinId) !== owner) return result;
+        || playerId(profile?.Header?.RankedinId) !== owner) return { ...result, ...identityUnverified };
     const career = sourceCareer(profile?.Statistics);
-    if ((career && career.played > captured.total) || (captured.total === 0 && career?.played !== 0)) return result;
+    if ((career && career.played > captured.total) || (captured.total === 0 && career?.played !== 0)) {
+        return { ...result, issue: 'player_match_career_incomplete' };
+    }
     const verifiedCareer = career?.played === captured.total && captured.matches.every(match => typeof match.Info.IsWinner === 'boolean')
         && captured.matches.filter(match => match.Info.IsWinner).length === career.wins;
     captured.matches.sort((a, b) => dateStamp(b.Info.Date) - dateStamp(a.Info.Date));

@@ -108,7 +108,7 @@ function directMatch(item, owner) {
         .filter(Boolean).map(side => publicPlayer(side.RankedinId, side.Name, side.PlayerUrl, side.Id));
     const event = eventReference(info.EventUrl);
     const score = item.Score?.Score;
-    const sets = Array.isArray(score) ? score.filter(set => Number.isFinite(set.Score1) && Number.isFinite(set.Score2))
+    const sets = Array.isArray(score) ? score.filter(set => Number.isFinite(set?.Score1) && Number.isFinite(set?.Score2))
         .map(set => ({ Score1: set.Score1, Score2: set.Score2 })) : [];
     return record('match', challengeId ? 'challenge:' + challengeId : 'player-match:' + matchId, {
         challenge_id: challengeId,

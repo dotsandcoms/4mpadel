@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fetchArchivePage, syncArchive } from '../scripts/lib/rankedin-history-worker.mjs';
-import { job } from '../scripts/lib/rankedin-history-source.mjs';
+import { DAY, job, SourceIssue } from '../scripts/lib/rankedin-history-source.mjs';
 
 const owner = 'R000000123';
 const opponent = 'R000000456';
@@ -85,12 +85,32 @@ test('requires a verified zero-match career to publish an explicitly empty histo
     assert.deepEqual(data.publication.matches, []);
     assert.deepEqual(data.publication.career, { played: 0, wins: 0, losses: 0 });
     const unknown = fixture([complete([])], { ...originalProfile, Statistics: undefined }).source;
-    assert.equal(byKey(await fetchArchivePage(task, unknown)), undefined);
+    const result = await fetchArchivePage(task, unknown);
+    assert.equal(byKey(result), undefined);
+    assert.equal(result.state, 'gap');
+    assert.equal(result.issue, 'player_match_career_incomplete');
 });
 
 test('the provider identity must still agree when the final snapshot is built', async () => {
     const { source } = fixture([complete([recent, earlier])], { ...originalProfile, Id: 42 });
-    assert.equal(byKey(await fetchArchivePage(task, source)), undefined);
+    const result = await fetchArchivePage(task, source);
+    assert.equal(byKey(result), undefined);
+    assert.equal(result.state, 'gap');
+    assert.equal(result.issue, 'player_match_identity_unverified');
+    assert.equal(result.records.length, 2);
+});
+
+test('keeps raw matches when the verification profile is unavailable and preserves rate-limit recovery', async () => {
+    const { source } = fixture([complete([recent, earlier])]);
+    source.get = async () => { throw new SourceIssue('source_unavailable'); };
+    const result = await fetchArchivePage(task, source);
+    assert.equal(byKey(result), undefined);
+    assert.equal(result.state, 'gap');
+    assert.equal(result.issue, 'player_match_profile_unavailable');
+    assert.equal(result.records.length, 2);
+
+    source.get = async () => { throw new SourceIssue('rate_limited', { retryAfter: 120 }); };
+    await assert.rejects(() => fetchArchivePage(task, source), { code: 'rate_limited', retryAfter: 120 });
 });
 
 test('provider career stats are optional and must match the published match outcomes', async () => {
@@ -110,35 +130,90 @@ test('preserves a proven owner-perspective outcome without inventing unpublished
     assert.equal(Object.hasOwn(data.publication.matches[0], 'Score'), false);
 });
 
-for (const [label, build] of [
-    ['no provider total', () => ({ Payload: [recent, earlier], HasMore: false })],
-    ['a contradictory terminal count', () => ({ ...complete([recent, earlier]), TotalCount: 4 })],
-    ['placeholder event', () => complete([recent, { ...earlier, Info: { ...earlier.Info, EventName: 'EventName' } }])],
-    ['unproven owner membership', () => complete([recent, { ...earlier, Info: { ...earlier.Info, Challenger: { Name: 'Owner' } } }])],
-    ['unpublished result', () => complete([recent, { ...earlier, ShowResult: false }])],
-    ['an explicitly private match', () => complete([recent, { ...earlier, Info: { ...earlier.Info, IsPublished: false } }])],
-    ['future match', () => complete([recent, { ...earlier, Info: { ...earlier.Info, Date: '08/06/2999 09:00' } }])],
-    ['impossible date', () => complete([recent, { ...earlier, Info: { ...earlier.Info, Date: '31/02/2024 09:00' } }])],
-    ['a provider placeholder date', () => complete([recent, { ...earlier, Info: { ...earlier.Info, Date: '0001-01-01T00:00:00' } }])],
-    ['contradictory owner result', () => complete([recent, { ...earlier, Info: { ...earlier.Info, IsWinner: false } }])],
-    ['repeated exact match', () => complete([recent, { ...earlier, MatchId: recent.MatchId }])],
+for (const [label, expected, build] of [
+    ['no provider total', 'total_missing', () => ({ Payload: [recent, earlier], HasMore: false })],
+    ['a malformed count', 'total_inconsistent', () => ({ ...complete([recent, earlier]), TotalCount: '2' })],
+    ['a contradictory terminal count', 'total_inconsistent', () => ({ ...complete([recent, earlier]), TotalCount: 4 })],
+    ['conflicting provider count fields', 'total_inconsistent', () => ({ ...complete([recent, earlier]), totalCount: 4 })],
+    ['placeholder event', 'id_unavailable', () => complete([recent, { ...earlier, Info: { ...earlier.Info, EventName: 'EventName' } }])],
+    ['unproven owner membership', 'identity_unverified', () => complete([recent, { ...earlier, Info: { ...earlier.Info, Challenger: { Name: 'Owner' } } }])],
+    ['unpublished result', 'rows_unverified', () => complete([recent, { ...earlier, ShowResult: false }])],
+    ['an explicitly private match', 'rows_unverified', () => complete([recent, { ...earlier, Info: { ...earlier.Info, IsPublished: false } }])],
+    ['future match', 'rows_unverified', () => complete([recent, { ...earlier, Info: { ...earlier.Info, Date: '08/06/2999 09:00' } }])],
+    ['impossible date', 'rows_unverified', () => complete([recent, { ...earlier, Info: { ...earlier.Info, Date: '31/02/2024 09:00' } }])],
+    ['a provider placeholder date', 'rows_unverified', () => complete([recent, { ...earlier, Info: { ...earlier.Info, Date: '0001-01-01T00:00:00' } }])],
+    ['contradictory owner result', 'rows_unverified', () => complete([recent, { ...earlier, Info: { ...earlier.Info, IsWinner: false } }])],
+    ['repeated exact match', 'rows_unverified', () => complete([recent, { ...earlier, MatchId: recent.MatchId }])],
+    ['a malformed score row', 'rows_unverified', () => complete([recent, { ...earlier, Score: { Score: [null] } }])],
 ]) {
     test('keeps ' + label + ' out of the complete archive', async () => {
         const { source, calls } = fixture([build()]);
-        assert.equal(byKey(await fetchArchivePage(task, source)), undefined);
+        const result = await fetchArchivePage(task, source);
+        assert.equal(byKey(result), undefined);
+        assert.equal(result.state, 'gap');
+        assert.equal(result.issue, 'player_match_' + expected);
+        assert.equal(result.records[0].key, 'challenge:202');
         assert.equal(calls.length, 1);
     });
 }
 
-test('a terminal partial refresh cannot replace an earlier whole edition', async () => {
+test('carries a changed total across subsequent raw pages on the exact job lease', async () => {
+    const third = { ...recent, ChallengeId: 203, MatchId: 13 };
+    const { source, calls } = fixture([
+        { Payload: [recent], TotalCount: 3, HasMore: true },
+        { Payload: [earlier], TotalCount: 4, HasMore: true },
+        { Payload: [third], TotalCount: 3, HasMore: false },
+    ]);
+    const pages = [];
+    const report = await syncArchive({
+        seed: async () => ({}),
+        claim: async () => pages.length < 3 ? { ...task, cursor: pages.at(-1)?.cursor, lease_id: `page-${pages.length}` } : null,
+        finish: async (claimed, page) => {
+            assert.equal(claimed.key, 'player_matches:R000000123:41');
+            assert.equal(claimed.lease_id, `page-${pages.length}`);
+            pages.push(page);
+            return true;
+        },
+        status: async () => ({}),
+    }, { source, deadline: Date.now() + 60000 });
+    assert.deepEqual(pages.map(page => [page.state, page.nextSeconds, page.issue]), [
+        ['page', 0, undefined], ['page', 0, 'player_match_total_inconsistent'], ['gap', 7 * DAY, 'player_match_total_inconsistent'],
+    ]);
+    assert.deepEqual(pages.map(page => page.records.map(row => row.key)), [['challenge:202'], ['player-match:11'], ['challenge:203']]);
+    assert.equal(pages[1].cursor.skip, 2);
+    assert.equal(pages[1].cursor.issue, 'player_match_total_inconsistent');
+    assert.deepEqual(pages[2].cursor, {});
+    assert.equal(report.issues.player_match_total_inconsistent, 2);
+    assert.equal(calls.length, 3);
+});
+
+test('an older continuation without publication rows archives its remaining raw page', async () => {
+    const { source } = fixture([undefined, { Payload: [earlier], TotalCount: 2, HasMore: false }]);
+    const result = await fetchArchivePage({ ...task, cursor: { skip: 1 } }, source);
+    assert.equal(result.state, 'gap');
+    assert.equal(result.issue, 'player_match_cursor_incomplete');
+    assert.deepEqual(result.records.map(row => row.key), ['player-match:11']);
+});
+
+test('a terminal partial refresh reports its coverage gap and preserves an earlier whole edition', async () => {
     const whole = byKey(await fetchArchivePage(task, fixture([complete([recent, earlier])]).source));
     let latest = whole;
     let calls = 0;
-    await syncArchive({
+    const report = await syncArchive({
         seed: async () => ({}),
         claim: async () => calls++ ? null : { ...task, lease_id: 'fixture', attempts: 0 },
-        finish: async (_, page) => { latest = byKey(page) ?? latest; return true; },
+        finish: async (claimed, page) => {
+            assert.equal(claimed.key, task.key);
+            assert.equal(claimed.lease_id, 'fixture');
+            assert.equal(page.issue, 'player_match_career_incomplete');
+            assert.equal(page.state, 'gap');
+            assert.equal(page.nextSeconds, 7 * DAY);
+            assert.deepEqual(page.records.map(row => row.key), ['challenge:202']);
+            latest = byKey(page) ?? latest;
+            return true;
+        },
         status: async () => ({}),
     }, { source: fixture([complete([recent])]).source, deadline: Date.now() + 60000 });
     assert.equal(latest, whole);
+    assert.equal(report.issues.player_match_career_incomplete, 1);
 });
