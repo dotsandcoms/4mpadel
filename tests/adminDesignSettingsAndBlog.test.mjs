@@ -136,6 +136,7 @@ test('New Admin Settings and Blog use the preview layout and exercise existing w
     await blog.type('input[type="search"]', 'Fixture news 19');
     await blog.waitForFunction(() => document.querySelectorAll('tbody tr').length === 1);
     assert.equal(await blog.$eval('td a', node => node.getAttribute('href')), 'https://4mpadel.co.za/blog/fixture-news-19');
+    await fill(blog, 'input[type="search"]', '');
     await browse(blog, 'Edit Fixture news 19');
     await blog.waitForSelector('dialog[open] textarea');
     await fill(blog, 'dialog textarea', 'Updated body');
@@ -151,7 +152,7 @@ test('New Admin Settings and Blog use the preview layout and exercise existing w
     await cover.uploadFile(png);
     await blog.select('dialog select', 'Published');
     await browse(blog, 'Save post', 'dialog button');
-    await blog.waitForFunction(() => window.fixtureWrites.some(write => write[1] === 'insert'));
+    await blog.waitForSelector('tbody button[aria-label="Delete Club update"]');
     await fill(blog, 'input[type="search"]', 'Club update');
     await browse(blog, 'Delete Club update');
     await browse(blog, 'Cancel', 'dialog button');
