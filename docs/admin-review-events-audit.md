@@ -362,6 +362,8 @@ The local checks covered competing checkout claims, replayed receipts, late prov
 
 SAPA's 15 October programme names 4M as the system for 2027 tournament registration, payments, draws, schedules, results and rankings. It leaves a possible Bronze licence exemption subject to final confirmation. The tournament rollout still needs the detailed SAPA awards policy for larger draws and team leagues. [SAPA programme announcement](https://padeldigimag.com/sapa-communication/)
 
+The 4 December read-only comparison covered 140 migration files on the tournament branch at `5ac3e1b2` across both Supabase directories. Supabase recorded 17 under different versions with identical SQL. The remaining 123 had no matching version, name or stored SQL digest in the hosted ledger. Use the already recorded versions when preparing release groups. Recheck the live schema against each group before applying changes, including migrations added after that comparison.
+
 | Area | Remaining work |
 | --- | --- |
 | Draws and timetable | Verify saved knockout swaps, organisation timetable scheduling across formats, organiser scoring, group progression and plate controls against the released RPC versions. |
