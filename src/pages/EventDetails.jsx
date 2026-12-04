@@ -801,7 +801,8 @@ const EventDetails = () => {
     const leaguePoolId = leaguePoolChoice?.eventId === teamLeagueEventId && leaguePoolChoice.search === location.search ? leaguePoolChoice.id : null;
     const leagueSignupLinkReady = Boolean(signupReceipt || currentLeagueRegistration?.status === 'error');
     const holdGenericLeagueRegistration = !!nativeClub || !!teamLeagueEventId && (!!signupReceipt || currentLeagueRegistration?.status !== 'ready');
-    const currentTab = eventCompetitionTab(activeTab, Boolean(publishedTeamLeague));
+    const currentTab = hasKitKatArchive && activeTab !== 'media' ? 'overview'
+        : eventCompetitionTab(activeTab, Boolean(publishedTeamLeague));
 
     useEffect(() => {
         if (eventLinkedTab) setActiveTab(eventLinkedTab);

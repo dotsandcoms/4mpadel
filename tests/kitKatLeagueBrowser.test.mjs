@@ -26,6 +26,7 @@ test('the public KitKat page serves saved standings, rosters and game scores fro
         createRoot(document.getElementById('root')).render(<HelmetProvider>
             <MemoryRouter initialEntries={[window.path]}>
                 <Link to="/calendar/other-team-league?tab=results">Open another league</Link>
+                <Link to="/calendar/${calendarEvent.slug}">Open KitKat Calendar event</Link>
                 <Routes>
                     <Route path="/calendar/:slug" element={<EventDetails />} />
                     <Route path="/tournaments/kit-kat-league" element={<KitKatLeague />} />
@@ -152,14 +153,18 @@ test('the public KitKat page serves saved standings, rosters and game scores fro
         } finally { await page.close(); }
     });
 
-    await t.test('navigating to a different league keeps its own results URL', async () => {
+    await t.test('navigating between leagues keeps the competition view scoped to each event', async () => {
         const page = await browser.newPage();
         try {
             await open(page, `/calendar/${calendarEvent.slug}`, true);
             await page.waitForSelector('a[href="/tournaments/kit-kat-league?tab=fixtures"]');
             await page.click('a[href="/calendar/other-team-league?tab=results"]');
-            await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Another Team League');
+            await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Another Team League'
+                && document.querySelector('button[aria-current="page"]')?.textContent.trim() === 'Results');
             assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name === 'get_public_team_league_season')), [rpc]);
+            await page.click(`a[href="/calendar/${calendarEvent.slug}"]`);
+            await page.waitForSelector('a[href="/tournaments/kit-kat-league?tab=fixtures"]');
+            assert.equal(await page.$eval('button[aria-current="page"]', node => node.textContent.trim()), 'Overview');
         } finally { await page.close(); }
     });
 });
