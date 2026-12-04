@@ -11,6 +11,7 @@ import NativeTournamentDraw from './NativeTournamentDraw';
 import { requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { resolvePublicDrawRoute } from '../utils/publicDrawRoute.js';
 import { readArchivedRankedinPublication } from '../utils/rankedinEventPublication.js';
+import { kitKatCompetitionPath } from '../utils/kitKatLeagueData.js';
 import { rankedinBracketName } from '../utils/rankedinBracket.js';
 
 function TournamentDraw() {
@@ -42,6 +43,7 @@ function TournamentDraw() {
 
     const { source, event, rankedinId } = current.route;
     if (source === 'clubleague') return <Navigate replace to={`/calendar/${encodeURIComponent(event.slug || event.id)}?tab=${isResults ? 'results' : 'fixtures'}`} />;
+    if (source === 'kitkat') return <Navigate replace to={kitKatCompetitionPath(isResults ? 'results' : 'draws')} />;
     return source === 'native' ? <NativeTournamentDraw key={key} event={event} preview={isPreview}
         defaultTab={isResults ? 'results' : undefined} />
         : <RankedInTournamentDraw key={`${key}:${isResults}`} resolvedId={rankedinId} dbEvent={event} isResults={isResults} />;

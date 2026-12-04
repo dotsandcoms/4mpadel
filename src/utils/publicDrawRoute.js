@@ -1,5 +1,6 @@
 import { extractRankedinId, readRankedinCompetitionHandover } from './rankedinLink.js';
 import { readArchivedRankedinPublication } from './rankedinEventPublication.js';
+import { KIT_KAT_LEAGUE_ID, isKitKatSourceLink, kitKatCompetitionPath, readKitKatCalendarSeason } from './kitKatLeagueData.js';
 import { clubLeagueCalendarScope, isRankedinClubLeague, readPublicClubLeagueRound } from '../../mobile/src/lib/club-league-publication.ts';
 
 const published = ['published', 'in_progress', 'completed'];
@@ -9,6 +10,13 @@ const positiveId = /^[1-9]\d{0,18}$/;
 const calendarId = value => typeof value === 'string' && positiveId.test(value)
     && (value.length < 19 || value <= '9223372036854775807');
 const calendarFields = '*,event_id_text:id::text';
+const kitKatProviderId = String(KIT_KAT_LEAGUE_ID);
+const kitKatLegacyLinks = ['tournament', 'teamleague'].flatMap(kind => ['', '/%', '?%', '#%']
+    .map(suffix => `rankedin_url.ilike.%/${kind}/${kitKatProviderId}${suffix}`)).join(',');
+
+function isImportedKitKatLink(event) {
+    return event?.is_manual !== true && isKitKatSourceLink(event?.rankedin_url);
+}
 
 export function withExactCalendarId(row) {
     if (!row) return null;
@@ -53,6 +61,11 @@ export async function loadFeaturedEventDrawLink(client, event, getTournamentClas
         return { label: native.hasResults ? 'Results' : 'Draws', href: `${publicNativeDrawPath(event)}?tab=${tab}` };
     }
 
+    if (isImportedKitKatLink(event)) {
+        const season = await readKitKatCalendarSeason(client, event);
+        return season ? { label: 'Standings', href: kitKatCompetitionPath('results') } : null;
+    }
+
     const rankedinId = extractRankedinId(event.rankedin_id) || extractRankedinId(event.eventId) || extractRankedinId(event.rankedin_url);
     if (!rankedinId) return null;
     const reference = encodeURIComponent(event.slug && !isNumericReference(event.slug) ? event.slug : rankedinId);
@@ -76,7 +89,18 @@ export async function resolvePublicDrawRoute(client, reference, nativeRoute, pre
     if (lookup.error && !(providerReference && lookup.error.code === 'PGRST116')) throw lookup.error;
 
     let event = withExactCalendarId(lookup.data);
-    if (!event && providerReference && !lookup.error) {
+    if (providerReference && reference === kitKatProviderId && (!event || isImportedKitKatLink(event))) {
+        if (lookup.error) return null;
+        const { data: linked, error } = await client.from('calendar').select(calendarFields).or(kitKatLegacyLinks).maybeSingle();
+        if (error && error.code !== 'PGRST116') throw error;
+        const linkedEvent = withExactCalendarId(linked);
+        // These old numeric bookmarks carry no competition type. Conflicting links cannot choose a league.
+        if (error || (event && linkedEvent && String(event.id) !== String(linkedEvent.id))) return null;
+        if (!event && (isImportedKitKatLink(linkedEvent)
+            || (extractRankedinId(linkedEvent?.rankedin_id) || extractRankedinId(linkedEvent?.rankedin_url)) === reference)) {
+            event = linkedEvent;
+        }
+    } else if (!event && providerReference && !lookup.error) {
         const { data: linked, error } = await client.from('calendar').select(calendarFields)
             .ilike('rankedin_url', `%tournament/${reference}%`).maybeSingle();
         if (error && error.code !== 'PGRST116') throw error;
@@ -89,6 +113,9 @@ export async function resolvePublicDrawRoute(client, reference, nativeRoute, pre
         return { source: 'native', event };
     }
     if (isRankedinClubLeague(event)) return { source: 'clubleague', event };
+    if (isImportedKitKatLink(event)) {
+        return await readKitKatCalendarSeason(client, event) ? { source: 'kitkat', event } : null;
+    }
 
     if (providerReference && !event && calendarId(reference) && typeof client.rpc === 'function') {
         const handover = await readRankedinCompetitionHandover(client, reference);

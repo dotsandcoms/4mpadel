@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
+import { fetchArchivePage, pilotTargets } from '../scripts/lib/rankedin-history-worker.mjs';
+import { teamLeagueFixture } from './fixtures/teamLeagueSeason.mjs';
 
 const baseUrl = 'https://api.rankedin.com/v1/tournament/';
 const matchesUrl = id => baseUrl + `GetMatchesSectionAsync?Id=${id}&LanguageCode=en&IsReadonly=true`;
@@ -19,8 +21,13 @@ test('legacy Results use exact Calendar and shared cache data before requesting 
         stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
             import React from 'react';
             import { createRoot } from 'react-dom/client';
-            import { MemoryRouter, Route, Routes } from 'react-router-dom';
+            import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
             import TournamentDraw from './src/pages/TournamentDraw.jsx';
+
+            function KitKatDestination() {
+                const { pathname, search } = useLocation();
+                return <p>{pathname + search}</p>;
+            }
 
             const { event, cache = {}, provider = {}, archive = {}, path = '/results/history-fixture', draws = [] } = window.scenario;
             window.providerCalls = [];
@@ -33,7 +40,7 @@ test('legacy Results use exact Calendar and shared cache data before requesting 
             };
             window.fixtureClient = { async rpc(name, args) {
                 window.archiveCalls.push([name, args]);
-                return { data: archive[args.p_section] || null };
+                return { data: archive[args.p_section ?? name] || null };
             }, from(table) {
                 let rows = {
                     calendar: event ? [event] : [],
@@ -45,6 +52,7 @@ test('legacy Results use exact Calendar and shared cache data before requesting 
                     select: () => query,
                     eq(column, value) { rows = rows.filter(row => String(row[column]) === String(value)); return query; },
                     ilike: () => query,
+                    or: () => query,
                     in(column, values) { rows = rows.filter(row => values.includes(row[column])); return query; },
                     async maybeSingle() { return { data: rows[0] }; },
                     then(resolve, reject) { return Promise.resolve({ data: rows }).then(resolve, reject); },
@@ -54,6 +62,7 @@ test('legacy Results use exact Calendar and shared cache data before requesting 
             createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={[path]}><Routes>
                 <Route path="/results/:id" element={<TournamentDraw />} />
                 <Route path="/draws/:id" element={<TournamentDraw />} />
+                <Route path="/tournaments/kit-kat-league" element={<KitKatDestination />} />
             </Routes></MemoryRouter>);
         ` },
         bundle: true, write: false, outdir: 'fixture', jsx: 'automatic',
@@ -182,4 +191,25 @@ test('legacy Results use exact Calendar and shared cache data before requesting 
         await textPresent(page, 'Native 4M draw 121');
         assert.deepEqual(await requests(page), []);
     }));
+
+    await t.test('KitKat bookmarks reach the verified 4M standings or fixtures without tournament traffic', async () => {
+        const [task] = pilotTargets('team-league-publication:940:12616');
+        const result = await fetchArchivePage(task, teamLeagueFixture().source);
+        const archive = { get_public_team_league_season: { source: 'archive', ...result.records[0].data.publication } };
+        const league = { ...event, slug: 'kit-kat-elite-padel-league', rankedin_id: null,
+            rankedin_url: '/en/teamleague/940/kit-kat-elite-padel-league', is_manual: false, is_league: true };
+        for (const [path, tab] of [['/results/940', 'standings'], [`/draws/${league.slug}`, 'fixtures']]) {
+            await withPage({ event: league, path, archive }, async page => {
+                await textPresent(page, `/tournaments/kit-kat-league?tab=${tab}`);
+                assert.deepEqual(await requests(page), []);
+                assert.deepEqual(await page.evaluate(() => window.archiveCalls), [
+                    ['get_public_team_league_season', { p_league: 940, p_pool: 12616 }],
+                ]);
+            });
+        }
+        await withPage({ event: league, path: '/results/940' }, async page => {
+            await textPresent(page, 'This tournament could not be found.');
+            assert.deepEqual(await requests(page), []);
+        });
+    });
 });

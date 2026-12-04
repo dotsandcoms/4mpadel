@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadFeaturedEventDrawLink, loadPublicNativeDrawStatus, publicNativeDrawPath, resolvePublicDrawRoute } from '../src/utils/publicDrawRoute.js';
+import { fetchArchivePage, pilotTargets } from '../scripts/lib/rankedin-history-worker.mjs';
+import { teamLeagueFixture } from './fixtures/teamLeagueSeason.mjs';
 
 const linkedEvent = { id: 123, slug: 'fixture-cup', is_manual: true, rankedin_id: '75314' };
 const nativeDraw = { id: 'fixture-draw', event_id: 123, status: 'completed' };
+const kitKat = { id: 365, slug: 'kit-kat-elite-padel-league', is_manual: false, is_league: true, is_visible: true,
+    rankedin_id: '940', rankedin_url: 'https://www.rankedin.com/en/teamleague/940/kit-kat-elite-padel-league' };
+const kitKatRpc = ['get_public_team_league_season', { p_league: 940, p_pool: 12616 }];
 
 function fixture({ events = [linkedEvent], draws = [nativeDraw], drawError } = {}) {
     const calls = [];
@@ -21,7 +26,17 @@ function fixture({ events = [linkedEvent], draws = [nativeDraw], drawError } = {
                 rows = rows.filter(row => row[column]?.includes(value.replaceAll('%', '')));
                 return this;
             },
-            async maybeSingle() { return { data: rows[0] }; },
+            or(value) {
+                const links = value.split(',').map(term => term.slice('rankedin_url.ilike.%'.length));
+                rows = rows.filter(row => links.some(link => {
+                    const url = row.rankedin_url?.toLowerCase();
+                    return link.endsWith('%') ? url?.includes(link.slice(0, -1)) : url?.endsWith(link);
+                }));
+                return this;
+            },
+            async maybeSingle() {
+                return rows.length > 1 ? { error: { code: 'PGRST116' } } : { data: rows[0] };
+            },
             then(accept) { accept({ data: rows, error: drawError }); },
         };
         return query;
@@ -227,4 +242,58 @@ test('typed Club League routes use the event archive and never proxy a tournamen
     assert.deepEqual(await resolvePublicDrawRoute(client, 'fixture-club-league', false), { source: 'clubleague', event: calendarEvent });
     assert.equal(await loadFeaturedEventDrawLink(client, { ...calendarEvent, rankedin_id: '8822' }, unexpectedTournamentRead), null);
     assert.equal(calls.length, 1);
+});
+
+test('verified KitKat standings use the same 4M archive from featured cards and old bookmarks', async () => {
+    const [task] = pilotTargets('team-league-publication:940:12616');
+    const result = await fetchArchivePage(task, teamLeagueFixture().source);
+    for (const event of [kitKat, { ...kitKat, rankedin_id: null, rankedin_url: '/en/teamleague/940?pool=12616' }]) {
+        const { client } = fixture({ events: [event] });
+        const calls = [];
+        client.rpc = async (...args) => {
+            calls.push(args);
+            return { data: { source: 'archive', ...result.records[0].data.publication } };
+        };
+        assert.deepEqual(await loadFeaturedEventDrawLink(client, event, () => assert.fail('Team League read as a tournament')), {
+            label: 'Standings', href: '/tournaments/kit-kat-league?tab=standings',
+        });
+        for (const reference of [event.slug, '940']) {
+            assert.deepEqual(await resolvePublicDrawRoute(client, reference, false), { source: 'kitkat', event });
+        }
+        assert.deepEqual(calls, [kitKatRpc, kitKatRpc, kitKatRpc]);
+    }
+});
+
+test('unverified or conflicting KitKat bookmarks never query a tournament as a league', async () => {
+    const providerRead = () => assert.fail('Team League read as a tournament');
+    const { client } = fixture({ events: [kitKat] });
+    client.rpc = async (...args) => {
+        assert.deepEqual(args, kitKatRpc);
+        return { data: null };
+    };
+    assert.equal(await loadFeaturedEventDrawLink(client, kitKat, providerRead), null);
+    assert.equal(await resolvePublicDrawRoute(client, kitKat.slug, false), null);
+    assert.equal(await resolvePublicDrawRoute(client, '940', false), null);
+
+    for (const event of [{ ...kitKat, is_visible: false }, { ...kitKat, rankedin_id: '941' },
+        { ...kitKat, rankedin_url: `${kitKat.rankedin_url}?pool=12617` }]) {
+        const foreign = fixture({ events: [event] }).client;
+        foreign.rpc = async () => assert.fail('Unexpected archive read');
+        assert.equal(await loadFeaturedEventDrawLink(foreign, event, providerRead), null);
+        assert.equal(await resolvePublicDrawRoute(foreign, event.slug, false), null);
+    }
+
+    const urlOnlyTournament = { ...kitKat, id: 366, is_league: false, rankedin_id: null, rankedin_url: '/en/tournament/940/example' };
+    const directTournament = { ...urlOnlyTournament, rankedin_id: '940' };
+    for (const events of [[kitKat, urlOnlyTournament], [kitKat, directTournament], [kitKat, { ...kitKat, id: 367, rankedin_id: null }]]) {
+        const ambiguous = fixture({ events }).client;
+        ambiguous.rpc = async () => assert.fail('Ambiguous numeric bookmark read an archive');
+        assert.equal(await resolvePublicDrawRoute(ambiguous, '940', false), null);
+    }
+
+    const tournament = fixture({ events: [directTournament] }).client;
+    tournament.rpc = async () => assert.fail('Tournament tested as KitKat');
+    assert.deepEqual(await resolvePublicDrawRoute(tournament, '940', false), {
+        source: 'rankedin', event: directTournament, rankedinId: '940',
+    });
 });

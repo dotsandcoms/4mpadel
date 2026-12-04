@@ -4,6 +4,7 @@ const sharedWebFiles = new Set([
   'mobile/src/lib/telemetry-privacy.js',
   'mobile/src/lib/entry-analytics.js',
   'mobile/src/lib/federation-branding.ts',
+  'mobile/src/lib/kit-kat-league-archive.ts',
   'mobile/src/lib/entry-balance-contract.ts',
   'mobile/src/lib/calendar-participation.ts',
   'mobile/src/lib/club-league-publication.ts',
@@ -81,7 +82,7 @@ export function classifyPaths(paths) {
     } else if (isWebProduct(path) || path.startsWith('tests/') || path.startsWith('scripts/')) {
       result.web = true;
       if (/migration|data-api|refundReadAuthorization/.test(path) || archiveDatabaseInputs.has(path)
-        || path.startsWith('scripts/lib/rankedin-history-')) result.backend = true;
+        || (path.startsWith('tests/') && path.endsWith('.sql')) || path.startsWith('scripts/lib/rankedin-history-')) result.backend = true;
     } else if (!isWorkflowPath(path) && !/^(docs\/|.*\.md$|\.gitignore$|\.editorconfig$|\.nvmrc$)/.test(path)) {
       // Unknown inputs receive all checks rather than silently bypassing validation.
       result.web = result.mobile = result.backend = true;

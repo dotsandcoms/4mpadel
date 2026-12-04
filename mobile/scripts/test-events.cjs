@@ -260,9 +260,160 @@ test('calendar and existing event links show native league labels only after a m
   assert.equal(api.nativeLeagueSection('Overview', exact), null);
   const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
   assert.match(screen, /leaguePublication\?\.routeId === id/);
-  assert.match(screen, /publishedLeague \|\| showClub \? Promise\.resolve\(noTournamentDraw\) : fetchDrawStatus\(row/);
+  assert.match(screen, /publishedLeague \|\| showClub \|\| archivedKitKat \? Promise\.resolve\(noTournamentDraw\) : fetchDrawStatus\(row/);
   assert.match(screen, /league && leagueSection && <NativeTeamLeague/);
-  assert.match(screen, /!league && !showClubCompetition && \(tab === 'Draws' \|\| tab === 'Results'\)/);
+  assert.match(screen, /!league && !showClubCompetition && !archivedLeague && \(tab === 'Draws' \|\| tab === 'Results'\)/);
+});
+
+const kitKatCalendarEvent = {
+  ...base, id: 365, event_name: 'Kit Kat Elite Padel League', is_manual: false, is_league: true, is_visible: true,
+  start_date: '2026-04-02', end_date: '2026-06-22', event_status: 'active', rankedin_id: '940',
+  rankedin_url: 'https://www.rankedin.com/en/teamleague/940/kit-kat-elite-padel-league',
+};
+const kitKatArchiveApi = load('src/lib/kit-kat-league-archive.ts');
+
+async function kitKatFixtureReceipt() {
+  const { teamLeagueFixture } = await import('../../tests/fixtures/teamLeagueSeason.mjs');
+  const { captureTeamLeaguePublication } = await import('../../scripts/lib/rankedin-history-team-league-publication.mjs');
+  const receipt = await captureTeamLeaguePublication({ args: { event_id: '940', event_key: 'teamleague:940', pool_id: '12616' } }, teamLeagueFixture().source);
+  return { source: 'archive', ...receipt.records[0].data.publication };
+}
+
+test('KitKat archive eligibility is exact and does not depend on the browser URL implementation', async () => {
+  const receipt = await kitKatFixtureReceipt(), calls = [];
+  const api = load('src/lib/kit-kat-league-archive.ts', {}, {
+    URL: class { constructor() { throw new Error('Platform URL is unavailable'); } },
+    URLSearchParams: class { constructor() { throw new Error('Platform URLSearchParams is unavailable'); } },
+  });
+  const client = { rpc: async (name, args) => { calls.push([name, args.p_league, args.p_pool]); return { data: receipt }; } };
+  const source = kitKatCalendarEvent.rankedin_url;
+  for (const url of [source, '/en/teamleague/940', `${source}?Po%6Fl=12616#standings`]) {
+    assert.equal(api.isKitKatSourceLink(url), true);
+    assert.equal(await api.readKitKatCalendarSeason(client, { ...kitKatCalendarEvent, rankedin_url: url }), receipt);
+  }
+  for (const url of ['//www.rankedin.com/en/teamleague/940', `${source}/../../941`, `${source}/%2e%2e`, `${source}\\941`,
+    source.replace('rankedin.com', 'rankedin.com.invalid'), source.replace('/940/', '/941/'),
+    `${source}?pool=12616=extra`, `${source}?pool=12617`, `${source}?pool`, `${source}?pool=%GG`, `${source}?pool=12616&POOL=12616`]) {
+    assert.equal(await api.readKitKatCalendarSeason(client, { ...kitKatCalendarEvent, rankedin_url: url }), null);
+  }
+  for (const fields of [{ is_visible: false }, { is_manual: true }, { registration_access: 'code' }, { sanction_status: 'pending' },
+    { cancelled_at: '2026-06-01' }, { event_status: 'archived' }, { rankedin_id: '941' }]) {
+    assert.equal(await api.readKitKatCalendarSeason(client, { ...kitKatCalendarEvent, ...fields }), null);
+  }
+  assert.deepEqual(calls, Array(3).fill(['get_public_team_league_season', 940, 12616]));
+
+  const malformed = structuredClone(receipt);
+  malformed.board.MatchesSectionModel.Rounds[0].Matches[0].Team1.Id = '999';
+  assert.equal(await api.readKitKatSeason({ rpc: async () => ({ data: malformed }) }), null);
+  const score = structuredClone(receipt);
+  Object.values(score.games)[0][0].MatchResult.Score.DetailedScoring[0].FirstParticipantScore = 'invalid';
+  assert.equal(await api.readKitKatSeason({ rpc: async () => ({ data: score }) }), null);
+  assert.equal(await api.readKitKatSeason({ rpc: async () => ({ error: { code: 'PGRST202' }, data: null }) }), null);
+});
+
+test('the Calendar event opens the exact archived league sections and leaves other leagues on their own route', async () => {
+  const React = require('react');
+  const { create, act } = require('react-test-renderer');
+  const receipt = await kitKatFixtureReceipt();
+  let currentReceipt = receipt;
+  const routes = [], requests = [], drawReads = [];
+  const params = { id: '365', tab: 'fixtures' };
+  const named = (...names) => Object.fromEntries(names.map(name => [name, name]));
+  const actor = { onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) };
+  const returned = data => async () => data;
+  const screen = load('src/app/(tabs)/(calendar)/events/[id].tsx', {
+    'react-native': { ...named('View', 'Pressable', 'ScrollView', 'RefreshControl', 'Modal', 'ActivityIndicator'),
+      AppState: { addEventListener: () => ({ remove() {} }) } },
+    'expo-router': { useLocalSearchParams: () => params, useFocusEffect: hook => React.useEffect(hook, [hook]), useRouter: () => ({}) },
+    'expo-image': named('Image'), '@expo/vector-icons': named('Ionicons'),
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0 }) },
+    '@/theme/tokens': { onAccent: () => '#111', loadingBlue: '#111' },
+    '@/theme/sapa': { lightSapaTone: () => ({ fill: '#fff' }) },
+    '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
+    '@/lib/analytics': { trackEvent() {} }, '@/lib/notifications': {}, '@/lib/device-calendar': {},
+    '@/lib/federation-branding': { fetchEventFederationBranding: returned(null) },
+    '@/lib/event-rules': { registrationState: () => 'finished', entryFee: () => 0 },
+    '@/lib/home': { eventLocation: () => '', formatEventRange: () => '' },
+    '@/lib/site': { openSitePath: async (path, options) => routes.push([path, options.forceBrowser]) },
+    '@/lib/calendar-participation': {}, '@/lib/event-map': {}, '@/lib/event-documents': {}, '@/lib/event-pdf-html': {},
+    '@/lib/club-league-publication': { clubLeagueCalendarScope: () => null, publicNativeClubLeagueEventId: () => null,
+      cancelledNativeClubLeagueEventId: () => null, isRankedinClubLeague: () => false,
+      readPublicNativeClubLeague: returned(null), readPublicCancelledNativeClubLeague: returned(null) },
+    '@/lib/kit-kat-league-archive': kitKatArchiveApi,
+    '@/lib/native-team-league': makeLeagueApi(null),
+    '@/lib/team-league-registration': { readPublicLeagueRegistration: returned({ kind: 'legacy' }) },
+    '@/lib/club-league-score-submissions': {}, '@/lib/sapa-main-ranking-edition': {}, '@/lib/sapa-main-draw-seeds': {},
+    '@/lib/event-teams': { buildEventTeams: () => [] },
+    '@/lib/events': { fetchEvent: async route => route === '365' ? kitKatCalendarEvent
+      : { ...kitKatCalendarEvent, id: 366, rankedin_id: '941', rankedin_url: '/en/teamleague/941' },
+    fetchDrawStatus: async event => { drawReads.push(event.id); return { source: 'none', hasDraw: false }; },
+    fetchEventOrganisation: returned(null), fetchEventPlayerRankings: returned([]), currentEmail: returned(null) },
+    '@/lib/supabase': { supabase: { auth: actor, rpc: async (name, args) => {
+      requests.push([name, args.p_league, args.p_pool]);
+      return { data: currentReceipt };
+    } } },
+    '@/components/messaging/entry-buttons': named('EventMessagesButton'),
+    '@/components/events/follow-tournament': named('EventNotificationBell'),
+    '@/components/events/tournament-draw': named('TournamentDraw'),
+    '@/components/events/club-league-round': named('ClubLeagueRoundView'),
+    '@/components/events/native-team-league': named('NativeTeamLeague'),
+    '@/components/events/team-league-registration': named('TeamLeagueRegistration'),
+    '@/components/events/club-league-registration': named('ClubLeagueRegistration'),
+    '@/components/events/club-league-fee-card': named('ClubLeagueFeeCard'),
+    '@/components/events/event-ui': named('Notice'),
+    '@/components/events/website-ui': { ...named('Accordion', 'CircleAction', 'EventIcon', 'EventText', 'Fade', 'InfoRows', 'WebsiteHeader', 'EventAccent'),
+      useEventAccent: () => '#fff' },
+    '@/components/events/event-timeline': named('EventTimeline', 'RegistrationCountdown'),
+    '@/components/events/event-title': named('EventTitle'), '@/components/guided-tour': named('TourTarget', 'TourScrollScope', 'ContextualTip'),
+    '@/components/events/event-teams': named('TeamDivisionCard', 'TopSeedRows'),
+    '@/components/events/event-rich-text': named('EventRichText'), '@/components/events/event-location': named('EventLocation'),
+    '@/components/events/event-content': named('TournamentDetails', 'PrizeMoney', 'EventWeatherSection'),
+    '@/components/events/event-information': named('EventInformation'), '@/components/events/event-activity': named('EventActivity'),
+    '@/components/events/event-media': named('EventMedia'), '@/components/events/registration-entries': named('RegistrationEntries'),
+    '@/components/events/historical-tournament-entries': { default: 'HistoricalTournamentEntries' },
+  }).default;
+  const previousAct = global.IS_REACT_ACT_ENVIRONMENT;
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(screen)); });
+    assert.deepEqual(requests, [['get_public_team_league_season', 940, 12616]]);
+    assert.deepEqual(drawReads, []);
+    await act(async () => renderer.root.findByProps({ label: 'View league fixtures on 4M' }).props.onPress());
+    assert.deepEqual(routes, [['/tournaments/kit-kat-league?tab=fixtures', true]]);
+    assert.equal(renderer.root.findAllByType('NativeTeamLeague').length, 0);
+
+    params.tab = 'standings';
+    await act(async () => renderer.update(React.createElement(screen)));
+    await act(async () => renderer.root.findByProps({ label: 'View league standings on 4M' }).props.onPress());
+    assert.deepEqual(routes.at(-1), ['/tournaments/kit-kat-league?tab=standings', true]);
+
+    params.tab = 'teams';
+    await act(async () => renderer.update(React.createElement(screen)));
+    await act(async () => renderer.root.findByProps({ label: 'View league teams on 4M' }).props.onPress());
+    assert.deepEqual(routes.at(-1), ['/tournaments/kit-kat-league?tab=teams', true]);
+
+    params.tab = 'Activity';
+    await act(async () => renderer.update(React.createElement(screen)));
+    assert.equal(renderer.root.findByType('EventActivity').props.showTournamentCompetition, false);
+
+    params.id = '366';
+    params.tab = 'Results';
+    await act(async () => renderer.update(React.createElement(screen)));
+    assert.deepEqual(drawReads, [366]);
+    assert.equal(requests.length, 1);
+    assert.equal(renderer.root.findAllByProps({ label: 'View league standings on 4M' }).length, 0);
+
+    currentReceipt = { ...receipt, poolId: '12617' };
+    params.id = '365';
+    await act(async () => renderer.update(React.createElement(screen)));
+    assert.deepEqual(drawReads, [366, 365]);
+    assert.equal(requests.length, 2);
+    assert.equal(renderer.root.findAllByProps({ label: 'View league standings on 4M' }).length, 0);
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+    global.IS_REACT_ACT_ENVIRONMENT = previousAct;
+  }
 });
 
 test('foreign, missing, draft, malformed and rejected receipts preserve the old event sections', async () => {
@@ -1108,7 +1259,7 @@ test('Club League exact event and provider receipts control displayed pool score
   }
   assert.equal(await api.readPublicClubLeagueRound({ rpc: async () => ({ error: { code: 'PGRST202' } }) }, scope), null);
   const eventScreen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx','utf8');
-  assert.match(eventScreen, /publishedLeague \|\| showClub \? Promise\.resolve\(noTournamentDraw\)/);
+  assert.match(eventScreen, /publishedLeague \|\| showClub \|\| archivedKitKat \? Promise\.resolve\(noTournamentDraw\)/);
   assert.match(eventScreen, /showClubCompetition && clubSection && \(clubCompetition/);
   assert.match(eventScreen, /ClubLeagueRoundView[^>]+poolId=\{pool\}/);
 });

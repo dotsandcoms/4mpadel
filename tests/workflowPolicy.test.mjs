@@ -36,6 +36,7 @@ test('web/admin, migrations, unknown inputs and workflow changes get the needed 
   assert.equal(classifyPaths(['src/pages/Admin.jsx']).web, true);
   assert.equal(classifyPaths(['supabase/migrations/new.sql']).backend, true);
   assert.equal(classifyPaths(['mobile/supabase/migrations/new.sql']).backend, true);
+  assert.equal(classifyPaths(['tests/nativeTeamLeaguePools.sql']).backend, true);
   for (const file of ['new-build-input.config', '.github/workflows/repository-checks.yml']) {
     assert.deepEqual(classifyPaths([file]), { web: true, mobile: true, backend: true, workflow: true });
   }

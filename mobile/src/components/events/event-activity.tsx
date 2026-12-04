@@ -20,11 +20,14 @@ const icons = { entry: 'people-outline', result: 'trophy-outline', tournament: '
 const categoryOf = (item: FeedItem): EventActivityFilter => ['entry', 'profile', 'ranking'].includes(item.kind) ? 'entries' : ['result', 'match_live', 'match_schedule'].includes(item.kind) ? 'matches' : 'updates';
 const activityLabel = (item: FeedItem) => item.payload.update_type === 'withdrawal' ? 'Player withdrawal' : ({ entry: 'Player entry', profile: 'Player update', ranking: 'Ranking update', result: 'Match result', match_live: 'Live match', match_schedule: 'Match schedule', tournament: 'Event update' })[item.kind];
 
-export function EventActivity({ event, directory, refreshKey = 0 }: { event: EventDetail; directory: RankedPlayer[]; refreshKey?: number }) {
+export function EventActivity({ event, directory, refreshKey = 0, showTournamentCompetition = true }: {
+  event: EventDetail; directory: RankedPlayer[]; refreshKey?: number; showTournamentCompetition?: boolean;
+}) {
   const eventId = event.id;
   const router = useRouter();
-  const { sheet: pointsSheet } = useEventPoints(event);
-  const [filter, setFilter] = useState<EventActivityFilter>('all');
+  const { sheet: pointsSheet } = useEventPoints(event, showTournamentCompetition);
+  const [selectedFilter, setFilter] = useState<EventActivityFilter>('all');
+  const filter = selectedFilter === 'matches' && !showTournamentCompetition ? 'all' : selectedFilter;
   const [page, setPage] = useState(empty);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -68,16 +71,16 @@ export function EventActivity({ event, directory, refreshKey = 0 }: { event: Eve
     } else router.push(item.path as Href);
   };
   return <View style={{ gap: 12 }}>
-    <Text accessibilityRole="header" style={{ color: b.premium, fontSize: 18, fontWeight: '600' }}>Tournament activity</Text>
+    <Text accessibilityRole="header" style={{ color: b.premium, fontSize: 18, fontWeight: '600' }}>{showTournamentCompetition ? 'Tournament activity' : 'League activity'}</Text>
     {pointsSheet && (filter === 'all' || filter === 'updates') && <EventPointsNotice event={event} sheet={pointsSheet} />}
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, height: 52 }} contentContainerStyle={{ gap: 8, alignItems: 'center' }}>{EVENT_ACTIVITY_FILTERS.map(value => <HomeAction key={value} label={labels[value]} compact
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, height: 52 }} contentContainerStyle={{ gap: 8, alignItems: 'center' }}>{EVENT_ACTIVITY_FILTERS.filter(value => showTournamentCompetition || value !== 'matches').map(value => <HomeAction key={value} label={labels[value]} compact
       kind={filter === value ? 'primary' : 'link'} accentColor={eventActivityTones[value].ink}
       accessibilityLabel={`${labels[value]}${filter === value ? ', selected' : ''}`} onPress={() => setFilter(value)} />)}</ScrollView>
-    {(filter === 'all' || filter === 'matches') && <EventMatchUpdates key={eventId} event={event} directory={directory} preview={filter === 'all'} refreshKey={refreshKey}
+    {showTournamentCompetition && (filter === 'all' || filter === 'matches') && <EventMatchUpdates key={eventId} event={event} directory={directory} preview={filter === 'all'} refreshKey={refreshKey}
       onShowAll={() => setFilter('matches')} onView={tab => router.setParams({ tab, match: '', division: '', drawChoice: '', drawSource: '' })}
       onOpen={item => router.setParams({ tab: item.match.completed ? 'Results' : 'Draws', match: item.match.id, division: item.choice.classId, drawChoice: item.choice.id, drawSource: item.choice.source })} />}
     {filter !== 'matches' && <>
-    {loading && !activityItems.length && <ActivityIndicator accessibilityLabel="Loading tournament activity" color={b.messagingAction} />}
+    {loading && !activityItems.length && <ActivityIndicator accessibilityLabel={showTournamentCompetition ? 'Loading tournament activity' : 'Loading league activity'} color={b.messagingAction} />}
     {!!error && <View style={{ gap: 8 }}><Text style={{ color: b.muted, fontSize: 13 }}>{error}</Text><HomeAction label="Retry" onPress={() => void load()} /></View>}
     {!loading && !error && !activityItems.length && !(pointsSheet && (filter === 'all' || filter === 'updates')) && <View style={{ padding: 20, borderRadius: 16, backgroundColor: b.elevated, borderWidth: 1, borderColor: b.edge, gap: 8 }}><Text style={{ color: b.premium, fontWeight: '600' }}>{filter === 'entries' ? 'No player activity yet' : filter === 'updates' ? 'No event updates yet' : 'No player or event updates yet'}</Text><Text style={{ color: b.muted, fontSize: 13, lineHeight: 19 }}>{filter === 'entries' ? 'Confirmed entries and player withdrawals will appear here.' : filter === 'updates' ? 'Published changes to this event will appear here.' : 'Published event changes and confirmed player entries will appear here.'}</Text></View>}
     {!!activityItems.length && <View style={{ backgroundColor: b.elevated, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: b.edge, overflow: 'hidden' }}>{activityItems.map((item, index) => {
