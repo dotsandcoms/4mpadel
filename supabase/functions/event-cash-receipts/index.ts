@@ -1,4 +1,5 @@
 import { eventSubaccountPayouts } from './settlements.ts';
+import { legacyEntryReceipt } from './legacy-entry-receipt.mjs';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.95.3';
 
 const cors = {
@@ -160,9 +161,12 @@ export async function handleEventCashReceipts(req: Request) {
           unresolved.push({ reference, reason: 'No successful live ZAR receipt verified', gateway_status: charge?.status || null });
           return;
         }
+        const legacyEntries = body.include_legacy_entries === true && charge.status === 'success'
+          ? legacyEntryReceipt(reference, eventId, charge.metadata) : [];
         receipts.push({ reference, provider_charge_id: String(charge.id), amount, currency: 'ZAR',
           status: charge.status, paid_at: charge.paid_at || charge.created_at, is_test: false,
-          verified: true, payer_email: charge.customer?.email || null });
+          verified: true, payer_email: charge.customer?.email || null,
+          ...(legacyEntries.length ? { legacy_entries: legacyEntries } : {}) });
       } catch {
         unresolved.push({ reference, reason: 'Paystack verification could not complete' });
       }

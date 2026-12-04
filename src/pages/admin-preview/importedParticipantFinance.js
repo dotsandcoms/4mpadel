@@ -57,6 +57,12 @@ function uniqueIndex(rows, keyFor) {
 const participantEmail = row => norm(row.email || row.players?.email);
 const registrationLink = row => id(normalizePaymentMetadata(row.metadata).registration_id);
 const coverKey = (email, division) => norm(email) && norm(division) ? `${norm(email)}\n${norm(division)}` : '';
+function profileDivision(profileId, division) {
+  if (typeof profileId !== 'string' && !Number.isSafeInteger(profileId)) return '';
+  const key = String(profileId);
+  if (!/^[1-9]\d{0,18}$/.test(key) || key.length === 19 && key > '9223372036854775807') return '';
+  return coverKey(key, division);
+}
 
 function participantIndex(rows) {
   const active = rows.filter(row => row.is_test !== true);
@@ -64,6 +70,7 @@ function participantIndex(rows) {
     ids: uniqueIndex(active, row => id(row.id)),
     registrations: uniqueIndex(active, registrationLink),
     covers: uniqueIndex(active, row => coverKey(participantEmail(row), row.class_name)),
+    profiles: uniqueIndex(active, row => profileDivision(row.profile_id, row.class_name)),
   };
 }
 
@@ -99,8 +106,7 @@ function entryAmount(payment, row, covers, receiptCents) {
   return prices.size === 1 ? [...prices][0] : null;
 }
 
-function importedCandidates(rows, payments, eventId) {
-  const index = participantIndex(rows.filter(row => sameEvent(row, eventId)));
+function importedCandidates(index, payments, eventId) {
   return payments.flatMap(payment => {
     const meta = normalizePaymentMetadata(payment.metadata);
     if (!sameEvent(payment, eventId) || payment.payment_type !== 'event_entry_fee' || isLicensePaymentRow(payment)
@@ -112,8 +118,30 @@ function importedCandidates(rows, payments, eventId) {
   });
 }
 
+function legacyEntryAmounts(index, payment, meta, receipt, amount) {
+  // The historical REG record is a ledger allocation. Paystack independently
+  // confirms the payer, event and any explicitly paid partner for that division.
+  if (norm(payment.payment_method) !== 'paystack' || payment.status !== 'success' || meta.source != null
+    || receipt?.status !== 'success' || !Array.isArray(receipt.legacy_entries) || typeof meta.division !== 'string'
+    || meta.paystack_ref !== receipt.reference || payment.reference !== `REG-${receipt.reference}-${meta.division.replaceAll(' ', '_')}`) return [];
+
+  const divisions = receipt.legacy_entries.filter(entry => norm(entry?.division) === norm(meta.division));
+  if (divisions.length !== 1 || !Object.hasOwn(divisions[0], 'paid_partner_id')) return [];
+  const payer = index.profiles.get(profileDivision(payment.player_id, meta.division));
+  if (!payer || !participantEmail(payer) || participantEmail(payer) !== norm(receipt.payer_email)) return [];
+  const partnerId = divisions[0].paid_partner_id;
+  const partner = partnerId === null ? null : index.profiles.get(profileDivision(partnerId, meta.division));
+  if (partnerId !== null && (!partner || partner.id === payer.id)) return [];
+
+  const lines = Array.isArray(meta.line_items) ? meta.line_items.map(line => line?.type === 'entry_fee' ? cents(line.amount) : null) : [];
+  if (lines.length !== (partner ? 2 : 1) || lines.some(line => !line || line !== lines[0])
+    || lines[0] * lines.length !== amount || amount > cents(receipt.amount)) return [];
+  return (partner ? [payer, partner] : [payer]).map(row => ({ row, amount: lines[0] }));
+}
+
 export function importedParticipantSettlement(event, rows, finance) {
-  const candidates = importedCandidates(rows, finance.payments, event.id);
+  const index = participantIndex(rows.filter(row => sameEvent(row, event.id)));
+  const candidates = importedCandidates(index, finance.payments, event.id);
   const ids = uniqueIndex(rows, registrationLink);
   const paymentIds = new Set(finance.payments.map(payment => id(payment.id)));
   const refunds = finance.refunds.filter(row => !row.payment_id || paymentIds.has(id(row.payment_id)));
@@ -136,8 +164,9 @@ export function verifiedImportedParticipantPayments(eventId, rows, payments, ver
   const gateway = new Map([...(verification?.receipts || []), ...(verification?.reversals || [])].filter(record => record.verified === true
     && record.currency === 'ZAR' && record.is_test !== true && cents(record.amount) !== null).map(record => [record.reference, record]));
   const groups = new Map();
-  for (const { payment, meta, covers, owners } of importedCandidates(rows, payments, eventId)) {
-    if (!owners.length || !['success', 'refunded'].includes(payment.status) || isCompedEntryPayment(payment)
+  const index = participantIndex(rows.filter(row => sameEvent(row, eventId)));
+  for (const { payment, meta, covers, owners } of importedCandidates(index, payments, eventId)) {
+    if (!['success', 'refunded'].includes(payment.status) || isCompedEntryPayment(payment)
       || (payment.currency && payment.currency !== 'ZAR')) continue;
     const amount = cents(payment.amount);
     if (amount == null) continue;
@@ -149,10 +178,16 @@ export function verifiedImportedParticipantPayments(eventId, rows, payments, ver
     const available = receipt ? Math.min(amount, cents(receipt.amount)) : amount;
     const reference = receipt ? `provider:${receipt.reference}` : `ledger:${payment.reference || payment.id}`;
     const limit = receipt ? cents(receipt.amount) : amount;
-    const allocations = owners.map(row => ({ row, amount: entryAmount(payment, row, covers, available) })).filter(item => item.amount !== null);
+    const legacy = legacyEntryAmounts(index, payment, meta, receipt, amount);
+    const allocations = legacy.length ? legacy
+      : owners.map(row => ({ row, amount: entryAmount(payment, row, covers, available) })).filter(item => item.amount !== null);
+    if (!allocations.length) continue;
     if (allocations.reduce((value, item) => value + item.amount, 0) > available) continue;
-    if (!groups.has(reference)) groups.set(reference, { limit, rows: new Map(), ambiguous: false });
+    if (!groups.has(reference) || legacy.length && !groups.get(reference).legacy) {
+      groups.set(reference, { limit, rows: new Map(), ambiguous: false, legacy: legacy.length > 0 });
+    }
     const group = groups.get(reference);
+    if (group.legacy && !legacy.length) continue;
     for (const { row, amount } of allocations) {
       const previous = group.rows.get(row.id);
       if (previous && previous.amount !== amount) group.ambiguous = true;
@@ -180,7 +215,7 @@ export async function prepareImportedParticipantExport({ filters, ...options }) 
   const rows = await readEventParticipants(client, eventId, signal);
   const matched = filterEventParticipants(rows, eventId, filters);
   if (!matched.length) throw new Error('No participants match these filters.');
-  const verification = await loadEventCashVerification(client, Number(eventId));
+  const verification = await loadEventCashVerification(client, Number(eventId), { includeLegacyEntries: true });
   signal?.throwIfAborted();
   if (!verification.complete) throw new Error('Paystack verification is incomplete. Retry the export after checking receipts.');
   if (!await verifyImportedFinanceAccess(options)) throw new Error('Current event finance permission is required to export amounts.');

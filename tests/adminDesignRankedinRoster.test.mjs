@@ -34,6 +34,9 @@ const fixture = String.raw`
     is_paid:true, whatsapp_added:true, profile_id:55, players:player };
   const payment = {id:'synthetic-payment', event_id:41, payment_type:'event_entry_fee', payment_method:'manual', status:'success',
     amount:123.45, currency:'ZAR', reference:'synthetic-receipt',metadata:{participant_id:confirmed.id,collection_recipient:'organiser'}};
+  const legacyReference = 'REGEV-41-12345';
+  const legacyPayment = {...payment, player_id:55, payment_method:'paystack', amount:222.20, reference:'REG-' + legacyReference + '-Advanced',
+    metadata:{paystack_ref:legacyReference,division:'Advanced',line_items:[{type:'entry_fee',amount:222.20}]}};
   const anchorClick = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () {
     if (this.download) { window.downloaded = this.download; return; }
@@ -47,7 +50,12 @@ const fixture = String.raw`
   window.stale = false;
   const client = {
     auth:{getUser:async()=>({data:{user:session.user}})},
-    functions:{async invoke(name,{body}) { window.rosterCalls.push([name,body]); return {data:{receipts:[],unresolved:[]}}; }},
+    functions:{async invoke(name,{body}) {
+      window.rosterCalls.push([name,body]);
+      const receipts = window.legacyFixture && body.include_legacy_entries ? [{reference:legacyReference,amount:225,currency:'ZAR',
+        verified:true,status:'success',payer_email:player.email,legacy_entries:[{division:'Advanced',paid_partner_id:null}]}] : [];
+      return {data:{receipts,unresolved:[]}};
+    }},
     rpc(name,args = {}) {
       window.rosterCalls.push([name,args]);
       let result;
@@ -57,7 +65,7 @@ const fixture = String.raw`
       else if (name === 'is_organisation_admin') result = {data:window.fixtureFinance === 'owner' && args.p_organisation_id === 'org-a'};
       else if (name === 'event_license_status') result = {data:args.p_player_ids.map(player_id=>({player_id,eligibility:{full:true,temporary:false}}))};
       else if (name === 'event_finance_overview_source' && window.fixtureFinance) result = {data:{
-        events:[event],participants:[participant, confirmed],payments:[payment],divisions:[],refunds:[],
+        events:[event],participants:[participant, confirmed],payments:[window.legacyFixture?legacyPayment:payment],divisions:[],refunds:[],
       }};
       else if (name === 'admin_import_rankedin_participants' && !args.p_expected) result = {data:{
         event_id:41,token,changes:args.p_entries.map(row=>({action:'add',source_id:row.id,name:row.name,division:row.division})),
@@ -250,7 +258,21 @@ test('New Admin reviews every RankedIn division, protects the roster on failure 
     assert.deepEqual(finance.requests, []);
     assert.deepEqual(finance.errors, []);
     assert.deepEqual(await board.evaluate(() => window.rosterCalls.filter(([name])=>name==='event-cash-receipts')),
-      [['event-cash-receipts',{event_id:41,verify_all:true,verify_refunds:true,offset:0}]]);
+      [['event-cash-receipts',{event_id:41,verify_all:true,verify_refunds:true,offset:0,include_legacy_entries:true}]]);
+
+    await board.evaluate(() => { window.legacyFixture = true; window.downloaded = null; });
+    await click(board, 'Reload records');
+    await click(board, 'Participant table');
+    await click(board, 'Export Excel');
+    await board.waitForFunction(() => Boolean(window.downloaded), {polling:75});
+    const legacyWorkbook = new ExcelJS.Workbook();
+    await legacyWorkbook.xlsx.load(Buffer.from(await board.evaluate(async()=>[...new Uint8Array(await window.workbookBlob.arrayBuffer())])));
+    const legacySheet = legacyWorkbook.getWorksheet('Event Finance');
+    assert.equal(legacySheet.getCell('A4').value,'Verified Fixture Player');
+    assert.equal(legacySheet.getCell('I4').value,222.20);
+    assert.equal(legacySheet.getCell('I5').value,null);
+    assert.equal(legacySheet.getCell('I7').value,222.20);
+    assert.deepEqual(finance.errors, []);
   } finally {
     await browser?.close();
     await rm(directory, { recursive: true, force: true });

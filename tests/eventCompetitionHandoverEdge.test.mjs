@@ -15,6 +15,7 @@ const handoverRosterReviewName = 'review_admin_competition_handover_roster';
 const handoverRosterClearanceName = 'record_admin_competition_handover_roster_clearance';
 const handoverExportClearanceName = 'record_admin_competition_handover_export_clearance';
 const externalClearanceName = 'record_admin_external_competition_handover_clearance';
+const externalReadinessName = 'review_admin_external_competition_handover_readiness';
 const confirmName = 'confirm_admin_event_competition_handover';
 const exportConfirmName = 'confirm_admin_event_competition_handover_export';
 const transferReviewName = 'review_admin_competition_roster_transfer';
@@ -65,6 +66,7 @@ function makeFixture(overrides = {}) {
                     if (name === handoverRosterClearanceName) return overrides.handoverRosterClearance || { data: true };
                     if (name === handoverExportClearanceName) return overrides.handoverExportClearance || { data: true };
                     if (name === externalClearanceName) return overrides.externalClearanceResult || { data: true };
+                    if (name === externalReadinessName) return overrides.externalReadinessResult || { data: true };
                     if (name === transferReviewName || name === externalTransferReviewName) return overrides.transferPlanResult;
                     if (name === transferApplyName || name === externalTransferApplyName) return overrides.transferApplyResult;
                     if (name === transferReceiptName) return overrides.transferReceiptResult || { data: null };
@@ -1018,6 +1020,10 @@ test('external signup must be proved closed before an empty or mirrored roster c
         assert.equal(review.registrationSource, 'rankedin');
         assert.equal(review.sourceCheck.registrationClosed, true);
         assert.equal(review.sourceCheck.roster?.pairs, sourceRoster ? 2 : undefined);
+        assert.deepEqual(fixture.calls.at(-1), [externalReadinessName, { ...guestScope,
+            p_review_token: reviewToken, p_checked_at: checkedAt, p_registration_closed_at: checkedAt,
+            p_roster_token: sourceRoster ? mirrorToken : null, p_roster: sourceRoster ? handoverRoster : null }]);
+        assert.equal(fixture.calls.some(([name]) => name === externalClearanceName || name === confirmName), false);
         const result = await confirm(fixture.handler, reviewToken, review.sourceCheck.roster?.rosterToken);
         assert.equal(result.status, 200);
         assert.deepEqual(await result.json(), { ...externalComplete, sourceCheck: null });
@@ -1029,6 +1035,24 @@ test('external signup must be proved closed before an empty or mirrored roster c
             [confirmName, { p_event: eventId, p_review_token: reviewToken }],
         ]);
     }
+});
+
+test('external review checks local blockers and returns only their public reasons', async () => {
+    for (const reason of ['registration_payment_review', 'registration_roster_review', 'roster_mismatch']) {
+        const fixture = makeFixture({ reviewResult: { data: externalReview },
+            source: { ...mirrorSource, registrationClosed: true }, handoverRosterResult: { data: mirrorReview },
+            externalReadinessResult: { error: { code: '40001', hint: reason, details: 'private receipt evidence' } },
+        });
+        const response = await submit(fixture.handler, { action: 'review', eventId });
+        assert.equal(response.status, 200);
+        assert.deepEqual((await response.json()).sourceCheck, {
+            state: 'blocked', providerId, checkedAt, reason, registrationClosed: true,
+        });
+        assert.equal(fixture.calls.some(([name]) => name === externalClearanceName || name === confirmName), false);
+    }
+    const unavailable = makeFixture({ reviewResult: { data: externalReview }, source: { ...clear, registrationClosed: true },
+        externalReadinessResult: { data: false } });
+    assert.equal((await submit(unavailable.handler, { action: 'review', eventId })).status, 503);
 });
 
 test('external handover rejects open or unproven signup and reports payment review without consuming the move', async () => {

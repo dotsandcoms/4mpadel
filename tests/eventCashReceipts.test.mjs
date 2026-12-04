@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { transform } from 'esbuild';
+import { legacyEntryReceipt } from '../supabase/functions/event-cash-receipts/legacy-entry-receipt.mjs';
 
 const { code } = await transform(await fs.readFile('supabase/functions/event-cash-receipts/index.ts', 'utf8'), { loader: 'ts', format: 'cjs' });
 function fixture({ rows = [], user = { id: 'manager' }, allowed = true, legacyService = false, secret = 'gateway-secret', verify, gateway } = {}) {
@@ -13,7 +14,8 @@ function fixture({ rows = [], user = { id: 'manager' }, allowed = true, legacySe
     from: table => ({ select: fields => ({ order() { return this; }, eq: async (field, value) => { reads.push({ table, fields, field, value, key }); return { data: table === 'payments' ? rows : [] }; } }) }),
   });
   const mod = { exports: {} };
-  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: () => ({ createClient }), Request, Response, AbortSignal, URLSearchParams, URL, atob,
+  const require = path => path === './legacy-entry-receipt.mjs' ? { legacyEntryReceipt } : { createClient };
+  vm.runInNewContext(code, { module: mod, exports: mod.exports, require, Request, Response, AbortSignal, URLSearchParams, URL, atob,
     Deno: { serve() {}, env: { get: name => ({ SUPABASE_URL: 'https://database.example', SUPABASE_SERVICE_ROLE_KEY: 'service-key', SUPABASE_ANON_KEY: 'anon-key', PAYSTACK_SECRET_KEY: secret })[name] } },
     fetch: async (url, options) => {
       calls.push({ url, options });
@@ -127,6 +129,38 @@ test('partial reversal preserves the actual refund amount and only performs GET 
   assert.equal(result.body.gateway_refunds[0].amount, 600);
   assert.equal(result.body.unresolved.length, 0);
   assert.ok(f.calls.every(c => !c.options.method || c.options.method === 'GET'));
+});
+
+test('an opted-in successful legacy receipt projects only event-bound divisions and paid partner IDs', async () => {
+  const reference = 'REGEV-479-123';
+  const checkout = { event_id: 479, full_name: 'Private name', card_hint: 'Private data', division_partners: JSON.stringify([
+    { division: 'Mixed Open', pay_for_partner: true, partner_id: '9007199254740993', partner_name: 'Private partner name' },
+    { division: 'Ladies Open', pay_for_partner: false, partner_id: 43 },
+  ]) };
+  const verify = patch => ref => ({ status: true, data: { id: 19, reference: ref, amount: 20000, currency: 'ZAR', domain: 'live',
+    status: 'success', metadata: checkout, ...patch } });
+  const rows = [row({ paystack_ref: reference })];
+  const options = { event_id: 479, include_legacy_entries: true };
+  const f = fixture({ rows, verify: verify() });
+  const record = (await f.request(options)).body.receipts[0];
+  assert.deepEqual(record.legacy_entries, [
+    { division: 'Mixed Open', paid_partner_id: '9007199254740993' }, { division: 'Ladies Open', paid_partner_id: null },
+  ]);
+  assert.equal(JSON.stringify(record).includes('Private'), false);
+  assert.equal((await f.request({ event_id: 479 })).body.receipts[0].legacy_entries, undefined);
+  for (const patch of [
+    { metadata: { ...checkout, event_id: 478 } },
+    { metadata: { ...checkout, division_partners: '[invalid]' } },
+    { metadata: { ...checkout, division_partners: [{ division: 'Mixed Open' }, { division: 'mixed open' }] } },
+    { metadata: { ...checkout, division_partners: [{ division: 'Mixed Open', pay_for_partner: true, partner_id: null }] } },
+    { status: 'refunded' },
+  ]) {
+    const response = await fixture({ rows, verify: verify(patch) }).request(options);
+    assert.equal(response.body.receipts[0].legacy_entries, undefined);
+  }
+  assert.deepEqual(legacyEntryReceipt(reference, 479, { event_id: 479, division: 'Open', paying_for_partner: true, partner_id: 30 }),
+    [{ division: 'Open', paid_partner_id: '30' }]);
+  assert.deepEqual(legacyEntryReceipt('REGEV-478-123', 479, checkout), []);
 });
 
 test('generic receipt verification waits for protected balance confirmation and the exact amount', async () => {

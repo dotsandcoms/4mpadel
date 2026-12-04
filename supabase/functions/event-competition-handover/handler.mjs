@@ -934,8 +934,22 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
                     readEvidence, serviceClient, context: sourceContext, signal: request.signal, rosterExport, exportDigest, external,
                 });
                 if (checkError) return rpcError(checkError);
-                if (action === 'review' || sourceCheck.state !== 'clear') return json(200, { ...review, sourceCheck });
+                if (sourceCheck.state !== 'clear') return json(200, { ...review, sourceCheck });
                 if (request.signal.aborted) return unavailable();
+                if (action === 'review') {
+                    if (external) {
+                        const readiness = await serviceClient().rpc('review_admin_external_competition_handover_readiness', {
+                            ...sourceContext, p_review_token: review.reviewToken, p_checked_at: sourceCheck.checkedAt,
+                            p_registration_closed_at: sourceCheck.checkedAt, p_roster_token: privateRosterToken ?? null,
+                            p_roster: privateRoster ?? null,
+                        });
+                        const blocked = rejectedHandoverReason(readiness.error, external);
+                        if (blocked) return json(200, { ...review, sourceCheck: blockedSourceCheck(sourceCheck, blocked) });
+                        if (readiness.error) return rpcError(readiness.error);
+                        if (readiness.data !== true || request.signal.aborted) return unavailable();
+                    }
+                    return json(200, { ...review, sourceCheck });
+                }
                 if (rosterToken !== sourceCheck.roster?.rosterToken) return changed();
                 checkedSource = sourceCheck;
 

@@ -617,6 +617,7 @@ end $$;
 create trigger sync_verified_registration_participant after insert or update on public.event_registrations
 for each row execute function private.sync_verified_registration_participant();
 \ir ../supabase/migrations/20261204074400_external_rankedin_tournament_handover.sql
+\ir ../supabase/migrations/20261204092203_review_external_rankedin_handover_readiness.sql
 
 insert into public.calendar(id,event_name,slug,rankedin_id,rankedin_url,is_manual,description,entry_fee,
   registration_closes_at,registration_opens_at)
@@ -660,6 +661,23 @@ begin
     p_event,pg_temp.actor_id(),pg_temp.session_id(),provider,p_checked,p_review,roster_token,p_roster,p_export_digest,p_checked
   );
 end $$;
+create function pg_temp.external_readiness(p_event bigint,p_review text,p_roster jsonb default null)
+returns boolean language plpgsql as $$
+declare provider text:=(8000+p_event)::text; checked_at timestamptz:=clock_timestamp(); roster_token text;
+begin
+  if p_roster is not null then
+    roster_token:=public.review_admin_competition_handover_roster(
+      p_event,pg_temp.actor_id(),pg_temp.session_id(),provider,checked_at,p_roster)->>'rosterToken';
+  end if;
+  return public.review_admin_external_competition_handover_readiness(
+    p_event,pg_temp.actor_id(),pg_temp.session_id(),provider,p_review,checked_at,checked_at,roster_token,p_roster);
+end $$;
+do $$declare signature text:='public.review_admin_external_competition_handover_readiness(bigint,uuid,uuid,text,text,timestamptz,timestamptz,text,jsonb)';
+begin
+  assert not has_function_privilege('anon',signature,'execute');
+  assert not has_function_privilege('authenticated',signature,'execute');
+  assert has_function_privilege('service_role',signature,'execute');
+end $$;
 set role authenticated;
 select set_config('fixture.actor',pg_temp.actor_id()::text,false),
   set_config('fixture.session',pg_temp.session_id()::text,false),
@@ -700,8 +718,26 @@ begin
 end $$;
 select pg_temp.expect_error($q$select pg_temp.external_clearance(
   60,current_setting('fixture.external_review'),pg_temp.external_roster())$q$,'40001','registration_payment_review');
+select pg_temp.expect_error($q$select pg_temp.external_readiness(
+  60,current_setting('fixture.external_review'),pg_temp.external_roster())$q$,'40001','registration_payment_review');
 select pg_temp.expect_error($q$select pg_temp.external_clearance(
   61,current_setting('fixture.external_empty_review'))$q$,'40001','registration_roster_review');
+select pg_temp.expect_error($q$select pg_temp.external_readiness(
+  61,current_setting('fixture.external_empty_review'))$q$,'40001','registration_roster_review');
+select pg_temp.expect_error($q$select pg_temp.external_readiness(
+  62,current_setting('fixture.native_review'))$q$,'40001');
+select pg_temp.expect_error($q$select public.review_admin_external_competition_handover_readiness(
+  61,pg_temp.actor_id(),pg_temp.session_id(),'8060',current_setting('fixture.external_empty_review'),
+  statement_timestamp(),statement_timestamp(),null,null)$q$,'40001');
+select pg_temp.expect_error($q$select public.review_admin_external_competition_handover_readiness(
+  61,pg_temp.actor_id(),pg_temp.session_id(),'8061',current_setting('fixture.external_empty_review'),
+  statement_timestamp()-interval '3 minutes',statement_timestamp()-interval '3 minutes',null,null)$q$,'40001');
+select pg_temp.expect_error($q$select public.review_admin_external_competition_handover_readiness(
+  61,pg_temp.actor_id(),'94000000-0000-4000-8000-000000000002','8061',current_setting('fixture.external_empty_review'),
+  statement_timestamp(),statement_timestamp(),null,null)$q$,'42501');
+select pg_temp.expect_error($q$select public.review_admin_external_competition_handover_readiness(
+  60,pg_temp.actor_id(),pg_temp.session_id(),'8060',current_setting('fixture.external_review'),
+  statement_timestamp(),statement_timestamp(),repeat('b',64),pg_temp.external_roster())$q$,'40001','roster_mismatch');
 select public.record_admin_competition_handover_clearance(
   62,pg_temp.actor_id(),pg_temp.session_id(),current_setting('fixture.native_review'),'8062',clock_timestamp());
 reset role;
@@ -710,6 +746,7 @@ do $$begin
   assert (select is_manual is false and rankedin_id='8060' from public.calendar where id=60);
   assert (select count(*) from public.event_registrations where event_id=60 and payment_status='pending')=2;
   assert not exists(select from private.event_competition_handovers where event_id=60);
+  assert not exists(select from private.event_competition_handover_clearances where event_id in (60,61));
   assert public.get_public_event_competition_handover('8060') is null;
 end $$;
 update public.event_registrations set full_name='Stage review name' where event_id=60 and email='player3@fixture.invalid';
@@ -727,6 +764,8 @@ values(60,210,'external-legacy-receipt','event_entry_fee','manual','success',
 set role service_role;
 select pg_temp.expect_error($q$select pg_temp.external_clearance(
   60,current_setting('fixture.external_review'),pg_temp.external_roster())$q$,'40001','registration_payment_review');
+select pg_temp.expect_error($q$select pg_temp.external_readiness(
+  60,current_setting('fixture.external_review'),pg_temp.external_roster())$q$,'40001','registration_payment_review');
 reset role;
 update public.payments set metadata=metadata||'{"registration_id":"b0000000-0000-4000-8000-000000000060"}'::jsonb
 where receipt='external-legacy-receipt';
@@ -741,6 +780,24 @@ select pg_temp.expect_error($q$select pg_temp.external_clearance(
   60,current_setting('fixture.external_review'),pg_temp.external_roster())$q$,'40001','registration_roster_review');
 reset role;
 delete from public.event_registrations where id='b0000000-0000-4000-8000-000000000061';
+
+insert into private.event_checkout_holds(event_id,division_id,division,email,payload,state,expires_at)
+values (61,pg_temp.transfer_division(61),'Empty','checkout@fixture.invalid','{}','active',clock_timestamp()+interval '1 minute');
+set role service_role;
+select pg_temp.expect_error($q$select pg_temp.external_readiness(
+  61,current_setting('fixture.external_empty_review'))$q$,'40001','registration_payment_review');
+reset role;
+update private.event_checkout_holds set expires_at=clock_timestamp()-interval '1 second' where event_id=61;
+set role service_role;
+do $$begin
+  assert pg_temp.external_readiness(60,current_setting('fixture.external_review'),pg_temp.external_roster());
+  assert pg_temp.external_readiness(61,current_setting('fixture.external_empty_review'));
+end $$;
+reset role;
+do $$begin
+  assert not exists(select from private.event_competition_handover_clearances where event_id in (60,61));
+  assert not exists(select from private.event_competition_handovers where event_id in (60,61));
+end $$;
 
 set role service_role;
 select pg_temp.external_clearance(60,current_setting('fixture.external_review'),pg_temp.external_roster());

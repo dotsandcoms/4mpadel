@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import {
-  CompetitionPaidPairsChanged, confirmCompetitionPaidPairs, paidPairKey, reviewCompetitionPaidPairs,
+  CompetitionPaidPairsChanged, CompetitionPaidPairsUnconfirmed, confirmCompetitionPaidPairs, paidPairKey, reviewCompetitionPaidPairs,
 } from './calendarCompetitionHandover.js';
 import { useEventOperation } from './useEventOperation.js';
 import './EventPaymentDialog.css';
@@ -8,6 +8,7 @@ import './CalendarReceiptLinksDialog.css';
 
 const currency = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
 const pairLabel = count => `${count} ${count === 1 ? 'pair' : 'pairs'}`;
+const canRetryPaidPairs = error => error instanceof CompetitionPaidPairsUnconfirmed;
 
 function PairReview({ pair, selected, disabled, onSelect }) {
   const key = paidPairKey(pair);
@@ -40,7 +41,9 @@ export default function CalendarPaidPairsDialog({
   const [review, setReview] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [selected, setSelected] = useState(() => new Set());
-  const { bindDialog, busy, error, result, close, run } = useEventOperation({ client, event, session, scopeId, onClose });
+  const { bindDialog, busy, error, result, close, run, retry } = useEventOperation({
+    client, event, session, scopeId, onClose, canRetryError: canRetryPaidPairs,
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -60,7 +63,9 @@ export default function CalendarPaidPairsDialog({
   const complete = current?.state === 'complete';
   const pairs = current?.state === 'ready' ? current.entries : [];
   const allSelected = pairs.length > 0 && selected.size === pairs.length;
-  const canReviewAgain = (complete && current.remaining > 0) || loadError || error || ['blocked', 'changed'].includes(current?.state);
+  const canReviewAgain = !retry && ((complete && current.remaining > 0)
+    || loadError || error || ['blocked', 'changed'].includes(current?.state));
+  const confirmLabel = selected.size ? `Bring ${pairLabel(selected.size)} into 4M` : 'Bring selected pairs into 4M';
 
   function toggle(key, checked) {
     setSelected(previous => {
@@ -123,8 +128,9 @@ export default function CalendarPaidPairsDialog({
         {canReviewAgain && <button type="button" className="ap-secondary" onClick={onReviewAgain}>
           {complete ? 'Review more pairs' : 'Review again'}
         </button>}
-        {pairs.length > 0 && <button type="submit" className="ap-primary" disabled={!selected.size || busy || Boolean(error)}>
-          {busy ? 'Adding pairs…' : selected.size ? `Bring ${pairLabel(selected.size)} into 4M` : 'Bring selected pairs into 4M'}
+        {pairs.length > 0 && <button type={retry ? 'button' : 'submit'} className="ap-primary" onClick={retry || undefined}
+          disabled={busy || (!retry && (!selected.size || Boolean(error)))}>
+          {busy ? 'Adding pairs…' : retry ? 'Retry selected pairs' : confirmLabel}
         </button>}
       </footer>
     </form>

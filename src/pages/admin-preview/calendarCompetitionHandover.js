@@ -36,6 +36,10 @@ export class CompetitionPaidPairsChanged extends Error {
   constructor() { super('The roster or receipts changed. Review the paid pairs again.'); }
 }
 
+export class CompetitionPaidPairsUnconfirmed extends Error {
+  constructor() { super('4M could not confirm whether the selected pairs were added.'); }
+}
+
 function exactEventId(event) {
   const eventId = String(event.id);
   if (!exactId(eventId) || typeof event.id === 'number' && !Number.isSafeInteger(event.id)) {
@@ -87,7 +91,7 @@ export async function readCompetitionHandoverHistory({ client, event, expectedUs
 }
 
 async function invokeHandover({ client, expectedUserId, scopeId, isCurrent, signal }, body, {
-  onAttempt, onConflict, rosterExport,
+  onAttempt, onConflict, onUnconfirmed, rosterExport,
 } = {}) {
   await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
   signal?.throwIfAborted();
@@ -96,12 +100,22 @@ async function invokeHandover({ client, expectedUserId, scopeId, isCurrent, sign
     body.rosterExport = { classes: rosterExport.classes.map(({ name, players }) => ({ name, players })) };
   }
   onAttempt?.();
-  const { data, error } = await client.functions.invoke('event-competition-handover', { body, signal, timeout: 24_000 });
+  let response;
+  try {
+    response = await client.functions.invoke('event-competition-handover', { body, signal, timeout: 24_000 });
+  } catch (error) {
+    if (!onUnconfirmed) throw error;
+    response = { error };
+  }
   if (!isCurrent()) throw new Error('The workspace changed. Open the Calendar record again.');
+  const { data, error } = response;
   const status = error?.context?.status;
   if (status === 401 || status === 403) throw new Error('A verified super-admin account is required.');
   if (status === 409) throw onConflict?.() ?? new Error('This event or its roster changed after review.');
-  if (error) throw new CompetitionHandoverUnavailable();
+  if (error) {
+    if (onUnconfirmed && (!Number.isInteger(status) || status >= 500)) throw onUnconfirmed();
+    throw new CompetitionHandoverUnavailable();
+  }
   return data;
 }
 
@@ -298,6 +312,13 @@ export async function confirmCompetitionPaidPairs({ event, review, pairs, roster
   if (pairs.some(pair => !reviewed.delete(paidPairKey(pair)))) throw paidPairFailure();
   const body = { action: 'paid_pair_confirm', eventId: review.eventId, reviewToken: review.reviewToken,
     pairs: pairs.map(({ classId, entryId }) => ({ classId, entryId })) };
-  const data = await invokeHandover(access, body, { onConflict: () => new CompetitionPaidPairsChanged(), rosterExport, onAttempt });
-  return decodePaidPairs(data, event, pairs.length);
+  const data = await invokeHandover(access, body, {
+    onConflict: () => new CompetitionPaidPairsChanged(), onUnconfirmed: () => new CompetitionPaidPairsUnconfirmed(),
+    rosterExport, onAttempt,
+  });
+  try {
+    return decodePaidPairs(data, event, pairs.length);
+  } catch {
+    throw new CompetitionPaidPairsUnconfirmed();
+  }
 }

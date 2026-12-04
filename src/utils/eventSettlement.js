@@ -371,11 +371,14 @@ export function eventPayoutRequestLimit(event, settlement, now = Date.now()) {
 }
 
 /** Read actual gateway evidence in bounded batches; never changes ledger or registration rows. */
-export async function loadEventCashVerification(client, eventId) {
+export async function loadEventCashVerification(client, eventId, { includeLegacyEntries = false } = {}) {
     const result = { receipts: [], reversals: [], gateway_refunds: [], non_receipts: [], unresolved: [], complete: false };
     let offset = 0;
     do {
-        const { data, error } = await client.functions.invoke('event-cash-receipts', { body: { event_id: eventId, verify_all: true, verify_refunds: true, offset } });
+        const { data, error } = await client.functions.invoke('event-cash-receipts', { body: {
+            event_id: eventId, verify_all: true, verify_refunds: true, offset,
+            ...(includeLegacyEntries ? { include_legacy_entries: true } : {}),
+        } });
         if (error || !data || data.error) { result.unresolved.push({ reason: 'Paystack verification unavailable. Refresh before requesting a payout.' }); return result; }
         for (const key of ['receipts', 'reversals', 'gateway_refunds', 'non_receipts', 'unresolved']) result[key].push(...(data[key] || []));
         offset = data.next_offset ?? null;

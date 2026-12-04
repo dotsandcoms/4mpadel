@@ -103,6 +103,43 @@ test('unverified, ambiguous, oversubscribed and cross-registration receipts do n
   assert.equal(verifiedImportedParticipantPayments(event.id, [alpha, beta, sameEntry], [ambiguous, wrongLink], {}).size, 0);
 });
 
+test('historical checkout lines use the verified payer, division and paid partner without double-counting synced rows', async () => {
+  const partner = { ...beta, class_name: 'Open' };
+  const reference = 'REGEV-11-12345';
+  const ledger = payment(`REG-${reference}-Open`, 500, { paystack_ref: reference, division: 'Open',
+    line_items: [{ type: 'entry_fee', amount: 250 }, { type: 'entry_fee', amount: 250 }] },
+  { player_id: alpha.profile_id, payment_method: 'paystack' });
+  const shadow = payment(`REG-PARTNER-${reference}-Open`, 0, { paystack_ref: reference, division: 'Open' },
+    { player_id: beta.profile_id, payment_method: 'paystack' });
+  const copied = payment('old-sync', 500, { participant_id: alpha.id, paystack_ref: reference, source: 'paystack_sync' },
+    { payment_method: 'paystack' });
+  const receipt = { reference, amount: 520, verified: true, currency: 'ZAR', status: 'success', payer_email: alpha.email,
+    legacy_entries: [{ division: 'Open', paid_partner_id: String(beta.profile_id) }] };
+  for (const payments of [[ledger, shadow, copied], [copied, shadow, ledger]]) {
+    const amounts = verifiedImportedParticipantPayments(event.id, [alpha, partner], payments, { receipts: [receipt] });
+    assert.deepEqual([...amounts].map(([key, value]) => [key, value.cents]), [[alpha.id, 25000], [beta.id, 25000]]);
+    const workbook = buildImportedParticipantWorkbook(event, [alpha, partner], amounts);
+    const sheet = workbook.getWorksheet('Event Finance');
+    assert.equal(sheet.getCell('I4').value, 250);
+    assert.equal(sheet.getCell('I5').value, 250);
+    assert.equal(sheet.getCell('I7').value, 500);
+  }
+  const single = { ...ledger, amount: 250, metadata: { ...ledger.metadata, line_items: [{ type: 'entry_fee', amount: 250 }] } };
+  const singleReceipt = { ...receipt, legacy_entries: [{ division: 'Open', paid_partner_id: null }] };
+  assert.equal(verifiedImportedParticipantPayments(event.id, [alpha, partner], [single], { receipts: [singleReceipt] }).get(alpha.id).cents, 25000);
+  for (const [participants, payments, provider] of [
+    [[alpha, partner], [ledger], { ...receipt, payer_email: gamma.email }],
+    [[alpha, partner], [ledger], { ...receipt, legacy_entries: [{ division: 'Open', paid_partner_id: null }] }],
+    [[alpha, beta], [ledger], receipt],
+    [[alpha, { ...alpha, id: 'duplicate-payer' }, partner], [ledger], receipt],
+    [[alpha, partner], [{ ...ledger, event_id: 19 }], receipt],
+    [[alpha, partner], [{ ...ledger, amount: 510 }], receipt],
+    [[alpha, partner], [ledger], { ...receipt, amount: 499 }],
+    [[alpha, partner], [ledger], { ...receipt, status: 'refunded' }],
+    [[alpha, partner], [ledger], { ...receipt, legacy_entries: undefined }],
+  ]) assert.equal(verifiedImportedParticipantPayments(event.id, participants, payments, { receipts: [provider] }).size, 0);
+});
+
 test('imported finance verifies exact event, keeps delegated readers out and rechecks immediately before export', async () => {
   const delegated = fixture({ organisation: false });
   assert.equal(await loadImportedFinance(delegated), null);
@@ -122,5 +159,6 @@ test('imported finance verifies exact event, keeps delegated readers out and rec
   const exported = await prepareImportedParticipantExport({ ...owner, filters: { licence: 'full', payment: 'paid' } });
   assert.deepEqual(exported.rows.map(row => row.id), ['alpha']);
   assert.equal(exported.amounts.get(alpha.id).cents, 12345);
+  assert.ok(owner.calls.some(([name, args]) => name === 'event-cash-receipts' && args.include_legacy_entries === true));
   assert.ok(owner.calls.filter(([name, args]) => name === 'event_finance_overview_source' && args.p_event_ids[0] === event.id).length);
 });

@@ -36,6 +36,7 @@ const fixturePaidPair = { classId: '8001', entryId: '6101', divisionName: 'Coast
     { status: 'paid', receiptReference: fixtureReceipts[0].receiptReference, amount: 410.5, currency: 'ZAR' },
     { status: 'pending' },
   ] };
+const anotherPaidPair = { ...fixturePaidPair, entryId: '6102', players: ['Another Paid Player', 'Another Pending Partner'] };
 const guestLinkToken = '10000000-0000-4000-8000-000000000152';
 const guestRevokeToken = '10000000-0000-4000-8000-000000000153';
 
@@ -59,7 +60,7 @@ const fixture = `
   if(externalSignup)match.is_manual=false;
   if(window.mode==='unlinked')Object.assign(match,{rankedin_id:null,rankedin_url:null});
   let committed = null;
-  let paidPairStaged = false;
+  let paidPairReceipt = null;
   const offersDivisionChoices = window.mode==='division-choices';
   const candidateDivisions = [
     {divisionId:'${linkedSetupDivision}',divisionName:'Open Doubles'},
@@ -142,13 +143,22 @@ const fixture = `
       if(body.action.startsWith('paid_pair_')){
         if(!paidPairExport||JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport))throw Error('Paid pair review escaped its exact roster');
         const base={eventId:'101',providerId:'${providerId}',checkedAt:'2026-12-03T06:00:00Z'};
-        if(body.action==='paid_pair_review')return {data:{...base,state:'ready',reviewToken:'${paidPairToken}',
-          entries:paidPairStaged?[]:[${JSON.stringify(fixturePaidPair)}],moreAvailable:false}};
+        if(body.action==='paid_pair_review'){
+          const entries=paidPairReceipt ? [] : [${JSON.stringify(fixturePaidPair)}];
+          if(window.losePaidPairResponse)entries.push(${JSON.stringify(anotherPaidPair)});
+          return {data:{...base,state:'ready',reviewToken:'${paidPairToken}',entries,moreAvailable:false}};
+        }
         if(body.reviewToken!=='${paidPairToken}' || JSON.stringify(body.pairs)!==JSON.stringify([{classId:'8001',entryId:'6101'}]))
           throw Error('Paid pair confirmation escaped its exact selection');
         if(window.paidPairStale)return {error:{context:{status:409}}};
-        paidPairStaged=true;
-        return {data:{...base,state:'complete',transferred:1,remaining:0}};
+        if(paidPairReceipt)return {data:paidPairReceipt};
+        paidPairReceipt={...base,state:'complete',transferred:1,remaining:window.losePaidPairResponse?1:0};
+        window.calls.push(['fixture-paid-pair-applied',body]);
+        if(window.losePaidPairResponse){
+          await new Promise(resolve=>{window.losePaidPairResponseNow=resolve;});
+          return {error:{name:'FunctionsFetchError'}};
+        }
+        return {data:paidPairReceipt};
       }
       if(body.action.startsWith('paid_receipt_')){
         if(!externalSignup|| (receiptExport
@@ -254,9 +264,10 @@ const fixture = `
           if(receiptExport){
             if(!body.rosterExport)return {data:receipt({sourceCheck:source('blocked','external_entries')})};
             if(JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport))throw Error('Receipt export retained unrelated CSV fields');
-            if(paidPairExport&&!paidPairStaged)return {data:receipt({sourceCheck:{...source('blocked','roster_mismatch'),registrationClosed:true}})};
+            if(paidPairExport&&!paidPairReceipt)return {data:receipt({sourceCheck:{...source('blocked','roster_mismatch'),registrationClosed:true}})};
             check.roster={pairs:1,reviewedGuests:0,rosterToken:'${initialRosterToken}',exportDigest:'${exportDigest}'};
           }
+          if(window.legacyPaymentPending)return {data:receipt({sourceCheck:{...source('blocked','registration_payment_review'),registrationClosed:true}})};
           return {data:receipt({sourceCheck:check})};
         }
         if(window.providerDown)return {data:receipt({sourceCheck:source('unavailable','source_unavailable')})};
@@ -730,16 +741,23 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
     await page.evaluate(() => { window.unprovenClosure = false; window.legacyPaymentPending = true; });
     await click(page, 'Review again');
-    await wait(page, '.ap-payment-dialog', 'Registration and online checkout will start closed');
+    await wait(page, '.ap-payment-dialog', 'Checkout or entry payments need review in 4M');
     assert.equal(await page.$eval('.ap-payment-dialog', node => node.scrollWidth <= node.clientWidth), true);
-    await click(page, 'Confirm move to 4M');
-    await wait(page, '.ap-payment-dialog', 'entry payments that need to be reconciled');
-    assert.equal(await page.$eval('.ap-payment-dialog footer a', anchor => anchor.getAttribute('href')),
-      '/admin-preview/event?event=101&tab=statement');
+    assert.equal(await actionHref(page, '.ap-payment-dialog footer', 'Review imported participants'), '/admin-preview/event?event=101');
+    assert.equal(await actionHref(page, '.ap-payment-dialog footer', 'Open finance summary'), '/admin-preview/event?event=101&tab=statement');
     assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
-    await click(page, 'Back to source');
-    await page.evaluate(() => { window.legacyPaymentPending = false; window.signupReopened = true; });
-    await click(page, 'Review move to 4M');
+    assert.deepEqual(await calls(page, confirmCall), []);
+    await page.evaluate(() => { window.legacyPaymentPending = false; });
+    await click(page, 'Review again');
+    await wait(page, '.ap-payment-dialog', 'Registration and online checkout will start closed');
+    await page.evaluate(() => { window.legacyPaymentPending = true; });
+    await click(page, 'Confirm move to 4M');
+    await wait(page, '.ap-payment-dialog', 'Checkout or entry payments need review in 4M');
+    assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
+    await page.evaluate(() => { window.legacyPaymentPending = false; });
+    await click(page, 'Review again');
+    await wait(page, '.ap-payment-dialog [role=status]', 'Clear for handover');
+    await page.evaluate(() => { window.signupReopened = true; });
     await click(page, 'Confirm move to 4M');
     await wait(page, '.ap-payment-dialog', 'Sign-in is still open in RankedIn.');
     assert.equal(await page.$('.ap-payment-dialog button[type=submit]'), null);
@@ -780,6 +798,8 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
       await page.keyboard.press('Space');
       await click(page, 'Bring 1 pair into 4M');
       await wait(page, `${dialog} [role=alert]`, 'roster or receipts changed');
+      assert.equal(await page.evaluate(selector => [...document.querySelectorAll(`${selector} footer button`)]
+        .some(button => button.textContent === 'Retry selected pairs'), dialog), false);
       await page.evaluate(() => { window.paidPairStale = false; });
       await click(page, 'Review again');
       await wait(page, `${dialog} .cw-receipt-list`, 'Payment pending');
@@ -793,6 +813,53 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
       assert.deepEqual(await calls(page, 'edge-paid_pair_confirm'), [confirm, confirm]);
       assert.deepEqual((await calls(page, reviewCall)).at(-1), { action: 'review', eventId: '101', rosterExport: transferRosterExport });
       assert.deepEqual(await calls(page, confirmCall), []);
+    }));
+
+  async function losePaidPairConfirmation(page) {
+    await page.evaluate(() => { window.signupClosed = true; window.losePaidPairResponse = true; });
+    await click(page, 'Review move to 4M');
+    await wait(page, '.ap-payment-dialog', 'Check a RankedIn players export');
+    await chooseRosterCsv(page, transferExportCsv);
+    await page.click(attestationSelector);
+    await click(page, 'Check export');
+    await click(page, 'Review paid pairs');
+    await wait(page, '.cw-receipt-links .cw-receipt-list', anotherPaidPair.players[0]);
+    await page.click('.cw-receipt-links input[type=checkbox]');
+    await click(page, 'Bring 1 pair into 4M');
+    await page.waitForFunction(() => typeof window.losePaidPairResponseNow === 'function');
+    assert.equal(await page.$eval('.cw-receipt-links button[type=submit]', button => button.disabled), true);
+    assert.equal((await calls(page, 'fixture-paid-pair-applied')).length, 1);
+    await page.evaluate(() => window.losePaidPairResponseNow());
+    await wait(page, '.cw-receipt-links [role=alert]', '4M could not confirm whether the selected pairs were added.');
+  }
+
+  await t.test('recovers a committed paid-pair transfer with the original subset and roster', () =>
+    withPage('paid-pair-export', 320, async page => {
+      await losePaidPairConfirmation(page);
+      const read = { action: 'paid_pair_review', eventId: '101', rosterExport: transferRosterExport };
+      const confirm = { action: 'paid_pair_confirm', eventId: '101', rosterExport: transferRosterExport,
+        reviewToken: paidPairToken, pairs: [{ classId: fixturePaidPair.classId, entryId: fixturePaidPair.entryId }] };
+      assert.deepEqual(await page.$$eval('.cw-receipt-links input[type=checkbox]',
+        boxes => boxes.map(box => [box.checked, box.disabled])), [[true, true], [false, true]]);
+      assert.equal(await page.$eval('.cw-receipt-links', node => node.scrollWidth <= node.clientWidth), true);
+      const authChecks = (await calls(page, 'account_is_active')).length;
+      await click(page, 'Retry selected pairs');
+      await wait(page, '.cw-receipt-links [role=status]', '1 pair added to 4M. 1 pair still ready to review.');
+      assert.equal((await calls(page, 'account_is_active')).length, authChecks + 1);
+      assert.deepEqual(await calls(page, 'edge-paid_pair_review'), [read]);
+      assert.deepEqual(await calls(page, 'edge-paid_pair_confirm'), [confirm, confirm]);
+      assert.deepEqual(await calls(page, 'fixture-paid-pair-applied'), [confirm]);
+    }));
+
+  await t.test('requires current administrator authority before recovering a lost paid-pair confirmation', () =>
+    withPage('paid-pair-export', 390, async page => {
+      await losePaidPairConfirmation(page);
+      await page.evaluate(() => { window.revoked = true; });
+      await click(page, 'Retry selected pairs');
+      await wait(page, '.cw-receipt-links [role=alert]', 'A verified super-admin account is required.');
+      assert.equal((await calls(page, 'edge-paid_pair_confirm')).length, 1);
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-receipt-links footer button')]
+        .some(button => button.textContent === 'Retry selected pairs')), false);
     }));
 
   await t.test('links only selected existing receipts and rechecks handover with the same export', () =>
@@ -814,8 +881,10 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
       await page.click(attestationSelector);
       await click(page, 'Check export');
       await wait(page, '.ap-payment-dialog footer button', 'Review receipt links');
-      await click(page, 'Confirm move to 4M');
-      await wait(page, '.ap-payment-dialog', 'entry payments that need to be reconciled');
+      await wait(page, '.ap-payment-dialog', 'Checkout or entry payments need review in 4M');
+      await click(page, 'Review again');
+      await wait(page, '.ap-payment-dialog', 'Checkout or entry payments need review in 4M');
+      assert.deepEqual((await calls(page, reviewCall)).at(-1), { action: 'review', eventId: '101', rosterExport: transferRosterExport });
       assert.deepEqual(await calls(page, 'edge-paid_receipt_review'), []);
       await click(page, 'Review receipt links');
       await wait(page, dialog, fixtureReceipts[0].receiptReference);
@@ -844,9 +913,12 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
       assert.deepEqual(await calls(page, 'edge-paid_receipt_review'), [read, read]);
       assert.deepEqual(await calls(page, 'edge-paid_receipt_confirm'), [confirm, confirm]);
       await click(page, 'Recheck handover');
+      await wait(page, '.ap-payment-dialog', 'Checkout or entry payments need review in 4M');
+      await page.evaluate(() => { window.legacyPaymentPending = false; });
+      await click(page, 'Review again');
       await wait(page, '.ap-payment-dialog', '4M verified the players list export against RankedIn’s current roster');
       assert.deepEqual((await calls(page, reviewCall)).at(-1), { action: 'review', eventId: '101', rosterExport: transferRosterExport });
-      assert.equal((await calls(page, confirmCall)).length, 1);
+      assert.deepEqual(await calls(page, confirmCall), []);
     }));
 
   await t.test('rejects foreign receipt reviews and mismatched successful link details', () =>
@@ -858,7 +930,6 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
         window.foreignReceiptSource = true;
       });
       await click(page, 'Review move to 4M');
-      await click(page, 'Confirm move to 4M');
       await click(page, 'Review receipt links');
       await wait(page, `${dialog} [role=alert]`, 'did not verify these exact receipt links');
       assert.equal(await page.$(`${dialog} button[type=submit]`), null);
