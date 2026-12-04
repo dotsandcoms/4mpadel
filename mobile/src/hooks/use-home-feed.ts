@@ -8,7 +8,7 @@ import { fetchPublicClubArea } from '@/lib/clubs';
 import { fetchMediaAlbums } from '@/lib/media';
 import { fetchPremierNews } from '@/lib/premier-news';
 import { fetchProSnapshot } from '@/lib/pro-padel';
-import { fetchPlayerMatches } from '@/lib/matches';
+import { fetchPlayerMatches, type MatchLists } from '@/lib/matches';
 import { fetchLiveTournaments } from '@/lib/pro-padel-live';
 import { fetchHomeTourPresentation } from '@/lib/home-tour-presentation';
 import { homeTourEvents } from '@/lib/home-feed';
@@ -18,7 +18,10 @@ export type HomeSource = '4m' | 'international';
 export type HomeResource<T> = { data: T | undefined; loading: boolean; error: boolean; refresh: (force?: boolean) => Promise<void> };
 type Owner = { key: string; id: string | null; email: string };
 
-function useHomeResource<T>(owner: Owner | undefined, active: boolean, key: string, ttl: number, fetcher: () => Promise<T>, enabled = true): HomeResource<T> {
+function useHomeResource<T>(
+  owner: Owner | undefined, active: boolean, key: string, ttl: number,
+  fetcher: (onPreview?: (data: T) => void) => Promise<T>, enabled = true,
+): HomeResource<T> {
   const [state, setState] = useState<{ owner?: string; key?: string; data?: T; loading: boolean; error: boolean }>({ loading: true, error: false });
   const generation = useRef(0), fetchRef = useRef(fetcher);
   fetchRef.current = fetcher;
@@ -28,7 +31,12 @@ function useHomeResource<T>(owner: Owner | undefined, active: boolean, key: stri
     const cached = ttl > 0 ? homeFeedCache.read<T>(owner.key, key) : undefined;
     setState({ owner: owner.key, key, data: cached, loading: cached === undefined, error: false });
     try {
-      const data = ttl > 0 ? await homeFeedCache.load(owner.key, key, ttl, () => fetchRef.current(), force) : await fetchRef.current();
+      const data = ttl > 0
+        ? await homeFeedCache.load(owner.key, key, ttl, () => fetchRef.current(), force)
+        : await fetchRef.current(preview => {
+          // The feed can show partial data while consumers of the settled value keep waiting.
+          if (version === generation.current) setState({ owner: owner.key, key, data: preview, loading: true, error: false });
+        });
       if (version === generation.current) setState({ owner: owner.key, key, data, loading: false, error: false });
     } catch {
       if (version === generation.current) setState({ owner: owner.key, key, data: cached, loading: false, error: true });
@@ -94,8 +102,10 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
   const following = useHomeResource(owner, active, 'following', 45000, () => fetchFollowingFeed('all', 12), signedIn);
   const matchPlayerId = profile.data?.player_id_text ?? profile.data?.id;
   // A handover can retire provider fixtures between visits, even within the normal Home cache window.
-  const matches = useHomeResource(owner, active, `matches:${matchPlayerId ?? ''}:${profile.data?.rankedin_id ?? ''}`, 0,
-    () => fetchPlayerMatches(profile.data?.rankedin_id, { localPlayerId: matchPlayerId, includeHistory: false, requireUpcoming: true }),
+  const matches = useHomeResource<MatchLists>(owner, active, `matches:${matchPlayerId ?? ''}:${profile.data?.rankedin_id ?? ''}`, 0,
+    onNativeUpcoming => fetchPlayerMatches(profile.data?.rankedin_id, {
+      localPlayerId: matchPlayerId, includeHistory: false, requireUpcoming: true, onNativeUpcoming,
+    }),
     signedIn && !!matchPlayerId);
   const local = source === '4m';
   const spotlight = useHomeResource(owner, active, 'spotlight', 90000, () => fetchFeatured(true), local);

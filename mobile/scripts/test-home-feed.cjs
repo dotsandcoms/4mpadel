@@ -689,7 +689,8 @@ function homeHarness() {
   const render = () => { cursor = 0; return mod.exports.useHomeFeed(source, enabled); };
   const flush = async () => { for (let i = 0; i < 16; i++) { render(); while (effects.length) effects.shift()(); await Promise.resolve(); } return render(); };
   return { calls, timers, payments, render, flush, setSource: value => { source = value; }, setActive: value => { active = value; }, setEnabled: value => { enabled = value; },
-    setMatches: value => { matchResponse = value; }, account: id => auth('SIGNED_IN', { user: { id, email: `${id}@example.com` } }) };
+    setMatches: value => { matchResponse = value; }, account: id => auth('SIGNED_IN', { user: { id, email: `${id}@example.com` } }),
+    unmount: () => slots.forEach(slot => slot.cleanup?.()) };
 }
 test('Home mounts safely before auth is ready and displays spotlight before a slow private request completes', async () => {
   const app = homeHarness();
@@ -737,6 +738,53 @@ test('returning to Home never repaints cached provider fixtures while checking a
   assert.equal((await app.flush()).matches.data.upcoming.length, 0);
   app.payments.resolve([]); await app.flush();
 });
+
+test('Home displays published local fixtures before the combined schedule settles', async () => {
+  const app = homeHarness(), provider = deferred();
+  app.setMatches(provider.promise);
+  await app.flush();
+  const { onNativeUpcoming } = app.calls.find(([name]) => name === 'matches')[2];
+  const preview = { upcoming: [{ Info: { EventName: '4M event' } }], nativeUpcomingAvailable: true };
+  onNativeUpcoming(preview);
+  const loading = app.render().matches;
+  assert.equal(loading.data, preview);
+  assert.equal(loading.loading, true, 'the companion schedule waits for the combined fixtures');
+
+  const combined = { ...preview, upcoming: [...preview.upcoming, { Info: { EventName: 'External event' } }] };
+  provider.resolve(combined);
+  const settled = await app.flush();
+  assert.equal(settled.matches.data, combined);
+  assert.equal(settled.matches.loading, false);
+  app.payments.resolve([]); await app.flush();
+});
+
+test('a previous account or unmounted Home cannot publish a local fixture preview', async () => {
+  const app = homeHarness(), previousResponse = deferred(), currentResponse = deferred();
+  app.setMatches(previousResponse.promise);
+  await app.flush();
+  const previous = app.calls.find(([name]) => name === 'matches')[2].onNativeUpcoming;
+
+  app.setMatches(currentResponse.promise);
+  app.account('b');
+  await app.flush();
+  const current = app.calls.filter(([name]) => name === 'matches').at(-1)[2].onNativeUpcoming;
+  const next = { upcoming: [{ Info: { EventName: 'Current fixture' } }] };
+  const late = { upcoming: [{ Info: { EventName: 'Old fixture' } }] };
+  current(next);
+  previous(late);
+  previousResponse.resolve(late);
+  assert.equal((await app.flush()).matches.data, next);
+
+  app.unmount();
+  current(late);
+  currentResponse.resolve(late);
+  app.payments.resolve([]);
+  await new Promise(resolve => setImmediate(resolve));
+  const closed = app.render().matches;
+  assert.equal(closed.data, next);
+  assert.equal(closed.loading, true);
+});
+
 test('the first render after an auth change masks all old-account resource state', async () => {
   const app = homeHarness(); const previous = await app.flush(); assert.equal(previous.profile.data.name, 'Alice');
   app.account('b');

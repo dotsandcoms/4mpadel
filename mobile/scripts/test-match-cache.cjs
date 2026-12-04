@@ -31,7 +31,7 @@ function setup(row, live = {}) {
   }} }
   : name === './player-match-archive' ? archiveModule.exports : name === './player-upcoming-fixtures' ? nativeModule.exports : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
  fetch: async (url, options) => { calls.push(url); if(live.fail)throw Error('offline');
- let data = url.includes('playerprofileinfo') ? (live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
+ let data = url.includes('playerprofileinfo') ? (await live.profileResponse || live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
  if(url.includes('GetPlayerMatches'))assert.equal(options.headers['x-anonymous-token'], 'test-token');
  return {ok:true,json:async()=>data}; } });
  return {api:module.exports,calls,archiveCalls,fixtureCalls,handoverCalls};
@@ -172,7 +172,9 @@ test('wrong-player and denied native schedules never leak another player’s fix
  const row = cache(0);
  for (const fixtureResponse of [{ data: { playerId: '13', fixtures: [nativeFixture] } }, { data: null, error: { code: '42501' } }]) {
   const h = setup(row, { fixtureResponse });
-  const result = await h.api.fetchPlayerMatches('R000000012', { localPlayerId: 12 });
+  const previews = [];
+  const result = await h.api.fetchPlayerMatches('R000000012', { localPlayerId: 12, onNativeUpcoming: preview => previews.push(preview) });
+  assert.deepEqual(previews, []);
   assert.equal(result.nativeUpcomingAvailable, undefined);
   assert.equal(result.upcomingIncomplete, true);
   assert.equal(result.past[0], old);
@@ -189,6 +191,32 @@ test('profile career can read provider history without fetching the same native 
 
 const providerMatch = (name, reference, date = '01/01/2099 11:00') => ({
  Info: { EventName: name, EventUrl: `https://www.rankedin.com/en/${reference}`, Date: date },
+});
+
+test('native fixture preview arrives while RankedIn is pending and final matches honour handover', async () => {
+ let finishProfile;
+ const profileResponse = new Promise(resolve => { finishProfile = resolve; });
+ const moved = providerMatch('Former tournament', 'tournament/750/transferred');
+ const other = providerMatch('Still in RankedIn', 'tournament/751/external');
+ const h = setup(cache(0, { upcoming_matches: [moved, other] }), {
+  profileResponse, fixtureResponse: { data: { playerId: '12', fixtures: [nativeFixture] } },
+  handoverResponse: () => ({ data: { '750': { status: 'moved', eventId: '912', slug: null } } }),
+ });
+ const previews = [];
+ const pending = h.api.fetchPlayerMatches('R000000012', {
+  localPlayerId: 12, includeHistory: false, requireUpcoming: true, onNativeUpcoming: preview => previews.push(preview),
+ });
+ try {
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(previews.length, 1);
+  assert.equal(previews[0].nativeUpcomingAvailable, true);
+  assert.deepEqual(Array.from(previews[0].upcoming, row => row.Info.NativeFixtureId), [nativeFixture.id]);
+  assert.deepEqual(h.handoverCalls, []);
+ } finally {
+  finishProfile({ Id: 123 });
+ }
+ const final = await pending;
+ assert.deepEqual(Array.from(final.upcoming, row => row.Info.EventName), ['National Open', 'Still in RankedIn']);
 });
 
 test('handover rechecks a stable RankedIn cache and retires fixtures before native publication', async () => {

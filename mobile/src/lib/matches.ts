@@ -60,6 +60,7 @@ const results = new Map<string, { value: LoadedMatches; fetchedAt: number }>();
 type MatchOptions = {
   requireUpcoming?: boolean; includeHistory?: boolean; localPlayerId?: string | number | null;
   includeNativeUpcoming?: boolean; signal?: AbortSignal;
+  onNativeUpcoming?: (matches: MatchLists) => void;
   onArchivedHistory?: (history: Pick<MatchLists, 'past' | 'career' | 'historyArchived'>) => void;
 };
 
@@ -73,7 +74,13 @@ export async function fetchPlayerMatches(rankedinId?: string | null, options?: M
   }
 
   const [saved, legacy] = await Promise.allSettled([
-    readPlayerUpcomingFixtures(supabase, options.localPlayerId, options.signal), provider,
+    readPlayerUpcomingFixtures(supabase, options.localPlayerId, options.signal).then(native => {
+      if (native?.fixtures.length && !options.signal?.aborted) {
+        options.onNativeUpcoming?.({ ...EMPTY, upcoming: mergePlayerUpcomingFixtures(native, []), nativeUpcomingAvailable: true });
+      }
+      return native;
+    }),
+    provider,
   ]);
   if (options.signal?.aborted) return EMPTY;
   const native = saved.status === 'fulfilled' ? saved.value : null;
