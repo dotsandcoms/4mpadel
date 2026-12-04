@@ -314,6 +314,8 @@ async function click(page, label, scope = 'body') {
   await page.keyboard.press('Enter');
 }
 const calls = (page, method) => page.evaluate(method => window.calls.filter(([name]) => name === method).map(([,args]) => args), method);
+const actionHref = (page, container, label) => page.$eval(container, (element, label) =>
+  [...element.querySelectorAll('a')].find(anchor => anchor.textContent.trim() === label)?.getAttribute('href') ?? null, label);
 const reviewCall = 'edge-review';
 const confirmCall = 'edge-confirm';
 const transferReviewCall = 'edge-transfer_review';
@@ -393,11 +395,13 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     assert.equal(await page.$('.ap-payment-dialog [aria-label="Historical competition source"]'), null);
     await page.evaluate(() => window.finishHandover());
     await wait(page, '.ap-payment-dialog [role=status]', 'results now run from 4M');
+    assert.equal(await actionHref(page, '.ap-payment-dialog footer', 'Open 4M draws'), '/admin-preview/event?event=101&tab=draws');
     assert.deepEqual(await calls(page, confirmCall), [{ action: 'confirm', eventId: '101', reviewToken }]);
     await click(page, 'Done');
     await wait(page, '.cw-record-body [aria-label="Historical competition source"]', 'Historical RankedIn event');
     assert.equal(await page.$eval('.cw-record-body [aria-label="Historical competition source"] a', node => node.href), providerUrl);
     assert.equal(await page.$eval('.cw-record-body .pp-facts dd', node => node.textContent), '4M');
+    assert.equal(await actionHref(page, '.cw-record-body', 'Open 4M draws'), '/admin-preview/event?event=101&tab=draws');
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')].some(button =>
       ['Review move to 4M', 'Refresh RankedIn cache'].includes(button.textContent.trim()))), false);
     assert.deepEqual(await calls(page, reviewCall), Array(2).fill({ action: 'review', eventId: '101' }));
@@ -747,6 +751,11 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     await page.evaluate(() => window.finishHandover());
     await wait(page, '.ap-payment-dialog [role=status]', 'Registration, draws, schedule and results now run from 4M.');
     await wait(page, '.ap-payment-dialog [role=status]', 'Registration is closed until you reopen it');
+    const settingsHref = '/admin-preview/event?event=101&action=registration-settings';
+    assert.equal(await actionHref(page, '.ap-payment-dialog footer', 'Review 4M registration settings'), settingsHref);
+    await click(page, 'Done');
+    await wait(page, '.cw-record-body', 'Review 4M registration settings');
+    assert.equal(await actionHref(page, '.cw-record-body', 'Review 4M registration settings'), settingsHref);
     assert.deepEqual(await calls(page, confirmCall), Array(3).fill({ action: 'confirm', eventId: '101', reviewToken }));
   }));
 

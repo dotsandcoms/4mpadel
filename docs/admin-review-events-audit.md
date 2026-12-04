@@ -260,6 +260,8 @@ If the pair still needs 4M entries, choose **Review paid pairs** from the roster
 
 The handover keeps the Calendar event, entries and payments together. 4M becomes the source for the draw, schedule and results, and Source shows the original RankedIn reference in the handover receipt. Existing numeric 4M website draw and result links for the provider resolve to the same public event when it is available. Ordinary RankedIn imports skip the transferred tournament, and the Calendar rejects attempts to reattach its original link.
 
+After a successful move, **Review 4M registration settings** opens the Registration step for the same event. Opening the settings leaves the registration window and checkout as saved. When registration was already in 4M, **Open 4M draws** goes straight to the event’s Draws tab. Both actions remain available in the Calendar Source receipt where applicable. Inside the app, numeric 4M draw and results bookmarks open the verified public event after a handover. Shared Calendar links keep their Draws or Results tab.
+
 Player agendas on the website, app and Watch check exact tournament handovers before displaying provider fixtures or registration placeholders. The former tournament disappears as soon as handover is confirmed, even before a 4M court booking is published. Independently saved 4M entries, payments and bookings remain visible. An unavailable handover cannot reveal its replacement record, and same-numbered external leagues are left alone. Home revalidates provider schedules on refresh before showing them again.
 
 ### Compare RankedIn rosters

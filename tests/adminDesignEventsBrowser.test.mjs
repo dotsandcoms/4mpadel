@@ -1092,6 +1092,12 @@ before(async () => {
                     draw={draw} load={async ()=>groupSnapshot} verifyAccess={verifyAccess} onClose={()=>window.calls.push(['closed'])}/>;
                 if (kind==='rehearsal') return <EventRehearsal client={client} session={session} event={event} onClose={()=>window.calls.push(['closed'])}/>;
                 if (kind==='full-builder') return <EventBuilder isOpen theme="preview" onClose={()=>{}} beforeSave={async context=>{window.calls.push([context.operation]);return false;}}/>;
+                if (kind==='registration-builder') return <EventBuilder isOpen theme="preview" onClose={()=>{}} initialSection="Registration"
+                    editingEvent={{...event,registration_closes_at:'2035-01-02T11:00:00Z'}} beforeSave={async context=>{window.calls.push([context.operation]);return false;}}/>;
+                if (kind.startsWith('handover-settings')) return <MemoryRouter><LiveEventCommandCentre initialAction="registration-settings"
+                    event={kind==='handover-settings-cancelled'?{...event,event_status:'cancelled'}:event}
+                    registrations={[]} payments={[]} divisions={[]} activity={[]} go={()=>{}} client={client} session={session}
+                    scopeId={kind==='handover-settings-tenant'?'org:org-a':'all'} canManagePayments={kind!=='handover-settings-tenant'}/></MemoryRouter>;
                 if (kind==='quick-builder') return <QuickEventBuilder isOpen theme="preview" onClose={()=>{}} beforeSave={async context=>{window.calls.push([context.operation]);return false;}}/>;
                 const secondDivision = { id: 52, name: 'Intermediate', entry_fee: 350, is_active: kind === 'entry-multiple' };
                 return added ? <EventEntryPaymentLinks links={added.links} /> : <EventEntryForm event={event} divisions={[division, secondDivision]} search={search}
@@ -1121,8 +1127,8 @@ before(async () => {
                 clubs: 'const clubs=[]; export const useClubs=()=>({clubs,loading:false});',
                 permissions: 'const permissions={role:"super_admin"}; export const useAdminPermissions=()=>({permissions});',
                 maps: 'export const loadGoogleMaps=async()=>null; export const attachPlacesAutocomplete=async()=>()=>{};',
-                editor: 'export default ()=>null; export const EditorFrame=()=>null;',
-            }[args.path] }));
+                editor: 'import { createElement } from "react"; export default props=>props.initialSection ? createElement("output", {"data-testid":"initial-editor-section"}, props.initialSection) : null; export const EditorFrame=()=>null;',
+            }[args.path], resolveDir: root }));
         } }],
     });
     browser = await puppeteer.launch({ headless: true, protocolTimeout: 20000, args: ['--no-sandbox', '--unsafely-treat-insecure-origin-as-secure=http://fixture.invalid'] });
@@ -2069,6 +2075,31 @@ test('full and quick creation mount the original light event-builder mode', asyn
             assert.equal(await page.evaluate(() => window.calls.length), 0);
         } finally { await page.close(); }
     }
+});
+
+test('handover settings opens the existing registration editor for an authorised active event', async () => {
+    const manager = await open('handover-settings');
+    try {
+        const selector = '[data-testid="initial-editor-section"]';
+        await manager.waitForSelector(selector);
+        assert.equal(await manager.$eval(selector, output => output.textContent), 'Registration');
+    } finally { await manager.close(); }
+
+    for (const kind of ['handover-settings-tenant', 'handover-settings-cancelled']) {
+        const blocked = await open(kind);
+        try {
+            await blocked.waitForSelector('.ap-record-tabs');
+            assert.equal(await blocked.$('[data-testid="initial-editor-section"]'), null);
+        } finally { await blocked.close(); }
+    }
+
+    const editor = await open('registration-builder');
+    try {
+        await editor.waitForFunction(() => document.querySelector('.ap-live-event-editor')?.textContent.includes('Step 2 of 6 — Registration'));
+        await editor.waitForFunction(() => Boolean(document.querySelector('input[name="registration_closes_at"]')?.value));
+        assert.match(await editor.$eval('input[name="registration_closes_at"]', field => field.value), /^2035-01-02T/);
+        assert.deepEqual(await editor.evaluate(() => window.calls), []);
+    } finally { await editor.close(); }
 });
 
 test('verified Tournament deep link selects the requested division and denies an unassigned event', async () => {

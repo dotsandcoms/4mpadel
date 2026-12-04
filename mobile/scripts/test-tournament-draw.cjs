@@ -214,25 +214,120 @@ test('draw and results tabs render in-app rather than routing through a browser'
   const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
   assert.match(screen, /<TournamentDraw event=/); assert.doesNotMatch(screen, /View published draws|openSitePath\(eventDrawPath/);
 });
-test('website draw links route to the native tab and retain explicit native source and notification targets', async () => {
-  const routes = [], browsers = [], module = { exports: {} };
-  const code = ts.transpileModule(fs.readFileSync('src/lib/site.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  vm.runInNewContext(code, { module, exports: module.exports, URL, require: name => name === 'expo-router' ? { router: { push: route => routes.push(route) } } : { openBrowserAsync: url => browsers.push(url), WebBrowserPresentationStyle: { AUTOMATIC: 'automatic' } } });
-  for (const path of ['/draws/nationals', '/results/nationals', '/native-draws/nationals?division=d&match=m']) await module.exports.openSitePath(path);
+function drawLinks({ receipt, event } = {}) {
+  const routes = [], browsers = [], requests = [];
+  const load = (name, modules = {}) => {
+    const module = { exports: {} };
+    const code = ts.transpileModule(fs.readFileSync(`src/lib/${name}.ts`, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    vm.runInNewContext(code, { module, exports: module.exports, URL, AbortController, setTimeout, clearTimeout, require: key => modules[key] });
+    return module.exports;
+  };
+  const { openSitePath } = load('site', {
+    'expo-router': { router: { push: route => routes.push(JSON.parse(JSON.stringify(route))) } },
+    'expo-web-browser': { openBrowserAsync: url => browsers.push(url), WebBrowserPresentationStyle: { AUTOMATIC: 'automatic' } },
+    './shared-links': load('shared-links'),
+    './tournament-handovers': load('tournament-handovers'),
+    './supabase': { supabase: {
+      async rpc(name, args) {
+        requests.push([name, JSON.parse(JSON.stringify(args))]);
+        return receipt ? receipt(name, args) : { data: {}, error: null };
+      },
+      from(table) {
+        const query = {
+          select() { return query; },
+          eq(column, value) { requests.push([table, column, value]); return query; },
+          abortSignal() { return query; },
+          async maybeSingle() { return { data: event, error: null }; },
+        };
+        return query;
+      },
+    } },
+  });
+  return { openSitePath, routes, browsers, requests };
+}
+
+test('website draw and event links open the requested native tab and preserve native notification targets', async () => {
+  const { openSitePath, routes, browsers, requests } = drawLinks();
+  for (const path of ['/draws/nationals', '/results/nationals', '/native-draws/nationals?division=d&match=m']) await openSitePath(path);
   assert.equal(browsers.length, 0); assert.equal(routes[0].params.tab, 'Draws'); assert.equal(routes[1].params.tab, 'Results');
   assert.equal(routes[2].params.drawSource, 'native'); assert.equal(routes[2].params.division, 'd'); assert.equal(routes[2].params.match, 'm');
 
   const draw = '30000000-0000-4000-8000-000000000001';
   const match = '30000000-0000-4000-8000-000000000002';
-  await module.exports.openSitePath(`/native-draws/470?tab=results&draw=${draw}&match=${match}`);
-  assert.deepEqual(JSON.parse(JSON.stringify(routes[3])), { pathname: '/events/[id]', params: { id: '470', tab: 'Results', drawSource: 'native', drawChoice: draw, match } });
-  await module.exports.openSitePath('/results/nationals?tab=draws');
+  await openSitePath(`/native-draws/470?tab=results&draw=${draw}&match=${match}`);
+  assert.deepEqual(routes[3], { pathname: '/events/[id]', params: { id: '470', tab: 'Results', drawSource: 'native', drawChoice: draw, match } });
+  await openSitePath('/results/nationals?tab=draws');
   assert.equal(routes[4].params.tab, 'Draws');
-  await module.exports.openSitePath('/draws/75153');
-  await module.exports.openSitePath('/results/75153');
-  await module.exports.openSitePath('/draws/%ZZ');
-  await module.exports.openSitePath('/draws/%ZZ', { forceBrowser: true });
-  assert.equal(routes.length, 5);
+  await openSitePath('/calendar/nationals?tab=results');
+  assert.deepEqual(routes[5], { pathname: '/events/[id]', params: { id: 'nationals', tab: 'Results' } });
+  await openSitePath('/calendar/nationals?tab=unsupported');
+  assert.deepEqual(routes[6], { pathname: '/events/[id]', params: { id: 'nationals' } });
+  assert.deepEqual(requests, []);
+});
+
+const movedEvent = { id: 470, is_manual: true, is_visible: true, registration_access: 'public' };
+const movedReceipt = { data: { 75153: { status: 'moved', eventId: '470', slug: 'nationals' } }, error: null };
+
+test('old numeric Draws and Results links follow handover to the original Calendar event in the app', async () => {
+  const { openSitePath, routes, browsers, requests } = drawLinks({ receipt: () => movedReceipt, event: movedEvent });
+  await openSitePath('/draws/75153');
+  await openSitePath('/results/75153?division=1712&match=5822');
+  await openSitePath('/draws/75153?tab=results');
+
+  assert.deepEqual(routes, ['Draws', 'Results', 'Results'].map(tab => ({
+    pathname: '/events/[id]', params: { id: '470', tab, drawSource: 'native' },
+  })));
+  assert.deepEqual(requests, Array.from({ length: 3 }, () => [
+    ['get_public_event_competition_handovers', { p_provider_ids: ['75153'] }],
+    ['calendar', 'id', '470'],
+  ]).flat());
+  assert.deepEqual(browsers, []);
+});
+
+test('still-linked numeric draw links and unparseable links retain the web fallback', async () => {
+  const { openSitePath, routes, browsers, requests } = drawLinks();
+  await openSitePath('/draws/75153');
+  await openSitePath('/results/75153');
+  await openSitePath('/draws/%ZZ');
+  await openSitePath('/draws/%ZZ', { forceBrowser: true });
+  await openSitePath('/draws/75153', { forceBrowser: true });
+  assert.deepEqual(routes, []);
+  assert.equal(requests.length, 2);
   assert.deepEqual(browsers, ['https://4mpadel.co.za/draws/75153', 'https://4mpadel.co.za/results/75153',
-    'https://4mpadel.co.za/draws/%ZZ', 'https://4mpadel.co.za/draws/%ZZ']);
+    'https://4mpadel.co.za/draws/%ZZ', 'https://4mpadel.co.za/draws/%ZZ', 'https://4mpadel.co.za/draws/75153']);
+});
+
+test('unavailable, failed and stale handover evidence never selects a Calendar event in the app', async () => {
+  const fixtures = [
+    { receipt: () => ({ data: { 75153: { status: 'unavailable' } } }), event: movedEvent },
+    { receipt: () => { throw new Error('offline'); }, event: movedEvent },
+    { receipt: () => ({ error: { code: 'PGRST202' } }), event: movedEvent },
+    { receipt: () => movedReceipt, event: null },
+    ...[{ id: 75153 }, { is_visible: false }, { is_visible: null }, { is_manual: false }, { is_league: true },
+      { event_status: 'archived' }, { cancelled_at: '2026-12-05' }, { sanction_status: 'pending' },
+      { registration_access: 'code' }, { rankedin_id: '75153' }].map(fields => ({
+      receipt: () => movedReceipt, event: { ...movedEvent, ...fields },
+    })),
+  ];
+  for (const fixture of fixtures) {
+    const { openSitePath, routes, browsers } = drawLinks(fixture);
+    await openSitePath('/results/75153');
+    assert.deepEqual(routes, []);
+    assert.deepEqual(browsers, ['https://4mpadel.co.za/results/75153']);
+  }
+});
+
+test('a late handover lookup cannot replace a subsequently opened link', async () => {
+  let finish;
+  const receipt = () => new Promise(resolve => { finish = resolve; });
+  const { openSitePath, routes, browsers, requests } = drawLinks({ receipt, event: movedEvent });
+  const pending = openSitePath('/draws/75153');
+  await openSitePath('/calendar/nationals?tab=results');
+  finish(movedReceipt);
+  await pending;
+  assert.deepEqual(routes, [{ pathname: '/events/[id]', params: { id: 'nationals', tab: 'Results' } }]);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(browsers, []);
 });

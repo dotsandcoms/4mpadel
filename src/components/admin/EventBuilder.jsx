@@ -745,7 +745,7 @@ const ageFromDivisionName = (name) => {
     return '';
 };
 
-const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDate, initialTeamLeague = false, organisation = null, organisationClubs, renderEditor, beforeSave, theme, reviewedWeeklySeries, reloadSavedEvent, allowWeeklyDrafts = false, weeklyDraft }) => {
+const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDate, initialSection, initialTeamLeague = false, organisation = null, organisationClubs, renderEditor, beforeSave, theme, reviewedWeeklySeries, reloadSavedEvent, allowWeeklyDrafts = false, weeklyDraft }) => {
     const previewTheme = theme === 'preview';
     const organisationBound = previewTheme && Boolean(organisation?.id);
     const guardedEditor = Boolean(renderEditor || previewTheme);
@@ -1056,7 +1056,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
         setSaveError('');
         setLoadingExisting(Boolean(editingEvent || weeklyDraft));
         setSeriesSiblings([]);
-        setStep(1);
+        setStep(editingEvent?.id && initialSection === 'Registration' ? 2 : 1);
         licenseDefaultTouchedRef.current = false;
         setRemovedDivisionIds([]);
         setStandardPrice('');
@@ -1129,7 +1129,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
         return () => { disposed = true; coverUploadRef.current = null; };
         // Only re-init when the modal opens or a different event is loaded — not after in-session saves.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, editingEvent?.id, weeklyDraft?.id, initialDate, initialTeamLeague]);
+    }, [isOpen, editingEvent?.id, weeklyDraft?.id, initialDate, initialSection, initialTeamLeague]);
 
     const parsePrizeBreakdownField = (raw) => {
         if (Array.isArray(raw)) return raw;

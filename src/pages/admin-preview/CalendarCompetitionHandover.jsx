@@ -79,7 +79,15 @@ function PreviousCompetitionSource({ receipt }) {
   </section>;
 }
 
-export function CalendarCompetitionHistory({ client, event, session, scopeId }) {
+function HandoverNextAction({ receipt, eventManagerHref, registrationAvailable = true, className = 'ap-primary' }) {
+  if (!eventManagerHref) return null;
+  if (receipt.registrationSource === 'rankedin' && registrationAvailable) {
+    return <Link className={className} to={`${eventManagerHref}&action=registration-settings`}>Review 4M registration settings</Link>;
+  }
+  return <Link className={className} to={`${eventManagerHref}&tab=draws`}>Open 4M draws</Link>;
+}
+
+export function CalendarCompetitionHistory({ client, event, session, scopeId, eventManagerHref, registrationAvailable }) {
   const [receipt, setReceipt] = useState(null);
   const expectedUserId = session?.user?.id;
   useEffect(() => {
@@ -90,7 +98,10 @@ export function CalendarCompetitionHistory({ client, event, session, scopeId }) 
       .catch(() => { if (isCurrent()) setReceipt(null); });
     return () => controller.abort();
   }, [client, event, expectedUserId, scopeId]);
-  return receipt ? <PreviousCompetitionSource receipt={receipt} /> : null;
+  return receipt ? <>
+    <PreviousCompetitionSource receipt={receipt} />
+    <HandoverNextAction receipt={receipt} eventManagerHref={eventManagerHref} registrationAvailable={registrationAvailable} className="ap-secondary" />
+  </> : null;
 }
 
 function RosterExportReview({ disabled, providerId, onReview }) {
@@ -350,6 +361,7 @@ function CompetitionHandoverDialog({
       {(loadError || error) && <p role="alert">{loadError || error}</p>}
       <footer>
         <button type="button" className="ap-secondary" disabled={busy} onClick={close}>{complete ? 'Done' : 'Back to source'}</button>
+        {complete && <HandoverNextAction receipt={complete} eventManagerHref={eventManagerHref} />}
         {paymentReview && eventManagerHref
           && <Link className="ap-secondary" to={`${eventManagerHref}&tab=statement`}>Review imported payments</Link>}
         {canReviewReceiptLinks && <button type="button" className={paymentReview ? 'ap-primary' : 'ap-secondary'}

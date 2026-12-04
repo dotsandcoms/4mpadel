@@ -23,11 +23,19 @@ test('published share URLs route to their native screens on warm open and surviv
   assert.equal(links.consumeSharedLink(), '/players/491');
   assert.equal(links.consumeSharedLink(), null);
 
+  const resultsShare = 'https://4mpadel.co.za/calendar/rockets-cup?tab=results';
+  assert.equal(redirectSystemPath({ path: resultsShare, initial: false }), '/events/rockets-cup?tab=Results');
+  assert.equal(redirectSystemPath({ path: resultsShare, initial: true }), '/');
+  assert.equal(links.consumeSharedLink(), '/events/rockets-cup?tab=Results');
+  assert.equal(links.consumeSharedLink(), null);
+
   for (const [path, destination] of [
     ['/players', '/rankings?view=Discover'],
     ['/players?id=garbage', '/rankings?view=Discover'],
     ['/rankings', '/rankings?view=Rankings'],
     ['/calendar/rockets-cup', '/events/rockets-cup'],
+    ['/calendar/rockets-cup?tab=Draws', '/events/rockets-cup?tab=Draws'],
+    ['/calendar/rockets-cup?tab=unsupported&signup=1', '/events/rockets-cup'],
     ['/clubs/rocket-ballito', '/clubs/rocket-ballito'],
     ['/pro/results?event=123', '/pro/tournament/123?tab=matches'],
   ]) {
