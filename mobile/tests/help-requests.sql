@@ -28,12 +28,10 @@ select pg_temp.expect(jsonb_array_length(public.help_api('list')->'rows')=1,'own
 select public.help_api('create','{"topic":"problem","body":"An app issue","clientId":"92000000-0000-0000-0000-000000000002"}') as platform_help \gset
 select pg_temp.login(3,'aal2');
 select pg_temp.expect(jsonb_array_length(public.help_api('list')->'rows')=0,'outsider cannot see player requests');
+select pg_temp.reject($q$select public.help_api('list','{"staff":true}')$q$,'unavailable');
 select pg_temp.reject(format('select public.help_api(''read'',%L)',jsonb_build_object('id',:'help_id')),'unavailable');
 select pg_temp.reject(format('select public.help_api(''reply'',%L)',jsonb_build_object('id',:'help_id','body','Forged reply','clientId',gen_random_uuid())),'unavailable');
 select pg_temp.login(2);
-select pg_temp.reject($q$select public.help_api('list','{"staff":true}')$q$,'authenticator');
-select pg_temp.reject(format('select public.help_api(''read'',%L)',jsonb_build_object('id',:'help_id')),'unavailable');
-select pg_temp.login(2,'aal2');
 select pg_temp.expect(jsonb_array_length(public.help_api('list','{"staff":true}')->'rows')=1,'organiser sees own event but no platform requests');
 select pg_temp.reject(format('select public.help_api(''read'',%L)',jsonb_build_object('id',:'platform_help'::jsonb->>'id')),'unavailable');
 select public.help_api('reply',jsonb_build_object('id',:'help_id','body','Please confirm your division','clientId','93000000-0000-0000-0000-000000000001'));
@@ -46,9 +44,7 @@ select pg_temp.expect(public.help_api('read',jsonb_build_object('id',:'help_id')
 select pg_temp.reject(format('select public.help_api(''escalate'',%L)',jsonb_build_object('id',:'help_id')),'unavailable');
 savepoint super_admin_help_access;
 select pg_temp.login(4,'aal1');
-select pg_temp.reject($q$select public.help_api('list','{"staff":true}')$q$,'authenticator');
-select pg_temp.login(4,'aal2');
-select pg_temp.expect(jsonb_array_length(public.help_api('list','{"staff":true}')->'rows')=2,'verified super admin sees organiser requests before escalation and general help');
+select pg_temp.expect(jsonb_array_length(public.help_api('list','{"staff":true}')->'rows')=2,'super admin without MFA sees organiser requests before escalation and general help');
 select public.help_api('reply',jsonb_build_object('id',:'help_id','body','4M can assist with this event','clientId',gen_random_uuid()));
 select public.help_api('reply',jsonb_build_object('id',:'platform_help'::jsonb->>'id','body','4M can assist with this app issue','clientId',gen_random_uuid()));
 select pg_temp.expect(public.help_api('read',jsonb_build_object('id',:'help_id'))->'messages'->-1->>'role'='4m','super admin event reply keeps its actual support role');

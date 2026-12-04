@@ -14,7 +14,7 @@ Organisation search failed because hosted `calendar.address` collided with a PL/
 
 ## Verification
 
-- `node --test tests/playerMessagingInbox.test.mjs tests/eventMessagingLifecycle.test.mjs tests/accountSecurity.test.mjs tests/messagingAccountSwitch.test.mjs tests/messagingAuthenticator.test.mjs`: 37 browser/component checks passed. Fictional recipients only.
+- `node --test tests/playerMessagingInbox.test.mjs tests/eventMessagingLifecycle.test.mjs tests/accountSecurity.test.mjs tests/helpRequestPagination.test.mjs tests/messagingAuthenticator.test.mjs`: 37 browser/component checks passed. Fictional recipients only.
 - `cd mobile && node scripts/test-messaging-db.cjs`: organisation search with hosted-style `calendar.address`, 121-row pagination with timestamp ties, participant search, unread replies/read state, MFA, ownership/tenant isolation, revoked permissions, plus the existing messaging suite and 71 table/4 sequence Data API contracts passed.
 - `npm run test:data-api`, targeted ESLint and `git diff --check` passed.
 - Desktop and 390px screenshots reviewed against the supplied Help request table; the table scrolls inside its region on narrow screens.

@@ -8,12 +8,11 @@ import puppeteer from'puppeteer';
 const root=process.cwd(),directory=fs.mkdtempSync(path.join(os.tmpdir(),'4m-event-auth-lifecycle-')),output=path.join(directory,'fixture.js');
 let browser;
 const mock=`
-const account={id:'admin',email:'admin@example.test',verified:false};let callback;
+let account={id:'admin',email:'admin@example.test'};let callback;
 window.__calls=[];window.__factorCalls=0;
 if (!crypto.randomUUID) Object.defineProperty(crypto,'randomUUID',{value:()=> '00000000-0000-4000-8000-000000000001'});
 window.__authChanged=()=>callback('TOKEN_REFRESHED',{user:account});
-window.__setVerified=value=>{account.verified=value;window.__authChanged();};
-window.__restoreVerification=()=>{account.verified=true;window.__failFactors=false;};
+window.__switchAccount=()=>{account={id:'other',email:'other@example.test'};callback('SIGNED_IN',{user:account});};
 window.__releaseReads=[];
 const result=data=>({data,error:null});
 export const supabase={
@@ -27,14 +26,14 @@ export const supabase={
   if(action==='open_event')return result([{id:data.eventId+'-announcements',kind:'event_announcements',canSend:true},{id:data.eventId+'-discussion',kind:'event_discussion',canSend:true}]);
   if(action==='messaging_event_analytics')return result({event:{id:args.p_event,title:args.p_event===100?'First event':'Second event'},summary:{}});
   if(action==='read'){const page={messages:[{id:'message-'+data.conversationId,seq:1,body:'Messages for '+data.conversationId}],next:null};if(window.__delayReads)return new Promise(resolve=>window.__releaseReads.push(()=>resolve(result(page))));return result(page);}
+  if(action==='support_reports')return result([]);
   if(action==='audience')return result({allCount:1,selectedCount:1,divisions:[]});
   return result({});
  },
  auth:{onAuthStateChange(fn){callback=fn;queueMicrotask(()=>fn('INITIAL_SESSION',{user:account}));return {data:{subscription:{unsubscribe(){}}}};},
  getSession:async()=>result({session:{user:account,access_token:'fictional-token'}}),
- mfa:{getAuthenticatorAssuranceLevel:async()=>result({currentLevel:account.verified?'aal2':'aal1'}),
- listFactors:async()=>{window.__factorCalls++;const data={totp:[]};if(window.__delayFactors)return new Promise(resolve=>{window.__releaseFactors=()=>resolve(result(data));});return window.__failFactors?{error:{message:'offline'}}:result(data);},
- challengeAndVerify:async()=>{account.verified=true;window.__authChanged();return result({});}}},
+ mfa:{getAuthenticatorAssuranceLevel:async()=>{window.__factorCalls++;return result({currentLevel:'aal1'});},
+ listFactors:async()=>{window.__factorCalls++;return result({totp:[]});}}},
  realtime:{setAuth:async()=>{}},channel(){const channel={on(){return channel},subscribe(){return channel}};return channel},removeChannel:async()=>{}
 };`;
 const workspace=`import React from 'react';export default function Workspace({events,onSelect,page,onKind,body,onBody,onPublish,audience,audienceLoading,review}){return <div aria-label="Event workspace">{events.map(event=><button key={event.id} onClick={()=>onSelect(event.id)}>{'Open '+event.title}</button>)}<button onClick={()=>onKind('event_discussion')}>Show discussion</button><input aria-label="Announcement" value={body} onChange={event=>onBody(event.target.value)}/><button disabled={!audience||audienceLoading} onClick={onPublish}>{review?'Publish announcement':'Review message'}</button><div data-testid="event-messages">{page?.messages?.map(message=><p key={message.id}>{message.body}</p>)}</div></div>}`;
@@ -70,16 +69,6 @@ test('an account without an authenticator can publish an event announcement',asy
   assert.deepEqual(sent,[['100-announcements','Check-in opens at 08:00']]);
  }finally{await page.close();}
 });
-test('opening another event cannot cancel a delayed authenticator check',async()=>{
- const page=await open();try{
-  await click(page,'Open First event');await messages(page,'100-announcements');
-  await page.evaluate(()=>{window.__delayFactors=true;window.__authChanged();});await page.waitForFunction(()=>window.__releaseFactors);
-  await click(page,'Open Second event');await messages(page,'200-announcements');
-  await page.evaluate(()=>{window.__delayFactors=false;window.__releaseFactors();});
-  await page.waitForFunction(()=>!document.body.textContent.includes('Checking authenticator'));
-  await messages(page,'200-announcements');
- }finally{await page.close();}
-});
 test('an earlier event response cannot overwrite the latest selected event',async()=>{
  const page=await open();try{
   await page.evaluate(()=>{window.__delayReads=true;});await click(page,'Open First event');await page.waitForFunction(()=>window.__releaseReads.length===1);
@@ -88,10 +77,10 @@ test('an earlier event response cannot overwrite the latest selected event',asyn
   assert.doesNotMatch(await page.$eval('[data-testid="event-messages"]',node=>node.textContent),/100-announcements/);
  }finally{await page.close();}
 });
-test('failed authenticator checks leave both messaging tabs available',async()=>{
+test('opening Player messages does not call the authenticator',async()=>{
  const page=await open();try{
   await click(page,'Open First event');await messages(page,'100-announcements');
-  await page.evaluate(()=>{window.__failFactors=true;window.__setVerified(false);});
+  assert.equal(await page.evaluate(()=>window.__factorCalls),0);
   await click(page,'Player messages');
   await page.waitForFunction(()=>document.querySelector('[aria-label="Player workspace"]'));
   assert.doesNotMatch(await page.$eval('body',node=>node.textContent),/Checking authenticator|Verify with your authenticator/);
@@ -121,5 +110,27 @@ test('testing mode uses only the scoped preview directory and opens no conversat
   await page.click('[data-event-option="0"]');
   assert.match(await page.$eval('.em-picker-trigger',node=>node.textContent),/First event/);
   assert.deepEqual(await page.evaluate(()=>window.__calls.map(({action,data})=>[action,data.p_email])),[['messaging_event_directory_preview','org@example.test']]);
+ }finally{await page.close();}
+});
+
+test('reported message evidence loads directly for authorised support',async()=>{
+ const page=await open();try{
+  await click(page,'Review reported evidence');
+  await page.waitForFunction(()=>window.__calls.some(call=>call.action==='support_reports'));
+  assert.equal(await page.evaluate(()=>window.__factorCalls),0);
+  assert.doesNotMatch(await page.$eval('body',node=>node.textContent),/Verify with your authenticator/);
+ }finally{await page.close();}
+});
+
+test('switching accounts clears the previous event and ignores a delayed conversation response',async()=>{
+ const page=await open();try{
+  await page.evaluate(()=>{window.__delayReads=true;});
+  await click(page,'Open First event');
+  await page.waitForFunction(()=>window.__releaseReads.length===1);
+  await page.evaluate(()=>window.__switchAccount());
+  await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='Open Second event'));
+  await page.evaluate(()=>{window.__delayReads=false;window.__releaseReads[0]();});
+  await click(page,'Open Second event');await messages(page,'200-announcements');
+  assert.doesNotMatch(await page.$eval('[data-testid="event-messages"]',node=>node.textContent),/100-announcements/);
  }finally{await page.close();}
 });
