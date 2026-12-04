@@ -797,3 +797,4 @@ select 'Verified closed external registrations move atomically into the same 4M 
 \ir adminEventRankedinReceiptBinding.sql
 \ir adminEventRankedinPaidPairTriggers.sql
 \ir adminEventRankedinPaidPairTransfer.sql
+\ir adminEventRankedinPaystackHandover.sql
