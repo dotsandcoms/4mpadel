@@ -16,25 +16,49 @@ const nativeModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/player-upcoming-fixtures.ts', 'utf8'), {
  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { module: nativeModule, exports: nativeModule.exports, require: name => name.startsWith('./tournament-handovers') ? handoverModule.exports : {} });
+function loadLibrary(file, dependencies = {}) {
+ const module = { exports: {} };
+ const code = ts.transpileModule(fs.readFileSync(`src/lib/${file}.ts`, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+ }).outputText;
+ vm.runInNewContext(code, { module, exports: module.exports, require: name => dependencies[name] });
+ return module.exports;
+}
+const draws = loadLibrary('event-draws', { './club-league-publication': loadLibrary('club-league-publication') });
 const old = { Info: { EventName: 'Pretoria Major', Date: '14/08/2026', Challenger: { Name: 'A' }, Challenged: { Name: 'B' } }, Score: { Score: [{ Score1: 2, Score2: 1 }], IsSummary: true } };
 function setup(row, live = {}) {
- const module = { exports: {} }; const calls = [], archiveCalls = [], fixtureCalls = [], handoverCalls = [];
+ const module = { exports: {} }; const calls = [], archiveCalls = [], fixtureCalls = [], handoverCalls = [], calendarCalls = [];
  const query = { select(){return this}, eq(){return this}, async maybeSingle(){return {data:row}} };
- vm.runInNewContext(source, { module, exports: module.exports, require: name => name.includes('supabase') ? {supabase:{from:()=>query,
+ const from = table => {
+  if (table !== 'calendar') return query;
+  let providerIds;
+  return {
+   select() { return this; },
+   in(key, values) { assert.equal(key, 'rankedin_id'); providerIds = Array.from(values); return this; },
+   async eq(key, value) {
+    assert.equal(key, 'is_visible'); assert.equal(value, true);
+    calendarCalls.push(providerIds);
+    return { data: providerIds.flatMap(id => live.calendar?.[id] ?? []) };
+   },
+  };
+ };
+ vm.runInNewContext(source, { module, exports: module.exports, require: name => name.includes('supabase') ? {supabase:{from,
   rpc:async (name, args) => {
    if (name === 'get_public_player_upcoming_fixtures') { fixtureCalls.push(args.p_player_id); return live.fixtureResponse ?? { data: null, error: { code: 'PGRST202' } }; }
    if (name === 'get_public_event_competition_handovers' || name === 'get_public_event_competition_handover') {
     handoverCalls.push([name, args]);
     return live.handoverResponse?.(name, args) ?? { data: null, error: { code: 'PGRST202' } };
    }
-   archiveCalls.push([name, args]); return {data:live.archive};
+   archiveCalls.push([name, args]);
+   return { data: name === 'get_rankedin_event_publication' ? live.eventArchives?.[args.p_rankedin_id] : live.archive };
   }} }
-  : name === './player-match-archive' ? archiveModule.exports : name === './player-upcoming-fixtures' ? nativeModule.exports : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
+  : name === './player-match-archive' ? archiveModule.exports : name === './player-upcoming-fixtures' ? nativeModule.exports
+  : name === './tournament-handovers' ? handoverModule.exports : name === './event-draws' ? draws : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
  fetch: async (url, options) => { calls.push(url); if(live.fail)throw Error('offline');
  let data = url.includes('playerprofileinfo') ? (await live.profileResponse || live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
  if(url.includes('GetPlayerMatches'))assert.equal(options.headers['x-anonymous-token'], 'test-token');
  return {ok:true,json:async()=>data}; } });
- return {api:module.exports,calls,archiveCalls,fixtureCalls,handoverCalls};
+ return {api:module.exports,calls,archiveCalls,fixtureCalls,handoverCalls,calendarCalls};
 }
 function cache(age, overrides={}) {const stamp=new Date(Date.now()-age).toISOString();return {past_matches:[old], upcoming_matches:[], past_matches_updated_at:stamp,upcoming_matches_updated_at:stamp,...overrides};}
 test('fresh complete cache verifies career totals without requesting matches',async()=>{const h=setup(cache(0));const result=await h.api.fetchPlayerMatches('R1');assert.equal(result.past.length,1);assert.equal(result.career.played,1);assert.equal(h.calls.length,1);});
@@ -98,6 +122,39 @@ test('placeholder history falls back to every participated event and individual 
  assert.equal(result.past[0].Score.IsSummary,true);
  assert.equal(result.past[0].Score.Score[0].Score1,2);
  assert.equal(h.calls.filter(url=>url.includes('GetMatchesSection')).length,7);
+});
+
+test('tournament history uses the exact 4M archive, skips handed-over events, and keeps external results', async () => {
+ const tournaments = [
+  { Id: 75314, Type: 4, Name: 'Archived Nationals', StartDate: '2026-01-10' },
+  { Id: 75315, Type: 4, Name: 'Moved Open', StartDate: '2026-01-10' },
+  { Id: 75316, Type: 4, Name: 'Archive scope mismatch', StartDate: '2026-01-10' },
+  { Id: 75317, Type: 3, Name: 'External team league', StartDate: '2026-01-10' },
+ ];
+ const archived = {
+  source: 'archive', section: 'matches', eventId: 12, providerId: '75314', updatedAt: '2026-12-01T12:00:00Z',
+  payload: [fixture('51', '123', false), fixture('52', 999), { ...fixture('53'), ShowResult: false }],
+ };
+ const h = setup(cache(0, { past_matches: [] }), {
+  calendar: { 75314: [{ id: 12, rankedin_id: '75314' }], 75316: [{ id: 16, rankedin_id: '75316' }] },
+  eventArchives: { 75314: archived, 75316: { ...archived, providerId: '75316' } },
+  handoverResponse: () => ({ data: { 75315: { status: 'moved', eventId: '15', slug: 'moved-open' } } }),
+  respond(url) {
+   if (url.pathname.includes('GetPlayerMatches')) return { Payload: [{ Info: { EventName: 'EventName' } }] };
+   if (url.pathname.includes('ParticipatedEvents')) return { Payload: tournaments };
+   const id = Number(url.searchParams.get('Id'));
+   assert.ok(id === 75316 || id === 75317, `Unexpected provider result lookup for ${id}`);
+   return { Matches: [fixture(id)] };
+  },
+ });
+ const { past } = await h.api.fetchPlayerMatches('R1');
+ assert.deepEqual(Array.from(past, match => String(match.ChallengeId)).sort(), ['51', '75316', '75317']);
+ assert.equal(past.find(match => match.ChallengeId === '51').Info.IsWinner, false);
+ assert.deepEqual(h.calendarCalls, [['75314', '75316']]);
+ assert.deepEqual(h.archiveCalls.map(([name, request]) => [name, request.p_event, request.p_rankedin_id, request.p_section]), [
+  ['get_rankedin_event_publication', 12, '75314', 'matches'], ['get_rankedin_event_publication', 16, '75316', 'matches'],
+ ]);
+ assert.equal(h.calls.filter(url => url.includes('GetMatchesSection')).length, 2);
 });
 
 test('a repeated paginated page cannot loop indefinitely and saved history survives', async () => {
