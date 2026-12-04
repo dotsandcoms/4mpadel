@@ -346,7 +346,10 @@ function captureAwardDivision(division, result, rows, roster) {
         doubles &&= Boolean(pair || providerIds.every(Boolean));
         singles &&= Boolean(ids[0] || providerIds[0]) && row.Player2ParticipantId === null
             && row.Player2Url === null && !providerIds[1] && !label(row.Player2Name);
-        awards.push({ entryId, position: through > first ? `${first}-${through}` : String(first), points, providerIds });
+        const archivedNames = [row.Player1Name, row.Player2Name].map(label).map(name =>
+            name && name.length <= 140 && !/[\p{Cc}\p{Cf}]/u.test(name) && !/^(bye|tbd|pending)$/i.test(name) ? name : null);
+        awards.push({ entryId, position: through > first ? `${first}-${through}` : String(first), points, providerIds,
+            providerParticipantIds: ids.map(id => id ?? null), archivedNames });
     }
     if (!awards.length) return null;
     return {
@@ -364,7 +367,7 @@ function rankingAwardEvidence(providerId, awardSources, awardRosters, rosterStat
     if (divisions.some(division => !division)) return unavailableAwards;
     return {
         rankingAwardEvidenceStatus: 'verified',
-        rankingAwardEvidence: { version: 1, rankingId: Number(sapaRankingId), providerId, divisions },
+        rankingAwardEvidence: { version: 1, identityReviewContextVersion: 1, rankingId: Number(sapaRankingId), providerId, divisions },
     };
 }
 

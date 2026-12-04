@@ -102,6 +102,11 @@ create temporary table prior_publication as
   select a.data from private.rankedin_history_records a where a.record_key='published-tournament:8191';
 
 do $$begin
+  assert private.admin_migration_archive_target(9) is null;
+end $$;
+\ir ../supabase/migrations/20261203121200_refresh_archived_sapa_identity_review_context.sql
+
+do $$begin
   assert not has_function_privilege('authenticated','private.admin_migration_award_identity_refresh(public.calendar,text)','EXECUTE');
   assert not has_function_privilege('anon','public.get_admin_event_migration_review(text,text,integer,integer)','EXECUTE');
   assert not has_function_privilege('service_role','public.request_admin_event_archive(bigint,text,text)','EXECUTE');
@@ -118,9 +123,10 @@ begin
   assert pg_temp.review(1) @> '{"state":"archived","archiveStatus":"needs_review","queueEligible":true,"awardIdentityRefresh":true,
     "evidence":{"points":"archived"}}'::jsonb;
   assert pg_temp.review(2) @> '{"state":"archived","archiveStatus":"idle","queueEligible":true,"awardIdentityRefresh":true}'::jsonb;
+  assert pg_temp.review(9) @> '{"state":"archived","archiveStatus":"idle","queueEligible":true,"awardIdentityRefresh":true}'::jsonb;
   assert pg_temp.review(12) @> '{"state":"archived","archiveStatus":"idle","queueEligible":true,"awardIdentityRefresh":true}'::jsonb;
   assert public.get_admin_event_migration_review('Refresh fixture 1.','archived',1,0)#>>'{events,0,eventId}'='1';
-  foreach event_id in array array[3,4,5,6,7,8,9,10,11,13,14] loop
+  foreach event_id in array array[3,4,5,6,7,8,10,11,13,14] loop
     assert pg_temp.review(event_id)->'awardIdentityRefresh' is null;
     assert pg_temp.review(event_id)->'queueEligible'='false';
     perform pg_temp.expect_error(format('select public.request_admin_event_archive(%L,%L,%L)',
@@ -133,6 +139,7 @@ begin
   item:=public.request_admin_event_archive(1,'8191','tournament');
   assert item @> '{"eventId":"1","providerId":"8191","eventType":"tournament","status":"queued"}'::jsonb;
   assert public.request_admin_event_archive(1,'8191','tournament')->>'status'='already_queued';
+  assert public.request_admin_event_archive(9,'8199')->>'status'='queued';
   assert public.request_admin_event_archive(12,'81912')->>'status'='queued';
   item:=public.request_admin_event_archives('[{"eventId":"2","providerId":"8192","eventType":"tournament"},
     {"eventId":"3","providerId":"8193","eventType":"tournament"}]');
@@ -149,7 +156,7 @@ do $$begin
     =(select data from prior_publication);
 end $$;
 update private.rankedin_history_jobs set next_attempt_at=now()-interval '1 minute'
-  where job_key in ('tournament:publication:8191','tournament:publication:8192');
+  where job_key in ('tournament:publication:8191','tournament:publication:8192','tournament:publication:8199');
 
 set local role authenticated;
 do $$begin
@@ -192,24 +199,25 @@ update private.rankedin_history_jobs set next_attempt_at=now()-interval '1 minut
 set local role service_role;
 do $$declare job jsonb; status text; id text;
 begin
-  foreach id in array array['8191','8192'] loop
+  foreach id in array array['8191','8192','8199'] loop
     job:=public.rankedin_history_claim_publications(array['tournament:publication:'||id]);
-    status:=case when id='8191' then 'verified' else 'unavailable' end;
+    status:=case when id='8192' then 'unavailable' else 'verified' end;
     assert job->>'key'='tournament:publication:'||id;
     assert public.rankedin_history_finish(job->>'key',(job->>'lease_id')::uuid,'done',2592000,'{}',null,
       jsonb_build_array(jsonb_build_object('kind','event','key','published-tournament:'||id,'event_key','tournament:'||id,
         'data',pg_temp.old_archive(id)||jsonb_build_object('rankingAwardEvidenceStatus',status,
-          'rankingAwardEvidence',case when status='verified' then jsonb_build_object('version',1,
+          'rankingAwardEvidence',case when status='verified' then jsonb_build_object('version',1,'identityReviewContextVersion',1,
             'rankingId',15809,'providerId',id,'divisions','[{"classId":"166","category":"men",
               "entryType":"doubles","rows":[{"entryId":"7001","position":"1","points":123,
-              "providerIds":["R000000001","R000000002"]}]}]'::jsonb) else null end))));
+              "providerIds":["R000000001","R000000002"],"providerParticipantIds":["901","902"],
+              "archivedNames":["Public fixture one","Public fixture two"]}]}]'::jsonb) else null end))));
   end loop;
 end $$;
 reset role;
 set local role authenticated;
 do $$declare event_id bigint;
 begin
-  foreach event_id in array array[1,2] loop
+  foreach event_id in array array[1,2,9] loop
     assert pg_temp.review(event_id) @> '{"state":"archived","archiveStatus":"complete","queueEligible":false}'::jsonb;
     assert pg_temp.review(event_id)->'awardIdentityRefresh' is null;
     perform pg_temp.expect_error(format('select public.request_admin_event_archive(%L,%L,%L)',

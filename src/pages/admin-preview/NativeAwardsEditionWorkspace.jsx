@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import ArchivedAwardIdentityWorkspace from './ArchivedAwardIdentityWorkspace.jsx';
 import { awardDivisionPageSize, awardSourceKey, isArchivedAwardSource, isEditionDay, requestNativeAwardsEdition, SAPA_COUNTED_LIMIT } from './nativeAwardsEdition.js';
 import { rankingPublicationLabels } from './sapaMainPublication.js';
 import SapaEditionStandings from './SapaEditionStandings.jsx';
@@ -22,6 +23,7 @@ export default function NativeAwardsEditionWorkspace({ client, userId, scopeId, 
   const [reload, setReload] = useState(0);
   const [inventory, setInventory] = useState(null);
   const [selected, setSelected] = useState(new Map());
+  const [identitySource, setIdentitySource] = useState(null);
   const [review, setReview] = useState(null);
   const [notice, setNotice] = useState(null);
   const [error, setError] = useState(null);
@@ -90,6 +92,11 @@ export default function NativeAwardsEditionWorkspace({ client, userId, scopeId, 
     setOffset(0);
   };
 
+  const reloadIdentitySource = () => {
+    updateSelected(identitySource, false);
+    setReload(value => value + 1);
+  };
+
   const run = async operation => {
     if (action.current || requireReload) return;
     const publishing = operation === 'confirm';
@@ -144,6 +151,10 @@ export default function NativeAwardsEditionWorkspace({ client, userId, scopeId, 
     }
   };
 
+  if (identitySource) return <ArchivedAwardIdentityWorkspace key={awardSourceKey(identitySource)}
+    client={client} userId={userId} scopeId={scopeId} category={category} edition={edition} source={identitySource} onChanged={reloadIdentitySource}
+    onBack={() => { setIdentitySource(null); requestAnimationFrame(() => heading.current?.focus()); }} />;
+
   return <section className="ap-section ap-sapa-panel ap-sapa-award-edition" aria-labelledby={title}>
     <div className="ap-sapa-heading">
       <h2 id={title} ref={heading} tabIndex={-1}>{notice ? 'Award edition published' : review ? 'Review award edition' : 'Build from 4M awards'}</h2>
@@ -188,7 +199,8 @@ export default function NativeAwardsEditionWorkspace({ client, userId, scopeId, 
         {catalog?.error && <><p role="alert" className="ap-sapa-error">{catalog.error}</p>
           <button type="button" className="ap-secondary" onClick={() => setReload(value => value + 1)}>Reload award divisions</button></>}
         {catalog?.page && <>
-          {catalog.page.divisions.length ? <AwardDivisionPicker rows={catalog.page.divisions} selected={selected} disabled={Boolean(busy)} onToggle={updateSelected} />
+          {catalog.page.divisions.length ? <AwardDivisionPicker rows={catalog.page.divisions} selected={selected} disabled={Boolean(busy)}
+            onToggle={updateSelected} onInspect={setIdentitySource} />
             : <p>No eligible award divisions match this date and filter.</p>}
           <div className="ap-sapa-pagination">
             <span role="status">{catalog.page.divisions.length ? `Divisions ${offset + 1}–${offset + catalog.page.divisions.length}` : '0 divisions'}</span>
@@ -230,7 +242,7 @@ export default function NativeAwardsEditionWorkspace({ client, userId, scopeId, 
   </section>;
 }
 
-function AwardDivisionPicker({ rows, selected, disabled, onToggle }) {
+function AwardDivisionPicker({ rows, selected, disabled, onToggle, onInspect }) {
   const events = new Map();
   for (const row of rows) {
     const event = events.get(row.eventId) ?? { ...row, divisions: [] };
@@ -240,10 +252,13 @@ function AwardDivisionPicker({ rows, selected, disabled, onToggle }) {
   return <div className="ap-sapa-award-picker">{[...events.values()].map(event => <fieldset key={event.eventId} disabled={disabled}>
     <legend>{event.eventName}</legend>
     <p className="ap-sapa-reference"><time dateTime={event.eventDate}>{displayDate(event.eventDate)}</time> · 4M event {event.eventId}</p>
-    {event.divisions.map(division => <label key={awardSourceKey(division)}>
-      <input type="checkbox" checked={selected.has(awardSourceKey(division))} onChange={event => onToggle(division, event.target.checked)} />
-      <span><strong>{division.divisionName}</strong><SourceBadges row={division} /><small><DivisionCounts row={division} /></small></span>
-    </label>)}
+    {event.divisions.map(division => <div key={awardSourceKey(division)} className="ap-sapa-award-option">
+      <label><input type="checkbox" checked={selected.has(awardSourceKey(division))} onChange={event => onToggle(division, event.target.checked)} />
+        <span><strong>{division.divisionName}</strong><SourceBadges row={division} /><small><DivisionCounts row={division} /></small></span>
+      </label>
+      {isArchivedAwardSource(division) && <button type="button" className="ap-secondary" disabled={disabled}
+        aria-label={`Review award identities for ${division.eventName} ${division.divisionName}`} onClick={() => onInspect(division)}>Review award identities</button>}
+    </div>)}
   </fieldset>)}</div>;
 }
 

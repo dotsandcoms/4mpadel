@@ -275,6 +275,8 @@ jobs:
           psql -X -q -d fourm_native_sapa_awards_edition_test -f tests/tournament/native-sapa-awards-edition.sql
           createdb fourm_native_sapa_archived_award_sources_test
           psql -X -q -d fourm_native_sapa_archived_award_sources_test -f tests/tournament/native-sapa-archived-award-sources.sql
+          createdb fourm_admin_archived_sapa_award_identity_decisions_test
+          psql -X -q -d fourm_admin_archived_sapa_award_identity_decisions_test -f tests/adminArchivedSapaAwardIdentityDecisions.sql
           createdb fourm_native_sapa_edition_from_awards_test
           psql -X -q -d fourm_native_sapa_edition_from_awards_test -f tests/tournament/native-sapa-edition-from-awards.sql
       - name: Verify native league rosters, captain submissions and signup

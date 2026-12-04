@@ -54,9 +54,10 @@ function decodeEvent(row) {
         throw new Error('The server returned an invalid event migration review.');
     }
     const { eventId, eventName, startDate, endDate, providerId, eventType, state, archiveStatus,
-        archiveUpdatedAt, linkConflict, queueEligible, awardIdentityRefresh = false } = row;
+        archiveUpdatedAt, linkConflict, queueEligible, awardIdentityRefresh } = row;
     return { eventId, eventName, startDate, endDate, providerId, eventType, state, archiveStatus,
-        archiveUpdatedAt, linkConflict, queueEligible, awardIdentityRefresh,
+        archiveUpdatedAt, linkConflict, queueEligible,
+        ...(awardIdentityRefresh === undefined ? {} : { awardIdentityRefresh }),
         evidence: Object.fromEntries(evidenceFields.map(key => [key, row.evidence[key]])) };
 }
 

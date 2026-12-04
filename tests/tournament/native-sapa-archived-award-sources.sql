@@ -274,4 +274,5 @@ begin
   assert points#>'{payload,rankingId}'='15809' and points::text not like '%R0000000%';
 end $$;
 reset role;
+\ir native-sapa-archived-award-identity-read.sql
 rollback;

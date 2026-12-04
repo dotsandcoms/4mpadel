@@ -45,6 +45,14 @@ test('review distinguishes a genuine empty search, inaccessible data and corrupt
     await assert.rejects(loadEventMigrationReview({ client: reply(null, { code: '42501' }) }), /no longer have access/);
 });
 
+test('only a verified archived tournament can advertise an award identity refresh', async () => {
+    const archived = { ...row, state: 'archived', awardIdentityRefresh: true, evidence: { ...row.evidence, points: 'archived' } };
+    const result = await loadEventMigrationReview({ client: reply({ ...report, events: [archived] }), filter: 'archived' });
+    assert.deepEqual(result.events, [archived]);
+    await assert.rejects(loadEventMigrationReview({ client: reply({ ...report, events: [{ ...row, awardIdentityRefresh: true }] }),
+        filter: 'rankedin' }), /server returned/);
+});
+
 function reviewer({ status = 'queued', actualUser = 'active-staff', error = null, receipt = null, active = true, legacy = false } = {}) {
     const calls = [];
     const client = {

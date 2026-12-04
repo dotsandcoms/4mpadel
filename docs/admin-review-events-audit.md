@@ -182,6 +182,8 @@ Native selection requires awards confirmed in New Admin and a current finalisati
 
 Existing display-only archives need an approved refresh to capture the award identities. Earlier native awards without confirmed receipts can still be reconciled through the approved results import. A player with more than one result from the same tournament needs a source decision before publishing. A changed archive or identity link requires a fresh review. An existing published breakdown is withheld if its verified archived evidence changes.
 
+An unresolved archived award can be reconciled from its division in **Historical archive**. A platform super admin reviews the tournament, class, entry and player slot, selects an exact eligible 4M profile and records an official evidence reference before confirming. Calendar can refresh earlier captures that lack the provider participant IDs and names used in this review. The decision applies only to that award slot. A second reviewed action can revoke it, with both decisions retained in the audit. Confirming or revoking a match requires a fresh rankings review before the revised evidence can be published.
+
 Disposable PostgreSQL verified a 2,000-player edition, concurrent publication, stale reviews, same-day corrections and profile visibility changes. Browser fixtures exercised the review flow and profile links with RankedIn offline, including a 4M player ID beyond JavaScript's safe integer range. A first hosted edition needs the approved complete standings and reconciled player IDs.
 
 ### Broll Pro Tour and SA Grand Tour editions

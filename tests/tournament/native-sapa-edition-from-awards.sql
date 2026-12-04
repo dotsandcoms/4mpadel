@@ -376,6 +376,21 @@ begin
 end $$;
 reset role;
 
+\ir ../../supabase/migrations/20261203121022_reviewable_archived_sapa_award_identity_sources.sql
+set role anon;
+do $$begin
+  assert public.get_public_native_ranking_breakdown('men','9223372036854775807',3)->'points'='1025.5',
+    'Existing editions must remain readable after the first migration in the staged rollout.';
+end $$;
+reset role;
+\ir ../../supabase/migrations/20261203121118_review_archived_sapa_award_identity_decisions.sql
+set role anon;
+do $$begin
+  assert public.get_public_native_ranking_breakdown('men','9223372036854775807',3)->'points'='1025.5',
+    'Installing reconciliation must preserve existing approved evidence when no decisions exist.';
+end $$;
+reset role;
+
 -- A withdrawn source stays out of the public breakdown even when the
 -- historical class names and score summary are still available.
 update private.rankedin_history_records set data=jsonb_set(data,'{rankingAwardEvidenceStatus}','"unavailable"')
@@ -386,3 +401,78 @@ do $$begin
 end $$;
 reset role;
 select 'Mixed historical and native points publication passed' as result;
+
+update private.rankedin_history_records set data=jsonb_set(data,'{rankingAwardEvidenceStatus}','"verified"')
+  where kind='event' and record_key='published-tournament:75314';
+
+create function pg_temp.award_identity_slot() returns jsonb language sql as $$
+  select slot.value from jsonb_array_elements(public.list_admin_archived_sapa_award_identity_slots('men',current_date-1,
+    pg_temp.award_event(10)::text,'archive:21',25,0)->'rows') slot(value)
+  where slot.value->>'entryId'='902' and slot.value->'slot'='2'::jsonb
+$$;
+create function pg_temp.award_identity_review(p_action text,p_player text,p_reference text) returns jsonb language sql as $$
+  with selected as (select pg_temp.award_identity_slot() info)
+  select public.review_admin_archived_sapa_award_identity('men',current_date-1,pg_temp.award_event(10),'21','902',2,
+    p_action,p_player,p_reference,info->>'sourceKey',(info->>'latestRevision')::integer) from selected
+$$;
+create function pg_temp.award_identity_confirm(p_token uuid) returns jsonb language sql as $$
+  select public.confirm_admin_archived_sapa_award_identity('men',current_date-1,pg_temp.award_event(10),'21','902',2,p_token)
+$$;
+
+set role authenticated;
+do $$declare slot jsonb:=pg_temp.award_identity_slot();
+begin
+  assert slot->>'reason'='missing_provider_id' and slot->'latestRevision'='0';
+  assert slot->'providerId'='null' and slot->'assignment'='null';
+end $$;
+select pg_temp.mixed_sapa_review()->>'reviewToken' before_assign_token \gset
+select pg_temp.award_identity_review('assign','106','Synthetic original registration receipt #106')->>'reviewToken' identity_token \gset
+do $$begin
+  assert pg_temp.mixed_sapa_review()->'unmatchedAwardCount'='1', 'Review alone must leave the missing award untouched.';
+end $$;
+select pg_temp.award_identity_confirm(:'identity_token') identity_receipt \gset
+select pg_temp.award_identity_confirm(:'identity_token') identity_retry \gset
+select set_config('fixture.identity_receipt',:'identity_receipt',false);
+select set_config('fixture.identity_retry',:'identity_retry',false);
+select pg_temp.expect_error(pg_temp.sapa_confirm_sql(:'before_assign_token'),'40001');
+do $$declare slot jsonb:=pg_temp.award_identity_slot(); review jsonb:=pg_temp.mixed_sapa_review();
+begin
+  assert current_setting('fixture.identity_receipt')::jsonb=current_setting('fixture.identity_retry')::jsonb;
+  assert slot#>>'{assignment,playerId}'='106' and slot->'latestRevision'='1' and slot->'canRevoke'='true';
+  assert review->'standingCount'='6' and review->'resultCount'='8' and review->'unmatchedAwardCount'='0';
+  assert review->'standings' @> '[{"playerId":"106","points":0}]';
+  assert pg_temp.sapa_confirm(review->>'reviewToken')->'editionRevision'='4';
+end $$;
+reset role;
+set role anon;
+do $$declare imported jsonb:=public.get_public_native_ranking_breakdown('men','106',4);
+begin
+  assert imported->'points'='0' and imported->'rows' @> '[{"divisionId":"archive:21","points":0,"counted":true}]';
+  assert imported::text not like '%registration receipt%' and not (imported#>'{rows,0}' ? 'entryId');
+end $$;
+reset role;
+
+set role authenticated;
+select pg_temp.mixed_sapa_review()->>'reviewToken' before_revoke_token \gset
+select pg_temp.award_identity_review('revoke',null,'Synthetic federation identity correction #106')->>'reviewToken' revoke_token \gset
+select pg_temp.award_identity_confirm(:'revoke_token');
+select pg_temp.expect_error(pg_temp.sapa_confirm_sql(:'before_revoke_token'),'40001');
+do $$declare slot jsonb:=pg_temp.award_identity_slot(); review jsonb:=pg_temp.mixed_sapa_review();
+begin
+  assert slot->'latestRevision'='2' and slot->'assignment'='null';
+  assert review->'unmatchedAwardCount'='1' and review->'standingCount'='5';
+end $$;
+reset role;
+set role anon;
+do $$begin
+  assert public.get_public_native_ranking_breakdown('men','106',4) is null;
+  assert public.get_public_native_sapa_main_ranking_edition('men',10)->'revision'='4';
+end $$;
+reset role;
+do $$begin
+  assert (select rankedin_id from public.players where id=106) is null;
+  assert (select count(*) from public.player_ranking_points)=12;
+  assert (select data#>'{rankingAwardEvidence,divisions,0,rows,1,providerIds,1}'
+    from private.rankedin_history_records where kind='event' and record_key='published-tournament:75314')='null';
+end $$;
+select 'Archived award assignment, ranking publication and revocation passed' as result;

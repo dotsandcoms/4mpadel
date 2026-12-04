@@ -84,6 +84,7 @@
 .ap-sapa-award-picker fieldset { min-width: 0; border: 1px solid var(--ap-line, #d8dcd5); border-radius: var(--ap-radius, 6px); padding: 8px 12px; }
 .ap-sapa-award-picker legend { max-width: 100%; padding-inline: 6px; font-weight: 650; overflow-wrap: anywhere; }
 .ap-sapa-award-picker :is(p, label) { margin: 0; }
+.ap-sapa-award-option { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .ap-sapa-award-picker label, .ap-sapa-confirm-edition label { display: flex; align-items: start; gap: 10px; padding-block: 9px; min-height: 44px; }
 .ap-sapa-award-picker label input, .ap-sapa-confirm-edition label input { flex: 0 0 auto; inline-size: 18px; block-size: 18px; margin: 3px 0 0; accent-color: var(--ap-payment, #557300); }
 .ap-sapa-award-picker label small, .ap-sapa-award-sources li small { display: block; color: var(--ap-muted, #626861); }
@@ -99,6 +100,15 @@
 .ap-sapa-confirm-edition { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--ap-line, #d8dcd5); }
 .ap-sapa-confirm-edition p { margin: 0; }
 .ap-sapa-award-edition :is(input, summary):focus-visible { outline: 2px solid var(--ap-payment, #557300); outline-offset: 2px; }
+.ap-sapa-identity-slots { display: grid; gap: 10px; margin: 16px 0 0; padding: 0; list-style: none; }
+.ap-sapa-identity-slots li { display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 12px; border: 1px solid var(--ap-line, #d8dcd5); border-radius: var(--ap-radius, 6px); overflow-wrap: anywhere; }
+.ap-sapa-identity-slots li p { margin: 0; }
+.ap-sapa-identity-slots small { color: var(--ap-muted, #626861); }
+.ap-sapa-award-identity .ap-sapa-award-filter label { min-width: 0; width: 100%; }
+.ap-sapa-award-identity input[type=search] { width: 100%; min-height: 44px; padding: 8px 11px; font: inherit; color: inherit; border: 1px solid var(--ap-line-strong, #b8beb6); border-radius: var(--ap-radius, 6px); background: var(--ap-surface, #fbfcf9); }
+.ap-sapa-identity-players { display: grid; gap: 4px; min-width: 0; margin: 12px 0 0; border: 1px solid var(--ap-line, #d8dcd5); }
+.ap-sapa-identity-players label { display: flex; gap: 8px; align-items: center; min-height: 44px; overflow-wrap: anywhere; }
+.ap-sapa-identity-players input { accent-color: var(--ap-payment, #557300); }
 
 @media (max-width: 600px) {
   .ap-sapa-current { grid-template-columns: 1fr; }

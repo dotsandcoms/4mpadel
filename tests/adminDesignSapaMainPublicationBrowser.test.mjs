@@ -29,6 +29,10 @@ const archivedSources = [
   { eventId:'105', divisionId:'archive:7817', eventName:'Archived Spring Open', divisionName:'Open doubles', eventDate:'2026-09-15',
     source:'archive', awardCount:1, nonpublicAwardCount:0, unmatchedAwardCount:1, categoryUnverified:false },
 ];
+const exactIdentityEntry = '9223372036854775805';
+const firstIdentitySourceKey = 'f'.repeat(64);
+const secondIdentitySourceKey = 'e'.repeat(64);
+const identityToken = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 
 const fixture = `
   import { createRoot } from 'react-dom/client';
@@ -47,9 +51,15 @@ const fixture = `
   });
   if (window.mode === 'partial-backend') editions['broll-men'] = null;
   const names = { '${playerId}': 'Grady Example', '42': 'Molly Player' };
-  let lastReview, lastBreakdownReview, lastAwardReview, breakdownChecks = 0;
+  let lastReview, lastBreakdownReview, lastAwardReview, lastIdentityReview, breakdownChecks = 0;
   const awardSources = ${JSON.stringify(awardSources)};
   const archivedSources = ${JSON.stringify(archivedSources)};
+  const identitySlots = archivedSources.slice(0,2).map((source,index)=>({eventId:source.eventId,divisionId:source.divisionId,
+    entryId:'${exactIdentityEntry}',slot:1,position:index===0?'4th':'3rd',points:index===0?45:60,
+    archivedName:index===0?'Grady Example':null,providerId:null,providerParticipantId:index===0?'9007199254740993':null,reason:'missing_provider_id',
+    sourceKey:index===0?'${firstIdentitySourceKey}':'${secondIdentitySourceKey}',latestRevision:0,canRevoke:false,assignmentEffective:false,assignment:null}));
+  const identityPlayers = [{playerId:'${playerId}',name:'Grady Example',providerId:'R000000001'},
+    {playerId:'9223372036854775807',name:'Grady Example',providerId:null}];
   const breakdowns = {};
   const client = {
     auth: { getUser: async () => ({ data: { user: window.changedAwardActor ? { ...user, id:'another-operator' } : user } }) },
@@ -93,6 +103,47 @@ const fixture = `
           revision: (previous?.revision ?? 0) + 1, sourceCount: args.p_rows.length, publishedAt: '2026-11-28T11:00:00Z' };
         editions[args.p_category] = receipt;
         return { data: receipt };
+      }
+      if (name === 'list_admin_archived_sapa_award_identity_slots') {
+        const slot = identitySlots.find(row => row.eventId === args.p_event_id && row.divisionId === args.p_division_id);
+        if (!slot) throw new Error('The identity slot list escaped its exact archive source');
+        return {data:{category:args.p_category,edition:args.p_edition,eventId:slot.eventId,divisionId:slot.divisionId,
+          rows:[structuredClone(slot)],hasMore:false,nextOffset:null}};
+      }
+      if (name === 'search_admin_archived_sapa_identity_players') {
+        return {data:{query:args.p_query,players:identityPlayers.filter(player => player.playerId === args.p_query
+          || player.name.toLowerCase().includes(args.p_query.toLowerCase()))}};
+      }
+      if (['review_admin_archived_sapa_award_identity','confirm_admin_archived_sapa_award_identity'].includes(name)) {
+        const slot = identitySlots.find(row => row.eventId === args.p_event && row.divisionId === 'archive:'+args.p_class
+          && row.entryId === args.p_entry && row.slot === args.p_side);
+        if (!slot || args.p_category !== 'men' || args.p_edition !== '2026-11-28') throw new Error('Award identity escaped the selected event, class, entry or side');
+        const scope = {version:1,category:args.p_category,edition:args.p_edition,eventId:slot.eventId,divisionId:slot.divisionId,
+          entryId:slot.entryId,side:slot.slot,sourceKey:slot.sourceKey};
+        if (name === 'review_admin_archived_sapa_award_identity') {
+          const assigning = args.p_action === 'assign';
+          const player = assigning ? identityPlayers.find(row=>row.playerId===args.p_player_id) : slot.assignment;
+          if (!args.p_reference || args.p_expected_source_key !== slot.sourceKey || args.p_expected_revision !== slot.latestRevision
+              || assigning && (!player || slot.canRevoke) || !assigning && (args.p_action !== 'revoke' || !slot.canRevoke || args.p_player_id !== null)) {
+            throw new Error('Award identity did not include exact evidence, revision and proof');
+          }
+          lastIdentityReview = {...scope,position:slot.position,points:slot.points,action:args.p_action,player:player?{playerId:player.playerId,name:player.name}:null,
+            reference:args.p_reference,currentRevision:slot.latestRevision,reviewToken:'${identityToken}',expiresAt:'2026-11-28T20:00:00Z'};
+          return {data:lastIdentityReview};
+        }
+        if (window.identityStale) return {error:{code:'40001',message:'The archived slot changed. Review the current source again.'}};
+        if (args.p_review_token !== lastIdentityReview?.reviewToken || lastIdentityReview.eventId !== slot.eventId
+            || lastIdentityReview.currentRevision !== slot.latestRevision) throw new Error('The archived identity review token did not match');
+        const assigning = lastIdentityReview.action === 'assign';
+        slot.latestRevision++;
+        slot.canRevoke = assigning;
+        slot.assignmentEffective = assigning;
+        slot.assignment = assigning ? {...lastIdentityReview.player,decisionId:'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',revision:slot.latestRevision} : null;
+        const source = archivedSources.find(row => row.eventId === slot.eventId && row.divisionId === slot.divisionId);
+        source.awardCount += assigning ? 1 : -1;
+        source.unmatchedAwardCount += assigning ? -1 : 1;
+        return {data:{...scope,action:lastIdentityReview.action,playerId:slot.assignment?.playerId ?? null,
+          revision:slot.latestRevision,decidedAt:'2026-11-28T11:00:00Z',reviewToken:'${identityToken}'}};
       }
       if (['list_admin_native_sapa_award_divisions','list_admin_archived_sapa_award_divisions','review_admin_native_sapa_ranking_edition',
         'review_admin_native_sapa_mixed_ranking_edition','confirm_admin_native_sapa_ranking_edition'].includes(name)) {
@@ -217,6 +268,10 @@ const archivedAwardList = 'list_admin_archived_sapa_award_divisions';
 const awardReview = 'review_admin_native_sapa_ranking_edition';
 const mixedAwardReview = 'review_admin_native_sapa_mixed_ranking_edition';
 const awardPublish = 'confirm_admin_native_sapa_ranking_edition';
+const identityList = 'list_admin_archived_sapa_award_identity_slots';
+const identitySearch = 'search_admin_archived_sapa_identity_players';
+const identityReview = 'review_admin_archived_sapa_award_identity';
+const identityConfirm = 'confirm_admin_archived_sapa_award_identity';
 
 test('Official ranking publication in Federations', async t => {
   const built = await build({
@@ -593,6 +648,66 @@ test('Official ranking publication in Federations', async t => {
   });
 
   const selectHistoricalArchive = page => page.click('.ap-sapa-award-source label:nth-of-type(2) input');
+
+  await t.test('an exact archived award can be assigned and revoked with two deliberate confirmations', () => withPage('admin', 320, async page => {
+    const affectedSource = archivedSources[0];
+    const exactPlayerId = '9223372036854775807';
+    const scope = { p_category:'men', p_edition:'2026-11-28', p_event:affectedSource.eventId, p_class:'7817', p_entry:exactIdentityEntry, p_side:1 };
+    await prepareAwardEdition(page);
+    await selectHistoricalArchive(page);
+    await wait(page, '.ap-sapa-award-picker', 'Archived Cape Open');
+    await page.click('.ap-sapa-award-picker fieldset:nth-of-type(1) input');
+    await page.click('.ap-sapa-award-picker fieldset:nth-of-type(2) input');
+    const openIdentities = () => page.click('[aria-label="Review award identities for Archived Cape Open Men Open"]');
+    await openIdentities();
+    await wait(page, '.ap-sapa-identity-slots', 'RankedIn participant ID · 9007199254740993');
+    assert.deepEqual(await calls(page, identityList), [{p_category:'men', p_edition:'2026-11-28',
+      p_event_id:affectedSource.eventId, p_division_id:affectedSource.divisionId, p_limit:25, p_offset:0}]);
+    assert.equal(await page.$eval('.ap-sapa-editions', node => node.clientWidth >= node.scrollWidth), true);
+    const prepareAssignment = async () => {
+      await click(page, 'Resolve award slot');
+      await fill(page, 'input[name=archivePlayerQuery]', 'Grady Example');
+      await click(page, 'Search approved players');
+      await wait(page, '.ap-sapa-identity-players', exactPlayerId);
+      await page.click('.ap-sapa-identity-players label:nth-of-type(2) input');
+      await fill(page, 'input[name=awardIdentityProof]', 'Signed results sheet, entry 12');
+      await click(page, 'Review assignment');
+      await wait(page, '.ap-sapa-award-identity h2', 'Review award identity decision');
+      await wait(page, '.ap-sapa-award-identity', `Grady Example · 4M ID ${exactPlayerId}`);
+    };
+    await prepareAssignment();
+    assert.deepEqual(await calls(page, identitySearch), [{p_query:'Grady Example', p_limit:20}]);
+    assert.deepEqual(await calls(page, identityReview), [{...scope, p_action:'assign', p_player_id:exactPlayerId,
+      p_reference:'Signed results sheet, entry 12', p_expected_source_key:firstIdentitySourceKey, p_expected_revision:0}]);
+    assert.deepEqual(await calls(page, identityConfirm), []);
+    await page.evaluate(() => { window.identityStale = true; });
+    await click(page, 'Confirm award identity');
+    await wait(page, '[role=alert]', 'The archived slot changed');
+    await wait(page, '.ap-sapa-identity-slots', exactIdentityEntry);
+    await page.evaluate(() => { window.identityStale = false; });
+    await prepareAssignment();
+    await click(page, 'Confirm award identity');
+    await wait(page, '[role=status]', 'Award identity saved.');
+    await wait(page, '.ap-sapa-identity-slots', `Active assignment · Grady Example · 4M ID ${exactPlayerId}`);
+    await click(page, 'Back to award sources');
+    await wait(page, '.ap-sapa-award-picker', '2 award slots pending staff reconciliation');
+    assert.deepEqual(await page.$$eval('.ap-sapa-award-picker input', nodes => nodes.map(node => node.checked)), [false, true, false]);
+
+    await openIdentities();
+    await wait(page, '.ap-sapa-identity-slots', 'Active assignment');
+    await click(page, 'Revoke decision');
+    await fill(page, 'input[name=awardIdentityProof]', 'Federation correction sheet');
+    await click(page, 'Review revocation');
+    await wait(page, '.ap-sapa-award-identity h2', 'Review award identity decision');
+    assert.equal((await calls(page, identityConfirm)).length, 2);
+    assert.deepEqual((await calls(page, identityReview)).at(-1), {...scope, p_action:'revoke', p_player_id:null,
+      p_reference:'Federation correction sheet', p_expected_source_key:firstIdentitySourceKey, p_expected_revision:1});
+    await click(page, 'Confirm revocation');
+    await wait(page, '[role=status]', 'Award identity decision revoked.');
+    await wait(page, '.ap-sapa-identity-slots', 'Resolve award slot');
+    assert.deepEqual(await calls(page, identityConfirm), Array.from({length:3}, () => ({...scope, p_review_token:identityToken})));
+    assert.deepEqual(await calls(page, awardPublish), []);
+  }));
 
   await t.test('mixed awards bind each archived event and class, show coverage and require both deliberate confirmations', () => withPage('admin', 320, async page => {
     await prepareAwardEdition(page);

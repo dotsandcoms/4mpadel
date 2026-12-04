@@ -266,17 +266,21 @@ test('archives exact official row IDs and two slot IDs using only verified same-
     const [{ data }] = (await fetchArchivePage(task, source)).records;
     assert.equal(data.pointsStatus, 'verified');
     assert.equal(data.rankingAwardEvidenceStatus, 'verified');
-    assert.deepEqual(data.rankingAwardEvidence, { version: 1, rankingId: 15809, providerId: '75314', divisions: [
+    assert.deepEqual(data.rankingAwardEvidence, { version: 1, identityReviewContextVersion: 1, rankingId: 15809, providerId: '75314', divisions: [
         { classId: '21', entryType: 'doubles', category: 'men', sourceScope: { matchType: 3, ageGroup: 82 }, rows: [
-            { entryId: '9007199254740993', position: '1', points: 0, providerIds: ['R000000101', 'R000000102'] },
-            { entryId: '11', position: '2-4', points: 30.5, providerIds: ['R000000103', null] },
+            { entryId: '9007199254740993', position: '1', points: 0, providerIds: ['R000000101', 'R000000102'],
+                providerParticipantIds: ['9007199254741111', '12'], archivedNames: ['Winner 21', 'Partner'] },
+            { entryId: '11', position: '2-4', points: 30.5, providerIds: ['R000000103', null],
+                providerParticipantIds: ['13', '14'], archivedNames: ['Runner-up', 'Other Partner'] },
         ] },
         { classId: '22', entryType: 'doubles', category: 'women', sourceScope: { matchType: 4, ageGroup: 83 }, rows: [
-            { entryId: '9007199254740993', position: '1', points: 0, providerIds: ['R000000101', 'R000000122'] },
-            { entryId: '11', position: '2-4', points: 30.5, providerIds: ['R000000103', null] },
+            { entryId: '9007199254740993', position: '1', points: 0, providerIds: ['R000000101', 'R000000122'],
+                providerParticipantIds: ['9007199254741111', '12'], archivedNames: ['Winner 22', 'Partner'] },
+            { entryId: '11', position: '2-4', points: 30.5, providerIds: ['R000000103', null],
+                providerParticipantIds: ['13', '14'], archivedNames: ['Runner-up', 'Other Partner'] },
         ] },
     ] });
-    assert.doesNotMatch(JSON.stringify(data.rankingAwardEvidence), /Winner|Partner|R00000019[89]|R000000999|official-same-row/);
+    assert.doesNotMatch(JSON.stringify(data.rankingAwardEvidence), /Differently spelled|Unrelated display|R00000019[89]|R000000999|official-same-row/);
     assert.doesNotMatch(JSON.stringify(data.points), /R00000010/);
 });
 
