@@ -1,6 +1,6 @@
 # Authenticator setup, backups and recovery
 
-Open [Admin → Security](https://4mpadel.co.za/admin?tab=security) while signed in with the account whose authenticator you want to manage. Each login email has its own connections. The same connection protects banking, event messages and help requests.
+Open [Admin → Security](https://4mpadel.co.za/admin?tab=security) while signed in with the account whose authenticator you want to manage. Each login email has its own connections. The same connection protects banking, private player messaging, event moderation and help requests. Event teams can send announcements and discussion messages for events they manage after signing in.
 
 ## First setup and backups
 
@@ -20,7 +20,7 @@ A Super Admin with a working authenticator can use **Help another administrator 
 2. Find the affected administrator or event organiser by their exact login email.
 3. Select the lost connections, verify the person’s identity directly outside the request, and record how that identity was checked.
 4. Review the email, selected connections and sign-out consequence, then confirm the reset.
-5. The affected person signs in again and enrolls a new authenticator before accessing protected messages, help or banking.
+5. The affected person signs in again and enrolls a new authenticator before accessing private player messaging, event moderation, help requests or banking.
 
 Supabase’s Admin MFA deletion API signs the affected user out of their active sessions when deleting a verified connection. The reset preserves their permissions and does not return an old QR or secret. An administrator cannot use this assisted route to reset their own account; they use their own Security controls or ask another verified Super Admin.
 

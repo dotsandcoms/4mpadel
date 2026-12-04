@@ -90,6 +90,7 @@ create table public.pro_player_follows(user_id uuid, player_id bigint, category 
 \ir ../supabase/migrations/20261130094011_pro_live_score_auto_pins.sql
 \ir ../supabase/migrations/20261130105829_messages_open_by_default.sql
 \ir ../supabase/migrations/20261130112508_multiple_live_score_pins.sql
+\ir ../../supabase/migrations/20261204120000_event_messaging_without_authenticator.sql
 
 create function pg_temp.expect(ok boolean,label text) returns void language plpgsql as $$begin if ok is distinct from true then raise exception 'FAIL: %',label; end if; end$$;
 create function pg_temp.reject(query text,pattern text) returns void language plpgsql as $$begin
@@ -205,9 +206,11 @@ select pg_temp.reject(format('select public.messaging_api(''read'',%L)',jsonb_bu
 select pg_temp.login(3);
 select pg_temp.reject($q$select public.messaging_api('open_event','{"eventId":100}')$q$,'Register');
 select pg_temp.login(4);
-select pg_temp.reject($q$select public.messaging_api('open_event','{"eventId":100}')$q$,'two-factor');
-select pg_temp.login(4,'aal2');
-select public.messaging_api('open_event','{"eventId":100}');
+select pg_temp.expect(jsonb_array_length(public.messaging_api('open_event','{"eventId":100}'))=2,'admin opens event channels without step-up');
+select public.messaging_event_directory('');
+select public.messaging_event_analytics(100);
+select public.messaging_api('audience',jsonb_build_object('conversationId',:'announcements'));
+select pg_temp.reject(format('select public.messaging_api(''reports'',%L)',jsonb_build_object('conversationId',:'announcements')),'two-factor');
 select public.messaging_api('send',jsonb_build_object('conversationId',:'announcements','body','Check-in at 08:00','clientId',gen_random_uuid())) as announcement \gset
 select pg_temp.expect(:'announcement'::jsonb->'sender'->>'role'='admin','platform admin posting role is server assigned');
 reset role;
@@ -375,7 +378,7 @@ insert into public.admin_sidebar_permissions(email,allowed_tabs,role,module_perm
   ('broad-tab@test.test',array['event-mgmt'],'admin','{}'),
   ('assigned@test.test',array['event-mgmt'],'admin','{"event-mgmt":{"allowedEvents":[1000]}}');
 set local role authenticated;
-select pg_temp.login(9,'aal2'); select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
+select pg_temp.login(9,'aal1'); select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
 select public.messaging_api('open_event','{"eventId":1000}') as org_a_channels \gset
 select value->>'id' as org_a_announcements from jsonb_array_elements(:'org_a_channels'::jsonb) where value->>'kind'='event_announcements' \gset
 select pg_temp.expect(jsonb_array_length(public.messaging_api('events'))=1,'organisation A event directory contains only its event');

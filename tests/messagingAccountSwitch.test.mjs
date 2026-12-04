@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {build} from 'esbuild';
 import puppeteer from 'puppeteer';
-const root=process.cwd(),temporary=fs.mkdtempSync(path.join(os.tmpdir(),'4m-mfa-accounts-')),outputs={events:path.join(temporary,'events.js'),help:path.join(temporary,'help.js')};
+const root=process.cwd(),temporary=fs.mkdtempSync(path.join(os.tmpdir(),'4m-mfa-accounts-')),outputs={players:path.join(temporary,'players.js'),help:path.join(temporary,'help.js')};
 let browser;
 const mock=`
 let account={id:'first',email:'first@example.test',factor:'first-factor'},callback;
@@ -14,8 +14,18 @@ window.__setupCalls=[];window.__verifyCalls=[];
 const factors=()=>{const verified=account.factors||(account.factor?[{id:account.factor,status:'verified',factor_type:'totp',friendly_name:'4M Banking',created_at:'2026-10-31T18:19:08Z'}]:[]);return {totp:verified,all:[...verified,...(account.pending?[{id:account.pending,status:'unverified',factor_type:'totp'}]:[])]};};
 window.__refreshAuth=()=>callback('TOKEN_REFRESHED',{user:account});
 window.__removeFactors=()=>{account.factor='';account.factors=[];account.pending='';window.__refreshAuth();};
+const changeAccount=window.__changeAccount;
+window.__changeAccount=next=>{
+ changeAccount(next);
+ if (!document.querySelector('.em-dashboard')) return;
+ const reopen=new MutationObserver(()=>{
+  const playerTab=[...document.querySelectorAll('button')].find(button=>button.textContent==='Player messages');
+  if(playerTab&&playerTab.getAttribute('aria-pressed')==='false'){reopen.disconnect();playerTab.click();}
+ });
+ reopen.observe(document.body,{subtree:true,childList:true,attributes:true});
+};
 export const supabase={
- rpc:async name=>({data:name==='messaging_event_directory'?[]:{enabled:true,rulesAccepted:true,interactive:true},error:null}),
+ rpc:async name=>({data:name==='messaging_event_directory'?[]:{enabled:true,rulesAccepted:true,interactive:true,groupsEnabled:true},error:null}),
  auth:{onAuthStateChange(fn){callback=fn;queueMicrotask(()=>fn('INITIAL_SESSION',{user:account}));return {data:{subscription:{unsubscribe(){}}}};},
  getSession:async()=>({data:{session:{user:account}}}),
  mfa:{getAuthenticatorAssuranceLevel:async()=>({data:{currentLevel:account.verified?'aal2':'aal1'}}),
@@ -25,7 +35,7 @@ export const supabase={
 
 };`;
 before(async()=>{
- for(const [screen,component] of Object.entries({events:'EventMessaging',help:'HelpRequestsAdmin'})) await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import Screen from './src/components/admin/${component}.jsx';createRoot(document.getElementById('root')).render(<Screen/>);`,resolveDir:root,loader:'jsx'},outfile:outputs[screen],bundle:true,platform:'browser',format:'iife',define:{'process.env.NODE_ENV':'"test"'},plugins:[{name:'mfa-account-fixture',setup(b){
+ for(const [screen,component] of Object.entries({players:'EventMessaging',help:'HelpRequestsAdmin'})) await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import Screen from './src/components/admin/${component}.jsx';createRoot(document.getElementById('root')).render(<Screen/>);`,resolveDir:root,loader:'jsx'},outfile:outputs[screen],bundle:true,platform:'browser',format:'iife',define:{'process.env.NODE_ENV':'"test"'},plugins:[{name:'mfa-account-fixture',setup(b){
  b.onResolve({filter:/supabaseClient$/},()=>({path:'supabase',namespace:'mock'}));
  b.onResolve({filter:/^\.\/(EventMessagingWorkspace|PlayerMessaging)$/},()=>({path:'component',namespace:'mock'}));
  b.onResolve({filter:/utils\/helpRequests$/},()=>({path:'help-api',namespace:'mock'}));
@@ -34,8 +44,8 @@ before(async()=>{
  browser=await puppeteer.launch({headless:true,args:['--no-sandbox']});
 });
 after(async()=>{await browser?.close();fs.rmSync(temporary,{recursive:true,force:true});});
-async function open(screen){const page=await browser.newPage();await page.setContent('<div id="root"></div>');await page.addScriptTag({path:outputs[screen]});await page.waitForFunction(()=>document.body.textContent.includes('first@example.test'));return page;}
-for (const screen of ['events','help']) {
+async function open(screen){const page=await browser.newPage();await page.setContent('<div id="root"></div>');await page.addScriptTag({path:outputs[screen]});if(screen==='players'){const button=await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(element=>element.textContent==='Player messages'));await button.asElement().click();}await page.waitForFunction(()=>document.body.textContent.includes('first@example.test'));return page;}
+for (const screen of ['players','help']) {
 test(`${screen}: a second login gets its own first-time setup, never the first account’s factor`,async()=>{
  const page=await open(screen);try{
   assert.match(await page.$eval('body',e=>e.textContent),/Verify with your authenticator/);
