@@ -102,6 +102,7 @@ export default function ProfileScreen() {
   const load = useCallback(async (soft?: boolean) => {
     const currentLoad = ++loadId.current;
     setFollowerRefreshKey(value => value + 1);
+    setHome(previous => previous?.upcomingMatches.length ? { ...previous, upcomingMatches: [] } : previous);
     if (!soft) setLoading(true);
     try {
       const { data } = await supabase.auth.getUser();

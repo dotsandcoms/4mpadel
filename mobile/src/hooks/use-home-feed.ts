@@ -25,21 +25,25 @@ function useHomeResource<T>(owner: Owner | undefined, active: boolean, key: stri
   const refresh = useCallback(async (force = false) => {
     if (!owner || !active || !enabled) return;
     const version = ++generation.current;
-    const cached = homeFeedCache.read<T>(owner.key, key);
+    const cached = ttl > 0 ? homeFeedCache.read<T>(owner.key, key) : undefined;
     setState({ owner: owner.key, key, data: cached, loading: cached === undefined, error: false });
     try {
-      const data = await homeFeedCache.load(owner.key, key, ttl, () => fetchRef.current(), force);
+      const data = ttl > 0 ? await homeFeedCache.load(owner.key, key, ttl, () => fetchRef.current(), force) : await fetchRef.current();
       if (version === generation.current) setState({ owner: owner.key, key, data, loading: false, error: false });
     } catch {
       if (version === generation.current) setState({ owner: owner.key, key, data: cached, loading: false, error: true });
     }
   }, [owner?.key, active, enabled, key, ttl]);
   useEffect(() => {
+    if (ttl === 0 && !active) {
+      setState({ loading: true, error: false });
+      return;
+    }
     void refresh();
     return () => { generation.current++; };
-  }, [refresh]);
+  }, [active, refresh, ttl]);
   // Never paint an old account's data, including the render before the effect runs.
-  const current = owner && state.owner === owner.key && state.key === key;
+  const current = owner && state.owner === owner.key && state.key === key && (active || ttl > 0);
   return { data: current ? state.data : undefined, loading: enabled && (!current || state.loading), error: current ? state.error : false, refresh };
 }
 
@@ -88,9 +92,11 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
   const schedule = useHomeResource(owner, active, 'schedule', 60000, () => fetchSchedule(email, true), signedIn);
   const payments = useHomeResource(owner, active, 'payments', 60000, () => fetchPendingPayments(email, true), signedIn);
   const following = useHomeResource(owner, active, 'following', 45000, () => fetchFollowingFeed('all', 12), signedIn);
-  const matches = useHomeResource(owner, active, `matches:${profile.data?.id ?? ''}:${profile.data?.rankedin_id ?? ''}`, 60000,
-    () => fetchPlayerMatches(profile.data?.rankedin_id, { localPlayerId: profile.data?.id, includeHistory: false, requireUpcoming: true }),
-    signedIn && !!profile.data?.id);
+  const matchPlayerId = profile.data?.player_id_text ?? profile.data?.id;
+  // A handover can retire provider fixtures between visits, even within the normal Home cache window.
+  const matches = useHomeResource(owner, active, `matches:${matchPlayerId ?? ''}:${profile.data?.rankedin_id ?? ''}`, 0,
+    () => fetchPlayerMatches(profile.data?.rankedin_id, { localPlayerId: matchPlayerId, includeHistory: false, requireUpcoming: true }),
+    signedIn && !!matchPlayerId);
   const local = source === '4m';
   const spotlight = useHomeResource(owner, active, 'spotlight', 90000, () => fetchFeatured(true), local);
   const happening = useHomeResource(owner, active, 'happening', 60000, () => fetchHappeningNow(true), local);

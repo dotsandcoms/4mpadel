@@ -1,10 +1,12 @@
 import { calendarParticipationId, readMyCalendarParticipation } from '../../mobile/src/lib/calendar-participation.ts';
+import { excludeProviderTournaments, providerParticipationTournamentId, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
 import { fetchScheduledEventsWithCalendar } from './playerSchedule';
 
-const calendarFields = 'id, slug, event_name, start_date, end_date, rankedin_id, rankedin_url, city, venue, registered_players, organiser_name, sapa_status, image_url, entry_fee, category_fees, is_manual, is_league, is_visible, event_status, registration_access, sanction_status, allow_payments';
+const calendarFields = 'id, event_id_text:id::text, slug, event_name, start_date, end_date, rankedin_id, rankedin_url, city, venue, registered_players, organiser_name, sapa_status, image_url, entry_fee, category_fees, is_manual, is_league, is_visible, event_status, registration_access, sanction_status, allow_payments';
 const providerKinds = { 2: 'clubleague', 3: 'teamleague', 4: 'tournament' };
 const address = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const joinedCalendar = row => Array.isArray(row.calendar) ? row.calendar[0] : row.calendar;
+const calendarRowId = row => calendarParticipationId(row?.event_id_text ?? row?.id);
 
 function providerReference(idValue, urlValue, expectedKind) {
     const id = calendarParticipationId(idValue);
@@ -41,7 +43,7 @@ export function mergePlayerCalendar({ email, provider = [], calendars = [], sche
     const accountEmail = address(email);
     const byId = new Map();
     for (const calendar of [...scheduled.map(joinedCalendar), ...registrations.map(joinedCalendar), ...calendars]) {
-        const id = calendarParticipationId(calendar?.id);
+        const id = calendarRowId(calendar);
         if (id) byId.set(id, calendar);
     }
     const byProvider = new Map();
@@ -55,15 +57,15 @@ export function mergePlayerCalendar({ email, provider = [], calendars = [], sche
     const anyRegistrations = new Set();
     const savedEntry = id => {
         const event = byId.get(id);
-        if (!rows.has(id) && event) rows.set(id, { ...event, id: `local_${id}`, db_id: event.id, name: event.event_name, state: 1 });
+        if (!rows.has(id) && event) rows.set(id, { ...event, id: `local_${id}`, db_id: Number.isSafeInteger(event.id) ? event.id : id, name: event.event_name, state: 1 });
         return rows.get(id);
     };
     for (const row of scheduled) {
-        const event = savedEntry(calendarParticipationId(joinedCalendar(row)?.id));
+        const event = savedEntry(calendarRowId(joinedCalendar(row)));
         if (event) event.fromSchedule = true;
     }
     for (const row of registrations) {
-        const id = calendarParticipationId(joinedCalendar(row)?.id);
+        const id = calendarRowId(joinedCalendar(row));
         const isRegistrant = accountEmail && address(row.email) === accountEmail;
         const isPartner = accountEmail && address(row.partner_email) === accountEmail;
         if (!id || (!isRegistrant && !isPartner)) continue;
@@ -166,7 +168,7 @@ export async function loadPlayerCalendar({ client, player, getPlayerEvents, sign
         includeParticipation ? readAccountParticipation(client, email, signal).catch(() => null) : null,
     ]);
     if (signal?.aborted) return [];
-    const knownIds = new Set([...scheduled, ...registrations].map(row => calendarParticipationId(joinedCalendar(row)?.id)));
+    const knownIds = new Set([...scheduled, ...registrations].map(row => calendarRowId(joinedCalendar(row))));
     const ids = (participation || []).map(item => item.eventId).filter(id => !knownIds.has(id));
     const calendar = () => client.from('calendar').select(calendarFields);
     const calendars = (await Promise.all(chunks(ids).map(batch => queryRows(calendar().in('id', batch), signal)))).flat();
@@ -174,8 +176,12 @@ export async function loadPlayerCalendar({ client, player, getPlayerEvents, sign
     const sources = { email, scheduled, registrations, participation: participation || [] };
     onFirstParty?.(mergePlayerCalendar({ ...sources, calendars }));
 
-    const provider = await providerRequest || [];
+    const events = await providerRequest;
+    const candidates = Array.isArray(events) ? events : [];
     if (signal?.aborted) return [];
+    const handovers = await readTournamentHandovers(client, candidates.flatMap(item => providerParticipationTournamentId(item) ?? []), signal);
+    if (signal?.aborted) return [];
+    const provider = excludeProviderTournaments(candidates, handovers, providerParticipationTournamentId);
     const refs = new Map();
     for (const item of provider) {
         const reference = providerReference(item.id, item.providerUrl, providerKinds[item.providerType]);
@@ -187,14 +193,14 @@ export async function loadPlayerCalendar({ client, player, getPlayerEvents, sign
     ].join(',')), signal)))).flat();
     if (signal?.aborted) return [];
     const allCalendars = [...calendars, ...linkedCalendars];
-    const eventIds = [...new Set([...knownIds, ...allCalendars.map(event => calendarParticipationId(event.id))].filter(Boolean))];
+    const eventIds = [...new Set([...knownIds, ...allCalendars.map(calendarRowId)].filter(Boolean))];
     const currentIds = new Set((participation || []).map(item => item.eventId));
-    const registrationIds = new Set(registrations.map(row => calendarParticipationId(joinedCalendar(row)?.id)));
+    const registrationIds = new Set(registrations.map(row => calendarRowId(joinedCalendar(row))));
     const legacyIds = eventIds.filter(id => !currentIds.has(id) && !registrationIds.has(id));
     const paidRows = await Promise.all(chunks(legacyIds, 50).map(async batch => {
         const paidParticipants = client.from('tournament_participants').select('event_id,email,profile_id')
             .in('event_id', batch).eq('is_paid', true);
-        const profileId = calendarParticipationId(player.id);
+        const profileId = calendarParticipationId(player.player_id_text ?? player.id);
         const [participants, payments] = await Promise.all([
             queryRows(profileId ? paidParticipants.or(`email.ilike.${email},profile_id.eq.${profileId}`) : paidParticipants.ilike('email', email), signal),
             profileId ? queryRows(client.from('payments').select('event_id')

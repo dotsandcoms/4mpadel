@@ -8,17 +8,25 @@ const archiveModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/player-match-archive.ts', 'utf8'), {
  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { module: archiveModule, exports: archiveModule.exports });
+const handoverModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/tournament-handovers.ts', 'utf8'), {
+ compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { module: handoverModule, exports: handoverModule.exports });
 const nativeModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/player-upcoming-fixtures.ts', 'utf8'), {
  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText, { module: nativeModule, exports: nativeModule.exports });
+}).outputText, { module: nativeModule, exports: nativeModule.exports, require: name => name.startsWith('./tournament-handovers') ? handoverModule.exports : {} });
 const old = { Info: { EventName: 'Pretoria Major', Date: '14/08/2026', Challenger: { Name: 'A' }, Challenged: { Name: 'B' } }, Score: { Score: [{ Score1: 2, Score2: 1 }], IsSummary: true } };
 function setup(row, live = {}) {
- const module = { exports: {} }; const calls = [], archiveCalls = [], fixtureCalls = [];
+ const module = { exports: {} }; const calls = [], archiveCalls = [], fixtureCalls = [], handoverCalls = [];
  const query = { select(){return this}, eq(){return this}, async maybeSingle(){return {data:row}} };
  vm.runInNewContext(source, { module, exports: module.exports, require: name => name.includes('supabase') ? {supabase:{from:()=>query,
   rpc:async (name, args) => {
    if (name === 'get_public_player_upcoming_fixtures') { fixtureCalls.push(args.p_player_id); return live.fixtureResponse ?? { data: null, error: { code: 'PGRST202' } }; }
+   if (name === 'get_public_event_competition_handovers' || name === 'get_public_event_competition_handover') {
+    handoverCalls.push([name, args]);
+    return live.handoverResponse?.(name, args) ?? { data: null, error: { code: 'PGRST202' } };
+   }
    archiveCalls.push([name, args]); return {data:live.archive};
   }} }
   : name === './player-match-archive' ? archiveModule.exports : name === './player-upcoming-fixtures' ? nativeModule.exports : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
@@ -26,7 +34,7 @@ function setup(row, live = {}) {
  let data = url.includes('playerprofileinfo') ? (live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
  if(url.includes('GetPlayerMatches'))assert.equal(options.headers['x-anonymous-token'], 'test-token');
  return {ok:true,json:async()=>data}; } });
- return {api:module.exports,calls,archiveCalls,fixtureCalls};
+ return {api:module.exports,calls,archiveCalls,fixtureCalls,handoverCalls};
 }
 function cache(age, overrides={}) {const stamp=new Date(Date.now()-age).toISOString();return {past_matches:[old], upcoming_matches:[], past_matches_updated_at:stamp,upcoming_matches_updated_at:stamp,...overrides};}
 test('fresh complete cache verifies career totals without requesting matches',async()=>{const h=setup(cache(0));const result=await h.api.fetchPlayerMatches('R1');assert.equal(result.past.length,1);assert.equal(result.career.played,1);assert.equal(h.calls.length,1);});
@@ -177,4 +185,59 @@ test('profile career can read provider history without fetching the same native 
  const result = await h.api.fetchPlayerMatches('R000000012', { localPlayerId: 12, includeNativeUpcoming: false });
  assert.deepEqual(h.fixtureCalls, []);
  assert.equal(result.past[0], old);
+});
+
+const providerMatch = (name, reference, date = '01/01/2099 11:00') => ({
+ Info: { EventName: name, EventUrl: `https://www.rankedin.com/en/${reference}`, Date: date },
+});
+
+test('handover rechecks a stable RankedIn cache and retires fixtures before native publication', async () => {
+ const moved = providerMatch('Transferred Open', 'tournament/750/transferred');
+ const cancelled = providerMatch('Hidden Open', 'tournament/752/hidden');
+ const other = providerMatch('External Open', 'tournament/751/external');
+ const league = providerMatch('Distinct league', 'teamleague/750/league');
+ let receipts = {};
+ const h = setup(cache(0, { upcoming_matches: [moved, cancelled, other, league] }), {
+  fixtureResponse: { data: { playerId: '12', fixtures: [] } },
+  handoverResponse: () => ({ data: receipts }),
+ });
+ const load = () => h.api.fetchPlayerMatches('R000000012', { localPlayerId: 12, includeHistory: false, requireUpcoming: true });
+ const original = await load();
+ assert.deepEqual(Array.from(original.upcoming, row => row.Info.EventName), ['Transferred Open', 'Hidden Open', 'External Open', 'Distinct league']);
+ receipts = { '750': { status: 'moved', eventId: '912', slug: 'transferred' }, '752': { status: 'unavailable' } };
+ const after = await load();
+ assert.deepEqual(Array.from(after.upcoming, row => row.Info.EventName), ['External Open', 'Distinct league']);
+ assert.equal(after.nativeUpcomingAvailable, true);
+ assert.equal(after.upcomingIncomplete, undefined);
+ assert.equal(h.calls.length, 1);
+ assert.deepEqual(Array.from(h.handoverCalls, ([name,args]) => [name, Array.from(args.p_provider_ids)]), [
+  ['get_public_event_competition_handovers', ['750', '752', '751']],
+  ['get_public_event_competition_handovers', ['750', '752', '751']],
+ ]);
+});
+
+test('an elapsed retired fixture cannot become past history while a separately published result stays', async () => {
+ const expired = providerMatch('Old advertised fixture', 'tournament/750/transferred', '01/01/2000 11:00');
+ const genuinelyPlayed = { ...old, ChallengeId: 973, Info: { ...old.Info, EventName: 'Saved historical result', EventUrl: '/en/tournament/750/transferred' } };
+ const other = providerMatch('External Open', 'tournament/751/external');
+ const h = setup(cache(0, { past_matches: [genuinelyPlayed], upcoming_matches: [expired, other] }), {
+  handoverResponse: () => ({ data: { '750': { status: 'moved', eventId: '912', slug: null } } }),
+ });
+ const result = await h.api.fetchPlayerMatches('R000000012', { localPlayerId: 12, includeNativeUpcoming: false });
+ assert.deepEqual(Array.from(result.past, row => row.Info.EventName), ['Saved historical result']);
+ assert.deepEqual(Array.from(result.upcoming, row => row.Info.EventName), ['External Open']);
+ assert.deepEqual(h.fixtureCalls, []);
+});
+
+test('temporarily unverified provider tournaments never mask the exact native booking or similar league', async () => {
+ const retired = providerMatch('Former Court', 'tournament/750/transferred');
+ const league = providerMatch('Distinct league', 'teamleague/750/league');
+ const h = setup(cache(0, { upcoming_matches: [retired, league] }), {
+  fixtureResponse: { data: { playerId: '12', fixtures: [nativeFixture] } },
+  handoverResponse: () => ({ error: { code: '503' } }),
+ });
+ const result = await h.api.fetchPlayerMatches('R000000012', { localPlayerId: 12, requireUpcoming: true });
+ assert.deepEqual(Array.from(result.upcoming, row => row.Info.EventName), ['National Open', 'Distinct league']);
+ assert.equal(result.upcoming[0].Info.NativeEventId, '912');
+ assert.equal(result.upcomingIncomplete, true);
 });

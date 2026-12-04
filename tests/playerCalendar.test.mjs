@@ -124,3 +124,40 @@ test('the 4M event schedule becomes available while the provider is still pendin
     resolveProvider([]);
     assert.deepEqual(await agenda, first);
 });
+
+test('handover keeps exact 4M bookings and fees while suppressing retired provider-only participation', async () => {
+    const eventId = '9007199254740993';
+    const own = calendar(Number(eventId), { event_id_text: eventId, is_manual: true, entry_fee: 100, allow_payments: true });
+    const events = [
+        { id: '81001', providerType: 4, providerUrl: '/en/tournament/81001', event_name: 'Former tournament' },
+        { id: '81001', providerType: 3, providerUrl: '/en/teamleague/81001', event_name: 'External league' },
+        { id: '81002', providerType: 4, providerUrl: '/en/tournament/81002', event_name: 'Unavailable tournament' },
+        { id: '81003', providerType: 4, providerUrl: '/en/tournament/81003', event_name: 'External tournament' },
+        { id: '81004', providerType: 4, providerUrl: '/en/tournament/81004', event_name: 'Provider-only participation' },
+    ];
+    const queried = [];
+    const client = {
+        async rpc(name, args) {
+            assert.equal(name, 'get_public_event_competition_handovers');
+            assert.deepEqual(args.p_provider_ids, ['81001', '81002', '81003', '81004']);
+            return { data: { 81001: { status: 'moved', eventId, slug: null }, 81002: { status: 'unavailable' },
+                81004: { status: 'moved', eventId: '9007199254740997', slug: 'public-moved' } } };
+        },
+        from(table) {
+            const rows = table === 'event_registrations' ? [{ calendar: own, email, status: 'confirmed', payment_status: 'pending' }] : [];
+            const query = { select: () => query, or: expression => { queried.push([table, expression]); return query; },
+                then: resolve => resolve({ data: rows }) };
+            return query;
+        },
+    };
+    const rows = await loadPlayerCalendar({ client, includeParticipation: false, player: { email, rankedin_id: 'R000000001' },
+        getPlayerEvents: async () => events });
+    assert.deepEqual(rows.map(row => row.db_id ?? row.eventKey), [eventId, 'teamleague:81001', 'tournament:81003']);
+    assert.deepEqual(resolveScheduleEntryCta(rows[0]), { label: 'Pay Now', action: 'pay' });
+    const routes = [];
+    navigateToEntryCta((...args) => routes.push(args), { ...rows[0], slug: null }, resolveScheduleEntryCta(rows[0]));
+    assert.deepEqual(routes, [[`/calendar/${eventId}`, { state: { eventCta: 'pay' } }]]);
+    const calendarQuery = queried.find(([table]) => table === 'calendar')[1];
+    assert.doesNotMatch(calendarQuery, /tournament\/(81001|81002|81004)\*/);
+    assert.match(calendarQuery, /teamleague\/81001\*/);
+});

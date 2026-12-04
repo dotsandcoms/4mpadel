@@ -25,6 +25,11 @@ const completed = { id: resultId, eventId: '9007199254740993', eventName: 'Synth
     teamOne: ['Same Display Name', 'Opposing Partner'], teamTwo: ['Same Display Name', '4M Partner'], playerTeam: 2,
     winnerTeam: 1, retired: true, sets: [[6, 0], [4, 1]], resultSummary: [1, 0] };
 const resultHref = `/native-draws/${completed.eventId}?tab=results&match=${resultId}`;
+const formerProviderMatch = { MatchId: 721, Info: { EventName: 'Former tournament fixture', EventUrl: '/en/tournament/81001', Date: '2099-12-02T17:30:00Z' } };
+const externalLeagueMatch = { MatchId: 722, Info: { EventName: 'External league fixture', EventUrl: '/en/teamleague/81001', Date: '2099-12-03T17:30:00Z' } };
+const formerPlaceholder = { id: 81002, event_name: 'Former registration placeholder', providerUrl: '/en/tournament/81002', providerType: 4, start_date: '2099-12-02' };
+const outsidePlaceholder = { id: 81002, event_name: 'External league registration', providerUrl: '/en/teamleague/81002', providerType: 3, start_date: '2099-12-02' };
+const retired = { 81001: { status: 'moved', eventId: '612', slug: 'native-open' }, 81002: { status: 'unavailable' } };
 
 test('web player surfaces show and refresh exact published 4M fixtures', async t => {
     const bundle = await build({
@@ -49,6 +54,9 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
                     },
                 },
                 async rpc(name,args) {
+                    if (name === 'get_public_event_competition_handovers') {
+                        return {data:Object.fromEntries(args.p_provider_ids.flatMap(id => window.handovers?.[id] ? [[id,window.handovers[id]]] : []))};
+                    }
                     if (name === 'get_public_player_completed_matches') {
                         window.nativeReads.push([name,args]);
                         return { data: { playerId: player.player_id_text, matches: window.completedMatches } };
@@ -85,8 +93,20 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
             builder.onResolve({ filter: /(?:\/supabaseClient|\/useRankedin|\/useClubs|\/useCommerceConfig|\/usePendingPayments|\/useLivePlayerRankings|\/Navbar|\/HappeningNowWidget|framer-motion)$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
             builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ loader: 'jsx', resolveDir: process.cwd(), contents: {
                 supabaseClient: 'export const supabase=new Proxy({}, {get:(_,key)=>window.client[key]});',
-                useRankedin: `const reject = method => async (...args) => { window.providerReads.push([method,...args.slice(0,2)]); throw Error('Provider offline'); };
-                    const source = { getPlayerEventsAsync: reject('entries'), getPlayerMatches: reject('matches'), getPlayerProfile: reject('profile') };
+                useRankedin: `const provider = method => async (...args) => {
+                    window.providerReads.push([method,...args.slice(0,2)]);
+                    if (!window.scenario.provider) throw Error('Provider offline');
+                    if (method === 'entries') return window.scenario.provider.events;
+                    if (method === 'matches') {
+                        if (!args[1] && window.deferProviderMatches) {
+                            window.deferProviderMatches = false;
+                            await new Promise(resolve => { window.resolveProviderMatches = resolve; });
+                        }
+                        return args[1] ? [] : window.scenario.provider.matches;
+                    }
+                    return null;
+                };
+                    const source = { getPlayerEventsAsync: provider('entries'), getPlayerMatches: provider('matches'), getPlayerProfile: provider('profile') };
                     export const useRankedin = () => source;`,
                 useClubs: 'const clubs = []; export const useClubs = () => ({clubs});',
                 useCommerceConfig: 'export const useCommerceConfig = () => ({full:{},temp:{}});',
@@ -123,7 +143,7 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
     }, schedule);
     const selector = href => `a[href="${href}"]`;
 
-    async function withSurface(mode, linked, assertions) {
+    async function withSurface(mode, linked, assertions, options = {}) {
         const page = await browser.newPage();
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -135,8 +155,12 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
             page.on('request', request => request.url() === url
                 ? request.respond({ contentType: 'text/html', body: '<main id="root"></main>' }) : request.abort());
             await page.goto(url);
-            await page.evaluate((scenario,schedule,completed) => { window.scenario = scenario; window.schedule = schedule; window.completedMatches = [completed]; },
-                { mode, player: { ...player, rankedin_id: linked ? 'R000000034' : null } }, receipt([tournament, league]), completed);
+            await page.evaluate((scenario,schedule,completed) => {
+                window.scenario = scenario; window.schedule = schedule; window.completedMatches = [completed];
+                window.handovers = scenario.handovers;
+                window.deferProviderMatches = scenario.deferProviderMatches;
+                if (scenario.cachedMatch) localStorage.setItem('hero_match_player@fixture.invalid', JSON.stringify({ ts:Date.now(),count:1,match:scenario.cachedMatch }));
+            }, { ...options, mode, player: { ...player, rankedin_id: linked ? 'R000000034' : null } }, receipt(options.fixtures ?? [tournament, league]), completed);
             await page.addScriptTag({ content: bundle.outputFiles[0].text });
             await assertions(page);
             assert.deepEqual(errors, []);
@@ -165,8 +189,7 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         await focus(page, receipt([]));
         await wait(page, 'h3', 'You have no upcoming matches.');
         assert.equal(await page.$(selector(leagueHref)), null);
-        const cache = await page.evaluate(() => JSON.parse(localStorage.getItem('hero_match_player@fixture.invalid')));
-        assert.equal(cache.match, null);
+        assert.equal(await page.evaluate(() => localStorage.getItem('hero_match_player@fixture.invalid')), null);
     }));
 
     await t.test('My Profile shows active fixtures without a linked RankedIn ID and opens the selected draw', () => withSurface('profile', false, async page => {
@@ -197,9 +220,30 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         await click(page, 'Past');
         await wait(page, selector(resultHref), 'Defeat');
         await wait(page, selector(resultHref), 'Retirement');
-        const cache = await page.evaluate(() => JSON.parse(localStorage.getItem('hero_past_matches_player@fixture.invalid')));
-        assert.deepEqual(cache.matches, []);
+        assert.equal(await page.evaluate(() => localStorage.getItem('hero_past_matches_player@fixture.invalid')), null);
     }));
+
+    await t.test('Home ignores a saved provider fixture and removes the retired tournament after revalidation', () => withSurface('home', true, async page => {
+        await wait(page, 'button', 'My Schedule');
+        await page.evaluate(() => [...document.querySelectorAll('button')].find(node => node.textContent.includes('My Schedule')).click());
+        await page.waitForFunction(() => Boolean(window.resolveProviderMatches), { polling: 50 });
+        await wait(page, selector(tournamentHref), 'In progress');
+        assert.doesNotMatch(await page.$eval('main', node => node.textContent), /Former tournament fixture/);
+        await page.evaluate(() => window.resolveProviderMatches());
+        await wait(page, 'main', 'External league fixture');
+        assert.doesNotMatch(await page.$eval('main', node => node.textContent), /Former tournament fixture/);
+    }, { provider: { matches: [formerProviderMatch, externalLeagueMatch], events: [] }, handovers: retired,
+        cachedMatch: formerProviderMatch, deferProviderMatches: true }));
+
+    await t.test('the public player card removes stale fixture and registration placeholders before 4M publishes its schedule', () => withSurface('modal', true, async page => {
+        await wait(page, 'button', 'Matches');
+        await click(page, 'Matches');
+        await wait(page, 'main', 'External league fixture');
+        await wait(page, 'main', 'External league registration');
+        const content = await page.$eval('main', node => node.textContent);
+        assert.doesNotMatch(content, /Former tournament fixture|Former registration placeholder/);
+    }, { provider: { matches: [formerProviderMatch, externalLeagueMatch], events: [formerPlaceholder, outsidePlaceholder] },
+        handovers: retired, fixtures: [] }));
 
     await t.test('the player card rejects a foreign refresh, retries and shows a verified empty agenda', () => withSurface('modal', false, async page => {
         await wait(page, 'button', 'Matches');

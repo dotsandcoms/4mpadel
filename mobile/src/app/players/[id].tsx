@@ -72,10 +72,11 @@ export default function PlayerProfile() {
     if (tab !== 'Matches' || !publicPlayerId) return;
     const controller = new AbortController();
     setMatchError('');
+    setMatches(previous => previous?.upcoming.length ? { ...previous, upcoming: [] } : previous);
     void fetchPlayerMatches(linkedPlayerId, {
       localPlayerId: publicPlayerId, signal: controller.signal,
       onArchivedHistory: history => {
-        if (!controller.signal.aborted) setMatches(previous => ({ upcoming: previous?.upcoming ?? [], ...history }));
+        if (!controller.signal.aborted) setMatches({ upcoming: [], ...history });
       },
     }).then(rows => { if (!controller.signal.aborted) setMatches(rows); })
       .catch(() => { if (!controller.signal.aborted) setMatchError('Published matches could not be loaded. Pull down to retry.'); });

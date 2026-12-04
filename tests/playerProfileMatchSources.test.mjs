@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { build } from 'esbuild';
 import { readArchivedPlayerHistory } from '../mobile/src/lib/player-match-archive.ts';
-import { loadProfileMatchSources, loadProfilePastMatches, loadProfileUpcomingMatches, nativePlayerFixtureHref, nativePlayerResultHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../src/utils/playerProfileMatchSources.js';
+
+const built = await build({ entryPoints: ['src/utils/playerProfileMatchSources.js'], bundle: true, write: false, format: 'esm', platform: 'node' });
+const { loadProfileMatchSources, loadProfilePastMatches, loadProfileUpcomingMatches, nativePlayerFixtureHref, nativePlayerResultHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } = await import(
+    `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`
+);
 
 const playerId = 34;
 const rankedinId = 'R000000034';

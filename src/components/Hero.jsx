@@ -15,6 +15,7 @@ import { SCHEDULE_CHANGED_EVENT } from '../utils/playerSchedule';
 import { loadPlayerCalendar, playerEventProviderLink, splitPlayerCalendar } from '../utils/playerCalendar.js';
 import { navigateToEntryCta, resolveScheduleEntryCta, scheduleParticipationLabel } from '../utils/eventCta';
 import { getEventStatusColors, getContrastTextForAccent } from '../utils/eventStatus';
+import { providerTournamentFixtureId } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
 
 const parseMatchDate = (dateStr) => {
     if (!dateStr) return new Date(0);
@@ -206,9 +207,10 @@ const Hero = () => {
         setPastEvents([]);
         setPastMatchesList([]);
         setPastMatchesArchived(false);
+        setNextMatch(null);
+        setMatchesCount(0);
+        setWinLossStats(null);
         if (!session?.user) {
-            setNextMatch(null);
-            setMatchesCount(0);
             setEventsLoading(false);
             return;
         }
@@ -223,15 +225,17 @@ const Hero = () => {
         const impersonationEmail = sessionStorage.getItem('admin_test_login_email');
         const targetEmail = impersonationEmail || session.user.email;
 
-        const CACHE_KEY = `hero_events_${targetEmail}`;
-        const PAST_EVENTS_CACHE_KEY = `hero_past_events_${targetEmail}`;
-        const MATCH_CACHE_KEY = `hero_match_${targetEmail}`;
-        const PAST_MATCHES_CACHE_KEY = `hero_past_matches_${targetEmail}`;
-        const CACHE_TTL = 30 * 60 * 1000; // 30 minutes
-
         const fetchPlayerEventsAndMatches = async () => {
             const request = ++generation;
             const isCurrent = () => !signal.aborted && request === generation;
+            const knownCalendarEvent = event => event.fromSchedule || event.hasCalendarRegistration || event.participationStatus;
+            setEventsLoading(true);
+            setUpcomingEvents(events => events.filter(knownCalendarEvent));
+            setPastEvents(events => events.filter(knownCalendarEvent));
+            setUpcomingMatchesList(matches => matches.filter(isNativePlayerFixture));
+            setPastMatchesList(matches => matches.filter(match => !providerTournamentFixtureId(match)));
+            setNextMatch(match => match && isNativePlayerFixture(match) ? match : null);
+            setMatchesCount(0);
             try {
                 // Check player details cache
                 const PLAYER_METADATA_KEY = `player_metadata_${targetEmail}`;
@@ -291,7 +295,16 @@ const Hero = () => {
                             setPastEvents(agenda.past);
                         },
                     }),
-                    loadProfileUpcomingMatches({ client: supabase, playerId: playerData.player_id_text ?? playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 20 }),
+                    loadProfileUpcomingMatches({ client: supabase, playerId: playerData.player_id_text ?? playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 20,
+                        onNative: matches => {
+                            if (!isCurrent()) return;
+                            setUpcomingMatchesList(matches);
+                            setUpcomingAvailable(true);
+                            setUpcomingUnavailable(false);
+                            setNextMatch(matches[0] ?? null);
+                            setMatchesCount(matches.length);
+                        },
+                    }),
                     loadProfilePastMatches({ client: supabase, playerId: playerData.player_id_text ?? playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 200,
                         onPastPreview: ({ matches, archived }) => {
                             if (!isCurrent()) return;
@@ -375,13 +388,6 @@ const Hero = () => {
                     }
                 }
 
-                try {
-                    localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), events: upcomingFiltered.filter(event => !event.participationStatus) }));
-                    localStorage.setItem(PAST_EVENTS_CACHE_KEY, JSON.stringify({ ts: Date.now(), events: pastFiltered.filter(event => !event.participationStatus) }));
-                    const legacyUpcoming = upcomingMatchesOnly.filter((match) => !isNativePlayerFixture(match));
-                    localStorage.setItem(MATCH_CACHE_KEY, JSON.stringify({ ts: Date.now(), match: legacyUpcoming[0] || null, count: legacyUpcoming.length, winLoss: winLossStr }));
-                    localStorage.setItem(PAST_MATCHES_CACHE_KEY, JSON.stringify({ ts: Date.now(), matches: validPastMatches.filter(match => !nativePlayerResultHref(match)), archived: past.archived }));
-                } catch (_) { }
             } catch (err) {
                 if (!isCurrent() || err.name === 'AbortError') return;
                 console.error('Hero events and matches error:', err);
@@ -389,101 +395,18 @@ const Hero = () => {
             }
         };
 
-        // ── Step 1: Read cache and render immediately (SWR) ──
-        let hasCachedData = false;
-        let isCacheExpired = true;
-        let hasCachedMatch = false;
-
-        try {
-            const cachedPastEvents = localStorage.getItem(PAST_EVENTS_CACHE_KEY);
-            if (cachedPastEvents) {
-                const { events } = JSON.parse(cachedPastEvents);
-                if (events && Array.isArray(events)) {
-                    setPastEvents(events);
-                    hasCachedData = true;
-                }
-            }
-        } catch (_) { }
-
-        try {
-            const cachedPastMatches = localStorage.getItem(PAST_MATCHES_CACHE_KEY);
-            if (cachedPastMatches) {
-                const { matches, archived } = JSON.parse(cachedPastMatches);
-                if (matches && Array.isArray(matches)) {
-                    setPastMatchesList(matches);
-                    setPastMatchesArchived(archived === true);
-                    hasCachedData = true;
-                }
-            }
-        } catch (_) { }
-
-        try {
-            const cachedMatch = localStorage.getItem(MATCH_CACHE_KEY);
-            if (cachedMatch) {
-                const { ts, match, count, winLoss } = JSON.parse(cachedMatch);
-                if (match && !isNativePlayerFixture(match)) {
-                    const cachedDate = parseMatchDate(match.Info?.Date);
-                    if (cachedDate >= new Date()) {
-                        setNextMatch(match);
-                        setMatchesCount(count || 1);
-                        if (winLoss) setWinLossStats(winLoss);
-                        hasCachedData = true;
-                        hasCachedMatch = true;
-                        if (Date.now() - ts < CACHE_TTL) {
-                            isCacheExpired = false;
-                        }
-                        setActiveHeroTab('matches');
-                    }
-                }
-            }
-        } catch (_) { }
-
-        try {
-            const cachedEvents = localStorage.getItem(CACHE_KEY);
-            if (cachedEvents) {
-                const { ts, events } = JSON.parse(cachedEvents);
-                if (events && Array.isArray(events)) {
-                    setUpcomingEvents(events);
-                    hasCachedData = true;
-                    if (Date.now() - ts < CACHE_TTL) {
-                        isCacheExpired = false;
-                    }
-                    if (!hasCachedMatch && events.length > 0) {
-                        setActiveHeroTab('events');
-                    }
-                }
-            }
-        } catch (_) { }
-
-        // If no cache, set loading true to show shimmering skeletons immediately
-        if (!hasCachedData) {
-            setEventsLoading(true);
-        }
-
-        // ── Step 2: Always refresh in background (cache is display-only) ──
+        // Participation and published 4M fixtures can render before the external feeds respond.
         fetchPlayerEventsAndMatches();
 
-        const handleRegistrationsChanged = () => {
-            try {
-                localStorage.removeItem(CACHE_KEY);
-                localStorage.removeItem(PAST_EVENTS_CACHE_KEY);
-                localStorage.removeItem(MATCH_CACHE_KEY);
-                localStorage.removeItem(PAST_MATCHES_CACHE_KEY);
-            } catch (_) { }
-            fetchPlayerEventsAndMatches();
-        };
         const handleVisibility = () => {
             if (document.visibilityState === 'visible') fetchPlayerEventsAndMatches();
         };
-        window.addEventListener('4m:registrations-changed', handleRegistrationsChanged);
-        window.addEventListener(SCHEDULE_CHANGED_EVENT, handleRegistrationsChanged);
+        window.addEventListener('4m:registrations-changed', fetchPlayerEventsAndMatches);
+        window.addEventListener(SCHEDULE_CHANGED_EVENT, fetchPlayerEventsAndMatches);
         document.addEventListener('visibilitychange', handleVisibility);
         window.addEventListener('focus', handleVisibility);
 
-        // Periodic refresh so a long-lived open tab doesn't get stuck showing a stale
-        // "next match" — previously this only refetched on login, a registration change,
-        // or the tab regaining focus, so it could sit stale for the full 30-minute cache TTL
-        // (or longer if the tab was never backgrounded).
+        // Keep published schedules current on a long-lived open tab.
         const REFRESH_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes
         const refreshIntervalId = setInterval(() => {
             if (document.visibilityState === 'visible') {
@@ -494,8 +417,8 @@ const Hero = () => {
         return () => {
             controller.abort();
             clearInterval(refreshIntervalId);
-            window.removeEventListener('4m:registrations-changed', handleRegistrationsChanged);
-            window.removeEventListener(SCHEDULE_CHANGED_EVENT, handleRegistrationsChanged);
+            window.removeEventListener('4m:registrations-changed', fetchPlayerEventsAndMatches);
+            window.removeEventListener(SCHEDULE_CHANGED_EVENT, fetchPlayerEventsAndMatches);
             document.removeEventListener('visibilitychange', handleVisibility);
             window.removeEventListener('focus', handleVisibility);
         };

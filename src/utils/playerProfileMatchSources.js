@@ -1,6 +1,7 @@
 import { readArchivedPlayerHistory } from '../../mobile/src/lib/player-match-archive.ts';
 import { readPlayerCompletedMatches } from '../../mobile/src/lib/player-completed-matches.ts';
-import { mergePlayerUpcomingFixtures, readPlayerUpcomingFixtures } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
+import { mergePlayerUpcomingFixtures, providerTournamentFixtureId, readPlayerUpcomingFixtures, readUpcomingFixtureHandovers } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
+import { excludeProviderTournaments, providerParticipationTournamentId, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
 
 const nativeFixtureDate = new Intl.DateTimeFormat('en-ZA', {
     timeZone: 'Africa/Johannesburg', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -87,33 +88,49 @@ export async function loadProfilePastMatches({ client, playerId, rankedinId, get
             onPastPreview?.(results());
         } else {
             const matches = await getPlayerMatches(rankedinId, true, take, signal);
-            if (Array.isArray(matches)) historical = matches;
+            if (Array.isArray(matches)) {
+                const handovers = await readUpcomingFixtureHandovers(client, matches, signal);
+                historical = excludeProviderTournaments(matches, handovers, providerTournamentFixtureId);
+            }
         }
     };
     await Promise.all([nativeRequest, historicalRequest().catch(() => {})]);
     return signal?.aborted ? { matches: [], archived: false } : results();
 }
 
-export async function loadProfileUpcomingMatches({ client, playerId, rankedinId, getPlayerMatches, signal, take }) {
+export async function loadProfileUpcomingMatches({ client, playerId, rankedinId, getPlayerMatches, onNative, signal, take }) {
     const [native, provider] = await Promise.allSettled([
-        readPlayerUpcomingFixtures(client, playerId, signal),
+        readPlayerUpcomingFixtures(client, playerId, signal).then(receipt => {
+            if (receipt && !signal?.aborted) onNative?.(mergePlayerUpcomingFixtures(receipt, []));
+            return receipt;
+        }),
         rankedinId ? Promise.resolve().then(() => getPlayerMatches(rankedinId, false, take, signal)) : [],
     ]);
     if (signal?.aborted) return { matches: [], available: false, unavailable: false };
     const legacy = provider.status === 'fulfilled' && Array.isArray(provider.value) ? provider.value : [];
     const verified = native.status === 'fulfilled' ? native.value : null;
+    const handovers = await readUpcomingFixtureHandovers(client, legacy, signal);
+    if (signal?.aborted) return { matches: [], available: false, unavailable: false };
     return {
-        matches: mergePlayerUpcomingFixtures(verified, legacy),
+        matches: mergePlayerUpcomingFixtures(verified, legacy, handovers),
         available: verified !== null,
-        unavailable: native.status === 'rejected',
+        unavailable: native.status === 'rejected' || handovers.unverified.size > 0,
     };
+}
+
+async function loadProviderMatchEvents(client, rankedinId, getPlayerEvents, signal) {
+    if (!rankedinId || !getPlayerEvents) return [];
+    const events = await getPlayerEvents(rankedinId, signal);
+    if (!Array.isArray(events) || signal?.aborted) return [];
+    const handovers = await readTournamentHandovers(client, events.flatMap(event => providerParticipationTournamentId(event) ?? []), signal);
+    return signal?.aborted ? [] : excludeProviderTournaments(events, handovers, providerParticipationTournamentId);
 }
 
 export async function loadProfileMatchSources({ client, playerId, rankedinId, getPlayerMatches, getPlayerEvents, onPastPreview, signal }) {
     const [upcoming, past, events] = await Promise.all([
         loadProfileUpcomingMatches({ client, playerId, rankedinId, getPlayerMatches, signal }),
         loadProfilePastMatches({ client, playerId, rankedinId, getPlayerMatches, onPastPreview, signal }),
-        rankedinId && getPlayerEvents ? Promise.resolve().then(() => getPlayerEvents(rankedinId, signal)).catch(() => []) : [],
+        loadProviderMatchEvents(client, rankedinId, getPlayerEvents, signal).catch(() => []),
     ]);
     return { upcoming: upcoming.matches, upcomingUnavailable: upcoming.unavailable, history: past.matches, events: events || [], archived: past.archived };
 }

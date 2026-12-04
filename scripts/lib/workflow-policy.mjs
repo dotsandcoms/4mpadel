@@ -26,6 +26,7 @@ const sharedWebFiles = new Set([
   'mobile/src/lib/sapa-main-draw-seeds.ts',
   'mobile/src/lib/sapa-main-ranking.ts',
   'mobile/src/lib/team-league-captain-lineups.ts',
+  'mobile/src/lib/tournament-handovers.ts',
 ]);
 
 export function isWorkflowPath(path) {

@@ -32,7 +32,7 @@ export async function fetchScheduledEventsWithCalendar(email, client = supabase,
     if (!email) return [];
     const request = client
         .from('player_schedule_events')
-        .select('event_id, created_at, calendar(*)')
+        .select('event_id, created_at, calendar(*,event_id_text:id::text)')
         .ilike('user_email', email)
         .order('created_at', { ascending: false });
     const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);

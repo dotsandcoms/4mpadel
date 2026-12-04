@@ -236,6 +236,8 @@ Platform administrators can start a handover from the Source tab of an upcoming 
 
 The handover keeps the Calendar event, entries and payments together. 4M becomes the source for the draw, schedule and results, and Source shows the original RankedIn reference in the handover receipt. Existing numeric 4M website draw and result links for the provider resolve to the same public event when it is available. Ordinary RankedIn imports skip the transferred tournament, and the Calendar rejects attempts to reattach its original link.
 
+Player agendas on the website, app and Watch check exact tournament handovers before displaying provider fixtures or registration placeholders. The former tournament disappears as soon as handover is confirmed, even before a 4M court booking is published. Independently saved 4M entries, payments and bookings remain visible. An unavailable handover cannot reveal its replacement record, and same-numbered external leagues are left alone. Home revalidates provider schedules on refresh before showing them again.
+
 ## Organiser cancellation
 
 Approved organisation owners and admins can open Event Manager → Event options and review cancellation of their 4M event or one exact division. Reopening the review is required if the chosen division or staff authority changes. The cancellation closes the relevant entry scope before processing withdrawals or refunds and records an interrupted cancellation for administrator follow-up. Paystack settlement and cash or EFT follow-up are reported separately from the event or division status.

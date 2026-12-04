@@ -55,6 +55,7 @@ grant select,insert,update on public.calendar to authenticated,service_role;
 \ir ../supabase/migrations/20261123114507_rankedin_history_archive.sql
 \ir ../supabase/migrations/20261202170000_admin_event_migration_sources.sql
 \ir ../supabase/migrations/20261203080809_event_competition_handover.sql
+\ir ../supabase/migrations/20261204051529_public_event_competition_handover_batch.sql
 
 create function pg_temp.actor(p_index integer,p_email text) returns void language plpgsql as $$
 begin
@@ -133,14 +134,23 @@ begin
     assert has_function_privilege(actor,'public.review_admin_event_competition_handover(bigint)','EXECUTE')=(actor='authenticated');
     assert has_function_privilege(actor,'public.confirm_admin_event_competition_handover(bigint,text)','EXECUTE')=(actor='authenticated');
     assert has_function_privilege(actor,'public.get_public_event_competition_handover(text)','EXECUTE');
+    assert has_function_privilege(actor,'public.get_public_event_competition_handovers(text[])','EXECUTE');
   end loop;
+  assert not (select prosecdef from pg_proc where oid='public.get_public_event_competition_handovers(text[])'::regprocedure);
 end $$;
 set role anon;
 select pg_temp.expect_error($q$select pg_temp.review(1)$q$,'42501');
 select pg_temp.expect_error($q$select public.get_public_event_competition_handover('07001')$q$,'22023');
 select pg_temp.expect_error($q$select public.get_public_event_competition_handover('9223372036854775808')$q$,'22023');
+select pg_temp.expect_error($q$select public.get_public_event_competition_handovers(null)$q$,'22023');
+select pg_temp.expect_error($q$select public.get_public_event_competition_handovers(array['7001',null])$q$,'22023');
+select pg_temp.expect_error($q$select public.get_public_event_competition_handovers(array['7001','07001'])$q$,'22023');
+select pg_temp.expect_error($q$select public.get_public_event_competition_handovers(array['9223372036854775808'])$q$,'22023');
+select pg_temp.expect_error($q$select public.get_public_event_competition_handovers(array_fill('7001'::text,array[101]))$q$,'22023');
 do $$begin
   assert public.get_public_event_competition_handover('7001') is null;
+  assert public.get_public_event_competition_handovers(array[]::text[])='{}'::jsonb;
+  assert public.get_public_event_competition_handovers(array['7001','9223372036854775807'])='{}'::jsonb;
   assert exists(select from public.rankedin_results_cache where event_id=1);
 end $$;
 reset role;
@@ -230,6 +240,7 @@ select pg_temp.expect_error($q$update public.calendar set is_weekly=true where i
 update public.calendar set event_name='New public name',slug='new-public-slug',rankedin_id='',rankedin_url='   ',registration_access='code' where id=1;
 do $$begin
   assert public.get_public_event_competition_handover('7001')='{"status":"unavailable"}'::jsonb;
+  assert public.get_public_event_competition_handovers(array['7001','7002'])='{"7001":{"status":"unavailable"}}'::jsonb;
   assert pg_temp.review(1)=current_setting('fixture.receipt_1')::jsonb;
   assert (select rankedin_id is null and rankedin_url is null from public.calendar where id=1);
 end $$;
@@ -331,4 +342,12 @@ do $$begin
   assert public.get_public_event_competition_handover('7024')='{"status":"unavailable"}'::jsonb;
   perform pg_temp.expect_error($q$insert into public.calendar(id,is_manual) values(24,true)$q$,'23514','This tournament is run in 4M.%');
 end $$;
-select 'Reviewed event handover, legacy source protection, cache compatibility and concurrency checks passed' as result;
+set role anon;
+do $$begin
+  assert public.get_public_event_competition_handovers(array['7001','7024','7002','7001'])=
+    '{"7001":{"status":"moved","eventId":"1","slug":"new-public-slug"},"7024":{"status":"unavailable"}}'::jsonb;
+  assert public.get_public_event_competition_handovers(array_fill('7001'::text,array[100]))=
+    jsonb_build_object('7001',public.get_public_event_competition_handover('7001'));
+end $$;
+reset role;
+select 'Reviewed event handover, public batch lookup, legacy source protection, cache compatibility and concurrency checks passed' as result;

@@ -1,3 +1,5 @@
+import { excludeProviderTournaments, rankedinTournamentReference, readTournamentHandovers, type TournamentHandoverResolution } from './tournament-handovers';
+
 type FixtureKind = 'tournament' | 'league';
 type FixtureStatus = 'scheduled' | 'live';
 
@@ -157,6 +159,20 @@ function providerEvent(match: MatchWithFixture) {
  return league ? ['league', league] : null;
 }
 
+export function providerTournamentFixtureId(match: MatchWithFixture): string | null {
+ const info = match.Info;
+ if (info?.NativeFixtureId || exactId(info?.TeamLeagueId)) return null;
+ const urls = [info?.EventUrl, match.EventUrl].filter((url): url is string => typeof url === 'string' && Boolean(url.trim()));
+ const id = rankedinTournamentReference(info?.TournamentId, urls[0], true);
+ return id && urls.every(url => rankedinTournamentReference(info?.TournamentId, url) === id) ? id : null;
+}
+
+export function readUpcomingFixtureHandovers(
+ client: Parameters<typeof readTournamentHandovers>[0], existing: MatchWithFixture[], signal?: AbortSignal,
+) {
+ return readTournamentHandovers(client, existing.flatMap(match => providerTournamentFixtureId(match) ?? []), signal);
+}
+
 const normalize = (value: unknown) => typeof value === 'string'
  ? value.normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ') : '';
 
@@ -213,12 +229,14 @@ function sameDivision(fixture: PlayerUpcomingFixture, match: MatchWithFixture) {
 export function mergePlayerUpcomingFixtures<T extends MatchWithFixture>(
  native: PlayerUpcomingFixtures | null,
  existing: T[],
+ handovers?: TournamentHandoverResolution,
 ): (T | MatchWithFixture)[] {
- if (!native?.fixtures.length) return existing;
+ const visible = excludeProviderTournaments(existing, handovers, providerTournamentFixtureId);
+ if (!native?.fixtures.length) return visible;
  const from4M = group(native.fixtures, nativeProviderMatchIdentity, row => Date.parse(row.startsAt));
- const fromProvider = group(existing, providerMatchIdentity, matchTime);
+ const fromProvider = group(visible, providerMatchIdentity, matchTime);
  const nativeIds = new Set(native.fixtures.map(fixtureIdentity));
- const remaining = existing.filter(match => {
+ const remaining = visible.filter(match => {
   if (match.MatchId != null && nativeIds.has(String(match.MatchId))) return false;
   const key = providerMatchIdentity(match);
   if (!key) return true;

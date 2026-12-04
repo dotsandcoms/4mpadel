@@ -143,18 +143,24 @@ for (const [source, expected] of [
   assert.deepEqual(opened, expected);
 });
 
-function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } = {}) {
-  const mod = { exports: {} }, navigated = [], pushed = [];
+function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false, matchFailure = false } = {}) {
+  const mod = { exports: {} }, navigated = [], pushed = [], effects = [], published = [];
   const empty = { data: null, loading: false, error: false };
   const feed = Object.fromEntries(['profile', 'following', 'payments', 'schedule', 'matches', 'spotlight', 'happening', 'results', 'media', 'tour', 'fixtures', 'live', 'fip'].map(name => [name, empty]));
   const article = { slug: 'tour-final', title: 'The tour final' };
   feed.profile = { ...empty, data: player };
   feed.news = { ...empty, data: [article] };
+  if (matchFailure) {
+    feed.owner = { id: 'watch-owner' };
+    feed.schedule = { ...empty, data: { upcoming: [{ id: 912, event_name: 'Moved to 4M' }] } };
+    feed.payments = { ...empty, data: [] };
+    feed.matches = { ...empty, data: { upcoming: [{ Info: { EventName: 'Former fixture' } }] }, error: true };
+  }
   let stateIndex = 0;
   const modules = {
-    react: { useState: value => [stateIndex++ === 0 ? tab ?? value : value, () => {}], useMemo: fn => fn(), useRef: current => ({ current }), useEffect() {} },
+    react: { useState: value => [stateIndex++ === 0 ? tab ?? value : value, () => {}], useMemo: fn => fn(), useRef: current => ({ current }), useEffect(fn) { effects.push(fn); } },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: styles => styles }, View: 'View', Animated: { FlatList: 'FlatList', Value: class {}, event: () => () => {} }, RefreshControl: 'RefreshControl' },
+    'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: styles => styles }, View: 'View', Animated: { FlatList: 'FlatList', Value: class { setValue() {} }, event: () => () => {} }, RefreshControl: 'RefreshControl' },
     'expo-router': { useRouter: () => ({ push: path => pushed.push(path) }), useNavigation: () => ({ navigate: (name, params) => navigated.push({ name, params }) }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0 }) },
     '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
@@ -162,10 +168,12 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } 
     '@/hooks/use-home-conditions': { useHomeConditions: () => ({ location: null, weather: null }) },
     '@/hooks/use-foreground-clock': { useForegroundClock: () => Date.now() },
     '@/hooks/use-home-banner-dismissal': { useHomeBannerDismissal: () => ({ ready: true, hidden, dismiss() {} }) },
-    '@/components/guided-tour': { useGuidedTour: () => null, TourTarget: 'TourTarget', ContextualTip: 'ContextualTip' },
+    '@/components/guided-tour': { useGuidedTour: () => matchFailure ? { allowSystemPrompts: false } : null, TourTarget: 'TourTarget', ContextualTip: 'ContextualTip' },
     '@/lib/profile-completion': load('src/lib/profile-completion.ts'),
     '@/lib/home': { profileGaps: () => [] },
-    '@/lib/home-feed': { homeTourEvents: () => [], homeOfficialFipEvents: () => [] },
+    '@/lib/home-feed': { homeTourEvents: () => [], homeOfficialFipEvents: () => [], homeEventState: event => event },
+    '@/lib/companion': { publishCompanionSchedule: (actor, schedule) => published.push({ actor, schedule }) },
+    '@/lib/companion-schedule': { makeCompanionSchedule: schedule => schedule },
     '@/lib/home-tour-presentation': { upcomingTourEvents: () => [] },
     '@/lib/pro-padel': { selectProMatches: () => [] },
     '@/theme/tokens': { lightBrand: {} },
@@ -173,8 +181,18 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } 
   const runtime = modules['react/jsx-runtime'];
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/app/(tabs)/index.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
     { module: mod, exports: mod.exports, URLSearchParams, require: id => modules[id] || new Proxy({}, { get: (_, key) => key }) });
-  return { screen: mod.exports.default(), runtime, navigated, pushed };
+  return { screen: mod.exports.default(), runtime, navigated, pushed, published, runEffects: () => { for (const effect of effects) effect(); } };
 }
+
+test('Home clears old Watch fixtures while keeping verified 4M Calendar events when a match check fails', () => {
+  const fixture = homeScreenFixture(undefined, { id: 42 }, { matchFailure: true });
+  fixture.runEffects();
+  assert.equal(fixture.published.length, 1);
+  const [{ actor, schedule }] = fixture.published;
+  assert.equal(actor, 'watch-owner');
+  assert.deepEqual(Array.from(schedule.upcomingSchedule, event => event.id), [912]);
+  assert.equal(schedule.upcomingMatches.length, 0);
+});
 
 test('Home requires missing player details across feed tabs and return visits', () => {
   const player = { id: 73, name: 'Example Player', region: null, nationality: null, gender: null, category: 'Open', home_club: 'Club', racket_brand: 'Brand', contact_number: '0123456789', court_side: 'either', playing_hand: 'right', bio: 'Player' };
@@ -631,6 +649,7 @@ test('the official rail includes current Bronze and Promises events without dupl
 function homeHarness() {
   const slots = [], effects = [], calls = [], timers = new Set();
   let cursor = 0, source = '4m', active = true, enabled = true, auth;
+  let matchResponse = { upcoming: [] };
   const payments = deferred(), cache = createHomeFeedCache();
   const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
   const react = {
@@ -652,7 +671,7 @@ function homeHarness() {
     } } },
     './use-screen-active': { useScreenActive: () => active },
     '@/lib/home': {
-      fetchPlayer: response('profile', { id: 42, name: 'Alice', rankedin_id: null }),
+      fetchPlayer: response('profile', { id: 42, player_id_text: '42', name: 'Alice', rankedin_id: null }),
       fetchSchedule: response('schedule', { upcoming: [], registrationByEvent: new Map() }),
       fetchPendingPayments: response('payments', payments.promise),
       fetchFeatured: response('spotlight', [{ id: 1 }]), fetchHappeningNow: response('happening', []), fetchRecentResults: response('results', []),
@@ -662,14 +681,15 @@ function homeHarness() {
     '@/lib/premier-news': { fetchPremierNews: response('news', { articles: [{ title: 'Tour headlines' }] }) },
     '@/lib/pro-padel': { fetchProSnapshot: response('snapshot', { matches: [], tournaments: [], tournament: null }) },
     '@/lib/pro-padel-live': { fetchLiveTournaments: response('live', []) },
-    '@/lib/matches': { fetchPlayerMatches: response('matches', { upcoming: [] }) },
+    '@/lib/matches': { fetchPlayerMatches: (...args) => { calls.push(['matches', ...args]); return Promise.resolve(matchResponse); } },
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/hooks/use-home-feed.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, require: name => modules[name], Date, Promise,
       setInterval(fn) { const timer = { fn }; timers.add(timer); return timer; }, clearInterval(timer) { timers.delete(timer); } });
   const render = () => { cursor = 0; return mod.exports.useHomeFeed(source, enabled); };
   const flush = async () => { for (let i = 0; i < 16; i++) { render(); while (effects.length) effects.shift()(); await Promise.resolve(); } return render(); };
-  return { calls, timers, payments, render, flush, setSource: value => { source = value; }, setActive: value => { active = value; }, setEnabled: value => { enabled = value; }, account: id => auth('SIGNED_IN', { user: { id, email: `${id}@example.com` } }) };
+  return { calls, timers, payments, render, flush, setSource: value => { source = value; }, setActive: value => { active = value; }, setEnabled: value => { enabled = value; },
+    setMatches: value => { matchResponse = value; }, account: id => auth('SIGNED_IN', { user: { id, email: `${id}@example.com` } }) };
 }
 test('Home mounts safely before auth is ready and displays spotlight before a slow private request completes', async () => {
   const app = homeHarness();
@@ -688,10 +708,33 @@ test('switching source loads international news and scores once and stops its li
   assert.deepEqual(app.calls.filter(([name]) => name === 'snapshot').map(([, kind]) => kind).sort(), ['fip-calendar', 'fixtures', 'tour']);
   assert.equal(app.timers.size, 1);
   app.setActive(false); await app.flush(); assert.equal(app.timers.size, 0);
-  const count = app.calls.length;
+  const previousCalls = app.calls.length;
   app.setActive(true); await app.flush();
-  assert.equal(app.calls.length, count); // Fresh resources are reused on focus.
+  assert.deepEqual(app.calls.slice(previousCalls).map(([name]) => name), ['matches']);
   app.setSource('4m'); await app.flush(); assert.equal(app.timers.size, 0);
+  app.payments.resolve([]); await app.flush();
+});
+
+test('returning to Home never repaints cached provider fixtures while checking a new handover', async () => {
+  const app = homeHarness();
+  app.setMatches({ upcoming: [{ Info: { EventName: 'Former fixture' } }] });
+  await app.flush();
+  await new Promise(resolve => setImmediate(resolve));
+  const first = await app.flush();
+  assert.equal(first.matches.data.upcoming[0].Info.EventName, 'Former fixture');
+  assert.equal(app.calls.find(([name]) => name === 'matches')[2].localPlayerId, '42');
+  app.setActive(false);
+  await app.flush();
+  const next = deferred();
+  app.setMatches(next.promise);
+  app.setActive(true);
+  assert.equal(app.render().matches.data, undefined);
+  const verifying = await app.flush();
+  assert.equal(verifying.matches.data, undefined);
+  assert.equal(verifying.matches.loading, true);
+  next.resolve({ upcoming: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await app.flush()).matches.data.upcoming.length, 0);
   app.payments.resolve([]); await app.flush();
 });
 test('the first render after an auth change masks all old-account resource state', async () => {
@@ -714,7 +757,7 @@ test('Following pauses other Home requests and international polling while retai
   assert.equal(following.profile.data.name, 'Alice');
   app.setSource('international'); app.setEnabled(true); await app.flush();
   assert.equal(app.timers.size, 1);
-  assert.equal(app.calls.length, count);
+  assert.deepEqual(app.calls.slice(count).map(([name]) => name), ['matches']);
   app.payments.resolve([]); await app.flush();
 });
 
@@ -854,7 +897,7 @@ test('Home and companion share one match resource for a verified local profile w
   const calls = app.calls.filter(([name]) => name === 'matches');
   assert.equal(calls.length, 1);
   assert.equal(calls[0][1], null);
-  assert.equal(calls[0][2].localPlayerId, 42);
+  assert.equal(calls[0][2].localPlayerId, '42');
   assert.equal(calls[0][2].includeHistory, false);
   assert.equal(calls[0][2].requireUpcoming, true);
   assert.equal(state.matches.data.upcoming.length, 0);

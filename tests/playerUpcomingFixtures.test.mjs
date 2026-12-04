@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readPlayerUpcomingFixtures, mergePlayerUpcomingFixtures } from '../mobile/src/lib/player-upcoming-fixtures.ts';
+import { build } from 'esbuild';
+
+const built = await build({ entryPoints: ['mobile/src/lib/player-upcoming-fixtures.ts'], bundle: true, write: false, format: 'esm', platform: 'node' });
+const { readPlayerUpcomingFixtures, mergePlayerUpcomingFixtures } = await import(
+    `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`
+);
 
 const id = '27';
 const tournament = {

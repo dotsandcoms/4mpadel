@@ -97,10 +97,10 @@ export default function HomeScreen() {
   }, [feed.active, feed.signedIn, profileChecked, showProfilePrompt, tour?.allowSystemPrompts]);
   // Keep the Watch/widget schedule without loading career results or the player directory.
   useEffect(() => {
-    if (!feed.active || !feed.owner?.id || !feed.schedule.data || !feed.payments.data || feed.schedule.error || feed.payments.error || feed.profile.loading || feed.profile.error || feed.matches.loading || feed.matches.error) return;
+    if (!feed.active || !feed.owner?.id || !feed.schedule.data || !feed.payments.data || feed.schedule.error || feed.payments.error || feed.profile.loading || feed.profile.error || feed.matches.loading) return;
     void publishCompanionSchedule(feed.owner.id, makeCompanionSchedule({ ...EMPTY_HOME,
       player: feed.profile.data ?? null, upcomingSchedule: upcoming, pending,
-      upcomingMatches: feed.matches.data?.upcoming ?? [],
+      upcomingMatches: feed.matches.error ? [] : feed.matches.data?.upcoming ?? [],
     }));
   }, [feed.active, feed.owner?.id, feed.schedule.data, feed.payments.data, feed.profile.data, feed.profile.loading, feed.profile.error, feed.matches.data, feed.matches.loading, feed.matches.error]);
 

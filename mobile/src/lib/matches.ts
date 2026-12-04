@@ -1,7 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { LIVE_AFTER_MS } from '@/lib/when';
 import { readArchivedPlayerHistory } from './player-match-archive';
-import { mergePlayerUpcomingFixtures, readPlayerUpcomingFixtures, type NativeFixtureFields } from './player-upcoming-fixtures';
+import { mergePlayerUpcomingFixtures, providerTournamentFixtureId, readPlayerUpcomingFixtures, readUpcomingFixtureHandovers, type NativeFixtureFields } from './player-upcoming-fixtures';
 
 const RANKEDIN_PROFILE =
   'https://api.rankedin.com/v1/player/playerprofileinfoasync';
@@ -19,8 +19,13 @@ export type MatchSide = {
 export type PlayerMatch = {
   ChallengeId?: number | string;
   MatchId?: number | string;
+  EventUrl?: string | null;
   Info?: NativeFixtureFields & {
     EventName?: string | null;
+    EventUrl?: string | null;
+    TournamentId?: number | string | null;
+    TeamLeagueId?: number | string | null;
+    ClassName?: string | null;
     Date?: string | null;
     EventStartDate?: string | null;
     Challenger?: MatchSide;
@@ -48,7 +53,7 @@ export type MatchLists = {
 };
 
 const EMPTY: MatchLists = { upcoming: [], past: [] };
-type LoadedMatches = { matches: MatchLists; upcomingAvailable: boolean; historyComplete: boolean };
+type LoadedMatches = { matches: MatchLists; upcomingAvailable: boolean; historyComplete: boolean; elapsedAgenda?: PlayerMatch[] };
 const requests = new Map<string, Promise<LoadedMatches>>();
 const results = new Map<string, { value: LoadedMatches; fetchedAt: number }>();
 
@@ -59,9 +64,10 @@ type MatchOptions = {
 };
 
 export async function fetchPlayerMatches(rankedinId?: string | null, options?: MatchOptions): Promise<MatchLists> {
-  const provider = fetchProviderPlayerMatches(rankedinId, options);
+  const provider = fetchVerifiedProviderMatches(rankedinId, options);
   if (options?.localPlayerId == null || options.includeNativeUpcoming === false) {
     const result = await provider;
+    if (options?.signal?.aborted) return EMPTY;
     if (rankedinId && options?.requireUpcoming && !result.upcomingAvailable) throw new Error('The published match schedule could not be loaded.');
     return result.matches;
   }
@@ -69,9 +75,10 @@ export async function fetchPlayerMatches(rankedinId?: string | null, options?: M
   const [saved, legacy] = await Promise.allSettled([
     readPlayerUpcomingFixtures(supabase, options.localPlayerId, options.signal), provider,
   ]);
+  if (options.signal?.aborted) return EMPTY;
   const native = saved.status === 'fulfilled' ? saved.value : null;
   const previous = legacy.status === 'fulfilled' ? legacy.value : null;
-  const unavailable = saved.status === 'rejected' || !!rankedinId && !previous?.upcomingAvailable;
+  const unavailable = saved.status === 'rejected' || !!rankedinId && !previous?.upcomingAvailable || previous?.matches.upcomingIncomplete;
   if (!native && !previous?.upcomingAvailable && (legacy.status === 'rejected'
     || (saved.status === 'rejected' && !rankedinId) || (options.requireUpcoming && unavailable))) {
     throw new Error('The published match schedule could not be loaded.');
@@ -82,6 +89,25 @@ export async function fetchPlayerMatches(rankedinId?: string | null, options?: M
     ...(native && { nativeUpcomingAvailable: true }),
     ...(unavailable && { upcomingIncomplete: true }),
   };
+}
+
+async function fetchVerifiedProviderMatches(rankedinId?: string | null, options?: MatchOptions): Promise<LoadedMatches> {
+  const result = await fetchProviderPlayerMatches(rankedinId, options);
+  if (options?.signal?.aborted) return { matches: EMPTY, upcomingAvailable: false, historyComplete: true };
+  const agenda = result.elapsedAgenda || [];
+  const resolution = await readUpcomingFixtureHandovers(supabase, [...result.matches.upcoming, ...agenda], options?.signal);
+  if (options?.signal?.aborted) return { matches: EMPTY, upcomingAvailable: false, historyComplete: true };
+  if (!resolution.handovers.size && !resolution.unverified.size && !agenda.length) return result;
+  const incomplete = result.matches.upcoming.some(match => {
+    const id = providerTournamentFixtureId(match);
+    return id !== null && resolution.unverified.has(id);
+  });
+  return { ...result, matches: {
+    ...result.matches,
+    upcoming: mergePlayerUpcomingFixtures(null, result.matches.upcoming, resolution),
+    past: agenda.length ? mergePast(result.matches.past, mergePlayerUpcomingFixtures(null, agenda, resolution)) : result.matches.past,
+    ...(incomplete && { upcomingIncomplete: true }),
+  } };
 }
 
 async function fetchProviderPlayerMatches(rankedinId?: string | null, options?: MatchOptions): Promise<LoadedMatches> {
@@ -131,8 +157,11 @@ async function loadPlayerMatches(rankedinId: string, includeHistory: boolean): P
   const upcoming = live.upcoming ?? cached.upcoming;
   // An empty/placeholder history response must not erase previously published results.
   const past = live.past?.length ? preservePublishedScores(live.past, cached.past) : cached.past;
+  const now = Date.now();
   return {
-    matches: { upcoming: splitUpcoming(upcoming), past: includeHistory ? mergePast(past, upcoming) : [], career },
+    matches: { upcoming: splitUpcoming(upcoming, now), past: includeHistory ? mergePast(past, []) : [], career },
+    // Keep elapsed schedule rows separate until the fresh handover lookup has checked their source.
+    elapsedAgenda: includeHistory ? upcoming.filter(match => isRealMatch(match) && !isUpcomingMatch(match, now)) : [],
     upcomingAvailable: live.upcoming !== undefined || cached.upcomingAvailable,
     historyComplete: !includeHistory || historyFresh || (live.past !== undefined && (career === undefined || live.past.length >= career.played)),
   };
@@ -207,11 +236,14 @@ function isRealMatch(match: PlayerMatch) {
   return Boolean(name && name !== 'EventName');
 }
 
-function splitUpcoming(matches: PlayerMatch[]) {
-  const now = Date.now();
+function isUpcomingMatch(match: PlayerMatch, now: number) {
+  return parseMatchDate(match.Info?.Date).getTime() + LIVE_AFTER_MS >= now;
+}
+
+function splitUpcoming(matches: PlayerMatch[], now: number) {
   return matches
     .filter(isRealMatch)
-    .filter((match) => parseMatchDate(match.Info?.Date).getTime() + LIVE_AFTER_MS >= now)
+    .filter(match => isUpcomingMatch(match, now))
     .sort((a, b) => parseMatchDate(a.Info?.Date).getTime() - parseMatchDate(b.Info?.Date).getTime());
 }
 
@@ -220,7 +252,7 @@ function mergePast(past: PlayerMatch[], upcoming: PlayerMatch[]) {
   const list = past.filter(isRealMatch);
   const keys = new Set(list.map((match) => matchKey(match, 0)));
   upcoming.filter(isRealMatch).forEach((match) => {
-    if (parseMatchDate(match.Info?.Date).getTime() + LIVE_AFTER_MS >= now) return;
+    if (isUpcomingMatch(match, now)) return;
     const key = matchKey(match, 0);
     if (keys.has(key)) return;
     keys.add(key);
