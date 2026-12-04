@@ -791,3 +791,5 @@ do $$begin
     union all (select * from public.event_registrations except select * from final_original_entries));
 end $$;
 select 'Verified closed external registrations move atomically into the same 4M event' as result;
+
+\ir adminEventRankedinDivisions.sql

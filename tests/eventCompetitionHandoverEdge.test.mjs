@@ -23,6 +23,8 @@ const externalTransferReviewName = 'review_admin_external_competition_roster_tra
 const externalTransferApplyName = 'apply_admin_external_competition_roster_transfer';
 const transferReceiptName = 'read_admin_competition_roster_transfer_receipt';
 const rosterSourceName = 'review_admin_event_roster_source';
+const setupReviewName = 'review_admin_event_rankedin_divisions';
+const setupApplyName = 'apply_admin_event_rankedin_divisions';
 const rosterReviewName = 'review_admin_event_roster_reconciliation';
 const identityCandidatesName = 'review_admin_event_roster_identity_candidates';
 const guestReviewName = 'review_admin_event_roster_guest';
@@ -61,6 +63,8 @@ function makeFixture(overrides = {}) {
                     if (name === transferReviewName || name === externalTransferReviewName) return overrides.transferPlanResult;
                     if (name === transferApplyName || name === externalTransferApplyName) return overrides.transferApplyResult;
                     if (name === transferReceiptName) return overrides.transferReceiptResult || { data: null };
+                    if (name === setupReviewName) return overrides.setupReviewResult;
+                    if (name === setupApplyName) return overrides.setupApplyResult;
                     assert.equal(name, clearanceName);
                     return overrides.clearanceResult || { data: true };
                 } };
@@ -103,6 +107,11 @@ function makeFixture(overrides = {}) {
             if (overrides.guestThrows) throw new Error('raw guest source error');
             return 'guestOfficial' in overrides ? overrides.guestOfficial : officialGuest;
         },
+        readClassSetup: async (id, { signal }) => {
+            assert.ok(signal instanceof AbortSignal);
+            calls.push(['RankedIn classes', id]);
+            return overrides.setupEvidence;
+        },
     });
     return { handler, calls };
 }
@@ -121,6 +130,91 @@ function confirm(handler, token = reviewToken, rosterToken) {
 function reviewRoster(handler, token = tokenFor()) {
     return submit(handler, { action: 'roster', eventId, providerId: '10', p_classes: [], sessionId: 'forged' }, token);
 }
+
+const setupClasses = [{ classId: '801', name: 'Open doubles' }, { classId: '802', name: 'Mixed doubles' }];
+const setupEvidence = { state: 'ready', reason: null, providerId, checkedAt, classes: setupClasses };
+const setupScope = { p_event: eventId, p_actor: operatorId, p_session_id: sessionId,
+    p_expected_provider_id: providerId, p_checked_at: checkedAt, p_classes: setupClasses };
+const setupRequest = { action: 'division_setup_review', eventId };
+const setupConfirmation = { action: 'division_setup_confirm', eventId, reviewToken, classIds: ['801'] };
+const setupDivision = '10000000-0000-4000-8000-000000000080';
+
+test('division setup rejects forged provider evidence and checks event authority before RankedIn', async () => {
+    const { handler, calls } = makeFixture({ rosterSourceResult: { error: { code: '42501' } } });
+    assert.equal((await submit(handler, setupRequest, '')).status, 401);
+    for (const invalid of [
+        { ...setupRequest, providerId },
+        { ...setupConfirmation, classIds: [] },
+        { ...setupConfirmation, classIds: ['801', '801'] },
+        { ...setupConfirmation, classIds: [801] },
+        { ...setupConfirmation, divisionId: setupDivision },
+        { ...setupConfirmation, reviewToken: 'b'.repeat(63) },
+    ]) assert.equal((await submit(handler, invalid)).status, 400);
+    assert.deepEqual(calls, []);
+    assert.equal((await submit(handler, setupRequest)).status, 403);
+    assert.deepEqual(calls, [['auth'], [rosterSourceName, { p_event: eventId }]]);
+});
+
+test('division setup projects the verified classes and refreshes their source before applying the exact selection', async () => {
+    const classes = [
+        { ...setupClasses[0], status: 'create', divisionId: null, divisionName: null, reason: null },
+        { ...setupClasses[1], status: 'blocked', divisionId: null, divisionName: null, reason: 'Multiple 4M divisions have this name.' },
+    ];
+    const fixture = makeFixture({
+        setupEvidence: { ...setupEvidence, classes: setupClasses.map(row => ({ ...row, ignored: 'private' })) },
+        setupReviewResult: { data: { eventId, providerId, reviewToken, classes: classes.map(row => ({ ...row, ignored: 'private' })) } },
+        setupApplyResult: { data: { eventId, providerId, saved: [{ classId: '801', action: 'create',
+            divisionId: setupDivision, divisionName: 'Open doubles', ignored: 'private' }], remaining: 0 } },
+    });
+    const review = await submit(fixture.handler, setupRequest);
+    assert.equal(review.status, 200);
+    assert.deepEqual(await review.json(), { eventId, providerId, state: 'ready', checkedAt, reviewToken, classes });
+    assert.deepEqual(fixture.calls, [['auth'], [rosterSourceName, { p_event: eventId }], ['RankedIn classes', providerId],
+        ['service client'], [setupReviewName, setupScope]]);
+
+    fixture.calls.length = 0;
+    const confirmation = await submit(fixture.handler, setupConfirmation);
+    assert.equal(confirmation.status, 200);
+    assert.deepEqual(await confirmation.json(), { eventId, providerId, state: 'complete', remaining: 0,
+        saved: [{ classId: '801', action: 'create', divisionId: setupDivision, divisionName: 'Open doubles' }] });
+    assert.deepEqual(fixture.calls, [['auth'], [rosterSourceName, { p_event: eventId }], ['RankedIn classes', providerId],
+        ['service client'], [setupApplyName, { ...setupScope, p_review_token: reviewToken, p_selected_class_ids: ['801'] }]]);
+});
+
+test('division setup never applies when RankedIn has published play or removed a selected class', async () => {
+    for (const reason of ['source_canceled', 'draw_published', 'schedule_exists', 'results_exist']) {
+        const fixture = makeFixture({ setupEvidence: { state: 'blocked', reason, checkedAt, providerId } });
+        const response = await submit(fixture.handler, setupConfirmation);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { eventId, providerId, state: 'blocked', reason, checkedAt });
+        assert.ok(!fixture.calls.some(([name]) => name === 'service client'));
+    }
+    const missing = makeFixture({ setupEvidence: { ...setupEvidence, classes: [setupClasses[1]] } });
+    assert.equal((await submit(missing.handler, setupConfirmation)).status, 409);
+    assert.ok(!missing.calls.some(([name]) => name === 'service client'));
+
+    const duplicate = makeFixture({ setupEvidence: { ...setupEvidence, classes: [setupClasses[0], setupClasses[0]] } });
+    const response = await submit(duplicate.handler, setupConfirmation);
+    assert.equal((await response.json()).reason, 'evidence_incomplete');
+    assert.ok(!duplicate.calls.some(([name]) => name === 'service client'));
+});
+
+test('division setup rejects changed database evidence or a receipt for an unselected division', async () => {
+    const blocked = makeFixture({ setupEvidence, setupReviewResult: { error: { code: '40001',
+        hint: 'division_setup_ineligible', message: 'private diagnostic' } } });
+    const response = await submit(blocked.handler, setupRequest);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { eventId, providerId, state: 'blocked', reason: 'event_ineligible', checkedAt });
+
+    const stale = makeFixture({ setupEvidence, setupApplyResult: { error: { code: '40001' } } });
+    const confirmation = await submit(stale.handler, setupConfirmation);
+    assert.equal(confirmation.status, 409);
+    assert.deepEqual(await confirmation.json(), { code: 'review_changed' });
+
+    const foreign = makeFixture({ setupEvidence, setupApplyResult: { data: { eventId, providerId, remaining: 0,
+        saved: [{ classId: '802', action: 'link', divisionId: setupDivision, divisionName: 'Mixed doubles' }] } } });
+    assert.equal((await submit(foreign.handler, setupConfirmation)).status, 503);
+});
 
 test('protocol rejects unsigned, malformed, oversized and anonymous requests before any evidence checks', async () => {
     const { handler, calls } = makeFixture();

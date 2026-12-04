@@ -11,6 +11,10 @@ const initialRosterToken = 'a'.repeat(64);
 const refreshedRosterToken = 'b'.repeat(64);
 const exportDigest = 'e'.repeat(64);
 const transferToken = 'c'.repeat(64);
+const divisionSetupToken = 'f'.repeat(64);
+const setupDivisionName = 'LadiesChallengersAdvancedIndicativeWithAnUnbrokenSourceClassNameForThePhoneWidthFixture';
+const linkedSetupDivision = '10000000-0000-4000-8000-000000000181';
+const createdSetupDivision = '10000000-0000-4000-8000-000000000182';
 const rosterExport = { classes: [{ name: 'Open Doubles', players: ['R000000001', 'F000000002'] }] };
 const exportCsv = 'Id,SPIN,Name,Class,TeamId,TeamName,EntryDate,EntryInfo,PaymentDate,PaymentInfo\n'
   + 'R000000001,,Fixture Name,Open Doubles,1,Fixture team,2099-09-01,,,Private ledger\n'
@@ -38,6 +42,13 @@ const fixture = `
   if(externalSignup)match.is_manual=false;
   if(window.mode==='unlinked')Object.assign(match,{rankedin_id:null,rankedin_url:null});
   let committed = null;
+  const savedDivisions = [];
+  const divisionPlan = [
+    {classId:'8001',name:'Open Doubles',status:'link',divisionId:'${linkedSetupDivision}',divisionName:'Open Doubles',reason:null},
+    {classId:'8002',name:'${setupDivisionName}',status:'create',divisionId:null,divisionName:null,reason:null},
+    {classId:'8003',name:'Masters Doubles',status:'mapped',divisionId:'10000000-0000-4000-8000-000000000183',divisionName:'4M Masters Doubles',reason:null},
+    {classId:'8004',name:'Mixed Doubles',status:'blocked',divisionId:null,divisionName:null,reason:'Multiple 4M divisions have this name.'},
+  ];
   let guestLinked = window.mode==='saved-guest';
   const guestReview = () => ({eventId:'101',providerId:'${providerId}',classId:'7001',entryId:'151',state:guestLinked?'linked':'ready',reason:null,
     decisionId:guestLinked?'10000000-0000-4000-8000-000000000154':null,
@@ -72,7 +83,7 @@ const fixture = `
   const client = {
     auth: { getUser:async()=>({data:{user}}) },
     from(table) {
-      let selected=table==='calendar'?rows:[];
+      let selected=table==='calendar'?rows:table==='tournament_divisions'?savedDivisions:[];
       let range;
       const query={select(){return query;},order(){return query;},eq(key,value){selected=selected.filter(row=>row[key]===value);return query;},
         in(key,values){selected=selected.filter(row=>values.includes(row[key]));return query;},range(a,b){range=[a,b];return query;},abortSignal(){return query;},
@@ -121,6 +132,25 @@ const fixture = `
         }else if(body.action==='guest_revoke')guestLinked=false;
         else throw Error('Unexpected guest action '+body.action);
         return {data:guestReview()};
+      }
+      if(body.action==='division_setup_review'||body.action==='division_setup_confirm'){
+        const base={eventId:'101',providerId:window.foreignDivisionSetup?'7620':'${providerId}',checkedAt:'2026-12-03T06:00:00Z'};
+        if(window.divisionSetupBlocked)return {data:{...base,state:'blocked',reason:window.divisionSetupBlocked}};
+        const classes=divisionPlan.map(row=>{
+          const saved=savedDivisions.find(saved=>saved.classId===row.classId);
+          return saved?{...row,status:'mapped',divisionId:saved.id,divisionName:saved.name}:row;
+        });
+        if(body.action==='division_setup_review')return {data:{...base,state:'ready',reviewToken:'${divisionSetupToken}',classes}};
+        if(body.reviewToken!=='${divisionSetupToken}')throw Error('Division setup lost its exact review');
+        if(window.divisionSetupStale)return {error:{context:{status:409}}};
+        const saved=classes.filter(row=>body.classIds.includes(row.classId)).map(row=>({classId:row.classId,action:row.status,
+          divisionId:row.divisionId||'${createdSetupDivision}',divisionName:row.divisionName||row.name}));
+        if(window.foreignDivisionReceipt)saved[0].divisionId='10000000-0000-4000-8000-000000000184';
+        else {
+          await new Promise(resolve=>{window.finishDivisionSetup=resolve;});
+          saved.forEach(row=>savedDivisions.push({id:row.divisionId,event_id:101,name:row.divisionName,classId:row.classId}));
+        }
+        return {data:{...base,state:'complete',saved,remaining:classes.filter(row=>['create','link'].includes(row.status)).length-saved.length}};
       }
       if(body.action==='transfer_review'||body.action==='transfer_confirm'){
         if(window.mode==='transfer-export' && JSON.stringify(body.rosterExport)!==JSON.stringify(expectedExport))throw Error('Pair transfer lost its reviewed export');
@@ -202,6 +232,8 @@ const reviewCall = 'edge-review';
 const confirmCall = 'edge-confirm';
 const transferReviewCall = 'edge-transfer_review';
 const transferConfirmCall = 'edge-transfer_confirm';
+const divisionReviewCall = 'edge-division_setup_review';
+const divisionConfirmCall = 'edge-division_setup_confirm';
 const historyCall = 'review_admin_event_competition_handover';
 const uploadSelector = '.cw-roster-export input[type=file]';
 const attestationSelector = '.cw-roster-export input[type=checkbox]';
@@ -632,13 +664,86 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
     assert.deepEqual(await calls(page, confirmCall), Array(3).fill({ action: 'confirm', eventId: '101', reviewToken }));
   }));
 
+  await t.test('prepares selected exact divisions on a phone before external signup closes', () => withPage('imported', 320, async page => {
+    await click(page, 'Prepare 4M divisions');
+    await wait(page, '.cw-division-setup-row', setupDivisionName);
+    const form = '.cw-division-setup';
+    const submit = `${form} button[type=submit]`;
+    const confirmSelection = '.cw-division-setup-attestation input';
+    assert.equal(await page.$eval(`${form} .cw-division-setup-source a`, anchor => anchor.href), providerUrl);
+    assert.equal(await page.$eval(form, node => node.scrollWidth <= node.clientWidth), true);
+    assert.deepEqual(await page.$$eval(`${form} .ap-status`, nodes => nodes.map(node => node.textContent)),
+      ['Link division', 'Create division', 'Linked', 'Needs review']);
+    await wait(page, '.cw-division-setup-row', 'Multiple 4M divisions have this name.');
+    assert.equal(await page.$eval(submit, button => button.disabled), true);
+    assert.deepEqual(await calls(page, divisionConfirmCall), []);
+    await page.click(confirmSelection);
+    await page.click('.cw-division-setup-row:nth-child(2) input');
+    assert.equal(await page.$eval(confirmSelection, checkbox => checkbox.checked), false);
+    assert.equal(await page.$eval(submit, button => button.disabled), true);
+    await page.click('.cw-division-setup-row:nth-child(2) input');
+    await page.click(confirmSelection);
+    await click(page, 'Prepare 2 divisions');
+    await page.waitForFunction(() => typeof window.finishDivisionSetup === 'function');
+    assert.equal(await page.$eval(`${form} button[aria-label="Close division setup"]`, button => button.disabled), true);
+    assert.equal(await page.$eval(submit, button => button.disabled), true);
+    await page.evaluate(() => window.finishDivisionSetup());
+    await wait(page, `${form} [role=status]`, '2 divisions prepared.');
+    await wait(page, `${form} [role=status]`, '1 class still needs review.');
+    await click(page, 'Done');
+    await click(page, 'Divisions');
+    await wait(page, '.cw-record-body summary', setupDivisionName);
+    await click(page, 'Source');
+    await click(page, 'Review move to 4M');
+    await wait(page, '.ap-payment-dialog', 'Sign-in is still open in RankedIn.');
+    assert.deepEqual(await calls(page, divisionReviewCall), [{ action: 'division_setup_review', eventId: '101' }]);
+    assert.deepEqual(await calls(page, divisionConfirmCall), [{ action: 'division_setup_confirm', eventId: '101',
+      reviewToken: divisionSetupToken, classIds: ['8001', '8002'] }]);
+    assert.deepEqual(await calls(page, confirmCall), []);
+  }));
+
+  await t.test('division setup blocks activity, foreign data, stale plans and mismatched saved links', () => withPage('admin', 390, async page => {
+    const form = '.cw-division-setup';
+    const submit = `${form} button[type=submit]`;
+    await page.evaluate(() => { window.divisionSetupBlocked = 'schedule_exists'; });
+    await click(page, 'Prepare 4M divisions');
+    await wait(page, `${form} [role=status]`, 'already has matches or court times');
+    assert.equal(await page.$(submit), null);
+    await page.evaluate(() => { window.divisionSetupBlocked = false; window.foreignDivisionSetup = true; });
+    await click(page, 'Review again');
+    await wait(page, `${form} [role=alert]`, 'could not verify the division setup for this exact tournament');
+    assert.equal(await page.$(submit), null);
+    await page.evaluate(() => { window.foreignDivisionSetup = false; window.divisionSetupStale = true; });
+    await click(page, 'Review again');
+    await page.waitForSelector(`${form} .cw-division-setup-row`);
+    await page.click('.cw-division-setup-attestation input');
+    await click(page, 'Prepare 2 divisions');
+    await wait(page, `${form} [role=alert]`, 'The RankedIn classes or 4M divisions changed after review.');
+    assert.equal(await page.$eval(submit, button => button.disabled), true);
+    await click(page, 'Back to source');
+    await page.evaluate(() => { window.divisionSetupStale = false; window.foreignDivisionReceipt = true; });
+    await click(page, 'Prepare 4M divisions');
+    await page.waitForSelector(`${form} .cw-division-setup-row`);
+    await page.click('.cw-division-setup-row:nth-child(2) input');
+    await page.click('.cw-division-setup-attestation input');
+    await click(page, 'Prepare 1 division');
+    await wait(page, `${form} [role=alert]`, 'could not verify the division setup for this exact tournament');
+    assert.deepEqual(await calls(page, divisionConfirmCall), [
+      { action: 'division_setup_confirm', eventId: '101', reviewToken: divisionSetupToken, classIds: ['8001', '8002'] },
+      { action: 'division_setup_confirm', eventId: '101', reviewToken: divisionSetupToken, classIds: ['8001'] },
+    ]);
+  }));
+
   await t.test('calendar-only shapes and restricted workspaces expose no handover action', async () => {
     for (const mode of ['tenant', 'weekly', 'quick', 'league']) await withPage(mode, 1280, async page => {
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')]
         .some(button => button.textContent.trim() === 'Review move to 4M')), false);
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')]
         .some(button => button.textContent.trim() === 'Compare RankedIn roster')), false);
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cw-record-body button')]
+        .some(button => button.textContent.trim() === 'Prepare 4M divisions')), false);
       assert.deepEqual(await calls(page, reviewCall), []);
+      assert.deepEqual(await calls(page, divisionReviewCall), []);
     });
     await withPage('unlinked', 1280, async page => {
       await page.waitForFunction(method => window.calls.some(([name]) => name === method), {}, historyCall);

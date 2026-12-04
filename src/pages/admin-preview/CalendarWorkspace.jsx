@@ -28,6 +28,7 @@ import CalendarImportedDetailsDialog from './CalendarImportedDetailsDialog.jsx';
 import EventMigrationReview from './EventMigrationReview.jsx';
 import PlayerHistoryReview from './PlayerHistoryReview.jsx';
 import CalendarCompetitionHandover, { CalendarCompetitionHistory } from './CalendarCompetitionHandover.jsx';
+import CalendarRankedinDivisionSetup from './CalendarRankedinDivisionSetup.jsx';
 import { canReviewCompetitionHandover, hasTournamentHandoverSource } from './calendarCompetitionHandover.js';
 import RosterReconciliationDialog from './RosterReconciliationDialog.jsx';
 import { canReviewRankedinRoster } from './calendarRosterReconciliation.js';
@@ -146,6 +147,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
         {canReadHandoverHistory && <CalendarCompetitionHistory client={client} event={event} session={session} scopeId={scopeId} />}
         <div className="cw-actions">
           {canReviewHandover && <button type="button" className="ap-primary" disabled={refreshing} onClick={() => setSourceReview('handover')}>Review move to 4M</button>}
+          {canReviewHandover && <button type="button" className="ap-secondary" disabled={refreshing} onClick={() => setSourceReview('divisions')}>Prepare 4M divisions</button>}
           {canCompareRoster && <button type="button" className="ap-secondary" disabled={refreshing} onClick={() => setSourceReview('roster')}>Compare RankedIn roster</button>}
           {canManageRecords && activeRankedinId && <button type="button" className="ap-secondary" disabled={refreshing} onClick={() => onAction('sync-source', event)}>Refresh RankedIn cache</button>}
         </div>
@@ -165,6 +167,15 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
     onClose={({ refresh }) => {
       setSourceReview(null);
       if (refresh) onHandoverRefresh();
+    }} />}
+  {sourceReview === 'divisions' && canReviewHandover && <CalendarRankedinDivisionSetup client={client} event={event} session={session} scopeId={scopeId}
+    onClose={({ refresh }) => {
+      setSourceReview(null);
+      if (refresh) {
+        setError('');
+        setRetry(value => value + 1);
+        onHandoverRefresh();
+      }
     }} />}
   {sourceReview === 'roster' && canCompareRoster && <RosterReconciliationDialog key={`${event.id}:${activeRankedinId}:${session?.user?.id}:${scopeId}`}
     client={client} event={event} session={session} scopeId={scopeId} eventManagerHref={eventManagerHref}

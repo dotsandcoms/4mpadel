@@ -7,6 +7,7 @@ const maxIdentityRows = 16;
 const maxGuestProfiles = 48;
 const requestConcurrency = 4;
 const checkTimeoutMs = 16_000;
+const classSetupTimeoutMs = 22_000;
 const identityTimeoutMs = 7_000;
 const rosterCountKeys = ['TotalCount', 'totalCount'];
 
@@ -112,9 +113,9 @@ async function readJson(fetcher, route, parameters, signal) {
   }
 }
 
-async function withRankedinSource(fetcher, signal, read) {
+async function withRankedinSource(fetcher, signal, read, timeoutMs = checkTimeoutMs) {
   const controller = new AbortController();
-  const deadline = AbortSignal.timeout(checkTimeoutMs);
+  const deadline = AbortSignal.timeout(timeoutMs);
   const requestSignal = AbortSignal.any(signal ? [deadline, controller.signal, signal] : [deadline, controller.signal]);
   try {
     const result = await read((route, parameters) => readJson(fetcher, route, parameters, requestSignal));
@@ -185,18 +186,28 @@ function reportedPeople(summary) {
   return people;
 }
 
-async function readMetadata(get, providerId, allowRegisteredRoster, matchExportNames) {
-  const { summary, standings } = await readTournamentContext(get, providerId);
+function prePlayStart(summary, standings) {
   if (flag(standings.IsFinished)) block('results_exist');
   if (flag(standings.IsActive)) block('source_started');
   const start = sourceDate(summary.StartDate);
   if (start <= Date.now()) block('source_started');
-  const people = reportedPeople(summary);
-  if (people > 0 && allowRegisteredRoster !== true) block('external_entries');
-  const divisions = rosterScope(summary, standings, matchExportNames);
+  return start;
+}
+
+function resultRankingScope(summary, standings, divisions) {
   const rankings = identifiedRows(standings.Rankings, maxResultFeeds);
   sameScope(rankings, identifiedRows(summary.Rankings, maxResultFeeds));
   if (divisions.size * Math.max(1, rankings.size) > maxResultFeeds) incomplete();
+  return rankings;
+}
+
+async function readMetadata(get, providerId, allowRegisteredRoster, matchExportNames) {
+  const { summary, standings } = await readTournamentContext(get, providerId);
+  const start = prePlayStart(summary, standings);
+  const people = reportedPeople(summary);
+  if (people > 0 && allowRegisteredRoster !== true) block('external_entries');
+  const divisions = rosterScope(summary, standings, matchExportNames);
+  const rankings = resultRankingScope(summary, standings, divisions);
   return { divisions, rankings, start, people, registrationState: summary.EventState };
 }
 
@@ -263,8 +274,11 @@ async function checkResultFeeds(get, providerId, divisions, rankings, { emptyRos
   }
 }
 
-async function checkRosterClassScope(get, providerId, divisions, matchExportNames) {
-  const rosterClasses = identifiedRows(await get('GetPlayersTabAsync', { id: providerId, language: 'en' }), maxDivisions);
+async function readRosterClasses(get, providerId) {
+  return identifiedRows(await get('GetPlayersTabAsync', { id: providerId, language: 'en' }), maxDivisions);
+}
+
+function verifyRosterClassScope(rosterClasses, providerId, divisions, matchExportNames) {
   sameScope(divisions, rosterClasses);
   for (const [classId, division] of divisions) {
     verifyScope(division, providerId, classId);
@@ -272,6 +286,91 @@ async function checkRosterClassScope(get, providerId, divisions, matchExportName
     if (matchExportNames && rosterClassName(division.Name) !== rosterClassName(rosterClasses.get(classId).Name)) {
       block('export_mismatch');
     }
+  }
+}
+
+async function checkRosterClassScope(get, providerId, divisions, matchExportNames) {
+  verifyRosterClassScope(await readRosterClasses(get, providerId), providerId, divisions, matchExportNames);
+}
+
+async function readClassSetupRules(get) {
+  const catalog = record(await get('../nomenclature/GetLayoutNomenclatures', {}));
+  const states = ['Upcoming', 'Canceled', 'Active', 'Finished', 'SignupClosed', 'GeneratingMatches', 'MatchesGenerated'];
+  const stateName = new Map(states.map(name => [catalog.EventStates?.[name], name]));
+  const doubles = catalog.ParticipantType?.Doubles;
+  if (!Number.isSafeInteger(doubles) || doubles < 1 || catalog.ParticipantTypeDescriptions?.[doubles]?.name !== 'Doubles'
+      || stateName.size !== states.length || [...stateName].some(([id, name]) =>
+        !Number.isSafeInteger(id) || id < 1 || catalog.EventStatesReversed?.[id] !== name)) incomplete();
+  const participantTypes = new Set(Object.values(catalog.ParticipantType).filter(type => Number.isSafeInteger(type) && type > 0));
+  return { stateName, doubles, participantTypes };
+}
+
+async function readClassSetupSnapshot(get, providerId, rulesPromise) {
+  const [{ summary, standings }, rosterClasses, rules] = await Promise.all([
+    readTournamentContext(get, providerId),
+    readRosterClasses(get, providerId),
+    rulesPromise,
+  ]);
+  const start = prePlayStart(summary, standings);
+  const state = rules.stateName.get(summary.EventState);
+  if (state === 'Canceled') block('source_canceled');
+  if (state === 'Active') block('source_started');
+  if (state === 'Finished') block('results_exist');
+  if (!state) incomplete();
+  const divisions = rosterScope(summary, standings);
+  const rankings = resultRankingScope(summary, standings, divisions);
+  const infoClasses = identifiedRows(summary.Classes, maxDivisions);
+  verifyRosterClassScope(rosterClasses, providerId, divisions, false);
+  const names = new Map();
+  for (const [id, division] of divisions) {
+    const info = infoClasses.get(id);
+    const roster = rosterClasses.get(id);
+    verifyScope(info, providerId, id);
+    const type = division.ParticipantsType;
+    const otherTypes = [info.ParticipantsType, info.ParticipantType, division.ParticipantType, roster.ParticipantsType, roster.ParticipantType];
+    const name = rosterClassName(division.Name);
+    if (!rules.participantTypes.has(type) || otherTypes.some(value => value != null && value !== type)
+        || !name || rosterClassName(info.Name) !== name || rosterClassName(roster.Name) !== name) incomplete();
+    if (type !== rules.doubles) block('unsupported_class_type');
+    names.set(id, name);
+  }
+  return { divisions, rankings, start, state, names };
+}
+
+async function checkClassSetupPublication(get, providerId, snapshot) {
+  if (snapshot.state === 'GeneratingMatches' || snapshot.state === 'MatchesGenerated') {
+    await readPublicationState(get, providerId, snapshot.divisions);
+    block('draw_exists');
+  }
+  const checks = await Promise.allSettled([
+    readPublicationState(get, providerId, snapshot.divisions),
+    checkResultFeeds(get, providerId, snapshot.divisions, snapshot.rankings, { emptyRoster: false }),
+  ]);
+  for (const check of checks) {
+    if (check.status === 'rejected') throw check.reason;
+  }
+}
+
+/** Read the exact pre-play doubles classes without checking participant records or requiring signup closure. */
+export async function readRankedinClassSetupEvidence(providerId, { fetcher = fetch, signal } = {}) {
+  const receipt = (state, reason, id = providerId) => ({ providerId: id, checkedAt: new Date().toISOString(), state, reason });
+  if (typeof providerId !== 'string' || !exactId(providerId)) return receipt('unavailable', 'identity_unverified', null);
+  try {
+    const classes = await withRankedinSource(fetcher, signal, async get => {
+      const rules = readClassSetupRules(get);
+      const first = await readClassSetupSnapshot(get, providerId, rules);
+      await checkClassSetupPublication(get, providerId, first);
+      const final = await readClassSetupSnapshot(get, providerId, rules);
+      sameScope(first.names, final.names);
+      sameScope(first.rankings, final.rankings);
+      if (first.start !== final.start || [...first.names].some(([id, name]) => final.names.get(id) !== name)) incomplete();
+      await checkClassSetupPublication(get, providerId, final);
+      if (final.start <= Date.now()) block('source_started');
+      return [...final.names].map(([classId, name]) => ({ classId, name }));
+    }, classSetupTimeoutMs);
+    return { ...receipt('ready', null), classes };
+  } catch (error) {
+    return error instanceof EvidenceIssue ? receipt(error.state, error.reason) : receipt('unavailable', 'source_unavailable');
   }
 }
 

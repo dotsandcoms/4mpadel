@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readRankedinHandoverEvidence, readRankedinHandoverGuestEvidence } from '../supabase/functions/event-competition-handover/provider.mjs';
+import {
+  readRankedinClassSetupEvidence, readRankedinHandoverEvidence, readRankedinHandoverGuestEvidence,
+} from '../supabase/functions/event-competition-handover/provider.mjs';
 
 const providerId = '76918';
 const classIds = ['183267', '183268'];
@@ -21,8 +23,12 @@ const fixtures = {
   GetPlayersForClassAsync: { ParticipantType: 4, Participants: [], Teams: [], HasRating: false,
     HasNotConfirmedParticipants: false, HasInvalidLicenseParticipants: false },
   GetResultsAsync: { CanEdit: false, RatingId: null, AgeGroup: 0, Data: [], StartDate: '0001-01-01T00:00:00' },
-  GetLayoutNomenclatures: { EventStates: { Upcoming: 1, SignupClosed: 5 },
-    EventStatesReversed: { 1: 'Upcoming', 5: 'SignupClosed' } },
+  GetLayoutNomenclatures: {
+    EventStates: { Upcoming: 1, Canceled: 2, Active: 3, Finished: 4, SignupClosed: 5, GeneratingMatches: 6, MatchesGenerated: 7 },
+    EventStatesReversed: { 1: 'Upcoming', 2: 'Canceled', 3: 'Active', 4: 'Finished', 5: 'SignupClosed', 6: 'GeneratingMatches', 7: 'MatchesGenerated' },
+    ParticipantType: { Player: 1, Team: 2, Club: 3, Doubles: 4 },
+    ParticipantTypeDescriptions: { 4: { name: 'Doubles' } },
+  },
   GetJoinTournamentAsync: { Id: Number(providerId), HasClasses: true, EventState: 5 },
 };
 
@@ -150,6 +156,88 @@ test('external cutover reports missing public Join or state catalog responses as
     const report = await readRankedinHandoverEvidence(providerId, { fetcher, requireClosedRegistration: true });
     assert.deepEqual(report, { providerId, state: 'unavailable', reason: 'registration_unverified', checkedAt: report.checkedAt });
   }
+});
+
+test('class setup verifies exact doubles labels before play with open or closed signup and no usable roster', async () => {
+  for (const registrationState of [1, 5]) {
+    const { fetcher, calls } = provider((route, _query, data) => {
+      if (route === 'GetInfoAsync') {
+        data.TournamentSidebarModel.EventState = registrationState;
+        delete data.TournamentSidebarModel.TotalUniquePersonsInTournament;
+      }
+      if (route === 'GetPlayersTabAsync') {
+        data.reverse();
+        Object.assign(data[0], { PrivateRoster: ['Synthetic player'], TotalCount: 12, HasMore: true });
+      }
+      return Response.json(data);
+    });
+    const report = await readRankedinClassSetupEvidence(providerId, { fetcher });
+    assert.deepEqual(report, { providerId, checkedAt: report.checkedAt, state: 'ready', reason: null,
+      classes: classIds.map((classId, i) => ({ classId, name: classNames[i] })) });
+    assert.equal(new Date(report.checkedAt).toISOString(), report.checkedAt);
+    assert.equal(calls.filter(([route]) => route === 'GetInfoAsync').length, 2);
+    assert.equal(calls.filter(([route]) => route === 'GetStandingsAsync').length, 2);
+    assert.equal(calls.filter(([route]) => route === 'GetPlayersTabAsync').length, 2);
+    assert.equal(calls.some(([route]) => ['GetJoinTournamentAsync', 'GetPlayersForClassAsync'].includes(route)), false);
+    const expectedResults = classIds.flatMap(classId => rankingIds.map(rankingId => [classId, rankingId]));
+    assert.deepEqual(calls.filter(([route]) => route === 'GetResultsAsync').map(([, query]) => [query.classId, query.rankingId]),
+      [...expectedResults, ...expectedResults]);
+  }
+});
+
+test('class setup blocks unsupported formats, unverified scope, stale evidence and competition in progress', async () => {
+  const cases = [
+    ['unavailable', 'evidence_incomplete', 'GetLayoutNomenclatures', data => { data.ParticipantType.Doubles = 3; }],
+    ['blocked', 'unsupported_class_type', 'GetStandingsAsync', data => { data.Classes[0].ParticipantsType = 1; }],
+    ['unavailable', 'evidence_incomplete', 'GetStandingsAsync', data => { data.Classes[0].ParticipantsType = 999; }],
+    ['unavailable', 'evidence_incomplete', 'GetStandingsAsync', data => { delete data.Classes[0].ParticipantsType; }],
+    ['unavailable', 'evidence_incomplete', 'GetPlayersTabAsync', data => { data[0].ParticipantType = 1; }],
+    ['unavailable', 'identity_unverified', 'GetInfoAsync', data => { data.TournamentSidebarModel.Classes[0].TournamentId = 1; }],
+    ['unavailable', 'evidence_incomplete', 'GetInfoAsync', data => { data.TournamentSidebarModel.Classes.pop(); }],
+    ['unavailable', 'evidence_incomplete', 'GetPlayersTabAsync', data => { data[0].Name = 'Another class'; }],
+    ['unavailable', 'evidence_incomplete', 'GetStandingsAsync', data => { data.Classes[0].Name = 'Unsafe\u0000name'; }],
+    ['blocked', 'source_canceled', 'GetInfoAsync', data => { data.TournamentSidebarModel.EventState = 2; }],
+    ['blocked', 'source_started', 'GetInfoAsync', data => { data.TournamentSidebarModel.EventState = 3; }],
+    ['blocked', 'source_started', 'GetInfoAsync', data => { data.TournamentSidebarModel.StartDate = '2000-01-01T00:00:00'; }],
+    ['blocked', 'results_exist', 'GetStandingsAsync', data => { data.IsFinished = true; }],
+    ['blocked', 'draw_exists', 'GetInfoAsync', data => { data.TournamentSidebarModel.EventState = 7; }],
+    ['blocked', 'draw_published', 'GetClassesAndDrawNamesAsync', data => { data[1].IsPublished = true; }],
+    ['blocked', 'draw_exists', 'GetClassesAndDrawNamesAsync', data => { data[1].TournamentDraws.push({ Id: 1 }); }],
+    ['blocked', 'schedule_exists', 'GetMatchesSectionAsync', data => { data.IsSchedulePublished = true; }],
+    ['blocked', 'results_exist', 'GetMatchesSectionAsync', data => {
+      data.Matches.push({ Id: 1, MatchResult: { IsPlayed: true } });
+    }],
+    ['blocked', 'results_exist', 'GetResultsAsync', data => { data.Data.push({ Standing: 1 }); }],
+  ];
+  for (const [state, reason, target, change] of cases) {
+    const { fetcher } = provider((route, _query, data) => {
+      if (route === target) change(data);
+      return Response.json(data);
+    });
+    const report = await readRankedinClassSetupEvidence(providerId, { fetcher });
+    assert.deepEqual(report, { providerId, checkedAt: report.checkedAt, state, reason }, target);
+  }
+});
+
+test('class setup rejects a provider class rename or newly published results detected on recheck', async () => {
+  const renamed = provider((route, _query, data, calls) => {
+    if (calls.filter(([name]) => name === route).length === 2) {
+      if (route === 'GetInfoAsync') data.TournamentSidebarModel.Classes[0].Name = 'Renamed class';
+      if (route === 'GetStandingsAsync') data.Classes[0].Name = 'Renamed class';
+      if (route === 'GetPlayersTabAsync') data[0].Name = 'Renamed class';
+    }
+    return Response.json(data);
+  });
+  const published = provider((route, _query, data, calls) => {
+    if (route === 'GetResultsAsync' && calls.filter(([name]) => name === route).length > classIds.length * rankingIds.length) {
+      data.Data.push({ Standing: 1 });
+    }
+    return Response.json(data);
+  });
+  const first = await readRankedinClassSetupEvidence(providerId, { fetcher: renamed.fetcher });
+  const second = await readRankedinClassSetupEvidence(providerId, { fetcher: published.fetcher });
+  assert.deepEqual(first, { providerId, checkedAt: first.checkedAt, state: 'unavailable', reason: 'evidence_incomplete' });
+  assert.deepEqual(second, { providerId, checkedAt: second.checkedAt, state: 'blocked', reason: 'results_exist' });
 });
 
 const scenarios = [

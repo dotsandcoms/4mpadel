@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.95.3';
 import { createCompetitionHandoverHandler } from './handler.mjs';
-import { readRankedinHandoverEvidence, readRankedinHandoverGuestEvidence, readRankedinHandoverRoster } from './provider.mjs';
+import { readRankedinClassSetupEvidence, readRankedinHandoverEvidence, readRankedinHandoverGuestEvidence, readRankedinHandoverRoster } from './provider.mjs';
 
 const publishableKeys = JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS') || '{}');
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}');
@@ -12,4 +12,5 @@ Deno.serve(createCompetitionHandoverHandler({
     readEvidence: readRankedinHandoverEvidence,
     readRoster: readRankedinHandoverRoster,
     readGuest: readRankedinHandoverGuestEvidence,
+    readClassSetup: readRankedinClassSetupEvidence,
 }));

@@ -32,6 +32,10 @@ const maxHandoverPairs = 4000;
 const maxRequestBytes = 2048;
 const maxExportRequestBytes = 160 * 1024;
 const transferActions = new Set(['transfer_review', 'transfer_confirm']);
+const divisionSetupActions = new Set(['division_setup_review', 'division_setup_confirm']);
+const divisionSetupStatuses = new Set(['mapped', 'create', 'link', 'blocked']);
+const divisionSetupSourceReasons = new Set(['source_started', 'results_exist', 'draw_published', 'draw_exists', 'schedule_exists',
+    'source_canceled', 'unsupported_class_type', 'identity_unverified', 'evidence_incomplete', 'source_unavailable']);
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const json = (status, value) => new Response(JSON.stringify(value), {
     status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
@@ -74,6 +78,15 @@ async function readRequest(request) {
     const value = await new Response(body).json().catch(() => null);
     if (typeof value?.action !== 'string' || !exactId(value.eventId)) return null;
     const { action, eventId, transferToken } = value;
+    if (divisionSetupActions.has(action)) {
+        if (size > maxRequestBytes) return null;
+        if (action === 'division_setup_review') return Object.keys(value).length === 2 ? { action, eventId } : null;
+        const { reviewToken, classIds } = value;
+        if (Object.keys(value).length !== 4 || !reviewHash(reviewToken) || !Array.isArray(classIds)
+            || !classIds.length || classIds.length > maxHandoverClasses || !classIds.every(exactId)
+            || new Set(classIds).size !== classIds.length) return null;
+        return { action, eventId, reviewToken, classIds };
+    }
     const isTransfer = transferActions.has(action);
     const transferKeys = action === 'transfer_confirm' ? ['action', 'eventId', 'transferToken', 'rosterExport']
         : ['action', 'eventId', 'rosterExport'];
@@ -306,6 +319,90 @@ async function handleRosterTransfer({ body, review, context, exportDigest, signa
     if (error) return rpcError(error);
     const response = confirmation ? transferReceipt(data, context) : transferPlan(data, sourceCheck, eventId, input);
     return response ? json(200, response) : unavailable();
+}
+
+const shortLabel = value => typeof value === 'string' && value.length <= 160
+    && value.trim().length > 0 && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value);
+
+function divisionSetupReview(data, classes, checkedAt, { eventId, providerId }) {
+    if (data?.eventId !== eventId || data.providerId !== providerId || !reviewHash(data.reviewToken)
+        || !Array.isArray(data.classes) || data.classes.length !== classes.length) return null;
+    const expected = new Map(classes.map(({ classId, name }) => [classId, name]));
+    const destinations = new Set();
+    const projected = [];
+    for (const row of data.classes) {
+        const { classId, name, status, divisionId, divisionName, reason } = row || {};
+        if (!expected.has(classId) || expected.get(classId) !== name || !divisionSetupStatuses.has(status)) return null;
+        expected.delete(classId);
+        if (status === 'mapped' || status === 'link') {
+            if (!uuid(divisionId) || destinations.has(divisionId) || !shortLabel(divisionName) || reason !== null) return null;
+            destinations.add(divisionId);
+        } else if (divisionId !== null || (divisionName !== null && divisionName !== name)
+            || (status === 'blocked' ? !shortLabel(reason) : reason !== null)) return null;
+        projected.push({ classId, name, status, divisionId, divisionName, reason });
+    }
+    return { eventId, providerId, state: 'ready', checkedAt, reviewToken: data.reviewToken, classes: projected };
+}
+
+function divisionSetupReceipt(data, classIds, classes, { eventId, providerId }) {
+    if (data?.eventId !== eventId || data.providerId !== providerId || !count(data.remaining)
+        || data.remaining + classIds.length > classes.length || !Array.isArray(data.saved) || data.saved.length !== classIds.length) return null;
+    const selected = new Set(classIds);
+    const destinations = new Set();
+    const saved = [];
+    for (const row of data.saved) {
+        const { classId, action, divisionId, divisionName } = row || {};
+        if (!selected.delete(classId) || !['create', 'link'].includes(action) || !uuid(divisionId)
+            || destinations.has(divisionId) || !shortLabel(divisionName)) return null;
+        destinations.add(divisionId);
+        saved.push({ classId, action, divisionId, divisionName });
+    }
+    return { eventId, providerId, state: 'complete', saved, remaining: data.remaining };
+}
+
+async function handleDivisionSetup({ actor, actorId, session, body, signal, readClassSetup, serviceClient }) {
+    const { eventId, reviewToken, classIds } = body;
+    const { data: source, error: sourceError } = await actor.rpc('review_admin_event_roster_source', { p_event: eventId });
+    if (sourceError) return rpcError(sourceError);
+    if (source?.eventId !== eventId || !exactId(source.providerId)) return unavailable();
+    const { providerId } = source;
+    const blocked = (reason, checkedAt = new Date().toISOString()) => json(200, { eventId, providerId, state: 'blocked', reason, checkedAt });
+
+    const evidence = await Promise.resolve().then(() => readClassSetup(providerId, { signal })).catch(() => null);
+    if (signal.aborted) return unavailable();
+    if (evidence?.providerId !== providerId || !timestamp(evidence.checkedAt)) return blocked('source_unavailable');
+    const { checkedAt, reason } = evidence;
+    if (evidence.state !== 'ready') {
+        return blocked(divisionSetupSourceReasons.has(reason) ? reason : 'source_unavailable', checkedAt);
+    }
+    const classes = [];
+    const seen = new Set();
+    if (reason !== null || !Array.isArray(evidence.classes) || !evidence.classes.length
+        || evidence.classes.length > maxHandoverClasses) return blocked('evidence_incomplete', checkedAt);
+    for (const row of evidence.classes) {
+        const { classId, name } = row || {};
+        if (!exactId(classId) || seen.has(classId) || !shortLabel(name)) return blocked('evidence_incomplete', checkedAt);
+        seen.add(classId);
+        classes.push({ classId, name });
+    }
+    if (classIds && classIds.some(id => !seen.has(id))) return changed();
+
+    const args = { p_event: eventId, p_actor: actorId, p_session_id: session,
+        p_expected_provider_id: providerId, p_checked_at: checkedAt, p_classes: classes };
+    const result = classIds
+        ? await serviceClient().rpc('apply_admin_event_rankedin_divisions', { ...args, p_review_token: reviewToken, p_selected_class_ids: classIds })
+        : await serviceClient().rpc('review_admin_event_rankedin_divisions', args);
+    if (result.error) {
+        if (result.error.code === '40001' && result.error.hint === 'division_setup_ineligible') {
+            return blocked('event_ineligible', checkedAt);
+        }
+        if (result.error.code === '22023') return invalidRequest();
+        return rpcError(result.error);
+    }
+    const scope = { eventId, providerId };
+    const data = classIds ? divisionSetupReceipt(result.data, classIds, classes, scope)
+        : divisionSetupReview(result.data, classes, checkedAt, scope);
+    return data ? json(200, data) : unavailable();
 }
 
 function rpcError(error, operation = 'handover') {
@@ -567,7 +664,7 @@ async function reviewGuest({ actor, actorId, session, body, signal, readGuest, s
     return review ? json(200, review) : guestUnavailable();
 }
 
-export function createCompetitionHandoverHandler({ createClient, url, key, serviceKey, readEvidence, readRoster, readGuest }) {
+export function createCompetitionHandoverHandler({ createClient, url, key, serviceKey, readEvidence, readRoster, readGuest, readClassSetup }) {
     return async request => {
         if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
         if (request.method !== 'POST') return json(405, { code: 'method_not_allowed' });
@@ -591,6 +688,9 @@ export function createCompetitionHandoverHandler({ createClient, url, key, servi
             const { eventId, action, reviewToken, rosterToken, rosterExport } = body;
             let service;
             const serviceClient = () => service ??= createClient(url, serviceKey, { auth: authOptions });
+            if (divisionSetupActions.has(action)) {
+                return await handleDivisionSetup({ actor, actorId, session, body, signal: request.signal, readClassSetup, serviceClient });
+            }
             if (action === 'roster') {
                 return await reviewRoster({ actor, actorId, session, eventId, signal: request.signal, readRoster, serviceClient })
                     .catch(rosterUnavailable);
