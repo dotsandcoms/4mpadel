@@ -566,13 +566,17 @@ test('draw details show no write entry point for Event Manager without host or d
   assert.equal(await page.$('[role="dialog"] .ap-primary'), null);
 });
 
-test('Event Manager opens Calendar and setup only for accounts with Calendar access', async t => {
+test('Event Manager limits Calendar setup and removal to accounts with Calendar authority', async t => {
+  const removal = 'button[aria-label="Remove North open from Event Manager"]';
   const coAdmin = await open(t, '/admin-preview/events', 'event-co-admin');
   await heading(coAdmin, 'Event manager');
+  await coAdmin.waitForSelector('button[aria-label="Open North open"]');
   assert.equal(await coAdmin.$$eval('.em-workspace header button', buttons => buttons.some(button => button.textContent.trim() === 'Calendar & setup')), false);
+  assert.equal(await coAdmin.$(removal), null);
 
   const operator = await open(t, '/admin-preview/events');
   await heading(operator, 'Event manager');
+  await operator.waitForSelector(removal);
   await clickText(operator, '.em-workspace header button', 'Calendar & setup');
   await route(operator, '/admin-preview/calendar');
 });

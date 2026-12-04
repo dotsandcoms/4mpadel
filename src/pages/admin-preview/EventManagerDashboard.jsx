@@ -1,6 +1,6 @@
 import SearchableDropdown from "../../components/SearchableDropdown";
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, CalendarDays, ChevronRight, Search, Layers, Radio, CircleCheck, Check, RefreshCw } from 'lucide-react';
+import { ArrowRight, CalendarDays, ChevronRight, Search, Layers, Radio, CircleCheck, Check, RefreshCw, MinusCircle } from 'lucide-react';
 import { AnimatedCount } from './PlayersWorkspace';
 import { dateLabel } from './playersData';
 import { tierTone } from './calendarData';
@@ -11,10 +11,11 @@ import { loadEventSnapshots } from './eventSnapshots';
 import { loadManagedEventCompletions, managedEventStage } from './eventManagementCompletion.js';
 import { bulkImportedRosterEvents } from './importedParticipantBulkSync.js';
 import ImportedParticipantBulkSyncDialog from './ImportedParticipantBulkSyncDialog.jsx';
+import CalendarRecordAction from './CalendarRecordAction.jsx';
 
 const Badge = ({ tone = 'neutral', children }) => <span className={`ap-status ap-status--${tone}`}>{children}</span>;
 export default function EventManagerDashboard({ events, registrations, go, canOpenCalendar = false, canReadSnapshots = false, client = supabase,
-  session, scopeId = 'all', canBulkSyncRankedin = false, showBronzeEvents, onShowBronzeEvents, onRefresh }) {
+  session, scopeId = 'all', canBulkSyncRankedin = false, canRemoveEvents = false, showBronzeEvents, onShowBronzeEvents, onRefresh }) {
   const [query, setQuery] = useState('');
   const [phase, setPhase] = useState('Upcoming');
   const [localBronze, setLocalBronze] = useState(false);
@@ -24,6 +25,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
   const [snapshotState, setSnapshotState] = useState({ key: '', data: {}, error: null });
   const [retry, setRetry] = useState(0);
   const [bulk, setBulk] = useState(null);
+  const [removal, setRemoval] = useState(null);
   const [completionState, setCompletionState] = useState({ loading: true, map: new Map() });
   const listedEvents = useMemo(() => canReadSnapshots ? events.filter(event => eventManagerListed(event, showBronze)) : events, [canReadSnapshots, events, showBronze]);
   useEffect(() => {
@@ -48,8 +50,10 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     && [event.event_name, event.venue, event.city, event.organisations?.name, event.organiser_name].some(value => String(value || '').toLowerCase().includes(query.toLowerCase())))
     .sort(compareEventDates);
   const canSyncRosters = canBulkSyncRankedin && scopeId === 'all' && Boolean(session?.user?.id);
+  const canRemove = canRemoveEvents && canReadSnapshots && scopeId === 'all' && Boolean(session?.user?.id);
   const bulkEvents = canSyncRosters ? bulkImportedRosterEvents(filtered) : [];
   const bulkOpen = canSyncRosters && bulk && bulk.client === client && bulk.userId === session?.user?.id;
+  const removalOpen = canRemove && removal && removal.client === client && removal.userId === session.user.id;
   const pages = Math.max(1, Math.ceil(filtered.length / 50));
   const current = Math.min(page, pages);
   const pageEvents = filtered.slice((current - 1) * 50, current * 50);
@@ -88,11 +92,20 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
         <td><b>{snapshot ? snapshot.entries : canReadSnapshots ? pending : entries.get(String(event.id)) || 0}</b>{snapshot && <small><span className="em-paid">{snapshot.paid} paid</span> · <span className="em-comped">{snapshot.comped} comped</span></small>}</td>
         <td>{snapshot ? <><b className="em-money">{money(snapshot.collected)} / {money(snapshot.billed)}</b><small className={snapshot.outstanding > 0 ? 'em-outstanding' : ''}>{money(snapshot.outstanding)} outstanding</small></> : <small>{pending}</small>}</td>
         <td>{snapshot ? snapshot.entries ? <div className="em-licences"><span className="em-full"><b>{snapshot.full}</b><small>Full</small></span><span className="em-temp"><b>{snapshot.temp}</b><small>Temp</small></span><span className="em-none"><b>{snapshot.none}</b><small>None</small></span></div> : <small>No players</small> : <small>{pending}</small>}</td>
-        <td><Badge tone={window.tone}>{window.label}</Badge></td><td><Badge tone={status === 'In progress' ? 'positive' : status === 'Cancelled' ? 'danger' : status === 'Upcoming' ? 'info' : 'neutral'}>{completionState.loading ? 'Loading status…' : completionState.error ? 'Status unavailable' : status}</Badge></td><td><button className="ap-icon-button" aria-label={`Open ${event.event_name || 'event'}`} onClick={() => go('event', { event })}><ChevronRight size={16} /></button></td>
+        <td><Badge tone={window.tone}>{window.label}</Badge></td><td><Badge tone={status === 'In progress' ? 'positive' : status === 'Cancelled' ? 'danger' : status === 'Upcoming' ? 'info' : 'neutral'}>{completionState.loading ? 'Loading status…' : completionState.error ? 'Status unavailable' : status}</Badge></td>
+        <td><div className="em-row-actions">
+          <button type="button" className="ap-icon-button" aria-label={`Open ${event.event_name || 'event'}`} onClick={() => go('event', { event })}><ChevronRight size={16} aria-hidden="true" /></button>
+          {canRemove && event.finance_managed === true && <button type="button" className="ap-icon-button" title="Remove from Event Manager"
+            aria-label={`Remove ${event.event_name || 'event'} from Event Manager`} onClick={() => setRemoval({ event, client, userId: session.user.id })}>
+            <MinusCircle size={16} aria-hidden="true" />
+          </button>}
+        </div></td>
       </tr>;
     })}</tbody></table>{!filtered.length && <div className="em-guide"><h2>{completionState.loading ? 'Loading event status…' : completionState.error ? 'Event status unavailable' : 'No matching events'}</h2><button className="ap-secondary" onClick={() => { setQuery(''); filter(''); }}>Clear filters</button></div>}</div>
     <nav className="ap-pagination" aria-label="Event pages"><span>{filtered.length ? (current - 1) * 50 + 1 : 0}–{Math.min(current * 50, filtered.length)} of {filtered.length} events</span><div><button className="ap-secondary" disabled={current === 1} onClick={() => { setPage(current - 1); list.current.scrollTop = 0; }}>Previous</button><span>Page {current} of {pages}</span><button className="ap-secondary" disabled={current === pages} onClick={() => { setPage(current + 1); list.current.scrollTop = 0; }}>Next</button></div></nav>
     {bulkOpen && <ImportedParticipantBulkSyncDialog client={client} session={session} scopeId={scopeId} events={bulk.events}
       onClose={outcome => { setBulk(null); if (outcome?.refresh) { setRetry(value => value + 1); onRefresh?.(); } }} />}
+    {removalOpen && <CalendarRecordAction client={client} session={session} scopeId={scopeId} event={removal.event} action="finance"
+      onClose={outcome => { setRemoval(null); if (outcome?.refresh) onRefresh?.(); }} />}
   </div>;
 }
