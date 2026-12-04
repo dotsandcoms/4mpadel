@@ -1,0 +1,176 @@
+import { calendarParticipationId } from '../../mobile/src/lib/calendar-participation.ts';
+import { excludeProviderTournaments, providerParticipationTournamentId, rankedinTournamentReference, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
+import { readArchivedRankedinPublication } from './rankedinEventPublication.js';
+import { normalizeRankedinMatchScore } from './rankedinMatchScore.js';
+
+const HISTORY_EVENTS_LIMIT = 5;
+const MATCH_CACHE_MS = 5 * 60 * 1000;
+
+// Player history also arrives in DD/MM/YYYY form, which Date.parse interprets as US dates.
+function matchDate(value) {
+    const raw = String(value ?? '').trim();
+    const local = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    const date = local ? new Date(Number(local[3]), Number(local[2]) - 1, Number(local[1]),
+        Number(local[4] || 0), Number(local[5] || 0), Number(local[6] || 0)) : new Date(raw);
+    return Number.isFinite(date.getTime()) && date.getFullYear() > 1 ? date : null;
+}
+
+function matchTime(match) {
+    return (matchDate(match.Info?.Date) ?? matchDate(match.Info?.EventStartDate))?.getTime() ?? 0;
+}
+
+function sortedMatches(matches, history) {
+    if (history) return [...matches].sort((a, b) => matchTime(b) - matchTime(a));
+    const now = Date.now();
+    return matches.filter(match => matchTime(match) >= now).sort((a, b) => matchTime(a) - matchTime(b));
+}
+
+const publicMatch = row => typeof row?.Info?.EventName === 'string'
+    && Boolean(row.Info.EventName.trim()) && row.Info.EventName !== 'EventName';
+
+async function linkedArchivedEvents(client, events, signal) {
+    const ids = [...new Set(events.flatMap(event => providerParticipationTournamentId(event) ?? []))];
+    const linked = new Map();
+    if (!ids.length) return linked;
+    const query = client.from('calendar')
+        .select('id:id::text,rankedin_id,rankedin_url,is_league,is_visible,event_status,registration_access,sanction_status,start_date,end_date')
+        .or([`rankedin_id.in.(${ids.join(',')})`, ...ids.map(id => `rankedin_url.ilike.*/tournament/${id}*`)].join(','));
+    const { data, error } = await (signal && query.abortSignal ? query.abortSignal(signal) : query);
+    if (error || signal?.aborted) return linked;
+    for (const event of data ?? []) {
+        if (event.is_league === true || event.is_visible === false || event.event_status === 'cancelled'
+            || (event.registration_access && event.registration_access !== 'public')
+            || (event.sanction_status && event.sanction_status !== 'approved')) continue;
+        const id = rankedinTournamentReference(event.rankedin_id, event.rankedin_url, true);
+        if (ids.includes(id) && calendarParticipationId(event.id)) linked.set(id, linked.has(id) ? null : event);
+    }
+    return linked;
+}
+
+function matchWinner(fixture) {
+    const { Challenger, Challenged, MatchResult } = fixture;
+    const score = MatchResult.Score;
+    const winner = calendarParticipationId(MatchResult.WinnerParticipantId ?? score?.WinnerParticipantId);
+    if (winner) {
+        const sideWon = side => [side?.Id, side?.EventParticipantId, side?.Player1Id].some(id => calendarParticipationId(id) === winner);
+        if (sideWon(Challenger) !== sideWon(Challenged)) return sideWon(Challenger);
+    }
+    if (typeof score?.IsFirstParticipantWinner === 'boolean') return score.IsFirstParticipantWinner;
+    const first = score?.FirstParticipantScore == null ? NaN : Number(score.FirstParticipantScore);
+    const second = score?.SecondParticipantScore == null ? NaN : Number(score.SecondParticipantScore);
+    if (Number.isFinite(first) && Number.isFinite(second) && first !== second) return first > second;
+    return typeof MatchResult.IsFirstParticipantWinner === 'boolean' ? MatchResult.IsFirstParticipantWinner : undefined;
+}
+
+function playerResults(fixtures, event, playerId, verified) {
+    const tournamentId = providerParticipationTournamentId(event);
+    const includesPlayer = side => [side?.Player1Id, side?.Player2Id].some(id => calendarParticipationId(id) === playerId);
+    return fixtures.flatMap(fixture => {
+        if (fixture?.MatchResult?.IsPlayed !== true || fixture.ShowResult === false) return [];
+        const id = calendarParticipationId(fixture.Id);
+        const first = includesPlayer(fixture.Challenger);
+        if (first === includesPlayer(fixture.Challenged)) return [];
+        const score = normalizeRankedinMatchScore(fixture.MatchResult.Score);
+        if (verified && (!id || fixture.Cancellation || fixture.MatchResult.HasCancellation || !score.Score.length
+            || score.Score.some(set => ![set.Score1, set.Score2].every(value => Number.isSafeInteger(value) && value >= 0)))) return [];
+        const won = matchWinner(fixture);
+        const date = matchDate(fixture.Date) ?? matchDate(event.start_date);
+        const dayLabel = date ? [date.getDate(), date.getMonth() + 1, date.getFullYear()].map(value => String(value).padStart(2, '0')).join('/') : '';
+        const timeLabel = date ? [date.getHours(), date.getMinutes()].map(value => String(value).padStart(2, '0')).join(':') : '';
+        return [{
+            ...(id && { ChallengeId: id }),
+            Info: {
+                EventName: event.event_name, EventStartDate: event.start_date, EventUrl: event.providerUrl,
+                ...(tournamentId && { TournamentId: tournamentId }),
+                Date: date ? `${dayLabel} ${timeLabel}` : '', Court: fixture.Court, Location: null, Venue: null,
+                Challenger: { Name: fixture.Challenger?.Name, Id: fixture.Challenger?.Player1Id, IsWinner: won },
+                Challenger1: { Name: fixture.Challenger?.Player2Name, Id: fixture.Challenger?.Player2Id },
+                Challenged: { Name: fixture.Challenged?.Name, Id: fixture.Challenged?.Player1Id, IsWinner: won === undefined ? undefined : !won },
+                Challenged1: { Name: fixture.Challenged?.Player2Name, Id: fixture.Challenged?.Player2Id },
+                IsWinner: won === undefined ? undefined : first ? won : !won,
+            },
+            Score: score,
+        }];
+    });
+}
+
+function tournamentFixtures(payload) {
+    if (Array.isArray(payload)) return payload.flatMap(tournamentFixtures);
+    if (Array.isArray(payload?.Matches)) return payload.Matches;
+    return Array.isArray(payload?.Matches?.Matches) ? payload.Matches.Matches : [];
+}
+
+async function loadTournamentHistory({ client, apiBase, fetchWithCache, getPlayerEvents, rankedinId, playerId, verifiedIdentity, signal }) {
+    const events = await getPlayerEvents(rankedinId, signal);
+    if (signal?.aborted || !Array.isArray(events)) return [];
+    const elapsed = events.filter(event => matchDate(event?.start_date)?.getTime() < Date.now());
+    const handovers = await readTournamentHandovers(client, elapsed.flatMap(event => providerParticipationTournamentId(event) ?? []), signal);
+    if (signal?.aborted) return [];
+    const recent = excludeProviderTournaments(elapsed, handovers, providerParticipationTournamentId)
+        .sort((a, b) => matchDate(b.start_date) - matchDate(a.start_date)).slice(0, HISTORY_EVENTS_LIMIT);
+    const archives = verifiedIdentity ? await linkedArchivedEvents(client, recent, signal).catch(() => new Map()) : new Map();
+    const results = await Promise.allSettled(recent.map(async event => {
+        if (signal?.aborted) return [];
+        const tournamentId = providerParticipationTournamentId(event);
+        const calendar = archives.get(tournamentId);
+        if (calendar) {
+            const publication = await readArchivedRankedinPublication(client, calendar, tournamentId, 'matches');
+            if (signal?.aborted) return [];
+            const results = playerResults(publication?.stale === false ? publication.payload : [], event, playerId, true);
+            if (results.length) return results;
+        }
+        const id = calendarParticipationId(event.id);
+        if (!id) return [];
+        const teamChallenge = id === '68674' || event.event_name?.toLowerCase().includes('north vs south');
+        const url = teamChallenge
+            ? `${apiBase}/tournament/GetTournamentTeamsMatchesAsync?tournamentId=${id}&challengeId=6404918&language=en`
+            : `${apiBase}/tournament/GetMatchesSectionAsync?Id=${id}&LanguageCode=en&IsReadonly=true`;
+        const payload = await fetchWithCache(url, { signal }).catch(() => null);
+        if (signal?.aborted) return [];
+        return playerResults(tournamentFixtures(payload), event, playerId, false);
+    }));
+    return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+}
+
+export async function loadRankedinPlayerMatches({ client, apiBase, fetchWithCache, getAnonymousToken, getPlayerEvents, rankedinId, history, take, signal }) {
+    let cached = [];
+    try {
+        const query = client.from('player_matches').select('*').eq('rankedin_id', rankedinId).maybeSingle();
+        const { data: row } = await (signal && query.abortSignal ? query.abortSignal(signal) : query);
+        const timestamp = history ? row?.past_matches_updated_at : row?.upcoming_matches_updated_at;
+        const payload = history ? row?.past_matches : row?.upcoming_matches;
+        cached = Array.isArray(payload) ? payload.filter(publicMatch) : [];
+        if (cached.length && Date.now() - Date.parse(timestamp || row.updated_at) < MATCH_CACHE_MS && !signal?.aborted) {
+            return sortedMatches(cached, history);
+        }
+    } catch { /* Older clients can continue without the shared match cache. */ }
+    if (signal?.aborted) return [];
+
+    try {
+        const profile = await fetchWithCache(`${apiBase}/player/playerprofileinfoasync?rankedinId=${encodeURIComponent(rankedinId)}&language=en`, { signal });
+        const playerId = calendarParticipationId(profile?.Id || profile?.Header?.PlayerId);
+        if (!playerId) throw new Error('Could not extract the RankedIn player ID.');
+        const token = await getAnonymousToken();
+        const url = `${apiBase}/player/GetPlayerMatchesAsync?playerid=${playerId}&takehistory=${history}&skip=0&take=${take}&language=en`;
+        const headers = { Accept: 'application/json', ...(token && { 'x-anonymous-token': token }) };
+        const response = await fetchWithCache(url, { signal, headers }, MATCH_CACHE_MS).catch(error => {
+            if (!history) throw error;
+            return null;
+        });
+        if (signal?.aborted) return [];
+        const matches = Array.isArray(response?.Payload) ? response.Payload.filter(publicMatch) : [];
+        if (!history || matches.length) return sortedMatches(matches, history);
+
+        const requestedId = rankedinId.trim().toUpperCase();
+        const claimedId = String(profile.Header?.RankedinId ?? '').trim().toUpperCase();
+        const headerId = profile.Header?.PlayerId;
+        const verifiedIdentity = !profile.IsFake && /^R\d{9}$/.test(requestedId) && claimedId === requestedId
+            && (headerId == null || calendarParticipationId(headerId) === playerId);
+        const results = await loadTournamentHistory({ client, apiBase, fetchWithCache, getPlayerEvents, rankedinId, playerId, verifiedIdentity, signal });
+        return signal?.aborted ? [] : sortedMatches(results.length ? results : cached, true);
+    } catch (error) {
+        if (signal?.aborted) return [];
+        if (history && cached.length) return sortedMatches(cached, true);
+        throw error;
+    }
+}
