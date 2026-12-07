@@ -183,8 +183,8 @@ select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',2,2)$q$,'4250
 select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',3,3)$q$,'42501');
 select pg_temp.expect_error($q$select pg_temp.review(1,'7002','[]')$q$,'40001');
 select pg_temp.expect_error($q$select pg_temp.review(2,'7002','[]')$q$,'40001');
-select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',1,1,now()-interval '2 minutes')$q$,'40001');
-select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',1,1,now()+interval '6 seconds')$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',1,1,clock_timestamp()-interval '2 minutes')$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',1,1,clock_timestamp()+interval '6 seconds')$q$,'40001');
 select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]')$q$,'22023');
 select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[{"classId":501,"name":"Open","teams":[]}]')$q$,'22023');
 select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[{"classId":"501","name":"Open","teams":[{"entryId":"0","players":[]}]}]')$q$,'22023');

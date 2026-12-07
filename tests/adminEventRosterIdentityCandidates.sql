@@ -159,8 +159,8 @@ select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',4,4)$q$,'4250
 select pg_temp.expect_error($q$select pg_temp.review(1,'7002','[]')$q$,'40001');
 select pg_temp.expect_error($q$select pg_temp.review(2,'7002','[]')$q$,'40001');
 select pg_temp.expect_error($q$select pg_temp.review(4,'7004','[]')$q$,'40001');
-select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',1,1,now()-interval '2 minutes')$q$,'40001');
-select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',1,1,now()+interval '6 seconds')$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',1,1,clock_timestamp()-interval '2 minutes')$q$,'40001');
+select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[]',1,1,clock_timestamp()+interval '6 seconds')$q$,'40001');
 select pg_temp.expect_error($q$select pg_temp.review(1,'7001','{}')$q$,'22023');
 select pg_temp.expect_error($q$select pg_temp.review(1,'7001','[{"classId":"501","entryId":"100","knownProviderId":"R000000101","missingInternalId":501}]')$q$,'22023');
 select pg_temp.expect_error($q$select pg_temp.review(1,'7001',jsonb_build_array(pg_temp.slot('501','100','R000000000','501')))$q$,'22023');
