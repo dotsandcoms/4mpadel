@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadRankedinPlayerMatches } from '../src/utils/rankedinPlayerMatches.js';
+import { build } from 'esbuild';
+
+const built = await build({ entryPoints: ['src/utils/rankedinPlayerMatches.js'], bundle: true, write: false, format: 'esm', platform: 'node' });
+const { loadRankedinPlayerMatches } = await import('data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].text).toString('base64'));
 
 const player = 'R000000019';
 const apiBase = 'https://api.rankedin.com/v1';
@@ -32,7 +35,8 @@ const participation = events => ({
 
 function setup({ direct = [placeholder], events = [], calendars = [], receipts = {}, replies = {}, cache = null, handovers = { data: {} },
     header = { PlayerId: 197, RankedinId: player }, calendarError = null, archivePage = null } = {}) {
-    const calls = { calendar: [], rpc: [], live: [], playerFeed: [], participation: 0 };
+    const calls = { calendar: [], rpc: [], live: [], playerFeed: [], participation: 0, archiveConcurrency: 0 };
+    let pendingArchives = 0;
     const client = {
         from(table) {
             if (table === 'player_matches') return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: cache }) }) }) };
@@ -48,6 +52,9 @@ function setup({ direct = [placeholder], events = [], calendars = [], receipts =
             if (name === 'get_public_player_rankedin_participation') return { data: archivePage };
             if (['get_public_event_competition_handovers', 'get_public_event_competition_handover'].includes(name)) return handovers;
             assert.equal(name, 'get_rankedin_event_publication');
+            calls.archiveConcurrency = Math.max(calls.archiveConcurrency, ++pendingArchives);
+            await Promise.resolve();
+            pendingArchives--;
             return receipts[args.p_event] ?? { data: null, error: { code: 'PGRST202' } };
         },
     };
@@ -120,6 +127,85 @@ test('verified archived participation and scores load the exact local player wit
     }]);
 });
 
+test('website history reads every exact saved tournament beyond the five-event legacy discovery limit', async () => {
+    const events = Array.from({ length: 7 }, (_, index) => ({ ...pastEvent(String(75320 + index)),
+        calendarId: String(201 + index), startDate: `2025-10-${18 + index}` }));
+    const receipts = Object.fromEntries(events.map((event, index) => [event.calendarId, {
+        data: receipt(event.calendarId, event.providerId, [fixture(2001 + index, { Date: `${event.startDate}T15:00:00` })]),
+    }]));
+    const h = setup({ archivePage: participation(events), receipts,
+        cache: { past_matches: [cachedMatch], past_matches_updated_at: new Date().toISOString() },
+        direct: new Error('RankedIn is offline'),
+    });
+    const results = await h.load({ localPlayerId });
+    assert.deepEqual(results.map(match => match.ChallengeId), ['2007', '2006', '2005', '2004', '2003', '2002', '2001']);
+    assert.deepEqual(results.map(match => match.Info.TournamentId), events.map(event => event.providerId).reverse());
+    assert.equal(h.calls.archiveConcurrency, 3);
+    assert.equal(h.calls.rpc.filter(([name]) => name === 'get_rankedin_event_publication').length, 7);
+    assert.deepEqual(h.calls.calendar, []);
+    assert.deepEqual(h.calls.playerFeed, []);
+    assert.deepEqual(h.calls.live, []);
+    assert.equal(h.calls.participation, 0);
+});
+
+test('verified participation resolves older Calendar links in bounded lookup batches', async () => {
+    const events = Array.from({ length: 21 }, (_, index) => pastEvent(String(75320 + index)));
+    const calendars = events.map((event, index) => linked(201 + index, event.providerId));
+    const receipts = Object.fromEntries(calendars.map((event, index) => [event.id, {
+        data: receipt(event.id, event.rankedin_id, [fixture(2001 + index)]),
+    }]));
+    const h = setup({ archivePage: participation(events), calendars, receipts });
+    assert.equal((await h.load({ localPlayerId })).length, 21);
+    assert.equal(h.calls.calendar.length, 2);
+    assert.match(h.calls.calendar[0], /rankedin_id\.in\.\(75320,.+75339\)/);
+    assert.match(h.calls.calendar[1], /rankedin_id\.in\.\(75340\)/);
+    assert.equal(h.calls.archiveConcurrency, 3);
+    assert.deepEqual(h.calls.playerFeed, []);
+    assert.deepEqual(h.calls.live, []);
+});
+
+test('verified event coverage keeps cancelled and cross-event scores out of the uncovered fallback', async () => {
+    const scored = { ...pastEvent('75314'), calendarId: '201' };
+    const cancelled = { ...pastEvent('75316'), calendarId: '202' };
+    const uncovered = { ...pastEvent('75318'), calendarId: '203' };
+    const h = setup({ archivePage: participation([scored, cancelled, uncovered]),
+        receipts: {
+            201: { data: receipt(201, scored.providerId, [fixture(2001)]) },
+            202: { data: receipt(202, cancelled.providerId, [fixture(2002, { Cancellation: true })]) },
+            203: { data: receipt(999, uncovered.providerId, [fixture(2003)]) },
+        },
+        direct: [
+            { ...cachedMatch, ChallengeId: '2002', Info: { ...cachedMatch.Info, TournamentId: cancelled.providerId } },
+            { ...cachedMatch, ChallengeId: '2003', Info: { ...cachedMatch.Info, TournamentId: '999' } },
+        ],
+        replies: { [uncovered.providerId]: { Matches: [fixture(2004)] } },
+    });
+    assert.deepEqual((await h.load({ localPlayerId })).map(match => match.ChallengeId), ['2001', '2004']);
+    assert.deepEqual(h.calls.live.map(([id]) => id), [uncovered.providerId]);
+    assert.equal(h.calls.playerFeed.length, 1);
+    assert.equal(h.calls.participation, 0);
+});
+
+test('a scored archive with only cancelled matches needs no RankedIn fallback', async () => {
+    const event = { ...pastEvent('75314'), calendarId: '201' };
+    const h = setup({ archivePage: participation([event]),
+        receipts: { 201: { data: receipt(201, event.providerId, [fixture(2001, { Cancellation: true })]) } },
+        replies: { [event.providerId]: { Matches: [fixture(2001)] } },
+    });
+    assert.deepEqual(await h.load({ localPlayerId }), []);
+    assert.deepEqual(h.calls.playerFeed, []);
+    assert.deepEqual(h.calls.live, []);
+});
+
+test('unverified live discovery still reads at most the five most recent past events', async () => {
+    const events = Array.from({ length: 8 }, (_, index) => tournament(String(75320 + index), `2025-10-${18 + index}`));
+    const h = setup({ events, replies: Object.fromEntries(events.map((event, index) => [event.id, {
+        Matches: [fixture(2001 + index, { Date: `${event.start_date}T15:00:00` })],
+    }])) });
+    assert.deepEqual((await h.load()).map(match => match.ChallengeId), ['2008', '2007', '2006', '2005', '2004']);
+    assert.deepEqual(h.calls.live.map(([id]) => id), ['75327', '75326', '75325', '75324', '75323']);
+});
+
 test('an uncovered event can use known provider results while archive scores survive the other outage', async () => {
     const archived = pastEvent('75314');
     const league = pastEvent('75314', 'teamleague');
@@ -134,6 +220,16 @@ test('an uncovered event can use known provider results while archive scores sur
     assert.match(h.calls.playerFeed[0], /GetPlayerMatchesAsync\?playerid=197&/);
     assert.deepEqual(h.calls.live.map(([id]) => id), ['75316']);
     assert.equal(h.calls.participation, 0);
+});
+
+test('an exact direct result supplies an uncovered tournament without rereading its provider publication', async () => {
+    const event = pastEvent('75318');
+    const match = { ...cachedMatch, ChallengeId: '2018',
+        Info: { ...cachedMatch.Info, EventUrl: '/en/tournament/75318', TournamentId: event.providerId } };
+    const h = setup({ archivePage: participation([event]), direct: [match] });
+    assert.deepEqual(await h.load({ localPlayerId }), [match]);
+    assert.equal(h.calls.playerFeed.length, 1);
+    assert.deepEqual(h.calls.live, []);
 });
 
 test('a verified empty archive suppresses provider discovery, while misbound evidence uses the existing path', async () => {

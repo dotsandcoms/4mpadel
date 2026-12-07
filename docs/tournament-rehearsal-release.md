@@ -1,6 +1,6 @@
 # Hosted tournament rehearsal release review
 
-This is a source and ledger review for ranking awards and public player readback, steps 5 and 6 of the [event migration audit](admin-review-events-audit.md#first-hosted-tournament-rehearsal). The reviewed source is `0680524e`. The catalog and ledger were read on 7 December 2026. The write rehearsal belongs in an approved isolated Supabase project with new fictional identities and an exact event ID. While prerequisites are missing, use the read-only checks below.
+This review covers the staging foundation and the later ranking and player readback dependencies in the [event migration audit](admin-review-events-audit.md#first-hosted-tournament-rehearsal). The ranking and readback review used source `0680524e`. The catalog and ledger were read on 7 December 2026. The write rehearsal belongs in an approved isolated Supabase project with new fictional identities and an exact event ID. While prerequisites are missing, use the read-only checks below.
 
 ## Hosted baseline
 
@@ -14,6 +14,14 @@ This is a source and ledger review for ranking awards and public player readback
 Both databases have the three ranking foundation tables, the division's text `seeding_ranking_source`, and `draw_entries.seeding_value numeric(12,2)`. Both have the existing public draw and announcement policy names. Neither has their new public visibility guards, the native ranking editions and breakdowns, Team and Club League tables, or the native fixture and results readers listed below. Staging also lacks `tournament_finalisations`, the result fingerprint routine, the points-sheet reader and `tournament_divisions.cancelled_at`. Live has the previous event points-sheet routine.
 
 The ledger comparison covered 44 tracked files by version, name and stored SQL digest. Staging matched one file, [the archive foundation](../supabase/migrations/20261123114507_rankedin_history_archive.sql) at `20261123114507`. Live has that exact SQL under `20261123120253`, along with [the broadcast foundation](../supabase/migrations/20261021101301_admin_push_broadcasts.sql) and [the earlier event points-sheet definition](../mobile/supabase/migrations/20261116090531_published_event_points_sheet.sql). Before releasing each group, compare the current catalog definitions and execution grants as well. Use the recorded version when the stored SQL is identical.
+
+## Staging account and licensing foundation
+
+The [account and Tournament Manager foundation](../scripts/tournament-rehearsal/01-account-and-tournament-foundation.sql) installs the canonical session and module permission routines and six empty, RLS-protected tournament tables. The [event-year licence foundation](../scripts/tournament-rehearsal/02-event-year-licensing.sql) follows it and installs empty annual licence and season tables, the eligibility readers and the active temporary licence index. Both scripts are outside automatic migration discovery. They require a confirmed isolated connection and a transaction-local `fourm.rehearsal_target = 'isolated-staging'`. A conflicting definition aborts the transaction. Independently verify the project reference before any approved run.
+
+The two scripts address the ten missing checks in the current staging Account and licensing baseline. They issue no installation-time row inserts, updates or deletes. Record the pre- and post-release readiness report and the same existing record counts. The account test checks exact session authority, the tournament tables and the real licence reader together. The licence test verifies legacy records and grants, replay rejection, event-year eligibility, renewal pricing and archived season visibility. [Account fixture](../tests/tournament/rehearsal-account-foundation.sql) · [Licence fixture](../tests/tournament/rehearsal-licence-foundation.sql)
+
+Tournament Manager RPCs, draw preparation and the subsequent match and ranking phases require separate checks and review before importing a synthetic event.
 
 ## 5. Ranking, seeding and awards
 
