@@ -158,6 +158,43 @@ do $$ begin
         raise exception 'Host schedule publication changed an inactive fixture or failed to preserve court hours';
     end if;
 end $$;
+savepoint shift_after_a_result;
+set role authenticated;
+do $$ declare
+    snapshot jsonb := pg_temp.host_timetable('snapshot');
+    scored jsonb;
+    shifted jsonb;
+    first_match text := pg_temp.host_id(531)::text;
+    next_match text := pg_temp.host_id(532)::text;
+begin
+    select public.native_record_reviewed_main_result(pg_temp.host_id(10),9916,(d->>'id')::uuid,
+        (d->>'updated_at')::timestamptz,(m->>'id')::uuid,(m->>'updated_at')::timestamptz,
+        '{"kind":"played","sets":[{"games":[6,2]},{"games":[6,3]}]}') into scored
+    from jsonb_array_elements(snapshot->'draws') d
+    join jsonb_array_elements(snapshot->'matches') m on m->>'draw_id'=d->>'id'
+    where m->>'id'=first_match;
+    assert scored->>'status'='completed';
+    assert snapshot->>'sourceFingerprint'<>pg_temp.host_timetable('snapshot')->>'sourceFingerprint';
+
+    shifted:=jsonb_set(jsonb_set(pg_temp.host_timetable_plan(1),
+        array['p_assignments',next_match,'scheduled_start'],'"2035-07-12T08:00Z"'),
+        array['p_assignments',next_match,'scheduled_end'],'"2035-07-12T08:45Z"');
+    perform pg_temp.host_expect_error(format('select pg_temp.host_timetable(''save_schedule'',%L)',
+        shifted||jsonb_build_object('p_source',snapshot->>'sourceFingerprint')),'tournament changed');
+    perform pg_temp.host_expect_error(format('select pg_temp.host_timetable(''save_schedule'',%L)',
+        jsonb_set(shifted,array['p_assignments',first_match,'court_name'],'"Court 2"')),'started or resolved matches cannot be moved');
+    assert pg_temp.host_timetable('save_schedule',shifted) @> '{"status":"draft","revision":2}';
+    assert pg_temp.host_timetable('snapshot')->'schedule'->'published_assignments'=snapshot->'schedule'->'published_assignments';
+
+    perform pg_temp.host_timetable('publish_schedule',pg_temp.host_timetable_review(2));
+    snapshot:=pg_temp.host_timetable('snapshot');
+    assert (select m->>'status'='completed' and (m->>'scheduled_start')::timestamptz='2035-07-12T07:00Z'
+        from jsonb_array_elements(snapshot->'matches') m where m->>'id'=first_match);
+    assert (select (m->>'scheduled_start')::timestamptz='2035-07-12T08:00Z'
+        from jsonb_array_elements(snapshot->'matches') m where m->>'id'=next_match);
+end $$;
+rollback to savepoint shift_after_a_result;
+reset role;
 -- A reserved group final still needs its court before its fixture is materialised.
 savepoint reserved_group_final;
 insert into tournament_divisions(id,event_id,name) values(pg_temp.host_id(504),9916,'Group final');

@@ -88,6 +88,8 @@ The organisation host workspace exposes **Playing days & courts** and **Schedule
 
 In **Schedule**, select or search for a booked match to change its date, court and exact SAST start. The move retains its duration. The timetable checks court availability, player rest, draw order and match status before the organiser can save the draft. Publishing the draft releases the new booking.
 
+**Shift bookings** lets an organiser move upcoming bookings together on the selected day and division, across one court or all courts. The review shows each affected booking's old and new time in SAST. It works after scoring starts when the published timetable still matches the current fixtures and the played and live bookings match their recorded courts and times. The organiser saves a private draft and publishes it separately. The save checks the current timetable revision, match state, court availability and rest rules before applying the shift.
+
 Tournament Manager scorers can review and publish partial games and sets on **Results** after starting a fixed-pair match. The live score appears on the court card. The final-result review remains the action that records the winner and advances the draw. The server binds the live score to the event, division, draw, fixture and current score version.
 
 **Find match** searches the published fixtures by player, team, court or round and filters to an exact draw, including linked plates. A 30-match browser rehearsal scored a main draw fixture outside the Live courts shortlist and a linked Silver fixture through their respective reviewed scoring actions. Private, inactive and other-event fixtures were excluded.
@@ -113,6 +115,8 @@ Mobile player profiles show up to 20 recent published 4M matches by exact profil
 The website profile, player card and Home schedule also show up to 20 recent published 4M fixed-pair results alongside available history. The public result feed identifies the exact player's side, so shared display names cannot change a win into a loss. Each result opens its own match on the public tournament page. A delayed provider history request does not block the first-party result from arriving.
 
 Recent Results on web and mobile uses published 4M winners first, then the exact event archive. Archived championships remain available if RankedIn is offline. A verified competition without published winners stays out of the highlights until results are available.
+
+Web Home and the signed-in app profile calculate visible win–loss statistics from the available match results when 4M results or verified archived history exist. Web Home reports recent matches. The app labels the available published count. Live provider totals remain available for players whose history has yet to be verified in 4M.
 
 Web and mobile now prefer saved completed-match history when the archive verifies the player identity, match IDs, total and full pagination. The public API requires the exact approved, listed profile and a unique provider link. One read-only sample from the public Nationals roster returned two placeholder rows with no total. The participation feed listed 19 events, including one team league. The published Nationals match feed verified four scored matches toward the 62 career matches reported on the profile. The player-history fallback remains available while that coverage is incomplete.
 
@@ -159,6 +163,8 @@ The opt-in signup uses its own request records. Current website and app flows ke
 On 1 December 2026, read-only production telemetry showed that the minute scheduler was active and recorded 180 successful dispatches over three hours. Existing history recorded two broadcast recipients as sent over 30 days. Dispatch results and history are separate from a handset receipt check.
 
 The 4 December read-only check found that the 3 December 09:11 SAST test shown as pending in the screenshot had since moved to sent in broadcast history. That record had no per-device receipt. All 60 scheduled jobs in the preceding hour succeeded, and no broadcast recipient had been pending for more than an hour.
+
+The 7 December read-only check found 60 successful scheduler runs in the preceding hour. One broadcast recipient entered the queue in the preceding seven days. The provider accepted that notification, and the device receipt count was zero.
 
 The local worker continues to process queued broadcasts after a tournament refresh error and retains the reviewed event destination in the provider payload. The database now matches recipient addresses during queue expansion the same way it does in audience review. It serialises terminal receipts for the same notification so the Admin history updates once all relevant devices finish. Fresh broadcasts about completed events appear unread in current and legacy inboxes and count toward the app badge under the existing 14-day announcement policy. Synthetic browser, worker, app and PostgreSQL checks cover the workflow through the provider receipt and opening the reviewed destination.
 
@@ -233,6 +239,8 @@ The hosted migrations, first national refresh and archived player-history backfi
 ## Calendar migration review
 
 New Admin's Calendar shows the source and remaining evidence for each event. Active platform administrators can compare 4M-run events, verified archives, events still relying on RankedIn, setup gaps and events outside the public cutover. The review uses the same published draw and archive rules as the public readers and flags duplicate or conflicting provider links. Separate evidence covers draws, schedules, entry lists, results and ranking points.
+
+The Evidence filter finds pending or RankedIn-only draws, schedules, rosters, results and points across all matching pages. It works alongside event search and source status. A schedule that the source explicitly withheld stays outside the missing-schedule count. Events with a partial timetable can still show the archived results while the schedule remains in the review queue.
 
 For eligible tournaments, Calendar → Migration review offers **Refresh award identities** through the existing reviewed queue. The current archive stays readable while the capture runs, and each refresh starts with administrator confirmation.
 

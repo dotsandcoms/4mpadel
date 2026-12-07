@@ -9,6 +9,7 @@ export const localDay = stamp => new Date(Date.parse(stamp) + 120 * minute).toIS
 export const localTime = stamp => new Date(Date.parse(stamp) + 120 * minute).toISOString().slice(11, 16);
 const iso = ms => new Date(ms).toISOString();
 const intersect = (a, b) => a.some(key => b.includes(key));
+export const bookingMoveStates = ['pending', 'scheduled'];
 export const tournamentRestMinutes = (playDays, settings) => Math.max(Number(settings.rest ?? 10),
     ...playDays.filter(day => day.is_active).map(day => Number(day.minimum_break_minutes || 0)));
 
@@ -131,6 +132,64 @@ export function scheduleIssues({ fixtures, assignments, playDays, settings }) {
         }
     }
     return [...new Set(issues)];
+}
+
+export function canShiftPublishedBookings(fixtures, assignments) {
+    if (!assignments || typeof assignments !== 'object' || Array.isArray(assignments)) return false;
+    const matches = new Map(fixtures.map(match => [match.id, match]));
+    const needsBooking = match => bookingMoveStates.includes(match.status) || match.status === 'in_progress';
+    return fixtures.every(match => !needsBooking(match) || match.automatic_placement
+        || (match.can_plan && Object.hasOwn(assignments, match.id)))
+        && Object.entries(assignments).every(([id, booking]) => {
+            const match = matches.get(id);
+            const start = Date.parse(booking?.scheduled_start);
+            const end = Date.parse(booking?.scheduled_end);
+            if (!match || match.automatic_placement || ['bye', 'cancelled'].includes(match.status)
+                || !booking?.court_name || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return false;
+            return bookingMoveStates.includes(match.status)
+                || (match.court_name === booking.court_name && Date.parse(match.scheduled_start) === start && Date.parse(match.scheduled_end) === end);
+        });
+}
+
+export function reviewBookingShift({ fixtures, assignments, playDays, settings, playDate, court, divisionId, from, minutes }) {
+    const day = playDays.find(row => row.is_active && row.play_date === playDate);
+    if (!day) throw new Error('Choose an active playing day.');
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(from)) throw new Error('Choose a valid time to start the shift.');
+    const offset = Number(minutes);
+    if (!Number.isInteger(offset) || !offset || Math.abs(offset) >= 24 * 60) {
+        throw new Error('Enter a non-zero number of whole minutes within one day.');
+    }
+
+    const firstStart = localStamp(playDate, from);
+    const moves = [];
+    const next = { ...assignments };
+    for (const match of fixtures) {
+        const booking = assignments[match.id];
+        if (!booking || !bookingMoveStates.includes(match.status) || match.automatic_placement
+            || (court && court !== booking.court_name) || (divisionId != null && String(match.division_id) !== String(divisionId))) continue;
+        const start = Date.parse(booking.scheduled_start);
+        const end = Date.parse(booking.scheduled_end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw new Error(`${match.label}: refresh to check this booking’s times.`);
+        if (localDay(booking.scheduled_start) !== playDate || start < firstStart) continue;
+
+        const shiftedStart = iso(start + offset * minute);
+        const shiftedEnd = iso(end + offset * minute);
+        if (localDay(shiftedStart) !== playDate
+            || Date.parse(shiftedStart) < localStamp(playDate, day.start_time)
+            || Date.parse(shiftedEnd) > localStamp(playDate, day.end_time)) {
+            throw new Error(`${match.label}: shift would move the booking outside the day’s available hours.`);
+        }
+        next[match.id] = { ...booking, scheduled_start: shiftedStart, scheduled_end: shiftedEnd, pinned: true };
+        moves.push({
+            id: match.id, label: match.label, court: booking.court_name,
+            before: [booking.scheduled_start, booking.scheduled_end], after: [shiftedStart, shiftedEnd],
+        });
+    }
+    if (!moves.length) throw new Error('No upcoming bookings match the selected courts, time and division.');
+    const issues = scheduleIssues({ fixtures, assignments: next, playDays, settings });
+    if (issues.length) throw new Error(issues[0]);
+    moves.sort((left, right) => Date.parse(left.before[0]) - Date.parse(right.before[0]) || left.id.localeCompare(right.id));
+    return { assignments: next, moves };
 }
 
 /** Deterministic placement around reserved finals and manually pinned bookings. */

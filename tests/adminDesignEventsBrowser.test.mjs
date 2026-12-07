@@ -569,13 +569,17 @@ before(async () => {
                             return {data:{...receipt,revision:hostTournament.settingsRevision,status:'saved'}};
                         }
                         if (args.p_action==='save_schedule') {
+                            if (window.hostScheduleWriteStale) hostTournament.schedule.revision+=1;
+                            if (fields.p_expected !== (hostTournament.schedule?.revision || 0))
+                                return {error:{message:'The tournament changed. Reload and review the schedule.'}};
                             const revision=fields.p_expected+1;
-                            hostTournament.schedule={revision,status:'draft',source_fingerprint:fields.p_source,
+                            hostTournament.schedule={...hostTournament.schedule,revision,status:'draft',source_fingerprint:fields.p_source,
                                 assignments:fields.p_assignments,settings:fields.p_settings};
                             return {data:{...receipt,revision,status:'draft'}};
                         }
                         if (args.p_action==='publish_schedule') {
                             hostTournament.schedule.status='published';
+                            hostTournament.schedule.published_assignments=structuredClone(hostTournament.schedule.assignments);
                             return {data:{...receipt,revision:hostTournament.schedule.revision,status:'published'}};
                         }
                     }
@@ -1189,6 +1193,46 @@ before(async () => {
                                 entry_two_id:'tm-'+(index*2+2),winner_to_match_id:'host-finals-match',winner_to_slot:index+1})));
                             hostTournament.schedule={revision:1,status:'draft',source_fingerprint:hostTournament.sourceFingerprint,
                                 assignments:{'opening-1':{...booking,pinned:true}}};
+                        }
+                        if (kind.startsWith('host-schedule-shift')) {
+                            hostTournament.playDays=tournament.playDays.map(day=>({...day,courts_count:2}));
+                            Object.assign(hostTournament.draws[0],{status:'published',format:'group_only'});
+                            const slots = [
+                                {id:'shift-a', name:'Team A', court:'Court 1', start:'12:00:00', end:'13:00:00', status:'scheduled'},
+                                {id:'shift-b', name:'Team B', court:'Court 1', start:'13:15:00', end:'14:15:00', status:'scheduled'},
+                                {id:'shift-locked', name:'Live team', court:'Court 1', start:'15:00:00', end:'16:00:00', status:'in_progress'},
+                                {id:'shift-other', name:'Other court', court:'Court 2', start:'13:00:00', end:'14:00:00', status:'scheduled'},
+                            ];
+                            if (kind!=='host-schedule-shift') slots.unshift({
+                                id:'shift-scored',name:'Earlier scored team',court:'Court 1',start:'10:15:00',end:'11:15:00',status:'completed',
+                            });
+                            const assignments=Object.fromEntries(slots.map(slot=>[slot.id,{
+                                court_name:slot.court,scheduled_start:'2035-01-21T'+slot.start+'Z',scheduled_end:'2035-01-21T'+slot.end+'Z'}]));
+                            hostTournament.entries=slots.flatMap(slot=>[1,2].map(n=>({
+                                id:slot.id+'-'+n,draw_id:'saved-host-draft',team_name:slot.name+' '+n,
+                            })));
+                            hostTournament.matches=slots.map((slot,index)=>({...hostTournament.matches[0],...assignments[slot.id],
+                                id:slot.id,status:slot.status,stage:'group',round_label:'Group',bracket_position:index+1,
+                                entry_one_id:slot.id+'-1',entry_two_id:slot.id+'-2'}));
+                            hostTournament.schedule={revision:4,status:'published',source_fingerprint:hostTournament.sourceFingerprint,
+                                assignments,published_assignments:structuredClone(assignments)};
+                            if (kind!=='host-schedule-shift') {
+                                hostTournament.sourceFingerprint='host-scored-source';
+                                hostTournament.schedule.settings={rest:20,finalsTime:'17:30'};
+                            }
+                            if (kind==='host-schedule-shift-stale-draft') hostTournament.schedule.status='draft';
+                            if (kind==='host-schedule-shift-incompatible') hostTournament.matches[0].court_name='Court 2';
+                            if (kind==='host-schedule-shift-missing') hostTournament.matches.push({
+                                ...hostTournament.matches[1],id:'shift-missing',status:'pending',court_name:null,scheduled_start:null,scheduled_end:null,
+                            });
+                            window.readHostTimetable=()=>structuredClone(hostTournament.schedule);
+                            window.bumpHostTimetable=()=>{hostTournament.schedule.revision+=1;};
+                            window.refreshHostTimetableFixture=change=>{
+                                hostTournament.sourceFingerprint='updated-host-source';
+                                hostTournament.schedule.source_fingerprint='updated-host-source';
+                                if (change==='remove-days') hostTournament.playDays=[];
+                                document.querySelector('.tm-event-heading button').click();
+                            };
                         }
                     }
                     return <MemoryRouter initialEntries={['/admin-preview/event?event=505&tab=draws']}><HostGeneratorFixture /></MemoryRouter>;
@@ -4149,6 +4193,143 @@ test('an organisation host can review the saved timetable while the event is hid
         assert.match(await page.$eval('.tm-body', main => main.textContent), /Make the event public before publishing its schedule/);
         assert.equal(await page.$$eval('.tm-actions button', buttons => buttons.find(button => button.textContent.trim() === 'Publish schedule').disabled), true);
         assert.equal(await page.evaluate(() => window.calls.some(([, args]) => args.p_action === 'publish_schedule')), false);
+    } finally { await page.close(); }
+});
+
+async function openHostBookingShift(page, minutes) {
+    await clickText(page, 'Open court schedule');
+    await clickText(page, 'Shift bookings');
+    await page.waitForSelector('dialog[open] input[name="minutes"]');
+    await page.select('dialog select[name="court"]', 'Court 1');
+    await page.type('dialog input[name="minutes"]', String(minutes));
+    await clickText(page, 'Review shift', 'dialog button');
+}
+
+function hostTimetableWrites(page) {
+    return page.evaluate(() => window.calls.filter(([name, args]) =>
+        name === 'tm_host_schedule' && ['save_schedule', 'publish_schedule'].includes(args.p_action)));
+}
+
+test('an organisation host reviews a bulk booking shift and publishes the saved draft separately', async () => {
+    const page = await open('host-schedule-shift');
+    try {
+        await page.setViewport({ width: 390, height: 844 });
+        const original = await page.evaluate(() => window.readHostTimetable());
+        await openHostBookingShift(page, 60);
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('court overlap'));
+        assert.deepEqual(await hostTimetableWrites(page), []);
+        assert.deepEqual(await page.evaluate(() => window.readHostTimetable()), original);
+        assert.equal(await page.$('dialog ul'), null);
+        await page.$eval('dialog input[name="minutes"]', input => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '15');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await clickText(page, 'Review shift', 'dialog button');
+        await page.waitForFunction(() => document.activeElement.textContent === 'Review booking shift');
+        const reviewed = await page.$$eval('dialog ul li', rows => rows.map(row => row.textContent));
+        assert.deepEqual(reviewed, [
+            'Team A 1 vs Team A 2Court 1 · 14:00–15:00 → 14:15–15:15',
+            'Team B 1 vs Team B 2Court 1 · 15:15–16:15 → 15:30–16:30',
+        ]);
+        assert.deepEqual(await hostTimetableWrites(page), []);
+        await clickText(page, 'Save shift as draft', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Booking shift saved'));
+        const [[method, save]] = await hostTimetableWrites(page);
+        assert.equal(method, 'tm_host_schedule');
+        assert.deepEqual([save.p_organisation, save.p_event, save.p_action, save.p_payload.p_expected, save.p_payload.p_source],
+            ['org-a', 505, 'save_schedule', 4, 'host-private-draw-source']);
+        assert.deepEqual(save.p_payload.p_assignments, {
+            ...original.assignments,
+            'shift-a': { court_name: 'Court 1', scheduled_start: '2035-01-21T12:15:00.000Z', scheduled_end: '2035-01-21T13:15:00.000Z', pinned: true },
+            'shift-b': { court_name: 'Court 1', scheduled_start: '2035-01-21T13:30:00.000Z', scheduled_end: '2035-01-21T14:30:00.000Z', pinned: true },
+        });
+        assert.deepEqual(await page.evaluate(() => window.readHostTimetable().published_assignments), original.published_assignments);
+        page.once('dialog', dialog => dialog.accept());
+        await clickText(page, 'Publish schedule');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Schedule published'));
+        assert.equal((await hostTimetableWrites(page)).at(-1)[1].p_payload.p_expected, 5);
+        assert.deepEqual(await page.evaluate(() => window.readHostTimetable().published_assignments), save.p_payload.p_assignments);
+    } finally { await page.close(); }
+});
+
+test('a changed timetable requires a fresh bulk booking shift review before any save', async () => {
+    const page = await open('host-schedule-shift');
+    try {
+        await openHostBookingShift(page, 15);
+        await page.waitForSelector('dialog ul li');
+        await page.evaluate(() => window.bumpHostTimetable());
+        await clickText(page, 'Save shift as draft', 'dialog button');
+        await page.waitForSelector('dialog[open]', { hidden: true });
+        assert.match(await page.$eval('.tm-body [role=alert]', alert => alert.textContent), /The timetable changed/);
+        assert.deepEqual(await hostTimetableWrites(page), []);
+        assert.equal(await page.$$eval('.tm-actions button', buttons =>
+            buttons.find(button => button.textContent === 'Shift bookings').disabled), true);
+    } finally { await page.close(); }
+});
+
+test('a published booking shift uses the live source while keeping the earlier scored booking', async () => {
+    const page = await open('host-schedule-shift-scored');
+    try {
+        const original = await page.evaluate(() => window.readHostTimetable());
+        await openHostBookingShift(page, 15);
+        const reviewed = await page.$eval('dialog ul', list => list.textContent);
+        assert.match(reviewed, /Team A.*Team B/);
+        assert.doesNotMatch(reviewed, /Earlier scored team/);
+        assert.deepEqual(await hostTimetableWrites(page), []);
+        await clickText(page, 'Save shift as draft', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Booking shift saved'));
+        const [[, save]] = await hostTimetableWrites(page);
+        assert.equal(save.p_payload.p_source, 'host-scored-source');
+        assert.equal(save.p_payload.p_expected, 4);
+        assert.equal(save.p_payload.p_settings.rest, 20);
+        assert.equal(save.p_payload.p_settings.finalsTime, '17:30');
+        assert.deepEqual(save.p_payload.p_assignments['shift-scored'], original.assignments['shift-scored']);
+        assert.equal(save.p_payload.p_assignments['shift-b'].scheduled_start, '2035-01-21T13:30:00.000Z');
+        assert.deepEqual(await page.evaluate(() => window.readHostTimetable().published_assignments), original.published_assignments);
+    } finally { await page.close(); }
+});
+
+test('an incompatible published baseline and a stale draft require a rebuild before shifting bookings', async () => {
+    for (const kind of ['host-schedule-shift-incompatible', 'host-schedule-shift-missing', 'host-schedule-shift-stale-draft']) {
+        const page = await open(kind);
+        try {
+            await clickText(page, 'Open court schedule');
+            await page.waitForFunction(() => document.querySelector('.tm-body')?.textContent.includes('Rebuild schedule draft'));
+            assert.equal(await page.$$eval('.tm-actions button', buttons => buttons.some(button => button.textContent === 'Shift bookings')), false);
+            assert.deepEqual(await hostTimetableWrites(page), []);
+        } finally { await page.close(); }
+    }
+});
+
+test('refreshing an open booking shift invalidates its review and closes it if the day is removed', async () => {
+    const page = await open('host-schedule-shift');
+    try {
+        await openHostBookingShift(page, 15);
+        await page.waitForSelector('dialog ul li');
+        await page.evaluate(() => window.refreshHostTimetableFixture('update-source'));
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('The timetable changed'));
+        assert.equal(await page.$eval('dialog button.primary', button => button.disabled), true);
+        assert.equal(await page.$eval('dialog ul', list => list.children.length), 2);
+        await page.evaluate(() => window.refreshHostTimetableFixture('remove-days'));
+        await page.waitForSelector('dialog[open]', { hidden: true });
+        assert.match(await page.$eval('.tm-body h2', heading => heading.textContent), /Set playing days and courts/);
+        assert.deepEqual(await hostTimetableWrites(page), []);
+    } finally { await page.close(); }
+});
+
+test('a bulk booking shift rejected during the draft save leaves the public timetable intact', async () => {
+    const page = await open('host-schedule-shift');
+    try {
+        const original = await page.evaluate(() => window.readHostTimetable());
+        await openHostBookingShift(page, 15);
+        await page.waitForSelector('dialog ul li');
+        await page.evaluate(() => { window.hostScheduleWriteStale=true; });
+        await clickText(page, 'Save shift as draft', 'dialog button');
+        await page.waitForSelector('dialog[open]', { hidden: true });
+        assert.match(await page.$eval('.tm-body [role=alert]', alert => alert.textContent), /The tournament changed/);
+        const writes = await hostTimetableWrites(page);
+        assert.deepEqual(writes.map(([, args]) => [args.p_action, args.p_payload.p_expected]), [['save_schedule', 4]]);
+        assert.deepEqual(await page.evaluate(() => window.readHostTimetable()), { ...original, revision: 5 });
     } finally { await page.close(); }
 });
 
