@@ -59,6 +59,34 @@ test('an exact archived summary enables draws and results with no legacy cache r
   assert.equal(status.hasResults, true);
 });
 
+test('an archived division choice keeps its bracket off the legacy cache and gateway', async () => {
+  const event = { ...hybrid, is_manual: false };
+  const parser = loadModule('tournament-draw');
+  const local = require('./fixtures/tournament-draw.json');
+  const calls = [];
+  let bracketAvailable = true;
+  const legacy = () => assert.fail('An archived choice attempted a legacy provider read');
+  const client = { from: legacy, functions: { invoke: legacy }, async rpc(name, args) {
+    calls.push([name, { ...args }]);
+    if (args.p_section === 'draw' && !bracketAvailable) return { error: { message: 'Archive read unavailable' } };
+    return { data: { source: 'archive', eventId: event.id, providerId: event.rankedin_id, section: args.p_section,
+      updatedAt: '2026-11-18T10:20:00Z', payload: args.p_section === 'classes' ? local.classes : local.draw } };
+  } };
+  const { fetchTournamentDrawChoices, fetchTournamentDraw } = loadModule('tournament-draw-data', {
+    './supabase': { supabase: client }, './event-draws': drawStatus, './public-event-competition': visibility, './tournament-draw': parser,
+  });
+  const [choice] = await fetchTournamentDrawChoices(event, 'rankedin');
+  assert.equal(choice.archived, true);
+  assert.equal((await fetchTournamentDraw(event, 'rankedin', choice, [])).sections.length, 4);
+  bracketAvailable = false;
+  await assert.rejects(fetchTournamentDraw(event, 'rankedin', choice, []), /saved division draw could not load/);
+  assert.deepEqual(calls, [
+    ['get_rankedin_event_publication', { p_event: event.id, p_rankedin_id: event.rankedin_id, p_section: 'classes' }],
+    ...Array.from({ length: 2 }, () => ['get_rankedin_event_publication', { p_event: event.id, p_rankedin_id: event.rankedin_id,
+      p_section: 'draw', p_class_id: choice.classId, p_stage: choice.stage, p_strength: choice.strength }]),
+  ]);
+});
+
 function clientFor(rows) {
   const calls = [], filters = [];
   const client = { from(table) {

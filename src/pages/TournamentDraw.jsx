@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, useLocation, Link, Navigate } from 'react-router-dom';
 import { SEOHead } from '@burkcorp/reactmath';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Loader2, ChevronDown, GitBranch, Search, X, Trophy, Filter, Calendar } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { useRankedin } from '../hooks/useRankedin';
@@ -13,6 +13,8 @@ import { resolvePublicDrawRoute } from '../utils/publicDrawRoute.js';
 import { readArchivedRankedinPublication } from '../utils/rankedinEventPublication.js';
 import { kitKatCompetitionPath } from '../utils/kitKatLeagueData.js';
 import { rankedinBracketName } from '../utils/rankedinBracket.js';
+
+const defaultDrawId = division => String(division?.TournamentDraws?.at(-1)?.Id ?? '');
 
 function TournamentDraw() {
     const { id: idOrSlug } = useParams();
@@ -41,22 +43,22 @@ function TournamentDraw() {
         </div></div></main>;
     }
 
-    const { source, event, rankedinId } = current.route;
+    const { source, event, rankedinId, archive } = current.route;
     if (source === 'clubleague') return <Navigate replace to={`/calendar/${encodeURIComponent(event.slug || event.id)}?tab=${isResults ? 'results' : 'fixtures'}`} />;
     if (source === 'kitkat') return <Navigate replace to={kitKatCompetitionPath(isResults ? 'results' : 'draws')} />;
     return source === 'native' ? <NativeTournamentDraw key={key} event={event} preview={isPreview}
         defaultTab={isResults ? 'results' : undefined} />
-        : <RankedInTournamentDraw key={`${key}:${isResults}`} resolvedId={rankedinId} dbEvent={event} isResults={isResults} />;
+        : <HistoricalTournamentDraw key={`${key}:${isResults}`} resolvedId={rankedinId} dbEvent={event} isResults={isResults} archive={archive} />;
 }
 
-function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
+function HistoricalTournamentDraw({ resolvedId, dbEvent, isResults, archive }) {
     const navigate = useNavigate();
     const { getTournamentClasses, getDrawsForClass, getTournamentDetails, getTournamentMatches, loading: apiLoading, error } = useRankedin();
 
-    const [drawClasses, setDrawClasses] = useState(null);
+    const [drawClasses, setDrawClasses] = useState(archive?.classes ?? null);
     const classes = drawClasses ?? [];
-    const [selectedClassId, setSelectedClassId] = useState('');
-    const [selectedDrawId, setSelectedDrawId] = useState('');
+    const [selectedClassId, setSelectedClassId] = useState(archive?.classes[0]?.Id ?? '');
+    const [selectedDrawId, setSelectedDrawId] = useState(() => defaultDrawId(archive?.classes[0]));
     const [drawData, setDrawData] = useState(null);
     const [sectionIndex, setSectionIndex] = useState(0);
     const [tournamentDetails, setTournamentDetails] = useState(null);
@@ -67,9 +69,10 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
     const [activeTab, setActiveTab] = useState(initialTab);
     const [searchTerm, setSearchTerm] = useState('');
     const [matches, setMatches] = useState([]);
+    const [archiveMatchRead, setArchiveMatchRead] = useState(null);
     const [divisionFilter, setDivisionFilter] = useState('All');
 
-    const loading = apiLoading;
+    const loading = apiLoading || Boolean(archive && activeTab === 'matches' && archiveMatchRead === null);
     const publicCalendar = dbEvent && dbEvent.is_visible !== false && dbEvent.event_status !== 'cancelled'
         && (!dbEvent.sanction_status || dbEvent.sanction_status === 'approved')
         && (dbEvent.registration_access ?? 'public') === 'public';
@@ -80,9 +83,15 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
     const awaitingPublication = publicationRequired && !classes.some(c => c.IsPublished === true && c.TournamentDraws?.length > 0);
     const needsClasses = showDraw || publicationRequired;
 
+    const changeDraw = id => {
+        setSelectedDrawId(id);
+        setDrawData(null);
+        setSectionIndex(0);
+    };
+
     // Imported event labels are already stored on the exact 4M Calendar record.
     useEffect(() => {
-        if (!resolvedId || calendarTitle) return;
+        if (!resolvedId || calendarTitle || archive) return;
         let active = true;
         const fetchTournamentDetails = async () => {
             const details = await getTournamentDetails(resolvedId);
@@ -90,49 +99,42 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
         };
         fetchTournamentDetails();
         return () => { active = false; };
-    }, [resolvedId, calendarTitle, getTournamentDetails]);
+    }, [resolvedId, calendarTitle, archive, getTournamentDetails]);
 
     // A match-only visit needs class data only when it gates publication.
     useEffect(() => {
         if (!resolvedId || !needsClasses || drawClasses) return;
         let active = true;
         const fetchClasses = async () => {
-            const archive = await readArchivedRankedinPublication(supabase, dbEvent, resolvedId, 'classes');
-            if (!active) return;
-            const data = archive ? archive.payload : await getTournamentClasses(resolvedId);
+            const data = await getTournamentClasses(resolvedId);
             if (!active) return;
             setDrawClasses(data || []);
-            if (data?.length) setSelectedClassId(data[0].Id);
+            setSelectedClassId(data?.[0]?.Id ?? '');
+            setSelectedDrawId(defaultDrawId(data?.[0]));
         };
         fetchClasses();
         return () => { active = false; };
     }, [dbEvent, resolvedId, needsClasses, drawClasses, getTournamentClasses]);
-
-    // When class changes, default to the last draw (Knockout if available)
-    useEffect(() => {
-        if (!selectedClassId) return;
-        const activeClass = drawClasses?.find(c => c.Id.toString() === selectedClassId.toString());
-        if (activeClass && activeClass.TournamentDraws && activeClass.TournamentDraws.length > 0) {
-            setSelectedDrawId(activeClass.TournamentDraws[activeClass.TournamentDraws.length - 1].Id.toString());
-        } else {
-            setSelectedDrawId('');
-            setDrawData(null);
-        }
-    }, [selectedClassId, drawClasses]);
 
     // Match rows also supply scores missing from the legacy bracket payload.
     useEffect(() => {
         if (!resolvedId || awaitingPublication) return;
         let active = true;
         const fetchMatches = async () => {
-            const archive = await readArchivedRankedinPublication(supabase, dbEvent, resolvedId, 'matches');
-            if (!active) return;
-            const data = archive ? archive.payload : await getTournamentMatches({ tournamentId: resolvedId });
+            if (archive) {
+                const saved = await readArchivedRankedinPublication(supabase, dbEvent, resolvedId, 'matches');
+                if (active) {
+                    setMatches(saved?.payload ?? []);
+                    setArchiveMatchRead(Boolean(saved));
+                }
+                return;
+            }
+            const data = await getTournamentMatches({ tournamentId: resolvedId });
             if (active) setMatches(data || []);
         };
         fetchMatches();
         return () => { active = false; };
-    }, [dbEvent, resolvedId, awaitingPublication, getTournamentMatches]);
+    }, [dbEvent, resolvedId, archive, awaitingPublication, getTournamentMatches]);
 
     // Bracket and per-draw match list data load when either draw tab is opened.
     useEffect(() => {
@@ -141,19 +143,17 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
         const activeDraw = activeClass?.TournamentDraws?.find(d => d.Id.toString() === selectedDrawId.toString());
         if (!activeDraw) return;
         let active = true;
-        setDrawData(null);
-        setSectionIndex(0);
         const fetchDraw = async () => {
             const stage = Number(activeDraw.Stage ?? 0);
             const strength = Number(activeDraw.Strength ?? 0);
-            const archive = await readArchivedRankedinPublication(supabase, dbEvent, resolvedId, 'draw', { classId: selectedClassId, stage, strength });
-            if (!active) return;
-            const data = archive ? archive.payload : await getDrawsForClass(selectedClassId, stage, strength);
+            const data = archive
+                ? (await readArchivedRankedinPublication(supabase, dbEvent, resolvedId, 'draw', { classId: selectedClassId, stage, strength }))?.payload ?? null
+                : await getDrawsForClass(selectedClassId, stage, strength);
             if (active) setDrawData(data);
         };
         fetchDraw();
         return () => { active = false; };
-    }, [dbEvent, resolvedId, showDraw, selectedClassId, selectedDrawId, drawClasses, getDrawsForClass]);
+    }, [dbEvent, resolvedId, archive, showDraw, selectedClassId, selectedDrawId, drawClasses, getDrawsForClass]);
 
     // Derived State for filtering (Matches tab)
     const uniqueDivisions = useMemo(() => {
@@ -280,13 +280,13 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                     <div className="absolute inset-0 bg-gradient-to-b from-black/80 via-black/40 to-[#0a0a0a]" />
 
                     <div className="relative z-10 w-full overflow-hidden select-none pointer-events-none translate-y-1/4">
-                        <motion.h1
+                        <Motion.h1
                             initial={{ opacity: 0, y: 20 }}
                             animate={{ opacity: 1, y: 0 }}
                             className="text-[80px] md:text-[180px] font-black text-white/[0.07] uppercase leading-none whitespace-nowrap text-center tracking-tighter"
                         >
                             {title ? title.split(' ').slice(0, 3).join(' ') : 'Draw'}
-                        </motion.h1>
+                        </Motion.h1>
                     </div>
 
                     <div className="absolute top-24 left-6 z-20">
@@ -305,13 +305,13 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                                 {awaitingPublication ? 'Draw not available' : showDraw ? 'Draw' : 'Match results'}
                             </span>
                         </div>
-                        <motion.h1
+                        <Motion.h1
                             initial={{ opacity: 0, scale: 0.95 }}
                             animate={{ opacity: 1, scale: 1 }}
                             className="text-4xl md:text-5xl lg:text-6xl font-black text-white tracking-tighter uppercase font-display max-w-5xl"
                         >
                             {title || 'Tournament Draw'}
-                        </motion.h1>
+                        </Motion.h1>
                     </div>
                 </div>
 
@@ -340,7 +340,7 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                                     }`}
                                 >
                                     {activeTab === tab.id && (
-                                        <motion.div
+                                        <Motion.div
                                             layoutId="activeTabGlow"
                                             className="absolute inset-0 bg-padel-green rounded-2xl -z-10 shadow-[0_0_20px_rgba(154,233,0,0.4)]"
                                             transition={{ type: "spring", bounce: 0.2, duration: 0.6 }}
@@ -354,7 +354,7 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
 
                     <AnimatePresence mode="wait">
                         {activeTab === 'matches' ? (
-                            <motion.div
+                            <Motion.div
                                 key="matches"
                                 initial={{ opacity: 0, y: 20 }}
                                 animate={{ opacity: 1, y: 0 }}
@@ -403,8 +403,10 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                                     {!loading && filteredMatches.length === 0 && (
                                         <div className="py-40 text-center bg-[#131C2F]/40 rounded-[2.5rem] border border-white/5">
                                             <Search className="w-16 h-16 text-gray-700 mx-auto mb-6" />
-                                            <p className="text-white font-bold text-xl mb-2">No matches found</p>
-                                            <p className="text-gray-500 text-sm">Try adjusting your search or filters.</p>
+                                            {archiveMatchRead === false
+                                                ? <p className="text-white font-bold text-xl mb-2" role="status">Saved match results could not load. Refresh to try again.</p>
+                                                : <><p className="text-white font-bold text-xl mb-2">No matches found</p>
+                                                    <p className="text-gray-500 text-sm">Try adjusting your search or filters.</p></>}
                                         </div>
                                     )}
 
@@ -441,7 +443,7 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                                                 }
 
                                                 return (
-                                                    <motion.div
+                                                    <Motion.div
                                                         key={m.Id || idx}
                                                         initial={{ opacity: 0, y: 10 }}
                                                         animate={{ opacity: 1, y: 0 }}
@@ -537,15 +539,15 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                                                                 {renderScore(m)}
                                                             </div>
                                                         </div>
-                                                    </motion.div>
+                                                    </Motion.div>
                                                 );
                                             })}
                                         </div>
                                     )}
                                 </div>
-                            </motion.div>
+                            </Motion.div>
                         ) : (
-                            <motion.div
+                            <Motion.div
                                 key={activeTab}
                                 initial={{ opacity: 0, y: 20 }}
                                 animate={{ opacity: 1, y: 0 }}
@@ -555,13 +557,17 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                                 {/* Controls for Brackets/Match List */}
                                 <div className="flex flex-col md:flex-row md:items-end justify-between mb-8 gap-6">
                                     <div className="flex flex-col sm:flex-row gap-4">
-                                        <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="relative min-w-[200px]">
+                                        <Motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="relative min-w-[200px]">
                                             <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">Select Class</label>
                                             <div className="relative">
                                                 <select
                                                     className="w-full bg-[#131C2F] border border-white/10 text-white rounded-xl px-4 py-3 appearance-none focus:outline-none focus:border-padel-green focus:ring-1 focus:ring-padel-green transition-all shadow-lg text-sm font-medium pr-10"
                                                     value={selectedClassId}
-                                                    onChange={(e) => setSelectedClassId(e.target.value)}
+                                                    onChange={(e) => {
+                                                        const id = e.target.value;
+                                                        setSelectedClassId(id);
+                                                        changeDraw(defaultDrawId(classes.find(division => String(division.Id) === id)));
+                                                    }}
                                                     disabled={loading || classes.length === 0}
                                                 >
                                                     {classes.length === 0 && <option>Loading...</option>}
@@ -569,23 +575,23 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                                                 </select>
                                                 <ChevronDown size={18} className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                                             </div>
-                                        </motion.div>
+                                        </Motion.div>
 
                                         {availableDraws.length > 0 && (
-                                            <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.1 }} className="relative min-w-[150px]">
+                                            <Motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.1 }} className="relative min-w-[150px]">
                                                 <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">Select Stage</label>
                                                 <div className="relative">
                                                     <select
                                                         className="w-full bg-[#131C2F] border border-white/10 text-white rounded-xl px-4 py-3 appearance-none focus:outline-none focus:border-padel-green focus:ring-1 focus:ring-padel-green transition-all shadow-lg text-sm font-medium pr-10"
                                                         value={selectedDrawId}
-                                                        onChange={(e) => setSelectedDrawId(e.target.value)}
+                                                        onChange={(e) => changeDraw(e.target.value)}
                                                         disabled={loading}
                                                     >
                                                         {availableDraws.map(d => <option key={d.Id} value={d.Id}>{d.Name}</option>)}
                                                     </select>
                                                     <ChevronDown size={18} className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                                                 </div>
-                                            </motion.div>
+                                            </Motion.div>
                                         )}
                                     </div>
                                 </div>
@@ -618,7 +624,7 @@ function RankedInTournamentDraw({ resolvedId, dbEvent, isResults }) {
                                         </>
                                     )}
                                 </div>
-                            </motion.div>
+                            </Motion.div>
                         )}
                     </AnimatePresence>
                     </>

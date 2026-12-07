@@ -79,8 +79,12 @@ test('public event pages and full draw links follow a tournament handover', asyn
                             return {data:args.p_provider_id==='75153' ? {status:'moved',eventId:'470',slug:'moved-open'} : null};
                         }
                         if (name==='get_rankedin_event_publication' && args.p_event===historical.id && args.p_rankedin_id==='70008') {
-                            const payload = args.p_section==='matches' ? [{Id:4,TournamentClassName:'Classic Open',Challenger:{Name:'Archived Champion'},Challenged:{Name:'Archived Opponent'}}] : [];
-                            return {data:{source:'archive',eventId:471,providerId:'70008',section:args.p_section,payload}};
+                            if (phase==='legacy') return {data:null};
+                            if (phase==='archive-unavailable' && args.p_section!=='summary') return {error:{message:'Archive read unavailable'}};
+                            const classes=[{Id:701,Name:'Classic Open',IsPublished:true,TournamentDraws:[{Id:41,Name:'Knockout',Stage:0,Strength:0}]}];
+                            const payload = args.p_section==='summary' ? {classes,winners:[],hasResults:true}
+                                : args.p_section==='matches' ? [{Id:4,TournamentClassName:'Classic Open',Challenger:{Name:'Archived Champion'},Challenged:{Name:'Archived Opponent'}}] : null;
+                            return {data:{source:'archive',eventId:471,providerId:'70008',section:args.p_section,updatedAt:'2026-12-01T08:00:00Z',payload}};
                         }
                         return {data:null};
                     }
@@ -154,7 +158,24 @@ test('public event pages and full draw links follow a tournament handover', asyn
         await bodyIncludes(page, 'Archived Champion');
         assert.equal(await page.$('.pt-event-header'), null);
         const reads = await page.evaluate(() => window.rpcReads);
-        assert.deepEqual(reads, [['get_rankedin_event_publication', { p_event:471, p_rankedin_id:'70008', p_section:'matches' }]]);
+        assert.deepEqual(reads, ['summary','matches'].map(section => ['get_rankedin_event_publication', { p_event:471, p_rankedin_id:'70008', p_section:section }]));
         assert.deepEqual(await page.evaluate(() => window.providerCalls), []);
+    }));
+
+    await t.test('an unavailable archived section never loads live results or a live bracket', async () => {
+        await withPage('/results/70008', 'archive-unavailable', async page => {
+            await bodyIncludes(page, 'Saved match results could not load.');
+            assert.deepEqual(await page.evaluate(() => window.providerCalls), []);
+        });
+        await withPage('/draws/historical-open', 'archive-unavailable', async page => {
+            await page.waitForFunction(() => window.rpcReads.some(([, args]) => args.p_section === 'draw'), { polling: 50 });
+            await bodyIncludes(page, 'Draw data not yet available for this event.');
+            assert.deepEqual(await page.evaluate(() => window.providerCalls), []);
+        });
+    });
+
+    await t.test('a historical event still in the legacy source keeps its results link', () => withPage('/results/historical-open', 'legacy', async page => {
+        await page.waitForFunction(() => window.providerCalls.some(([method]) => method === 'getTournamentMatches'), { polling: 50 });
+        assert.deepEqual(await page.evaluate(() => window.providerCalls), [['getTournamentMatches', [{ tournamentId:'70008' }]]]);
     }));
 });

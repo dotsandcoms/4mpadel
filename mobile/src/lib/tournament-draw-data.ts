@@ -5,14 +5,15 @@ import { nativeDrawSections, publishedDrawChoices, rankedinDrawSections, type Dr
 import type { EventDetail } from './events';
 import type { RankedPlayer } from './event-teams';
 
-type Snapshot = { payload: unknown; updatedAt: string | null; stale: boolean };
+type Snapshot = { payload: unknown; updatedAt: string | null; stale: boolean; archived?: true };
 const API = 'https://api.rankedin.com/v1/tournament';
 async function sharedRankedin(eventId: number, providerId: string, url: string, choice?: DrawChoice): Promise<Snapshot> {
   const archive = await readRankedinDrawArchive(supabase, eventId, providerId, choice ? 'draw' : 'classes', choice);
   if (archive) {
     if (!Array.isArray(archive.payload)) throw new Error('This division draw is unavailable.');
-    return archive;
+    return { ...archive, archived: true };
   }
+  if (choice?.archived) throw new Error('This saved division draw could not load. Please try again.');
   const cached = await supabase.from('rankedin_cache').select('payload,updated_at').eq('url', url).maybeSingle();
   const row = cached.error ? null : cached.data;
   if (Array.isArray(row?.payload) && Date.now() - Date.parse(row.updated_at) < 120000) return { payload: row.payload, updatedAt: row.updated_at, stale: false };
@@ -29,7 +30,8 @@ export async function fetchTournamentDrawChoices(event: EventDetail, source: Eve
   if (source === 'rankedin') {
     const id = rankedinEventId(event);
     if (!id) return [];
-    return publishedDrawChoices((await sharedRankedin(event.id, id, `${API}/GetClassesAndDrawNamesAsync/?tournamentId=${id}`)).payload);
+    const snapshot = await sharedRankedin(event.id, id, `${API}/GetClassesAndDrawNamesAsync/?tournamentId=${id}`);
+    return publishedDrawChoices(snapshot.payload).map(choice => snapshot.archived ? { ...choice, archived: true } : choice);
   }
   if (source !== 'native') return [];
   const { data, error } = await supabase.from('draws').select('id,division_id,draw_kind,tournament_divisions(name)')

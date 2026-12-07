@@ -128,5 +128,8 @@ export async function resolvePublicDrawRoute(client, reference, nativeRoute, pre
     }
     const rankedinId = providerReference ? reference : extractRankedinId(event?.rankedin_id) || extractRankedinId(event?.rankedin_url);
     if (event?.is_manual && (!rankedinId || await loadPublicNativeDrawStatus(client, event))) return { source: 'native', event };
-    return rankedinId ? { source: 'rankedin', event, rankedinId } : null;
+    if (!rankedinId) return null;
+    const archive = await readArchivedRankedinPublication(client, event, rankedinId, 'summary');
+    return archive ? { source: 'archive', event, rankedinId, archive: archive.payload }
+        : { source: 'rankedin', event, rankedinId };
 }
