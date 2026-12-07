@@ -1,4 +1,5 @@
 import { activityDate, localTournamentResult, tournamentFixtureRows, localMatchIdentity, localResultActivity, objectRow, proMatchActivity, proProfileActivities, type ActivityItem } from './following-model.ts';
+import { excludeProviderTournaments, providerParticipationTournamentId, rankedinTournamentReference, readTournamentHandovers } from '../../../src/lib/tournament-handovers.ts';
 type Database={from(name:string):any;rpc(name:string,args?:Record<string,unknown>):PromiseLike<{data:any;error:any}>};
 type Source={source_key:string;source:string;target_id:string;rankedin_id?:string;name:string;photo_url?:string;snapshot:Record<string,any>|null;lease_id:string};
 const checked=async (query:PromiseLike<{data:any;error:any}>)=>{const {data,error}=await query;if(error)throw new Error('Following data operation failed');return data;};
@@ -10,35 +11,53 @@ async function json(fetcher:typeof fetch,url:string,headers:Record<string,string
   if (!response.ok) throw new Error('Activity provider is unavailable');
   return response.json();
 }
-async function localTournamentHistory(id:number,fetcher:typeof fetch) {
-  const events:any[]=[];
+async function localTournamentHistory(id:number,client:Database,fetcher:typeof fetch) {
+  const events=new Map<string,{providerId:string;record:Record<string,any>}>();
   for(let skip=0;skip<300;skip+=100) {
     const page=await json(fetcher,`https://api.rankedin.com/v1/player/ParticipatedEventsAsync?playerId=${id}&language=en&skip=${skip}&take=100`);
     if(!Array.isArray(page.Payload))throw new Error('Invalid tournament history');
-    events.push(...page.Payload.filter((event:any)=>Number.isSafeInteger(event?.Id)&&typeof event.Name==='string'));
+    for(const record of page.Payload.filter(objectRow)) {
+      const providerId=providerParticipationTournamentId({id:record.Id,providerUrl:record.Link,providerType:record.Type});
+      if(providerId&&typeof record.Name==='string')events.set(providerId,{providerId,record});
+    }
     if(page.Payload.length<100||page.HasMore===false)break;
   }
-  const recent=[...new Map(events.map(event=>[event.Id,event])).values()].filter(event=>{const at=activityDate(event.StartDate);return at&&Date.parse(at)<=Date.now()&&Date.parse(at)>=Date.now()-100*86400000;}).slice(0,15);
+  const recent=[...events.values()].filter(({record})=>{
+    const at=activityDate(record.StartDate);
+    return at&&Date.parse(at)<=Date.now()&&Date.parse(at)>=Date.now()-100*86400000;
+  });
+  const handovers=await readTournamentHandovers(client,recent.map(event=>event.providerId));
+  const open=excludeProviderTournaments(recent,handovers,event=>event.providerId).slice(0,15);
   const matches:any[]=[];let next=0;
-  await Promise.all(Array.from({length:Math.min(3,recent.length)},async()=>{
-    while(next<recent.length) {
-      const event=recent[next++];
+  await Promise.all(Array.from({length:Math.min(3,open.length)},async()=>{
+    while(next<open.length) {
+      const {providerId,record}=open[next++];
       try {
-        const fixtures=tournamentFixtureRows(await json(fetcher,`https://api.rankedin.com/v1/tournament/GetMatchesSectionAsync?Id=${event.Id}&LanguageCode=en&IsReadonly=true`));
+        const fixtures=tournamentFixtureRows(await json(fetcher,`https://api.rankedin.com/v1/tournament/GetMatchesSectionAsync?Id=${providerId}&LanguageCode=en&IsReadonly=true`));
         for(const team of fixtures.filter(match=>match.Challenger?.Player1Url?.includes('/team/')||match.Challenged?.Player1Url?.includes('/team/'))) {
-          try{fixtures.push(...tournamentFixtureRows(await json(fetcher,`https://api.rankedin.com/v1/tournament/GetTournamentTeamsMatchesAsync?tournamentId=${event.Id}&challengeId=${team.Id}&language=en`)));}catch{}
+          if(!Number.isSafeInteger(team.Id)||team.Id<=0)continue;
+          try{fixtures.push(...tournamentFixtureRows(await json(fetcher,`https://api.rankedin.com/v1/tournament/GetTournamentTeamsMatchesAsync?tournamentId=${providerId}&challengeId=${team.Id}&language=en`)));}catch{}
         }
-        for(const fixture of fixtures){const match=localTournamentResult(event,fixture,id);if(match)matches.push(match);}
+        // Keep the exact source on the result so a handover during this fetch is checked again.
+        for(const fixture of fixtures){const match=localTournamentResult(record,fixture,id);if(match)matches.push({...match,Info:{...match.Info,TournamentId:providerId}});}
       }catch{}
     }
   }));
   return matches;
 }
 
+function resultTournamentId(row:Record<string,any>) {
+  const info=row.Info;
+  if(!objectRow(info)||[info.TeamLeagueId,info.ClubLeagueId].some(id=>rankedinTournamentReference(id,null,true)))return null;
+  const links=[info.EventUrl,row.EventUrl].filter(url=>typeof url==='string'&&url.trim());
+  const id=rankedinTournamentReference(info.TournamentId,links[0],true);
+  return id&&links.every(url=>rankedinTournamentReference(info.TournamentId,url)===id)?id:null;
+}
+
 async function rankedIn(source:Source,client:Database,fetcher:typeof fetch) {
   const saved=await checked(client.from('player_matches').select('past_matches').eq('rankedin_id',source.rankedin_id).maybeSingle());
-  const cached=Array.isArray(saved?.past_matches)?saved.past_matches:[];
-  let matches=cached;let providerFresh=false;
+  const cached=Array.isArray(saved?.past_matches)?saved.past_matches.filter(objectRow):[];
+  let fresh:Record<string,any>[]=[];
   try {
     const base='https://api.rankedin.com/v1/player';
     const profile=await json(fetcher,`${base}/playerprofileinfoasync?rankedinId=${encodeURIComponent(source.rankedin_id!)}&language=en`);
@@ -59,20 +78,20 @@ async function rankedIn(source:Source,client:Database,fetcher:typeof fetch) {
       if(found.size===before)throw new Error('Repeated match history page');
       skip+=page.Payload.length;
     }
-    const published=await localTournamentHistory(id,fetcher).catch(()=>[]);
+    const published=await localTournamentHistory(id,client,fetcher).catch(()=>[]);
     for(const row of published)found.set(localMatchIdentity(row),row);
-    providerFresh=found.size>0;
-    const combined=new Map<string,any>(cached.filter(objectRow).map((row:any)=>[localMatchIdentity(row),row]));
-    for(const [key,row] of found) {
-      const old=combined.get(key);
-      // A set-total summary must not overwrite a published game-by-game result.
-      if(old?.Score?.Score?.length && (!row.Score?.Score?.length||row.Score?.IsSummary&&!old.Score?.IsSummary))continue;
-      combined.set(key,row);
-    }
-    matches=[...combined.values()];
+    fresh=[...found.values()];
   } catch { if(!cached.length)throw new Error('Following match history unavailable'); }
-  const items=matches.map((match:any)=>localResultActivity(match,{id:Number(source.target_id),name:source.name})).filter(Boolean) as ActivityItem[];
-  return {snapshot:{synced:true,provider_fresh:providerFresh},items};
+  const handovers=await readTournamentHandovers(client,[...cached,...fresh].flatMap(row=>resultTournamentId(row)??[]));
+  const combined=new Map(excludeProviderTournaments(cached,handovers,resultTournamentId).map(row=>[localMatchIdentity(row),row]));
+  for(const row of excludeProviderTournaments(fresh,handovers,resultTournamentId)) {
+    const key=localMatchIdentity(row),old=combined.get(key);
+    // A set-total summary must not overwrite a published game-by-game result.
+    if(old?.Score?.Score?.length && (!row.Score?.Score?.length||row.Score?.IsSummary&&!old.Score?.IsSummary))continue;
+    combined.set(key,row);
+  }
+  const items=[...combined.values()].map(match=>localResultActivity(match,{id:Number(source.target_id),name:source.name})).filter(Boolean) as ActivityItem[];
+  return {snapshot:{synced:true,provider_fresh:fresh.length>0},items};
 }
 
 const tournamentCache=new Map<number,{until:number;value:any}>();

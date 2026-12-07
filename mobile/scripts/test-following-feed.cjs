@@ -6,6 +6,9 @@ function load(file, requireFn = () => ({})) {
   return mod.exports;
 }
 const model = load('supabase/functions/deliver-push/following-model.ts');
+const handovers = load('src/lib/tournament-handovers.ts');
+const loadFollowingWorker = () => load('supabase/functions/deliver-push/following-activity.ts', name =>
+  name === './following-model.ts' ? model : handovers);
 const routing = load('src/lib/notification-routing.ts', () => ({ NOTIFICATION_PATHS: {} }));
 const feed = load('src/lib/following-feed.ts', () => routing);
 const now = Date.parse('2026-10-07T12:00:00Z');
@@ -218,13 +221,93 @@ test('match detail route only receives known public score and team fields', () =
   assert.ok(result); assert.ok(!result.includes('private')); assert.equal(JSON.parse(result).Score.Score[0].Score1, 0);
 });
 test('background collection releases failed leases and still saves another source', async () => {
-  const worker = load('supabase/functions/deliver-push/following-activity.ts', () => model);
+  const worker = loadFollowingWorker();
   const calls = [];
   const db = { rpc: async (name, args) => { calls.push({ name, args }); return { data: name === 'claim_following_sources' ? [{ source: 'pro_match', target_id: '77', source_key: 'pro_match:77', lease_id: 'one' }, { source: 'pro_match', target_id: '78', source_key: 'pro_match:78', lease_id: 'two' }] : null, error: null }; } };
   const result = await worker.refreshFollowingActivity(db, 'server-token', async url => { if (url.endsWith('/78')) throw Error('Unavailable'); return { ok: true, headers: new Headers(), json: async () => ({ data: { ...match, status: 'finished' } }) }; });
   assert.equal(result.processed, 1); assert.equal(result.failed, 1);
   assert.equal(calls.find(c => c.args?.p_key === 'pro_match:78').args.p_snapshot, null);
   assert.equal(calls.find(c => c.args?.p_key === 'pro_match:77').args.p_items[0].kind, 'result');
+});
+
+async function collectLocalFollowing({ cached = [], direct = [], events = [], resolveHandovers = () => ({}) }) {
+  const calls = [], requests = [];
+  const worker = loadFollowingWorker();
+  const database = {
+    from: table => {
+      assert.equal(table, 'player_matches');
+      return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { past_matches: cached }, error: null }) }) }) };
+    },
+    async rpc(name, args) {
+      calls.push({ name, args });
+      if (name === 'claim_following_sources') return { data: [{
+        source_key: 'local:407', source: 'local', target_id: '407', rankedin_id: 'R000000407', name: 'Mark', lease_id: 'fixture-lease',
+      }] };
+      if (name === 'get_public_event_competition_handovers') return { data: resolveHandovers(args.p_provider_ids, calls) };
+      return { data: null };
+    },
+  };
+  const result = await worker.refreshFollowingActivity(database, undefined, async url => {
+    const { pathname, searchParams } = new URL(url);
+    requests.push({ pathname, searchParams });
+    if (pathname.endsWith('/playerprofileinfoasync')) return Response.json({ Id: 407 });
+    if (pathname.endsWith('/getlayoutinfoasync')) return Response.json({ AnonymousToken: 'synthetic-token' });
+    if (pathname.endsWith('/GetPlayerMatchesAsync')) return Response.json({ Payload: direct });
+    if (pathname.endsWith('/ParticipatedEventsAsync')) return Response.json({ Payload: events });
+    assert.ok(pathname.endsWith('/GetMatchesSectionAsync'));
+    return Response.json({ Matches: [{
+      Id: 10001, Date: followingDate(), Challenger: { Player1Id: 407, Name: 'Mark' }, Challenged: { Player1Id: 11, Name: 'Brad' },
+      MatchResult: { IsPlayed: true, Score: { IsFirstParticipantWinner: true, FirstParticipantScore: 2, SecondParticipantScore: 0 } },
+    }] });
+  });
+  return { result, calls, requests, saved: calls.find(call => call.name === 'finish_following_source').args };
+}
+
+const followingDate = () => new Date(Date.now() - 3600000).toISOString();
+const providerResult = (name, identity = {}) => ({ ...row, Info: { ...row.Info, EventName: name, Date: followingDate(), ...identity } });
+const providerEvent = (Id, Name, reference = { Type: 4 }) => ({ Id, Name, StartDate: followingDate(), ...reference });
+const movedReceipt = { status: 'moved', eventId: '650', slug: 'now-on-4m' };
+
+test('following skips exact moved or unavailable RankedIn tournaments and preserves unrelated competitions', async () => {
+  const { result, calls, requests, saved } = await collectLocalFollowing({
+    cached: [providerResult('Hidden fixture', { TournamentId: 752 }), providerResult('Older opaque result')],
+    direct: [
+      providerResult('Transferred fixture', { EventUrl: '/en/tournament/750', TournamentId: 750 }),
+      providerResult('Other active tournament', { TournamentId: 754 }),
+      providerResult('External league with the same ID', { EventUrl: '/en/teamleague/750', TeamLeagueId: 750 }),
+    ],
+    events: [
+      providerEvent(750, 'Transferred tournament'), providerEvent(752, 'Hidden tournament'),
+      providerEvent(751, 'External tournament', { Link: '/en/tournament/751' }),
+      providerEvent(750, 'External league', { Type: 3, Link: '/en/teamleague/750' }),
+      providerEvent(904, 'Unlabelled participation', {}),
+      providerEvent(906, 'Conflicting identity', { Type: 4, Link: '/en/tournament/907' }),
+    ],
+    resolveHandovers: ids => Object.fromEntries(ids.flatMap(id => id === '750' ? [[id, movedReceipt]] : id === '752' ? [[id, { status: 'unavailable' }]] : [])),
+  });
+  assert.equal(result.processed, 1);
+  assert.equal(result.failed, 0);
+  const lookups = requests.filter(request => request.pathname.endsWith('/GetMatchesSectionAsync'));
+  assert.deepEqual(lookups.map(request => request.searchParams.get('Id')), ['751']);
+  assert.deepEqual(calls.filter(call => call.name === 'get_public_event_competition_handovers')
+    .map(call => Array.from(call.args.p_provider_ids)), [['750', '752', '751'], ['752', '750', '754', '751']]);
+  assert.deepEqual(Array.from(saved.p_items, item => item.body), [
+    'Older opaque result', 'Other active tournament', 'External league with the same ID', 'External tournament',
+  ]);
+});
+
+test('following rechecks a handover made while reading the provider result and withholds an invalid receipt', async () => {
+  const { result, requests, saved } = await collectLocalFollowing({
+    cached: [providerResult('Other competition with no tournament ID')],
+    events: [providerEvent(750, 'Recently transferred result'), providerEvent(751, 'Unverified result')],
+    resolveHandovers: (_ids, calls) => calls.filter(call => call.name === 'get_public_event_competition_handovers').length === 1
+      ? {} : { '750': movedReceipt, '751': { status: 'moved', eventId: 'bad identity' } },
+  });
+  assert.equal(result.processed, 1);
+  assert.equal(result.failed, 0);
+  assert.deepEqual(requests.filter(request => request.pathname.endsWith('/GetMatchesSectionAsync'))
+    .map(request => request.searchParams.get('Id')), ['750', '751']);
+  assert.deepEqual(Array.from(saved.p_items, item => item.body), ['Other competition with no tournament ID']);
 });
 
 test('published tournament results keep the authoritative individual score and exclude other matches', () => {
@@ -342,7 +425,7 @@ test('entry timers use current structured deadlines and distinguish closed, futu
   assert.equal(feed.feedDeadline({...item,kind:'entry'}),null);
 });
 test('media lookups match provider player IDs and cannot assign another personâ€™s portrait', async () => {
-  const worker=load('supabase/functions/deliver-push/following-activity.ts',()=>model);let saved;
+  const worker=loadFollowingWorker();let saved;
   const db={rpc:async(name,args)=>{if(name==='finish_following_source')saved=args;return {data:name==='claim_following_sources'?[{source:'pro_match',target_id:'77',source_key:'pro_match:77',lease_id:'one'}]:null,error:null};}};
   await worker.refreshFollowingActivity(db,'server-token',async url=>({ok:true,headers:new Headers(),json:async()=>String(url).includes('/api/players?')?{data:[{id:1,name:'Mark',photo_url:'https://photos.test/mark.jpg',nationality:'ZA'},{id:999,name:'Paul',photo_url:'https://photos.test/wrong.jpg',nationality:'GB'}]}:{data:{...match,status:'finished'}}}));
   const players=saved.p_items[0].payload.participants;
@@ -351,7 +434,7 @@ test('media lookups match provider player IDs and cannot assign another personâ€
 
 
 test('saved provider data cannot generate fresh Following updates',async()=>{
- const worker=load('supabase/functions/deliver-push/following-activity.ts',()=>model);const finished=[];
+ const worker=loadFollowingWorker();const finished=[];
  const db={rpc:async(name,args)=>{if(name==='claim_following_sources')return{data:[{source_key:'pro-match:77',source:'pro_match',target_id:'77',name:'Match',snapshot:null,lease_id:'lease'}]};if(name==='finish_following_source')finished.push(args);return{data:[]};}};
  const result=await worker.refreshFollowingActivity(db,'server-token',async()=>Response.json({...match,status:'live'},{headers:{'x-4m-cache':'stale'}}));
  assert.equal(result.processed,0);assert.equal(result.failed,1);assert.equal(finished.length,1);assert.equal(finished[0].p_snapshot,null);assert.equal(finished[0].p_items.length,0);
