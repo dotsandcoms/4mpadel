@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, FileSpreadsheet } from 'lucide-react';
 import { loadEventIncomeStatement, prepareEventIncomeWorkbook } from './eventIncomeStatementData.js';
+import EventInterimPayoutDialog from './EventInterimPayoutDialog.jsx';
 import EventReceiptRecipientDialog from './EventReceiptRecipientDialog.jsx';
 import { reviewableEventReceipts } from './eventReceiptRecipient.js';
+import { canRemoveRecordedPayout } from './payoutOperations.js';
 import { buildEventIncomeLines } from '../../utils/eventIncomeStatement.js';
 import { ENTRY_COMMISSION_RATE } from '../../utils/registrationFinance.js';
 
@@ -26,6 +28,7 @@ export default function EventIncomeStatement({
     const [menuOpen, setMenuOpen] = useState(false), [exporting, setExporting] = useState(false);
     const [feedback, setFeedback] = useState(null);
     const [receiptReview, setReceiptReview] = useState(null);
+    const [payoutReview, setPayoutReview] = useState(null);
     const pending = useRef(null);
     const operation = useRef(null);
     operation.current = { client, userId, scopeId, eventId, includeClubFees };
@@ -70,6 +73,8 @@ export default function EventIncomeStatement({
 
     const statement = useMemo(() => data ? buildEventIncomeLines({ ...data, reportStats: data.settlement }) : [], [data]);
     const canCorrectReceipts = Boolean(data?.platform && canManagePayments && scopeId === 'all');
+    const canRecordInterim = canCorrectReceipts && data.event.is_manual === true && data.event.organisation_id === null
+        && (data.event.organiser_interim_payments === null || Array.isArray(data.event.organiser_interim_payments));
     const reviewableReceipts = useMemo(() => canCorrectReceipts ? reviewableEventReceipts(data) : new Map(), [canCorrectReceipts, data]);
     const selectable = data?.platform ? onRegistration : undefined;
     const searchable = statement.filter(row => data?.platform || (row.type !== 'license' && row.category !== 'License refund'));
@@ -116,7 +121,10 @@ export default function EventIncomeStatement({
                 {settlement.interimPaid > 0 && <div><dt>Already paid to organiser</dt><dd>{money(-settlement.interimPaid)}</dd></div>}
                 <div className="is-total"><dt>Balance due from 4M</dt><dd>{money(settlement.dueToOrg)}</dd></div>
             </dl>
-            {openPayouts && <div className="ap-settlement-actions">{openPayouts}</div>}
+            {(openPayouts || canRecordInterim) && <div className="ap-settlement-actions">
+                {openPayouts}
+                {canRecordInterim && <button type="button" className="ap-secondary" onClick={() => setPayoutReview({ key, client })}>Record interim payment</button>}
+            </div>}
         </section>
         <section className="ap-section ap-settlement">
             <div className="ap-section-heading"><h2>Receipt reconciliation</h2></div>
@@ -143,10 +151,14 @@ export default function EventIncomeStatement({
                 <tbody>{rows.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row => {
                     const registration = selectable && data.registrations.find(record => record.id === row.registrationId);
                     const receipt = reviewableReceipts.get(row.paymentId);
+                    const payout = canRecordInterim && row.payoutId ? settlement.payoutRows.find(record => record.id === row.payoutId) : null;
                     return <tr key={row.id}><td>{date(row.date)}</td><td>{row.description}<small>{row.bucket}</small></td>
                         <td>{registration ? <button className="fo-type-link" onClick={() => selectable(registration)}>{row.player}</button> : row.player}<small>{row.division}</small></td>
                         <td>{money(row.amount)}</td><td>{row.status}</td><td>{row.method}{receipt && <small><button type="button" className="fo-type-link"
-                            onClick={() => setReceiptReview({ key, client, receipt })} aria-label={`Correct recipient for ${row.reference}`}>Correct recipient</button></small>}</td></tr>;
+                            onClick={() => setReceiptReview({ key, client, receipt })} aria-label={`Correct recipient for ${row.reference}`}>Correct recipient</button></small>}
+                            {canRemoveRecordedPayout(payout) && <small><button type="button" className="fo-type-link"
+                                onClick={() => setPayoutReview({ key, client, payout })}
+                                aria-label={`Remove recorded payment of ${money(payout.amount)} on ${date(row.date)}`}>Remove recorded payment</button></small>}</td></tr>;
                 })}</tbody>
             </table></div>
             {!rows.length && <p className="ap-table-foot">No payment ledger records match this view.</p>}
@@ -159,6 +171,11 @@ export default function EventIncomeStatement({
         {canCorrectReceipts && receiptReview?.key === key && receiptReview.client === client && <EventReceiptRecipientDialog client={client} session={session}
             scopeId={scopeId} event={data.event} review={receiptReview.receipt} onClose={({ refresh }) => {
                 setReceiptReview(null);
+                if (refresh) setRevision(value => value + 1);
+            }} />}
+        {canRecordInterim && payoutReview?.key === key && payoutReview.client === client && <EventInterimPayoutDialog client={client} session={session}
+            scopeId={scopeId} event={data.event} payout={payoutReview.payout} onClose={({ refresh }) => {
+                setPayoutReview(null);
                 if (refresh) setRevision(value => value + 1);
             }} />}
     </div>;

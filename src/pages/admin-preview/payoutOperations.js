@@ -1,6 +1,8 @@
 import { calculateEventSettlement, eventPayoutRequestLimit, loadEventCashVerification } from '../../utils/eventSettlement.js';
 import { fetchAllRows } from '../../utils/fetchAllRows.js';
 import { organisationBanking } from '../../utils/organisationBanking.js';
+import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
+import { verifyEventOperationAccess } from './eventOperationAccess.js';
 
 const PAYOUT_ADMIN_EMAIL = 'markstillerman@gmail.com';
 const accountRoles = ['owner', 'admin'];
@@ -60,43 +62,84 @@ export async function loadPayoutSettlement(client, organisationId, eventId, sign
   return { event, settlement, rules: eventPayoutRequestLimit(event, settlement) };
 }
 
-async function updateRecordedPayout(client, session, organisationId, action, signal) {
-  const auth = await client.auth.getUser();
-  signal?.throwIfAborted();
-  const user = auth.data?.user;
-  if (auth.error || !user?.email || user.id !== session.user.id) throw new Error('Sign in again to edit recorded payouts.');
-  const access = await client.rpc('is_super_admin', { user_email: user.email });
-  signal?.throwIfAborted();
-  if (access.error || access.data !== true) throw new Error('Platform super-admin access is required to edit recorded payouts.');
+export const canRemoveRecordedPayout = row => Boolean(row?.id)
+  && !row.request_id && !String(row.note || '').startsWith('Manual payout request ');
+
+export async function saveUnlinkedEventInterimPayout({ client, session, scopeId, event, action, isCurrent, onAttempt }) {
+  const eventId = Number(event.id);
+  if (event.is_manual !== true || event.organisation_id !== null || !Number.isSafeInteger(eventId) || eventId < 1
+    || typeof event.event_name !== 'string' || !['record_interim', 'remove_interim'].includes(action.kind)) {
+    throw new Error('Choose a manual event without an organisation link.');
+  }
+  const authority = { client, scopeId, expectedUserId: session?.user?.id, isCurrent };
+  const verifyActor = () => verifyCalendarPlatformActor(authority);
+  await verifyActor();
+  const { event: current } = await verifyEventOperationAccess({ ...authority, eventId });
+  if (!isCurrent() || current.is_manual !== true || current.organisation_id !== null) {
+    throw new Error('This event changed. Reopen the statement before saving.');
+  }
+  return updateRecordedPayout({ client, session, organisationId: null,
+    action: { ...action, input: { ...action.input, eventId } }, review: { event, verifyActor, onAttempt } });
+}
+
+async function updateRecordedPayout({ client, session, organisationId, action, signal, review }) {
+  if (!organisationId && !review) throw new Error('Select an organisation.');
+  if (!review) {
+    const auth = await client.auth.getUser();
+    signal?.throwIfAborted();
+    const user = auth.data?.user;
+    if (auth.error || !user?.email || user.id !== session.user.id) throw new Error('Sign in again to edit recorded payouts.');
+    const access = await client.rpc('is_super_admin', { user_email: user.email });
+    signal?.throwIfAborted();
+    if (access.error || access.data !== true) throw new Error('Platform super-admin access is required to edit recorded payouts.');
+  }
 
   const { eventId } = action.input;
-  const { data: event, error } = await client.from('calendar').select('organiser_interim_payments')
-    .eq('organisation_id', organisationId).eq('id', eventId).maybeSingle();
+  const scope = query => review
+    ? query.is('organisation_id', null).eq('is_manual', true).eq('event_name', review.event.event_name).eq('id', eventId)
+    : query.eq('organisation_id', organisationId).eq('id', eventId);
+  const { data: event, error } = await scope(client.from('calendar').select('organiser_interim_payments')).maybeSingle();
   signal?.throwIfAborted();
   if (error || !event) throw new Error('The selected event payout history is unavailable.');
   const original = event.organiser_interim_payments;
   if (original !== null && !Array.isArray(original)) throw new Error('The event payout history needs review.');
+  if (review && JSON.stringify(original) !== JSON.stringify(review.event.organiser_interim_payments)) {
+    throw new Error('Payout history changed. Review the current statement.');
+  }
   const rows = original || [];
   let next, row;
   if (action.kind === 'record_interim') {
     const { amount, paidAt, note } = action.input;
-    if (!Number.isFinite(amount) || amount <= 0 || Math.round(amount * 100) / 100 !== amount || !/^\d{4}-\d{2}-\d{2}$/.test(paidAt)) {
+    const date = new Date(`${paidAt}T00:00:00Z`);
+    if (!Number.isFinite(amount) || amount <= 0 || Math.round(amount * 100) / 100 !== amount
+      || !/^\d{4}-\d{2}-\d{2}$/.test(paidAt) || Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== paidAt) {
       throw new Error('Enter a valid amount and payment date.');
     }
     row = { id: crypto.randomUUID(), amount, paid_at: paidAt, note: note.trim() || null, created_at: new Date().toISOString() };
     next = [...rows, row].sort((a,b) => String(a.paid_at || '').localeCompare(String(b.paid_at || '')));
   } else {
-    row = rows.find(item => item.id === action.input.recordId);
-    if (!row || row.request_id || String(row.note || '').startsWith('Manual payout request ')) {
+    const matching = rows.filter(item => item.id === action.input.recordId);
+    [row] = matching;
+    if (matching.length !== 1 || !canRemoveRecordedPayout(row)) {
       throw new Error('This record is unavailable or linked to a processed payout request.');
     }
     next = rows.filter(item => item.id !== row.id);
   }
-  await verifyPayoutIdentity(client, session, signal);
-  let query = client.from('calendar').update({ organiser_interim_payments: next }).eq('organisation_id', organisationId).eq('id', eventId);
+  if (review) await review.verifyActor();
+  else await verifyPayoutIdentity(client, session, signal);
+  let query = scope(client.from('calendar').update({ organiser_interim_payments: next }));
   query = original == null ? query.is('organiser_interim_payments', null) : query.eq('organiser_interim_payments', JSON.stringify(original));
-  const saved = await query.select('organiser_interim_payments').maybeSingle();
+  review?.onAttempt();
+  const saved = await query.select(review ? 'id,organiser_interim_payments' : 'organiser_interim_payments').maybeSingle();
   if (saved.error || !saved.data) throw new Error('Payout history changed. Refresh before retrying.');
+  if (review) {
+    const history = saved.data.organiser_interim_payments;
+    const savedRow = Array.isArray(history) && history.find(item => item.id === row.id);
+    const matches = action.kind === 'record_interim'
+      ? savedRow?.amount === row.amount && savedRow?.paid_at === row.paid_at && savedRow?.note === row.note
+      : !savedRow;
+    if (Number(saved.data.id) !== eventId || !Array.isArray(history) || !matches) throw new Error('The payout change could not be confirmed.');
+  }
   if (!signal?.aborted) {
     try {
       await client.rpc('log_event_activity', {
@@ -153,7 +196,7 @@ async function verifyPayoutLimit(client, organisationId, input, signal) {
 
 export async function submitPayoutAction(client, session, organisationId, action, signal) {
   await verifyPayoutIdentity(client, session, signal);
-  if (['record_interim', 'remove_interim'].includes(action.kind)) return updateRecordedPayout(client, session, organisationId, action, signal);
+  if (['record_interim', 'remove_interim'].includes(action.kind)) return updateRecordedPayout({ client, session, organisationId, action, signal });
   if (action.kind === 'reveal_saved_account') {
     const version = action.input?.expected_version;
     if (!version || !/^\d{4}$/.test(action.lastFour)) throw new Error('Refresh payouts before viewing saved banking details.');

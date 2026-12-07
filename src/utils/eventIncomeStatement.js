@@ -225,6 +225,7 @@ export function buildEventIncomeLines({ event, registrations, payments, refunds,
         if (amount <= 0) return;
         rows.push({
             id: `interim-${p.id}`,
+            payoutId: p.id,
             date: p.paid_at || p.created_at || null,
             description: p.note
                 ? `Interim payment to organiser — ${p.note}`
