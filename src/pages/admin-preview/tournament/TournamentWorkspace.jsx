@@ -1,11 +1,11 @@
 import SearchableDropdown from '../../../components/SearchableDropdown';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CalendarDays, MapPin, RefreshCw, Trophy, Check, Circle, ChevronRight } from 'lucide-react';
 import { createTournamentClient } from './rpcClient';
 import { tournamentWorkflow, defaultSettings } from './utils/tournament/workflow';
 import { visibleWorkspaces, defaultWorkspace, CAPABILITIES, ROLE_PRESETS, tournamentDivisionForLink } from './utils/tournament/permissions';
-import { buildEventPlayDays } from './utils/nativeDrawScheduler';
+import { addEventPlayDay, buildEventPlayDays } from './utils/nativeDrawScheduler';
 import { tournamentDivisionColors as divisionColorMap } from './utils/tournament/colors';
 import Preparation from './Preparation';
 import Schedule from './Schedule';
@@ -158,7 +158,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                     {workspace === 'overview' && <Overview data={data} workflow={workflow} go={go} canAwardPoints={Boolean(rankingAccess)} />}
                     {workspace === 'details' && canBuildEvents && onEditEvent && <button className="tm-button" disabled={busy || needsRefresh} onClick={() => onEditEvent(data.event, load)}>Edit event, entry fees & ranking settings</button>}
                     {workspace === 'details' && (hostEvent
-                        ? <CourtAvailability key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} onSchedule={() => go('schedule')} />
+                        ? <CourtAvailability key={`${data.settingsRevision}:${data.sourceFingerprint}`} data={data} client={client} act={act} busy={busy || needsRefresh} onSchedule={() => go('schedule')} />
                         : <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />)}
                     {['players', 'divisions', 'draws'].includes(workspace) && <Preparation key={`${workspace}:${selectedDivision || ''}`} workspace={workspace} selectedDivision={selectedDivision} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} go={go} />}
                     {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} selectedDivision={selectedDivision} hostResults={hostResults} />}
@@ -221,20 +221,60 @@ function Details({ data, client, act, busy }) {
 }
 
 function CourtAvailability({ data, client, act, busy, onSchedule }) {
+    const dateErrorId = useId();
+    const startingDays = data.playDays.length ? data.playDays : buildEventPlayDays(data.event);
     const [settings, setSettings] = useState(data.settings);
-    const [days, setDays] = useState(data.playDays.length ? data.playDays : buildEventPlayDays(data.event));
+    const [days, setDays] = useState(startingDays);
+    const [additionalDate, setAdditionalDate] = useState('');
+    const [dateError, setDateError] = useState('');
+    const existingDates = new Set(startingDays.map(day => day.play_date));
+    const hasNewDates = days.some(day => !existingDates.has(day.play_date));
+    const save = () => {
+        const savedByDate = new Map(data.playDays.map(day => [day.play_date, day]));
+        // Only sent dates adopt the workspace's default match duration and rest.
+        const changedDays = data.hostSchedule ? days.filter(day => {
+            const original = savedByDate.get(day.play_date);
+            return !original || original.start_time.slice(0, 5) !== day.start_time.slice(0, 5)
+                || original.end_time.slice(0, 5) !== day.end_time.slice(0, 5)
+                || original.courts_count !== day.courts_count || original.is_active !== day.is_active;
+        }) : days;
+        return act(() => client.saveSettings(data, settings, changedDays), 'Playing days and court availability saved');
+    };
+    const addDay = submitEvent => {
+        submitEvent.preventDefault();
+        try {
+            setDays(addEventPlayDay(days, additionalDate, data.event));
+            setAdditionalDate('');
+            setDateError('');
+        } catch (issue) {
+            setDateError(issue.message);
+        }
+    };
     return <section className="tm-panel tm-stack"><div><h2>Playing days & courts</h2><p className="muted">Set the available courts once. Scheduling uses these hours for every division.</p></div>
+        {data.hostSchedule && <form onSubmit={addDay} className="tm-field-row">
+            <label className="tm-field">Additional play date<input className="tm-input" type="date" required value={additionalDate}
+                aria-invalid={Boolean(dateError)} aria-describedby={dateError ? dateErrorId : undefined}
+                disabled={busy} onChange={event => { setAdditionalDate(event.target.value); setDateError(''); }} /></label>
+            <button type="submit" className="tm-button" disabled={busy || !additionalDate}>Add play day</button>
+            {dateError && <p className="tm-notice" role="alert" id={dateErrorId}>{dateError}</p>}
+        </form>}
         {days.map((day, index) => <div className="tm-field-row" key={day.play_date}>
             <label className="tm-field">Playing date<span className="tm-input tm-date-display">{new Date(day.play_date + 'T12:00:00').toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span></label>
             {['start_time', 'end_time', 'courts_count'].map(key => <label className="tm-field" key={key}>{({ start_time: 'Opens', end_time: 'Closes', courts_count: 'Courts' })[key]}<input className="tm-input" type={key === 'courts_count' ? 'number' : 'time'} min={key === 'courts_count' ? 1 : undefined} value={String(day[key]).slice(0, key === 'courts_count' ? 4 : 5)} onChange={e => setDays(old => old.map((d, i) => i === index ? { ...d, [key]: key === 'courts_count' ? Number(e.target.value) : e.target.value } : d))} /></label>)}
             <label className="tm-check"><input type="checkbox" checked={day.is_active} onChange={e => setDays(old => old.map((d, i) => i === index ? { ...d, is_active: e.target.checked } : d))} />Use this day</label>
+            {data.hostSchedule && !existingDates.has(day.play_date) && <button type="button" className="tm-button quiet" disabled={busy}
+                aria-label={`Discard ${day.play_date} from draft`} onClick={() => {
+                    setDays(current => current.filter(row => row.play_date !== day.play_date));
+                    setDateError('');
+                }}>Discard date</button>}
         </div>)}
         <div className="tm-field-row"><label className="tm-field">Centre court<SearchableDropdown className="tm-input" value={settings.centreCourt} onChange={e => setSettings(s => ({ ...s, centreCourt: e.target.value }))}>{Array.from({ length: Math.max(1, ...days.map(d => Number(d.courts_count))) }, (_, i) => <option key={i}>Court {i + 1}</option>)}</SearchableDropdown></label></div>
         <p className="muted">Times are SAST. The default finals programme starts at 17:00 on the last day. Leave enough time for both centre-court finals.</p>
         <div className="tm-actions">
-            <button className="tm-button primary" disabled={busy} onClick={() => act(() => client.saveSettings(data, settings, days), 'Playing days and court availability saved')}>Save availability</button>
-            {onSchedule && data.playDays.some(day => day.is_active) && <button className="tm-button quiet" disabled={busy} onClick={onSchedule}>Open court schedule</button>}
+            <button className="tm-button primary" disabled={busy} onClick={save}>Save availability</button>
+            {onSchedule && data.playDays.some(day => day.is_active) && <button className="tm-button quiet" disabled={busy || hasNewDates} onClick={onSchedule}>Open court schedule</button>}
         </div>
+        {hasNewDates && <p role="status">Save availability to use the added dates in the schedule.</p>}
     </section>;
 }
 function Activity({ data, compact = false }) {
