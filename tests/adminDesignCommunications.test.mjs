@@ -36,7 +36,7 @@ const fixture = `
       <button onClick={() => navigate('/admin-preview/security?view=other')}>Open delegated view</button>
       <output aria-label="Router location">{location.search}{location.hash} {location.state?.from}</output>
       {path === 'help' && <CurrentHelp session={session} />}
-      {path === 'messaging' && <CurrentMessaging session={session} />}
+      {path === 'messaging' && <CurrentMessaging session={session} canPreviewOrganiserAccess={window.previewPlatform === true} />}
       {path === 'security' && <CurrentSecurity session={session} permissions={{ role: 'super_admin' }} targetEmail={location.search ? 'other@example.test' : session.user.email} />}
     </>;
   }
@@ -56,6 +56,7 @@ const mockClient = `
   window.helpCalls = [];
   window.messagingCalls = [];
   window.authenticatorChecks = 0;
+  window.previewCalls = [];
 
   export const supabase = {
     realtime: { setAuth: async () => {} },
@@ -66,6 +67,7 @@ const mockClient = `
     removeChannel: async () => {},
     auth: {
       getSession: async () => result({ session }),
+      getUser: async () => result({ user: window.previewActorChanged ? { ...session.user, id: 'different-actor' } : session.user }),
       onAuthStateChange(listener) {
         listeners.add(listener);
         queueMicrotask(() => { if (listeners.has(listener)) listener('INITIAL_SESSION', session); });
@@ -77,7 +79,21 @@ const mockClient = `
         challengeAndVerify: async () => { verified = true; return result({}); },
       },
     },
-    async rpc(name, { p_action: action, p_data: data, p_event: eventId }) {
+    rpc(name, params) {
+      if (name === 'messaging_event_directory_preview') return {
+        async abortSignal() {
+          window.previewCalls.push({ name, params });
+          if (window.previewDelay) await new Promise(resolve => setTimeout(resolve, window.previewDelay));
+          if (window.previewRevoked) return { error: { code: '42501', message: 'Messaging access denied.' } };
+          const known = params.p_email === 'assigned@example.test';
+          const matches = !params.p_query || 'assigned tournament tennis hub'.includes(params.p_query.toLowerCase());
+          return result(known && matches ? [{ id: 301, title: 'Assigned tournament', organisation: 'Tennis Hub', venue: 'Centre court',
+            postingOpen: true, accessMode: 'event_team', date: '2026-12-15' }] : []);
+        }
+      };
+      return this.standardRpc(name, params);
+    },
+    async standardRpc(name, { p_action: action, p_data: data, p_event: eventId }) {
       if (name === 'help_api') {
         window.helpCalls.push({ action, data });
         if (action === 'inbox') return result({ unread: 2, topics: [] });
@@ -249,5 +265,85 @@ test('event shortcuts open managed messaging and scope Help to the originating e
     assert.doesNotMatch(await page.$eval('body', body => body.textContent), /Fictional fixture announcement/);
   } finally {
     await page.close();
+  }
+});
+
+test('platform organiser access preview shows only the reviewed directory and preserves the active event', async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.setViewport({ width: 390, height: 844 });
+    await page.setContent('<div id="root"></div>');
+    await page.evaluate(() => { window.previewPlatform = true; });
+    await page.addScriptTag({ path: bundle });
+    await page.addStyleTag({ path: bundle.replace(/\.js$/, '.css') });
+    await click(page, 'Open authorised event');
+    await page.waitForSelector('#em-message');
+    await page.type('#em-message', 'Existing draft');
+    await click(page, 'Preview organiser messaging access');
+    const dialog = 'dialog[open][aria-label="Preview organiser messaging access"]';
+    await page.waitForSelector(dialog);
+    await page.type(dialog + ' input[type=email]', 'Assigned@Example.Test');
+    await page.type(dialog + ' input[type=search]', 'Tennis');
+    assert.deepEqual(await page.evaluate(() => window.previewCalls), []);
+    await click(page, 'Check messaging access');
+    await page.waitForSelector(dialog + ' [aria-label="Events open for messaging"] li');
+    assert.deepEqual(await page.evaluate(() => window.previewCalls), [{ name: 'messaging_event_directory_preview',
+      params: { p_email: 'assigned@example.test', p_query: 'Tennis' } }]);
+    assert.match(await page.$eval(dialog, node => node.textContent), /1 event open for messaging for assigned@example.test.*Assigned tournament.*Tennis Hub/s);
+    assert.equal(await page.$eval(dialog, node => node.scrollWidth <= node.clientWidth + 1), true);
+    assert.equal(await page.$(dialog + ' a'), null);
+    assert.equal(await page.evaluate(() => window.messagingCalls.some(call => call.action === 'send' || call.data?.eventId === 301 || call.eventId === 301)), false);
+    await page.click(dialog + ' input[type=email]', { clickCount: 3 });
+    await page.keyboard.type('unassigned@example.test');
+    assert.equal(await page.$(dialog + ' [aria-label="Events open for messaging"]'), null);
+    await click(page, 'Check messaging access');
+    await page.waitForFunction(selector => document.querySelector(selector + ' [role="status"]')?.textContent.includes('No assigned events open for messaging for unassigned@example.test'), {}, dialog);
+    await page.focus(dialog + ' header button');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(dialog, { hidden: true });
+    assert.equal(await page.$eval('#em-message', input => input.value), 'Existing draft');
+    assert.equal(await page.$eval('output', output => output.textContent.trim()), '?event=101');
+  } finally {
+    await page.close();
+  }
+});
+
+test('organiser access preview stays absent for delegates and fails closed on role or actor changes', async () => {
+  const delegate = await browser.newPage();
+  const platform = await browser.newPage();
+  delegate.setDefaultTimeout(5000);
+  platform.setDefaultTimeout(5000);
+  try {
+    await delegate.bringToFront();
+    await delegate.setContent('<div id="root"></div>');
+    await delegate.addScriptTag({ path: bundle });
+    await click(delegate, 'Open authorised event');
+    await delegate.waitForSelector('#em-message');
+    assert.doesNotMatch(await delegate.$eval('[aria-label="Messaging"]', node => node.textContent), /Preview organiser messaging access/);
+    assert.deepEqual(await delegate.evaluate(() => window.previewCalls), []);
+
+    await platform.bringToFront();
+    await platform.setContent('<div id="root"></div>');
+    await platform.evaluate(() => { window.previewPlatform = true; });
+    await platform.addScriptTag({ path: bundle });
+    await click(platform, 'Open messages');
+    await click(platform, 'Preview organiser messaging access');
+    const dialog = 'dialog[open][aria-label="Preview organiser messaging access"]';
+    await platform.type(dialog + ' input[type=email]', 'assigned@example.test');
+    await platform.evaluate(() => { window.previewRevoked = true; });
+    await click(platform, 'Check messaging access');
+    await platform.waitForFunction(selector => document.querySelector(selector + ' [role="alert"]')?.textContent.includes('Current platform messaging access'), {}, dialog);
+    assert.equal(await platform.$(dialog + ' [aria-label="Events open for messaging"]'), null);
+    await platform.evaluate(() => {
+      window.previewRevoked = false; window.previewDelay = 300;
+    });
+    await click(platform, 'Check messaging access');
+    await platform.waitForFunction(() => window.previewCalls.length === 2);
+    await platform.evaluate(() => { window.previewActorChanged = true; });
+    await platform.waitForFunction(selector => document.querySelector(selector + ' [role="alert"]')?.textContent.includes('signed-in account changed'), {}, dialog);
+    assert.equal(await platform.$(dialog + ' [aria-label="Events open for messaging"]'), null);
+  } finally {
+    await Promise.all([delegate.close(), platform.close()]);
   }
 });

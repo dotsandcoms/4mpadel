@@ -373,6 +373,11 @@ for (const [label, target, title] of sections) {
     assert.equal(active, label);
     assert.equal(await page.$$eval('.ap-main .ap-root, .ap-main aside.ap-sidebar, .ap-main iframe', nodes => nodes.length), 0);
     assert.equal(await page.$eval('.ap-root', node => getComputedStyle(node).backgroundColor), 'rgb(244, 245, 242)');
+    if (target === 'messaging') {
+      await clickText(page, '[aria-label="Event selection"] button', 'Preview organiser messaging access');
+      await page.waitForSelector('dialog[open][aria-label="Preview organiser messaging access"]');
+      assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[1] === 'messaging_event_directory_preview')), false);
+    }
   });
 }
 
@@ -464,6 +469,7 @@ test('Event Manager co-admins and explicit venue assignees can open their exact 
     await heading(page, 'Messaging');
     await page.waitForFunction(() => window.fixtureCalls.some(call => call[1] === 'messaging_api'
       && call[2]?.p_action === 'read' && call[2]?.p_data?.conversationId === 'exact-announcements'));
+    assert.doesNotMatch(await page.$eval('[aria-label="Messaging"]', node => node.textContent), /Preview organiser messaging access/);
     await page.evaluate(() => window.fixtureNavigate('/admin-preview/help?event=101&ticket=11111111-1111-4111-8111-000000000010'));
     await heading(page, 'Help requests');
     await page.waitForSelector('#help-reply');

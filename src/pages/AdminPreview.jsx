@@ -1122,7 +1122,8 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (permissions?.role === 'private_rehearsal' && page === 'events') content = <EventRehearsalWorkspace client={supabase} session={session} />;
   else if (!localFixture && ['events', 'event', 'registrations', 'payment'].includes(page) && !canReadPreviewEvents(permissions, scope)) content = <section className="ap-section"><ShieldCheck size={28} /><h2>Event Manager access is required</h2><p>Your account has no Event Manager permission. Choose one of your authorised modules.</p></section>;
   else if (['event', 'payment'].includes(page) && (data.loading || !activeEvent)) content = <EventRecordState loading={data.loading} error={data.error}/>;
-  else if (page === 'messaging') content = <MessagingWorkspace session={session} />;
+  else if (page === 'messaging') content = <MessagingWorkspace session={session}
+    canPreviewOrganiserAccess={!localFixture && permissions?.role === 'super_admin' && scope.id === 'all'} />;
   else if (page === 'help') content = <HelpRequestsWorkspace session={session} />;
   else if (page === 'security') content = <AccountSecurityWorkspace session={session} permissions={permissions} client={supabase} targetEmail={session?.user?.email} />;
   else if (page === 'audit-log') content = <ReviewAuditWorkspace key={scope.id} client={supabase} permissions={permissions} scope={scope} refreshRevision={playerRefresh} />;

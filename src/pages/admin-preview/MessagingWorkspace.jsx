@@ -2,12 +2,14 @@ import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
+import { supabase } from '../../supabaseClient.js';
 import { useEventMessaging } from '../../components/admin/useEventMessaging';
 import { CommunicationFeedback, CommunicationHeading } from './CommunicationControls';
 import { communicationDate } from './communicationDate';
 import PlayerMessagesWorkspace from './PlayerMessagesWorkspace';
 import CommunicationThread, { ReplyDraft } from './CommunicationThread';
 import { eventContext } from './communicationEvent.js';
+import EventMessagingAccessPreview from './EventMessagingAccessPreview.jsx';
 
 const count = value => Number(value || 0).toLocaleString('en-ZA');
 
@@ -109,7 +111,7 @@ function EventModeration({ view, conversation }) {
   </section>;
 }
 
-function EventMessages({ view }) {
+function EventMessages({ view, accountPreview }) {
   const { events, selected, directoryLoading, onSearch, onSelect, analytics, page, channels, kind, onKind, onRefresh, onEarlier, onAction, onReply, busy } = view;
   const activeId = selected ? String(selected.id) : '';
   const options = activeId && !events.some(event => String(event.id) === activeId) ? [selected, ...events] : events;
@@ -118,6 +120,7 @@ function EventMessages({ view }) {
   const conversation = channels.find(channel => channel.kind === kind);
   return <>
     <section className="ap-section ap-comms-panel" aria-label="Event selection">
+      {accountPreview && <div className="ap-comms-actions">{accountPreview}</div>}
       <div className="ap-comms-filter">
         <label className="ap-comms-field"><span>Find a managed event</span><input type="search" maxLength={120} onChange={event => onSearch(event.target.value)} placeholder="Event, organiser or venue" /></label>
         <label className="ap-comms-field"><span>Event</span><SearchableDropdown value={activeId} onChange={event => onSelect(event.target.value)}>
@@ -171,7 +174,7 @@ function SupportEvidence({ state }) {
   </details>;
 }
 
-function Messenger({ actor, initialEventId }) {
+function Messenger({ actor, initialEventId, canPreviewOrganiserAccess }) {
   const state = useEventMessaging({ initialEventId, initialActorId: actor.id });
   const { status, workspace, setWorkspace, error, feedback, busy } = state;
   const refresh = () => void (workspace === 'events' && status?.enabled && state.eventId ? state.open() : state.load());
@@ -190,15 +193,17 @@ function Messenger({ actor, initialEventId }) {
         <button type="button" className={workspace === 'players' ? 'is-active' : ''} aria-pressed={workspace === 'players'} onClick={() => setWorkspace('players')}>Player messages</button>
       </nav>}
       {workspace === 'players' && status.groupsEnabled && <PlayerMessagesWorkspace rpc={state.rpc} owner={state.owner.current} />}
-      {workspace === 'events' && <EventMessages view={state.eventPanel} />}
+      {workspace === 'events' && <EventMessages view={state.eventPanel}
+        accountPreview={canPreviewOrganiserAccess && <EventMessagingAccessPreview client={supabase} actor={actor} />} />}
       {status.supportAllowed && <SupportEvidence state={state} />}
     </>}
   </section>;
 }
 
-export default function MessagingWorkspace({ session }) {
+export default function MessagingWorkspace({ session, canPreviewOrganiserAccess = false }) {
   const { search } = useLocation();
   const initialEventId = eventContext(search);
   const actor = session?.user;
-  return actor?.id ? <Messenger key={`${actor.id}:${actor.email}:${initialEventId}`} actor={actor} initialEventId={initialEventId} /> : null;
+  return actor?.id ? <Messenger key={`${actor.id}:${actor.email}:${initialEventId}`} actor={actor}
+    initialEventId={initialEventId} canPreviewOrganiserAccess={canPreviewOrganiserAccess} /> : null;
 }
