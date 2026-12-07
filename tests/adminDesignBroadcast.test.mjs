@@ -216,12 +216,12 @@ test('Broadcast history and messages collapse independently with visible deliver
     await page.waitForSelector(detail, { visible: true });
     await page.evaluate(() => { window.pauseHistoryRefresh = true; });
     await click(page, 'Refresh history');
-    await page.waitForFunction(() => typeof window.finishHistoryRefresh === 'function');
+    await page.waitForFunction(() => typeof window.finishHistoryRefresh === 'function'
+      && [...document.querySelectorAll('.ap-push-history-panel nav button:disabled')]
+        .some(button => button.textContent.trim() === 'Refreshing history…'), { polling: 50 });
     await page.waitForSelector(detail, { visible: true });
-    assert.equal(await page.$$eval('button[disabled]', buttons => buttons
-      .some(button => button.textContent.trim() === 'Refreshing history…')), true);
     await page.evaluate(() => { window.historyRefreshed = true; window.finishHistoryRefresh(); });
-    await page.waitForFunction(selector => document.querySelector(selector)?.textContent === '2 provider accepted', {}, row + ' .is-sent');
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent === '2 provider accepted', { polling: 50 }, row + ' .is-sent');
     await page.waitForSelector(detail, { visible: true });
     assert.equal(await page.$eval(history, node => node.open), true);
     assert.equal(await page.evaluate(() => window.calls.some(call => call.name === 'send_push_broadcast')), false);
