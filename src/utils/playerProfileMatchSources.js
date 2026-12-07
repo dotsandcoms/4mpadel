@@ -1,7 +1,9 @@
 import { readArchivedPlayerHistory } from '../../mobile/src/lib/player-match-archive.ts';
 import { readPlayerCompletedMatches } from '../../mobile/src/lib/player-completed-matches.ts';
+import { readArchivedPlayerParticipation } from '../../mobile/src/lib/player-participation-archive.ts';
 import { mergePlayerUpcomingFixtures, providerTournamentFixtureId, readPlayerUpcomingFixtures, readUpcomingFixtureHandovers } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
 import { excludeProviderTournaments, providerParticipationTournamentId, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
+import { archivedParticipationEvents, splitPlayerCalendar } from './playerParticipationArchive.js';
 
 const nativeFixtureDate = new Intl.DateTimeFormat('en-ZA', {
     timeZone: 'Africa/Johannesburg', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -45,6 +47,46 @@ export function profileMatchOutcome(match, archived) {
     const info = match.Info || {};
     if (typeof info.IsWinner === 'boolean' || archived) return info.IsWinner;
     return info.Challenger?.IsWinner;
+}
+
+export function parseProfileMatchDate(dateStr) {
+    if (typeof dateStr !== 'string' || !dateStr) return null;
+    if (dateStr.includes('T') || dateStr.includes('-')) {
+        const date = new Date(dateStr);
+        return !Number.isNaN(date.getTime()) && date.getFullYear() > 1 ? date : null;
+    }
+    const [datePart, timePart] = dateStr.split(' ');
+    const parts = datePart?.split('/');
+    if (!parts || parts.length < 3) return null;
+    const [day, month, year] = parts;
+    const y = parseInt(year, 10);
+    if (!y || y <= 1) return null;
+    const date = new Date(`${year}-${month}-${day}T${timePart || '00:00'}:00`);
+    return !Number.isNaN(date.getTime()) ? date : null;
+}
+
+function needsEventDate(match) {
+    const info = match.Info || {};
+    return typeof info.EventName === 'string' && !info.NativeResultId && !parseProfileMatchDate(info.Date) && !info.EventStartDate;
+}
+
+export function enrichProfileMatchDates(matches, events) {
+    const verifiedDates = new Map();
+    const fallbackDates = new Map();
+    for (const event of events) {
+        if (event.verifiedArchive) {
+            const id = providerParticipationTournamentId(event);
+            if (id) verifiedDates.set(id, event.start_date);
+        } else if (event.event_name && event.start_date) {
+            fallbackDates.set(event.event_name.trim().toLowerCase(), event.start_date);
+        }
+    }
+    return matches.map(match => {
+        if (!needsEventDate(match)) return match;
+        const start = verifiedDates.get(providerTournamentFixtureId(match))
+            ?? fallbackDates.get(match.Info.EventName.trim().toLowerCase());
+        return start ? { ...match, Info: { ...match.Info, EventStartDate: start } } : match;
+    });
 }
 
 function nativeResultRow(result) {
@@ -127,11 +169,29 @@ async function loadProviderMatchEvents(client, rankedinId, getPlayerEvents, sign
     return signal?.aborted ? [] : excludeProviderTournaments(events, handovers, providerParticipationTournamentId);
 }
 
-export async function loadProfileMatchSources({ client, playerId, rankedinId, getPlayerMatches, getPlayerEvents, onPastPreview, signal }) {
+async function loadProfileMatchEvents({ client, playerId, rankedinId, getPlayerEvents, includeUpcomingEventPlaceholders, signal }, upcoming) {
+    if (!rankedinId || signal?.aborted) return [];
+    const live = () => loadProviderMatchEvents(client, rankedinId, getPlayerEvents, signal).catch(() => []);
+    if (includeUpcomingEventPlaceholders) return splitPlayerCalendar(await live()).upcoming;
+
+    const archive = await readArchivedPlayerParticipation(client, playerId, rankedinId, signal);
+    if (signal?.aborted) return [];
+    if (!archive) return live();
+
+    const metadata = archivedParticipationEvents(archive).map(event => ({ ...event, verifiedArchive: true }));
+    const { matches } = await upcoming;
+    if (signal?.aborted) return [];
+    if (!matches.some(needsEventDate)) return metadata;
+    return [...metadata, ...splitPlayerCalendar(await live()).upcoming];
+}
+
+export async function loadProfileMatchSources({ client, playerId, rankedinId, getPlayerMatches, getPlayerEvents,
+    onPastPreview, includeUpcomingEventPlaceholders = false, signal }) {
+    const upcomingRequest = loadProfileUpcomingMatches({ client, playerId, rankedinId, getPlayerMatches, signal });
     const [upcoming, past, events] = await Promise.all([
-        loadProfileUpcomingMatches({ client, playerId, rankedinId, getPlayerMatches, signal }),
+        upcomingRequest,
         loadProfilePastMatches({ client, playerId, rankedinId, getPlayerMatches, onPastPreview, signal }),
-        loadProviderMatchEvents(client, rankedinId, getPlayerEvents, signal).catch(() => []),
+        loadProfileMatchEvents({ client, playerId, rankedinId, getPlayerEvents, includeUpcomingEventPlaceholders, signal }, upcomingRequest),
     ]);
-    return { upcoming: upcoming.matches, upcomingUnavailable: upcoming.unavailable, history: past.matches, events: events || [], archived: past.archived };
+    return { upcoming: upcoming.matches, upcomingUnavailable: upcoming.unavailable, history: past.matches, events, archived: past.archived };
 }

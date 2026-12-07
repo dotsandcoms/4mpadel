@@ -1,8 +1,10 @@
 import { calendarParticipationId, readMyCalendarParticipation } from '../../mobile/src/lib/calendar-participation.ts';
 import { readArchivedPlayerParticipation } from '../../mobile/src/lib/player-participation-archive.ts';
 import { excludeProviderTournaments, providerParticipationTournamentId, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
-import { archivedParticipationEvents } from './playerParticipationArchive.js';
+import { archivedParticipationEvents, splitPlayerCalendar } from './playerParticipationArchive.js';
 import { fetchScheduledEventsWithCalendar } from './playerSchedule';
+
+export { splitPlayerCalendar };
 
 const calendarFields = 'id, event_id_text:id::text, slug, event_name, start_date, end_date, rankedin_id, rankedin_url, city, venue, registered_players, organiser_name, sapa_status, image_url, entry_fee, category_fees, is_manual, is_league, is_visible, event_status, registration_access, sanction_status, allow_payments';
 const providerKinds = { 2: 'clubleague', 3: 'teamleague', 4: 'tournament' };
@@ -121,21 +123,6 @@ export function mergePlayerCalendar({ email, provider = [], calendars = [], sche
 
 function chunks(items, size = 15) {
     return Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, (index + 1) * size));
-}
-
-export function splitPlayerCalendar(events, now = new Date()) {
-    const today = new Date(now).setHours(0, 0, 0, 0);
-    const upcoming = [];
-    const past = [];
-    for (const event of events) {
-        if (!event.start_date || event.state === 2) continue;
-        const end = new Date(event.end_date || event.start_date).setHours(23, 59, 59, 999);
-        if (!Number.isFinite(end)) continue;
-        if (event.state === 4 || ['completed', 'finished'].includes(event.event_status) || end < today) past.push(event);
-        else upcoming.push(event);
-    }
-    const compare = (a, b) => new Date(a.start_date) - new Date(b.start_date);
-    return { upcoming: upcoming.sort(compare), past: past.sort((a, b) => compare(b, a)) };
 }
 
 async function queryRows(request, signal) {

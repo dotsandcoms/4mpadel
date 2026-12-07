@@ -15,7 +15,7 @@ import CoachProfileModal from '../components/CoachProfileModal';
 import OrgHostBanner from '../components/OrgHostBanner';
 import heroBg from '../assets/hero_bg.png';
 import { useRankedin } from '../hooks/useRankedin';
-import { isNativePlayerFixture, loadProfileMatchSources, nativePlayerFixtureHref, nativePlayerResultHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
+import { enrichProfileMatchDates, isNativePlayerFixture, loadProfileMatchSources, nativePlayerFixtureHref, nativePlayerResultHref, parseProfileMatchDate, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { resultRankingKey } from '../utils/rankedinResults';
@@ -53,22 +53,6 @@ const isCountableRefund = (rf) => {
     // In-flight after Paystack accepted the refund request — still money back to the payer.
     if ((status === 'pending' || status === 'processing') && rf?.paystack_refund_id) return true;
     return false;
-};
-
-const parseProfileMatchDate = (dateStr) => {
-    if (!dateStr) return null;
-    if (dateStr.includes('T') || dateStr.includes('-')) {
-        const d = new Date(dateStr);
-        return !Number.isNaN(d.getTime()) && d.getFullYear() > 1 ? d : null;
-    }
-    const [datePart, timePart] = dateStr.split(' ');
-    const parts = datePart?.split('/');
-    if (!parts || parts.length < 3) return null;
-    const [day, month, year] = parts;
-    const y = parseInt(year, 10);
-    if (!y || y <= 1) return null;
-    const d = new Date(`${year}-${month}-${day}T${timePart || '00:00'}:00`);
-    return !Number.isNaN(d.getTime()) ? d : null;
 };
 
 const getProfileMatchSortTime = (match) => {
@@ -907,22 +891,8 @@ const PlayerProfile = () => {
                         return (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
                     };
 
-                    const eventDateByName = new Map(
-                        (events || [])
-                            .filter((e) => e.event_name && e.start_date)
-                            .map((e) => [e.event_name.toLowerCase().trim(), e.start_date]),
-                    );
-
-                    const enrichWithEventDate = (match) => {
-                        const info = match.Info || {};
-                        if (info.NativeResultId || parseProfileMatchDate(info.Date) || info.EventStartDate) return match;
-                        const eventStart = eventDateByName.get(info.EventName?.toLowerCase().trim());
-                        if (!eventStart) return match;
-                        return { ...match, Info: { ...info, EventStartDate: eventStart } };
-                    };
-
-                    const enrichedUpcoming = filterValid(upcoming).map(enrichWithEventDate);
-                    const enrichedHistory = filterValid(history).map(enrichWithEventDate);
+                    const enrichedUpcoming = enrichProfileMatchDates(filterValid(upcoming), events);
+                    const enrichedHistory = enrichProfileMatchDates(filterValid(history), events);
 
                     const futureUpcoming = enrichedUpcoming.filter(isFutureProfileMatch);
                     const passedFromUpcoming = archived ? [] : enrichedUpcoming.filter((match) => !isFutureProfileMatch(match));

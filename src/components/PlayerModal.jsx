@@ -58,22 +58,13 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
 
                     const { upcoming, history, events, upcomingUnavailable } = await loadProfileMatchSources({
                         client: supabase, playerId: player.player_id_text ?? player.id, rankedinId: player.rankedin_id,
-                        getPlayerMatches, getPlayerEvents: getPlayerEventsAsync, signal: controller.signal,
+                        getPlayerMatches, getPlayerEvents: getPlayerEventsAsync, includeUpcomingEventPlaceholders: true, signal: controller.signal,
                         onPastPreview: ({ matches, archived }) => setMatchHistory({ upcoming: [], history: [...matches].sort((a, b) => parseDate(b.Info?.Date) - parseDate(a.Info?.Date)), archived }),
                     });
                     if (controller.signal.aborted) return;
 
                     const filterValid = (matches) => (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
                     
-                    const startOfToday = new Date();
-                    startOfToday.setHours(0, 0, 0, 0);
-
-                    const upcomingEvents = (events || []).filter(e => {
-                        const eventEnd = e.end_date ? new Date(e.end_date) : new Date(e.start_date);
-                        eventEnd.setHours(23, 59, 59, 999);
-                        return eventEnd >= startOfToday && e.state !== 2;
-                    });
-
                     const actualUpcomingMatches = filterValid(upcoming);
                     const matchEventNames = new Set(actualUpcomingMatches.filter(m => !isNativePlayerFixture(m))
                         .map(m => m.Info.EventName.trim().toLowerCase()));
@@ -81,7 +72,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                         .filter(m => m.Info.NativeFixtureKind === 'tournament' && m.Info.NativeProviderEventId)
                         .map(m => m.Info.NativeProviderEventId));
 
-                    const formattedEvents = upcomingEvents
+                    const formattedEvents = events
                         .filter(e => {
                             const evName = e.event_name || e.name || "";
                             return !matchEventNames.has(evName.trim().toLowerCase()) && !nativeProviderEvents.has(String(e.id));

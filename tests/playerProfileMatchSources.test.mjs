@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { readArchivedPlayerHistory } from '../mobile/src/lib/player-match-archive.ts';
 
 const built = await build({ entryPoints: ['src/utils/playerProfileMatchSources.js'], bundle: true, write: false, format: 'esm', platform: 'node' });
-const { loadProfileMatchSources, loadProfilePastMatches, loadProfileUpcomingMatches, nativePlayerFixtureHref, nativePlayerResultHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } = await import(
+const { enrichProfileMatchDates, loadProfileMatchSources, loadProfilePastMatches, loadProfileUpcomingMatches, nativePlayerFixtureHref, nativePlayerResultHref, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } = await import(
     `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`
 );
 
@@ -17,11 +17,21 @@ const receipt = { source: 'archive', coverage: 'complete-provider-feed', playerI
     snapshotId: '00000000-0000-4000-8000-000000000001',
     updatedAt: '2026-11-30T20:00:00Z', total: matches.length, career: { played: 101, wins: 55, losses: 46 },
 };
-function fixture(change = value => value) {
+const participation = { source: 'archive', coverage: 'complete-provider-feed', playerId: '34', rankedinId, providerPlayerId: '234',
+    snapshotId: receipt.snapshotId, projectionId: 'a'.repeat(32), updatedAt: receipt.updatedAt, total: 2, events: [
+        { providerId: '811', kind: 'tournament', name: 'Fixture Open', startDate: '2025-01-10', endDate: '2025-01-12' },
+        { providerId: '712', kind: 'tournament', name: 'Fixture Open', startDate: '2024-01-10', endDate: '2024-01-12' },
+    ] };
+function fixture(change = value => value, participationResult = null) {
     const calls = [];
     const client = { async rpc(name, args) {
         calls.push([name, args]);
         if (['get_public_player_upcoming_fixtures', 'get_public_player_completed_matches'].includes(name)) return { data: null, error: { code: 'PGRST202' } };
+        if (name === 'get_public_player_rankedin_participation') {
+            assert.deepEqual(args, { p_player_id: '34', p_rankedin_id: rankedinId, p_offset: 0, p_limit: 100 });
+            return { data: participationResult };
+        }
+        if (name === 'get_public_event_competition_handovers') return { data: {} };
         assert.equal(name, 'get_public_player_rankedin_match_history');
         assert.equal(args.p_rankedin_id, rankedinId);
         assert.equal(args.p_player_id, playerId);
@@ -64,6 +74,52 @@ test('verified archived matches appear before the optional live schedule and sur
     assert.deepEqual(await ready, { matches, archived: true });
     rejectSchedule(new Error('Schedule offline'));
     assert.deepEqual(await pending, { upcoming: [], upcomingUnavailable: false, history: matches, events: [], archived: true });
+});
+
+test('exact archived participation supplies profile match dates without a live participation read', async () => {
+    const { client } = fixture(undefined, participation);
+    const reads = [];
+    const result = await loadProfileMatchSources({ client, rankedinId, playerId,
+        getPlayerMatches: async (_id, past) => { reads.push(past ? 'live history' : 'upcoming fixtures'); return []; },
+        getPlayerEvents: async () => { reads.push('live participation'); throw new Error('Provider offline'); },
+    });
+    assert.deepEqual(reads, ['upcoming fixtures']);
+    const input = [
+        { Info: { EventName: 'Fixture Open', EventUrl: '/en/tournament/811' } },
+        { Info: { EventName: 'Fixture Open', TournamentId: '712' } },
+        { Info: { EventName: 'Fixture Open', EventUrl: '/en/tournament/913' } },
+        { Info: { EventName: 'Fixture Open' } },
+        { Info: { EventName: 'Fixture Open', EventUrl: '/en/tournament/811', Date: '2025-01-11' } },
+    ];
+    assert.deepEqual(enrichProfileMatchDates(input, result.events).map(row => row.Info.EventStartDate),
+        ['2025-01-10', '2024-01-10', undefined, undefined, undefined]);
+});
+
+test('incomplete and wrong-profile participation receipts retain the historical compatibility fallback', async () => {
+    for (const invalid of [null, { ...participation, playerId: '35' }, { ...participation, events: participation.events.slice(0, 1) }]) {
+        const { client } = fixture(undefined, invalid);
+        const legacy = { event_name: 'Fixture Open', start_date: '2024-05-26' };
+        const result = await loadProfileMatchSources({ client, rankedinId, playerId,
+            getPlayerMatches: async () => [], getPlayerEvents: async () => [legacy],
+        });
+        assert.deepEqual(result.events, [legacy]);
+        assert.equal(enrichProfileMatchDates([{ Info: { EventName: 'Fixture Open' } }], result.events)[0].Info.EventStartDate,
+            '2024-05-26');
+    }
+});
+
+test('the player card preserves live upcoming placeholders alongside archived match history', async () => {
+    const { client, calls } = fixture(undefined, participation);
+    const providerEvents = [
+        { id: '811', providerType: 4, event_name: 'Completed registration', start_date: '2025-02-10', state: 4 },
+        { id: '812', providerType: 4, event_name: 'Upcoming registration', start_date: '2099-06-20', state: 1 },
+    ];
+    const result = await loadProfileMatchSources({ client, rankedinId, playerId, includeUpcomingEventPlaceholders: true,
+        getPlayerMatches: async () => [], getPlayerEvents: async () => providerEvents,
+    });
+    assert.deepEqual(result.events, [providerEvents[1]]);
+    assert.equal(result.archived, true);
+    assert.equal(calls.some(([name]) => name === 'get_public_player_rankedin_participation'), false);
 });
 
 test('My Schedule reads only the requested recent archive rows with no provider history request', async () => {

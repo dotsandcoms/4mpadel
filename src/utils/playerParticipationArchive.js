@@ -20,3 +20,18 @@ export function archivedParticipationEvents(receipt) {
         providerType: providerEventTypes[event.kind],
     }));
 }
+
+export function splitPlayerCalendar(events, now = new Date()) {
+    const today = new Date(now).setHours(0, 0, 0, 0);
+    const upcoming = [];
+    const past = [];
+    for (const event of events) {
+        if (!event.start_date || event.state === 2) continue;
+        const end = new Date(event.end_date || event.start_date).setHours(23, 59, 59, 999);
+        if (!Number.isFinite(end)) continue;
+        if (event.state === 4 || ['completed', 'finished'].includes(event.event_status) || end < today) past.push(event);
+        else upcoming.push(event);
+    }
+    const compare = (a, b) => new Date(a.start_date) - new Date(b.start_date);
+    return { upcoming: upcoming.sort(compare), past: past.sort((a, b) => compare(b, a)) };
+}

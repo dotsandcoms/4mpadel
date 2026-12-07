@@ -54,6 +54,8 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
                     },
                 },
                 async rpc(name,args) {
+                    if (name === 'get_public_player_rankedin_participation') return {data:window.scenario.participationArchive ?? null};
+                    if (name === 'get_public_player_rankedin_match_history') return {data:window.scenario.matchArchive ?? null};
                     if (name === 'get_public_event_competition_handovers') {
                         return {data:Object.fromEntries(args.p_provider_ids.flatMap(id => window.handovers?.[id] ? [[id,window.handovers[id]]] : []))};
                     }
@@ -212,6 +214,22 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         await wait(page, 'output', 'Opened exact draw');
         assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, resultHref);
     }));
+
+    const archiveScope = { source: 'archive', coverage: 'complete-provider-feed', rankedinId: 'R000000034', playerId: exactPlayerId,
+        snapshotId: '00000000-0000-4000-8000-000000000001', updatedAt: '2025-01-15T07:00:00Z', total: 1 };
+    await t.test('profile history reads saved events and scores when the provider is offline', () => withSurface('profile', true, async page => {
+        await wait(page, 'button', 'Past (2)');
+        await click(page, 'Past (2)');
+        await wait(page, 'main', 'Archived Doubles');
+        await wait(page, 'main', 'Synthetic Completed Nationals');
+        await page.waitForNetworkIdle({ idleTime: 150 });
+        const attempts = await page.evaluate(() => window.providerReads);
+        assert.deepEqual(attempts.filter(([method]) => method === 'entries').map(([, id]) => id), ['R000000034']);
+        assert.equal(attempts.some(([method, , history]) => method === 'matches' && history), false);
+    }, { participationArchive: { ...archiveScope, providerPlayerId: '234', projectionId: 'a'.repeat(32), events: [
+        { providerId: '811', kind: 'tournament', name: 'Archived Doubles', startDate: '2025-01-10', endDate: '2025-01-12' },
+    ] }, matchArchive: { ...archiveScope, matches: [{ ChallengeId: 812, Info: { EventName: 'Archived Doubles',
+        Date: '10/01/2025 09:30', IsWinner: true }, Score: { Score: [{ Score1: 6, Score2: 4 }] } }] } }));
 
     await t.test('Home keeps 4M scores when RankedIn is offline and rechecks before displaying them from a saved session', () => withSurface('home', true, async page => {
         await wait(page, 'button', 'My Schedule');
