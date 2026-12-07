@@ -11,7 +11,7 @@ import {
 import CancelEventButton from './CancelEventButton';
 import CancelEventDialog from './CancelEventDialog';
 import { supabase } from '../../supabaseClient';
-import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
+import { adminPublicEventUrl } from '../../utils/adminPublicLinks.js';
 import { reviewedWeeklyMembers, scopeWeeklyOccurrence } from '../../utils/calendarWeeklySeries.js';
 import { weeklyEventDraftRequest } from '../../utils/weeklyEventDrafts.js';
 import { uploadToGallery, uploadEventAsset } from '../../utils/eventMedia';
@@ -2867,7 +2867,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
     if (!isOpen) return null;
 
     const namedDivisions = divisions.filter((d) => d.name.trim());
-    const publicEventLink = `${previewTheme ? FOURM_PUBLIC_ORIGIN : window.location.origin}/calendar/${encodeURIComponent(activeEvent?.slug || form.slug || slugify(form.event_name) || 'event')}`;
+    const publicEventSlug = activeEvent?.slug || form.slug || slugify(form.event_name) || 'event';
+    const publicEventLink = previewTheme ? adminPublicEventUrl(publicEventSlug)
+        : `${window.location.origin}/calendar/${encodeURIComponent(publicEventSlug)}`;
     const reviewIssues = renderEditor || step === 6 ? getReviewIssues() : { errors: [], warnings: [] };
 
     // One headless engine, two presentations. All transformations, validation,
@@ -5348,7 +5350,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                     )
                                 )}
 
-                                {!(privateWeekly && form.is_weekly) && <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                                {publicEventLink && !(privateWeekly && form.is_weekly) && <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                                     <p className="text-gray-400 text-xs font-bold uppercase tracking-wide">Event link</p>
                                     <div className="mt-2 flex items-center gap-2">
                                         <code className="min-w-0 flex-1 truncate rounded-lg bg-black/30 px-3 py-2 text-xs text-gray-300">{publicEventLink}</code>

@@ -2,6 +2,7 @@ import { build, loadEnv } from 'vite';
 import { readFile, readdir, copyFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { rehearsalWebsiteOrigin } from '../src/utils/adminPublicLinks.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const liveProject = 'uzglrpbixubfijvjbtgz';
@@ -25,7 +26,13 @@ export function adminReviewTarget(args, env) {
     } catch { /* Malformed legacy key. */ }
   }
   if (!publicKey) throw new Error('A public anon or publishable Supabase key is required for the selected project.');
-  return { rehearsal, url, key };
+  if (!rehearsal) return { rehearsal, url, key };
+  const configuredOrigin = String(env.VITE_ADMIN_REHEARSAL_PUBLIC_ORIGIN || '').trim();
+  const publicOrigin = rehearsalWebsiteOrigin(configuredOrigin);
+  if (configuredOrigin && (!publicOrigin || new URL(publicOrigin).hostname.replace(/\.+$/, '') === new URL(url).hostname)) {
+    throw new Error('Set VITE_ADMIN_REHEARSAL_PUBLIC_ORIGIN to the isolated public website’s HTTPS origin.');
+  }
+  return { rehearsal, url, key, publicOrigin };
 }
 
 function rehearsalHostingConfig(url) {
@@ -64,6 +71,7 @@ async function buildAdminReview(args, env) {
     config.envDir = false;
     config.define = {
       'import.meta.env.VITE_ADMIN_REHEARSAL': 'true',
+      'import.meta.env.VITE_ADMIN_REHEARSAL_PUBLIC_ORIGIN': JSON.stringify(target.publicOrigin),
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(target.url),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(target.key),
       'import.meta.env.VITE_SUPABASE_KEY': '""',

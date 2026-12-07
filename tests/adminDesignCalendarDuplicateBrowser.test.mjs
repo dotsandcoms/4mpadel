@@ -12,10 +12,12 @@ const fixture = String.raw`
   import { createRoot } from 'react-dom/client';
   import { MemoryRouter } from 'react-router-dom';
   import CalendarWorkspace from './src/pages/admin-preview/CalendarWorkspace.jsx';
+  import { publishedNativeDrawUrl } from './src/pages/admin-preview/publicNativeDrawLink.js';
   import './src/pages/AdminPreview.css';
   const session = { user: { id:'fixture-user', email:'operator@example.invalid' } };
   const source = { id:11, event_name:'Fixture Cup', slug:'fixture-cup', is_manual:true, organisation_id:'org-a',
     club_id:'club-a', start_date:'2035-03-04', end_date:'2035-03-05' };
+  window.fixtureDrawLink = publishedNativeDrawUrl(source, [{ event_id: source.id, status: 'published' }]);
   const seriesId = 'a7026ddc-1b70-45f1-a1a1-23d99f3d284e';
   let calendar = [source];
   const occurrences = () => calendar.filter(row => row.series_id === seriesId).map(row => ({
@@ -102,9 +104,9 @@ test('Calendar drawer reviews imported changes, event links, copies and weekly v
   let browser;
   try {
     const outfile = path.join(directory, 'fixture.js');
-    await build({
+    const bundle = (output, environment = {}) => build({
       stdin: { contents:fixture, loader:'jsx', resolveDir:process.cwd() },
-      bundle:true, format:'iife', platform:'browser', jsx:'automatic', outfile, define:{'import.meta.env':'{}'},
+      bundle:true, format:'iife', platform:'browser', jsx:'automatic', outfile:output, define:{'import.meta.env':JSON.stringify(environment)},
       plugins:[{name:'calendar-test-client',setup(builder){
         builder.onResolve({filter:/\/supabaseClient(?:\.js)?$/},()=>({path:'client',namespace:'test'}));
         builder.onResolve({filter:/\/(?:AdvancedEventDetailsDialog|QuickEventDetailsDialog)(?:\.jsx)?$/},args=>
@@ -117,23 +119,25 @@ test('Calendar drawer reviews imported changes, event links, copies and weekly v
               : 'export default ({initialDate})=>"Opening '+args.path+' on "+initialDate;'}));
       }}],
     });
+    await bundle(outfile);
     browser = await puppeteer.launch({ headless:true, protocolTimeout:20000,
       args:['--no-sandbox','--unsafely-treat-insecure-origin-as-secure='+new URL(fixtureUrl).origin] });
-    const open = async state => {
+    const open = async (state, script = outfile) => {
       const page = await browser.newPage();
       page.setDefaultTimeout(7500);
       await page.setRequestInterception(true);
       page.on('request', request=>request.url()===fixtureUrl
         ? request.respond({contentType:'text/html',body:'<main id="root"></main>'}) : request.abort());
       await page.goto(fixtureUrl);
-      await page.addStyleTag({path:path.join(directory,'fixture.css')});
-      await page.addScriptTag({path:outfile});
+      await page.addStyleTag({path:script.replace(/\.js$/, '.css')});
+      await page.addScriptTag({path:script});
       await page.evaluate(mode=>window.renderCalendar(mode),state);
       return page;
     };
     const admin = await open('admin');
     try {
       await admin.waitForSelector('a[href="https://4mpadel.co.za/calendar/fixture-cup"]');
+      assert.equal(await admin.evaluate(() => window.fixtureDrawLink), 'https://4mpadel.co.za/native-draws/fixture-cup');
       await click(admin,'More actions');
       await click(admin,'Copy public link');
       assert.equal(await admin.evaluate(()=>window.copiedLink),'https://4mpadel.co.za/calendar/fixture-cup');
@@ -164,6 +168,26 @@ test('Calendar drawer reviews imported changes, event links, copies and weekly v
       assert.equal(requests[1][1].p_source_id,11);
       assert.equal(requests[1][1].p_title,'Fixture Cup (copy)');
     } finally { await admin.close(); }
+    for (const publicOrigin of [null, 'https://rehearsal.example.test']) {
+      const script = path.join(directory, publicOrigin ? 'rehearsal-linked.js' : 'rehearsal.js');
+      await bundle(script, { VITE_ADMIN_REHEARSAL: true, VITE_ADMIN_REHEARSAL_PUBLIC_ORIGIN: publicOrigin });
+      const rehearsal = await open('admin', script);
+      try {
+        await click(rehearsal, 'More actions');
+        const publicUrl = publicOrigin && `${publicOrigin}/calendar/fixture-cup`;
+        assert.equal(await rehearsal.evaluate(() => [...document.querySelectorAll('dialog a')]
+          .find(link => link.textContent.trim() === 'Public event')?.getAttribute('href') ?? null), publicUrl);
+        assert.equal(await rehearsal.evaluate(() => window.fixtureDrawLink), publicOrigin && `${publicOrigin}/native-draws/fixture-cup`);
+        assert.equal(await rehearsal.$('[href^="https://4mpadel.co.za/calendar/"]'), null);
+        if (publicOrigin) {
+          await click(rehearsal, 'Copy public link');
+          assert.equal(await rehearsal.evaluate(() => window.copiedLink), publicUrl);
+        } else {
+          assert.equal(await rehearsal.evaluate(() => [...document.querySelectorAll('dialog button')]
+            .some(button => button.textContent.trim() === 'Copy public link')), false);
+        }
+      } finally { await rehearsal.close(); }
+    }
     const weekly = await open('admin-weekly');
     const openReview = async () => { await click(weekly, 'More actions'); await click(weekly, 'Review weekly series'); };
     try {
