@@ -33,6 +33,17 @@ const getEventEndDate = (event) => {
     return eventEnd;
 };
 
+const recentMatchLimit = 15;
+
+function recentWinLoss(matches, archived) {
+    const outcomes = matches.slice(0, recentMatchLimit)
+        .map(match => profileMatchOutcome(match, archived))
+        .filter(outcome => typeof outcome === 'boolean');
+    if (!outcomes.length) return null;
+    const wins = outcomes.filter(Boolean).length;
+    return { value: `${wins}-${outcomes.length - wins}`, label: 'Recent W-L' };
+}
+
 const pad2 = (n) => String(n).padStart(2, '0');
 
 /** Live countdown to event start_date — My Schedule upcoming events */
@@ -284,7 +295,7 @@ const Hero = () => {
                         past: past.slice(0, 15),
                     };
                 };
-                const [calendarEvents, upcoming, past, profileData] = await Promise.all([
+                const [calendarEvents, upcoming, past] = await Promise.all([
                     loadPlayerCalendar({
                         client: supabase, player: playerData, getPlayerEvents: getPlayerEventsAsync, signal,
                         includeParticipation: !impersonationEmail,
@@ -308,11 +319,14 @@ const Hero = () => {
                     loadProfilePastMatches({ client: supabase, playerId: playerData.player_id_text ?? playerData.id, rankedinId: playerData.rankedin_id, getPlayerMatches, signal, take: 200,
                         onPastPreview: ({ matches, archived }) => {
                             if (!isCurrent()) return;
-                            setPastMatchesList([...matches].sort((a, b) => parseMatchDate(b.Info?.Date) - parseMatchDate(a.Info?.Date)).slice(0, 15));
+                            const ordered = [...matches].sort((a, b) => parseMatchDate(b.Info?.Date) - parseMatchDate(a.Info?.Date));
+                            setPastMatchesList(ordered.slice(0, recentMatchLimit));
                             setPastMatchesArchived(archived);
+                            if (archived || matches.some(match => match.Info?.NativeResultId)) {
+                                setWinLossStats(recentWinLoss(ordered, archived));
+                            }
                         },
                     }),
-                    playerData.rankedin_id ? getPlayerProfile(playerData.rankedin_id, signal).catch(() => null) : null,
                 ]);
                 if (!isCurrent()) return;
                 const rawPastMatches = past.matches;
@@ -335,6 +349,7 @@ const Hero = () => {
                 let validPastMatches = (rawPastMatches || [])
                     .filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName')
                     .sort((a, b) => parseMatchDate(b.Info?.Date) - parseMatchDate(a.Info?.Date));
+                const winLoss = recentWinLoss(validPastMatches, past.archived);
 
                 const passedFromUpcoming = past.archived ? [] : validMatches.filter((m) => !isNativePlayerFixture(m) && parseMatchDate(m.Info?.Date) < now);
                 const pastKeys = new Set(validPastMatches.map(getMatchDedupeKey));
@@ -347,7 +362,7 @@ const Hero = () => {
                 });
                 validPastMatches = validPastMatches
                     .sort((a, b) => parseMatchDate(b.Info?.Date) - parseMatchDate(a.Info?.Date))
-                    .slice(0, 15);
+                    .slice(0, recentMatchLimit);
 
                 if (!isCurrent()) return;
 
@@ -360,24 +375,15 @@ const Hero = () => {
                 setPastMatchesList(validPastMatches);
                 setPastMatchesArchived(past.archived);
                 setMatchesCount(upcomingMatchesOnly.length);
-                let winLossStr = null;
-                if (profileData?.Statistics?.WinLossDoublesCurrentYear) {
-                    winLossStr = profileData.Statistics.WinLossDoublesCurrentYear;
-                } else {
-                    let wins = 0;
-                    let losses = 0;
-                    if (rawPastMatches && rawPastMatches.length > 0) {
-                        rawPastMatches.forEach((match) => {
-                            const isWinner = profileMatchOutcome(match, past.archived);
-                            if (isWinner) wins++;
-                            else if (!past.archived || isWinner === false) losses++;
-                        });
-                    }
-                    winLossStr = `${wins}-${losses}`;
-                }
-                setWinLossStats(winLossStr);
-
+                setWinLossStats(winLoss);
                 setEventsLoading(false);
+
+                if (playerData.rankedin_id && !past.archived && !rawPastMatches.some(match => match.Info?.NativeResultId)) {
+                    getPlayerProfile(playerData.rankedin_id, signal).then(profile => {
+                        const value = profile?.Statistics?.WinLossDoublesCurrentYear;
+                        if (isCurrent() && value) setWinLossStats({ value, label: 'W-L this year' });
+                    }).catch(() => {});
+                }
 
                 if (!selectedInitialSchedule) {
                     selectedInitialSchedule = true;
@@ -422,7 +428,7 @@ const Hero = () => {
             document.removeEventListener('visibilitychange', handleVisibility);
             window.removeEventListener('focus', handleVisibility);
         };
-    }, [session, getPlayerEventsAsync, getPlayerMatches]);
+    }, [session, getPlayerEventsAsync, getPlayerMatches, getPlayerProfile]);
 
     // Fetch lightweight player profile (name, ranking, points) for the personalized greeting/stats
     useEffect(() => {
@@ -1008,11 +1014,11 @@ const Hero = () => {
                                             <div className="w-px bg-white/10 shrink-0 self-stretch my-0.5" />
                                             <div className="flex flex-col items-start text-left flex-1 min-w-0 pl-3">
                                                 <p className="text-white font-extrabold text-base sm:text-xl leading-none">
-                                                    {typeof winLossStats === 'string'
-                                                        ? winLossStats
-                                                        : (winLossStats ? `${winLossStats.wins}-${winLossStats.losses}` : '—')}
+                                                    {winLossStats?.value ?? '—'}
                                                 </p>
-                                                <p className="text-gray-500 text-[8px] sm:text-[9px] font-black uppercase tracking-widest mt-0.5">W-L</p>
+                                                <p className="text-gray-500 text-[8px] sm:text-[9px] font-black uppercase tracking-widest mt-0.5">
+                                                    {winLossStats?.label ?? 'Recent W-L'}
+                                                </p>
                                             </div>
                                         </div>
                                     </div>

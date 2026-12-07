@@ -139,6 +139,7 @@ const AUTO_RESULT_TIERS = new Set(['gold', 'super gold', 's gold', 'major']);
 type HomeBundleOptions = {
   strictSchedule?: boolean;
   deferPlayerExtras?: boolean;
+  includeWinLoss?: boolean;
   onPlayer?: (player: HomePlayer | null) => void;
 };
 
@@ -172,7 +173,7 @@ export async function fetchHomeBundle(email?: string | null, options?: HomeBundl
   let upcomingMatches: PlayerMatch[] = [];
   let pastMatches: PlayerMatch[] = [];
   if (player && !options?.deferPlayerExtras) {
-    const extras = await fetchHomePlayerExtras({ ...player, winLoss: null });
+    const extras = await fetchHomePlayerExtras({ ...player, winLoss: null }, options?.includeWinLoss !== false);
     winLoss = extras.winLoss;
     currentPlayer = { ...player, ...extras.ranking };
     upcomingMatches = extras.upcomingMatches;
@@ -213,9 +214,9 @@ async function fetchHomePlayerRanking(player: HomePlayer) {
   }
 }
 
-export async function fetchHomePlayerExtras(player: HomePlayer) {
+export async function fetchHomePlayerExtras(player: HomePlayer, includeWinLoss = true) {
   const [winLoss, matches, ranking] = await Promise.all([
-    player.rankedin_id ? fetchWinLoss(player.rankedin_id) : Promise.resolve(null),
+    includeWinLoss && player.rankedin_id ? fetchWinLoss(player.rankedin_id) : Promise.resolve(null),
     fetchPlayerMatches(player.rankedin_id, { localPlayerId: player.player_id_text ?? player.id }).catch(() => ({ upcoming: [], past: [] })),
     fetchHomePlayerRanking(player),
   ]);

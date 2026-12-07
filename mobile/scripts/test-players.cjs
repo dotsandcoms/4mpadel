@@ -112,7 +112,7 @@ test('a hidden, mismatched or cancelled public result does not read the older fe
  for (const check of [hidden, wrong, stale]) assert.deepEqual(check.calls, [['get_public_player_competition_results', '101']]);
 });
 
-test('My Profile shows the signed-in player’s 4M result while the legacy activity request is pending', async () => {
+test('My Profile combines the signed-in player’s exact 4M and archived outcomes while legacy activity is pending', async () => {
  const React = require('react');
  const { act, create } = require('react-test-renderer');
  const profile = { id: 9007199254740996, player_id_text: '9007199254740995' };
@@ -127,6 +127,7 @@ test('My Profile shows the signed-in player’s 4M result while the legacy activ
  const calls = [];
  let authChanged;
  let settleLegacy;
+ let settleProfileHistory;
  let signedIn = true;
  const noFip = { select: () => noFip, eq: () => noFip, limit: () => noFip, maybeSingle: async () => ({ data: null }) };
  const supabase = {
@@ -138,6 +139,11 @@ test('My Profile shows the signed-in player’s 4M result while the legacy activ
   async rpc(name, args) { calls.push([name, args.p_player_id]); return { data: { playerId: profile.player_id_text, matches: [result] } }; },
  };
  const matches = load('src/lib/matches.ts', {});
+ const { publishedProfileMatchStats } = load('src/lib/profile.ts', { './matches': matches });
+ const archive = [
+  { MatchId: 81, Info: { EventName: 'Fixture archive win', Date: '04/10/2026 10:30', IsWinner: true } },
+  { MatchId: 82, Info: { EventName: 'Fixture archive result pending', Date: '03/10/2026 10:30', Challenger: { IsWinner: true } } },
+ ];
  const { default: Screen } = load('src/app/(tabs)/profile.tsx', {
   react: React, 'react-native': { ...hosts(['View', 'Text', 'Pressable', 'ActivityIndicator', 'ScrollView']), useWindowDimensions: () => ({ width: 390 }) },
   'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
@@ -149,10 +155,21 @@ test('My Profile shows the signed-in player’s 4M result while the legacy activ
   '@/components/profile-agenda': { ...hosts(['SectionSwitcher', 'ProfileSectionPager']), PROFILE_SECTIONS: [] },
   '@/components/fade-up': { FadeUp: passthrough }, '@/components/pressable-scale': hosts(['PressableScale']),
   '@/components/toast': hosts(['Toast']), '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
-  '@/lib/home': { fetchHomeBundle: () => new Promise(resolve => { settleLegacy = resolve; }) },
+  '@/lib/home': { fetchHomeBundle: (_email, options) => {
+   assert.equal(options.includeWinLoss, false);
+   return new Promise(resolve => { settleLegacy = resolve; });
+  } },
   '@/lib/profile': {
-   async fetchProfileBundle(email, onPlayer) { const player = email ? profile : null; onPlayer(player); return { player, stats: {}, tempLicense: null }; },
-   fetchProfileTransactions: async () => [], galleryOf: () => [], rankingsOf: () => [],
+   async fetchProfileBundle(email, onPlayer) {
+    const player = email ? profile : null;
+    onPlayer(player);
+    if (!player) return { player, stats: {}, tempLicense: null };
+    return new Promise(resolve => { settleProfileHistory = () => resolve({
+     player, stats: { played: 19, wins: 17, losses: 2 }, tempLicense: null,
+     matchHistory: { playerId: profile.player_id_text, archived: true, past: archive },
+    }); });
+   },
+   fetchProfileTransactions: async () => [], galleryOf: () => [], rankingsOf: () => [], publishedProfileMatchStats,
   },
   '@/lib/supabase': { supabase }, '@/lib/haptics': {}, '@/lib/site': {}, '@/lib/profile-photos': { MAX_PLAYER_GALLERY_PHOTOS: 6 },
   '@/lib/matches': matches, '@/lib/player-completed-matches': completed, '@/theme/tokens': { lightBrand: {} },
@@ -167,6 +184,18 @@ test('My Profile shows the signed-in player’s 4M result while the legacy activ
   assert.deepEqual(calls, [['get_public_player_competition_results', profile.player_id_text]]);
   assert.equal(agenda.props.completedMatches[0].Info.NativeResultId, result.id);
   assert.equal(agenda.props.completedMatches[0].Info.IsWinner, false);
+  const earlierStats = rendered.root.findByType('ProfileStatsCard').props.stats;
+  assert.equal(earlierStats.wins, 0);
+  assert.equal(earlierStats.losses, 1);
+  await act(async () => settleProfileHistory());
+  assert.equal(agenda.props.completedMatches.length, 3);
+  const stats = rendered.root.findByType('ProfileStatsCard').props.stats;
+  assert.equal(stats.played, 2);
+  assert.equal(stats.wins, 1);
+  assert.equal(stats.losses, 1);
+  assert.equal(stats.winRatio, 50);
+  assert.equal(stats.publishedResults, true);
+  assert.deepEqual(Array.from(stats.lastFive), ['W', 'L']);
   signedIn = false;
   await act(async () => {
    authChanged('SIGNED_OUT', null);

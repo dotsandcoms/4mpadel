@@ -109,7 +109,9 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
                 },
                 from(table) {
                     const query = new Proxy({}, { get(_target,key) {
-                        if (key === 'then') return (resolve,reject) => Promise.resolve({ data:[] }).then(resolve,reject);
+                        if (key === 'then') return (resolve,reject) => Promise.resolve({
+                            data:table === 'event_registrations' ? window.scenario.registrations ?? [] : [],
+                        }).then(resolve,reject);
                         if (key === 'maybeSingle' || key === 'single') return () => Promise.resolve({ data:table === 'players' ? player : null });
                         return () => query;
                     } });
@@ -133,6 +135,7 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
                     window.providerReads.push([method,...args.slice(0,2)]);
                     if (!window.scenario.provider) throw Error('Provider offline');
                     if (method === 'entries') return window.scenario.provider.events;
+                    if (method === 'profile') return window.scenario.provider.profile ?? null;
                     if (method === 'matches') {
                         if (!args[1] && window.deferProviderMatches) {
                             window.deferProviderMatches = false;
@@ -330,6 +333,41 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         await wait(page, selector(resultHref), 'Retirement');
         assert.equal(await page.evaluate(() => localStorage.getItem('hero_past_matches_player@fixture.invalid')), null);
     }));
+
+    await t.test('Home counts verified 4M and archived outcomes without fetching the old record', () => withSurface('home', true, async page => {
+        await page.waitForFunction(() => [...document.querySelectorAll('p')].some(node =>
+            node.textContent === 'Recent W-L' && node.previousElementSibling?.textContent === '1-1'));
+        await page.evaluate(() => [...document.querySelectorAll('button')].find(node => node.querySelector('h2')?.textContent === 'My Schedule').click());
+        await wait(page, selector(tournamentHref), 'In progress');
+        await click(page, 'Past');
+        await wait(page, selector(resultHref), 'Defeat');
+        await page.$eval(selector(resultHref), row =>
+            row.parentElement.parentElement.querySelector('button > svg.lucide-chevron-right').parentElement.click());
+        await wait(page, 'main', 'Archived Doubles');
+        await click(page, 'Upcoming');
+        await page.evaluate(() => [...document.querySelectorAll('button > span')].find(node => node.textContent.trim() === 'Events').parentElement.click());
+        await wait(page, '[role="button"]', 'Verified 4M Entry');
+        await wait(page, 'button', 'Manage Entry');
+        const attempts = await page.evaluate(() => window.providerReads);
+        assert.equal(attempts.some(([method]) => method === 'profile'), false);
+        assert.equal(attempts.some(([method, , history]) => method === 'matches' && history), false);
+    }, {
+        matchArchive: { ...archiveScope, total: 2, matches: [
+            { ChallengeId: 812, Info: { EventName: 'Archived Doubles', Date: '10/01/2019 09:30', IsWinner: true } },
+            { ChallengeId: 813, Info: { EventName: 'Incomplete Result', Date: '09/01/2019 09:30' } },
+        ] },
+        provider: { matches: [], events: [], profile: { Statistics: { WinLossDoublesCurrentYear: '88-77' } } },
+        registrations: [{ email: player.email, status: 'confirmed', payment_status: 'paid', calendar: {
+            id: 614, slug: 'verified-4m-entry', event_name: 'Verified 4M Entry', is_manual: true, allow_payments: true,
+            start_date: '2099-12-14', end_date: '2099-12-15',
+        } }],
+    }));
+
+    await t.test('Home still displays the provider record when official history is unavailable', () => withSurface('home', true, async page => {
+        await page.waitForFunction(() => [...document.querySelectorAll('p')].some(node =>
+            node.textContent === 'W-L this year' && node.previousElementSibling?.textContent === '8-7'));
+        assert.ok((await page.evaluate(() => window.providerReads)).some(([method]) => method === 'profile'));
+    }, { completedResults: [], provider: { matches: [], events: [], profile: { Statistics: { WinLossDoublesCurrentYear: '8-7' } } } }));
 
     await t.test('Home ignores a saved provider fixture and removes the retired tournament after revalidation', () => withSurface('home', true, async page => {
         await wait(page, 'button', 'My Schedule');

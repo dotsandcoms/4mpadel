@@ -159,7 +159,7 @@ export function ProfileHero({ player, stats, playId = 0, fipLinked = false, stat
           <View className="w-px self-stretch bg-court-edge" />
           <Stat value={player.points == null ? '—' : formatPoints(pointsCount.shown)} label="Points" color={brand.accent} />
           <View className="w-px self-stretch bg-court-edge" />
-          <Stat value={statsReady ? String(matchesCount.shown) : '—'} label="Matches" color={brand.premium} />
+          <Stat value={statsReady ? String(matchesCount.shown) : '—'} label={stats.publishedResults ? 'Published matches' : 'Matches'} color={brand.premium} />
         </View>
       </View>
     </View>
@@ -210,6 +210,7 @@ export function ProfileStatsCard({
               <MiniStat label="Skill" value={String(skillRating)} labelColor={brand.premium} highlight />
             ) : null}
           </View>
+          {stats.publishedResults && <Text className="mt-2 text-xs text-court-muted">Based on available published results</Text>}
 
           <View className="mt-4 flex-row items-center justify-between">
             <Text className="text-xs font-semibold text-court-muted">Last 5 matches</Text>

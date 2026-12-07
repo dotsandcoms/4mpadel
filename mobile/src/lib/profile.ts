@@ -239,6 +239,7 @@ export type ProfileStats = {
   losses: number;
   lastFive: Array<'W' | 'L'>;
   winRatio: number;
+  publishedResults?: boolean;
 };
 
 export type ProfileTransaction = {
@@ -266,6 +267,7 @@ export type ProfileBundle = {
   player: PlayerRow | null;
   stats: ProfileStats;
   tempLicense: TempLicense | null;
+  matchHistory?: { playerId: string; past: PlayerMatch[]; archived: boolean };
 };
 
 export type PlayerDetailsUpdate = {
@@ -291,7 +293,7 @@ const EMPTY_STATS: ProfileStats = {
   winRatio: 0,
 };
 
-/** Load the signed-in player, RankedIn form, and any still-valid temp license. */
+/** Load the signed-in player, historical matches, and any still-valid temp license. */
 export async function fetchProfileBundle(email?: string | null, onPlayer?: (player: PlayerRow | null) => void): Promise<ProfileBundle> {
   const normalised = email?.trim().toLowerCase() ?? '';
   if (!normalised) {
@@ -305,12 +307,12 @@ export async function fetchProfileBundle(email?: string | null, onPlayer?: (play
     return { player: null, stats: EMPTY_STATS, tempLicense: null };
   }
 
-  const [stats, tempLicense] = await Promise.all([
+  const [history, tempLicense] = await Promise.all([
     fetchProfileStats(player),
     fetchTempLicense(player.id),
   ]);
 
-  return { player, stats, tempLicense };
+  return { player, ...history, tempLicense };
 }
 
 export async function updatePlayerDetails(id: number, updates: PlayerDetailsUpdate) {
@@ -392,9 +394,10 @@ async function fetchPlayerRow(email: string): Promise<PlayerRow | null> {
   }
 }
 
-async function fetchProfileStats(player: PlayerRow): Promise<ProfileStats> {
+async function fetchProfileStats(player: PlayerRow) {
+  const playerId = String(player.player_id_text ?? player.id);
   const rankedinId = player.rankedin_id ? String(player.rankedin_id) : null;
-  const matches = await fetchPlayerMatches(rankedinId, { localPlayerId: player.id, includeNativeUpcoming: false });
+  const matches = await fetchPlayerMatches(rankedinId, { localPlayerId: playerId, includeNativeUpcoming: false });
   const past = matches.past ?? [];
   const decided = matches.historyArchived ? past.filter(match => typeof match.Info?.IsWinner === 'boolean') : past;
   const wins = matches.career?.wins ?? decided.filter((match) => isMatchWinner(match)).length;
@@ -402,12 +405,31 @@ async function fetchProfileStats(player: PlayerRow): Promise<ProfileStats> {
   const losses = matches.career?.losses ?? Math.max(0, decided.length - wins);
 
   return {
-    matchCount: played,
+    stats: {
+      matchCount: played,
+      played,
+      wins,
+      losses,
+      lastFive: lastFiveOf(player.match_form, decided),
+      winRatio: wins + losses > 0 ? Math.round((wins / (wins + losses)) * 1000) / 10 : 0,
+    },
+    matchHistory: { playerId, past, archived: matches.historyArchived === true },
+  };
+}
+
+export function publishedProfileMatchStats(matches: PlayerMatch[], archived: boolean): ProfileStats {
+  const outcomes = matches.map(match => archived ? match.Info?.IsWinner : isMatchWinner(match))
+    .filter((outcome): outcome is boolean => typeof outcome === 'boolean');
+  const played = outcomes.length;
+  const wins = outcomes.filter(Boolean).length;
+  return {
     played,
+    matchCount: played,
     wins,
-    losses,
-    lastFive: lastFiveOf(player.match_form, decided),
-    winRatio: wins + losses > 0 ? Math.round((wins / (wins + losses)) * 1000) / 10 : 0,
+    losses: played - wins,
+    lastFive: outcomes.slice(0, 5).reverse().map(won => won ? 'W' : 'L'),
+    winRatio: played ? Math.round((wins / played) * 1000) / 10 : 0,
+    publishedResults: true,
   };
 }
 

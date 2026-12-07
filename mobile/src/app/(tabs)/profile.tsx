@@ -44,6 +44,7 @@ import {
   fetchProfileBundle,
   fetchProfileTransactions,
   galleryOf,
+  publishedProfileMatchStats,
   rankingsOf,
   updateGallery,
   type ProfileBundle,
@@ -120,6 +121,8 @@ export default function ProfileScreen() {
           player,
           stats: previous.player?.id === player?.id ? previous.stats : EMPTY_PROFILE.stats,
           tempLicense: previous.player?.id === player?.id ? previous.tempLicense : null,
+          matchHistory: previous.matchHistory?.playerId === String(player?.player_id_text ?? player?.id)
+            ? previous.matchHistory : undefined,
         }));
         setLoading(false);
         setFipLinked(false);
@@ -130,7 +133,7 @@ export default function ProfileScreen() {
               playerId: receipt.playerId, matches: receipt.matches.map(playerCompletedMatchRow),
             } : undefined);
           }).catch(() => { if (currentLoad === loadId.current) setNativeResults(undefined); });
-          void fetchHomeBundle(email).then(next => {
+          void fetchHomeBundle(email, { includeWinLoss: false }).then(next => {
             if (currentLoad === loadId.current) setHome(next);
           }).catch(err => console.warn('[profile] Activity could not load', err));
           setTxLoading(true);
@@ -200,9 +203,16 @@ export default function ProfileScreen() {
   const upcomingMatches = home?.upcomingMatches ?? [];
   const playerId = String(player?.player_id_text ?? player?.id ?? '');
   const savedPlayerId = String(home?.player?.player_id_text ?? home?.player?.id ?? '');
-  const history = playerId === savedPlayerId ? home?.pastMatches ?? EMPTY_MATCHES : EMPTY_MATCHES;
+  const matchHistory = bundle.matchHistory?.playerId === playerId ? bundle.matchHistory : undefined;
+  const history = matchHistory?.past ?? (playerId === savedPlayerId ? home?.pastMatches ?? EMPTY_MATCHES : EMPTY_MATCHES);
   const native = nativeResults?.playerId === playerId ? nativeResults.matches : EMPTY_MATCHES;
   const pastMatches = useMemo(() => mergePlayerCompletedMatches(native, history), [native, history]);
+  const archived = matchHistory?.archived === true;
+  const publishedStats = native.length > 0 || archived;
+  const profileStats = useMemo(() => publishedStats
+    ? publishedProfileMatchStats(pastMatches, archived)
+    : bundle.stats, [archived, bundle.stats, pastMatches, publishedStats]);
+  const profileStatsReady = statsReady || publishedStats;
   const pendingEventIds = useMemo(() => {
     const ids = new Set<number>();
     for (const event of upcomingEvents) {
@@ -332,18 +342,18 @@ export default function ProfileScreen() {
             <FadeUp>
               <ProfileHero
                 player={player}
-                stats={bundle.stats}
+                stats={profileStats}
                 playId={statsPlayId}
                 fipLinked={fipLinked}
-                statsReady={statsReady}
+                statsReady={profileStatsReady}
                 followerRefreshKey={followerRefreshKey}
                 onFollowersPress={() => router.push({ pathname: '/followers', params: { playerId: String(player.id) } })}
               />
             </FadeUp>
             <PlayerLicenseCard />
-            {statsReady ? (
+            {profileStatsReady ? (
               <FadeUp className="mt-3">
-                <ProfileStatsCard stats={bundle.stats} skillRating={player.skill_rating} playId={statsPlayId} />
+                <ProfileStatsCard stats={profileStats} skillRating={player.skill_rating} playId={statsPlayId} />
               </FadeUp>
             ) : (
               <View className="mt-3 h-[48px] justify-center rounded-2xl border border-court-edge bg-court-elevated p-4" accessibilityLabel="Loading match statistics">
