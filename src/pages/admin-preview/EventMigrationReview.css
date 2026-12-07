@@ -61,6 +61,14 @@
 .emr-footer { flex-shrink: 0; padding: 12px 24px; border-top: 1px solid var(--ap-line); }
 .emr-pagination { flex: 1; font-size: 12px; }
 .emr-done { margin-inline-start: auto; }
+.emr-timetable-form, .emr-timetable-form label { display: grid; gap: 8px; min-width: 0; }
+.emr-timetable-form { gap: 14px; }
+.emr-timetable-form button { justify-self: start; }
+.emr-timetable-form :is(input, textarea) { width: 100%; box-sizing: border-box; min-height: 40px; }
+.emr-timetable-table { overflow-x: auto; margin-block: 12px; }
+.emr-timetable-table table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.emr-timetable-table :is(td, th) { padding: 8px 10px; border-bottom: 1px solid var(--ap-line); text-align: start; }
+.emr-timetable-table td:nth-child(3) { white-space: nowrap; }
 
 @media (max-width: 620px) {
   .emr-dialog.pp-dialog { width: calc(100vw - 16px); }

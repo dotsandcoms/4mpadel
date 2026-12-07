@@ -123,6 +123,19 @@ const fixture = `
           const rows=matching.filter(row=>args.p_filter==='all'||row.state===args.p_filter);
           return {data:{total:rows.length,offset:args.p_offset,limit:args.p_limit,counts,events:rows.slice(args.p_offset,args.p_offset+args.p_limit)}};
         }
+        if(['get_admin_archived_timetable','review_admin_archived_timetable','save_admin_archived_timetable'].includes(name)){
+          if(args.p_event!=='103'||args.p_provider!=='755')throw Error('Timetable escaped exact archive scope');
+          const timetable=window.privateTimetable??{eventId:'103',providerId:'755',evidenceKey:'a'.repeat(64),revision:0,
+            startDate:'2026-10-12',endDate:'2026-10-18',matches:[{classId:'17',matchId:'29',division:'Open'}],saved:null};
+          if(name==='get_admin_archived_timetable')return {data:timetable};
+          if(args.p_evidence_key!==timetable.evidenceKey||args.p_expected_revision!==timetable.revision)throw Error('Stale revision was submitted');
+          if(name==='review_admin_archived_timetable')return {data:{...timetable,reference:args.p_reference,
+            bookings:args.p_bookings,reviewKey:'b'.repeat(64)}};
+          if(args.p_review_key!=='b'.repeat(64))throw Error('Save escaped timetable review');
+          window.privateTimetable={...timetable,revision:timetable.revision+1,saved:{reference:args.p_reference,
+            bookings:args.p_bookings,stale:false,recordedAt:'2026-12-07T12:00:00Z'}};
+          return {data:window.privateTimetable};
+        }
         if(name==='request_admin_event_archive'){
           const row=source.find(event=>event.eventId===args.p_event);
           if(!row?.queueEligible||row.providerId!==args.p_expected_provider_id||row.eventType!==args.p_expected_event_type)throw Error('Archive request escaped exact review');
@@ -328,6 +341,34 @@ test('Calendar migration review shows authoritative evidence and queues only a d
       assert.equal(await page.$eval('dialog .emr-body', node => node.scrollWidth <= node.clientWidth), true);
     }, [partial]);
   });
+
+  await t.test('an organiser timetable is reviewed and saved for the exact private archive on a phone', () => withPage('admin', 390, async page => {
+    await click(page, 'Migration review');
+    await wait(page, 'dialog .emr-events', 'Partially Archived Open');
+    await review(page, 'Partially Archived Open');
+    await click(page, 'Private timetable');
+    const dialog = 'dialog[aria-label="Private archive timetable"]';
+    await wait(page, dialog, '1 played match');
+    await page.type(`${dialog} input[required]`, 'Organiser-approved schedule');
+    await page.type(`${dialog} textarea`, 'classId,matchId,startSast,court\n17,29,2026-10-13 14:45,Court 2');
+    await click(page, 'Review private timetable');
+    await wait(page, dialog, '2026-10-13 14:45');
+    assert.equal(await page.evaluate(() => window.calls.some(([name]) => name==='save_admin_archived_timetable')), false);
+    await page.evaluate(() => { window.revoked = true; });
+    await click(page, 'Confirm private timetable');
+    await wait(page, `${dialog} [role=alert]`, 'verified super-admin account');
+    assert.equal(await page.evaluate(() => window.calls.some(([name]) => name==='save_admin_archived_timetable')), false);
+    await page.evaluate(() => { window.revoked = false; });
+    await click(page, 'Confirm private timetable');
+    await wait(page, `${dialog} [role=status]`, 'Private timetable saved for 1 played match.');
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name==='save_admin_archived_timetable')), [
+      ['save_admin_archived_timetable', {p_event:'103',p_provider:'755',p_expected_revision:0,p_evidence_key:'a'.repeat(64),
+        p_reference:'Organiser-approved schedule',p_bookings:[{classId:'17',matchId:'29',startSast:'2026-10-13 14:45',court:'Court 2'}],p_review_key:'b'.repeat(64)}],
+    ]);
+    assert.equal(await page.$eval(`${dialog} .emr-body`, node => node.scrollWidth <= node.clientWidth), true);
+    await click(page, 'Close timetable');
+    await wait(page, 'dialog[aria-label="Migration review"]', 'Partially Archived Open');
+  }));
 
   await t.test('Club League review shows withheld schedule evidence and queues the exact type', () => {
     const captured = event({ eventId: '301', eventName: 'Club League Captured', eventType: 'club_league', providerId: '4322',

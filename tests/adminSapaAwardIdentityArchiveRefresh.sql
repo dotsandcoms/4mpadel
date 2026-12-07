@@ -265,4 +265,5 @@ do $$begin
   perform pg_temp.expect_error('select public.request_admin_event_archive(18,''81918'',''tournament'')','40001');
 end $$;
 reset role;
+\ir adminPrivateArchiveTimetable.sql
 rollback;

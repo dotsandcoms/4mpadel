@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, ChevronDown, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { Dialog } from './PlayersWorkspace';
 import RecordLoading from './RecordLoading.jsx';
+import ArchivedTimetableDialog from './ArchivedTimetableDialog.jsx';
+import { canReviewArchivedTimetable } from './archivedTimetable.js';
 import { EventMigrationReviewUnavailable, eventArchiveBatchLimit, loadEventMigrationReview,
   requestReviewedEventArchive, requestReviewedEventArchives } from './eventMigrationReview.js';
 import './EventMigrationReview.css';
@@ -46,7 +48,7 @@ function Status({ tone, children }) {
   return <span className={`ap-status ap-status--${tone}`}>{children}</span>;
 }
 
-function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfirm, onCancel, onQueue, links, selectArchive, selected }) {
+function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfirm, onCancel, onQueue, onTimetable, links, selectArchive, selected }) {
   const detailId = useId();
   const queueButton = useRef(null);
   const cancelButton = useRef(null);
@@ -96,6 +98,9 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
           {links.archiveHref && !busy && <a className="ap-secondary" href={links.archiveHref} target="_blank" rel="noreferrer">Open 4M archive <ExternalLink size={15} aria-hidden="true" /></a>}
           {links.managerHref && !busy && <Link className="ap-secondary" to={links.managerHref}>{links.managerLabel} <ArrowRight size={15} aria-hidden="true" /></Link>}
           {links.onEdit && <button type="button" className="ap-secondary" onClick={links.onEdit} disabled={busy}>Edit event details</button>}
+          {canReviewArchivedTimetable(event) && <button type="button" className="ap-secondary" onClick={onTimetable} disabled={busy}>
+            Private timetable
+          </button>}
           {event.queueEligible && !confirming && <button type="button" ref={queueButton} className="ap-primary emr-queue" onClick={onConfirm} disabled={busy}>
             {event.awardIdentityRefresh ? 'Review award identity refresh' : 'Review archive request'}
           </button>}
@@ -167,6 +172,7 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
   const [selectedIds, setSelectedIds] = useState([]);
   const [batchReview, setBatchReview] = useState(null);
   const [batchResult, setBatchResult] = useState(null);
+  const [timetableTarget, setTimetableTarget] = useState(null);
   const batchButton = useRef(null);
   const activeRequest = useRef(null);
   const scopeKey = JSON.stringify([expectedUserId, scopeId]);
@@ -261,7 +267,7 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
     }, 'The batch request could not be confirmed. Refresh archive status before trying again.');
   }
 
-  return <Dialog title="Migration review" kicker="4M Padel · Calendar" className="emr-dialog" busy={busy}
+  return <><Dialog title="Migration review" kicker="4M Padel · Calendar" className="emr-dialog" busy={busy}
     onClose={() => { if (!activeRequest.current) { if (batchReview) cancelBatch(); else onClose(); } }}>
     <div className="emr-body">
       {!batchReview && <>
@@ -307,6 +313,7 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
           event={event} reviewing={reviewingId === event.eventId} confirming={confirmingId === event.eventId} busy={busy}
           selectArchive={pageHasEligible ? selectArchive : null} selected={selectedIds.includes(event.eventId)}
           onReview={() => { setReviewingId(reviewingId === event.eventId ? null : event.eventId); setConfirmingId(null); }}
+          onTimetable={() => setTimetableTarget({ scopeKey, event })}
           onConfirm={() => { setArchiveError(''); setConfirmingId(event.eventId); }} onCancel={() => setConfirmingId(null)}
           onQueue={() => queue(event)} links={getLinks(event)} />)}</ul></>
           : <p role="status" className="emr-message">{search || filter !== 'all' ? 'No events match this search and source status.' : 'No events are available for migration review.'}</p>}
@@ -321,5 +328,7 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
       </nav>}
       {!batchReview && <button type="button" className="ap-secondary emr-done" disabled={controlsLocked} onClick={onClose}>Done</button>}
     </footer>
-  </Dialog>;
+  </Dialog>{timetableTarget?.scopeKey === scopeKey && <ArchivedTimetableDialog
+    client={client} expectedUserId={expectedUserId} scopeId={scopeId} event={timetableTarget.event}
+    onClose={() => setTimetableTarget(null)} />}</>;
 }
