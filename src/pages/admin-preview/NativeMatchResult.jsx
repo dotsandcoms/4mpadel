@@ -17,7 +17,7 @@ const defaults = match => ({
   reason: '',
 });
 
-export default function NativeMatchResult({ draw, match, entries, previous, onReview, onCancel, liveOnly = false }) {
+export default function NativeMatchResult({ draw, match, entries, previous, onReview, onCancel, liveOnly = false, allowLiveReview = true }) {
   const [draft, setDraft] = useState(() => previous || defaults(match));
   const [error, setError] = useState('');
   const correcting = hasNativeMatchResult(match);
@@ -89,7 +89,7 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
     {error && <p role="alert">{error}</p>}
     <div className="ap-modal-actions">
       <button type="button" className="ap-secondary" onClick={onCancel}>Cancel score entry</button>
-      {!liveOnly && !correcting && draft.kind === 'played' && <button type="button" className="ap-secondary" onClick={() => reviewScore('live')}>Review live score</button>}
+      {allowLiveReview && !liveOnly && !correcting && draft.kind === 'played' && <button type="button" className="ap-secondary" onClick={() => reviewScore('live')}>Review live score</button>}
       <button type="button" className="ap-primary" onClick={() => reviewScore(liveOnly ? 'live' : draft.kind)}>{liveOnly ? 'Review live score' : correcting ? 'Review correction' : 'Review result'}</button>
     </div>
   </section>;
@@ -102,9 +102,11 @@ export function NativeMatchResultReview({ action, entries }) {
     entry_one_tiebreak: set.tiebreak?.[0], entry_two_tiebreak: set.tiebreak?.[1],
   })));
   const winner = entries.find(entry => entry.id === score.winner)?.team_name;
+  const durations = score.sets.flatMap((set, index) => set.duration == null ? [] : [`Set ${index + 1} · ${set.duration} min`]);
   return <>
     {winner && <p>Winner · {winner}</p>}
     {scoreText && <p>{scoreText}</p>}
+    {durations.length > 0 && <p>{durations.join(', ')}</p>}
     {score.reason && <p>Correction reason · {score.reason}</p>}
   </>;
 }

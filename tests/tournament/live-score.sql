@@ -1,4 +1,5 @@
 \ir ../../supabase/migrations/20261207072449_tournament_manager_reviewed_live_score.sql
+\ir ../../supabase/migrations/20261207080309_tournament_manager_reviewed_fixed_pair_results.sql
 reset role;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
 create function pg_temp.live_score_id(n integer) returns uuid language sql immutable as $$

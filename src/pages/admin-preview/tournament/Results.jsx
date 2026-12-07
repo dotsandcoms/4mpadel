@@ -56,9 +56,12 @@ export default function Results({ data, client, act, busy, saving, error, rankin
         const correct = RESOLVED.includes(f.status);
         const recorded = hasNativeMatchResult(f);
         const lockedGroup = f.stage === 'group' && recorded && groupQualificationStarted.has(f.draw_id);
-        const hostCanScore = hostEditable && canScoreNativeMatch(draw, f) && !lockedGroup;
+        const nativeMatch = canScoreNativeMatch(draw, f);
+        const hostCanScore = hostEditable && nativeMatch && !lockedGroup;
         const ready = ['pending', 'scheduled'].includes(f.status);
+        const reviewedFixedPair = nativeMatch && typeof client.reviewedScore === 'function';
         const canScoreTournament = draw && canUpdateNativeMatches(draw) && hasPlayers(f) && !lockedGroup
+            && (!canScoreNativeDraw(draw) || nativeMatch)
             && (recorded ? corrections : canEnter && (ready || f.status === 'in_progress'));
         const canScore = host ? hostCanScore : canScoreTournament;
         const canStart = canScore && ready;
@@ -72,7 +75,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 <span className={'tm-status ' + (f.status === 'in_progress' ? 'done' : '')}>{f.status === 'in_progress' ? 'Live' : f.status.replaceAll('_', ' ')}</span>
             </div></div>
             <div><small>{data.divisions.find(d => d.id === f.division_id)?.name}{(host || mode === 'find') && ' · ' + drawLabel(draw)} · {f.round_label}</small><h3 style={{ marginTop: 6 }}>{f.label}</h3></div>
-            {(host || f.status === 'in_progress') && !f.americano_fixture_key
+            {(host || reviewedFixedPair || f.status === 'in_progress') && !f.americano_fixture_key
                 ? <strong>{matchScoreText(f, data.sets)}</strong>
                 : correct && <strong>{data.sets.filter(s => s.match_id === f.id).sort((a, b) => a.set_number - b.set_number).map(s => `${s.entry_one_games}–${s.entry_two_games}`).join('  ·  ') || draw?.scoring_rules?.americano?.fixtures.find(m => m.id === f.americano_fixture_key)?.score?.join('–') || f.result_type}</strong>}
             {lockedGroup && <small>Group result locked after elimination qualification.</small>}
@@ -83,7 +86,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                     ? client.startHostMatch(data, draw, f) : client.result(data, f, { kind: 'live' }), 'Match started')}><Play size={12} />Start</button>}
                 {canRecordLiveScore && <button type="button" className="tm-button quiet" disabled={busy}
                     onClick={() => setSelected({ draw, match: f, liveOnly: true })}>Update live score</button>}
-                {canScore && <button className="tm-button" disabled={busy} onClick={() => setSelected({ draw, match: f })}><Plus size={13} />{correct ? 'Correct result' : 'Enter result'}</button>}
+                {canScore && <button className="tm-button" disabled={busy} onClick={() => setSelected({ draw, match: f, reviewedFixedPair })}><Plus size={13} />{correct ? 'Correct result' : 'Enter result'}</button>}
                 {canOpenControls && <button type="button" className="tm-button quiet" disabled={busy}
                     onClick={() => setMatchControls({ draw, match: f })}><SlidersHorizontal size={13} />Match controls</button>}
                 {hostEditable && f.americano_fixture_key && <button className="tm-button quiet" onClick={() => go('draws', f.division_id)}>Open rotation scores</button>}
@@ -167,12 +170,13 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 ? act(() => client.clearHostMatchLive(data, matchControls.draw, matchControls.match), 'Live status cleared')
                 : act(() => client.toggleHostMatchFeatured(data, matchControls.draw, matchControls.match),
                     matchControls.match.is_featured ? 'Match removed from featured list' : 'Match featured on the public draw')} />}
-        {selected && (host || selected.liveOnly
-            ? <ReviewedResultDialog data={data} {...selected} busy={busy} saving={saving} error={error} onClose={() => setSelected(null)}
+        {selected && (host || selected.liveOnly || selected.reviewedFixedPair
+            ? <ReviewedResultDialog data={data} {...selected} busy={busy} saving={saving} error={error} allowLiveReview={host} onClose={() => setSelected(null)}
                 onConfirm={async score => {
                     const message = score.kind === 'live' ? 'Live score saved' : hasNativeMatchResult(selected.match) ? 'Result corrected' : 'Result saved';
                     const saved = await act(() => selected.liveOnly ? client.liveScore(data, selected.draw, selected.match, score)
-                        : client.saveHostScore(data, selected.draw, selected.match, score), message);
+                        : host ? client.saveHostScore(data, selected.draw, selected.match, score)
+                            : client.reviewedScore(data, selected.draw, selected.match, score), message);
                     if (saved) setSelected(null);
                     return saved;
                 }} />
@@ -352,8 +356,9 @@ function HostDrawCompletion({ data, draws, editable, busy, onComplete }) {
     </section>;
 }
 
-function ReviewedResultDialog({ data, draw, match, busy, saving, error, onClose, onConfirm, liveOnly }) {
+function ReviewedResultDialog({ data, draw, match, busy, saving, error, onClose, onConfirm, liveOnly, allowLiveReview }) {
     const dialog = useRef(null);
+    const heading = useRef(null);
     const [review, setReview] = useState(null);
     const [draft, setDraft] = useState(null);
     const [failed, setFailed] = useState(false);
@@ -364,9 +369,10 @@ function ReviewedResultDialog({ data, draw, match, busy, saving, error, onClose,
         node.showModal();
         return () => { node.close(); trigger?.focus(); };
     }, []);
+    useEffect(() => { if (review) heading.current?.focus(); }, [review]);
     return <dialog className="ap-payment-dialog" ref={dialog} aria-labelledby="reviewed-result-title"
         onCancel={event => { if (saving) event.preventDefault(); else onClose(); }}>
-        <header><div><h2 id="reviewed-result-title">{review?.heading || match.label}</h2>{review && <p>{match.label}</p>}</div>
+        <header><div><h2 id="reviewed-result-title" ref={heading} tabIndex={-1}>{review?.heading || match.label}</h2>{review && <p>{match.label}</p>}</div>
             <button type="button" className="tm-button quiet" disabled={saving} onClick={onClose}>Close</button></header>
         <form onSubmit={async event => {
             event.preventDefault();
@@ -381,7 +387,7 @@ function ReviewedResultDialog({ data, draw, match, busy, saving, error, onClose,
                     }}>Edit score</button>
                     <button className="tm-button primary" type="submit" disabled={busy}>{saving ? 'Saving…' : 'Save reviewed score'}</button>
                 </footer>
-            </> : <NativeMatchResult draw={draw} match={{ ...match, score_sets: savedSets }} entries={data.entries} previous={draft} liveOnly={liveOnly}
+            </> : <NativeMatchResult draw={draw} match={{ ...match, score_sets: savedSets }} entries={data.entries} previous={draft} liveOnly={liveOnly} allowLiveReview={allowLiveReview}
                 onCancel={onClose} onReview={setReview} />}
         </form>
     </dialog>;

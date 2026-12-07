@@ -79,4 +79,5 @@ LANGUAGE sql STABLE AS $$ SELECT NULL::jsonb $$;
 \ir nationals.generated.sql
 \ir public-native-draw-visibility.sql
 \ir live-score.sql
+\ir reviewed-fixed-pair-results.sql
 ROLLBACK;

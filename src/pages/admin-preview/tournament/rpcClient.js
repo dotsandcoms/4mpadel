@@ -1,4 +1,4 @@
-import { canScoreNativeDraw, canScoreNativeMatch, canUpdateNativeMatches, saveNativeMatchResult, saveReviewedPlate } from '../nativeDrawOperations.js';
+import { canScoreNativeDraw, canScoreNativeMatch, canUpdateNativeMatches, hasNativeMatchResult, saveNativeMatchResult, saveReviewedPlate } from '../nativeDrawOperations.js';
 import { saveOrganisationDrawOperation } from '../nativeOrganisationDraw.js';
 import { canCompleteNativeDraw, nativeCompletionReview } from '../nativeDrawLifecycle.js';
 import { canEnableSilverPlate, prepareLinkedPlate } from '../nativeLinkedPlate.js';
@@ -16,6 +16,9 @@ const missingRpc = error => ['PGRST202', '42883'].includes(error?.code);
 const isRotation = format => ['americano', 'team_americano'].includes(format);
 const CONTEXT_CHANGED = 'Tournament context changed. No further changes were sent.';
 const openingSlotKey = slot => `${slot.matchId}:${slot.side}`;
+const reviewedResultStatuses = new Map([
+    ['played', 'completed'], ['walkover', 'walkover'], ['withdrawal', 'walkover'], ['retirement', 'retired'],
+]);
 const seedPoints = value => Number.isFinite(value) && value >= 0;
 const exactPlayerId = value => typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value)
     && (value.length < 19 || value <= '9223372036854775807');
@@ -241,6 +244,33 @@ function rotationSchedule(name, data, draw, minutes, rest, review) {
     });
 }
 
+async function reviewedFixedPairScore(data, draw, match, score, liveOnly) {
+    const recorded = hasNativeMatchResult(match);
+    const expectedStatus = liveOnly ? 'in_progress' : reviewedResultStatuses.get(score?.kind);
+    const validOutcome = liveOnly
+        ? score?.kind === 'live' && score.winner === null && match.status === 'in_progress' && data.event.is_visible === true
+        : expectedStatus && [match.entry_one_id, match.entry_two_id].includes(score.winner);
+    if (!validOutcome || !data.capabilities.includes(recorded ? 'corrections' : 'results')
+        || String(draw.event_id) !== String(data.event.id) || !canUpdateNativeMatches(draw) || !canScoreNativeMatch(draw, match)
+        || !data.draws.some(current => current.id === draw.id && current.updated_at === draw.updated_at && current.status === draw.status)
+        || !data.matches.some(current => current.id === match.id && current.draw_id === draw.id
+            && current.updated_at === match.updated_at && current.status === match.status
+            && current.entry_one_id === match.entry_one_id && current.entry_two_id === match.entry_two_id)) {
+        throw new Error(liveOnly ? 'Open the current live match in its authorised tournament workspace.'
+            : 'Open the reviewed match in its authorised tournament workspace.');
+    }
+    const receipt = await tournamentRpc(liveOnly ? 'record_live_score' : 'record_reviewed_result', {
+        p_event: data.event.id, p_draw: draw.id, p_match: match.id,
+        p_expected_draw: draw.updated_at, p_expected_match: match.updated_at, p_result: score,
+    });
+    if (!isCurrent() || receipt?.eventId !== String(data.event.id) || receipt.drawId !== draw.id || receipt.matchId !== match.id
+        || receipt.status !== expectedStatus || !Number.isFinite(Date.parse(receipt.updatedAt)) || receipt.updatedAt === match.updated_at
+        || !liveOnly && receipt.winnerEntryId !== score.winner) {
+        throw new Error(liveOnly ? 'Could not verify the saved live score.' : 'Could not verify the saved result.');
+    }
+    return receipt;
+}
+
 return {
     saveRegistration: (data, division, registration, payload) => tournamentRpc('save_registration', { p_event: data.event.id, p_division: division, p_registration: registration?.id || null, p_payload: payload, p_expected: registration?._revision || null }),
     saveDivision: (data, division, name, active) => tournamentRpc('save_division', { p_event: data.event.id, p_division: division, p_name: name, p_active: active }),
@@ -353,22 +383,8 @@ return {
         ...(hostEvent ? { p_source: data.sourceFingerprint } : {}),
     }),
     result: (data, match, result) => tournamentRpc('record_result', { p_event: data.event.id, p_match: match.id, p_expected: match.updated_at, p_result: result }),
-    liveScore: async (data, draw, match, score) => {
-        if (!data.capabilities.includes('results') || data.event.is_visible !== true
-            || String(draw.event_id) !== String(data.event.id) || match.status !== 'in_progress' || score?.kind !== 'live' || score.winner !== null
-            || !data.draws.some(current => current.id === draw.id && current.updated_at === draw.updated_at)
-            || !data.matches.some(current => current.id === match.id && current.draw_id === draw.id
-                && current.updated_at === match.updated_at && current.status === 'in_progress')) {
-            throw new Error('Open the current live match in its authorised tournament workspace.');
-        }
-        const receipt = await tournamentRpc('record_live_score', { p_event: data.event.id, p_draw: draw.id, p_match: match.id,
-            p_expected_draw: draw.updated_at, p_expected_match: match.updated_at, p_result: score });
-        if (!isCurrent() || receipt?.eventId !== String(data.event.id) || receipt.drawId !== draw.id || receipt.matchId !== match.id
-            || receipt.status !== 'in_progress' || !Number.isFinite(Date.parse(receipt.updatedAt)) || receipt.updatedAt === match.updated_at) {
-            throw new Error('Could not verify the saved live score.');
-        }
-        return receipt;
-    },
+    liveScore: (data, draw, match, score) => reviewedFixedPairScore(data, draw, match, score, true),
+    reviewedScore: (data, draw, match, score) => reviewedFixedPairScore(data, draw, match, score, false),
     finalise: (data, division) => tournamentRpc('finalise', { p_event: data.event.id, p_division: division }),
     access: (data, email, capabilities) => tournamentRpc('set_access', { p_event: data.event.id, p_email: email, p_capabilities: capabilities }),
 };

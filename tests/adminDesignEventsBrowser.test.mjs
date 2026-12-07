@@ -692,6 +692,20 @@ before(async () => {
                             entry_one_games:set.games[0],entry_two_games:set.games[1]}));
                         return {data:{eventId:'11',drawId:tournamentDraw.id,matchId:tournamentMatch.id,status:'in_progress',updatedAt}};
                     }
+                    if (name==='tm_record_reviewed_result') {
+                        if (window.kind==='tournament-reviewed-final-stale') tournamentMatch.updated_at='match-v2';
+                        if (args.p_expected_draw!==tournamentDraw.updated_at || args.p_expected_match!==tournamentMatch.updated_at)
+                            return {error:{message:'The reviewed match changed. Refresh and review the result again'}};
+                        const score=args.p_result;
+                        const status={played:'completed',walkover:'walkover',withdrawal:'walkover',retirement:'retired'}[score.kind];
+                        const updatedAt='2035-01-21T12:00:12Z';
+                        Object.assign(tournamentMatch,{status,updated_at:updatedAt,result_type:score.kind,
+                            result_summary:score.summary,winner_entry_id:score.winner});
+                        tournament.sets=score.sets.map((set,index)=>({match_id:tournamentMatch.id,set_number:index+1,
+                            entry_one_games:set.games[0],entry_two_games:set.games[1],entry_one_tiebreak:set.tiebreak?.[0],
+                            entry_two_tiebreak:set.tiebreak?.[1],duration_minutes:set.duration}));
+                        return {data:{eventId:'11',drawId:tournamentDraw.id,matchId:tournamentMatch.id,status,updatedAt,winnerEntryId:score.winner}};
+                    }
                     if (name==='tm_record_result') return { data:true };
                     if (name==='tm_finalise' && window.kind==='tournament-ranking') {
                         if (args.p_event!==event.id || args.p_division!==division.id) return {error:{message:'Wrong division'}};
@@ -993,17 +1007,41 @@ before(async () => {
                         tournament.confirmations=[{division_id:51,revision:1,players_confirmed_at:'checked',format_confirmed_at:'checked',seeds_confirmed_at:'checked'}];
                         tournament.schedule=kind==='tournament-private-stale' ? {revision:2,status:'draft',source_fingerprint:'stale',assignments:{'match-tm-1':{...booking,pinned:true}}} : null;
                     }
-                    if (kind === 'tournament-result' && tournament.matches.length === 1) tournament.matches.push({
-                        id:'awaiting-placement', draw_id:draw.id, stage:'placement', status:'pending', round_number:2,
-                        round_label:'Awaiting placement', entry_one_id:'tm-1',
-                    });
+                    if (kind === 'tournament-result' && tournament.matches.length === 1) {
+                        tournamentDraw.draw_kind='consolation';
+                        tournament.matches.push({id:'awaiting-placement',draw_id:draw.id,stage:'placement',status:'pending',
+                            round_number:2,round_label:'Awaiting placement',entry_one_id:'tm-1'});
+                    }
                     if (kind.startsWith('tournament-live-score')) {
                         tournamentDraw.event_id=event.id;
                         tournamentDraw.scoring_rules={sets_to_win:2};
                         tournamentMatch.status='in_progress';
                         tournament.capabilities=kind.endsWith('read-only')?['corrections']:['results'];
                     }
-                    const route = { 'tournament-draw':'?event=11&workspace=draws&division=52', 'tournament-other':'?event=13&workspace=results',
+                    if (kind.startsWith('tournament-reviewed-')) {
+                        const correction=kind.startsWith('tournament-reviewed-correction');
+                        const rotation=kind==='tournament-reviewed-rotation';
+                        const {id,event_name,start_date,end_date,venue,slug}=event;
+                        tournament.event={id,event_name,start_date,end_date,venue,slug,is_visible:!correction};
+                        Object.assign(tournamentDraw,{event_id:id,scoring_rules:{sets_to_win:2}});
+                        Object.assign(tournamentMatch,{status:correction?'completed':rotation?'scheduled':'in_progress',result_summary:[correction?2:1,0]});
+                        if (correction) Object.assign(tournamentMatch,{result_type:'played',winner_entry_id:'tm-1',loser_entry_id:'tm-2'});
+                        tournament.capabilities=kind==='tournament-reviewed-correction'?['corrections']:['results'];
+                        tournament.sets=[
+                            {match_id:tournamentMatch.id,set_number:1,entry_one_games:7,entry_two_games:6,
+                                entry_one_tiebreak:7,entry_two_tiebreak:4,duration_minutes:49},
+                            {match_id:tournamentMatch.id,set_number:2,entry_one_games:correction?6:2,entry_two_games:correction?4:1},
+                        ];
+                        if (rotation) {
+                            const players=[1,2,3,4].map(n=>({id:'rot-'+n,name:'Player '+n}));
+                            const fixtures=[{id:'r1-m1',round:1,wave:0,court:1,one:['rot-1','rot-2'],two:['rot-3','rot-4']}];
+                            Object.assign(tournamentDraw,{format:'americano',scoring_rules:{americano:{points:24,players,fixtures}}});
+                            tournamentMatch.americano_fixture_key='r1-m1';
+                            tournament.sets=[];
+                        }
+                    }
+                    const route = kind.startsWith('tournament-reviewed-') ? '?event=11&workspace=results'
+                        : { 'tournament-draw':'?event=11&workspace=draws&division=52', 'tournament-other':'?event=13&workspace=results',
                         'tournament-draw-layout':'?event=11&workspace=draws&division=52',
                         'tournament-schedule':'?event=11&workspace=schedule', 'tournament-precise-schedule':'?event=11&workspace=schedule', 'tournament-result':'?event=11&workspace=results',
                         'tournament-live-score':'?event=11&workspace=results','tournament-live-score-stale':'?event=11&workspace=results',
@@ -2669,7 +2707,7 @@ test('the Schedule workspace explains preparation blockers and can rebuild a sta
     } finally { await stale.close(); }
 });
 
-test('the original Tournament Results drawer saves an explicitly entered score to the scoped fixture', async () => {
+test('a legacy consolation draw saves an explicitly entered score to its scoped fixture', async () => {
     const page = await open('tournament-result');
     try {
         await page.waitForSelector('.tm-live-card');
@@ -2730,6 +2768,104 @@ test('live score review stops on a stale match and stays unavailable without a r
         assert.doesNotMatch(await readOnly.$eval('.tm-live-card', card => card.textContent),/Update live score/);
         assert.equal(await readOnly.evaluate(() => window.calls.some(([name]) => name === 'tm_record_live_score')),false);
     } finally { await readOnly.close(); }
+});
+
+function tournamentScoreWrites(page) {
+    return page.evaluate(() => window.calls.filter(([name]) => ['tm_record_reviewed_result','tm_record_live_score','tm_record_result'].includes(name)));
+}
+
+async function stageTournamentFinal(page) {
+    await clickText(page, 'Enter result');
+    await page.waitForSelector('dialog[open] fieldset');
+    const fields = 'dialog[open] fieldset input[type=number]:not(details input)';
+    assert.deepEqual(await page.$$eval(fields, inputs => inputs.map(input => input.value)), ['7','6','2','1']);
+    await page.$$eval(fields, inputs => {
+        const setValue=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+        [[inputs[2],'6'],[inputs[3],'4']].forEach(([input,value]) => {
+            setValue.call(input,value);
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+        });
+    });
+    await clickText(page, 'Review result', 'dialog button');
+    await page.waitForFunction(() => document.querySelector('dialog[open]')?.textContent.includes('7–6 (7–4), 6–4'));
+}
+
+test('a delegated Tournament Manager scorer keeps live tiebreak and duration when saving a reviewed final', async () => {
+    const page = await open('tournament-reviewed-final');
+    try {
+        await stageTournamentFinal(page);
+        assert.match(await page.$eval('dialog[open]', dialog => dialog.textContent), /Set 1 · 49 min/);
+        await page.waitForFunction(() => document.activeElement.id==='reviewed-result-title');
+        assert.deepEqual(await tournamentScoreWrites(page), []);
+        await clickText(page, 'Save reviewed score', 'dialog button');
+        await page.waitForSelector('dialog[open]', {hidden:true});
+        assert.deepEqual(await tournamentScoreWrites(page), [['tm_record_reviewed_result',{
+            p_event:11,p_draw:'draw-a',p_match:'match-tm-1',p_expected_draw:'draw-v1',p_expected_match:'match-v1',
+            p_result:{kind:'played',winner:'tm-1',summary:[2,0],sets:[
+                {games:[7,6],tiebreak:[7,4],duration:49,match_tiebreak:false},
+                {games:[6,4],tiebreak:null,duration:null,match_tiebreak:false},
+            ]},
+        }]]);
+        await clickText(page, 'Results & standings');
+        assert.match(await page.$eval('.tm-live-card', card => card.textContent), /completed.*2–0 sets · 7–6 \(7–4\), 6–4/s);
+        assert.equal(await page.$$eval('.tm-live-card button', buttons => buttons.some(button => button.textContent==='Correct result')), false);
+    } finally { await page.close(); }
+});
+
+test('a reviewed Tournament Manager final rejects a score changed during confirmation', async () => {
+    const page = await open('tournament-reviewed-final-stale');
+    try {
+        await stageTournamentFinal(page);
+        await clickText(page, 'Save reviewed score', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('dialog[open] [role=alert]')?.textContent.includes('The reviewed match changed'));
+        assert.equal(await page.$eval('dialog[open] button[type=submit]', button => button.disabled), true);
+        assert.deepEqual((await tournamentScoreWrites(page)).map(([name])=>name), ['tm_record_reviewed_result']);
+        assert.match(await page.$eval('.tm-live-card', card => card.textContent), /Live.*1–0 sets/s);
+    } finally { await page.close(); }
+});
+
+test('Tournament Manager corrections require a reason and a corrections grant', async () => {
+    const page = await open('tournament-reviewed-correction');
+    try {
+        await clickText(page, 'Results & standings');
+        await clickText(page, 'Correct result');
+        await clickText(page, 'Review correction', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('Enter a correction reason.'));
+        await page.type('dialog textarea', 'Court sheet confirmed');
+        await clickText(page, 'Review correction', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('dialog')?.textContent.includes('Correction reason · Court sheet confirmed'));
+        assert.deepEqual(await tournamentScoreWrites(page), []);
+        await clickText(page, 'Save reviewed score', 'dialog button');
+        await page.waitForSelector('dialog[open]', {hidden:true});
+        assert.equal((await tournamentScoreWrites(page))[0][1].p_result.reason, 'Court sheet confirmed');
+    } finally { await page.close(); }
+
+    const denied=await open('tournament-reviewed-correction-denied');
+    try {
+        await clickText(denied, 'Results & standings');
+        await denied.waitForSelector('.tm-live-card');
+        assert.doesNotMatch(await denied.$eval('.tm-live-card', card => card.textContent), /Correct result/);
+        assert.deepEqual(await tournamentScoreWrites(denied), []);
+    } finally { await denied.close(); }
+});
+
+test('Tournament Manager preserves the match start and Americano rally score contracts', async () => {
+    const page = await open('tournament-reviewed-rotation');
+    try {
+        await clickText(page, 'Start');
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Match started'));
+        await clickText(page, 'Enter result');
+        const scores = await page.$$('dialog[open] input[type=number]');
+        assert.equal(scores.length, 2);
+        await scores[0].type('13');
+        await scores[1].type('11');
+        await clickText(page, 'Save result', 'dialog button');
+        await page.waitForSelector('dialog[open]', {hidden:true});
+        assert.deepEqual(await tournamentScoreWrites(page), [
+            ['tm_record_result',{p_event:11,p_match:'match-tm-1',p_expected:'match-v1',p_result:{kind:'live'}}],
+            ['tm_record_result',{p_event:11,p_match:'match-tm-1',p_expected:'match-v1',p_result:{kind:'played',score:[13,11],reason:''}}],
+        ]);
+    } finally { await page.close(); }
 });
 
 test('Calendar RankedIn import reviews external IDs before making only the selected public import', async () => {
