@@ -150,9 +150,11 @@ test('legacy Results use exact Calendar and shared cache data before requesting 
     }));
 
     await t.test('serves archived Nationals results and each bracket section while the provider is offline', () => {
-        const section = (name, payload) => ({ source: 'archive', providerId: '75314', eventId: 121, section: name, payload });
+        const section = (name, payload) => ({ source: 'archive', providerId: '75314', eventId: 121, section: name,
+            updatedAt: '2026-12-01T08:00:00Z', payload });
         return withPage({ event: { ...event, rankedin_id: '75314' }, archive: {
-            classes: section('classes', classes), matches: section('matches', matches.Matches),
+            summary: section('summary', { classes, winners: [], hasResults: true }),
+            matches: section('matches', matches.Matches),
             draw: section('draw', [
                 { name: 'Main bracket', BaseType: 'Elimination', Elimination: { PlacesStartPos: 1, PlacesEndPos: 4 } },
                 { name: 'Placement bracket', BaseType: 'Elimination', Elimination: { PlacesStartPos: 5, PlacesEndPos: 8 } },
@@ -166,7 +168,7 @@ test('legacy Results use exact Calendar and shared cache data before requesting 
             await textPresent(page, 'Placement bracket: 1 match rows');
             assert.deepEqual(await requests(page), []);
             assert.deepEqual(await page.evaluate(() => window.archiveCalls), [
-                ['get_rankedin_event_publication', { p_event: 121, p_rankedin_id: '75314', p_section: 'classes' }],
+                ['get_rankedin_event_publication', { p_event: 121, p_rankedin_id: '75314', p_section: 'summary' }],
                 ['get_rankedin_event_publication', { p_event: 121, p_rankedin_id: '75314', p_section: 'matches' }],
                 ['get_rankedin_event_publication', { p_event: 121, p_rankedin_id: '75314', p_section: 'draw', p_class_id: '21', p_stage: 1, p_strength: 0 }],
             ]);
