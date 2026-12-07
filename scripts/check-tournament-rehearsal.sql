@@ -57,6 +57,9 @@ with phases(step, phase) as (
     (3, 'function', 'public.tm_publish_schedule(bigint,integer)', 'staff'),
     (3, 'function', 'public.tm_host_schedule(uuid,bigint,text,jsonb)', 'staff'),
     (3, 'function', 'public.tm_record_result(bigint,uuid,timestamptz,jsonb)', 'staff'),
+    (3, 'function', 'public.tm_record_live_score(bigint,uuid,uuid,timestamptz,timestamptz,jsonb)', 'staff'),
+    (3, 'function', 'public.tm_record_reviewed_result(bigint,uuid,uuid,timestamptz,timestamptz,jsonb)', 'staff'),
+    (3, 'function', 'public.native_record_reviewed_main_result(uuid,bigint,uuid,timestamptz,uuid,timestamptz,jsonb)', 'staff'),
     (3, 'function', 'public.tm_qualify_reviewed(bigint,jsonb)', 'staff'),
     (3, 'function', 'public.tm_host_group_qualification(uuid,bigint,text,jsonb)', 'staff'),
     (3, 'function', 'public.tm_finalise(bigint,uuid)', 'staff'),
@@ -85,6 +88,8 @@ with phases(step, phase) as (
     (5, 'function', 'public.get_event_points_sheet(bigint)', 'public'),
     (5, 'function', 'public.get_public_player_upcoming_fixtures(bigint)', 'public'),
     (5, 'function', 'public.get_public_player_completed_matches(bigint)', 'public'),
+    (5, 'function', 'public.get_public_player_native_matches(bigint)', 'public'),
+    (5, 'function', 'public.get_public_player_competition_results(bigint)', 'public'),
     (5, 'function', 'public.get_public_native_sapa_main_ranking_edition(text,integer)', 'public'),
     (5, 'function', 'public.get_public_native_ranking_breakdown(text,text,integer)', 'public')
 ), objects as materialized (

@@ -43,16 +43,25 @@ FOURM_REHEARSAL_CHECK_SOCKET=/private/tmp FOURM_REHEARSAL_CHECK_PORT=55439 \
   node --test tests/tournament/rehearsal-readiness.test.mjs
 ```
 
-Generate a reviewable package for a new isolated staging event. Choose a run name and the first of four playing days.
+Preview a new rehearsal by choosing its run name and first playing day. The preview has no database connection.
 
 ```sh
+node scripts/seed-tournament-rehearsal.mjs stage-trial 2027-01-04
 mkdir -p .tmp
 node scripts/tournament-rehearsal-fixture.mjs stage-trial 2027-01-04 > .tmp/tournament-rehearsal.json
 ```
 
-The generator writes JSON to standard output. The run name and date namespace the event slug and all 196 fictional player emails. The package describes a private event with payments disabled, four divisions, four playing days and 201 test registrations. The registration format links each row to player and division keys. Translate those fixture keys to database IDs for the new staging records during an approved import.
+The run name and date namespace the event slug and all 196 fictional player emails. The package describes a private event with payments disabled, four divisions, four playing days and 201 test registrations.
 
-After the import and before creating a draw, check the exact Calendar event against the same generated package from a read-only connection to the isolated project. Use the new Calendar ID assigned during import.
+After the isolated project passes Account and licensing and Preparation and draws in the readiness report and the hosted import is approved, configure `FOURM_REHEARSAL_DATABASE_URL` with its direct or session-pooler Postgres URL. Use `FOURM_REHEARSAL_CA_FILE` if the client needs a custom trusted CA. The importer checks the exact project reference and verifies the server certificate. It generates the same fictional dataset from the run name and date.
+
+```sh
+node scripts/seed-tournament-rehearsal.mjs stage-trial 2027-01-04 --apply ISOLATED_PROJECT_REF
+```
+
+The importer creates the event, profiles, complimentary event-year licences and test entries in one transaction. It rejects collisions with existing event, player or sign-in records. It runs the same 15 input checks before committing and returns the new Calendar ID and slug. If the connection drops before a receipt arrives, look up the exact slug before retrying. The imported players have no sign-in accounts. Staff and player sign-in checks use the isolated project's designated test accounts. Keep payments off for the fixture and complete the readiness report before the full rehearsal.
+
+Before creating a draw, independently check the exact Calendar event against the same generated package from a read-only connection to the isolated project. Use the Calendar ID returned by the import.
 
 ```sh
 PGOPTIONS='-c default_transaction_read_only=on' psql -X -v ON_ERROR_STOP=1 \

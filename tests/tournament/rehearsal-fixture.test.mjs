@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { dedupePairRegistrations } from '../../src/utils/drawPairing.js';
 import { tournamentRehearsalFixture } from '../../scripts/tournament-rehearsal-fixture.mjs';
+import { rehearsalConnection } from '../../scripts/seed-tournament-rehearsal.mjs';
 
 test('the rehearsal inputs preserve Nationals-sized pair and shared-player cases', () => {
     const fixture = tournamentRehearsalFixture('venue-check', '2028-02-27');
@@ -49,4 +50,32 @@ test('the generator writes only JSON and rejects a rolled-over date', () => {
     assert.equal(rejected.status, 1);
     assert.equal(rejected.stdout, '');
     assert.match(rejected.stderr, /valid start date/);
+});
+
+test('the seed preview needs no connection and identifies exactly which synthetic rows will be created', () => {
+    const script = fileURLToPath(new URL('../../scripts/seed-tournament-rehearsal.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [script, 'preview', '2027-01-04'], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+        synthetic: true, slug: 'nationals-rehearsal-preview-2027-01-04',
+        players: 196, registrations: 201, divisions: 4, playDays: 4,
+    });
+});
+
+test('seed connections must use the exact isolated project and verified TLS', () => {
+    const target = 'stagingfixture000001';
+    const production = 'uzglrpbixubfijvjbtgz';
+    const direct = `postgresql://postgres:fictional@db.${target}.supabase.co:5432/postgres`;
+    assert.equal(rehearsalConnection(target, direct).PGSSLMODE, 'verify-full');
+    assert.equal(rehearsalConnection(target, direct).PGHOST, `db.${target}.supabase.co`);
+    assert.equal(rehearsalConnection(target, `postgresql://postgres.${target}:fictional@aws-0-region.pooler.supabase.com:5432/postgres`).PGUSER,
+        `postgres.${target}`);
+    assert.throws(() => rehearsalConnection(production, direct), /Live 4M is excluded/);
+    for (const invalid of [
+        direct.replace(target, production), direct.replace('supabase.co', 'supabase.co.example.test'),
+        direct.replace(':5432', ':6543'), direct.replace('/postgres', '/otherdb'),
+        `${direct}?host=other.example.test`, direct.replace('postgres:fictional', 'service:fictional'),
+    ]) {
+        assert.throws(() => rehearsalConnection(target, invalid), /direct or session-pooler/);
+    }
 });

@@ -18,7 +18,8 @@ const eventId = 9981;
 const uuid = n => '98100000-0000-4000-8000-' + String(n).padStart(12, '0');
 const date = '2035-09-07';
 const awardedAt = '2035-09-11T19:00:00.000Z';
-const inputReport = readFileSync(new URL('../../scripts/check-tournament-rehearsal-inputs.sql', import.meta.url), 'utf8')
+const inputReportSql = readFileSync(new URL('../../scripts/check-tournament-rehearsal-inputs.sql', import.meta.url), 'utf8');
+const inputReport = inputReportSql
     .replace(":'rehearsal_event_id'", '(SELECT event_id FROM pg_temp.rehearsal_input_request)')
     .replace(":'rehearsal_fixture'", '(SELECT fixture FROM pg_temp.rehearsal_input_request)');
 const outcomeReport = readFileSync(new URL('../../scripts/check-tournament-rehearsal-outcome.sql', import.meta.url), 'utf8');
@@ -574,5 +575,23 @@ DO $$ BEGIN
   END IF;
 END $$;
 SELECT 'Stored Nationals rehearsal outcome report and negative controls passed' AS result;`);
+    const importFixture = tournamentRehearsalFixture('import-check', date);
+    sql.push(`SAVEPOINT seed_rehearsal_fixture;
+SELECT ${literal(importFixture)}::text AS rehearsal_fixture \\gset
+\\ir rehearsal-seed.sql
+CREATE TEMP TABLE rehearsal_seed_check AS ${inputReportSql}
+DO $$ BEGIN
+  ASSERT (SELECT count(*) = 15 AND bool_and(passed) FROM pg_temp.rehearsal_seed_check);
+  ASSERT (SELECT count(*) FROM public.event_registrations r WHERE r.event_id=${eventId})=201;
+  ASSERT (SELECT count(*) FROM public.player_ranking_points p WHERE p.event_id=${eventId})=94;
+  ASSERT (SELECT count(*) FROM rehearsal_seed_players p JOIN public.annual_licenses l ON l.player_id=p.player_id
+     WHERE l.source='complimentary' AND l.season_year=2035)=196;
+END $$;
+ROLLBACK TO SAVEPOINT seed_rehearsal_fixture;
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT FROM public.calendar WHERE slug='${importFixture.event.slug}');
+  ASSERT NOT EXISTS (SELECT FROM public.players WHERE email LIKE 'rehearsal-import-check-%@example.test');
+END $$;
+SELECT 'The transactional seed passed 15 input checks and preserved the reference rehearsal' AS result;`);
     return sql.join('\n');
 }
