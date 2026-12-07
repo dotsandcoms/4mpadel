@@ -52,6 +52,7 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
   const cancelButton = useRef(null);
   const source = sourceStates[event.state];
   const clubArchive = event.eventType === 'club_league' && event.state === 'archived';
+  const incompleteSchedule = event.eventType === 'tournament' && event.archiveUpdatedAt && event.evidence.schedule === 'pending';
   const [archiveLabel, archiveTone] = archiveStates[event.archiveStatus];
   const range = event.startDate && [event.startDate, event.endDate !== event.startDate && event.endDate]
     .filter(Boolean).map(date => dateFormat.format(new Date(date))).join(' – ');
@@ -81,12 +82,14 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
         </div></div>
         {event.linkConflict && <p className="emr-warning">The RankedIn link conflicts with this event. Check the Calendar source before queuing an archive.</p>}
         {event.awardIdentityRefresh && <p>The archive shows public points. Refresh the player identities to use verified awards in SAPA rankings.</p>}
+        {incompleteSchedule && <p className="emr-warning">The archive is missing court or start-time details for played matches.
+          {event.queueEligible && ' Review the archive request to check the source again.'}</p>}
         <dl className="emr-evidence" aria-label="Migration evidence">{Object.entries(evidenceLabels).map(([key, label]) => {
           const [display, tone] = evidenceStates[event.evidence[key]];
           const detail = clubArchive && clubArchiveEvidenceLabels[`${key}:${event.evidence[key]}`];
           return <div key={key}><dt>{label}</dt><dd><Status tone={tone}>{detail || display}</Status></dd></div>;
         })}</dl>
-        {event.archiveStatus === 'complete' && event.state === 'rankedin' && (
+        {!incompleteSchedule && event.archiveStatus === 'complete' && event.state === 'rankedin' && (
           <p className="emr-warning">The capture finished. The missing evidence above still needs review before relying on the 4M archive.</p>
         )}
         <div className="emr-row-actions">

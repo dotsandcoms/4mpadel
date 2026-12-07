@@ -307,6 +307,28 @@ test('Calendar migration review shows authoritative evidence and queues only a d
     assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Migration review');
   }));
 
+  await t.test('an incomplete tournament schedule can refresh while archived results remain accessible', () => {
+    const partial = event({ eventId: '311', eventName: 'Tournament Schedule Review', providerId: '75314',
+      archiveStatus: 'needs_review', state: 'rankedin', archiveUpdatedAt: publishedAt, queueEligible: true,
+      evidence: { draw: 'archived', schedule: 'pending', roster: 'archived', results: 'archived', points: 'archived' } });
+    return withPage('admin', 390, async page => {
+      await click(page, 'Migration review');
+      await wait(page, 'dialog .emr-events', partial.eventName);
+      await review(page, partial.eventName);
+      await wait(page, '.emr-warning', 'missing court or start-time details');
+      await page.waitForSelector('dialog a[href="https://4mpadel.co.za/calendar/fixture-311?tab=results"]');
+      await click(page, 'Review archive request');
+      await click(page, 'Cancel');
+      assert.deepEqual(await queueCalls(page), []);
+      await click(page, 'Review archive request');
+      await click(page, 'Queue archive');
+      await wait(page, 'dialog [role=status]', 'Archive queued for Tournament Schedule Review');
+      assert.deepEqual(await queueCalls(page), [{ p_event: '311', p_expected_provider_id: '75314', p_expected_event_type: 'tournament' }]);
+      await page.waitForSelector('dialog a[href="https://4mpadel.co.za/calendar/fixture-311?tab=results"]');
+      assert.equal(await page.$eval('dialog .emr-body', node => node.scrollWidth <= node.clientWidth), true);
+    }, [partial]);
+  });
+
   await t.test('Club League review shows withheld schedule evidence and queues the exact type', () => {
     const captured = event({ eventId: '301', eventName: 'Club League Captured', eventType: 'club_league', providerId: '4322',
       archiveStatus: 'complete', state: 'archived', archiveUpdatedAt: publishedAt,

@@ -251,7 +251,8 @@ export default function CalendarWorkspace({ session, permissions, scope, scopeId
   const migrationLinks = review => {
     const event = migrationCalendarEvents.get(review.eventId);
     const canOpenManager = canOpenPreviewEventRecord(permissions, scope || { id: scopeId }, event || { id: review.eventId });
-    const hasPublicArchive = review.state === 'archived' && ['tournament', 'club_league'].includes(review.eventType);
+    const hasPublicArchive = (review.state === 'archived' && ['tournament', 'club_league'].includes(review.eventType))
+      || (review.eventType === 'tournament' && review.archiveUpdatedAt && !review.linkConflict && review.evidence.results === 'archived');
     const archiveUrl = event && hasPublicArchive ? publicEventUrl(event) : null;
     let tab = '';
     let managerLabel = 'Open Event Manager';

@@ -170,7 +170,36 @@ function exactResponse(value, eventId, classId) {
         || (classId && value.TournamentClassId != null && exactNumericId(value.TournamentClassId) !== classId)) throw incomplete();
 }
 
-function publicationMatches(payload, classes, eventId) {
+function bracketSchedules(draws) {
+    const schedules = new Map();
+    function check(cell, classId, withheld = false) {
+        if (!cell) return;
+        const hidden = withheld || cell.ShouldShowSchedule === false || cell.ShowDate === false;
+        const matchId = exactNumericId(cell.MatchId);
+        if (matchId) {
+            const key = `${classId}:${matchId}`;
+            const date = label(cell.Date);
+            const court = label(cell.Court) ?? label(cell.CourtName);
+            const known = schedules.get(key);
+            if (hidden) schedules.set(key, null);
+            else if (date && court && known !== null) {
+                schedules.set(key, known && (known.Date !== date || known.Court !== court) ? null : { Date: date, Court: court });
+            }
+        }
+        check(cell.MatchCell, classId, hidden);
+    }
+    for (const draw of draws) {
+        for (const section of draw.payload) {
+            const cells = section.BaseType === 'Elimination'
+                ? [...(section.Elimination.DrawData?.flat() ?? []), ...(section.Elimination.DrawCells ?? [])]
+                : section.RoundRobin.Pool.flat();
+            for (const cell of cells) check(cell, draw.classId);
+        }
+    }
+    return schedules;
+}
+
+function publicationMatches(payload, classes, eventId, schedules) {
     exactResponse(payload, eventId);
     if (payload.AreMatchesPublished !== true) throw unpublished();
     const rows = list(payload.Matches, payload);
@@ -192,7 +221,19 @@ function publicationMatches(payload, classes, eventId) {
         if (seen.has(Id)) throw incomplete();
         seen.add(Id);
         const projected = { Id, TournamentClassId: division.Id, TournamentClassName: division.Name,
-            ...fields(row, 'Date Court Draw TournamentDrawName'), MatchResult: result };
+            ...fields(row, 'Draw TournamentDrawName'), MatchResult: result };
+        if (row.ShouldShowSchedule === false || row.ShowDate === false) {
+            projected.ScheduleWithheld = true;
+        } else {
+            const date = label(row.Date);
+            const court = label(row.Court);
+            const bracket = schedules.get(`${division.Id}:${Id}`);
+            const agrees = bracket && (!date || date === bracket.Date) && (!court || court === bracket.Court);
+            const scheduledDate = date ?? (agrees ? bracket.Date : undefined);
+            const scheduledCourt = court ?? (agrees ? bracket.Court : undefined);
+            if (scheduledDate) projected.Date = scheduledDate;
+            if (scheduledCourt) projected.Court = scheduledCourt;
+        }
         if (cancellation) projected.Cancellation = true;
         for (const key of ['Challenger', 'Challenged']) {
             if (object(row[key])) projected[key] = participant(row[key]);
@@ -432,7 +473,7 @@ export async function captureTournamentPublication(task, source) {
     const { awardSources, ...classResults } = await captureClassResults(source, providerId, standings, classes);
     const matches = publicationMatches(await source.get('tournament/GetMatchesSectionAsync', {
         Id: providerId, LanguageCode: 'en', IsReadonly: true,
-    }), allClasses, providerId);
+    }), allClasses, providerId, bracketSchedules(draws));
     const awardRosters = new Map();
     const roster = await captureTournamentRoster(source, providerId, classes, (classId, response) => {
         if (awardSources.length) awardRosters.set(classId, evidenceRoster(response, providerId, classId));

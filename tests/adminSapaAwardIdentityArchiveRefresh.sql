@@ -231,4 +231,38 @@ do $$begin
   assert public.get_rankedin_event_publication(2,'8192','points')#>>'{payload,divisions,0,rows,0,points}'='123';
 end $$;
 reset role;
+
+\ir ../supabase/migrations/20261207070650_require_complete_archived_tournament_schedule.sql
+insert into public.calendar(id,event_name,start_date,end_date,is_manual,event_status,rankedin_id)
+select i,'Refresh fixture '||i||'.',current_date-15,current_date-13,false,'completed','819'||i
+from generate_series(16,18) i;
+insert into private.rankedin_history_records(kind,record_key,event_key,data)
+select 'event','published-tournament:'||c.rankedin_id,'tournament:'||c.rankedin_id,
+  pg_temp.old_archive(c.rankedin_id)||jsonb_build_object('matches',case c.id
+    when 16 then '[{"Id":"501","Date":"2026-11-03T12:00:00Z","Court":"Court 1","MatchResult":{"IsPlayed":true}},
+                   {"Id":"502","Date":"0001-01-01T00:00:00","Court":"Court 2","MatchResult":{"IsPlayed":true}}]'::jsonb
+    when 17 then '[{"Id":"503","Date":"3/11/2026 9:30","Court":"Court 1","MatchResult":{"IsPlayed":true}},
+                   {"Id":"504","Cancellation":true,"MatchResult":{"IsPlayed":false}}]'::jsonb
+    when 18 then '[{"Id":"505","ScheduleWithheld":true,"MatchResult":{"IsPlayed":true}}]'::jsonb end)
+    ||'{"rankingAwardEvidenceStatus":"unavailable"}'::jsonb
+from public.calendar c where c.id between 16 and 18;
+do $$begin
+  assert private.admin_archive_match_has_booking('{"Date":"2026-11-03 18:00:00","Court":"Court 1"}');
+  assert not private.admin_archive_match_has_booking('{"Date":"2026-02-31T12:00:00Z","Court":"Court 1"}');
+  assert not private.admin_archive_match_has_booking('{"Date":"2026-11-03T24:00:00Z","Court":"Court 1"}');
+  assert not private.admin_archive_match_has_booking('{"Date":"2026-11-03T10:00:00Z","Court":" "}');
+  assert not has_function_privilege('authenticated','private.admin_archive_match_has_booking(jsonb)','EXECUTE');
+end $$;
+set local role authenticated;
+select pg_temp.archive_actor(1);
+do $$begin
+  assert pg_temp.review(16) @> '{"state":"rankedin","archiveStatus":"idle","queueEligible":true,
+    "evidence":{"schedule":"pending","draw":"archived","roster":"archived","results":"archived","points":"archived"}}'::jsonb;
+  assert public.request_admin_event_archive(16,'81916','tournament') @> '{"status":"queued","eventId":"16","providerId":"81916"}'::jsonb;
+  assert pg_temp.review(16) @> '{"archiveStatus":"queued","queueEligible":false,"evidence":{"results":"archived"}}'::jsonb;
+  assert pg_temp.review(17) @> '{"state":"archived","archiveStatus":"complete","queueEligible":false,"evidence":{"schedule":"archived"}}'::jsonb;
+  assert pg_temp.review(18) @> '{"state":"archived","archiveStatus":"complete","queueEligible":false,"evidence":{"schedule":"not_applicable"}}'::jsonb;
+  perform pg_temp.expect_error('select public.request_admin_event_archive(18,''81918'',''tournament'')','40001');
+end $$;
+reset role;
 rollback;

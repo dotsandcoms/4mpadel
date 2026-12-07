@@ -31,6 +31,9 @@ test('the publication pilot writes one exact provider snapshot and all public br
         ['21', 'Winner 21 & Partner', 'rankedin-standings'], ['22', 'Winner 22 & Partner', 'rankedin-standings'],
     ]);
     assert.deepEqual(data.matches.map(row => row.Id), ['112', '113', '116']);
+    assert.deepEqual(data.matches.map(({ Date, Court }) => [Date, Court]), [
+        ['2026-10-10T14:00:00', 'Court 1'], [undefined, undefined], [undefined, undefined],
+    ]);
     assert.equal(data.matches[0].MatchResult.Score.SecondParticipantScore, 0);
     assert.equal(data.matches[2].Cancellation, true);
     const capturedCells = data.draws[0].payload[0].Elimination.DrawData[0];
@@ -39,6 +42,34 @@ test('the publication pilot writes one exact provider snapshot and all public br
     assert.equal(capturedCells[2].MatchCell.MatchResults, undefined);
     assert.equal(capturedCells[2].MatchCell.Court, undefined);
     assert.doesNotMatch(JSON.stringify(data), /private-data-do-not-publish|ShowDraws|PlayerUrl/);
+});
+
+test('respects explicitly hidden match schedules even when a public bracket supplies the same fixture', async () => {
+    const { source } = fixture((route, _args, payload) => route.endsWith('/GetMatchesSectionAsync') ? {
+        ...payload, Matches: payload.Matches.map(row => row.Id === 112
+            ? { ...row, Court: 'Withheld court', ShowDate: false } : row),
+    } : payload);
+    const [{ data }] = (await fetchArchivePage(task, source)).records;
+    assert.equal(data.matches[0].ScheduleWithheld, true);
+    assert.equal(data.matches[0].Date, undefined);
+    assert.equal(data.matches[0].Court, undefined);
+    assert.doesNotMatch(JSON.stringify(data), /Withheld court/);
+});
+
+test('does not infer a court from a conflicting time or ambiguous published bracket entries', async () => {
+    const changedTime = fixture((route, _args, payload) => route.endsWith('/GetMatchesSectionAsync') ? {
+        ...payload, Matches: payload.Matches.map(row => row.Id === 112 ? { ...row, Date: '2026-10-11T14:00:00' } : row),
+    } : payload);
+    const conflictingCourts = fixture((route, args, payload) => {
+        if (!route.endsWith('/GetDrawsForStageAndStrengthAsync') || args.tournamentClassId !== '21') return payload;
+        const original = payload[0];
+        const otherCourt = { ...original.Elimination.DrawData[0][1].MatchCell, Court: 'Other court' };
+        return [...payload, { ...original, Elimination: { DrawCells: [otherCourt] } }];
+    });
+    for (const { source } of [changedTime, conflictingCourts]) {
+        const [{ data }] = (await fetchArchivePage(task, source)).records;
+        assert.equal(data.matches[0].Court, undefined);
+    }
 });
 
 test('archives ordered class rosters with pairs and evidenced solo entries using exact public IDs', async () => {
