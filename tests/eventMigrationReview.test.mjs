@@ -45,6 +45,27 @@ test('review distinguishes a genuine empty search, inaccessible data and corrupt
     await assert.rejects(loadEventMigrationReview({ client: reply(null, { code: '42501' }) }), /no longer have access/);
 });
 
+test('evidence filters require an exact source count and reject published or out-of-scope matches', async () => {
+    const evidenceGaps = { any: 1, draw: 0, schedule: 1, roster: 1, results: 0, points: 1 };
+    const page = { ...report, evidenceGaps };
+    const result = await loadEventMigrationReview({
+        client: { rpc(name, args) {
+            assert.equal(name, 'get_admin_event_migration_review');
+            assert.deepEqual(args, { p_search: '', p_filter: 'rankedin', p_evidence: 'schedule', p_limit: 25, p_offset: 0 });
+            return { data: page };
+        } },
+        filter: 'rankedin', evidence: 'schedule',
+    });
+    assert.deepEqual(result, page);
+    for (const bad of [report, { ...page, evidenceGaps: { ...evidenceGaps, schedule: 2 } },
+        { ...page, events: [{ ...row, evidence: { ...row.evidence, schedule: 'not_applicable' } }] },
+        { ...page, events: [{ ...row, state: 'excluded', queueEligible: false }] }]) {
+        await assert.rejects(loadEventMigrationReview({ client: reply(bad), filter: 'rankedin', evidence: 'schedule' }), /server returned/);
+    }
+    await assert.rejects(loadEventMigrationReview({ client: reply(null, { code: 'PGRST202' }), evidence: 'schedule' }),
+        /Evidence filtering is unavailable/);
+});
+
 test('only a verified archived tournament can advertise an award identity refresh', async () => {
     const archived = { ...row, state: 'archived', awardIdentityRefresh: true, evidence: { ...row.evidence, points: 'archived' } };
     const result = await loadEventMigrationReview({ client: reply({ ...report, events: [archived] }), filter: 'archived' });

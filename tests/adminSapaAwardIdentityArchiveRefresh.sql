@@ -265,5 +265,44 @@ do $$begin
   perform pg_temp.expect_error('select public.request_admin_event_archive(18,''81918'',''tournament'')','40001');
 end $$;
 reset role;
+\ir ../supabase/migrations/20261207074659_admin_event_migration_evidence_filters.sql
+do $$begin
+  assert not has_function_privilege('anon','public.get_admin_event_migration_review(text,text,integer,integer,text)','EXECUTE');
+  assert not has_function_privilege('service_role','public.get_admin_event_migration_review(text,text,integer,integer,text)','EXECUTE');
+  assert has_function_privilege('authenticated','public.get_admin_event_migration_review(text,text,integer,integer,text)','EXECUTE');
+end $$;
+set local role authenticated;
+select pg_temp.archive_actor(2);
+select pg_temp.expect_error('select public.get_admin_event_migration_review('''',''all'',25,0,''schedule'')','42501');
+select pg_temp.archive_actor(1,'expired');
+select pg_temp.expect_error('select public.get_admin_event_migration_review('''',''all'',25,0,''schedule'')','42501');
+select pg_temp.archive_actor(1);
+select pg_temp.expect_error('select public.get_admin_event_migration_review('''',''all'',25,0,''unknown'')','22023');
+do $$declare base jsonb; page jsonb; expected jsonb; field text; source text;
+begin
+  assert public.get_admin_event_migration_review('Refresh fixture 16.','rankedin',1,0,'schedule')
+    @> '{"total":1,"events":[{"eventId":"16","evidence":{"schedule":"pending"}}],
+         "evidenceGaps":{"schedule":1,"points":0,"any":1}}'::jsonb;
+  assert public.get_admin_event_migration_review('Refresh fixture 18.','archived',1,0,'schedule')
+    @> '{"total":0,"events":[],"evidenceGaps":{"schedule":0,"any":0}}'::jsonb;
+  assert public.get_admin_event_migration_review('Refresh fixture 6.','native',1,0,'any')
+    @> '{"total":1,"events":[{"eventId":"6","state":"native"}]}'::jsonb;
+  foreach source in array array['all','native','rankedin','archived','excluded'] loop
+    base:=public.get_admin_event_migration_review('Refresh',source,100,0);
+    foreach field in array array['any','draw','schedule','roster','results','points'] loop
+      select coalesce(jsonb_agg(row.item order by row.position),'[]'::jsonb) into expected
+        from jsonb_array_elements(base->'events') with ordinality row(item,position)
+        where row.item->>'state'<>'excluded'
+          and ((field='any' and exists (select from jsonb_each_text(row.item->'evidence') e where e.value in ('provider','pending')))
+            or row.item->'evidence'->>field in ('provider','pending'));
+      page:=public.get_admin_event_migration_review('Refresh',source,1,1,field);
+      assert page->'total'=to_jsonb(jsonb_array_length(expected));
+      assert page->'total'=base->'evidenceGaps'->field;
+      assert page->'counts'=base->'counts';
+      assert page->'events'=case when expected->1 is null then '[]'::jsonb else jsonb_build_array(expected->1) end;
+    end loop;
+  end loop;
+end $$;
+reset role;
 \ir adminPrivateArchiveTimetable.sql
 rollback;

@@ -120,8 +120,13 @@ const fixture = `
             String(field||'').toLowerCase().includes(args.p_search.toLowerCase())));
           const counts={native:0,archived:0,rankedin:0,setup:0,excluded:0};
           matching.forEach(row=>counts[row.state]++);
-          const rows=matching.filter(row=>args.p_filter==='all'||row.state===args.p_filter);
-          return {data:{total:rows.length,offset:args.p_offset,limit:args.p_limit,counts,events:rows.slice(args.p_offset,args.p_offset+args.p_limit)}};
+          const scope=matching.filter(row=>args.p_filter==='all'||row.state===args.p_filter);
+          const gaps=row=>row.state==='excluded'?[]:Object.keys(row.evidence).filter(field=>['provider','pending'].includes(row.evidence[field]));
+          const matches=(row,field)=>field==='any'?gaps(row).length>0:gaps(row).includes(field);
+          const evidenceGaps=window.enableEvidenceFilter?Object.fromEntries(['any','draw','schedule','roster','results','points']
+            .map(field=>[field,scope.filter(row=>matches(row,field)).length])):undefined;
+          const rows=args.p_evidence?scope.filter(row=>matches(row,args.p_evidence)):scope;
+          return {data:{total:rows.length,offset:args.p_offset,limit:args.p_limit,counts,evidenceGaps,events:rows.slice(args.p_offset,args.p_offset+args.p_limit)}};
         }
         if(['get_admin_archived_timetable','review_admin_archived_timetable','save_admin_archived_timetable'].includes(name)){
           if(args.p_event!=='103'||args.p_provider!=='755')throw Error('Timetable escaped exact archive scope');
@@ -257,6 +262,7 @@ test('Calendar migration review shows authoritative evidence and queues only a d
   await t.test('source counts, pagination, search, partial evidence and exact links', () => withPage('admin', 1280, async page => {
     await click(page, 'Migration review');
     await wait(page, 'dialog nav', '1–25 of 26 events');
+    assert.equal(await page.$$('dialog select').then(selects => selects.length), 1);
     assert.deepEqual(await page.$$eval('.emr-sources > div', nodes => nodes.map(node => [node.querySelector('dt').textContent, node.querySelector('dd').textContent])),
       [['Native 4M', '2'], ['4M archive', '0'], ['RankedIn', '2'], ['In setup', '21'], ['Out of scope', '1']]);
     await review(page, 'Native Nationals');
@@ -288,6 +294,39 @@ test('Calendar migration review shows authoritative evidence and queues only a d
     await click(page, 'Edit event details');
     await wait(page, 'output', 'Editing Calendar event #101');
   }));
+
+  await t.test('staff find outstanding schedules across pages and can narrow by source and search on a phone', () => {
+    const withheld = event({ eventId: '411', eventName: 'Archive without published dates', state: 'archived', providerId: '711',
+      evidence: { ...defaultEvidence, schedule: 'not_applicable' } });
+    return withPage('admin', 390, async page => {
+      await page.evaluate(() => { window.enableEvidenceFilter = true; });
+      await click(page, 'Migration review');
+      await wait(page, 'dialog nav', '1–25 of 27 events');
+      await wait(page, 'dialog select', 'All sources');
+      const select = 'dialog .emr-filters label:nth-of-type(3) select';
+      await wait(page, select, 'Schedule gaps (2)');
+      await click(page, 'Next');
+      await wait(page, 'dialog nav', '26–27 of 27 events');
+      await page.select(select, 'schedule');
+      await wait(page, 'dialog nav', '1–2 of 2 events');
+      await wait(page, 'dialog .emr-events', 'Schedule · On RankedIn');
+      assert.deepEqual(await page.$$eval('.emr-event-name strong', names => names.map(name => name.textContent)),
+        ['RankedIn Autumn Open', 'Partially Archived Open']);
+      await page.select('dialog .emr-filters label:nth-of-type(2) select', 'rankedin');
+      await wait(page, select, 'Schedule gaps (2)');
+      await page.type('dialog input[type=search]', 'Partially');
+      await click(page, 'Search');
+      await wait(page, 'dialog nav', '1–1 of 1 events');
+      await wait(page, select, 'Schedule gaps (1)');
+      const sent = await page.evaluate(() => window.calls.filter(([name]) => name === 'get_admin_event_migration_review').at(-1));
+      assert.deepEqual(sent[1], { p_search: 'Partially', p_filter: 'rankedin', p_evidence: 'schedule', p_limit: 25, p_offset: 0 });
+      await page.select(select, 'draw');
+      await wait(page, 'dialog [role=status]', 'No events match this evidence filter');
+      assert.deepEqual(await queueCalls(page), []);
+      assert.deepEqual(await batchCalls(page), []);
+      assert.equal(await page.$eval('dialog .emr-body', node => node.scrollWidth <= node.clientWidth), true);
+    }, [...events, withheld]);
+  });
 
   await t.test('confirmation, actor refresh, foreign response and authoritative queued status on mobile width', () => withPage('admin', 390, async page => {
     await click(page, 'Migration review');

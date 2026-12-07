@@ -11,6 +11,7 @@
 .emr-sources dt, .emr-evidence dt, .emr-filters label { font-size: 11px; font-weight: 650; color: var(--ap-muted); }
 .emr-sources dd { margin: 3px 0 0; color: var(--ap-ink); font-size: 21px; font-weight: 750; font-variant-numeric: tabular-nums; }
 .emr-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, 180px) auto; align-items: end; gap: 10px; margin-top: 14px; }
+.emr-filters--evidence { grid-template-columns: minmax(0, 1fr) repeat(2, minmax(130px, 180px)) auto; }
 .emr-filters label { display: grid; gap: 5px; min-width: 0; }
 .emr-dialog .emr-filters :is(input, select) { width: 100%; min-height: 40px; min-width: 0; font-size: 13px; }
 .emr-body :is(.emr-message, .emr-notice, .emr-warning) { margin-top: 14px; padding: 11px 13px; border-radius: 5px; }
@@ -78,6 +79,8 @@
   .emr-sources > div:nth-child(n+4) { border-top: 1px solid var(--ap-line); }
   .emr-sources > div { padding-inline: 8px; }
   .emr-filters { grid-template-columns: minmax(0, 1fr) auto; }
+  .emr-filters--evidence { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .emr-filters--evidence button { grid-column: 2; justify-self: end; }
   .emr-search { grid-column: 1 / -1; }
   .emr-row-toggle { grid-template-columns: minmax(0, 1fr) 17px; row-gap: 7px; }
   .emr-row-toggle > svg { grid-column: 2; grid-row: 1; }

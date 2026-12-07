@@ -4,6 +4,7 @@ const states = ['native', 'archived', 'rankedin', 'setup', 'excluded'];
 const eventTypes = ['tournament', 'team_league', 'club_league', 'quick_event'];
 const evidenceFields = ['draw', 'schedule', 'roster', 'results', 'points'];
 const evidenceStates = ['published', 'archived', 'provider', 'pending', 'not_applicable'];
+const evidenceGapFilters = ['any', ...evidenceFields];
 const archiveStates = ['idle', 'queued', 'running', 'retry', 'needs_review', 'complete'];
 const queueReceipts = ['queued', 'already_queued', 'running'];
 export const eventArchiveBatchLimit = 25;
@@ -61,17 +62,27 @@ function decodeEvent(row) {
         evidence: Object.fromEntries(evidenceFields.map(key => [key, row.evidence[key]])) };
 }
 
-export async function loadEventMigrationReview({ client, search = '', filter = 'all', limit = 25, offset = 0, signal }) {
+export function eventMigrationEvidenceGaps(event) {
+    if (event.state === 'excluded') return [];
+    return evidenceFields.filter(field => ['provider', 'pending'].includes(event.evidence[field]));
+}
+
+export async function loadEventMigrationReview({ client, search = '', filter = 'all', evidence = 'all', limit = 25, offset = 0, signal }) {
     if (typeof search !== 'string' || [...search.trim()].length > 160
-        || (filter !== 'all' && !states.includes(filter)) || !isCount(limit) || limit < 1 || limit > 100
+        || (filter !== 'all' && !states.includes(filter)) || (evidence !== 'all' && !evidenceGapFilters.includes(evidence))
+        || !isCount(limit) || limit < 1 || limit > 100
         || !isCount(offset) || offset > 2147483647) throw new Error('Choose a valid migration search and page.');
     signal?.throwIfAborted();
     const request = client.rpc('get_admin_event_migration_review', {
         p_search: search.trim(), p_filter: filter, p_limit: limit, p_offset: offset,
+        ...(evidence !== 'all' && { p_evidence: evidence }),
     });
     const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);
     signal?.throwIfAborted();
-    if (missingFunction(error)) throw new EventMigrationReviewUnavailable();
+    if (missingFunction(error)) {
+        if (evidence !== 'all') throw new Error('Evidence filtering is unavailable on this connection. Choose All evidence to continue.');
+        throw new EventMigrationReviewUnavailable();
+    }
     if (error?.code === '42501') throw new Error('You no longer have access to the migration review.');
     if (error) throw new Error('Could not load the event migration review.');
     if (!data || !isCount(data.total) || data.offset !== offset || data.limit !== limit
@@ -80,13 +91,25 @@ export async function loadEventMigrationReview({ client, search = '', filter = '
         throw new Error('The server returned an incomplete event migration review.');
     }
     const counts = Object.fromEntries(states.map(key => [key, data.counts[key]]));
-    const expectedTotal = filter === 'all' ? Object.values(counts).reduce((sum, count) => sum + count, 0) : counts[filter];
+    const sourceTotal = filter === 'all' ? Object.values(counts).reduce((sum, count) => sum + count, 0) : counts[filter];
+    const { evidenceGaps } = data;
+    if (evidenceGaps !== undefined && (!evidenceGapFilters.every(field => isCount(evidenceGaps?.[field]))
+        || evidenceGaps.any > sourceTotal || evidenceFields.some(field => evidenceGaps[field] > evidenceGaps.any)
+        || evidenceFields.reduce((sum, field) => sum + evidenceGaps[field], 0) < evidenceGaps.any)) {
+        throw new Error('The server returned inconsistent evidence totals.');
+    }
+    const expectedTotal = evidence === 'all' ? sourceTotal : evidenceGaps?.[evidence];
     const events = data.events.map(decodeEvent);
     if (expectedTotal !== data.total || new Set(events.map(row => row.eventId)).size !== events.length
-        || (filter !== 'all' && events.some(row => row.state !== filter))) {
+        || (filter !== 'all' && events.some(row => row.state !== filter))
+        || (evidence !== 'all' && events.some(row => {
+            const gaps = eventMigrationEvidenceGaps(row);
+            return evidence === 'any' ? !gaps.length : !gaps.includes(evidence);
+        }))) {
         throw new Error('The server returned an inconsistent event migration review.');
     }
-    return { total: data.total, offset, limit, counts, events };
+    return { total: data.total, offset, limit, counts, events,
+        ...(evidenceGaps && { evidenceGaps: Object.fromEntries(evidenceGapFilters.map(field => [field, evidenceGaps[field]])) }) };
 }
 
 function canQueueArchive(event) {

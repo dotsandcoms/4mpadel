@@ -5,13 +5,13 @@ import { Dialog } from './PlayersWorkspace';
 import RecordLoading from './RecordLoading.jsx';
 import ArchivedTimetableDialog from './ArchivedTimetableDialog.jsx';
 import { canReviewArchivedTimetable } from './archivedTimetable.js';
-import { EventMigrationReviewUnavailable, eventArchiveBatchLimit, loadEventMigrationReview,
+import { EventMigrationReviewUnavailable, eventArchiveBatchLimit, eventMigrationEvidenceGaps, loadEventMigrationReview,
   requestReviewedEventArchive, requestReviewedEventArchives } from './eventMigrationReview.js';
 import './EventMigrationReview.css';
 
 const sourceStates = {
-  native: { label: 'Native 4M', tone: 'positive', detail: 'Required evidence is published on 4M.' },
-  archived: { label: '4M archive', tone: 'positive', detail: 'Required evidence is captured in the 4M archive.' },
+  native: { label: 'Native 4M', tone: 'positive', detail: 'This event runs on 4M. The evidence below shows what is published.' },
+  archived: { label: '4M archive', tone: 'positive', detail: '4M serves this event’s archived records.' },
   rankedin: { label: 'RankedIn', tone: 'warning', detail: 'Some required evidence still depends on RankedIn.' },
   setup: { label: 'In setup', tone: 'info', detail: 'The required 4M evidence is still pending.' },
   excluded: { label: 'Out of scope', tone: 'neutral', detail: 'This event is outside the current migration coverage.' },
@@ -25,6 +25,7 @@ const archiveStates = {
   complete: ['Capture complete', 'positive'],
 };
 const evidenceLabels = { draw: 'Draw', schedule: 'Schedule', roster: 'Roster', results: 'Results', points: 'Points' };
+const evidenceFilters = { any: 'Any gap', draw: 'Draw gaps', schedule: 'Schedule gaps', roster: 'Roster gaps', results: 'Result gaps', points: 'Points gaps' };
 const evidenceStates = {
   published: ['Published on 4M', 'positive'], archived: ['In 4M archive', 'positive'],
   provider: ['On RankedIn', 'warning'], pending: ['Pending evidence', 'info'], not_applicable: ['Not applicable', 'neutral'],
@@ -48,7 +49,7 @@ function Status({ tone, children }) {
   return <span className={`ap-status ap-status--${tone}`}>{children}</span>;
 }
 
-function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfirm, onCancel, onQueue, onTimetable, links, selectArchive, selected }) {
+function EventReviewRow({ event, evidenceFilter, reviewing, confirming, busy, onReview, onConfirm, onCancel, onQueue, onTimetable, links, selectArchive, selected }) {
   const detailId = useId();
   const queueButton = useRef(null);
   const cancelButton = useRef(null);
@@ -56,6 +57,7 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
   const clubArchive = event.eventType === 'club_league' && event.state === 'archived';
   const incompleteSchedule = event.eventType === 'tournament' && event.archiveUpdatedAt && event.evidence.schedule === 'pending';
   const [archiveLabel, archiveTone] = archiveStates[event.archiveStatus];
+  const gaps = evidenceFilter === 'any' ? eventMigrationEvidenceGaps(event) : [];
   const range = event.startDate && [event.startDate, event.endDate !== event.startDate && event.endDate]
     .filter(Boolean).map(date => dateFormat.format(new Date(date))).join(' – ');
 
@@ -71,6 +73,10 @@ function EventReviewRow({ event, reviewing, confirming, busy, onReview, onConfir
         <span className="emr-event-name"><strong>{event.eventName}</strong><small>{[eventTypes[event.eventType], range, `4M #${event.eventId}`].filter(Boolean).join(' · ')}</small></span>
         <span className="emr-row-status">
           <Status tone={source.tone}>{source.label}</Status>
+          {evidenceLabels[evidenceFilter] && <Status tone={evidenceStates[event.evidence[evidenceFilter]][1]}>
+            {evidenceLabels[evidenceFilter]} · {evidenceStates[event.evidence[evidenceFilter]][0]}
+          </Status>}
+          {gaps.length > 0 && <Status tone="warning">{gaps.length} evidence {gaps.length === 1 ? 'gap' : 'gaps'}</Status>}
           <Status tone={archiveTone}>{archiveLabel}</Status>
         </span>
         <ChevronDown size={17} aria-hidden="true" />
@@ -161,7 +167,7 @@ function ArchiveBatchResult({ records }) {
 
 export default function EventMigrationReview({ client, expectedUserId, scopeId, onClose, getLinks }) {
   const [draftSearch, setDraftSearch] = useState('');
-  const [{ search, filter, offset }, setQuery] = useState({ search: '', filter: 'all', offset: 0 });
+  const [{ search, filter, evidence, offset }, setQuery] = useState({ search: '', filter: 'all', evidence: 'all', offset: 0 });
   const [revision, setRevision] = useState(0);
   const [response, setResponse] = useState(null);
   const [reviewingId, setReviewingId] = useState(null);
@@ -176,29 +182,32 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
   const batchButton = useRef(null);
   const activeRequest = useRef(null);
   const scopeKey = JSON.stringify([expectedUserId, scopeId]);
-  const requestKey = JSON.stringify([scopeKey, search, filter, offset, revision]);
+  const requestKey = JSON.stringify([scopeKey, search, filter, evidence, offset, revision]);
   const current = response?.key === requestKey ? response : null;
-  const page = current?.data;
+  const page = current?.error ? null : current?.data;
   const pageHasEligible = page?.events.some(event => event.queueEligible);
   const selectedEvents = page?.events.filter(event => event.queueEligible && selectedIds.includes(event.eventId)) || [];
   const controlsLocked = busy || Boolean(batchReview);
-  const counts = response?.scopeKey === scopeKey && response.search === search ? response.data?.counts : null;
+  const sameScopeResponse = response?.scopeKey === scopeKey ? response : null;
+  const counts = !current?.error && sameScopeResponse?.search === search ? sameScopeResponse.data?.counts : null;
+  const evidenceGaps = counts && sameScopeResponse.filter === filter ? sameScopeResponse.data?.evidenceGaps : null;
+  const showEvidenceFilter = evidence !== 'all' || Boolean(sameScopeResponse?.data?.evidenceGaps);
 
   useEffect(() => {
     const controller = new AbortController();
-    loadEventMigrationReview({ client, search, filter, offset, limit: pageSize, signal: controller.signal }).then(data => {
+    loadEventMigrationReview({ client, search, filter, evidence, offset, limit: pageSize, signal: controller.signal }).then(data => {
       if (controller.signal.aborted) return;
       if (offset > 0 && offset >= data.total) {
         const lastOffset = Math.max(0, Math.ceil(data.total / pageSize) - 1) * pageSize;
-        setQuery({ search, filter, offset: lastOffset });
+        setQuery({ search, filter, evidence, offset: lastOffset });
         return;
       }
-      setResponse({ key: requestKey, scopeKey, search, data });
+      setResponse({ key: requestKey, scopeKey, search, filter, data });
     }).catch(error => {
-      if (!controller.signal.aborted) setResponse({ key: requestKey, search, error });
+      if (!controller.signal.aborted) setResponse(old => ({ ...(old?.scopeKey === scopeKey && old), key: requestKey, error }));
     });
     return () => controller.abort();
-  }, [client, requestKey, scopeKey, search, filter, offset]);
+  }, [client, requestKey, scopeKey, search, filter, evidence, offset]);
 
   useEffect(() => () => { activeRequest.current = null; }, [client, expectedUserId, scopeId]);
 
@@ -208,7 +217,7 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
     setArchiveError('');
     setSelectedIds([]);
     setBatchResult(null);
-    setQuery({ search, filter, offset: 0, ...values });
+    setQuery({ search, filter, evidence, offset: 0, ...values });
   }
 
   function reload() {
@@ -278,13 +287,20 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
       {counts && <dl className="emr-sources" aria-label="Events by source status">
         {Object.entries(sourceStates).map(([state, source]) => <div key={state}><dt>{source.label}</dt><dd>{numberFormat.format(counts[state])}</dd></div>)}
       </dl>}
-      <form className="emr-filters" onSubmit={event => { event.preventDefault(); changeQuery({ search: draftSearch.trim() }); }}>
+      <form className={showEvidenceFilter ? 'emr-filters emr-filters--evidence' : 'emr-filters'}
+        onSubmit={event => { event.preventDefault(); changeQuery({ search: draftSearch.trim() }); }}>
         <label className="emr-search">Search events<input type="search" value={draftSearch} maxLength={160} placeholder="Event name or ID…" disabled={busy}
           onChange={event => setDraftSearch(event.target.value)} /></label>
         <label>Source status<select value={filter} disabled={busy} onChange={event => changeQuery({ filter: event.target.value })}>
           <option value="all">All sources</option>
           {Object.entries(sourceStates).map(([value, state]) => <option key={value} value={value}>{state.label}</option>)}
         </select></label>
+        {showEvidenceFilter && <label>Evidence<select value={evidence} disabled={busy} onChange={event => changeQuery({ evidence: event.target.value })}>
+          <option value="all">All evidence</option>
+          {Object.entries(evidenceFilters).map(([value, label]) => <option key={value} value={value}>
+            {label}{evidenceGaps && ` (${numberFormat.format(evidenceGaps[value])})`}
+          </option>)}
+        </select></label>}
         <button type="submit" className="ap-secondary" disabled={busy}><Search size={16} aria-hidden="true" /> Search</button>
       </form>
       </>}
@@ -310,13 +326,14 @@ export default function EventMigrationReview({ client, expectedUserId, scopeId, 
             </div>
           </div>}
           <ul className="emr-events" aria-label="Event migration status">{page.events.map(event => <EventReviewRow key={event.eventId}
-          event={event} reviewing={reviewingId === event.eventId} confirming={confirmingId === event.eventId} busy={busy}
+          event={event} evidenceFilter={evidence} reviewing={reviewingId === event.eventId} confirming={confirmingId === event.eventId} busy={busy}
           selectArchive={pageHasEligible ? selectArchive : null} selected={selectedIds.includes(event.eventId)}
           onReview={() => { setReviewingId(reviewingId === event.eventId ? null : event.eventId); setConfirmingId(null); }}
           onTimetable={() => setTimetableTarget({ scopeKey, event })}
           onConfirm={() => { setArchiveError(''); setConfirmingId(event.eventId); }} onCancel={() => setConfirmingId(null)}
           onQueue={() => queue(event)} links={getLinks(event)} />)}</ul></>
-          : <p role="status" className="emr-message">{search || filter !== 'all' ? 'No events match this search and source status.' : 'No events are available for migration review.'}</p>}
+          : <p role="status" className="emr-message">{evidence !== 'all' ? 'No events match this evidence filter.'
+            : search || filter !== 'all' ? 'No events match this search and source status.' : 'No events are available for migration review.'}</p>}
     </div>
     <footer className="emr-footer">
       {!batchReview && page?.total > 0 && <nav className="emr-pagination" aria-label="Migration review pages">
