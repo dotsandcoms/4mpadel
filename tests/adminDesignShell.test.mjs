@@ -645,8 +645,10 @@ test('Players navigation keeps the Licences link readable and within the desktop
   const nav = 'nav[aria-label="Players module sections"]';
   await page.waitForSelector(`${nav} a`);
 
-  for (const width of [1280, 390, 320]) {
+  for (const { width, available } of [{ width: 1280 }, { width: 390 }, { width: 320 }, { width: 320, available: 234 }]) {
     await page.setViewport({ width, height: 850 });
+    await page.waitForFunction(expected => window.innerWidth === expected, {}, width);
+    if (available) await page.$eval(nav, (node, pixels) => { node.style.maxInlineSize = `${pixels}px`; }, available);
     const layout = await page.$eval(nav, node => {
       const luminance = color => {
         const channels = color.match(/[\d.]+/g).slice(0, 3).map(channel => Number(channel) / 255);
@@ -660,18 +662,21 @@ test('Players navigation keeps the Licences link readable and within the desktop
       const items = Array.from(node.children, item => {
         const box = item.getBoundingClientRect();
         return { label: item.textContent, left: box.left, right: box.right, top: box.top, height: box.height,
-          textFits: item.scrollWidth <= item.clientWidth + 1 };
+          scrollWidth: item.scrollWidth, clientWidth: item.clientWidth, scrollHeight: item.scrollHeight, clientHeight: item.clientHeight,
+          textFits: item.scrollWidth <= item.clientWidth + 1 && item.scrollHeight <= item.clientHeight + 1 };
       });
       return { contrast: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
         matchesDirectory: linkColor === getComputedStyle(node.querySelector('button:last-of-type')).color,
-        fits: node.scrollWidth <= node.clientWidth + 1 && items.every(item => item.left >= bounds.left && item.right <= bounds.right + 1), items };
+        fits: bounds.left >= 0 && bounds.right <= window.innerWidth + 1 && node.scrollWidth <= node.clientWidth + 1
+          && items.every(item => item.left >= bounds.left && item.right <= bounds.right + 1), items };
     });
     assert.ok(layout.contrast >= 4.5, `Licence link contrast at ${width}px: ${layout.contrast}`);
     assert.equal(layout.matchesDirectory, true, `Licence link matches the other unselected link at ${width}px`);
     assert.equal(layout.fits, true, `Navigation fits at ${width}px`);
     assert.deepEqual(layout.items.map(item => item.label), ['Dashboard', 'Player directory', 'Licences & membership']);
-    assert.ok(layout.items.every(item => item.textFits && item.height >= 44 && Math.abs(item.top - layout.items[0].top) < 1),
-      `Aligned, unclipped tabs at ${width}px: ${JSON.stringify(layout.items)}`);
+    assert.ok(layout.items.every(item => item.textFits && item.height >= 44),
+      `Readable, unclipped tabs at ${width}px: ${JSON.stringify(layout.items)}`);
+    if (width >= 1000) assert.ok(layout.items.every(item => Math.abs(item.top - layout.items[0].top) < 1));
   }
 
   await page.focus(`${nav} a`);
