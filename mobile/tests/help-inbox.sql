@@ -10,9 +10,7 @@ select public.help_api('create','{"topic":"entry","eventId":100,"body":"A help c
 select :'ticket'::jsonb->>'id' as ticket_id \gset
 select pg_temp.expect((public.help_api('inbox')->>'unread')::int=0,'own outgoing request is not unread');
 select pg_temp.login(2);
-select pg_temp.expect(jsonb_array_length(public.help_api('inbox')->'rows')=0,'unverified organiser has no staff inbox');
-select pg_temp.expect((public.help_api('inbox')->>'needsVerification')::boolean,'organiser can discover the MFA step');
-select pg_temp.login(2,'aal2');
+select pg_temp.expect(not (public.help_api('inbox')->>'needsVerification')::boolean,'organiser does not need MFA to manage Help Requests');
 select pg_temp.expect((public.help_api('inbox')->>'unread')::int=1,'verified organiser receives new player request');
 select pg_temp.expect(public.help_api('inbox')->'rows'->0->'requester'->>'email'='alice@test.test','verified staff can identify the requester');
 select pg_temp.expect(jsonb_array_length(public.help_api('list','{"staff":true,"query":"alice@test.test"}')->'rows')=1,'Admin search matches sender email');

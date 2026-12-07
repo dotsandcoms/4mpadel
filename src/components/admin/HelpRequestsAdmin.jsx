@@ -1,6 +1,5 @@
 import React from 'react';
 import { helpStatusText, helpTopicText } from '../../utils/helpRequests';
-import MessagingAuthenticator from './MessagingAuthenticator';
 import { useStaffHelpRequests } from './useStaffHelpRequests';
 
 const button = 'min-h-[52px] rounded-lg border border-[#465155] px-4 py-3 text-sm font-medium transition-colors hover:bg-[#303A3D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B9D8C7] disabled:cursor-not-allowed disabled:opacity-40';
@@ -10,9 +9,9 @@ const helpTypeColor = 'text-[#D5BDE8]';
 
 export default function HelpRequestsAdmin({ unread = 0, revision = 0, initialTicket = null, onChange = () => {}, onCloseTicket }) {
     const {
-        auth, code, setCode, rows, next, status, team, query, thread, body, setBody, loading, busy,
-        error, threadError, cursors, setCursors, open, act, verify, setup, earlier, back, refresh,
-        chooseFactor, changeQuery, changeStatus, changeTeam, sendReply
+        signedIn, rows, next, status, team, query, thread, body, setBody, loading, busy,
+        error, threadError, cursors, setCursors, open, act, earlier, back, refresh,
+        changeQuery, changeStatus, changeTeam, sendReply
     } = useStaffHelpRequests({ revision, initialTicket, onChange, onCloseTicket });
     const date = value => new Date(value).toLocaleString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
     const statusClass = value => value === 'resolved' ? 'bg-[#23342D] text-[#B9D8C7]' : value === 'waiting_on_player' ? 'bg-[#393124] text-[#E3CEA6]' : 'bg-[#27323B] text-[#C1D7E8]';
@@ -20,7 +19,7 @@ export default function HelpRequestsAdmin({ unread = 0, revision = 0, initialTic
     return <section className="rounded-2xl border border-[#303638] bg-[#15191B] p-5 text-[#F0F3F2] sm:p-6 space-y-6">
         <header className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="text-2xl font-medium">Help requests{unread > 0 && <span className="ml-3 text-base text-[#B9D8C7]">({unread} unread)</span>}</h2><p className="mt-2 text-sm leading-6 text-[#B7C0C2]">Player enquiries for your events and the 4M team</p></div><button className={button} onClick={refresh} disabled={loading || busy}>Refresh</button></header>
         {(threadError || error) && <p role="alert" className="rounded-lg border border-red-400/30 bg-red-400/10 p-4 text-sm text-red-200">{threadError || error}</p>}
-        {!auth.ready ? <p className="text-sm text-[#B7C0C2]">Checking your account…</p> : !auth.verified ? <MessagingAuthenticator accountEmail={auth.email} factor={auth.factor} factors={auth.factors} secret={auth.secret} qrCode={auth.qrCode} code={code} busy={busy} onSetup={setup} onFactorChange={chooseFactor} onCode={setCode} onVerify={verify} buttonClass={button} fieldClass={field} /> : thread ? <>
+        {!signedIn ? <p className="text-sm text-[#B7C0C2]">Checking your sign-in…</p> : thread ? <>
             <button type="button" className={`${button} inline-flex items-center gap-2`} onClick={back}><span aria-hidden="true">←</span> All requests</button>
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#343B3E] pb-5"><div><p className="font-mono text-sm text-[#B7C0C2]">{thread.request.reference}</p><h3 className={`mt-2 text-xl font-medium ${thread.request.eventName ? eventTitleColor : helpTypeColor}`}>{thread.request.eventName || helpTopicText[thread.request.topic]}</h3><p className={`mt-2 text-sm ${helpTypeColor}`}>{helpTopicText[thread.request.topic]}</p></div>{statusBadge(thread.request.status)}</div>
             <dl className="grid gap-5 text-sm sm:grid-cols-3">

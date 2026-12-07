@@ -55,6 +55,7 @@ const mockClient = `
   let verified = false;
   window.helpCalls = [];
   window.messagingCalls = [];
+  window.authenticatorChecks = 0;
 
   export const supabase = {
     realtime: { setAuth: async () => {} },
@@ -71,8 +72,8 @@ const mockClient = `
         return { data: { subscription: { unsubscribe: () => listeners.delete(listener) } } };
       },
       mfa: {
-        getAuthenticatorAssuranceLevel: async () => result({ currentLevel: verified ? 'aal2' : 'aal1' }),
-        listFactors: async () => result({ totp: factors, all: factors }),
+        getAuthenticatorAssuranceLevel: async () => { window.authenticatorChecks++; return result({ currentLevel: verified ? 'aal2' : 'aal1' }); },
+        listFactors: async () => { window.authenticatorChecks++; return result({ totp: factors, all: factors }); },
         challengeAndVerify: async () => { verified = true; return result({}); },
       },
     },
@@ -144,10 +145,6 @@ test('an organiser can open its own Help queue and explicitly assigned events wh
     await page.setContent('<div id="root"></div>');
     await page.evaluate(() => { window.helpActorOrganisation = 'North Court'; });
     await page.addScriptTag({ path: bundle });
-    const code = 'input[name="messaging-authenticator-code"]';
-    await page.waitForSelector(code);
-    await page.type(code, '123456');
-    await click(page, 'Verify code');
     await waitForTicket(page, 'North Court event');
     await page.waitForFunction(id => window.helpCalls.some(call => call.action === 'mark_read' && call.data.id === id), {}, firstTicket);
     await click(page, 'Open second link');
@@ -189,17 +186,12 @@ async function waitForTicket(page, text) {
   }
 }
 
-test('new Admin uses verified current workflows and preserves Help ticket navigation', async () => {
+test('new Admin opens Help and messages on sign-in while preserving account security and ticket navigation', async () => {
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   try {
     await page.setContent('<div id="root"></div>');
     await page.addScriptTag({ path: bundle });
-    const code = 'input[name="messaging-authenticator-code"]';
-    await page.waitForSelector(code);
-    assert.equal(await page.evaluate(() => window.helpCalls.some(call => call.action === 'read')), false);
-    await page.type(code, '123456');
-    await click(page, 'Verify code');
     await waitForTicket(page, '4M-TEST-1');
     await page.type('#help-reply', 'Synthetic reply');
     await click(page, 'Send reply');
@@ -219,6 +211,7 @@ test('new Admin uses verified current workflows and preserves Help ticket naviga
     await click(page, 'Open messages');
     await click(page, 'Player messages');
     await page.waitForSelector('[aria-label="Player conversations"]');
+    assert.equal(await page.evaluate(() => window.authenticatorChecks), 0);
     await click(page, 'Open security');
     await page.waitForFunction(() => document.body.textContent.includes('Verify to recover another account'));
     await click(page, 'Open delegated view');
@@ -235,10 +228,6 @@ test('event shortcuts open managed messaging and scope Help to the originating e
   try {
     await page.setContent('<div id="root"></div>');
     await page.addScriptTag({ path: bundle });
-    const code = 'input[name="messaging-authenticator-code"]';
-    await page.waitForSelector(code);
-    await page.type(code, '123456');
-    await click(page, 'Verify code');
     await waitForTicket(page, 'North Court event');
 
     await click(page, 'Open event Help');

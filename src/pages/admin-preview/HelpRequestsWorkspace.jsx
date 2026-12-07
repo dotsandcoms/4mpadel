@@ -6,7 +6,6 @@ import { helpTopicText, helpStatusText } from '../../utils/helpRequests';
 import { helpTicketFromSearch } from '../../utils/helpLinks';
 import { CommunicationFeedback, CommunicationHeading, CommunicationPages } from './CommunicationControls';
 import { communicationDate } from './communicationDate';
-import PreviewAuthenticator from './PreviewAuthenticator';
 import { eventContext } from './communicationEvent.js';
 
 const statusTone = { resolved: 'positive', waiting_on_player: 'warning', open: 'info' };
@@ -115,7 +114,7 @@ function HelpWorkspace({ eventId }) {
     navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state });
   };
   const controller = useStaffHelpRequests({ revision, eventId, initialTicket: helpTicketFromSearch(location.search), onChange: refresh, onCloseTicket: closeTicket });
-  const { auth, thread, loading, busy, code, setCode, setup, chooseFactor, verify, error, threadError, back } = controller;
+  const { signedIn, thread, loading, busy, error, threadError, back } = controller;
   return (
     <section className="ap-communications" aria-label="Help requests">
       <CommunicationHeading eyebrow="Operate" title="Help requests"
@@ -123,9 +122,7 @@ function HelpWorkspace({ eventId }) {
         onRefresh={controller.refresh} refreshing={loading || busy} onBack={thread ? back : undefined} backLabel="All requests" />
       {eventId && <div className="ap-comms-inline-row ap-comms-notice"><span>Event #{eventId}</span><button className="ap-secondary" type="button" onClick={showAllEvents}>All events</button></div>}
       <CommunicationFeedback error={threadError || error} />
-      {!auth.ready ? <p role="status">Checking your account…</p> : !auth.verified
-        ? <PreviewAuthenticator accountEmail={auth.email} factor={auth.factor} factors={auth.factors} secret={auth.secret} qrCode={auth.qrCode}
-            code={code} busy={busy} onSetup={setup} onFactorChange={chooseFactor} onCode={setCode} onVerify={verify} />
+      {!signedIn ? <p role="status">Checking your sign-in…</p>
         : thread ? <HelpThread controller={controller} /> : <HelpQueue controller={controller} />}
     </section>
   );

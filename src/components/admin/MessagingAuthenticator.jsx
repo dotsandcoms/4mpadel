@@ -11,10 +11,8 @@ export default function MessagingAuthenticator({ accountEmail, factor, factors =
     return <div className="rounded-2xl border border-white/10 bg-white/5 p-5 sm:p-6 space-y-5">
         <div className="space-y-2 max-w-2xl">
             <h3 className="font-semibold">{settingUp ? 'Set up your authenticator' : 'Verify with your authenticator'}</h3>
-            <p className="text-sm leading-6 text-gray-400">This extra check protects event messages and player information.</p>
             {accountEmail && <p className="text-sm leading-6 text-gray-300">Signed in as <strong className="font-semibold text-white break-all">{accountEmail}</strong></p>}
-            <p className="text-sm leading-6 text-gray-400">Each login email needs its own setup. You can keep multiple accounts in the same authenticator app; choose the entry for the email shown here.</p>
-            <p className="text-sm leading-6 text-gray-300">One authenticator setup covers banking, event messages and help requests for this email.</p>
+            <p className="text-sm leading-6 text-gray-400">Choose the entry for your sign-in email. You can keep multiple accounts in the same authenticator app. Each email has its own entry.</p>
             {settingUp && <p className="text-sm leading-6 text-gray-300">Your authenticator app generates the 6-digit code after you add this account using its QR code or setup key.</p>}
         </div>
         {!settingUp && connected && <div className="max-w-xl space-y-2 text-sm leading-6 text-gray-300">
@@ -55,7 +53,7 @@ export default function MessagingAuthenticator({ accountEmail, factor, factors =
             </form>
             {!secret && <details className="max-w-xl text-sm text-gray-400">
                 <summary className="cursor-pointer min-h-11 py-3 rounded-lg focus-visible:outline-2 focus-visible:outline-padel-green">First time setting up this email?</summary>
-                <p className="leading-6">This email already has an authenticator connected. If you set it up for banking, use that same account’s code here. Your first visit to event messages or help requests does not need another setup.</p>
+                <p className="leading-6">This email already has an authenticator connected. If you set it up for banking, use that same account’s code here.</p>
                 <p className="mt-2 leading-6">An email with no connected authenticator shows a <strong className="text-white">Set up authenticator</strong> button. If you did not connect the authenticator shown here or have lost access, contact support to recover this account.</p>
             </details>}
             {!secret && <details className="max-w-xl text-sm text-gray-400">

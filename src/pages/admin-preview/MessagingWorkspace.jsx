@@ -5,7 +5,6 @@ import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
 import { useEventMessaging } from '../../components/admin/useEventMessaging';
 import { CommunicationFeedback, CommunicationHeading } from './CommunicationControls';
 import { communicationDate } from './communicationDate';
-import PreviewAuthenticator from './PreviewAuthenticator';
 import PlayerMessagesWorkspace from './PlayerMessagesWorkspace';
 import CommunicationThread, { ReplyDraft } from './CommunicationThread';
 import { eventContext } from './communicationEvent.js';
@@ -174,24 +173,18 @@ function SupportEvidence({ state }) {
 
 function Messenger({ actor, initialEventId }) {
   const state = useEventMessaging({ initialEventId, initialActorId: actor.id });
-  const { status, workspace, setWorkspace, needsVerification, authReady, authError, error, feedback, busy, code, setCode,
-    accountEmail, factor, factors, secret, qrCode, setAuthenticator, setError } = state;
-  const refresh = () => void (status?.enabled && !authError && state.eventId ? state.open() : state.load());
+  const { status, workspace, setWorkspace, error, feedback, busy } = state;
+  const refresh = () => void (workspace === 'events' && status?.enabled && state.eventId ? state.open() : state.load());
   return <section className="ap-communications" aria-label="Messaging">
     <CommunicationHeading eyebrow="Operate" title="Messaging" description="Event announcements, player conversations and group messages." onRefresh={refresh} refreshing={busy} />
-    <CommunicationFeedback error={authError || error} message={feedback} />
-    {!status && !error && !authError && <p role="status">Checking messaging access…</p>}
+    <CommunicationFeedback error={error} message={feedback} />
+    {!status && !error && <p role="status">Checking messaging access…</p>}
     {status && !status.enabled && <p className="ap-comms-notice">Messaging is awaiting activation.</p>}
     {status?.enabled && <>
       {status.needsBirthDate && <div className="ap-section ap-comms-panel"><h2>Complete your private profile</h2><p>Add your date of birth to use messaging.</p><div className="ap-comms-actions"><a className="ap-primary" href={`${FOURM_PUBLIC_ORIGIN}/profile`}>Update my profile</a></div></div>}
       {!status.rulesAccepted && <section className="ap-section ap-comms-panel"><h2>Messaging community rules</h2><p>Respect other players. Threats, harassment, exploitation, scams, spam and sharing private contact or identity details are prohibited. Authorised teams review reports.</p>
         <div className="ap-comms-actions"><button className="ap-primary" type="button" disabled={busy} onClick={() => void state.act('accept_rules', { version: '2026-11-05' }, 'Messaging rules accepted.')}>Accept messaging rules</button></div>
       </section>}
-      {needsVerification && !authReady && !authError && <p role="status">Checking authenticator setup…</p>}
-      {needsVerification && authReady && <PreviewAuthenticator
-        accountEmail={accountEmail} factor={factor} factors={factors} secret={secret} qrCode={qrCode} code={code} busy={busy}
-        onSetup={state.enrol} onFactorChange={id => { setAuthenticator(previous => ({ ...previous, factor: id })); setCode(''); setError(''); }}
-        onCode={setCode} onVerify={state.verify} />}
       {status.groupsEnabled && <nav className="ap-record-tabs ap-comms-tab-bar" aria-label="Messaging workspace">
         <button type="button" className={workspace === 'events' ? 'is-active' : ''} aria-pressed={workspace === 'events'} onClick={() => setWorkspace('events')}>Event messages</button>
         <button type="button" className={workspace === 'players' ? 'is-active' : ''} aria-pressed={workspace === 'players'} onClick={() => setWorkspace('players')}>Player messages</button>
