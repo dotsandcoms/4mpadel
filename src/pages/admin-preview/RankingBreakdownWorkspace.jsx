@@ -145,7 +145,7 @@ export default function RankingBreakdownWorkspace({ client, userId, scopeId, edi
       {error.code === '40001' && <button type="button" className="ap-secondary" onClick={onReloadEdition}>Reload current editions</button>}
     </div>}
 
-    {review && <BreakdownReview proposal={review.proposal} replacesCurrent={Boolean(current)} busy={busy}
+    {review && <BreakdownReview proposal={review.proposal} busy={busy}
       onCancel={() => { setReview(null); requestAnimationFrame(() => title.current?.focus()); }}
       onPublish={() => run('publish', { ...review.payload, p_review_key: review.proposal.reviewKey }, review.proposal)} />}
 
@@ -154,7 +154,7 @@ export default function RankingBreakdownWorkspace({ client, userId, scopeId, edi
         <label className="ap-sapa-wide">Official breakdown reference<input type="text" required autoComplete="off" maxLength={200}
           name="breakdownReference" value={reference} onChange={event => { setReference(event.target.value); setError(null); setPublished(null); }} /></label>
         <div className="ap-sapa-wide ap-sapa-csv">
-          <p id={instructionsId}>Use <code>{rankingBreakdownColumns}</code>. Enter one result per player, event and division.
+          <p id={instructionsId}>Use <code>{rankingBreakdownColumns}</code>. Include the complete results for each player you want to update. Enter one result per event and division for that player.
             Use <code>true</code> for points included in the ranking and <code>false</code> for other results.
             {['men', 'women'].includes(edition.category) && ' SAPA Main allows up to eight counted results per player.'}</p>
           <label>Upload breakdown CSV<input type="file" accept=".csv,text/csv" aria-describedby={instructionsId} onChange={importFile} /></label>
@@ -169,7 +169,7 @@ export default function RankingBreakdownWorkspace({ client, userId, scopeId, edi
   </section>;
 }
 
-function BreakdownReview({ proposal, replacesCurrent, busy, onCancel, onPublish }) {
+function BreakdownReview({ proposal, busy, onCancel, onPublish }) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const title = useRef(null);
@@ -185,7 +185,9 @@ function BreakdownReview({ proposal, replacesCurrent, busy, onCancel, onPublish 
     <p><strong>{proposal.rowCount.toLocaleString()} results · {proposal.playerCount.toLocaleString()} players</strong></p>
     <p className="ap-sapa-reference">{proposal.reference}</p>
     <p>Each player’s counted points match the published standings for this edition.</p>
-    {replacesCurrent && <p>Publishing replaces this edition’s current breakdown. Any results missing from this sheet will drop out of the published breakdown.</p>}
+    {proposal.retainedPlayerCount > 0 && <p>{proposal.retainedPlayerCount === 1
+      ? 'One other player keeps their saved breakdown.'
+      : `${proposal.retainedPlayerCount.toLocaleString()} other players keep their saved breakdowns.`}</p>}
     <label className="ap-sapa-search">Find a player or event<input type="search" value={query} disabled={busy}
       onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
     <div className="of-table ap-sapa-breakdown-table" tabIndex={0} role="region" aria-label="Reviewed ranking results"><table>

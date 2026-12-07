@@ -61,6 +61,7 @@ const fixture = `
   const identityPlayers = [{playerId:'${playerId}',name:'Grady Example',providerId:'R000000001'},
     {playerId:'9223372036854775807',name:'Grady Example',providerId:null}];
   const breakdowns = {};
+  const publishedBreakdownRows = {};
   const archivePlayers = Array.from({ length: 26 }, (_, index) => ({
     providerId: 'R' + String(index + 1).padStart(9, '0'), name: 'Archived Player ' + (index + 1), rank: index + 1,
     status: index === 0 ? 'verified' : index === 1 ? 'needs_evidence' : 'queued', resultCount: index === 0 ? 12 : null,
@@ -220,7 +221,7 @@ const fixture = `
         return { data:{ ...scope, ...archiveReceipt, version:reviewed.version, editionRevision:nextRevision, breakdownRevision:1, reference,
           divisionCount:reviewed.divisions.length, standingCount,resultCount,publishedAt,reviewToken:reviewed.reviewToken } };
       }
-      if (['get_admin_native_ranking_breakdown_status', 'review_native_ranking_breakdown', 'publish_native_ranking_breakdown'].includes(name)) {
+      if (['get_admin_native_ranking_breakdown_status', 'review_native_ranking_breakdown_update', 'publish_native_ranking_breakdown_update'].includes(name)) {
         if (window.mode === 'breakdown-unsupported') return { error: { code: 'PGRST202' } };
         const edition = editions[args.p_category];
         if (args.p_edition_revision !== edition?.revision) return { error: { code: '40001', message: 'The ranking edition changed.' } };
@@ -229,12 +230,14 @@ const fixture = `
         const receipt = { version: 1, category: edition.category, edition: edition.edition, editionRevision: edition.revision,
           revision: (breakdowns[key]?.revision ?? 0) + 1, reference: args.p_reference, rowCount: args.p_rows.length,
           playerCount: new Set(args.p_rows.map(row => row.playerId)).size };
-        if (name === 'review_native_ranking_breakdown') {
+        const retained = (publishedBreakdownRows[key] ?? []).filter(row => !args.p_rows.some(change => change.playerId === row.playerId));
+        const retainedPlayerCount = new Set(retained.map(row => row.playerId)).size;
+        if (name === 'review_native_ranking_breakdown_update') {
           if (window.totalMismatch) return { error: { code: '22023', message: 'Counted points for player 42 do not match the ranking edition.' } };
           const reviewKey = (++breakdownChecks).toString(16).padStart(64, '0');
           window.latestBreakdownReviewKey = reviewKey;
           lastBreakdownReview = { args, reviewKey };
-          return { data: { ...receipt, reviewKey,
+          return { data: { ...receipt, reviewKey, retainedPlayerCount, retainedRowCount: retained.length,
             rows: args.p_rows.map(row => ({ ...row, ...(window.malformedBreakdown ? { counted: !row.counted } : {}),
               playerName: names[row.playerId] || 'Synthetic player ' + row.playerId, rankingPoints: row.counted ? row.points : 0,
               eventName: row.divisionId.startsWith('archive:') ? 'Decade Cup' : 'National championship', divisionName: 'Open',
@@ -246,8 +249,10 @@ const fixture = `
           editions[edition.category] = { ...edition, edition: '2026-11-19', revision: edition.revision + 1 };
           return { error: { code: '40001', message: 'The ranking edition changed after review.' } };
         }
-        const published = { ...receipt, publishedAt: '2026-11-28T11:00:00Z' };
+        const published = { ...receipt, rowCount: receipt.rowCount + retained.length,
+          playerCount: receipt.playerCount + retainedPlayerCount, publishedAt: '2026-11-28T11:00:00Z' };
         breakdowns[key] = published;
+        publishedBreakdownRows[key] = [...retained, ...args.p_rows];
         return { data: published };
       }
       throw new Error('Unexpected RPC ' + name);
@@ -275,8 +280,8 @@ const calls = (page, method) => page.evaluate(method => window.calls.filter(([na
 const reviewCall = 'review_native_sapa_main_ranking_edition';
 const publishCall = 'publish_native_sapa_main_ranking_edition';
 const breakdownStatus = 'get_admin_native_ranking_breakdown_status';
-const breakdownReview = 'review_native_ranking_breakdown';
-const breakdownPublish = 'publish_native_ranking_breakdown';
+const breakdownReview = 'review_native_ranking_breakdown_update';
+const breakdownPublish = 'publish_native_ranking_breakdown_update';
 const awardList = 'list_admin_native_sapa_award_divisions';
 const archivedAwardList = 'list_admin_archived_sapa_award_divisions';
 const awardReview = 'review_admin_native_sapa_ranking_edition';
@@ -539,6 +544,14 @@ test('Official ranking publication in Federations', async t => {
     await wait(page, '.ap-sapa-breakdown', '4M hides a player’s breakdown while linked competition evidence needs review.');
     assert.deepEqual(await calls(page, breakdownPublish), [{ ...(await calls(page, breakdownReview)).at(-1),
       p_review_key: await page.evaluate(() => window.latestBreakdownReviewKey) }]);
+    await fill(page, 'input[name=breakdownReference]', 'One player correction');
+    await fill(page, 'textarea', breakdownCsv.split('\n').slice(0, 2).join('\n').replace('1st,true', '2nd,true'));
+    await click(page, 'Review points breakdown');
+    await wait(page, '.ap-sapa-breakdown-review', 'One other player keeps their saved breakdown.');
+    await wait(page, 'tbody', '2nd');
+    await click(page, 'Publish points breakdown');
+    await wait(page, '.ap-sapa-reference', 'Last publication · 2 results for 2 players · One player correction');
+    assert.deepEqual((await calls(page, breakdownPublish)).at(-1).p_rows, [{ ...breakdownRows[0], position: '2nd' }]);
     assert.deepEqual(await calls(page, publishCall), []);
     await click(page, 'Back to ranking editions');
     await page.waitForFunction(() => document.activeElement.textContent.trim() === 'Manage points breakdown');

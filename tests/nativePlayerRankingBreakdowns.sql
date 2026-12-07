@@ -68,6 +68,7 @@ returns timestamptz language sql immutable strict set search_path='' as $$ selec
 \ir ../supabase/migrations/20261203072346_native_sapa_main_rankings.sql
 \ir ../supabase/migrations/20261203082646_native_circuit_ranking_editions.sql
 \ir ../supabase/migrations/20261203104104_native_player_ranking_breakdowns.sql
+\ir ../supabase/migrations/20261207065200_preserve_unedited_ranking_breakdowns.sql
 
 insert into public.calendar(id,event_name,start_date,end_date,rankedin_id,is_manual,is_league,sapa_status) values
   (9223372036854775806,'Native Cup',current_date-7,current_date-5,null,true,false,'Gold'),
@@ -142,8 +143,11 @@ begin
       assert has_function_privilege(actor,'public.get_public_native_ranking_breakdown(text,text,integer)','EXECUTE')=(actor<>'service_role');
       assert has_function_privilege(actor,'public.review_native_ranking_breakdown(text,integer,text,jsonb)','EXECUTE')=(actor='authenticated');
       assert has_function_privilege(actor,'public.publish_native_ranking_breakdown(text,integer,text,jsonb,text)','EXECUTE')=(actor='authenticated');
+      assert has_function_privilege(actor,'public.review_native_ranking_breakdown_update(text,integer,text,jsonb)','EXECUTE')=(actor='authenticated');
+      assert has_function_privilege(actor,'public.publish_native_ranking_breakdown_update(text,integer,text,jsonb,text)','EXECUTE')=(actor='authenticated');
       assert has_function_privilege(actor,'public.get_admin_native_ranking_breakdown_status(text,integer)','EXECUTE')=(actor='authenticated');
       assert not has_function_privilege(actor,'private.native_breakdown_event(bigint,text,date)','EXECUTE');
+      assert not has_function_privilege(actor,'private.publish_native_ranking_breakdown(text,integer,text,jsonb,text,boolean)','EXECUTE');
     end loop;
   end loop;
 end $$;
@@ -151,6 +155,7 @@ end $$;
 set role authenticated;
 select pg_temp.actor(3);
 select pg_temp.expect_error(pg_temp.review_query(pg_temp.results()),'42501');
+select pg_temp.expect_error('select public.review_native_ranking_breakdown_update(''men'',1,''New evidence'',''[]'')','42501');
 select pg_temp.actor(1,false);
 select pg_temp.expect_error('select public.get_admin_native_ranking_breakdown_status(''men'',1)','42501');
 select pg_temp.actor(1);
@@ -334,6 +339,57 @@ do $$begin
     and revision=1 and event_id=20 and player_id=9223372036854775807)='9th–16th';
   assert public.get_public_native_ranking_breakdown('men','9223372036854775807',1)->'revision'='2';
 end $$;
+
+-- A partial correction replaces all rows for the listed player and preserves
+-- the other player's exact prior evidence in the same edition.
+set role authenticated;
+do $$declare
+  submitted jsonb:=jsonb_set(pg_temp.results()-3-2,'{1,position}','"8th"');
+  review jsonb;
+  receipt jsonb;
+  legacy_review jsonb;
+  stale_review jsonb;
+begin
+  review:=public.review_native_ranking_breakdown_update('men',1,'Player evidence correction',submitted);
+  legacy_review:=public.review_native_ranking_breakdown('men',1,'Player evidence correction',submitted);
+  stale_review:=public.review_native_ranking_breakdown_update('men',1,'Competing player update',pg_temp.results());
+  assert review->'playerCount'='1' and review->'rowCount'='2';
+  assert review->'retainedPlayerCount'='1' and review->'retainedRowCount'='1';
+  assert review#>>'{rows,1,position}'='8th' and not (review#>'{rows,1}' ? 'evidenceKey');
+  perform pg_temp.expect_error(format('select public.publish_native_ranking_breakdown_update(%L,1,%L,%L,%L)',
+    'men','Player evidence correction',submitted,legacy_review->>'reviewKey'),'40001');
+  receipt:=public.publish_native_ranking_breakdown_update('men',1,'Player evidence correction',submitted,review->>'reviewKey');
+  assert receipt->'revision'='3' and receipt->'playerCount'='2' and receipt->'rowCount'='3';
+  assert receipt=public.get_admin_native_ranking_breakdown_status('men',1);
+  assert receipt=public.publish_native_ranking_breakdown_update('men',1,'Player evidence correction',submitted,review->>'reviewKey');
+  perform pg_temp.expect_error(format('select public.publish_native_ranking_breakdown_update(%L,1,%L,%L,%L)',
+    'men','Competing player update',pg_temp.results(),stale_review->>'reviewKey'),'40001');
+end $$;
+reset role;
+do $$begin
+  assert (select reviewed_event from private.native_ranking_breakdown_rows where category='men' and edition_revision=1
+    and revision=2 and player_id=2)=(select reviewed_event from private.native_ranking_breakdown_rows
+      where category='men' and edition_revision=1 and revision=3 and player_id=2);
+end $$;
+set role anon;
+do $$declare corrected jsonb; retained jsonb;
+begin
+  corrected:=public.get_public_native_ranking_breakdown('men','9223372036854775807',1);
+  retained:=public.get_public_native_ranking_breakdown('men','2',1);
+  assert corrected->'revision'='3' and jsonb_array_length(corrected->'rows')=2;
+  assert corrected#>>'{rows,1,position}'='8th';
+  assert retained->'revision'='3' and retained->'points'='13' and retained#>>'{rows,0,position}'='4th';
+end $$;
+reset role;
+update public.players set visible=false where id=2;
+set role anon;
+do $$begin
+  assert public.get_public_native_ranking_breakdown('men','2',1) is null;
+  assert public.get_public_native_ranking_breakdown('men','9223372036854775807',1)->'revision'='3';
+end $$;
+reset role;
+update public.players set visible=true where id=2;
+
 set role authenticated;
 select pg_temp.publish_ranking('men','New corrected official national sheet');
 select pg_temp.expect_error('select public.get_admin_native_ranking_breakdown_status(''men'',1)','40001');

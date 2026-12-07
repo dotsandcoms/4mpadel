@@ -55,8 +55,8 @@ export function readRankingBreakdownCsv(csv) {
 
 const methods = {
   status: 'get_admin_native_ranking_breakdown_status',
-  review: 'review_native_ranking_breakdown',
-  publish: 'publish_native_ranking_breakdown',
+  review: 'review_native_ranking_breakdown_update',
+  publish: 'publish_native_ranking_breakdown_update',
 };
 
 function matchesEdition(data, edition) {
@@ -87,6 +87,14 @@ function matchesRows(data, payload) {
   });
 }
 
+function matchesRetainedCounts(data, edition) {
+  return Number.isInteger(data.retainedPlayerCount) && data.retainedPlayerCount >= 0
+    && data.playerCount + data.retainedPlayerCount <= edition.sourceCount
+    && Number.isInteger(data.retainedRowCount) && data.retainedRowCount >= data.retainedPlayerCount
+    && (data.retainedPlayerCount > 0 || data.retainedRowCount === 0)
+    && data.rowCount + data.retainedRowCount <= rowLimit;
+}
+
 export async function requestRankingBreakdown(client, context, action, edition, payload = {}, reviewed = null) {
   await verifyRankingPublicationScope(client, context);
   if (!Object.hasOwn(rankingPublicationLabels, edition.category) || !isoDay(edition.edition) || !Number.isInteger(edition.revision) || edition.revision <= 0) {
@@ -106,9 +114,10 @@ export async function requestRankingBreakdown(client, context, action, edition, 
   if (matchesEdition(data, edition)) {
     if (action === 'status' && hasPublishedTime(data.publishedAt)) return data;
     if (action === 'review' && data.reference === payload.p_reference && typeof data.reviewKey === 'string'
-        && reviewKey.test(data.reviewKey) && matchesRows(data, payload)) return data;
+        && reviewKey.test(data.reviewKey) && matchesRows(data, payload) && matchesRetainedCounts(data, edition)) return data;
     if (action === 'publish' && data.reference === reviewed?.reference && data.revision === reviewed.revision
-        && data.rowCount === reviewed.rowCount && data.playerCount === reviewed.playerCount && hasPublishedTime(data.publishedAt)) return data;
+        && data.rowCount === reviewed.rowCount + reviewed.retainedRowCount
+        && data.playerCount === reviewed.playerCount + reviewed.retainedPlayerCount && hasPublishedTime(data.publishedAt)) return data;
   }
   throw new Error('Could not verify the ranking breakdown returned by 4M.');
 }
