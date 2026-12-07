@@ -4,7 +4,7 @@ import { sampleTournament } from '../../sandbox/tournament-manager/data.js';
 import { generateTournamentSchedule, tournamentFixtures, localTime, localDay, scheduleIssues } from '../../src/utils/tournament/scheduling.js';
 import { generateDivisionDraw } from '../../src/utils/tournament/draws.js';
 import { tournamentWorkflow } from '../../src/utils/tournament/workflow.js';
-import { generateTournamentSchedule as generateAdminSchedule } from '../../src/pages/admin-preview/tournament/utils/tournament/scheduling.js';
+import { generateTournamentSchedule as generateAdminSchedule, scheduleIssues as adminScheduleIssues } from '../../src/pages/admin-preview/tournament/utils/tournament/scheduling.js';
 import { tournamentWorkflow as adminTournamentWorkflow } from '../../src/pages/admin-preview/tournament/utils/tournament/workflow.js';
 
 test('all divisions must be published before auto scheduling', () => {
@@ -70,6 +70,24 @@ test('New Admin drops a pinned reservation when a pairing becomes an automatic a
     assert.deepEqual(rebuilt.assignments[played.id], pins[played.id]);
     assert.deepEqual(rebuilt.assignments[playable.id], pins[playable.id]);
     assert.deepEqual(scheduleIssues({ ...rebuilt, playDays: data.playDays }), []);
+});
+
+test('New Admin checks a precise booking against the saved rest and match duration', () => {
+    const fixtures = [
+        { id: 'first', label: 'Opening match', status: 'scheduled', players: ['shared-player'] },
+        { id: 'second', label: 'Next match', status: 'scheduled', players: ['shared-player'], match_duration_minutes: 45 },
+    ];
+    const playDays = [{ play_date: '2035-01-21', start_time: '08:00', end_time: '20:00', courts_count: 2, is_active: true, minimum_break_minutes: 20 }];
+    const settings = { rest: 10 };
+    const assignments = {
+        first: { court_name: 'Court 1', scheduled_start: '2035-01-21T08:00:00Z', scheduled_end: '2035-01-21T08:45:00Z' },
+        second: { court_name: 'Court 2', scheduled_start: '2035-01-21T09:00:00Z', scheduled_end: '2035-01-21T09:45:00Z' },
+    };
+    assert.match(adminScheduleIssues({ fixtures, assignments, playDays, settings })[0], /insufficient rest/);
+    assignments.second.scheduled_start = '2035-01-21T09:05:00Z';
+    assert.match(adminScheduleIssues({ fixtures, assignments, playDays, settings })[0], /minimum match duration/);
+    assignments.second.scheduled_end = '2035-01-21T09:50:00Z';
+    assert.deepEqual(adminScheduleIssues({ fixtures, assignments, playDays, settings }), []);
 });
 test('inactive divisions do not add matches to scheduling',()=>{
  const d=sampleTournament();d.divisions[2].is_active=false;d.draws[2].status='draft';

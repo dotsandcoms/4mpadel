@@ -667,8 +667,8 @@ before(async () => {
                         generator.matches=args.p_draw.matches.map(match=>({...match,draw_id:'saved-test-draw'}));
                         return {data:'saved-test-draw'};
                     }
-                    if (name==='tm_save_schedule' && window.kind.startsWith('tournament-private-')) {
-                        tournament.schedule={revision:args.p_expected+1, status:'draft', source_fingerprint:args.p_source,
+                    if (name==='tm_save_schedule' && (window.kind.startsWith('tournament-private-') || window.kind === 'tournament-precise-schedule')) {
+                        tournament.schedule={...tournament.schedule, revision:args.p_expected+1, status:'draft', source_fingerprint:args.p_source,
                             assignments:args.p_assignments, settings:args.p_settings};
                         return {data:tournament.schedule};
                     }
@@ -958,6 +958,20 @@ before(async () => {
                 }
                 if (kind.startsWith('tournament-')) {
                     if (kind === 'tournament-draw-layout') tournament.divisions[1].name = 'Ladies Challengers/Advanced(Indicative 2.0–3.5)';
+                    if (kind === 'tournament-precise-schedule' && tournament.matches.length === 1) {
+                        const otherDraw = { ...tournamentDraw, id: 'second-draw', division_id: 52 };
+                        const otherBooking = { court_name: 'Court 2', scheduled_start: '2035-01-22T15:00:00Z', scheduled_end: '2035-01-22T16:00:00Z' };
+                        tournament.divisions[1].is_active = true;
+                        tournament.draws.push(otherDraw);
+                        tournament.matches.push({ ...tournamentMatch, ...otherBooking, id: 'match-tm-2', draw_id: otherDraw.id,
+                            status: 'in_progress', entry_one_id: 'tm-3', entry_two_id: 'tm-4' });
+                        tournament.entries.push({ id: 'tm-3', team_name: 'Third Pair' }, { id: 'tm-4', team_name: 'Fourth Pair' });
+                        tournament.playDays.push({ ...tournament.playDays[0], play_date: '2035-01-22', courts_count: 2 });
+                        const published = { ...tournament.schedule.assignments, 'match-tm-2': otherBooking };
+                        tournament.schedule = { ...tournament.schedule, status: 'published', assignments: published,
+                            published_assignments: published, published_revision: 2 };
+                        window.readPublishedCourtSchedule = () => tournament.schedule.published_assignments;
+                    }
                     if (kind.startsWith('tournament-private-') && !tournament.privateSchedulePlanning) {
                         Object.assign(tournamentDraw,{status:'draft',scoring_rules:{preparation_revision:1}});
                         Object.assign(tournamentMatch,{status:'pending',court_name:null,scheduled_start:null,scheduled_end:null,bracket_position:1});
@@ -972,7 +986,7 @@ before(async () => {
                     });
                     const route = { 'tournament-draw':'?event=11&workspace=draws&division=52', 'tournament-other':'?event=13&workspace=results',
                         'tournament-draw-layout':'?event=11&workspace=draws&division=52',
-                        'tournament-schedule':'?event=11&workspace=schedule', 'tournament-result':'?event=11&workspace=results',
+                        'tournament-schedule':'?event=11&workspace=schedule', 'tournament-precise-schedule':'?event=11&workspace=schedule', 'tournament-result':'?event=11&workspace=results',
                         'tournament-private-schedule':'?event=11&workspace=overview',
                         'tournament-private-stale':'?event=11&workspace=schedule', 'tournament-private-blocked':'?event=11&workspace=schedule' }[kind];
                     return <MemoryRouter initialEntries={['/admin-preview/tournaments'+route]}><TournamentWorkspace client={client} session={session} scopeId="all" /></MemoryRouter>;
@@ -2481,6 +2495,62 @@ test('the original Tournament schedule publishes only the reviewed revision for 
         await clickText(page, 'Publish schedule');
         await page.waitForFunction(() => document.body.textContent.includes('Schedule published to the public court calendar'), { polling: 50 });
         assert.deepEqual(await page.evaluate(() => window.calls.find(call => call[0] === 'tm_publish_schedule')), ['tm_publish_schedule', { p_event: 11, p_expected: 2 }]);
+    } finally { await page.close(); }
+});
+
+test('a scheduled match moves to an exact SAST start and stays private until publication', async () => {
+    const page = await open('tournament-precise-schedule');
+    const field = '[aria-label="Court booking"] form';
+    const choose = async label => {
+        await page.focus('button[aria-label="Find a scheduled match"]');
+        await page.keyboard.press('Enter');
+        const search = 'input[aria-label="Search Find a scheduled match"]';
+        await page.waitForSelector(search, { visible: true });
+        await page.type(search, label);
+        await page.keyboard.press('Enter');
+    };
+    const setTime = value => page.$eval(`${field} input[type="time"]`, (input, value) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, value);
+    const waitText = text => page.waitForFunction(text => document.body.textContent.includes(text), { polling: 50 }, text);
+    const writes = () => page.evaluate(() => window.calls.filter(([name]) => ['tm_save_schedule', 'tm_publish_schedule'].includes(name)));
+    try {
+        await page.setViewport({ width: 375, height: 840 });
+        await page.waitForSelector('button[aria-label="Find a scheduled match"]');
+        await choose('Third Pair');
+        await waitText('This booking is locked because the match has started');
+        assert.equal(await page.$(field), null);
+        await choose('First Pair');
+        assert.equal(await page.$eval(`${field} input[type="time"]`, input => input.value), '14:00');
+        assert.equal(await page.$eval(`${field} select`, select => select.options.length), 2);
+        const original = await page.evaluate(() => window.readPublishedCourtSchedule());
+        await page.select(`${field} select`, '2035-01-22');
+        await page.select(`${field} label:nth-of-type(2) select`, 'Court 2');
+        await setTime('16:45');
+        await clickText(page, 'Move booking in draft');
+        await waitText('court overlap');
+        assert.deepEqual(await writes(), []);
+        assert.equal(await page.$eval('[aria-label="Court booking"] .muted', node => node.textContent.includes('14:00–15:00')), true);
+        await setTime('15:45');
+        await clickText(page, 'Move booking in draft');
+        await waitText('Match moved in the private draft');
+        assert.ok(await page.$('.tm-match-card[aria-label$=" at 15:45"][aria-pressed="true"]'));
+        assert.deepEqual(await writes(), []);
+        await clickText(page, 'Save draft');
+        await waitText('Private changes saved');
+        const [[operation, save]] = await writes();
+        assert.equal(operation, 'tm_save_schedule');
+        assert.equal(save.p_event, 11);
+        assert.equal(save.p_expected, 2);
+        assert.deepEqual(save.p_assignments['match-tm-1'], { court_name: 'Court 2', scheduled_start: '2035-01-22T13:45:00.000Z',
+            scheduled_end: '2035-01-22T14:45:00.000Z', pinned: true });
+        assert.deepEqual(save.p_assignments['match-tm-2'], original['match-tm-2']);
+        assert.deepEqual(await page.evaluate(() => window.readPublishedCourtSchedule()), original);
+        page.once('dialog', dialog => dialog.accept());
+        await clickText(page, 'Publish schedule');
+        await waitText('Schedule published to the public court calendar');
+        assert.deepEqual((await writes()).at(-1), ['tm_publish_schedule', { p_event: 11, p_expected: 3 }]);
     } finally { await page.close(); }
 });
 
