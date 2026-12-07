@@ -182,7 +182,12 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
   }
   return <div className="pp-workspace"><header className="pp-heading"><div><p className="ap-eyebrow">Network / Players</p><h1>Players</h1><p>Membership, profiles and the events that connect them.</p></div><div className="pp-actions"><button className="ap-secondary" disabled={!data || loading || exporting} onClick={exportPlayers}><Download size={16} />{exporting ? 'Exporting…' : 'Export Excel'}</button>{canManageAccounts && <button className="ap-primary" disabled={!sessionId} onClick={() => setAction({ name: 'Add player' })}>Add player</button>}</div></header>
 
-    <nav className="pp-tabs" aria-label="Players module sections">{[['dashboard', 'Dashboard'], ['directory', 'Player directory']].map(([id, label]) => <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ view: id, p: '' })}>{label}</button>)}{canManageLicences && <Link to="/admin-preview/licenses">Licences & membership</Link>}</nav>
+    <nav className="pp-tabs pp-workspace-tabs" aria-label="Players module sections">
+      {[['dashboard', 'Dashboard'], ['directory', 'Player directory']].map(([id, label]) => (
+        <button type="button" key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ view: id, p: '' })}>{label}</button>
+      ))}
+      {canManageLicences && <Link to="/admin-preview/licenses">Licences & membership</Link>}
+    </nav>
     {!sessionId ? <section className="ap-section pp-gate"><LockKeyhole size={32} /><h2>Sign in to read the full Players module</h2><p>Private profiles, licences and payments use your existing admin permissions. This preview does not replace protected records with sample data.</p><a href="/admin" target="_blank" rel="noreferrer" className="ap-primary">Open local admin sign-in <ExternalLink size={16} /></a><p>After signing in, return here. The module loads automatically.</p></section> : loading ? <section className="ap-section"><RecordLoading label="Loading player records…" detail="Reading accessible profiles and linked licence records. The directory will appear when loading is complete."/></section> : error ? <section className="ap-section pp-gate" role="alert"><h2>Players could not be loaded</h2><p>{error}</p><button className="ap-primary" onClick={reload}>Try again</button></section> : <>
       <div className="pp-load-status"><span>{players.length.toLocaleString()} accessible profiles · {dateLabel(new Date())}</span><button className="ap-text-button" onClick={reload}><RefreshCw size={14} />Refresh players</button></div>
       {data?.warnings.map(w => <div className="pp-notice" key={w}>{w}</div>)}

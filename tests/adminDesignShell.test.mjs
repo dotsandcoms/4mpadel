@@ -640,6 +640,44 @@ test('the Bronze switch stays on when returning from an event in the same scope'
   assert.equal(await page.$eval(bronzeSwitch, input => input.checked), false);
 });
 
+test('Players navigation keeps the Licences link readable and within the desktop and phone layouts', async t => {
+  const page = await open(t, '/admin-preview/players');
+  const nav = 'nav[aria-label="Players module sections"]';
+  await page.waitForSelector(`${nav} a`);
+
+  for (const width of [1280, 390, 320]) {
+    await page.setViewport({ width, height: 850 });
+    const layout = await page.$eval(nav, node => {
+      const luminance = color => {
+        const channels = color.match(/[\d.]+/g).slice(0, 3).map(channel => Number(channel) / 255);
+        const linear = channels.map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+        return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+      };
+      const linkColor = getComputedStyle(node.querySelector('a')).color;
+      const foreground = luminance(linkColor);
+      const background = luminance(getComputedStyle(node.closest('.ap-root')).backgroundColor);
+      const bounds = node.getBoundingClientRect();
+      const items = Array.from(node.children, item => {
+        const box = item.getBoundingClientRect();
+        return { label: item.textContent, left: box.left, right: box.right, top: box.top, height: box.height,
+          textFits: item.scrollWidth <= item.clientWidth + 1 };
+      });
+      return { contrast: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
+        matchesDirectory: linkColor === getComputedStyle(node.querySelector('button:last-of-type')).color,
+        fits: node.scrollWidth <= node.clientWidth + 1 && items.every(item => item.left >= bounds.left && item.right <= bounds.right + 1), items };
+    });
+    assert.ok(layout.contrast >= 4.5, `Licence link contrast at ${width}px: ${layout.contrast}`);
+    assert.equal(layout.matchesDirectory, true, `Licence link matches the other unselected link at ${width}px`);
+    assert.equal(layout.fits, true, `Navigation fits at ${width}px`);
+    assert.deepEqual(layout.items.map(item => item.label), ['Dashboard', 'Player directory', 'Licences & membership']);
+    assert.ok(layout.items.every(item => item.textFits && item.height >= 44 && item.top === layout.items[0].top), `Aligned, unclipped tabs at ${width}px`);
+  }
+
+  await page.focus(`${nav} a`);
+  await page.keyboard.press('Enter');
+  await route(page, '/admin-preview/licenses');
+});
+
 test('verified platform permission reaches the Players page and its account controls', async t => {
   const page = await open(t, '/admin-preview/players?player=12');
   await page.waitForSelector('dialog[open][aria-label="Player record"]');
