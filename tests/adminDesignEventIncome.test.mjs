@@ -10,7 +10,7 @@ const actor={id:'60000000-0000-0000-0000-000000000001',email:'operator@example.i
 const payout=mode==='payout';
 const legacy=mode.startsWith('legacy');
 const unlinked=mode.startsWith('unlinked');
-const organisation=mode==='org'||mode==='legacy-org';
+const organisation=['org','legacy-org','checkout-org'].includes(mode);
 const savedRequest={id:'request-payout',request_id:'completed-request',amount:10,paid_at:'2026-08-01',note:'Completed 4M payout request'};
 const event={id:73,event_name:'Synthetic tournament',is_manual:true,organisation_id:unlinked?null:'fixture-org',club_id:null,
   start_date:'2026-08-01',end_date:'2026-08-01',organiser_name:'Fixture organiser',entry_fee:600,
@@ -33,6 +33,17 @@ const extraPayment=(id, fields)=>({...payment,id:'pay-'+id,reference:'MANUAL-ADM
   metadata:{...payment.metadata,registration_id:id,...fields}});
 const data={events:[event],registrations:[entry],payments:[payment],divisions:[{id:'open',event_id:73,name:'Open',entry_fee:600}],licenses:[]};
 const refunds=[];
+if (mode.startsWith('checkout')) {
+  const checkout=(id,status,amount,ageMs,is_test=false)=>({
+    ...payment,id,reference:'CHECKOUT-'+id,status,amount,is_test,payment_method:'paystack',metadata:{},
+    created_at:new Date(Date.now()-ageMs).toISOString(),
+  });
+  data.payments.push(checkout('active','processing',250.5,1000),checkout('older','processing',75,3600001),
+    checkout('future','processing',900,-60000),
+    checkout('abandoned-first','abandoned',100,90000000),checkout('abandoned-second','abandoned',200,91000000),
+    checkout('pending','pending',50,1000),checkout('test','abandoned',2000,91000000,true));
+  if (mode==='checkout-wrong-event') data.payments[1].event_id = 74;
+}
 if (mode==='legacy-refund') refunds.push({id:'refund-legacy',payment_id:payment.id,event_registration_id:entry.id,
   paystack_reference:payment.reference,status:'pending',amount:50,metadata:{cover_type:'entry'}});
 if(payout){
@@ -95,7 +106,7 @@ before(async () => {
             import { createRoot } from 'react-dom/client';
             import EventIncomeStatement from './src/pages/admin-preview/EventIncomeStatement.jsx';
             import { client } from 'statement-fixture';
-            const scopeId=['org','legacy-org'].includes(window.fixture.mode)?'org:fixture-org':window.fixture.mode==='foreign'?'org:other-org':'all';
+            const scopeId=['org','legacy-org','checkout-org'].includes(window.fixture.mode)?'org:fixture-org':window.fixture.mode==='foreign'?'org:other-org':'all';
             createRoot(document.getElementById('root')).render(<EventIncomeStatement eventId={73} client={client}
               session={{user:{id:'60000000-0000-0000-0000-000000000001'}}} scopeId={scopeId} canManagePayments
               onRequestPayout={()=>{ window.fixture.payoutClicks++; }}
@@ -175,6 +186,33 @@ test('organisation owners get only their own consolidated event report', async (
     await withPage('foreign', async page => {
         await text(page,'Income statement unavailable');
         assert.equal((await desk(page)).calls.some(([name])=>name==='event_finance_overview_source'),false);
+    });
+});
+test('event finance shows recent and abandoned live checkouts outside settlement', async () => {
+    const currency = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
+    for (const mode of ['checkout', 'checkout-org']) {
+        await withPage(mode, async page => {
+            const activity = 'section[aria-label="Checkout activity"]';
+            await page.waitForSelector(activity);
+            assert.deepEqual(await page.$$eval(`${activity} dl > div`, rows => rows.map(row =>
+                [row.querySelector('dt').textContent, row.querySelector('dd').textContent])), [
+                ['1 active checkout started in the past hour', currency.format(250.5)],
+                ['2 abandoned checkouts', currency.format(300)],
+            ]);
+            assert.equal(await page.$eval('dl[aria-label="Payout calculation"] dd', value => value.textContent), currency.format(0));
+            assert.deepEqual((await desk(page)).calls.filter(([name]) => name === 'event_finance_overview_source'), [
+                ['event_finance_overview_source', { p_event_ids: [73] }],
+            ]);
+            assert.equal((await desk(page)).calls.some(([name]) => name === 'update'), false);
+            await page.evaluate(() => { window.fixture.inactive = true; });
+            await click(page, 'Refresh statement');
+            await text(page, 'Income statement unavailable');
+            assert.equal(await page.$(activity), null);
+        });
+    }
+    await withPage('checkout-wrong-event', async page => {
+        await text(page, 'Current event finance records could not be verified.');
+        assert.equal(await page.$('section[aria-label="Checkout activity"]'), null);
     });
 });
 test('the payout calculation excludes outstanding and complimentary entries and agrees with both workbooks', async () => {

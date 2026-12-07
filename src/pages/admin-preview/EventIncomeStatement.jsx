@@ -5,7 +5,7 @@ import EventInterimPayoutDialog from './EventInterimPayoutDialog.jsx';
 import EventReceiptRecipientDialog from './EventReceiptRecipientDialog.jsx';
 import { reviewableEventReceipts } from './eventReceiptRecipient.js';
 import { canRemoveRecordedPayout } from './payoutOperations.js';
-import { buildEventIncomeLines } from '../../utils/eventIncomeStatement.js';
+import { buildEventIncomeLines, summarizeEventCheckouts } from '../../utils/eventIncomeStatement.js';
 import { ENTRY_COMMISSION_RATE } from '../../utils/registrationFinance.js';
 
 const money = value => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(value);
@@ -72,6 +72,7 @@ export default function EventIncomeStatement({
     };
 
     const statement = useMemo(() => data ? buildEventIncomeLines({ ...data, reportStats: data.settlement }) : [], [data]);
+    const checkouts = useMemo(() => data ? summarizeEventCheckouts(data.payments.filter(payment => payment.is_test !== true)) : null, [data]);
     const canCorrectReceipts = Boolean(data?.platform && canManagePayments && scopeId === 'all');
     const canRecordInterim = canCorrectReceipts && data.event.is_manual === true && data.event.organisation_id === null
         && (data.event.organiser_interim_payments === null || Array.isArray(data.event.organiser_interim_payments));
@@ -142,6 +143,19 @@ export default function EventIncomeStatement({
                 <div><dt>Unused credit held by 4M</dt><dd>{money(settlement.unallocatedCredit4M)}</dd></div>
             </dl>
         </section>
+        {(checkouts.activeCheckoutCount > 0 || checkouts.abandonedCheckoutCount > 0) && <section className="ap-section ap-settlement" aria-label="Checkout activity">
+            <div className="ap-section-heading"><h2>Checkout activity</h2><p>Attempted amounts are excluded from settlement.</p></div>
+            <dl className="ap-finance-breakdown">
+                {checkouts.activeCheckoutCount > 0 && <div>
+                    <dt>{checkouts.activeCheckoutCount} active {checkouts.activeCheckoutCount === 1 ? 'checkout' : 'checkouts'} started in the past hour</dt>
+                    <dd>{money(checkouts.activeCheckoutTotal)}</dd>
+                </div>}
+                {checkouts.abandonedCheckoutCount > 0 && <div>
+                    <dt>{checkouts.abandonedCheckoutCount} abandoned {checkouts.abandonedCheckoutCount === 1 ? 'checkout' : 'checkouts'}</dt>
+                    <dd>{money(checkouts.abandonedCheckoutTotal)}</dd>
+                </div>}
+            </dl>
+        </section>}
         <section className="ap-section fo-breakdown">
             <div className="ap-section-heading"><h2>Payment ledger</h2><label className="ap-filter-search">
                 <span className="ap-visually-hidden">Search payment ledger</span><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="Search payments, refunds and adjustments…" />

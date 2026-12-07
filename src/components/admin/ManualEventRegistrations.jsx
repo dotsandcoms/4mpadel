@@ -44,7 +44,7 @@ import { downloadEventFinanceWorkbook } from '../../utils/eventFinanceExport';
 import { ENTRY_COMMISSION_RATE } from '../../utils/registrationFinance';
 import {
     buildEventIncomeLines, buildEventIncomeWorkbookPayload, formatEventIncomePaymentStatus, getEventIncomePaymentDetails,
-    labelPaymentMethod, resolveEventIncomePayer,
+    labelPaymentMethod, resolveEventIncomePayer, summarizeEventCheckouts,
 } from '../../utils/eventIncomeStatement';
 import { useAdminPermissions } from '../../hooks/useAdminPermissions';
 import { organisationBanking, formatBankingDestination } from '../../utils/organisationBanking';
@@ -120,7 +120,6 @@ const PLATFORM_COMMISSION_RATE = ENTRY_COMMISSION_RATE;
 const PAYOUT_ADMIN_EMAIL = 'markstillerman@gmail.com';
 
 const ABANDONED_CHECKOUT_AFTER_MS = 24 * 60 * 60 * 1000;
-const ACTIVE_CHECKOUT_WINDOW_MS = 60 * 60 * 1000;
 
 const buildPlayersByEmail = buildPlayersByEmailMap;
 
@@ -633,23 +632,12 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         const paid = active.filter((r) => registrationCountsAsPaid(r, refundByReg, payments)).length;
         const pending = active.length - paid;
         const revenue = payments.filter((p) => p.status === 'success').reduce((s, p) => s + Number(p.amount || 0), 0);
-        const now = Date.now();
-        const activeCheckouts = payments.filter((p) => {
-            if (p.status !== 'processing') return false;
-            return now - new Date(p.created_at).getTime() <= ACTIVE_CHECKOUT_WINDOW_MS;
-        });
-        const activeCheckoutTotal = activeCheckouts.reduce((s, p) => s + Number(p.amount || 0), 0);
-        const abandonedCheckouts = payments.filter((p) => p.status === 'abandoned');
-        const abandonedCheckoutTotal = abandonedCheckouts.reduce((s, p) => s + Number(p.amount || 0), 0);
         return {
             total: active.length,
             paid,
             pending,
             revenue,
-            activeCheckoutTotal,
-            activeCheckoutCount: activeCheckouts.length,
-            abandonedCheckoutTotal,
-            abandonedCheckoutCount: abandonedCheckouts.length,
+            ...summarizeEventCheckouts(payments),
             withdrawn: registrations.filter((r) => isWithdrawnRegistration(r)).length,
         };
     }, [registrations, payments, refundByReg, divisions]);

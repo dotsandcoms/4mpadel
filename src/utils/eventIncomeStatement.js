@@ -10,6 +10,29 @@ import {
 import { ENTRY_COMMISSION_RATE, registrationFinanceAmounts } from './registrationFinance.js';
 
 const successPaymentsOnly = payments => payments.filter(payment => payment.status === 'success');
+const ACTIVE_CHECKOUT_WINDOW_MS = 60 * 60 * 1000;
+
+export function summarizeEventCheckouts(payments, now = Date.now()) {
+    let activeCheckoutCount = 0;
+    let activeCheckoutTotal = 0;
+    let abandonedCheckoutCount = 0;
+    let abandonedCheckoutTotal = 0;
+
+    for (const payment of payments) {
+        if (payment.status === 'abandoned') {
+            abandonedCheckoutCount += 1;
+            abandonedCheckoutTotal += Number(payment.amount || 0);
+        } else if (payment.status === 'processing') {
+            const age = now - Date.parse(payment.created_at);
+            if (age >= 0 && age <= ACTIVE_CHECKOUT_WINDOW_MS) {
+                activeCheckoutCount += 1;
+                activeCheckoutTotal += Number(payment.amount || 0);
+            }
+        }
+    }
+
+    return { activeCheckoutCount, activeCheckoutTotal, abandonedCheckoutCount, abandonedCheckoutTotal };
+}
 
 const PAYMENT_METHOD_LABELS = {
     paystack: 'Paystack',
