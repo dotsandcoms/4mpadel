@@ -8,7 +8,7 @@ select pg_temp.expect(jsonb_array_length(public.messaging_admin_inbox('{"query":
 select pg_temp.expect(jsonb_array_length(public.messaging_admin_inbox('{"status":"waiting"}')->'rows')>=1,'waiting filter includes outstanding invitations');
 select pg_temp.expect(jsonb_array_length(public.messaging_admin_inbox('{"status":"unread"}')->'rows')=0,'unread filter excludes outgoing invitations');
 select pg_temp.login(9,'aal1');
-select pg_temp.reject($q$select public.messaging_admin_inbox()$q$,'two-factor');
+select pg_temp.expect(jsonb_array_length(public.messaging_admin_inbox()->'rows')=3,'organisation opens its own official inbox without MFA');
 select pg_temp.login(10,'aal2');
 select pg_temp.expect(jsonb_array_length(public.messaging_admin_inbox()->'rows')=0,'another organisation cannot browse conversations');
 select pg_temp.reject($q$select public.messaging_admin_inbox('{"scope":"org:30000000-0000-0000-0000-000000000001"}')$q$,'access denied');

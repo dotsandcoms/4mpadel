@@ -1,6 +1,6 @@
 # Authenticator setup, backups and recovery
 
-Open [Admin → Security](https://4mpadel.co.za/admin?tab=security) while signed in with the account whose authenticator you want to manage. Each login email has its own connections. The same connection protects banking, event messages and help requests.
+Open [Admin → Security](https://4mpadel.co.za/admin?tab=security) while signed in with the account whose authenticator you want to manage. Each login email has its own connections. The same connection protects banking and account security. Messaging and Help Requests use the signed-in account’s permissions.
 
 ## First setup and backups
 
@@ -20,7 +20,7 @@ A Super Admin with a working authenticator can use **Help another administrator 
 2. Find the affected administrator or event organiser by their exact login email.
 3. Select the lost connections, verify the person’s identity directly outside the request, and record how that identity was checked.
 4. Review the email, selected connections and sign-out consequence, then confirm the reset.
-5. The affected person signs in again and enrolls a new authenticator before accessing protected messages, help or banking.
+5. The affected person signs in again and enrolls a new authenticator before accessing protected banking actions.
 
 Supabase’s Admin MFA deletion API signs the affected user out of their active sessions when deleting a verified connection. The reset preserves their permissions and does not return an old QR or secret. An administrator cannot use this assisted route to reset their own account; they use their own Security controls or ask another verified Super Admin.
 
@@ -38,7 +38,7 @@ Retries reuse the same request UUID. An existing processing or completed request
 
 ## Verification and rollout
 
-- Browser/component checks: `node --test tests/accountSecurity.test.mjs tests/messagingAuthenticator.test.mjs tests/messagingAccountSwitch.test.mjs`.
+- Browser/component checks: `node --test tests/accountSecurity.test.mjs tests/messagingAuthenticator.test.mjs tests/helpRequestPagination.test.mjs`.
 - Endpoint boundary checks: `node --test tests/authenticatorRecoveryHandler.test.mjs`.
 - Isolated PostgreSQL and empty-database grant verification: `node scripts/test-authenticator-recovery-db.mjs`.
 - Migration inventory: `npm run test:data-api`.

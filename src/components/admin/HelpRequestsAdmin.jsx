@@ -1,42 +1,39 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import { helpRequestApi, helpStatusText, helpTopicText } from '../../utils/helpRequests';
-import MessagingAuthenticator from './MessagingAuthenticator';
-import { emptyMessagingAuthenticator, resolveMessagingAuthenticator } from '../../utils/messagingAuthenticator';
 
 const button = 'min-h-[52px] rounded-lg border border-[#465155] px-4 py-3 text-sm font-medium transition-colors hover:bg-[#303A3D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B9D8C7] disabled:cursor-not-allowed disabled:opacity-40';
 const field = 'w-full rounded-lg border border-[#465155] bg-[#20272A] p-3 text-[#F0F3F2] placeholder:text-[#A6B1B4] focus:outline-none focus:ring-2 focus:ring-[#B9D8C7]';
 const eventTitleColor = 'text-[#B9D8C7]';
 const helpTypeColor = 'text-[#D5BDE8]';
 export default function HelpRequestsAdmin({ unread = 0, revision = 0, initialTicket = null, onChange = () => {} }) {
-    const [auth, setAuth] = useState({ ready: false, verified: false, email: '', ...emptyMessagingAuthenticator() }), [code, setCode] = useState('');
+    const [signedIn, setSignedIn] = useState(false);
     const [rows, setRows] = useState([]), [next, setNext] = useState(null), [status, setStatus] = useState(''), [team, setTeam] = useState(''), [query, setQuery] = useState('');
     const [thread, setThread] = useState(null), [body, setBody] = useState(''), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
-    useEffect(() => { if (auth.verified) setBusy(false); }, [auth.verified]);
     const [cursors, setCursors] = useState([null]);
     const cursor = cursors.at(-1);
     const pendingTicket = useRef(initialTicket);
     const alive = useRef(true), generation = useRef(0), readGeneration = useRef(0), fetching = useRef(false), sending = useRef(false), owner = useRef(null), retry = useRef(null);
-    const clear = useCallback((keepEnrollment = false) => { generation.current++; readGeneration.current++; setRows([]); setNext(null); setCursors([null]); setThread(null); setBody(''); setCode(''); setError(''); setBusy(false); setLoading(false); fetching.current = false; sending.current = false; retry.current = null; setAuth(previous => keepEnrollment && previous.secret ? { ...previous, ready: false, verified: false } : { ready: false, verified: false, email: '', ...emptyMessagingAuthenticator() }); }, []);
+    const clear = useCallback(() => { generation.current++; readGeneration.current++; setRows([]); setNext(null); setCursors([null]); setThread(null); setBody(''); setError(''); setBusy(false); setLoading(false); fetching.current = false; sending.current = false; retry.current = null; setSignedIn(false); }, []);
     const authenticate = useCallback(async () => {
         const version = generation.current;
         try {
-            const [session, assurance, factors] = await Promise.all([supabase.auth.getSession(), supabase.auth.mfa.getAuthenticatorAssuranceLevel(), supabase.auth.mfa.listFactors()]);
-            if (session.error || assurance.error || factors.error) throw new Error('Could not check your authenticator. Try again.');
+            const { data, error: issue } = await supabase.auth.getSession();
+            if (issue) throw new Error('Could not check your sign-in. Try again.');
             if (!alive.current || version !== generation.current || document.hidden) return;
-            setAuth(previous => ({ ...previous, ...resolveMessagingAuthenticator(factors.data, previous), ready: true, verified: assurance.data.currentLevel === 'aal2', email: session.data.session?.user.email || '' }));
+            setSignedIn(Boolean(data.session?.user));
         } catch (e) { if (alive.current && version === generation.current) setError(e.message); }
     }, []);
     useEffect(() => {
         alive.current = true;
         const { data } = supabase.auth.onAuthStateChange((_event, session) => { if (owner.current !== session?.user.id) { owner.current = session?.user.id; clear(); } setTimeout(() => { if (alive.current) void authenticate(); }, 0); });
         void authenticate();
-        const visibility = () => { if (document.hidden) clear(true); else void authenticate(); };
+        const visibility = () => { if (document.hidden) clear(); else void authenticate(); };
         document.addEventListener('visibilitychange', visibility);
         return () => { alive.current = false; generation.current++; readGeneration.current++; data.subscription.unsubscribe(); document.removeEventListener('visibilitychange', visibility); };
     }, [authenticate, clear]);
     const load = useCallback(async () => {
-        if (!auth.verified || document.hidden || fetching.current) return;
+        if (!signedIn || document.hidden || fetching.current) return;
         fetching.current = true; setLoading(true); const version = generation.current;
         try {
             const page = await helpRequestApi('list', { staff: true, status, team, query, ...(cursor || {}) });
@@ -44,24 +41,24 @@ export default function HelpRequestsAdmin({ unread = 0, revision = 0, initialTic
             setRows(page.rows); setNext(page.next); setError('');
         } catch (e) { if (alive.current && version === generation.current) setError(e.message); }
         finally { if (alive.current && version === generation.current) { fetching.current = false; setLoading(false); } }
-    }, [auth.verified, status, team, query, cursor]);
+    }, [signedIn, status, team, query, cursor]);
     useEffect(() => {
         generation.current++; fetching.current = false; setRows([]); setNext(null);
-        if (!auth.verified) return;
+        if (!signedIn) return;
         const timer = setTimeout(() => void load(), query.trim() ? 250 : 0);
         const refresh = setInterval(() => void load(), 30000);
         return () => { clearTimeout(timer); clearInterval(refresh); generation.current++; };
-    }, [load, auth.verified, query]);
+    }, [load, signedIn, query]);
     const open = async id => {
         const version = ++readGeneration.current; sending.current = false; setBusy(false); setThread(null); setBody(''); retry.current = null; setError('');
         try { const page = await helpRequestApi('read', { id }); if (alive.current && version === readGeneration.current) { setThread(page); const latest = page.messages.at(-1); if (latest) { await helpRequestApi('mark_read', { id, messageId: latest.id }); if (alive.current && version === readGeneration.current) { onChange(); void load(); } } } }
         catch (e) { if (alive.current && version === readGeneration.current) setError(e.message); }
     };
     useEffect(() => {
-        if (auth.verified && pendingTicket.current) {
+        if (signedIn && pendingTicket.current) {
             const id = pendingTicket.current; pendingTicket.current = null; void open(id);
         }
-    }, [auth.verified]);
+    }, [signedIn]);
     const act = async (action, data = {}) => {
         if (!thread || sending.current) return;
         if (thread.request.status === 'resolved' && ['reply', 'escalate'].includes(action)) { setError('This request is resolved. Reopen it before sending a message.'); return; }
@@ -75,20 +72,8 @@ export default function HelpRequestsAdmin({ unread = 0, revision = 0, initialTic
         } catch (e) { if (alive.current && version === readGeneration.current) setError(e.message); }
         finally { if (alive.current && version === readGeneration.current) { sending.current = false; setBusy(false); } }
     };
-    const setup = async () => {
-        setBusy(true); const version = generation.current;
-        try { const result = await supabase.auth.mfa.enroll({ factorType: 'totp', issuer: '4M Padel', friendlyName: `4M help ${Date.now()}` }); if (result.error) throw result.error; if (alive.current && version === generation.current) setAuth(previous => ({ ...previous, factor: result.data.id, secret: result.data.totp.secret, qrCode: result.data.totp.qr_code })); }
-        catch { if (alive.current && version === generation.current) setError('Authenticator setup could not finish. Please try again.'); }
-        finally { if (alive.current && version === generation.current) setBusy(false); }
-    };
-    const verify = async () => {
-        setBusy(true); const version = generation.current;
-        try { const result = await supabase.auth.mfa.challengeAndVerify({ factorId: auth.factor, code: code.trim() }); if (result.error) throw result.error; if (alive.current && version === generation.current) { setCode(''); setAuth(previous => ({ ...previous, secret: '', qrCode: '', verified: true })); } }
-        catch { if (alive.current && version === generation.current) setError('The code could not be verified. Check the latest code for this account.'); }
-        finally { if (alive.current && version === generation.current) setBusy(false); }
-    };
     useEffect(() => {
-        if (!thread?.request.id || !auth.verified) return;
+        if (!thread?.request.id || !signedIn) return;
         const id = thread.request.id, version = readGeneration.current;
         const timer = setInterval(async () => {
             if (document.hidden || sending.current) return;
@@ -96,9 +81,9 @@ export default function HelpRequestsAdmin({ unread = 0, revision = 0, initialTic
             catch (e) { if (alive.current && version === readGeneration.current) setError(e.message); }
         },30000);
         return () => clearInterval(timer);
-    },[thread?.request.id, auth.verified]);
+    },[thread?.request.id, signedIn]);
     useEffect(() => {
-        if (!auth.verified || sending.current) return;
+        if (!signedIn || sending.current) return;
         void load();
         if (!thread?.request.id) return;
         const id = thread.request.id, version = readGeneration.current;
@@ -119,9 +104,9 @@ export default function HelpRequestsAdmin({ unread = 0, revision = 0, initialTic
     const statusClass = value => value === 'resolved' ? 'bg-[#23342D] text-[#B9D8C7]' : value === 'waiting_on_player' ? 'bg-[#393124] text-[#E3CEA6]' : 'bg-[#27323B] text-[#C1D7E8]';
     const statusBadge = value => <span className={`inline-flex rounded-md px-2 py-1 text-xs font-medium ${statusClass(value)}`}>{helpStatusText[value]}</span>;
     return <section className="rounded-2xl border border-[#303638] bg-[#15191B] p-5 text-[#F0F3F2] sm:p-6 space-y-6">
-        <header className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="text-2xl font-medium">Help requests{unread > 0 && <span className="ml-3 text-base text-[#B9D8C7]">({unread} unread)</span>}</h2><p className="mt-2 text-sm leading-6 text-[#B7C0C2]">Player enquiries for your events and the 4M team</p></div><button className={button} onClick={() => auth.verified ? void load() : void authenticate()} disabled={loading}>Refresh</button></header>
+        <header className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="text-2xl font-medium">Help requests{unread > 0 && <span className="ml-3 text-base text-[#B9D8C7]">({unread} unread)</span>}</h2><p className="mt-2 text-sm leading-6 text-[#B7C0C2]">Player enquiries for your events and the 4M team</p></div><button className={button} onClick={() => signedIn ? void load() : void authenticate()} disabled={loading}>Refresh</button></header>
         {error && <p role="alert" className="rounded-lg border border-red-400/30 bg-red-400/10 p-4 text-sm text-red-200">{error}</p>}
-        {!auth.ready ? <p className="text-sm text-[#B7C0C2]">Checking your account…</p> : !auth.verified ? <MessagingAuthenticator accountEmail={auth.email} factor={auth.factor} factors={auth.factors} secret={auth.secret} qrCode={auth.qrCode} code={code} busy={busy} onSetup={setup} onFactorChange={factor => { setAuth(previous => ({ ...previous, factor })); setCode(''); setError(''); }} onCode={setCode} onVerify={verify} buttonClass={button} fieldClass={field} /> : thread ? <>
+        {!signedIn ? <p className="text-sm text-[#B7C0C2]">Checking your sign-in…</p> : thread ? <>
             <button type="button" className={`${button} inline-flex items-center gap-2`} onClick={back}><span aria-hidden="true">←</span> All requests</button>
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#343B3E] pb-5"><div><p className="font-mono text-sm text-[#B7C0C2]">{thread.request.reference}</p><h3 className={`mt-2 text-xl font-medium ${thread.request.eventName ? eventTitleColor : helpTypeColor}`}>{thread.request.eventName || helpTopicText[thread.request.topic]}</h3><p className={`mt-2 text-sm ${helpTypeColor}`}>{helpTopicText[thread.request.topic]}</p></div>{statusBadge(thread.request.status)}</div>
             <dl className="grid gap-5 text-sm sm:grid-cols-3">
