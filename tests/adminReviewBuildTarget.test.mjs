@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { adminReviewTarget } from '../scripts/build-admin-review.mjs';
+
+const liveProject = 'uzglrpbixubfijvjbtgz';
+const rehearsalProject = 'isolatedrehearsal001';
+const publicKey = 'sb_publishable_fictional_rehearsal_browser_key';
+const rehearsalArgs = ['--rehearsal', rehearsalProject];
+const url = project => `https://${project}.supabase.co`;
+const env = (project, key = publicKey) => ({ VITE_SUPABASE_URL: url(project), VITE_SUPABASE_ANON_KEY: key });
+const legacyKey = (project, role = 'anon') => [
+  Buffer.from(JSON.stringify({ alg: 'HS256' })).toString('base64url'),
+  Buffer.from(JSON.stringify({ ref: project, role })).toString('base64url'),
+  'fictional-signature',
+].join('.');
+
+test('the default Admin review build requires the existing live project', () => {
+  assert.deepEqual(adminReviewTarget([], env(liveProject)), { rehearsal: false, url: url(liveProject), key: publicKey });
+  assert.throws(() => adminReviewTarget([], env(rehearsalProject)), /existing 4M Supabase project/);
+});
+
+test('rehearsal needs an explicit isolated reference and an exact Supabase URL', () => {
+  assert.deepEqual(adminReviewTarget(rehearsalArgs, env(rehearsalProject)),
+    { rehearsal: true, url: url(rehearsalProject), key: publicKey });
+  assert.throws(() => adminReviewTarget(['--rehearsal'], env(rehearsalProject)), /isolated Supabase project reference/);
+  assert.throws(() => adminReviewTarget(['--unknown', rehearsalProject], env(rehearsalProject)), /isolated Supabase project reference/);
+  assert.throws(() => adminReviewTarget(['--rehearsal', liveProject], env(liveProject)), /isolated Supabase project reference/);
+  assert.throws(() => adminReviewTarget(rehearsalArgs, env(liveProject)), /exactly match/);
+  assert.throws(() => adminReviewTarget(rehearsalArgs, { ...env(rehearsalProject), VITE_SUPABASE_URL: `${url(rehearsalProject)}/rest/v1` }), /exactly match/);
+});
+
+test('both Admin build targets accept only public keys and reject mismatched legacy projects', () => {
+  const anonKey = legacyKey(rehearsalProject);
+  assert.equal(adminReviewTarget(rehearsalArgs, { VITE_SUPABASE_URL: url(rehearsalProject), VITE_SUPABASE_KEY: anonKey }).key, anonKey);
+  for (const [args, project, otherProject] of [[[], liveProject, rehearsalProject], [rehearsalArgs, rehearsalProject, liveProject]]) {
+    for (const invalid of [legacyKey(otherProject), legacyKey(project, 'service_role'), 'sb_secret_fictional_privileged_key', 'sb_publishable_no whitespace', 'invalid']) {
+      assert.throws(() => adminReviewTarget(args, env(project, invalid)), /public anon or publishable/);
+    }
+  }
+});

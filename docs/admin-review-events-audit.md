@@ -374,6 +374,14 @@ SAPA's 15 October programme names 4M as the system for 2027 tournament registrat
 
 The 4 December read-only comparison covered 140 migration files on the tournament branch at `5ac3e1b2` across both Supabase directories. Supabase recorded 17 under different versions with identical SQL. The remaining 123 had no matching version, name or stored SQL digest in the hosted ledger. Use the already recorded versions when preparing release groups. Recheck the live schema against each group before applying changes, including migrations added after that comparison.
 
+### First hosted tournament rehearsal
+
+The hosted Growthpoint SA Nationals 2026 Open Draws workspace was inspected on 7 December. It showed four divisions with 201 registrations and a saved draft for the selected division. Its **Live database** banner identifies the connection to current Admin records. Use the Growthpoint division sizes as the reference and seed fictional entrants in an approved isolated project for the write rehearsal.
+
+Prepare deployment groups in dependency order. Reconcile the project's native draw schema, licence checks, roles and September Tournament Manager functions first. Then verify the exact-event draw, booking, score and finalisation RPCs. Follow with the ranking edition used to seed the draw, the awards ledger, the ranking edition confirmation and the public ranking and player reads. Review the official points policy and historical award identity evidence separately before selecting any real award source.
+
+The acceptance run starts from a fresh fictional event and steps through entries, seeding, draws, publication, court scheduling, results, division finalisation and the points review. Verify authorised event staff, denied foreign staff, and signed-out public visibility. Confirm the result and award totals from independent readback across Admin, web and app. The ranking edition confirmation replaces the category's current edition, so the write rehearsal belongs to the isolated project throughout. Use the fixture in `tests/tournament/integration.sql` as the local comparison for 113 bookings, 113 matches and 94 Major awards.
+
 | Area | Remaining work |
 | --- | --- |
 | Draws and timetable | Verify saved knockout swaps, organisation timetable scheduling across formats, organiser scoring, group progression and plate controls against the released RPC versions. |

@@ -9,8 +9,12 @@ import { verifyHostedReviewAccess } from './pages/admin-preview/hostedReviewAcce
 import './HostedAdminReview.css';
 
 const CURRENT_ADMIN = `${FOURM_PUBLIC_ORIGIN}/admin`;
+const rehearsal = import.meta.env.VITE_ADMIN_REHEARSAL === true;
 
 function ReviewNotice() {
+  if (rehearsal) return <aside className="hosted-review-notice" aria-label="Isolated rehearsal">
+    <p><strong>4M Admin rehearsal · Test database</strong><span>Use test accounts and fictional event data.</span></p>
+  </aside>;
   return <aside className="hosted-review-notice" aria-label="Live database review">
     <p><strong>4M Admin review · Live database</strong><span>Actions in this review use the same records as the current Admin.</span></p>
     <a href={CURRENT_ADMIN} target="_blank" rel="noopener noreferrer">Open current admin ↗</a>
@@ -85,7 +89,11 @@ export default function HostedAdminReview() {
   const signIn = async event => {
     event.preventDefault();
     if (busy) return;
-    if (!isSupabaseConfigured()) { setLoginError('The live database connection is not configured. Contact your administrator.'); return; }
+    if (!isSupabaseConfigured()) {
+      setLoginError(rehearsal ? 'The rehearsal database is unavailable. Contact your administrator.'
+        : 'The live database connection is not configured. Contact your administrator.');
+      return;
+    }
     setBusy(true); setLoginError('');
     try {
       const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
@@ -106,11 +114,11 @@ export default function HostedAdminReview() {
     finally { setBusy(false); }
   };
 
-  if (access.state === 'signed-out') return <><ReviewNotice /><AdminLogin preview siteUrl={FOURM_PUBLIC_ORIGIN} email={email} password={password} onEmail={event => setEmail(event.target.value)} onPassword={event => setPassword(event.target.value)} onSubmit={signIn} busy={busy} error={loginError} /></>;
-  if (access.state === 'denied') return <><ReviewNotice /><main className="ap-denied hosted-review-gate"><h1>Review access is required</h1><p role="alert">{access.message}</p><button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out and use another account'}</button><a href={CURRENT_ADMIN}>Return to the current admin</a></main></>;
-  if (access.state !== 'ready' || access.user?.id !== candidate?.user?.id || access.user?.email !== candidate?.user?.email) return <><ReviewNotice /><main className="ap-loading"><p role="status">Checking your live admin access…</p></main></>;
+  if (access.state === 'signed-out') return <><ReviewNotice /><AdminLogin preview rehearsal={rehearsal} siteUrl={rehearsal ? '/admin-preview' : FOURM_PUBLIC_ORIGIN} email={email} password={password} onEmail={event => setEmail(event.target.value)} onPassword={event => setPassword(event.target.value)} onSubmit={signIn} busy={busy} error={loginError} /></>;
+  if (access.state === 'denied') return <><ReviewNotice /><main className="ap-denied hosted-review-gate"><h1>Review access is required</h1><p role="alert">{access.message}</p><button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out and use another account'}</button>{!rehearsal && <a href={CURRENT_ADMIN}>Return to the current admin</a>}</main></>;
+  if (access.state !== 'ready' || access.user?.id !== candidate?.user?.id || access.user?.email !== candidate?.user?.email) return <><ReviewNotice /><main className="ap-loading"><p role="status">{rehearsal ? 'Checking your rehearsal access…' : 'Checking your live admin access…'}</p></main></>;
   return <><Routes>
-    <Route path="/admin-preview/*" element={<AdminPreview key={`${access.user.id}:${access.user.email}:${access.version}`} session={candidate} permissions={access.permissions} onRefreshPermissions={() => setAuthRevision(value => value + 1)} reviewNotice={<ReviewNotice />} currentAdminUrl={CURRENT_ADMIN} />} />
+    <Route path="/admin-preview/*" element={<AdminPreview key={`${access.user.id}:${access.user.email}:${access.version}`} session={candidate} permissions={access.permissions} onRefreshPermissions={() => setAuthRevision(value => value + 1)} reviewNotice={<ReviewNotice />} currentAdminUrl={rehearsal ? '/admin-preview' : CURRENT_ADMIN} />} />
     <Route path="*" element={<StartReview />} />
   </Routes><Toaster position="top-right" /></>;
 }
