@@ -48,6 +48,7 @@ let routes = [
     ...(fb.mode==='paystack-subaccounts-live' ? [{id:16,name:'Already routed fixture event',startDate:'2035-01-03',status:'enabled'}] : []),
 ];
 const platform = fb.permissions.role === 'super_admin';
+let sapaPayment;
 const ledgerScopeTest = fb.mode.startsWith('finance-ledger-');
 const gatewayMissing = fb.mode === 'gateway-missing';
 const gatewayBulk = fb.mode === 'gateway-bulk' || gatewayMissing;
@@ -150,13 +151,33 @@ export const supabase = {
         if(name==='is_super_admin' && ledgerScopeTest) return {data:platform};
         if(name==='account_is_active') return {data:true};
         if(name==='can_manage_licenses' || name==='is_organisation_admin' || name==='is_super_admin') return {data:true};
-        if(name==='get_player_licenses') return {data:{...player,licenses:[licence],payments:fb.mode==='licences-player-history'?licencePaymentHistory:[],history:[]}};
+        if(name==='get_player_licenses') {
+            if (fb.mode==='licences-player-wrong-id') return {data:{...player,player_id:6,licenses:[licence],payments:[],history:[]}};
+            return {data:{...player,player_id:player.id,licenses:[licence],payments:fb.mode==='licences-player-history'?licencePaymentHistory:[],history:[]}};
+        }
+        if(name==='sapa_license_reconciliation')return {data:{
+            year:2026,through:'2026-12-07',rate_cents:20000,payments:sapaPayment?[sapaPayment]:[],
+            months:[{
+                month:'2026-11-01',new_full:43,renewals:21,total:64,refunded:0,
+                due_cents:1280000,paid_cents:sapaPayment?1280000:0,balance_cents:sapaPayment?0:1280000,
+                license_years:[{license_year:2027,new_full:43,renewals:21}],
+            }],
+        }};
+        if(name==='record_sapa_license_payment'){
+            sapaPayment={id:args.p_id,paid_on:args.p_paid_on,amount_cents:args.p_amount_cents,
+                bank_reference:args.p_reference,allocations:args.p_allocations};
+            return {data:args.p_id};
+        }
         if(name==='license_sales_overview') return {data:{series:[],total_sold:1,new_full:1,license_years:[{license_year:2026,total_sold:1,new_full:1,ends_on:'2026-12-31',purchase_years:[]}]}};
         if(name==='manage_license'){
             if (args.p_action==='list' && fb.mode==='licences-register-pages') {
                 const {page,page_size,search} = args.p_input;
                 const offset=page*page_size;
-                return {data:{rows:[{...licence,id:'page-'+page,name:'Fixture row '+(offset+1)}],total:search?115:235,counts:{}}};
+                return {data:{rows:[{...licence,id:'page-'+page,name:'Fixture row '+(offset+1)}],total:search?115:235,counts:{},reviews:[]}};
+            }
+            if (args.p_action==='list' && fb.mode==='licences-register-links') {
+                return {data:{rows:[licence],total:1,counts:{},
+                    reviews:[{name:player.name,player_id:player.id,reason:'Unmatched fixture payment'}]}};
             }
             if(args.p_action==='list')return {data:{rows:[licence],total:1,counts:{},current_counts:{full:1,total:1},reviews:[]}};
             if(args.p_action==='players')return {data:[player]};
@@ -284,7 +305,7 @@ before(async()=>{
     const built = await build({
         stdin:{ contents:`
             import { createRoot } from 'react-dom/client';
-            import { MemoryRouter } from 'react-router-dom';
+            import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
             import { supabase } from './src/supabaseClient';
             import Licences from './src/pages/admin-preview/LicensesWorkspace';
             import Finance from './src/pages/admin-preview/FinanceOverview';
@@ -295,9 +316,22 @@ before(async()=>{
                 : mode === 'payout-link-other' ? {initialEventId:'15',initialOrganisationId:'other-org'} : {};
             const Component = mode.startsWith('licences') ? Licences : mode.startsWith('payout') ? Payouts : mode.startsWith('gateway') ? Payments : Finance;
             const root = createRoot(document.getElementById('root'));
-            window.fixture.render = refreshRevision => root.render(<MemoryRouter><Component {...linked} client={supabase}
-                session={{user:{id:'synthetic-actor'}}} permissions={permissions} scopeId={scopeId} refreshRevision={refreshRevision}
-                initialPlayerId={mode.startsWith('licences-player')?5:null} /></MemoryRouter>);
+            const path = '/admin-preview/licenses';
+            const initialPath = mode==='licences-player-invalid' ? path+'?license_player=5&license_player=6'
+                : mode.startsWith('licences-player') ? path+'?license_player=5'
+                : mode==='licences-register-links' ? path+'?source=fixture#register'
+                : mode.startsWith('licences') ? path : '/';
+            function FixtureRoutes({refreshRevision}) {
+                const location = useLocation();
+                const navigate = useNavigate();
+                window.fixture.navigate = navigate;
+                return <>
+                    <output hidden data-fixture-path>{location.pathname+location.search+location.hash}</output>
+                    <Component {...linked} client={supabase} session={{user:{id:'synthetic-actor'}}}
+                        permissions={permissions} scopeId={scopeId} refreshRevision={refreshRevision} />
+                </>;
+            }
+            window.fixture.render = refreshRevision => root.render(<MemoryRouter initialEntries={[initialPath]}><FixtureRoutes refreshRevision={refreshRevision} /></MemoryRouter>);
             window.fixture.render(0);
         `, resolveDir:process.cwd(), loader:'jsx',sourcefile:'synthetic-money.jsx'},
         jsx:'automatic', bundle:true, write:false, format:'iife', loader:{'.css':'empty'}, logLevel:'silent',
@@ -389,6 +423,31 @@ test('licence player and settings flows only save after their review confirmatio
         await click(page,'Review 2026 settings');await click(page,'Back to editing');await click(page,'Review 2026 settings');await click(page,'Confirm and save');
         await includesText(page,'Licence changes saved.');
         assert.ok((await calls(page)).some(([name,args])=>name==='manage_license'&&args.p_action==='save_season'));
+    });
+});
+
+test('SAPA reconciliation verifies the live workspace grant before reading or recording a payment', async () => {
+    await withPage('licences',platform,'all',async page=>{
+        await click(page,'SAPA reconciliation');
+        await includesText(page,'November 2026');
+        await click(page,'due','.lw-sapa button');
+        await input(page,'.lw-sapa input[type="date"]','2026-11-30');
+        await input(page,'.lw-sapa input:not([type])','Fixture EFT');
+        await click(page,'Save payment');
+        await includesText(page,'SAPA payment saved.');
+        await includesText(page,'Reconciled');
+        await includesText(page,'Fixture EFT');
+        const io = await calls(page);
+        for (const name of ['sapa_license_reconciliation','record_sapa_license_payment']) {
+            const index = io.findIndex(([rpc])=>rpc===name);
+            assert.equal(io[index-1][0],'can_manage_licenses');
+        }
+        assert.deepEqual(io.find(([rpc])=>rpc==='record_sapa_license_payment')[1].p_allocations,
+            [{purchase_month:'2026-11-01',amount_cents:1280000}]);
+    });
+    await withPage('licences',owner,'org:our-org',async page=>{
+        await includesText(page,'Platform Licences access is required.');
+        assert.deepEqual(await calls(page),[]);
     });
 });
 
@@ -1263,7 +1322,7 @@ test('licence register jumps to exact numbered pages using the current page size
     const standalone = {role:'custom',allowed_tabs:['licenses']};
     const latestList = async page => (await calls(page)).filter(([name,args])=>name==='manage_license'&&args.p_action==='list').at(-1)[1].p_input;
     const fixtureRow = (page,number) => page.waitForFunction(number=>
-        document.querySelector('[aria-label="Licence register"] tbody button')?.textContent===`Fixture row ${number}`,{},number);
+        document.querySelector('[aria-label="Licence register"] tbody a')?.textContent===`Fixture row ${number}`,{},number);
     const currentPage = page => page.$eval(pages+' [aria-current="page"]',button=>button.getAttribute('aria-label'));
     await withPage('licences-register-pages',standalone,'all',async page=>{
         await fixtureRow(page,1);
@@ -1298,5 +1357,73 @@ test('licence register jumps to exact numbered pages using the current page size
         await includesText(page,'Platform Licences access is required.');
         assert.equal(await page.$(pages),null);
         assert.equal((await calls(page)).some(([name])=>name==='manage_license'),false);
+    });
+});
+
+test('licence register links open exact player URLs and browser Back restores the filters and page', async () => {
+    const base = '/admin-preview/licenses';
+    const register = '[aria-label="Licence register"]';
+    const pages = 'nav[aria-label="Licence register pages"]';
+    const search = 'input[placeholder="Name, email or licence number…"]';
+    const currentRoute = page => page.$eval('[data-fixture-path]', node => node.textContent);
+    const selectPage = (page, selector) => page.click(pages + ' ' + selector);
+    await withPage('licences-register-pages', platform, 'all', async page => {
+        await page.waitForSelector(register + ' tbody a');
+        await input(page, search, 'Fixture filter');
+        await page.waitForFunction(() => window.fixture.calls.some(([name, args]) =>
+            name === 'manage_license' && args.p_action === 'list' && args.p_input.search === 'Fixture filter'));
+        await selectPage(page, '[aria-label="Page 2"]');
+        await includesText(page, 'Fixture row 51');
+        const link = register + ' tbody a';
+        assert.equal(await page.$eval(link, node => node.getAttribute('href')), base + '?license_player=5');
+        await page.focus(link);
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('[aria-label="Player licence coverage"]');
+        assert.equal(await currentRoute(page), base + '?license_player=5');
+        assert.deepEqual((await calls(page)).filter(([name]) => name === 'get_player_licenses'), [
+            ['get_player_licenses', { p_player_id: 5 }],
+        ]);
+        await page.evaluate(() => window.fixture.navigate(-1));
+        await page.waitForSelector(register);
+        assert.equal(await currentRoute(page), base);
+        assert.equal(await page.$eval(search, node => node.value), 'Fixture filter');
+        assert.equal(await page.$eval(pages + ' [aria-current="page"]', node => node.getAttribute('aria-label')), 'Page 2');
+        await page.evaluate(() => window.fixture.navigate(1));
+        await page.waitForSelector('[aria-label="Player licence coverage"]');
+        assert.equal(await currentRoute(page), base + '?license_player=5');
+    });
+});
+
+test('licence lookup and payment review link to the same player and keep other route context', async () => {
+    await withPage('licences-register-links', platform, 'all', async page => {
+        const register = '/admin-preview/licenses?source=fixture#register';
+        const record = '/admin-preview/licenses?source=fixture&license_player=5#register';
+        await page.waitForSelector('details .lw-result');
+        await click(page, 'Payments needing review (1)', 'summary');
+        assert.equal(await page.$eval('details .lw-result', node => node.getAttribute('href')), record);
+        await page.click('details .lw-result');
+        await page.waitForSelector('[aria-label="Player licence coverage"]');
+        assert.equal(await page.$eval('[data-fixture-path]', node => node.textContent), record);
+        await click(page, 'All licences');
+        assert.equal(await page.$eval('[data-fixture-path]', node => node.textContent), register);
+        await input(page, 'input[placeholder="Type at least 2 characters…"]', 'Fixture');
+        const found = 'section > a.lw-result';
+        await page.waitForSelector(found);
+        assert.equal(await page.$eval(found, node => node.getAttribute('href')), record);
+    });
+});
+
+test('licence links reject ambiguous IDs and mismatched player records', async () => {
+    await withPage('licences-player-invalid', platform, 'all', async page => {
+        await includesText(page, 'This licence link does not identify one player.');
+        assert.equal((await calls(page)).some(([name]) => name === 'get_player_licenses'), false);
+        assert.equal(await page.$('[aria-label="Player licence coverage"]'), null);
+        await click(page, 'All licences');
+        await page.waitForSelector('[aria-label="Licence register"]');
+    });
+    await withPage('licences-player-wrong-id', platform, 'all', async page => {
+        await includesText(page, 'The selected player’s licence records could not be verified.');
+        assert.equal(await page.$('[aria-label="Player licence coverage"]'), null);
+        assert.equal(await page.$('.lw-root h2'), null);
     });
 });

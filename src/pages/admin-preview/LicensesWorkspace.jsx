@@ -1,7 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {supabase} from '../../supabaseClient';
 import SearchableDropdown from '../../components/SearchableDropdown';
-import {currentLicenseYear,licenseStartDate,licenseLabel,licenseDate,licenseTimestamp,licenseMoney,licenseSource,readLicenseRpc,loadLicenseOptions,listLicenseArgs,fullLicensePrice,licenseReviewPayload,exportLicenseRegister,licenseCsvCell,writeLicenseReview} from './licenseData';
+import SapaLicenseReconciliation from '../../components/admin/SapaLicenseReconciliation';
+import '../../components/admin/license-dashboard.css';
+import {currentLicenseYear,licenseStartDate,licenseLabel,licenseDate,licenseTimestamp,licenseMoney,licenseSource,readLicenseRpc,loadLicenseOptions,listLicenseArgs,fullLicensePrice,licenseReviewPayload,exportLicenseRegister,licenseCsvCell,writeLicenseReview,recordSapaLicensePayment} from './licenseData';
 import { coverageStatus, groupLicensePayments } from '../../utils/licenseReporting';
 import { hasTenantMembership } from '../../../supabase/functions/_shared/admin-finance-access.mjs';
 import { LicenceFederationExport, LicenceSalesOverview } from './PreviewLicenceSales';
@@ -122,6 +125,31 @@ function PlayerPanel({data,options,onBack,onConfirm}){const [editor,setEditor]=u
   <LicencePaymentHistory payments={data.payments} />
   <details><summary>Change history ({data.history?.length||0})</summary>{(data.history||[]).map(h=><article className="lw-history" key={h.id}><strong>{h.action?.replaceAll('_',' ')}</strong><p>{h.reason}</p><small>{h.actor_email||'System'} · {licenseTimestamp(h.created_at)}</small></article>)}</details>
   </>;}
+
+function licencePlayerId(value) {
+  const id = String(value ?? '');
+  return /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) ? id : null;
+}
+
+function PlayerLicenceDetails({ playerId, read, options, onBack, onConfirm }) {
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    read('get_player_licenses', { p_player_id: Number(playerId) }, controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      if (!data) setResult({ error: 'Player not found.' });
+      else if (licencePlayerId(data.player_id) !== playerId) setResult({ error: 'The selected player’s licence records could not be verified.' });
+      else setResult({ data });
+    }).catch(error => {
+      if (!controller.signal.aborted) setResult({ error: error.message });
+    });
+    return () => controller.abort();
+  }, [playerId, read]);
+  if (result?.error) return <><p role="alert">{result.error}</p><button className="ap-secondary" onClick={onBack}>All licences</button></>;
+  if (!result) return <p role="status">Loading player licences…</p>;
+  return <PlayerPanel data={result.data} options={options} onBack={onBack} onConfirm={onConfirm} />;
+}
+
 function Settings({options,onConfirm}){
   const [seasons,setSeasons]=useState(options.seasons),[temp,setTemp]=useState({price:options.config.temp_license_price??120,sales_open:options.config.temp_license_enabled??true}),[reason,setReason]=useState(''),[year,setYear]=useState(currentLicenseYear()+2),[review,setReview]=useState(null),[error,setError]=useState('');
   const edit=(index,key,value)=>setSeasons(rows=>rows.map((s,i)=>i===index?{...s,[key]:value}:s));
@@ -152,13 +180,32 @@ function Sales({read}){
   </section>;
 }
 
-function LicenseWorkspaceContent({session,permissions,scopeId='all',client=supabase,refreshRevision=0,initialPlayerId=null}){
-  const [tab,setTab]=useState('register'),[playerId,setPlayerId]=useState(initialPlayerId),[filters,setFilters]=useState(()=>({year:String(currentLicenseYear()),type:'',status:'',source:'',search:'',purchase_year:'',renewed_from_year:'',page:0,page_size:50})),[state,setState]=useState({loading:true}),[options,setOptions]=useState(null),[player,setPlayer]=useState(null),[lookup,setLookup]=useState(''),[found,setFound]=useState([]),[exporting,setExporting]=useState(false),[retry,setRetry]=useState(0);
+function LicenseWorkspaceContent({session,permissions,scopeId='all',client=supabase,refreshRevision=0}){
+  const location = useLocation(), navigate = useNavigate();
+  const playerParams = new URLSearchParams(location.search).getAll('license_player');
+  const playerId = playerParams.length === 1 ? licencePlayerId(playerParams[0]) : null;
+  const invalidPlayer = playerParams.length > 0 && !playerId;
+  function playerLocation(id) {
+    const search = new URLSearchParams(location.search);
+    if (id) search.set('license_player', id);
+    else search.delete('license_player');
+    return { pathname: location.pathname, search: search.toString(), hash: location.hash };
+  }
+  const closePlayer = () => navigate(playerLocation(null), { replace: true, state: location.state });
+  const [tab,setTab]=useState('register'),[filters,setFilters]=useState(()=>({year:String(currentLicenseYear()),type:'',status:'',source:'',search:'',purchase_year:'',renewed_from_year:'',page:0,page_size:50})),[state,setState]=useState({loading:true}),[options,setOptions]=useState(null),[lookup,setLookup]=useState(''),[found,setFound]=useState([]),[exporting,setExporting]=useState(false),[retry,setRetry]=useState(0);
   const [salesYear,setSalesYear]=useState(String(currentLicenseYear()));
   const [showExport,setShowExport]=useState(false),[notice,setNotice]=useState('');
   const userId=session?.user?.id,context=JSON.stringify([userId,scopeId,permissions]),identity=useRef({});
   const read=React.useCallback((name,args,signal)=>readLicenseRpc(client,{user:{id:userId}},scopeId,name,args,signal),[client,userId,scopeId]);
-  useEffect(()=>{const controller=new AbortController();const token={signal:controller.signal};identity.current=token;setOptions(null);setPlayer(null);setFound([]);setState({loading:true});loadLicenseOptions(client,{user:{id:userId}},scopeId,controller.signal).then(data=>{if(!controller.signal.aborted)setOptions(data);}).catch(e=>{if(!controller.signal.aborted)setState({error:e.message});});return()=>{controller.abort();identity.current={};};},[client,userId,scopeId,context,refreshRevision,retry]);
+  const sapaRpc = React.useCallback((name, args) => {
+    const signal = identity.current.signal;
+    if (name === 'sapa_license_reconciliation') return read(name, args, signal);
+    if (name === 'record_sapa_license_payment') {
+      return recordSapaLicensePayment(client, { user: { id: userId } }, scopeId, args, signal);
+    }
+    throw Error('Unknown SAPA reconciliation action.');
+  }, [client, read, scopeId, userId]);
+  useEffect(()=>{const controller=new AbortController();const token={signal:controller.signal};identity.current=token;setOptions(null);setFound([]);setState({loading:true});loadLicenseOptions(client,{user:{id:userId}},scopeId,controller.signal).then(data=>{if(!controller.signal.aborted)setOptions(data);}).catch(e=>{if(!controller.signal.aborted)setState({error:e.message});});return()=>{controller.abort();identity.current={};};},[client,userId,scopeId,context,refreshRevision,retry]);
   useEffect(()=>{
     if (!options) return;
     let live = true;
@@ -169,9 +216,7 @@ function LicenseWorkspaceContent({session,permissions,scopeId='all',client=supab
     },200);
     return ()=>{live=false;clearTimeout(timer);};
   },[read,options,filters]);
-  useEffect(()=>{setPlayer(null);if(!playerId||!options)return;let live=true;read('get_player_licenses',{p_player_id:Number(playerId)}).then(data=>{if(live)setPlayer(data?{...data,player_id:Number(playerId)}:{error:'Player not found.'});}).catch(e=>{if(live)setPlayer({error:e.message});});return()=>{live=false;};},[playerId,read,options]);
   useEffect(()=>{setFound([]);if(lookup.trim().length<2)return;let live=true;const timer=setTimeout(()=>read('manage_license',{p_action:'players',p_input:{search:lookup.trim()}}).then(rows=>{if(live)setFound(rows||[]);}).catch(e=>{if(live)setState(s=>({...s,error:e.message}));}),250);return()=>{live=false;clearTimeout(timer);};},[lookup,read]);
-  useEffect(()=>{setPlayerId(initialPlayerId);},[initialPlayerId]);
   const patch=change=>setFilters(f=>({
     ...f,...change,
     ...('year' in change && !('renewed_from_year' in change) ? { renewed_from_year:'' } : {}),
@@ -192,13 +237,16 @@ function LicenseWorkspaceContent({session,permissions,scopeId='all',client=supab
   const salesYears = [...new Set([currentLicenseYear(), ...(options?.seasons || []).map(row => Number(row.year))])].sort((a,b)=>b-a);
   const exportCsv=async()=>{const token=identity.current;setExporting(true);try{const csv=await exportLicenseRegister(client,session,scopeId,filters);if(identity.current===token)download(csv,'4M-licenses.csv');}catch(e){if(identity.current===token)setState(s=>({...s,error:e.message}));}finally{if(identity.current===token)setExporting(false);}};
   const result=state.result;
-  return <section className="lw-root"><header className="lw-actions"><div><p className="ap-kicker">Players / Licences</p><h1>Licences</h1><p>Player coverage and payment records</p></div>{!playerId&&<div className="lw-actions"><button className="ap-secondary" disabled={exporting||!result} onClick={exportCsv}>{exporting?'Exporting…':'Export CSV'}</button><button className="ap-secondary" disabled={!options} aria-expanded={showExport} onClick={()=>setShowExport(value=>!value)}>Export Excel</button><button className="ap-secondary" disabled={!options} onClick={()=>setRetry(n=>n+1)}>Refresh licences</button></div>}</header>
+  return <section className="lw-root"><header className="lw-actions"><div><p className="ap-kicker">Players / Licences</p><h1>Licences</h1><p>Player coverage and payment records</p></div>{!playerParams.length&&<div className="lw-actions"><button className="ap-secondary" disabled={exporting||!result} onClick={exportCsv}>{exporting?'Exporting…':'Export CSV'}</button><button className="ap-secondary" disabled={!options} aria-expanded={showExport} onClick={()=>setShowExport(value=>!value)}>Export Excel</button><button className="ap-secondary" disabled={!options} onClick={()=>setRetry(n=>n+1)}>Refresh licences</button></div>}</header>
     {notice&&<p role="status">{notice}</p>}
     {showExport&&options&&<LicenceFederationExport read={read} year={salesYear} seasons={options.seasons} isCurrent={()=>identity.current===exportToken} onClose={()=>setShowExport(false)}/>}
     {state.error&&<p role="alert">{state.error} <button className="ap-secondary" onClick={()=>setRetry(n=>n+1)}>Retry authorised load</button></p>}
-    {!options?<p role="status">{state.error?'Licence data unavailable.':'Loading authorised licence records…'}</p>:playerId?player?.error?<p role="alert">{player.error}<button className="ap-secondary" onClick={()=>setPlayerId(null)}>All licences</button></p>:player?<PlayerPanel key={`${context}-${playerId}-${refreshRevision}`} data={player} options={options} onBack={()=>setPlayerId(null)} onConfirm={saveReview}/>:<p role="status">Loading player licences…</p>:<>
-    <nav className="lw-tabs" aria-label="Licence management">{[['overview','Overview'],['register','Register'],['sales','Temporary sales history'],['settings','Sales and prices']].map(([id,label])=><button key={id} aria-current={tab===id?'page':undefined} onClick={()=>setTab(id)}>{label}</button>)}</nav>
-    {tab==='overview'?<LicenceSalesOverview key={retry} read={read} years={salesYears} year={salesYear} onYearChange={setSalesYear} onRegister={applyCohort} onTemporary={()=>setTab('sales')} download={download}/>:tab==='settings'?<Settings key={`${context}-${refreshRevision}-${retry}`} options={options} onConfirm={saveReview}/>:tab==='sales'?<Sales read={read}/>:<><div className="lw-counts"><div><small>{filters.year||'All years'} licences</small><strong>{result?.total??'—'}</strong></div>{['active','upcoming','expired','revoked'].map(s=><div key={s}><small>{s}</small><strong>{result?.counts?.[s]??'—'}</strong></div>)}</div>
+    {invalidPlayer ? <><p role="alert">This licence link does not identify one player.</p><button className="ap-secondary" onClick={closePlayer}>All licences</button></>
+      : !options ? <p role="status">{state.error?'Licence data unavailable.':'Loading authorised licence records…'}</p>
+      : playerId ? <PlayerLicenceDetails key={`${playerId}:${refreshRevision}:${retry}`} playerId={playerId} read={read} options={options} onBack={closePlayer} onConfirm={saveReview}/>
+      : <>
+    <nav className="lw-tabs" aria-label="Licence management">{[['overview','Overview'],['register','Register'],['sapa','SAPA reconciliation'],['sales','Temporary sales history'],['settings','Sales and prices']].map(([id,label])=><button key={id} aria-current={tab===id?'page':undefined} onClick={()=>setTab(id)}>{label}</button>)}</nav>
+    {tab==='sapa'?<div className="license-workspace lw-sapa"><SapaLicenseReconciliation rpc={sapaRpc}/></div>:tab==='overview'?<LicenceSalesOverview key={retry} read={read} years={salesYears} year={salesYear} onYearChange={setSalesYear} onRegister={applyCohort} onTemporary={()=>setTab('sales')} download={download}/>:tab==='settings'?<Settings key={`${context}-${refreshRevision}-${retry}`} options={options} onConfirm={saveReview}/>:tab==='sales'?<Sales read={read}/>:<><div className="lw-counts"><div><small>{filters.year||'All years'} licences</small><strong>{result?.total??'—'}</strong></div>{['active','upcoming','expired','revoked'].map(s=><div key={s}><small>{s}</small><strong>{result?.counts?.[s]??'—'}</strong></div>)}</div>
     <div className="lw-sales-cards" aria-label="Current licence breakdown">{[
       ['total','Current licences',''],['full','Full licences','full'],['temporary','Temporary licences','temporary'],['renewals','Renewed Full','renewal'],
     ].map(([key,label,type])=><button type="button" key={key} className="ap-secondary" onClick={()=>applyCohort({ type, status:'current' })}><span>{label}</span><strong>{result?.current_counts?.[key]??'—'}</strong></button>)}</div>
@@ -206,7 +254,20 @@ function LicenseWorkspaceContent({session,permissions,scopeId='all',client=supab
       ['year','Year',[['','All years'],...options.seasons.map(s=>[String(s.year),String(s.year)])]],['purchase_year','Bought in',[['','All years'],...salesYears.map(year=>[String(year),String(year)])]],['type','Type',[['','All types'],['full','Full'],['paid_full','Paid Full sales'],['new_full','New Full sales'],['temporary','Temporary'],['renewal','Full renewals']]],['status','Status',[['','All statuses'],['current','Current · including upcoming'],...['active','upcoming','expired','revoked'].map(s=>[s,s])]],['source','Payment source',[['','All sources'],...['payment','manual','complimentary','legacy'].map(s=>[s,licenseSource(s)])]]
     ].map(([key,label,choices])=><Select key={key} label={label} value={filters[key]} onChange={value=>patch({[key]:value})} options={choices}/>)}</div>
     {(filters.purchase_year||filters.renewed_from_year)&&<div className="lw-actions">{filters.renewed_from_year&&<p>Renewed from {filters.renewed_from_year}</p>}<button type="button" className="ap-secondary" onClick={()=>patch({purchase_year:'',renewed_from_year:''})}>Clear purchase filters</button></div>}
-    <Table label="Licence register" headers={['Player','Licence','Licence year','Purchased','Coverage','Status','Source']}>{(result?.rows||[]).map(row=><tr key={row.id} onClick={e=>{if(!e.target.closest('button,a'))setPlayerId(row.player_id);}}><td><button className="lw-player" onClick={()=>setPlayerId(row.player_id)}>{row.name}</button><small>{row.email}</small><small>{row.license_number}</small></td><td>{licenseLabel(row)}{row.is_renewal&&<small>{row.renewed_from_year?`Renewed from ${row.renewed_from_year}`:'Full renewal'}</small>}</td><td>{row.season_year||'Not recorded'}</td><td><Purchased row={row}/></td><td>{licenseDate(licenseStartDate(row))}<small>to {licenseDate(row.ends_on)}</small></td><td><Status value={row.status}/></td><td>{licenseSource(row.source)}</td></tr>)}</Table>{!result?.rows?.length&&<p role="status">{state.loading?'Loading register…':'No licences match these filters.'}</p>}
+    <Table label="Licence register" headers={['Player','Licence','Licence year','Purchased','Coverage','Status','Source']}>{(result?.rows||[]).map(row => {
+      const id = licencePlayerId(row.player_id);
+      const to = id && playerLocation(id);
+      return <tr key={row.id} onClick={to ? event => {
+        if (!event.target.closest('button,a') && !globalThis.getSelection()?.toString()) navigate(to, { state: location.state });
+      } : undefined}>
+        <td>{to ? <Link className="lw-player" to={to} state={location.state}>{row.name}</Link> : <b>{row.name}</b>}
+          <small>{row.email}</small><small>{row.license_number}</small></td>
+        <td>{licenseLabel(row)}{row.is_renewal&&<small>{row.renewed_from_year?`Renewed from ${row.renewed_from_year}`:'Full renewal'}</small>}</td>
+        <td>{row.season_year||'Not recorded'}</td><td><Purchased row={row}/></td>
+        <td>{licenseDate(licenseStartDate(row))}<small>to {licenseDate(row.ends_on)}</small></td>
+        <td><Status value={row.status}/></td><td>{licenseSource(row.source)}</td>
+      </tr>;
+    })}</Table>{!result?.rows?.length&&<p role="status">{state.loading?'Loading register…':'No licences match these filters.'}</p>}
     <footer className="lw-actions">
       <span>{result?.total ? `${filters.page * filters.page_size + 1}–${Math.min((filters.page + 1) * filters.page_size, result.total)} of ${result.total}`
         : state.loading ? 'Loading register…' : '0 licences'}</span>
@@ -215,8 +276,16 @@ function LicenseWorkspaceContent({session,permissions,scopeId='all',client=supab
       <RegisterPageButtons page={filters.page} pageSize={filters.page_size} total={result?.total ?? state.previousTotal ?? 0}
         loading={Boolean(state.loading)} onPage={page=>setFilters(current=>current.page === page ? current : { ...current, page })}/>
     </footer>
-    <section><h2>Find any player</h2><p>Including players without a licence.</p><Field label="Player name, email or licence number"><input value={lookup} onChange={e=>setLookup(e.target.value)} placeholder="Type at least 2 characters…"/></Field>{found.map(p=><button className="lw-result" key={p.id} onClick={()=>setPlayerId(p.id)}>{p.name}<small>{p.email}</small></button>)}</section>
-    {!!result?.reviews?.length&&<details><summary>Payments needing review ({result.reviews.length})</summary>{result.reviews.map((r,i)=><button className="lw-result" key={i} onClick={()=>setPlayerId(r.player_id)}>{r.name}<small>{r.reason}</small></button>)}</details>}
+    <section><h2>Find any player</h2><p>Including players without a licence.</p><Field label="Player name, email or licence number"><input value={lookup} onChange={e=>setLookup(e.target.value)} placeholder="Type at least 2 characters…"/></Field>
+      {found.map(player => {
+        const id = licencePlayerId(player.id);
+        return id && <Link className="lw-result" key={id} to={playerLocation(id)} state={location.state}>{player.name}<small>{player.email}</small></Link>;
+      })}
+    </section>
+    {!!result?.reviews?.length&&<details><summary>Payments needing review ({result.reviews.length})</summary>{result.reviews.map((review,index) => {
+      const id = licencePlayerId(review.player_id);
+      return id && <Link className="lw-result" key={index} to={playerLocation(id)} state={location.state}>{review.name}<small>{review.reason}</small></Link>;
+    })}</details>}
     </>}
     </>}
   </section>;

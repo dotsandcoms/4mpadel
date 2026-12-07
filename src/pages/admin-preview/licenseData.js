@@ -3,7 +3,7 @@ import { grantTemporaryLicense } from '../../utils/temporaryLicenseAssignment.js
 
 export { licenseStartDate };
 export const LICENSE_RELEASE_HOLD = "Use the confirmation form to save licence changes.";
-const READ_RPCS = ['manage_license', 'get_player_licenses', 'temporary_license_sales_report', 'license_sales_overview', 'license_federation_sales_export'];
+const READ_RPCS = ['manage_license', 'get_player_licenses', 'temporary_license_sales_report', 'license_sales_overview', 'license_federation_sales_export', 'sapa_license_reconciliation'];
 const WRITE_ACTIONS = ['grant', 'revoke', 'restore', 'save_season', 'save_temporary', 'archive_season', 'restore_season'];
 export const currentLicenseYear = (now = new Date()) => Number(new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Africa/Johannesburg' }).format(now));
 export const licenseLabel = row => row.license_type === 'full' ? `${row.season_year} Full licence` : `Temporary · ${row.event_name || 'Event'}`;
@@ -38,6 +38,14 @@ export async function writeLicenseReview(client, session, scopeId, value, signal
   const data = await result(client.rpc('manage_license', value), signal);
   if (data?.saved !== true) throw Error('The change was not confirmed. Refresh licence records before retrying.');
   return data;
+}
+
+
+export async function recordSapaLicensePayment(client, session, scopeId, args, signal) {
+  await verifyLicenseAccess(client, session, scopeId, signal);
+  const id = await result(client.rpc('record_sapa_license_payment', args), signal);
+  if (id !== args.p_id) throw Error('The SAPA payment was not confirmed. Refresh the report before retrying.');
+  return id;
 }
 
 export function listLicenseArgs(filters){return {p_action:'list',p_input:{...filters,year:filters.year?Number(filters.year):null}};}
