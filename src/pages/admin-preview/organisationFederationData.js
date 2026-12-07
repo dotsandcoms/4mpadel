@@ -97,32 +97,103 @@ export function entityPatch(kind, original, draft) {
   return patch;
 }
 
-export async function createFederation(client, id, draft, context) {
-  const profile = entityPatch('federations', {}, { ...draft, status: draft.status || 'draft' });
+async function verifyFederationWrite(client, context, previousUser) {
   const access = await verifyEntityAccess(client, 'federations', context);
   if (!access.superAdmin || context.scopeId !== 'all') throw new Error('Current platform super-admin access is required.');
-  check(context);
+  if (previousUser && access.user.email !== previousUser.email) throw new Error('Your signed-in account changed. Reopen this workspace.');
+  return access;
+}
+
+async function uploadProfileImage(storage, path, file, context, onUploaded) {
   context.onAttempt?.();
-  const { data, error } = await client.from('federations').insert({ ...profile, id }).select(projection('federations')).single();
+  const { error } = await storage.upload(path,file,{upsert:false,contentType:file.type,cacheControl:'3600'});
+  if (error) throw new Error('The image upload did not complete. The profile was not changed.');
+  onUploaded?.(path);
   check(context);
-  if (error?.code === '23505') throw new Error('A federation already uses this public page slug.');
-  if (error || data?.id !== id || Object.entries(profile).some(([field,value]) => !entityEqual(data[field],value))) {
-    throw new Error('The new federation could not be confirmed.');
+  const url = storage.getPublicUrl(path).data?.publicUrl;
+  if (!url) throw new Error('The uploaded image could not be linked. The profile was not changed.');
+  return normaliseOrganisationField('logo_url',url);
+}
+
+async function removeUnusedFederationImages(client, storage, paths, user) {
+  try {
+    const session = await client.auth.getUser();
+    if (session.error || session.data?.user?.id !== user.id || session.data?.user?.email !== user.email) return false;
+    const { data, error } = await storage.remove(paths);
+    return !error && Array.isArray(data) && paths.every(path => data.some(item => item?.name === path));
+  } catch {
+    return false;
   }
-  return data;
+}
+
+function profileUpdate(client, kind, original, values, keys) {
+  let query=client.from(kind).update(values).eq('id',original.id);
+  query=original.status==null?query.is('status',null):query.eq('status',original.status);
+  for (const key of keys) query=original[key]==null?query.is(key,null):query.eq(key,typeof original[key]==='object'?JSON.stringify(original[key]):original[key]);
+  return query;
+}
+
+async function writeFederationProfile(client, id, profile, files, context, { original, keys, access } = {}) {
+  const author = (access ?? await verifyFederationWrite(client, context)).user;
+  const storage = files.length ? client.storage.from('profile-pics') : null;
+  const uploaded = [];
+  let safeToRemove = true;
+  try {
+    const patch = {...profile};
+    for (const {field,file,extension} of files) {
+      await verifyFederationWrite(client,context,author);
+      const folder = field === 'logo_url' ? 'logos' : 'covers';
+      const path = `federations/${folder}/${id}_${crypto.randomUUID()}.${extension}`;
+      patch[field] = await uploadProfileImage(storage,path,file,context,path => uploaded.push(path));
+    }
+    if (original || files.length) await verifyFederationWrite(client,context,author);
+    check(context);
+    const query = original
+      ? profileUpdate(client,'federations',original,{...patch,updated_at:new Date().toISOString()},keys)
+      : client.from('federations').insert({ ...patch, id });
+    context.onAttempt?.();
+    // A timeout or lost receipt can leave a saved row pointing to the new object.
+    safeToRemove = false;
+    const { data, error } = await query.select(projection('federations')).single();
+    safeToRemove = /^(22|23|42)\d{3}$/.test(error?.code || '');
+    check(context);
+    if (!original && error?.code === '23505') throw new Error('A federation already uses this public page slug.');
+    if (error || data?.id !== id || Object.entries(patch).some(([field,value]) => !entityEqual(data[field],value))) {
+      throw new Error(original ? 'Save outcome could not be confirmed. Reload before trying again.' : 'The new federation could not be confirmed.');
+    }
+    return data;
+  } catch (error) {
+    if (safeToRemove && uploaded.length && !await removeUnusedFederationImages(client,storage,uploaded,author)) {
+      throw new Error(`${error.message} Storage did not confirm removal of the unused images.`);
+    }
+    throw error;
+  }
+}
+
+function federationImageFiles(media) {
+  return media.map(([field,file]) => {
+    if (field !== 'logo_url' && field !== 'cover_image_url') throw new Error('Choose a supported federation image.');
+    return {field,file,extension:organisationImageExtension(field,file)};
+  });
+}
+
+export async function createFederation(client, id, draft, context) {
+  const profile = entityPatch('federations', {}, { ...draft, status: draft.status || 'draft' });
+  const files = federationImageFiles(Object.entries(context.files || {}));
+  check(context);
+  return writeFederationProfile(client,id,profile,files,context);
 }
 
 export async function saveEntityProfile(client,kind,original,draft,context) {
   const patch = entityPatch(kind,original,draft);
   const media = Object.entries(context.files || {});
-  if (media.length && kind !== 'organisations') throw new Error('Choose a supported organisation image.');
   const sponsors = Array.isArray(draft.sponsors) ? [...draft.sponsors] : [];
-  const files = media.map(([field,file]) => {
+  const files = kind === 'federations' ? federationImageFiles(media) : media.map(([field,file]) => {
     const sponsorIndex = sponsorFileIndex(field);
     if (sponsorIndex != null && !String(sponsors[sponsorIndex]?.name || '').trim()) throw new Error('Name each sponsor with a staged logo.');
     return {field,file,sponsorIndex,extension:organisationImageExtension(sponsorIndex!=null?'sponsor_logo':field,file)};
   });
-  const access = await verifyEntityAccess(client,kind,context);
+  const access = kind === 'federations' ? await verifyFederationWrite(client,context) : await verifyEntityAccess(client,kind,context);
   const requireWrite = async grant => {
     if(grant.superAdmin)return;
     if(kind!=='organisations'||original.status!=='approved'||!grant.members?.some(row=>String(row.organisation_id)===String(original.id)&&['owner','admin'].includes(row.role)))throw new Error('Current owner or admin membership is required to save this approved organisation.');
@@ -135,6 +206,7 @@ export async function saveEntityProfile(client,kind,original,draft,context) {
   const keys=[...new Set([...Object.keys(patch),...files.map(file=>file.sponsorIndex!=null?'sponsors':file.field)])];
   if(error || !fresh || String(fresh.id)!==String(original.id) || fresh.status!==original.status || keys.some(key=>!entityEqual(fresh[key]??null,original[key]??null))) throw new Error('This profile changed. Close and reload before saving.');
   if(!keys.length)return fresh;
+  if (kind === 'federations') return writeFederationProfile(client,original.id,patch,files,context,{original,keys,access});
   for (const {field,file,extension,sponsorIndex} of files) {
     const auth = await verifyEntityAccess(client,kind,context);
     await requireWrite(auth);
@@ -142,13 +214,7 @@ export async function saveEntityProfile(client,kind,original,draft,context) {
     const folder = sponsorIndex != null ? 'sponsors' : field === 'logo_url' ? 'logos' : 'covers';
     const path = `organisations/${folder}/${original.id}_${crypto.randomUUID()}.${extension}`;
     const store = client.storage.from('profile-pics');
-    context.onAttempt?.();
-    const {error: uploadError} = await store.upload(path,file,{upsert:false,contentType:file.type,cacheControl:'3600'});
-    check(context);
-    if (uploadError) throw new Error('The image upload did not complete. The profile was not changed.');
-    const url = store.getPublicUrl(path).data?.publicUrl;
-    if (!url) throw new Error('The uploaded image could not be linked. The profile was not changed.');
-    const safeUrl = normaliseOrganisationField('logo_url',url);
+    const safeUrl = await uploadProfileImage(store,path,file,context);
     if (sponsorIndex != null) sponsors[sponsorIndex] = {...sponsors[sponsorIndex],logo_url:safeUrl};
     else patch[field] = safeUrl;
   }
@@ -156,11 +222,8 @@ export async function saveEntityProfile(client,kind,original,draft,context) {
   await requireWrite(await verifyEntityAccess(client,kind,context)); check(context);
   const finalActor=await client.auth.getUser();check(context);
   if(finalActor.error||finalActor.data?.user?.id!==context.userId||finalActor.data?.user?.email!==access.user.email)throw new Error('Your signed-in account changed. Reopen this workspace.');
-  let query=client.from(kind).update(kind==='federations'?{...patch,updated_at:new Date().toISOString()}:patch).eq('id',original.id);
-  query=original.status==null?query.is('status',null):query.eq('status',original.status);
-  for(const key of keys)query=original[key]==null?query.is(key,null):query.eq(key,typeof original[key]==='object'?JSON.stringify(original[key]):original[key]);
   context.onAttempt?.();
-  const saved=await query.select(projection(kind)).single();
+  const saved=await profileUpdate(client,kind,original,patch,keys).select(projection(kind)).single();
   if(saved.error || !saved.data || String(saved.data.id)!==String(original.id) || keys.some(key=>!entityEqual(saved.data[key],patch[key])))throw new Error('Save outcome could not be confirmed. Reload before trying again.');
   return saved.data;
 }

@@ -8,6 +8,7 @@ const mocked = `
 const view=window.fixture.mode, actor={id:'fixture-account',email:'operator@example.invalid'};
 const calls=window.fixture.calls;
 const federation={id:'our-fed',name:'Our federation',slug:'our-fed',status:'published'};
+if(view.startsWith('federation-media'))Object.assign(federation,{logo_url:'https://fixture.invalid/existing-logo.png',cover_image_url:'https://fixture.invalid/existing-cover.png'});
 const org={id:'our-org',name:'Fixture applicant',status:view.startsWith('organisation-profile')||view.startsWith('organisation-control')?'approved':'pending',contact_email:'applicant@example.invalid',created_by:7,federation_id:'our-fed'};
 if(view==='organisation-rejected-feedback')Object.assign(org,{status:'rejected',rejection_notes:'Provide the signed venue agreement.'});
 if(view==='organisation-profile-sponsor')org.sponsors=[
@@ -69,8 +70,16 @@ export const client={
    if(args.p_event_id!==11 || args.p_entity_id!=='our-fed' || args.p_kind!=='federations' || args.p_expected!==token) return {error:{message:'Incorrect approved review'}};
    Object.assign(amendment,{city:'New city',pending_changes:null,pending_changes_status:null});
    return {data:{event_id:11,status:'approved'}};
- }if(name==='is_super_admin')return {data:(view==='federation-team-platform'||view.startsWith('federation-create'))&&!window.fixture.revoked||(view.startsWith('organisation')&&!view.startsWith('organisation-profile')&&!(['organisation-activity','organisation-rejected-feedback'].includes(view)&&window.fixture.revoked))};if(name==='is_organisation_admin')return {data:!window.fixture.revoked};return {data:true}},
- storage:{from(bucket){return {async upload(path,file,options){calls.push(['upload',bucket,path,file.type,options]);return {data:{path}}},getPublicUrl(path){return {data:{publicUrl:'https://fixture.invalid/'+path}}}}}},
+ }if(name==='is_super_admin')return {data:(view==='federation-team-platform'||view.startsWith('federation-create')||view.startsWith('federation-media'))&&!window.fixture.revoked||(view.startsWith('organisation')&&!view.startsWith('organisation-profile')&&!(['organisation-activity','organisation-rejected-feedback'].includes(view)&&window.fixture.revoked))};if(name==='is_organisation_admin')return {data:!window.fixture.revoked};return {data:true}},
+ storage:{from(bucket){return {
+   async upload(path,file,options){
+     calls.push(['upload',bucket,path,file.type,options]);
+     if(view.startsWith('federation-media-failed')&&path.startsWith('federations/covers/'))return {error:{message:'Synthetic upload denial'}};
+     return {data:{path}};
+   },
+   async remove(paths){calls.push(['remove-images',bucket,paths]);return {data:view.endsWith('retained')?[]:paths.map(name=>({name}))}},
+   getPublicUrl(path){return {data:{publicUrl:'https://fixture.invalid/'+path}}}
+ }}},
  functions:{async invoke(name,args){calls.push(['function',name,args.body]);return {data:{messageId:'synthetic'}}}},
  from(table){
     const predicates=[],matches=[];let update,row,insert,fields,from=0,to=Infinity;
@@ -89,6 +98,7 @@ export const client={
       const selected=(data[table]||[]).filter(item=>predicates.every(filter=>filter(item)));
       if(update){
         calls.push(['update',table,selected.map(item=>item.id),update]);
+        if(view==='federation-media-db-rejected'&&table==='federations')return {error:{code:'23514'}};
         for(const item of selected)Object.assign(item,update);
       }
       if(table==='org_audit_log'){
@@ -484,6 +494,101 @@ test('federation creation rejects revoked access, duplicate slugs and unrelated 
         assert.equal((await federationInserts(page)).length,writes);
         assert.equal(await page.evaluate(()=>document.body.innerText.includes('Federation created.')),false);
     },false);
+});
+
+const federationMediaWrites=async page=>(await calls(page)).filter(([action])=>['upload','remove-images','update','insert'].includes(action));
+async function stageFederationImage(page,label,name,{ type='image/png', size=12 }={}){
+    await page.evaluate(({label,name,type,size})=>{
+        const field=[...document.querySelectorAll('dialog[open] label')].find(node=>node.textContent.trim()===label);
+        const input=field.querySelector('input[type=file]');
+        const transfer=new DataTransfer();
+        transfer.items.add(new File([new Uint8Array(size)],name,{type}));
+        input.files=transfer.files;
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+    },{label,name,type,size});
+}
+
+test('federation logo and cover are uploaded to the exact profile after review',async()=>{
+    await withPage('federation-media-update',async page=>{
+        await page.setViewport({width:375,height:812});
+        await click(page,'Edit profile');
+        await click(page,'Branding and images','summary');
+        await stageFederationImage(page,'Upload federation logo','oversized.png',{size:2*1024*1024+1});
+        await text(page,'Choose a JPEG, PNG or WebP image up to 2 MB.');
+        await stageFederationImage(page,'Upload federation logo','approved-logo.png');
+        await stageFederationImage(page,'Upload federation cover','approved-cover.webp',{type:'image/webp'});
+        await click(page,'Review changes');
+        await text(page,'Upload approved-logo.png');
+        await text(page,'Upload approved-cover.webp');
+        assert.deepEqual(await federationMediaWrites(page),[]);
+        await click(page,'Confirm profile changes');
+        await text(page,'Profile changes saved.');
+        const [logo,cover,update] = await federationMediaWrites(page);
+        assert.deepEqual(logo.slice(0,2),['upload','profile-pics']);
+        assert.match(logo[2],/^federations\/logos\/our-fed_[0-9a-f-]+\.png$/);
+        assert.deepEqual(logo[4],{upsert:false,contentType:'image/png',cacheControl:'3600'});
+        assert.deepEqual(cover.slice(0,2),['upload','profile-pics']);
+        assert.match(cover[2],/^federations\/covers\/our-fed_[0-9a-f-]+\.webp$/);
+        assert.deepEqual(cover[4],{upsert:false,contentType:'image/webp',cacheControl:'3600'});
+        assert.deepEqual(update.slice(0,3),['update','federations',['our-fed']]);
+        assert.equal(update[3].logo_url,`https://fixture.invalid/${logo[2]}`);
+        assert.equal(update[3].cover_image_url,`https://fixture.invalid/${cover[2]}`);
+        assert.equal((await federationMediaWrites(page)).length,3);
+    });
+});
+
+test('new federations link their uploaded images and keep them if the receipt is uncertain',async()=>{
+    for(const mode of ['federation-create-media','federation-create-wrong-receipt'])await withPage(mode,async page=>{
+        await editNewFederation(page,'Regional Federation');
+        await click(page,'Branding and images','summary');
+        await stageFederationImage(page,'Upload federation logo','creation-logo.png');
+        await stageFederationImage(page,'Upload federation cover','creation-cover.png');
+        await click(page,'Review federation');
+        await text(page,'Upload creation-logo.png');
+        await text(page,'Upload creation-cover.png');
+        assert.deepEqual(await federationMediaWrites(page),[]);
+        await click(page,'Confirm create federation');
+        await text(page,mode.endsWith('receipt')?'The new federation could not be confirmed.':'Federation created.');
+        const [logo,cover,insert]=await federationMediaWrites(page);
+        assert.deepEqual(insert.slice(0,2),['insert','federations']);
+        assert.ok(logo[2].startsWith(`federations/logos/${insert[2].id}_`));
+        assert.ok(cover[2].startsWith(`federations/covers/${insert[2].id}_`));
+        assert.equal(insert[2].logo_url,`https://fixture.invalid/${logo[2]}`);
+        assert.equal(insert[2].cover_image_url,`https://fixture.invalid/${cover[2]}`);
+        assert.equal((await federationMediaWrites(page)).length,3);
+    },false);
+});
+
+test('federation media confirmation stops before upload when access or the original image changes',async()=>{
+    for(const mode of ['federation-media-revoked','federation-media-stale'])await withPage(mode,async page=>{
+        await click(page,'Edit profile');
+        await click(page,'Branding and images','summary');
+        await stageFederationImage(page,'Upload federation cover','new-cover.png');
+        await click(page,'Review changes');
+        if(mode.endsWith('revoked'))await page.evaluate(()=>{window.fixture.revoked=true;});
+        else await page.evaluate(()=>{window.fixture.data.federations[0].cover_image_url='https://fixture.invalid/later-cover.png';});
+        await click(page,'Confirm profile changes');
+        await text(page,mode.endsWith('revoked')?'Current platform super-admin access is required.':'This profile changed.');
+        assert.deepEqual(await federationMediaWrites(page),[]);
+    });
+});
+
+test('federation media cleanup attempts only the new files after a definite failure',async()=>{
+    for(const mode of ['federation-media-failed','federation-media-failed-retained','federation-media-db-rejected'])await withPage(mode,async page=>{
+        await click(page,'Edit profile');
+        await click(page,'Branding and images','summary');
+        await stageFederationImage(page,'Upload federation logo','new-logo.png');
+        await stageFederationImage(page,'Upload federation cover','new-cover.png');
+        await click(page,'Review changes');
+        await click(page,'Confirm profile changes');
+        await text(page,mode.endsWith('rejected')?'Save outcome could not be confirmed.':'The image upload did not complete.');
+        const mutations=await federationMediaWrites(page);
+        const [logo,cover]=mutations;
+        assert.deepEqual(mutations.at(-1),['remove-images','profile-pics',mode.endsWith('rejected')?[logo[2],cover[2]]:[logo[2]]]);
+        if(mode.endsWith('retained'))await text(page,'Storage did not confirm removal of the unused images.');
+        assert.deepEqual(await page.evaluate(()=>window.fixture.data.federations.map(row=>[row.logo_url,row.cover_image_url])[0]),
+          ['https://fixture.invalid/existing-logo.png','https://fixture.invalid/existing-cover.png']);
+    });
 });
 
 const orgActions=async page=>(await calls(page)).filter(([kind,name,args])=>kind==='rpc'&&name==='admin_organisation_records'&&args.p_action!=='capability');

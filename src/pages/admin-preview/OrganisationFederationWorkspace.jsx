@@ -6,7 +6,7 @@ import {useEventOperation} from './useEventOperation';
 import FederationProfileFields from './FederationProfileFields';
 import FederationMembersDialog from './FederationMembersDialog.jsx';
 import EntityProfileOverview, { EntityProfileHeader } from './EntityProfileOverview.jsx';
-import OrganisationProfileFields from './OrganisationProfileFields.jsx';
+import OrganisationProfileFields, { ProfileImageUpload } from './OrganisationProfileFields.jsx';
 import OrganisationRecordDialog from './OrganisationRecordDialog.jsx';
 import OrganisationRelationships from './OrganisationRelationships.jsx';
 import { organisationRecordsAvailable } from './organisationRecords.js';
@@ -123,18 +123,22 @@ const federationSections = [
   ['RankedIn references', ['rankedin_events_org_id', 'rankedin_rankings_org_id']],
 ];
 
-function FederationFields({draft,change,firstField}) {
+function FederationFields({draft,change,firstField,files,onFile,onValidation}) {
   return <div className="of-federation-editor">
     {federationSections.map(([title, fields], index) => <details key={title} className="of-edit-section" open={index === 0 || undefined}>
       <summary>{title}</summary>
-      <div className="of-fields">{fields.map(key => <label key={key} className={key === 'about' ? 'of-wide-field' : undefined}>{labels[key]}
+      <div className="of-fields">{fields.map(key => <div key={key} className={key === 'about' ? 'of-wide-field' : undefined}><label>{labels[key]}
         {key === 'about' ? <textarea name={key} rows={4} value={draft[key] || ''} onChange={event => change(key, event.target.value)} />
           : <input name={key} required={key === 'name' || key === 'slug'} ref={key === 'name' ? firstField : undefined}
               type={key.includes('email') ? 'email' : key.endsWith('_url') ? 'url' : key.endsWith('_phone') || key === 'whatsapp_number' ? 'tel' : 'text'}
-              value={draft[key] || ''} onChange={event => change(key, event.target.value)} />}
+              value={draft[key] || ''} onChange={event => {
+                if (files[key]) onFile(key,null);
+                change(key,event.target.value);
+              }} />}
         {['logo_url', 'cover_image_url'].includes(key) && safeMedia(draft[key]) && <img src={safeMedia(draft[key])} referrerPolicy="no-referrer"
           width="160" height="90" alt={`${labels[key]} preview`} />}
-      </label>)}</div>
+      </label>{['logo_url','cover_image_url'].includes(key)&&<ProfileImageUpload field={key} file={files[key]}
+        label={key === 'logo_url' ? 'Upload federation logo' : 'Upload federation cover'} {...{onFile,onValidation}} />}</div>)}</div>
     </details>)}
     <FederationProfileFields draft={draft} onChange={change} />
   </div>;
@@ -248,7 +252,7 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
           <dl>{Object.entries({...entityPatch(kind, creating ? {} : row, draft), ...files}).map(([key,value]) => {
             const sponsorIndex = sponsorFileIndex(key);
             return <div key={key}><dt>{labels[key] || (sponsorIndex != null ? `${draft.sponsors?.[sponsorIndex]?.name || 'Sponsor'} logo` : key)}</dt>
-              {creating ? <dd><EntityProfileReviewValue field={key} value={value} /></dd> : <dd className="of-review-pair">
+              {creating ? <dd>{files[key] ? <span>Upload {value.name}</span> : <EntityProfileReviewValue field={key} value={value} />}</dd> : <dd className="of-review-pair">
                 <div><small>Current</small><EntityProfileReviewValue field={sponsorIndex != null ? 'logo_url' : key}
                   value={sponsorIndex != null ? previousSponsorLogo(row.sponsors, draft.sponsors?.[sponsorIndex]?.name) : row[key]} /></div>
                 <div><small>After saving</small>{files[key] ? <span>Upload {value.name}</span> : <EntityProfileReviewValue field={key} value={value} />}</div>
@@ -263,7 +267,7 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
             }}>
             {organisation ? <OrganisationProfileFields draft={draft} onChange={change} files={files} onFile={onFile}
               onRemoveSponsor={index => setFiles(previous => removeSponsorMedia(previous,index))} onValidation={setValidation} />
-              : <FederationFields {...{draft,change,firstField}} />}
+              : <FederationFields {...{draft,change,firstField,files,onFile}} onValidation={setValidation} />}
           </fieldset>
         </section>)}
         {(validation || error) && <p role="alert" className="of-profile-error">{validation || error}</p>}

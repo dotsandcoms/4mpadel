@@ -26,29 +26,29 @@ function EditorSection({ label, initialOpen, count, children }) {
   </details>;
 }
 
-function ImageUpload({ label, file, onStage, onClear, clearLabel }) {
+export function ProfileImageUpload({ label, field, file, onFile, onValidation, clearLabel = 'Remove staged upload' }) {
+  const stage = event => {
+    const selected = event.target.files?.[0];
+    event.target.value = '';
+    if (!selected) return;
+    try {
+      organisationImageExtension(field.startsWith('sponsor:') ? 'sponsor_logo' : field, selected);
+      onFile(field, selected);
+    } catch (error) {
+      onValidation(error.message);
+    }
+  };
   return <div className="of-organisation-upload">
-    <label>{label}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={onStage} /></label>
+    <label>{label}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={stage} /></label>
     {file && <div className="of-organisation-uploaded">
       <span role="status">{file.name}</span>
-      <button className="ap-secondary" type="button" onClick={onClear}>{clearLabel}</button>
+      <button className="ap-secondary" type="button" onClick={() => onFile(field,null)}>{clearLabel}</button>
     </div>}
   </div>;
 }
 
 export default function OrganisationProfileFields({ draft, onChange, files, onFile, onRemoveSponsor, onValidation }) {
-  const stage = (key, event) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    try {
-      organisationImageExtension(key.startsWith('sponsor:') ? 'sponsor_logo' : key, file);
-      onFile(key, file);
-    } catch (error) {
-      onValidation(error.message);
-    }
-  };
-  const uploadProps = key => ({ file: files[key], onStage: event => stage(key,event), onClear: () => onFile(key,null) });
+  const uploadProps = field => ({ field, file: files[field], onFile, onValidation });
   return <div className="of-organisation-editor">
     {areas.map(([label, keys], index) => <EditorSection key={label} label={label} initialOpen={index === 0}>
       <div className="of-organisation-fields">
@@ -61,8 +61,8 @@ export default function OrganisationProfileFields({ draft, onChange, files, onFi
                   onChange(key,event.target.value);
                 }} />}
           </label>
-          {['logo_url','cover_image_url'].includes(key) && <ImageUpload {...uploadProps(key)}
-            label={key === 'logo_url' ? 'Upload organisation logo' : 'Upload organisation cover'} clearLabel="Remove staged upload" />}
+          {['logo_url','cover_image_url'].includes(key) && <ProfileImageUpload {...uploadProps(key)}
+            label={key === 'logo_url' ? 'Upload organisation logo' : 'Upload organisation cover'} />}
         </div>)}
       </div>
     </EditorSection>)}
@@ -85,7 +85,7 @@ export default function OrganisationProfileFields({ draft, onChange, files, onFi
                     onChange(key,rows.map((entry,at)=>at===index?{...entry,[field]:event.target.value}:entry));
                   }} />
               </label>)}
-              {key==='sponsors'&&<ImageUpload {...uploadProps(sponsorFileKey(index))}
+              {key==='sponsors'&&<ProfileImageUpload {...uploadProps(sponsorFileKey(index))}
                 label={`Upload sponsor ${index+1} logo`} clearLabel="Remove staged sponsor logo" />}
             </div>
             <button className="ap-secondary" type="button" onClick={() => {
