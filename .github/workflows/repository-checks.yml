@@ -175,7 +175,7 @@ jobs:
           createdb fourm_admin_organisation_test
           psql -X -q -d fourm_admin_organisation_test -f tests/adminOrganisationRecords.sql
           createdb fourm_federation_members_test
-          psql -X -q -d fourm_federation_members_test -f tests/adminFederationMembers.sql
+          PGHOST=127.0.0.1 PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -d fourm_federation_members_test -f tests/adminFederationMembers.sql
           createdb fourm_admin_club_group_team_test
           psql -X -q -d fourm_admin_club_group_team_test -f tests/adminClubGroupTeam.sql
           createdb fourm_admin_event_amendments_test

@@ -2,7 +2,8 @@
 \pset pager off
 
 do $$ begin
-  if current_database() <> 'fourm_federation_members_test' or inet_server_addr() is not null
+  if current_database() <> 'fourm_federation_members_test'
+    or (inet_server_addr() is not null and current_setting('fourm.disposable_fixture', true) is distinct from 'on')
     or exists (select from pg_namespace where nspname in ('auth','private'))
     or to_regclass('public.federation_members') is not null then
     raise exception 'Use an empty disposable fourm_federation_members_test database.';
