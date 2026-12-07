@@ -1,18 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyHostedReviewAccess } from '../src/pages/admin-preview/hostedReviewAccess.js';
-import { canOpenReviewPage, previewScopes, restrictPreviewEvents } from '../src/pages/admin-preview/access.js';
+import { canOpenReviewPage, previewScopes, restrictPreviewEvents, reviewPages } from '../src/pages/admin-preview/access.js';
 
 const actor = { id: 'fixture-actor', email: 'owner_a@fixture.invalid' };
 const other = { id: 'fixture-other', email: 'owner-b@fixture.invalid' };
 
-function clientFixture({ tables = {}, superAdmin = false, active = true, tournaments = [], identities = [actor, actor, actor] } = {}) {
+function clientFixture({ tables = {}, superAdmin = false, active = true, tournaments = [], identities = [actor, actor, actor],
+  openMessagingEvents = [], messagingEvents = [], messagingUnavailable = false } = {}) {
   const calls = [];
   const userQueue = [...identities];
   const client = {
     auth: { getUser: async () => ({ data: { user: userQueue.shift() } }) },
     rpc: async (name, args) => {
       calls.push([name, args]);
+      if (name === 'messaging_event_directory' || name === 'messaging_api') {
+        if (messagingUnavailable) throw new Error('Synthetic network failure');
+        return { data: name === 'messaging_event_directory' ? openMessagingEvents : messagingEvents };
+      }
       return { data: name === 'account_is_active' ? active : name === 'tm_list_events' ? tournaments : superAdmin };
     },
     from: table => {
@@ -143,6 +148,45 @@ test('ordinary accounts, inactive actors, mismatched identities and false elevat
   await assert.rejects(verifyHostedReviewAccess(clientFixture({ superAdmin: true, identities: [actor, other] }).client, actor), /changed during verification/);
   const { client } = clientFixture({ tables: { admin_sidebar_permissions: [{ email: actor.email, role: 'super_admin', allowed_tabs: ['settings'] }] } });
   await assert.rejects(verifyHostedReviewAccess(client, actor), /no Admin workspaces/);
+});
+
+test('an exact Messaging organiser directory admits a signed-in actor to Messaging only', async () => {
+  const { client, calls } = clientFixture({ openMessagingEvents: [{ id: 42 }] });
+  await assert.rejects(verifyHostedReviewAccess(client, actor), { code: 'NO_ADMIN_WORKSPACES' });
+  assert.equal(calls.some(([name]) => name.startsWith('messaging_')), false);
+  const verified = clientFixture({ openMessagingEvents: [{ id: 42 }] });
+  const { permissions } = await verifyHostedReviewAccess(verified.client, actor, undefined, { discoverMessagingAccess: true });
+  assert.deepEqual(reviewPages.filter(page => canOpenReviewPage(permissions, page)), ['messaging']);
+  assert.deepEqual(permissions.allowed_tabs, []);
+  assert.deepEqual(permissions.module_permissions, {});
+  assert.deepEqual(verified.calls.filter(([name]) => name.startsWith('messaging_')), [['messaging_event_directory', { p_query: '' }]]);
+});
+
+test('retained Messaging records need canonical manager access and the same verified actor', async () => {
+  const discover = client => verifyHostedReviewAccess(client, actor, undefined, { discoverMessagingAccess: true });
+  const cases = [
+    { messagingEvents: [{ id: 42, manager: false }, { id: 43, manager: 'true' }, { id: 'bad', manager: true }] },
+    { messagingUnavailable: true },
+  ];
+  for (const fixture of cases) await assert.rejects(discover(clientFixture(fixture).client), { code: 'NO_ADMIN_WORKSPACES' });
+  const retained = clientFixture({ messagingEvents: [{ id: '42', manager: true }] });
+  const { permissions } = await discover(retained.client);
+  assert.deepEqual(reviewPages.filter(page => canOpenReviewPage(permissions, page)), ['messaging']);
+  assert.deepEqual(retained.calls.find(([name]) => name === 'messaging_api'), ['messaging_api', { p_action: 'events', p_data: {} }]);
+  await assert.rejects(discover(clientFixture({ openMessagingEvents: [{ id: 42 }], identities: [actor, other] }).client), /changed during verification/);
+});
+
+test('Messaging discovery preserves unrelated exact workspace grants when the directory is unavailable', async () => {
+  const tables = { organisation_members: [membership(organisation('north', 'North Court'), 'staff')] };
+  const discover = client => verifyHostedReviewAccess(client, actor, undefined, { discoverMessagingAccess: true });
+  const readPages = permissions => reviewPages.filter(page => canOpenReviewPage(permissions, page));
+  const { permissions: baseline } = await verifyHostedReviewAccess(clientFixture({ tables }).client, actor);
+  const { permissions: unavailable } = await discover(clientFixture({ tables, messagingUnavailable: true }).client);
+  const { permissions: granted } = await discover(clientFixture({ tables, openMessagingEvents: [{ id: 42 }] }).client);
+  assert.deepEqual(readPages(unavailable), readPages(baseline));
+  assert.deepEqual(readPages(granted).filter(page => page !== 'messaging'), readPages(baseline));
+  assert.equal(canOpenReviewPage(granted, 'messaging'), true);
+  assert.equal(canOpenReviewPage(granted, 'help'), false);
 });
 
 test('server-verified platform admin keeps full operational navigation', async () => {

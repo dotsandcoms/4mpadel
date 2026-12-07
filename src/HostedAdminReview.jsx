@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import AdminLogin from './components/admin/AdminLogin.jsx';
 import AdminPreview from './pages/AdminPreview.jsx';
@@ -27,6 +27,7 @@ function StartReview() {
 }
 
 export default function HostedAdminReview() {
+  const location = useLocation();
   const [candidate, setCandidate] = useState(null);
   const [authRevision, setAuthRevision] = useState(0);
   const [access, setAccess] = useState({ state: 'checking' });
@@ -34,6 +35,10 @@ export default function HostedAdminReview() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const messagingRoute = /^\/admin-preview\/messaging\/?$/.test(location.pathname);
+  const discoverMessagingAccess = !rehearsal && (messagingRoute
+    || (access.state === 'ready' && access.user.id === candidate?.user?.id && access.user.email === candidate?.user?.email
+      && access.permissions.messagingEventAccess === true));
 
   useEffect(() => {
     let mounted = true;
@@ -67,17 +72,17 @@ export default function HostedAdminReview() {
   useEffect(() => {
     if (!candidate) return;
     const controller = new AbortController();
-    verifyHostedReviewAccess(supabase, candidate.user, controller.signal).then(verified => {
+    verifyHostedReviewAccess(supabase, candidate.user, controller.signal, { discoverMessagingAccess }).then(verified => {
       if (!controller.signal.aborted) setAccess(previous => {
         const sameActor = previous.state === 'ready' && previous.user.id === verified.user.id && previous.user.email === verified.user.email;
         if (sameActor && JSON.stringify(previous.permissions) === JSON.stringify(verified.permissions)) return previous;
         return { state: 'ready', ...verified, version: (previous.version || 0) + 1 };
       });
     }).catch(error => {
-      if (!controller.signal.aborted) setAccess({ state: 'denied', message: error.message });
+      if (!controller.signal.aborted) setAccess({ state: 'denied', message: error.message, code: error.code });
     });
     return () => controller.abort();
-  }, [candidate, authRevision]);
+  }, [candidate, authRevision, discoverMessagingAccess]);
 
   useEffect(() => {
     if (!candidate) return;
@@ -115,7 +120,10 @@ export default function HostedAdminReview() {
   };
 
   if (access.state === 'signed-out') return <><ReviewNotice /><AdminLogin preview rehearsal={rehearsal} siteUrl={rehearsal ? '/admin-preview' : FOURM_PUBLIC_ORIGIN} email={email} password={password} onEmail={event => setEmail(event.target.value)} onPassword={event => setPassword(event.target.value)} onSubmit={signIn} busy={busy} error={loginError} /></>;
-  if (access.state === 'denied') return <><ReviewNotice /><main className="ap-denied hosted-review-gate"><h1>Review access is required</h1><p role="alert">{access.message}</p><button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out and use another account'}</button>{!rehearsal && <a href={CURRENT_ADMIN}>Return to the current admin</a>}</main></>;
+  if (access.state === 'denied') return <><ReviewNotice /><main className="ap-denied hosted-review-gate"><h1>Review access is required</h1><p role="alert">{access.message}</p>
+    {!rehearsal && !messagingRoute && access.code === 'NO_ADMIN_WORKSPACES'
+      && <Link className="ap-primary" to="/admin-preview/messaging">Open Messaging</Link>}
+    <button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out and use another account'}</button>{!rehearsal && <a href={CURRENT_ADMIN}>Return to the current admin</a>}</main></>;
   if (access.state !== 'ready' || access.user?.id !== candidate?.user?.id || access.user?.email !== candidate?.user?.email) return <><ReviewNotice /><main className="ap-loading"><p role="status">{rehearsal ? 'Checking your rehearsal access…' : 'Checking your live admin access…'}</p></main></>;
   return <><Routes>
     <Route path="/admin-preview/*" element={<AdminPreview key={`${access.user.id}:${access.user.email}:${access.version}`} session={candidate} permissions={access.permissions} onRefreshPermissions={() => setAuthRevision(value => value + 1)} reviewNotice={<ReviewNotice />} currentAdminUrl={rehearsal ? '/admin-preview' : CURRENT_ADMIN} />} />

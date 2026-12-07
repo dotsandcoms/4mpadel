@@ -40,8 +40,12 @@ async function organisationClubs(client, organisationIds, excludedIds, signal) {
   return [...clubs.values()];
 }
 
+function isMessagingEvent(row) {
+  return /^[1-9]\d*$/.test(String(row?.id)) && Number.isSafeInteger(Number(row.id));
+}
+
 // Row-level security still applies. A public directory record is never a membership.
-export async function verifyHostedReviewAccess(client, expectedUser, signal) {
+export async function verifyHostedReviewAccess(client, expectedUser, signal, { discoverMessagingAccess = false } = {}) {
   const check = () => {
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
   };
@@ -105,8 +109,28 @@ export async function verifyHostedReviewAccess(client, expectedUser, signal) {
       clubDirectoryClubs: [...additionalDirectClubs, ...linkedClubs],
       tournamentAssignments, federations, federation: federations[0], federationRole: federations[0]?.member_role,
     };
-    if (!reviewPages.some(page => page !== 'security' && canOpenReviewPage(permissions, page))) {
-      throw new Error('There are no Admin workspaces assigned to this account.');
+    const hasWorkspace = reviewPages.some(page => page !== 'security' && canOpenReviewPage(permissions, page));
+    if (discoverMessagingAccess && !canOpenReviewPage(permissions, 'messaging')) {
+      // The staff directory is filtered by the same exact assignment rule as sending.
+      const openEvents = await Promise.resolve(client.rpc('messaging_event_directory', { p_query: '' })).catch(() => null);
+      check();
+      let canManageMessages = !openEvents?.error && Array.isArray(openEvents?.data) && openEvents.data.some(isMessagingEvent);
+      if (!canManageMessages) {
+        // The shared list also includes entered events and retained read-only manager records.
+        const events = await Promise.resolve(client.rpc('messaging_api', { p_action: 'events', p_data: {} })).catch(() => null);
+        check();
+        canManageMessages = !events?.error && Array.isArray(events?.data)
+          && events.data.some(event => event?.manager === true && isMessagingEvent(event));
+      }
+      if (canManageMessages) {
+        permissions.messagingEventAccess = true;
+        permissions.messagingOnly = !hasWorkspace;
+      }
+    }
+    if (!hasWorkspace && !permissions.messagingEventAccess) {
+      const error = new Error('There are no Admin workspaces assigned to this account.');
+      error.code = 'NO_ADMIN_WORKSPACES';
+      throw error;
     }
   }
 

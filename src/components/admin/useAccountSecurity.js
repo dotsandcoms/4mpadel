@@ -85,7 +85,7 @@ export function useAccountSecurity(userId) {
         const result = await supabase.auth.mfa.challengeAndVerify({ factorId: pending.factor, code });
         if (result.error) throw new Error('The code could not be verified. Use the latest code for this setup.');
         if (!alive.current) return;
-        setPending(null); setCode(''); setName('Backup device'); setFeedback('Authenticator connected. You can use its code for banking, event messages and help requests.');
+        setPending(null); setCode(''); setName('Backup device'); setFeedback('Authenticator connected. You can use its code for banking and account recovery.');
         await refresh();
     });
     const cancelEnrollment = () => run(async () => {

@@ -17,7 +17,7 @@ function Authenticators({ state, actor, client }) {
 
   return <section className="ap-section ap-comms-panel" aria-labelledby="current-authenticators">
     <h2 id="current-authenticators">Your authenticators</h2>
-    <p className="ap-comms-subtext">Each connection belongs to {account.email} and works for banking, event messages and help requests.</p>
+    <p className="ap-comms-subtext">Each authenticator belongs to {account.email} and protects banking and account recovery.</p>
     {account.factors.length > 0 && <ul className="ap-comms-list">
       {account.factors.map(factor => <li className="ap-comms-inline-row" key={factor.id}>
         <div><strong>{factor.friendly_name || 'Authenticator app'}</strong>{factor.created_at && <small>Connected {communicationDate(factor.created_at)}</small>}</div>
@@ -39,7 +39,7 @@ function Authenticators({ state, actor, client }) {
     {intent && <FreshPreviewVerification client={client} actorId={actor.id} purpose={verificationPurpose[intent.kind]} onVerified={freshVerified} onCancel={() => setIntent(null)} />}
     {removeReady && <div className="ap-comms-review">
       <strong>Remove {removeReady.friendly_name || 'this authenticator'}?</strong>
-      <p>{account.factors.length === 1 ? 'This is your last authenticator. You will need to set up a new one before using banking, event messages or help requests.' : 'Its codes will stop working. Your other connected authenticators remain available.'}</p>
+      <p>{account.factors.length === 1 ? 'This is your last authenticator. Set up a new one before using protected banking or account recovery tools.' : 'Its codes will stop working. Your other connected authenticators remain available.'}</p>
       <div className="ap-comms-actions">
         <button className="ap-primary" type="button" onClick={remove} disabled={busy}>Remove authenticator</button>
         <button className="ap-secondary" type="button" onClick={() => setRemoveReady(null)} disabled={busy}>Keep authenticator</button>

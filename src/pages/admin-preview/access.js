@@ -28,6 +28,7 @@ export function canOpenReviewPage(permissions, page) {
   if (!permissions || !reviewPages.includes(page)) return false;
   if (permissions.role === 'super_admin') return true;
   if (permissions.role === 'private_rehearsal') return page === 'events';
+  if (permissions.messagingOnly) return page === 'messaging';
   if (page === 'security') return true;
   if (page === 'tournaments') return Boolean(permissions.tournamentAssignments?.length);
   const tabs = permissions.allowed_tabs || [];
@@ -55,7 +56,8 @@ export function canOpenReviewPage(permissions, page) {
       if (typeof id !== 'number' && (typeof id !== 'string' || !/^\d+$/.test(id))) return false;
       return Number.isSafeInteger(Number(id)) && Number(id) > 0;
     });
-    return organisationAdmin || tabs.includes('event-mgmt') || assigned;
+    return organisationAdmin || tabs.includes('event-mgmt') || assigned
+      || (page === 'messaging' && permissions.messagingEventAccess === true);
   }
   if (page === 'gallery') return !tenant && (tabs.includes('gallery') || permissions.module_permissions?.gallery?.allowedAlbums?.length > 0);
   return !tenant && tabs.includes(moduleTabs[page] || page);

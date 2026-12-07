@@ -27,8 +27,10 @@ const tenantEmailGrant = () => window.fixtureAccount === 'tenant-email-grant';
 const eventCoAdmin = () => window.fixtureAccount === 'event-co-admin';
 const clubAssignee = () => window.fixtureAccount === 'club-event-assignee';
 const clubFixture = () => clubAssignee() || window.fixtureAccount === 'club-no-assignment';
-const communicationsFixture = () => eventCoAdmin() || clubFixture();
-const canManageCommunications = () => eventCoAdmin() || clubAssignee();
+const directMessagingManager = () => ['direct-organiser', 'direct-co-admin'].includes(window.fixtureAccount);
+const directMessagingFixture = () => directMessagingManager() || window.fixtureAccount === 'entered-player';
+const communicationsFixture = () => eventCoAdmin() || clubFixture() || directMessagingFixture();
+const canManageCommunications = () => eventCoAdmin() || clubAssignee() || directMessagingManager();
 const playerFixture = () => window.fixturePlayersRoute === true;
 const player = { id: 12, name: 'Fixture Player', email: 'player@example.invalid', home_club: 'Fixture Club', approved: true };
 const north = { id: 'north-fixture', name: 'North organisation', status: 'approved' };
@@ -45,6 +47,9 @@ const event = {
   end_date: '2035-01-21', created_at: '2025-01-01T09:00:00Z', organisation_id: north.id,
   is_manual: true, is_visible: true, finance_managed: true, sapa_status: 'Silver',
 };
+const messagingEvent = { ...event, postingOpen: true };
+const existingAnnouncement = { id: 'fixture-existing-message', body: 'Courts open at eight.', seq: 1,
+  createdAt: '2035-01-19T09:00:00Z', audience: 1, audienceTarget: { all: true } };
 const drawDivision = { id: 'north-open-division', event_id: event.id, name: 'Open division', format: 'knockout', is_active: true };
 const paymentEvent = { ...event, id:202, event_name:'Other fixture event', slug:'other-fixture-event' };
 const failedEntry = { id:50, event_id:202, email:'entrant@example.invalid', full_name:'Failed payment player', status:'registered',
@@ -141,8 +146,14 @@ export const supabase = {
       return result(null);
     },
     mfa: {
-      getAuthenticatorAssuranceLevel: async () => result({ currentLevel: 'aal2' }),
-      listFactors: async () => result({ totp: [], all: [] }),
+      getAuthenticatorAssuranceLevel: async () => {
+        if (directMessagingFixture()) calls().push(['mfa', 'assurance-level']);
+        return result({ currentLevel: directMessagingFixture() ? 'aal1' : 'aal2' });
+      },
+      listFactors: async () => {
+        if (directMessagingFixture()) calls().push(['mfa', 'list-factors']);
+        return result({ totp: [], all: [] });
+      },
     },
   },
   from: query,
@@ -162,16 +173,25 @@ export const supabase = {
       }
       return result({ unread: 0, topics: [] });
     }
-    if (communicationsFixture() && name === 'messaging_event_directory') return result(canManageCommunications() ? [event] : []);
+    if (communicationsFixture() && name === 'messaging_event_directory') return result(canManageCommunications() ? [messagingEvent] : []);
     if (communicationsFixture() && name === 'messaging_event_analytics') {
       return canManageCommunications() && Number(args.p_event) === event.id
-        ? result({ event, announcements: [] })
+        ? result({ event: messagingEvent, announcements: directMessagingManager() ? [existingAnnouncement] : [] })
         : { error: { code: '42501', message: 'Event messaging access denied.' } };
     }
     if (name === 'messaging_api') {
       if (action === 'status') return result({ enabled: true, rulesAccepted: true, groupsEnabled: true, interactive: true });
+      if (action === 'events') return result(directMessagingFixture() ? [{ id: event.id, manager: directMessagingManager() }] : []);
       if (communicationsFixture() && action === 'open_event' && canManageCommunications() && Number(args.p_data.eventId) === event.id) {
-        return result([{ id: 'exact-announcements', kind: 'event_announcements', manager: true }]);
+        return result([{ id: 'exact-announcements', kind: 'event_announcements', manager: true, canSend: true }]);
+      }
+      if (directMessagingFixture() && ['read', 'mark_read', 'audience', 'send'].includes(action)) {
+        if (!directMessagingManager() || args.p_data.conversationId !== 'exact-announcements') {
+          return { error: { code: '42501', message: 'Event messaging access denied.' } };
+        }
+        if (action === 'read') return result({ messages: [existingAnnouncement] });
+        if (action === 'audience') return result({ allCount: 1, divisions: [] });
+        return result({});
       }
       return result({ rows: [], next: null });
     }
@@ -489,11 +509,65 @@ test('Event Manager co-admins and explicit venue assignees can open their exact 
 
 test('a club admin with no explicit event grant cannot mount Messaging or Help through direct links', async t => {
   const page = await open(t, '/admin-preview/messaging?event=101', 'club-no-assignment');
+  await page.waitForFunction(() => window.fixtureCalls.some(call => call[1] === 'messaging_api' && call[2]?.p_action === 'events'));
   await heading(page, 'Workspace unavailable');
   await page.evaluate(() => window.fixtureNavigate('/admin-preview/help?event=101'));
   await route(page, '/admin-preview/help?event=101');
   await heading(page, 'Workspace unavailable');
-  assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => ['help_api', 'messaging_api', 'messaging_event_directory'].includes(call[1]))), false);
+  assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[1] === 'help_api'
+    || call[1] === 'messaging_event_analytics' || (call[1] === 'messaging_api' && call[2]?.p_action !== 'events'))), false);
+});
+
+test('direct calendar organisers and co-admins read and send exact-event Messaging with a normal session', async t => {
+  const message = 'Synthetic organiser announcement for the exact event.';
+  for (const account of ['direct-organiser', 'direct-co-admin']) {
+    const page = await open(t, account === 'direct-organiser' ? '/admin-preview' : '/admin-preview/messaging?event=101', account);
+    if (account === 'direct-organiser') {
+      await heading(page, 'Review access is required');
+      assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[1] === 'messaging_event_directory')), false);
+      await clickText(page, 'a', 'Open Messaging');
+      await route(page, '/admin-preview/messaging');
+      await heading(page, 'Messaging');
+      await page.waitForSelector('[aria-label="Event selection"] .ap-select-trigger', { visible: true });
+      await page.click('[aria-label="Event selection"] .ap-select-trigger');
+      await clickText(page, '[role="option"]', 'North open');
+    }
+    await heading(page, 'Messaging');
+    await page.waitForFunction(() => window.fixtureCalls.some(call => call[1] === 'messaging_api'
+      && call[2]?.p_action === 'mark_read' && call[2]?.p_data?.conversationId === 'exact-announcements'));
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('summary')).some(summary => summary.textContent === 'Courts open at eight.'));
+    await page.waitForFunction(() => document.querySelector('#em-message') && window.fixtureCalls.some(call => call[1] === 'messaging_api'
+      && call[2]?.p_action === 'audience' && call[2]?.p_data?.conversationId === 'exact-announcements'));
+    await page.type('#em-message', message);
+    await clickText(page, 'button', 'Review message');
+    assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[2]?.p_action === 'send')), false);
+    await clickText(page, 'button', 'Publish announcement');
+    await page.waitForFunction(() => document.body.textContent.includes('Announcement published.'));
+    const send = await page.evaluate(() => window.fixtureCalls.filter(call => call[1] === 'messaging_api' && call[2]?.p_action === 'send'));
+    assert.equal(send.length, 1);
+    assert.deepEqual({ conversationId: send[0][2].p_data.conversationId, body: send[0][2].p_data.body, divisionIds: send[0][2].p_data.divisionIds },
+      { conversationId: 'exact-announcements', body: message, divisionIds: null });
+    assert.deepEqual(await page.$$eval('.ap-nav-destination', nodes => nodes.map(node => node.textContent.trim())), ['Messaging']);
+    assert.doesNotMatch(await page.$eval('[aria-label="Messaging"]', node => node.textContent), /Authenticator|Preview organiser messaging access/i);
+    assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[0] === 'mfa')), false);
+    await page.evaluate(() => window.fixtureNavigate('/admin-preview/messaging?event=202'));
+    await page.waitForFunction(() => window.fixtureCalls.some(call => call[1] === 'messaging_event_analytics' && call[2]?.p_event === 202));
+    assert.equal(await page.$('#em-message'), null);
+    assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[1] === 'messaging_api'
+      && call[2]?.p_action === 'open_event' && call[2]?.p_data?.eventId === 202)), false);
+    await page.evaluate(() => window.fixtureNavigate('/admin-preview/help?event=101'));
+    await heading(page, 'Workspace unavailable');
+    assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[1] === 'help_api')), false);
+  }
+});
+
+test('a registered player cannot mount New Admin Messaging from the direct event link', async t => {
+  const page = await open(t, '/admin-preview/messaging?event=101', 'entered-player');
+  await heading(page, 'Review access is required');
+  assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[1] === 'messaging_api' && call[2]?.p_action === 'events')), true);
+  assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[0] === 'mfa' || call[1] === 'messaging_event_analytics'
+    || (call[1] === 'messaging_api' && call[2]?.p_action !== 'events'))), false);
+  assert.equal(await page.$('#em-message'), null);
 });
 
 test('platform notifications open a live native destination', async t => {
