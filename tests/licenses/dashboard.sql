@@ -28,7 +28,7 @@ update public.calendar set start_date=current_date+4,end_date=current_date+6 whe
 \ir ../../supabase/migrations/20261103083238_license_year_purchase_reporting.sql
 \ir ../../supabase/migrations/20261103091854_license_federation_sales_export.sql
 \ir ../../supabase/migrations/20261103093446_license_export_partner_payment_review.sql
-\ir ../../supabase/migrations/20261207080717_sapa_license_payment_reconciliation.sql
+\ir ../../supabase/migrations/20261207082153_sapa_license_payment_reconciliation.sql
 
 begin;
 create function pg_temp.expect(condition boolean,label text) returns void language plpgsql as $$begin if condition is distinct from true then raise exception 'FAIL: %',label;end if;end$$;
