@@ -1,7 +1,38 @@
+import { MAX_PLAYER_GALLERY_PHOTOS } from '../../utils/playerGallery.js';
+import { verifyPlayerEditAccess } from './playerProfileAccess.js';
+import { resizeProfilePhoto, uploadPreparedPlayerPhoto } from './playerProfilePhoto.js';
+
 // Field mappings and conversions mirror CURRENT MAIN PlayerManager.handleEdit /
 // handleSubmit. This helper does not send invitations or alter auth identities.
 // Licence flags are server-maintained projections, not editable profile fields.
 export const PROFILE_FIELDS = ['name', 'rank_label', 'points', 'win_rate', 'image_url', 'home_club', 'club_id', 'age_group', 'category', 'level', 'nationality', 'bio', 'sponsors', 'contact_number', 'email', 'gender', 'approved', 'region', 'racket_brand', 'playing_hand', 'court_side'];
+const editableSelection = ['id', ...PROFILE_FIELDS, 'additional_images'].join(',');
+
+export const playerGalleryAccept = 'image/jpeg,image/png,image/webp';
+const galleryTypes = playerGalleryAccept.split(',');
+
+export function readPlayerGallery(value) {
+  try {
+    const records = typeof value === 'string' ? JSON.parse(value) : value;
+    return Array.isArray(records) ? records : [];
+  } catch {
+    return [];
+  }
+}
+
+export function planPlayerGallery(original, { removed = [], files = [] } = {}) {
+  const photos = readPlayerGallery(original);
+  if (removed.some(index => !Number.isInteger(index) || index < 0 || index >= photos.length)) {
+    throw new Error('A gallery photo changed. Close and reopen the profile.');
+  }
+  const remaining = photos.filter((_, index) => !removed.includes(index));
+  const available = Math.max(0, MAX_PLAYER_GALLERY_PHOTOS - remaining.length);
+  if (files.length > available) throw new Error(`Choose up to ${available} more gallery photos.`);
+  if (files.some(file => !galleryTypes.includes(file?.type) || !Number.isFinite(file.size) || file.size <= 0)) {
+    throw new Error('Choose non-empty JPEG, PNG or WebP photos.');
+  }
+  return { remaining, files, changed: Boolean(removed.length || files.length) };
+}
 export function createPlayerProfileDraft(player) {
   let sponsors = player.sponsors || '';
   if (sponsors) {
@@ -43,45 +74,86 @@ export function profilePatch(original, draft, clubs = []) {
   // changes such as typing "001" for an existing numeric points value of 1.
   return Object.fromEntries(Object.entries(patch).filter(([key, value]) => value !== original[key]));
 }
-export async function verifyPlayerEditAccess(client, context) {
-  const current = () => { if (context && (!context.isCurrent?.() || (context.scopeId !== undefined && context.scopeId !== 'all'))) throw new Error('The editing context changed. Close and reopen the profile.'); };
-  current();
-  const { data, error } = await client.auth.getUser();
-  current();
-  if (error || !data?.user?.email) throw new Error('Sign in before editing a player.');
-  if (context && (!context.userId || context.userId !== data.user.id)) throw new Error('The signed-in account changed. Close and reopen the profile.');
-  // ILIKE is case-insensitive, but authenticated addresses must be literal:
-  // underscores and percent signs are valid email characters, not wildcards.
-  const email = data.user.email.replace(/[\\%_]/g, '\\$&');
-  const { data: grant, error: grantError } = await client.from('admin_sidebar_permissions').select('role,allowed_tabs').ilike('email', email).maybeSingle();
-  if (grantError || !(grant?.role === 'super_admin' || grant?.allowed_tabs?.includes('players'))) throw new Error('A verified Players admin grant is required to edit profiles here.');
-  current();
-  if (context) {
-    const { data: final, error: finalError } = await client.auth.getUser();
-    current();
-    if (finalError || final?.user?.id !== context.userId || final.user.email !== data.user.email) throw new Error('The signed-in account changed. Close and reopen the profile.');
-  }
-  return data.user;
-}
 export async function loadEditablePlayer(client, id, context) {
   await verifyPlayerEditAccess(client, context);
-  const { data, error } = await client.from('players').select(['id', ...PROFILE_FIELDS].join(',')).eq('id', id).single();
-  if (error || !data) throw new Error('The player profile could not be loaded.');
+  const { data, error } = await client.from('players').select(editableSelection).eq('id', id).single();
+  if (error || !data || String(data.id) !== String(id)) throw new Error('The player profile could not be loaded.');
   return data;
 }
-export async function savePlayerProfile(client, original, draft, clubs = [], context) {
+
+async function clearUnusedPhotos(client, storage, paths, actor) {
+  try {
+    const { data: session, error: authError } = await client.auth.getUser();
+    if (authError || session?.user?.id !== actor.id || session.user.email !== actor.email) return false;
+    const { data, error } = await storage.remove(paths);
+    return !error && Array.isArray(data) && paths.every(path => data.some(item => item?.name === path));
+  } catch {
+    return false;
+  }
+}
+
+const sameProfileValue = (key, left, right) => key === 'additional_images'
+  ? JSON.stringify(left) === JSON.stringify(right)
+  : left === right;
+
+export async function savePlayerProfile(client, original, draft, clubs = [], context, galleryChanges) {
   const patch = profilePatch(original, draft, clubs);
+  const gallery = planPlayerGallery(original.additional_images, galleryChanges);
   const fresh = await loadEditablePlayer(client, original.id, context);
   const keys = Object.keys(patch);
+  if (gallery.changed) keys.push('additional_images');
   const coupledFields = [['club_id', 'home_club']];
   const guardKeys = [...new Set([...keys, ...coupledFields.filter(pair => pair.some(key => keys.includes(key))).flat()])];
-  if (guardKeys.some(key => fresh[key] !== original[key])) throw new Error('This profile changed since opening. Close and reopen before saving.');
+  const checkFresh = row => {
+    if (guardKeys.some(key => !sameProfileValue(key, row[key], original[key]))) {
+      throw new Error('This profile changed since opening. Close and reopen before saving.');
+    }
+  };
+  checkFresh(fresh);
   if (!keys.length) return fresh;
-  if (context) await verifyPlayerEditAccess(client, context);
-  // Keep the conflict guard in the UPDATE as well, not only the read preflight.
-  let query = client.from('players').update(patch).eq('id', original.id);
-  for (const key of guardKeys) query = original[key] == null ? query.is(key, null) : query.eq(key, original[key]);
-  const { data, error } = await query.select(['id', ...PROFILE_FIELDS].join(',')).single();
-  if (error || !data) throw new Error('The save could not be confirmed. Close and reopen before trying again.');
-  return data;
+
+  const actor = await verifyPlayerEditAccess(client, context);
+  const verifiedContext = context && { ...context, userEmail: actor.email, isCurrent: () => context.isCurrent() };
+  const uploaded = [];
+  const storage = gallery.files.length ? client.storage.from('profile-pics') : null;
+  let safeToRemove = true;
+  try {
+    if (gallery.changed) {
+      const next = [...gallery.remaining];
+      if (gallery.files.length) {
+        if (!/^[a-zA-Z0-9_-]+$/.test(String(original.id))) throw new Error('Select a saved player before uploading gallery photos.');
+        const images = [];
+        for (const file of gallery.files) images.push(await resizeProfilePhoto(file));
+        checkFresh(await loadEditablePlayer(client, original.id, verifiedContext));
+        for (const image of images) {
+          await verifyPlayerEditAccess(client, verifiedContext);
+          const path = `players/${original.id}_gallery_${crypto.randomUUID()}.jpg`;
+          next.push(await uploadPreparedPlayerPhoto(storage, path, image, path => uploaded.push(path)));
+        }
+      }
+      // Existing web and app clients read both JSON arrays and JSON strings.
+      patch.additional_images = typeof original.additional_images === 'string' ? JSON.stringify(next) : next;
+      await verifyPlayerEditAccess(client, verifiedContext);
+    }
+    let query = client.from('players').update(patch).eq('id', original.id);
+    for (const key of guardKeys) {
+      const value = original[key];
+      query = value == null ? query.is(key, null)
+        : query.eq(key, key === 'additional_images' ? JSON.stringify(value) : value);
+    }
+    // A missing response can occur after the row already points to a new photo.
+    safeToRemove = false;
+    const { data, error } = await query.select(editableSelection).single();
+    safeToRemove = /^(22|23|42)\d{3}$/.test(error?.code || '');
+    if (error || !data || String(data.id) !== String(original.id)
+      || (gallery.changed && !sameProfileValue('additional_images', data.additional_images, patch.additional_images))) {
+      throw new Error('The save could not be confirmed. Close and reopen before trying again.');
+    }
+    return data;
+  } catch (error) {
+    if (safeToRemove && uploaded.length && !await clearUnusedPhotos(client, storage, uploaded, actor)) {
+      throw new Error(`${error.message} Storage did not confirm removal of the unused photos.`);
+    }
+    throw error;
+  }
 }

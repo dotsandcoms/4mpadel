@@ -1,9 +1,12 @@
 import SearchableDropdown from "../../components/SearchableDropdown";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { MAX_PLAYER_GALLERY_PHOTOS } from '../../utils/playerGallery.js';
 import { Dialog } from './PlayersWorkspace';
+import { galleryImageUrl } from './galleryData.js';
 import RecordLoading from './RecordLoading';
 import { readAll } from './playersData';
-import { createPlayerProfileDraft, loadEditablePlayer, profilePatch, savePlayerProfile, verifyPlayerEditAccess } from './playerProfileEdit';
+import { createPlayerProfileDraft, loadEditablePlayer, planPlayerGallery, playerGalleryAccept, profilePatch, readPlayerGallery, savePlayerProfile } from './playerProfileEdit';
+import { verifyPlayerEditAccess } from './playerProfileAccess.js';
 import { uploadPlayerProfilePhoto } from './playerProfilePhoto';
 import './PlayerProfileEditDialog.css';
 import { createPlayerAccountProfile, playerCreationPayload, verifyPlayerAccountAccess } from './playerAccountActions';
@@ -15,22 +18,49 @@ const CATEGORIES = { "Men's": ["Men's Open (Pro/Elite)", "Men's Advanced", "Men'
 const labels = { playing_hand: 'Playing hand', court_side: 'Court side', name: 'Full name', email: 'Email', contact_number: 'Contact number', nationality: 'Nationality', racket_brand: 'Racket brand', bio: 'Biography', rank_label: 'Rank label', points: 'Points', win_rate: 'Win rate', age_group: 'Age group', category: 'Category', region: 'Region', level: 'Level', home_club: 'Home club', club_id: 'Club link', gender: 'Gender', sponsors: 'Sponsors', image_url: 'Player photo', approved: 'Approved', license_type: 'Licence status', paid_registration: 'Paid registration' };
 const display = value => typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value ?? '') || 'Not set';
 
+function GalleryPreview({ url, position }) {
+  const safeUrl = galleryImageUrl(url);
+  const [failed, setFailed] = useState(false);
+  return safeUrl && !failed
+    ? <img src={safeUrl} alt={`Gallery photo ${position}`} width="128" height="96" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+    : <span className="pp-gallery-placeholder">Preview unavailable</span>;
+}
+
+function PlayerGalleryReview({ photos, removed, files }) {
+  return <section className="pp-gallery" aria-label="Gallery changes">
+    <h3>Gallery changes</h3>
+    {removed.length > 0 && <><p>Remove from this profile</p><ul className="pp-gallery-items">
+      {removed.map(index => <li key={index}><GalleryPreview url={photos[index]} position={index + 1} /><span>Gallery photo {index + 1}</span></li>)}
+    </ul></>}
+    {files.length > 0 && <><p>Upload to this profile</p><ul className="pp-gallery-files">
+      {files.map((file, index) => <li key={index}>{file.name}</li>)}
+    </ul></>}
+  </section>;
+}
+
 export default function PlayerProfileEditDialog({ player, client, onClose, onSaved, creating = false, userId, scopeId }) {
   const [original, setOriginal] = useState(null), [draft, setDraft] = useState(null), [error, setError] = useState(''), [review, setReview] = useState(false), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false);
   const [clubs, setClubs] = useState([]), [clubError, setClubError] = useState(''), [uploading, setUploading] = useState(false), [photoNotice, setPhotoNotice] = useState('');
+  const [removedGallery, setRemovedGallery] = useState([]);
+  const [galleryFiles, setGalleryFiles] = useState([]);
   const lock = useRef(false), mounted = useRef(false);
-  const operationContext = useMemo(() => ({ active: true, userId, scopeId, isCurrent() { return this.active; } }), [client, userId, scopeId, player?.id]);
+  const operationContext = useMemo(() => ({
+    active: true, client, playerId: player?.id, userId, scopeId,
+    isCurrent() { return this.active; },
+  }), [client, userId, scopeId, player?.id]);
   useLayoutEffect(() => { operationContext.active = true; return () => { operationContext.active = false; }; }, [operationContext]);
   useEffect(() => {
     let active = true; mounted.current = true;
+    const { client, playerId, userId, scopeId } = operationContext;
     const context = { userId, scopeId, isCurrent: () => active };
     (creating ? verifyPlayerAccountAccess(client, context).then(() => ({})) : (async () => {
       if (!operationContext.userId) {
         const actor = await verifyPlayerEditAccess(client);
         if (!active || !operationContext.active) throw new Error('The editing context changed.');
         operationContext.userId = actor.id;
+        operationContext.userEmail = actor.email;
       }
-      return loadEditablePlayer(client, player.id, operationContext);
+      return loadEditablePlayer(client, playerId, operationContext);
     })()).then(async row => {
       if (!active) return;
       setOriginal(row); setDraft(createPlayerProfileDraft(row));
@@ -40,9 +70,25 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
       } catch { if (active) setClubError('Club directory could not be loaded. Existing club is preserved; reopen to retry.'); }
     }).catch(err => { if (active) setError(err.message); });
     return () => { active = false; mounted.current = false; };
-  }, [client, player?.id, creating, userId, scopeId]);
+  }, [creating, operationContext]);
   const close = () => { if (!lock.current) onClose(); };
   const change = (key, value) => setDraft(current => ({ ...current, [key]: value }));
+  const gallery = readPlayerGallery(original?.additional_images);
+  const galleryCount = gallery.length - removedGallery.length + galleryFiles.length;
+  const galleryChanges = { removed: removedGallery, files: galleryFiles };
+  const stageGallery = event => {
+    const files = [...event.target.files];
+    event.target.value = '';
+    if (!files.length || lock.current) return;
+    try {
+      const next = [...galleryFiles, ...files];
+      planPlayerGallery(original.additional_images, { ...galleryChanges, files: next });
+      setGalleryFiles(next);
+      setError('');
+    } catch (err) {
+      setError(err.message);
+    }
+  };
   const upload = async event => {
     const file = event.target.files?.[0]; event.target.value = '';
     if (!file || lock.current) return;
@@ -55,10 +101,12 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
     event.preventDefault(); if (lock.current || blocked) return;
     try {
       const patch = creating ? playerCreationPayload(draft, clubs) : profilePatch(original, draft, clubs);
-      if (!Object.keys(patch).length) { setError('No profile changes to save.'); return; }
+      const hasGalleryChanges = !creating && planPlayerGallery(original.additional_images, galleryChanges).changed;
+      if (!Object.keys(patch).length && !hasGalleryChanges) { setError('No profile changes to save.'); return; }
       if (!review) { setError(''); setReview(true); return; }
       lock.current = true; setBusy(true); setError('');
-      const saved = creating ? await createPlayerAccountProfile(client, draft, clubs, { userId, scopeId, isCurrent: () => operationContext.active && mounted.current }) : await savePlayerProfile(client, original, draft, clubs, operationContext);
+      const saved = creating ? await createPlayerAccountProfile(client, draft, clubs, { userId, scopeId, isCurrent: () => operationContext.active && mounted.current })
+        : await savePlayerProfile(client, original, draft, clubs, operationContext, galleryChanges);
       if (mounted.current && operationContext.active) onSaved(saved);
     } catch (err) { if (mounted.current) { setError(err.message); if (lock.current) setBlocked(true); } }
     finally { lock.current = false; if (mounted.current) setBusy(false); }
@@ -67,10 +115,11 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
   const select = (key, values, placeholder = 'Select') => <label>{labels[key]}<SearchableDropdown name={key} value={draft[key] || ''} onChange={e => change(key, e.target.value)}><option value="">{placeholder}</option>{draft[key] && !values.includes(draft[key]) && <option value={draft[key]}>{draft[key]}</option>}{values.map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label>;
   const patch = review ? (creating ? playerCreationPayload(draft, clubs) : profilePatch(original, draft, clubs)) : {};
   return <Dialog title={creating ? 'Add player profile' : `Edit ${player.name || 'player'} profile`} onClose={close} kicker="4M Padel · Profile editing" busy={busy || uploading}><form className="pp-action-form pp-full-profile" onSubmit={submit}>
-    {creating && <p className="pp-notice">Creates a player profile only. No sign-in account, invitation or licence is created. Upload a photo after saving the profile.</p>}
+    {creating && <p className="pp-notice">Creates a player profile only. No sign-in account, invitation or licence is created. Upload photos after saving the profile.</p>}
     {error && <p className="pp-notice" role="alert">{error}</p>}
     {!draft && !error && <RecordLoading label="Loading editable profile…"/>}
     {draft && (review ? <><h3>Review changes</h3><dl className="pp-facts">{Object.entries(patch).filter(([key, value]) => !creating || ['points', 'approved'].includes(key) || (value !== '' && value != null && value !== '[]')).map(([key, value]) => <div key={key}><dt>{labels[key]}</dt><dd>{key === 'image_url' ? value ? <img src={value} width="96" height="96" alt="New player photo"/> : 'Remove player photo' : creating ? display(value) : <>{display(original[key])} → {display(value)}</>}</dd></div>)}</dl>
+      {(removedGallery.length > 0 || galleryFiles.length > 0) && <PlayerGalleryReview photos={gallery} removed={removedGallery} files={galleryFiles} />}
       {!creating && 'email' in patch && <p className="pp-notice">This changes the player record email only, as in the existing admin. It does not migrate their sign-in account or email-linked registrations.</p>}
       <p>Confirm saves only the changes shown above.</p></> : <fieldset disabled={busy || uploading}>
       <section><h3>Personal details</h3><div className="pp-form-grid">{input('name')}{input('email', 'email')}{input('contact_number', 'tel')}{input('nationality')}{select('gender', ['Male', 'Female'])}{input('age_group')}</div></section>
@@ -84,6 +133,20 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
       </div></section>
       <section><h3>Rankings</h3><div className="pp-form-grid">{input('rank_label')}{input('points', 'number')}{input('win_rate')}</div></section>
       <section><h3>Photo & biography</h3><div className="pp-profile-photo">{draft.image_url ? <img src={draft.image_url} width="96" height="96" alt="Player photo preview"/> : <span>No photo</span>}<div><label>{uploading ? 'Uploading photo…' : 'Upload photo'}<input type="file" accept="image/*" disabled={creating} onChange={upload}/></label>{draft.image_url && <button type="button" className="ap-secondary" onClick={() => change('image_url', '')}>Remove photo</button>}</div></div><label>Photo URL<input name="image_url" type="url" value={draft.image_url || ''} onChange={e => change('image_url', e.target.value)}/></label>{photoNotice && <p role="status">{photoNotice}</p>}<label>Sponsors (comma separated)<input name="sponsors" value={draft.sponsors || ''} onChange={e => change('sponsors', e.target.value)}/></label><label>Biography<textarea name="bio" rows={4} value={draft.bio || ''} onChange={e => change('bio', e.target.value)}/></label></section>
+      {!creating && <section className="pp-gallery" aria-label="Gallery photos">
+        <div className="pp-gallery-heading"><h3>Gallery photos</h3><span aria-live="polite">{galleryCount} of {MAX_PLAYER_GALLERY_PHOTOS} photos</span></div>
+        {gallery.length > 0 && <ul className="pp-gallery-items">{gallery.map((url, index) => <li key={index}>
+          <GalleryPreview url={url} position={index + 1} />
+          <span>Gallery photo {index + 1}</span>
+          {removedGallery.includes(index)
+            ? <button type="button" className="ap-secondary" disabled={galleryFiles.length > 0 && galleryCount >= MAX_PLAYER_GALLERY_PHOTOS} aria-label={`Keep gallery photo ${index + 1}`} onClick={() => setRemovedGallery(current => current.filter(position => position !== index))}>Keep photo</button>
+            : <button type="button" className="ap-secondary" aria-label={`Remove gallery photo ${index + 1}`} onClick={() => setRemovedGallery(current => [...current, index])}>Remove photo</button>}
+        </li>)}</ul>}
+        {galleryFiles.length > 0 && <ul className="pp-gallery-files">{galleryFiles.map((file, index) => <li key={index}>
+          <span>{file.name}</span><button type="button" className="ap-secondary" aria-label={`Remove staged upload ${file.name}`} onClick={() => setGalleryFiles(current => current.filter((_, position) => position !== index))}>Remove</button>
+        </li>)}</ul>}
+        {galleryCount < MAX_PLAYER_GALLERY_PHOTOS && <label>Add gallery photos<input name="gallery_photos" type="file" multiple accept={playerGalleryAccept} onChange={stageGallery} /></label>}
+      </section>}
       <section><h3>Account approval</h3><label className="pp-profile-checkbox"><input type="checkbox" name="approved" checked={draft.approved} onChange={e => change('approved', e.target.checked)}/>Approved</label><p>Licence coverage is managed separately in the licence register, not by changing player profile flags.</p>{!creating && <a href={`/admin-preview/licenses?license_player=${encodeURIComponent(player.id)}`}>Open player licences</a>}</section>
     </fieldset>)}
     <footer className="pp-actions"><button type="button" className="ap-secondary" disabled={busy || uploading} onClick={close}>Close</button>{review && !blocked && <button type="button" className="ap-secondary" disabled={busy} onClick={() => setReview(false)}>Back to editing</button>}<button className="ap-primary" disabled={!draft || busy || uploading || blocked}>{busy ? 'Saving…' : review ? (creating ? 'Create player profile' : 'Confirm profile changes') : 'Review changes'}</button></footer>

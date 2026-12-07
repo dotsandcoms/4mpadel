@@ -58,7 +58,8 @@ function query(table) {
    : table === 'calendar' || table === 'events' ? (paymentFixture() ? [event,paymentEvent] : [event])
    : table === 'organisations' ? [north, south]
    : table === 'tournament_divisions' && window.fixtureEventDraw ? [drawDivision]
-   : table === 'players' && playerFixture() ? [player]
+   : table === 'players' && playerFixture() ? [{ ...player, additional_images: window.fixturePlayerGallery },
+     ...(window.fixturePlayerGallery === undefined ? [] : [{ id: 13, name: 'Other Player', approved: true, additional_images: ['https://fixture.invalid/other.jpg'] }])]
    : table === 'event_registrations' && playerFixture() ? [{ id: 3, event_id: event.id, email: player.email, status: 'registered', payment_status: 'pending', division: 'Open', calendar: event }]
    : table === 'event_registrations' && paymentFixture() ? [failedEntry]
    : [];
@@ -68,15 +69,20 @@ function query(table) {
     else if ((emailOnly() || tenantEmailGrant()) && !window.fixtureEmailRevoked) {
       rows = [{ email, role: 'custom', allowed_tabs: ['email-broadcast'] }];
     }
-    else if (playerFixture()) rows = [{ email, role: 'custom', allowed_tabs: ['players'] }];
+    else if (playerFixture() && !window.fixturePlayersGrantRevoked) rows = [{ email, role: 'custom', allowed_tabs: ['players'] }];
     else if (eventCoAdmin()) rows = [{ email, role: 'custom', allowed_tabs: ['event-mgmt'] }];
     else if (clubAssignee()) rows = [{ email, role: 'custom', allowed_tabs: [], module_permissions: { 'event-mgmt': { allowedEvents: [event.id] } } }];
   }
   let fields = '';
   let single = false;
+  let patch;
   const builder = {
     select(value) { fields = value; return builder; },
-    eq(key, value) { rows = rows.filter(row => row[key] === value || (['id', 'event_id'].includes(key) && String(row[key]) === String(value))); return builder; },
+    eq(key, value) {
+      rows = rows.filter(row => key === 'additional_images' ? JSON.stringify(row[key]) === value
+        : row[key] === value || (['id', 'event_id'].includes(key) && String(row[key]) === String(value)));
+      return builder;
+    },
     in(key, values) { rows = rows.filter(row => values.map(String).includes(String(row[key]))); return builder; },
     order() { return builder; },
     range(start, end) { rows = rows.slice(start, end + 1); return builder; },
@@ -86,15 +92,34 @@ function query(table) {
       if (playerFixture()) rows = rows.filter(row => String(row[key] || '').toLowerCase() === String(value).toLowerCase());
       return builder;
     },
-    is() { return builder; },
+    is(key, value) { if (patch) rows = rows.filter(row => (row[key] ?? null) === value); return builder; },
     or() { return builder; },
     not() { return builder; },
     gte() { return builder; },
     lte() { return builder; },
     neq(key, value) { if (playerFixture()) rows = rows.filter(row => row[key] !== value); return builder; },
+    update(value) {
+      patch = value;
+      if (table === 'players' && window.fixtureGalleryConcurrent) {
+        window.fixturePlayerGallery = window.fixtureGalleryConcurrent;
+        rows = rows.map(row => row.id === player.id ? { ...row, additional_images: window.fixturePlayerGallery } : row);
+      }
+      return builder;
+    },
     maybeSingle() { single = true; return builder; },
     single() { return builder.maybeSingle(); },
-    then(resolve, reject) { calls().push(['read', table, fields]); return Promise.resolve(result(single ? rows[0] || null : rows)).then(resolve, reject); },
+    then(resolve, reject) {
+      if (patch) {
+        calls().push(['update', table, rows.map(row => row.id), patch]);
+        if (window.fixtureGalleryRejected) return Promise.resolve({ error: { code: '23514' } }).then(resolve, reject);
+        rows = rows.map(row => ({ ...row, ...patch }));
+        if (table === 'players' && rows.some(row => row.id === player.id) && 'additional_images' in patch) {
+          window.fixturePlayerGallery = patch.additional_images;
+        }
+        if (window.fixtureGalleryUncertain) return Promise.resolve(result(null)).then(resolve, reject);
+      } else calls().push(['read', table, fields]);
+      return Promise.resolve(result(single ? rows[0] || null : rows)).then(resolve, reject);
+    },
   };
   return builder;
 }
@@ -171,7 +196,19 @@ export const supabase = {
   realtime: { setAuth() {} },
   channel() { return { on() { return this; }, subscribe(listener) { listener?.('SUBSCRIBED'); return this; } }; },
   removeChannel() {},
-  storage: { from() { return { getPublicUrl: () => result({ publicUrl: '' }) }; } },
+  storage: { from(bucket) { return {
+    getPublicUrl: path => result({ publicUrl: path?.startsWith('players/') ? 'https://fixture.invalid/' + path : '' }),
+    async upload(path, file, options) {
+      calls().push(['upload-player-image', bucket, path, file.type, options]);
+      const writes = calls().filter(([action]) => action === 'upload-player-image').length;
+      if (writes === window.fixtureGalleryFailUpload) return {error: {message: 'Synthetic upload failure'}};
+      return result({path});
+    },
+    async remove(paths) {
+      calls().push(['remove-player-images', bucket, paths]);
+      return result(window.fixtureGalleryRetained ? [] : paths.map(name => ({name})));
+    },
+  }; } },
 };
 export const isSupabaseConfigured = () => true;
 `;
@@ -666,6 +703,117 @@ test('a standalone Players editor sees profile editing only and a tenant grant o
   assert.equal(await tenantPage.$('.pp-workspace'), null);
   assert.equal(await tenantPage.evaluate(() => window.fixtureCalls.some(([kind, table, fields]) =>
     kind === 'read' && table === 'players' && fields.includes('contact_number'))), false);
+});
+
+const playerEditDialog = 'dialog[open][aria-label="Edit Fixture Player profile"]';
+const galleryUpload = playerEditDialog + ' input[name="gallery_photos"]';
+const galleryWrites = page => page.evaluate(() => window.fixtureCalls.filter(([action]) => ['upload-player-image', 'remove-player-images', 'update'].includes(action)));
+
+async function openPlayerGallery(t, saved, mobile = false) {
+  const page = await open(t, '/admin-preview/players?player=12', 'players-only', mobile);
+  await page.evaluate(value => { window.fixturePlayerGallery = value; }, saved);
+  await clickText(page, 'dialog[open] nav button', 'Manage');
+  await clickText(page, '.pp-manage-grid button', 'Edit profile');
+  await page.waitForSelector(playerEditDialog + ' [aria-label="Gallery photos"]');
+  return page;
+}
+
+async function stagePlayerGallery(page, names, type) {
+  await page.$eval(galleryUpload, async (input, names, type) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3;
+    canvas.height = 2;
+    const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    const data = new DataTransfer();
+    for (const name of names) data.items.add(new File([png], name, { type: type || 'image/png' }));
+    input.files = data.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, names, type ?? null);
+}
+
+test('player gallery saves only reviewed removals and additions for the exact profile', async t => {
+  const shared = 'https://fixture.invalid/shared-photo.jpg';
+  const existing = 'https://fixture.invalid/existing-photo.jpg';
+  const page = await openPlayerGallery(t, JSON.stringify([shared, existing, shared]), true);
+  await page.click(playerEditDialog + ' [aria-label="Remove gallery photo 1"]');
+  await stagePlayerGallery(page, ['court.png', 'undo.png']);
+  await page.click(playerEditDialog + ' [aria-label="Remove staged upload undo.png"]');
+  assert.equal(await page.$eval(playerEditDialog + ' [aria-live="polite"]', node => node.textContent), '3 of 15 photos');
+  assert.equal(await page.$eval(playerEditDialog, node => node.scrollWidth <= node.clientWidth + 1), true);
+  await clickText(page, playerEditDialog + ' button', 'Review changes');
+  assert.match(await page.$eval('[aria-label="Gallery changes"]', node => node.textContent), /Remove from this profile.*Gallery photo 1Upload to this profilecourt\.png/);
+  assert.deepEqual(await galleryWrites(page), []);
+  await clickText(page, playerEditDialog + ' button', 'Back to editing');
+  await page.waitForSelector(playerEditDialog + ' [aria-label="Keep gallery photo 1"]');
+  await clickText(page, playerEditDialog + ' button', 'Review changes');
+  await clickText(page, playerEditDialog + ' button', 'Confirm profile changes');
+  await page.waitForSelector(playerEditDialog, { hidden: true });
+  const [upload, write] = await galleryWrites(page);
+  assert.deepEqual(upload.slice(0,2), ['upload-player-image', 'profile-pics']);
+  assert.match(upload[2], /^players\/12_gallery_[a-f0-9-]+\.jpg$/);
+  assert.deepEqual(upload.slice(3), ['image/jpeg', { contentType: 'image/jpeg', upsert: false }]);
+  assert.deepEqual(write, ['update', 'players', [12], { additional_images: JSON.stringify([existing, shared, 'https://fixture.invalid/' + upload[2]]) }]);
+  assert.equal((await galleryWrites(page)).length, 2);
+});
+
+test('player gallery validates the shared 15-photo cap and cancels locally', async t => {
+  const saved = Array.from({ length: 14 }, (_, index) => 'https://fixture.invalid/photo-' + index + '.jpg');
+  const page = await openPlayerGallery(t, saved);
+  await stagePlayerGallery(page, ['court.png', 'extra.png']);
+  assert.match(await page.$eval(playerEditDialog + ' [role="alert"]', node => node.textContent), /Choose up to 1 more gallery photos/);
+  await stagePlayerGallery(page, ['court.gif'], 'image/gif');
+  assert.match(await page.$eval(playerEditDialog + ' [role="alert"]', node => node.textContent), /JPEG, PNG or WebP/);
+  await stagePlayerGallery(page, ['court.png']);
+  await page.waitForSelector(galleryUpload, { hidden: true });
+  assert.equal(await page.$eval(playerEditDialog + ' [aria-live="polite"]', node => node.textContent), '15 of 15 photos');
+  await clickText(page, playerEditDialog + ' button', 'Review changes');
+  await clickText(page, playerEditDialog + ' footer button', 'Close');
+  assert.deepEqual(await galleryWrites(page), []);
+  assert.deepEqual(await page.evaluate(() => window.fixturePlayerGallery), saved);
+});
+
+test('player gallery denies a revoked editor and guards the exact saved gallery through the update', async t => {
+  const saved = ['https://fixture.invalid/original-photo.jpg'];
+  const newer = ['https://fixture.invalid/changed-photo.jpg'];
+  const cases = [
+    { flag: 'fixturePlayersGrantRevoked', value: true, error: /verified Players admin grant/, writes: [] },
+    { flag: 'fixturePlayerGallery', value: newer, error: /profile changed since opening/, writes: [] },
+    { flag: 'fixtureGalleryConcurrent', value: newer, error: /save could not be confirmed/, writes: [['update', 'players', [], { additional_images: [] }]] },
+  ];
+  for (const scenario of cases) {
+    const page = await openPlayerGallery(t, saved);
+    await page.click(playerEditDialog + ' [aria-label="Remove gallery photo 1"]');
+    if (!scenario.writes.length) await stagePlayerGallery(page, ['court.png']);
+    await clickText(page, playerEditDialog + ' button', 'Review changes');
+    await page.evaluate(({ flag, value }) => { window[flag] = value; }, scenario);
+    await clickText(page, playerEditDialog + ' button', 'Confirm profile changes');
+    await page.waitForSelector(playerEditDialog + ' [role="alert"]');
+    assert.match(await page.$eval(playerEditDialog + ' [role="alert"]', node => node.textContent), scenario.error);
+    assert.deepEqual(await galleryWrites(page), scenario.writes);
+  }
+});
+
+test('player gallery cleans newly uploaded files after a known failure and keeps uncertain receipts', async t => {
+  const saved = ['https://fixture.invalid/shared-photo.jpg'];
+  const cases = [
+    { flag: 'fixtureGalleryFailUpload', value: 2, files: 2, cleanup: true, error: /Synthetic upload failure/ },
+    { flag: 'fixtureGalleryRejected', value: true, files: 1, cleanup: true, error: /save could not be confirmed/ },
+    { flag: 'fixtureGalleryUncertain', value: true, files: 1, cleanup: false, error: /save could not be confirmed/ },
+  ];
+  for (const scenario of cases) {
+    const page = await openPlayerGallery(t, saved);
+    await page.click(playerEditDialog + ' [aria-label="Remove gallery photo 1"]');
+    await stagePlayerGallery(page, Array.from({ length: scenario.files }, (_, index) => `court-${index}.png`));
+    await clickText(page, playerEditDialog + ' button', 'Review changes');
+    await page.evaluate(({ flag, value }) => { window[flag] = value; }, scenario);
+    await clickText(page, playerEditDialog + ' button', 'Confirm profile changes');
+    await page.waitForSelector(playerEditDialog + ' [role="alert"]');
+    assert.match(await page.$eval(playerEditDialog + ' [role="alert"]', node => node.textContent), scenario.error);
+    const changes = await galleryWrites(page);
+    const remove = changes.find(([action]) => action === 'remove-player-images');
+    assert.deepEqual(remove, scenario.cleanup ? ['remove-player-images', 'profile-pics', [changes[0][2]]] : undefined);
+    assert.deepEqual(await page.evaluate(() => window.fixturePlayerGallery), scenario.cleanup ? saved : ['https://fixture.invalid/' + changes[0][2]]);
+  }
 });
 
 

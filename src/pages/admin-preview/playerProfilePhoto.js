@@ -1,8 +1,8 @@
-import { verifyPlayerEditAccess } from './playerProfileEdit.js';
+import { verifyPlayerEditAccess } from './playerProfileAccess.js';
 
 // Match CURRENT MAIN PlayerManager.resizeImage: preserve proportions, shrink
 // only widths over 1200px, and encode JPEG at quality 0.8. No profile row is saved.
-function resizeProfilePhoto(file) {
+export function resizeProfilePhoto(file) {
   return new Promise((resolve, reject) => {
     let finished = false;
     const reader = new FileReader(), image = new Image();
@@ -48,8 +48,13 @@ export async function uploadPlayerProfilePhoto(client, playerId, file, context) 
   await verifyPlayerEditAccess(client, context);
   const path = `players/${playerId}_${Date.now()}.jpg`;
   const bucket = client.storage.from('profile-pics');
+  return uploadPreparedPlayerPhoto(bucket, path, jpeg);
+}
+
+export async function uploadPreparedPlayerPhoto(bucket, path, jpeg, onUploaded) {
   const { error } = await bucket.upload(path, jpeg, { contentType: 'image/jpeg', upsert: false });
   if (error) throw new Error(`Profile photo upload failed: ${error.message || 'Storage did not confirm the upload.'}`);
+  onUploaded?.(path);
   const { data, error: urlError } = bucket.getPublicUrl(path);
   if (urlError || !data?.publicUrl) throw new Error('Photo uploaded, but its URL could not be confirmed. The player profile has not been changed.');
   return data.publicUrl;
