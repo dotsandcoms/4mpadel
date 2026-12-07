@@ -242,6 +242,8 @@ Platform admins can select up to 25 eligible events on the current Calendar Migr
 
 The public Growthpoint SA Nationals Open archive was captured read-only and passed through the queue, worker lease and verified report in disposable PostgreSQL. The report moved from RankedIn to archived and showed archived evidence for all five areas. The capture covered four published divisions, 206 match rows, 41 bracket sections, 99 roster pairs and 99 SAPA award rows. The temporary database and capture were removed after verification.
 
+The 7 December read-only recapture with the stricter timetable checks found that the public source explicitly withheld court and start details for all 166 matches marked played. No booking was recovered from the public brackets. The approved event timetable is separate evidence and was not inferred from these results. [RankedIn public match feed](https://api.rankedin.com/v1/tournament/GetMatchesSectionAsync?Id=75314&LanguageCode=en&IsReadonly=true)
+
 ### Player history review
 
 Calendar → Player history review shows platform administrators which approved, publicly listed players have verified RankedIn match history available in 4M. Search by player name, 4M ID or RankedIn ID. Missing, invalid and shared links have separate statuses. Players without a RankedIn link can have native 4M history.
