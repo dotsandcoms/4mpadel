@@ -9,6 +9,7 @@ import puppeteer from 'puppeteer';
 const root = process.cwd();
 const directory = await mkdtemp(path.join(tmpdir(), '4m-design-shell-'));
 const script = path.join(directory, 'review.js');
+const fixtureUrl = 'http://localhost/admin-shell-fixture';
 let browser;
 
 const mock = `
@@ -201,8 +202,7 @@ before(async () => {
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: mock }));
     } }],
   });
-  browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox',
-    '--unsafely-treat-insecure-origin-as-secure=http://fixture.invalid'], protocolTimeout: 20000 });
+  browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'], protocolTimeout: 20000 });
 });
 
 after(async () => {
@@ -220,10 +220,10 @@ async function open(t, initial = '/admin-preview/home', account = 'platform', mo
   await page.setViewport(mobile ? { width: 390, height: 800 } : { width: 1440, height: 1000 });
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   await page.setRequestInterception(true);
-  page.on('request', request => request.url() === 'http://fixture.invalid/'
+  page.on('request', request => request.url() === fixtureUrl
     ? request.respond({ contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width"><div id="fixture"></div>' })
     : request.abort());
-  await page.goto('http://fixture.invalid/');
+  await page.goto(fixtureUrl);
   await page.addStyleTag({ path: script.replace(/\.js$/, '.css') });
   await page.addStyleTag({ content: 'body { margin: 0; }' });
   await page.addScriptTag({ path: script });
@@ -550,7 +550,7 @@ test('an organisation admin can open the draw generator for their organisation e
   await page.waitForFunction(() => {
     const current = document.querySelector('[data-fixture-route]')?.textContent;
     if (!current) return false;
-    const { pathname, searchParams } = new URL(current, 'http://fixture.invalid');
+    const { pathname, searchParams } = new URL(current, location.origin);
     return pathname === '/admin-preview/event' && searchParams.get('event') === '101'
       && searchParams.get('action') === 'host-draw' && searchParams.get('workspace') === 'draws'
       && searchParams.get('division') === 'north-open-division';

@@ -173,13 +173,13 @@ after(async () => {
 });
 
 async function click(page, text) {
-  await page.waitForFunction(label => [...document.querySelectorAll('button')].some(button => !button.disabled && button.textContent.trim() === label), {}, text);
+  await page.waitForFunction(label => [...document.querySelectorAll('button')].some(button => !button.disabled && button.textContent.trim() === label), { polling: 50 }, text);
   await page.evaluate(label => [...document.querySelectorAll('button')].find(button => !button.disabled && button.textContent.trim() === label).click(), text);
 }
 
 async function waitForTicket(page, text) {
   try {
-    await page.waitForFunction(expected => document.body.textContent.includes(expected), {}, text);
+    await page.waitForFunction(expected => document.body.textContent.includes(expected), { polling: 50 }, text);
   } catch (error) {
     const state = await page.evaluate(() => ({ visible: document.body.textContent, calls: window.helpCalls }));
     throw new Error('Synthetic Help fixture did not display ' + text + ': ' + JSON.stringify(state), { cause: error });
@@ -231,20 +231,20 @@ test('event shortcuts open managed messaging and scope Help to the originating e
     await waitForTicket(page, 'North Court event');
 
     await click(page, 'Open event Help');
-    await page.waitForFunction(() => window.helpCalls.some(call => call.action === 'list' && call.data.eventId === '101' && call.data.staff));
+    await page.waitForFunction(() => window.helpCalls.some(call => call.action === 'list' && call.data.eventId === '101' && call.data.staff), { polling: 50 });
     await click(page, 'All events');
     assert.equal(await page.$eval('output', output => output.textContent.trim()), '');
 
     await click(page, 'Open authorised event');
-    await page.waitForFunction(() => window.messagingCalls.some(call => call.action === 'audience'));
+    await page.waitForFunction(() => document.querySelector('#em-message') && window.messagingCalls.some(call => call.action === 'audience'), { polling: 50 });
     await page.type('#em-message', 'Fictional fixture announcement');
     await click(page, 'Review message');
     assert.equal(await page.evaluate(() => window.messagingCalls.some(call => call.action === 'send')), false);
     await click(page, 'Publish announcement');
-    await page.waitForFunction(() => window.messagingCalls.some(call => call.action === 'send' && call.data.conversationId === 'fixture-announcements'));
+    await page.waitForFunction(() => window.messagingCalls.some(call => call.action === 'send' && call.data.conversationId === 'fixture-announcements'), { polling: 50 });
 
     await click(page, 'Open other event');
-    await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Event messaging access denied.'));
+    await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Event messaging access denied.'), { polling: 50 });
     assert.equal(await page.evaluate(() => window.messagingCalls.some(call => call.action === 'open_event' && call.data.eventId === 202)), false);
     assert.doesNotMatch(await page.$eval('body', body => body.textContent), /Fictional fixture announcement/);
   } finally {

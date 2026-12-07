@@ -6,7 +6,8 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 
-const fixtureUrl = 'http://calendar-copy.fixture.invalid/';
+// The intercepted loopback origin provides Web Crypto for the duplicate request ID.
+const fixtureUrl = 'http://localhost/calendar-copy-fixture';
 const fixture = String.raw`
   import React from 'react';
   import { createRoot } from 'react-dom/client';
@@ -95,7 +96,7 @@ const fixture = String.raw`
 `;
 
 async function click(page, text) {
-  await page.waitForFunction(text=>[...document.querySelectorAll('button')].some(node=>!node.disabled&&node.textContent.trim()===text), {}, text);
+  await page.waitForFunction(text=>[...document.querySelectorAll('button')].some(node=>!node.disabled&&node.textContent.trim()===text), {polling:50}, text);
   await page.evaluate(text=>[...document.querySelectorAll('button')].find(node=>!node.disabled&&node.textContent.trim()===text).click(), text);
 }
 
@@ -120,8 +121,7 @@ test('Calendar drawer reviews imported changes, event links, copies and weekly v
       }}],
     });
     await bundle(outfile);
-    browser = await puppeteer.launch({ headless:true, protocolTimeout:20000,
-      args:['--no-sandbox','--unsafely-treat-insecure-origin-as-secure='+new URL(fixtureUrl).origin] });
+    browser = await puppeteer.launch({ headless:true, protocolTimeout:20000, args:['--no-sandbox'] });
     const open = async (state, script = outfile) => {
       const page = await browser.newPage();
       page.setDefaultTimeout(7500);
@@ -152,7 +152,7 @@ test('Calendar drawer reviews imported changes, event links, copies and weekly v
       await click(admin,'Review copy');
       await admin.evaluate(()=>{window.failCopy=true;});
       await click(admin,'Confirm duplicate');
-      await admin.waitForFunction(()=>document.querySelector('dialog [role=alert]')?.textContent.includes('source event or divisions changed'));
+      await admin.waitForFunction(()=>document.querySelector('dialog [role=alert]')?.textContent.includes('source event or divisions changed'), {polling:50});
       await click(admin,'Cancel');
       await admin.waitForSelector('a[href="https://4mpadel.co.za/calendar/fixture-cup"]');
       await click(admin,'More actions');
@@ -160,7 +160,7 @@ test('Calendar drawer reviews imported changes, event links, copies and weekly v
       await click(admin,'Review copy');
       await admin.evaluate(()=>{window.failCopy=false;});
       await click(admin,'Confirm duplicate');
-      await admin.waitForFunction(()=>document.querySelector('dialog [role=status]')?.textContent.includes('Hidden event copy created'));
+      await admin.waitForFunction(()=>document.querySelector('dialog [role=status]')?.textContent.includes('Hidden event copy created'), {polling:50});
       await click(admin,'Open copied event');
       await admin.waitForSelector('a[href="https://4mpadel.co.za/calendar/fixture-cup-copy"]');
       const requests = await admin.evaluate(()=>window.calls.filter(([name,args])=>name==='admin_duplicate_calendar_event'&&args.p_request_id));
@@ -193,24 +193,24 @@ test('Calendar drawer reviews imported changes, event links, copies and weekly v
     try {
       await openReview();
       await click(weekly, 'Hide weekly series');
-      await weekly.waitForFunction(()=>document.querySelector('dialog form p')?.textContent.includes('Hide all 2 reviewed weekly events'));
+      await weekly.waitForFunction(()=>document.querySelector('dialog form p')?.textContent.includes('Hide all 2 reviewed weekly events'), {polling:50});
       assert.equal(await weekly.evaluate(()=>window.calls.some(([name,args])=>name==='admin_calendar_weekly_series_visibility'&&args.p_expected)),false);
       await click(weekly, 'Cancel');
       await openReview();
       await click(weekly, 'Show weekly series');
       await weekly.evaluate(()=>{window.failWeekly=true;});
       await click(weekly, 'Confirm show series');
-      await weekly.waitForFunction(()=>document.querySelector('dialog [role=alert]')?.textContent.includes('changed after review'));
+      await weekly.waitForFunction(()=>document.querySelector('dialog [role=alert]')?.textContent.includes('changed after review'), {polling:50});
       await click(weekly, 'Close');
       await openReview();
       await click(weekly, 'Show weekly series');
       await weekly.evaluate(()=>{window.failWeekly=false;});
       await click(weekly, 'Confirm show series');
-      await weekly.waitForFunction(()=>document.querySelector('dialog [role=status]')?.textContent.includes('2 weekly events are now visible'));
+      await weekly.waitForFunction(()=>document.querySelector('dialog [role=status]')?.textContent.includes('2 weekly events are now visible'), {polling:50});
       await click(weekly, 'Close');
       await openReview();
       await click(weekly, 'Edit weekly series');
-      await weekly.waitForFunction(()=>document.body.innerText.includes('Editing reviewed event 11'));
+      await weekly.waitForFunction(()=>document.body.innerText.includes('Editing reviewed event 11'), {polling:50});
       const requests = await weekly.evaluate(()=>window.calls.filter(([name,args])=>name==='admin_calendar_weekly_series_visibility'&&args.p_expected));
       assert.equal(requests.length,2);
       assert.equal(requests[1][1].p_event_id,11);
@@ -261,7 +261,7 @@ test('Calendar drawer reviews imported changes, event links, copies and weekly v
       await click(imported,'Organiser');
       await imported.waitForSelector('select[name=organisation_id]');
       assert.equal(await imported.$eval('select[name=organisation_id]', node=>[...node.options].some(option=>option.value==='org-c')),false);
-      await imported.click('button[aria-label="Linked organisation"]');
+      await imported.$eval('button[aria-label="Linked organisation"]', button=>button.click());
       await imported.waitForFunction(()=>[...document.querySelectorAll('[role=option]')].some(node=>node.textContent.trim()==='New host organisation'),{polling:50});
       await imported.evaluate(()=>[...document.querySelectorAll('[role=option]')].find(node=>node.textContent.trim()==='New host organisation').click());
       await click(imported,'Review changes');

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 
-const fixtureUrl = 'http://weekly-calendar.fixture.invalid/';
+const fixtureUrl = 'http://localhost/weekly-calendar-fixture';
 const fixture = String.raw`
   import { createRoot } from 'react-dom/client';
   import { MemoryRouter } from 'react-router-dom';
@@ -88,9 +88,7 @@ test('Calendar saves, resumes, publishes and discards weekly series through the 
         builder.onLoad({filter:/.*/,namespace:'fixture'},() => ({contents:'export const supabase={}; export const isSupabaseConfigured=()=>false;'}));
       } }],
     });
-    browser = await puppeteer.launch({headless:true, protocolTimeout:20000, args:[
-      '--no-sandbox', '--unsafely-treat-insecure-origin-as-secure=' + new URL(fixtureUrl).origin,
-    ]});
+    browser = await puppeteer.launch({headless:true, protocolTimeout:20000, args:['--no-sandbox']});
     const page = await browser.newPage();
     const wait = predicate => page.waitForFunction(predicate, {polling:50});
     page.on('pageerror', problem => pageErrors.push(problem.message));

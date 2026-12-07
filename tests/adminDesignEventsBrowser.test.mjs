@@ -1,6 +1,5 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,6 +9,7 @@ import puppeteer from 'puppeteer';
 const root = process.cwd();
 const fixtureDir = await mkdtemp(path.join(tmpdir(), '4m-design-events-'));
 const output = path.join(fixtureDir, 'fixture.js');
+const fixtureOrigin = 'http://localhost';
 const awardReviewRpc = 'review_admin_native_ranking_awards';
 const awardConfirmRpc = 'confirm_admin_native_ranking_awards';
 const awardScope = { p_event:'11', p_division:'51', p_draw:'draw-a' };
@@ -1230,7 +1230,7 @@ before(async () => {
             }[args.path], resolveDir: root }));
         } }],
     });
-    browser = await puppeteer.launch({ headless: true, protocolTimeout: 20000, args: ['--no-sandbox', '--unsafely-treat-insecure-origin-as-secure=http://fixture.invalid'] });
+    browser = await puppeteer.launch({ headless: true, protocolTimeout: 20000, args: ['--no-sandbox'] });
 });
 
 after(async () => {
@@ -1242,15 +1242,10 @@ async function open(kind) {
     const page = await browser.newPage();
     page.on('pageerror', error => console.error(kind, error.message));
     page.setDefaultTimeout(7500);
-    if (kind.startsWith('native-team-league-')) {
-        await page.evaluateOnNewDocument(ids => {
-            if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', { value: () => ids.shift() });
-        }, [randomUUID(), randomUUID()]);
-    }
     await page.setRequestInterception(true);
     page.on('request', request => {
-        if (request.url() === 'http://fixture.invalid/') return request.respond({ contentType: 'text/html', body: '<main id="root"></main>' });
-        if (request.url() === 'http://fixture.invalid/private-draw-rehearsal/index.html') {
+        if (request.url() === `${fixtureOrigin}/`) return request.respond({ contentType: 'text/html', body: '<main id="root"></main>' });
+        if (request.url() === `${fixtureOrigin}/private-draw-rehearsal/index.html`) {
             return request.respond({ contentType: 'text/html', body: '<main>Isolated fixture</main>' });
         }
         if (kind.startsWith('rankedin-') && request.url().startsWith('https://api.rankedin.com/v1/')) {
@@ -1272,7 +1267,7 @@ async function open(kind) {
         }
         return request.abort();
     });
-    await page.goto('http://fixture.invalid/');
+    await page.goto(`${fixtureOrigin}/`);
     await page.addStyleTag({ path: path.join(fixtureDir, 'fixture.css') });
     await page.addScriptTag({ path: output });
     await page.evaluate(kind => window.show(kind), kind);
@@ -3100,10 +3095,14 @@ test('the original correction dialog confirms the same receipt through the audit
     try {
         await page.waitForSelector('dialog[open]');
         assert.match(await page.$eval('dialog .ap-payment-amount', node => node.textContent), /700/);
-        await page.click('button[aria-label="Payment received via"]');
-        await clickText(page, 'Cash', '[role="option"] span');
-        await page.click('button[aria-label="Payment received by"]');
-        await clickText(page, '4M', '[role="option"] span');
+        for (const [label, choice] of [['Payment received via', 'Cash'], ['Payment received by', '4M']]) {
+            await page.focus(`dialog button[aria-label="${label}"]`);
+            await page.keyboard.press('Enter');
+            await page.waitForSelector(`dialog input[aria-label="Search ${label}"]:focus`);
+            await page.keyboard.type(choice);
+            await page.keyboard.press('Enter');
+            assert.equal(await page.$eval(`dialog button[aria-label="${label}"] span`, node => node.textContent), choice);
+        }
         assert.deepEqual(await page.evaluate(() => window.calls), []);
         await clickText(page, 'Save payment');
         await page.waitForSelector('dialog [role="status"]');
@@ -3359,7 +3358,7 @@ test('host scores Silver matches and corrects completed Bronze results through t
         assert.deepEqual(await silver.$$eval('section[aria-label="Enter plate result"] input', inputs => inputs.map(input => input.value)), ['2', '0']);
         await clickText(silver, 'Review result');
         await clickText(silver, 'Confirm draw action');
-        await silver.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent.includes('Plate result saved'));
+        await silver.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent.includes('Plate result saved'), { polling: 50 });
         assert.deepEqual(await scores(silver), [['native_record_reviewed_plate_result', {
             p_organisation_id:'org-a',p_event_id:11,p_draw_id:'draw-a',p_expected_draw:'draw-v1',p_match_id:'plate-first',p_expected_match:'match-v1',
             p_result:{ kind:'played',winner:'plate-1',summary:[2,0],sets:[] },
@@ -3376,7 +3375,7 @@ test('host scores Silver matches and corrects completed Bronze results through t
         await clickText(bronze, 'Review correction');
         assert.deepEqual(await scores(bronze), []);
         await clickText(bronze, 'Confirm draw action');
-        await bronze.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent.includes('Plate result corrected'));
+        await bronze.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent.includes('Plate result corrected'), { polling: 50 });
         assert.equal((await scores(bronze))[0][1].p_result.reason, 'Checked with officials');
     } finally { await bronze.close(); }
 
@@ -3393,7 +3392,7 @@ test('host scores Silver matches and corrects completed Bronze results through t
         const games = await live.$$('section[aria-label="Enter plate result"] fieldset:first-of-type > .ap-native-match-score-pair input');
         await games[0].type('7');
         await games[1].type('6');
-        await live.click('section[aria-label="Enter plate result"] fieldset:first-of-type summary');
+        await live.$eval('section[aria-label="Enter plate result"] fieldset:first-of-type summary', summary => summary.click());
         const tiebreak = await live.$$('section[aria-label="Enter plate result"] fieldset:first-of-type details input');
         await tiebreak[0].type('7');
         await tiebreak[1].type('5');
@@ -3402,7 +3401,7 @@ test('host scores Silver matches and corrects completed Bronze results through t
         assert.match(await live.$eval('dialog', node => node.textContent), /7–6 \(7–5\)/);
         assert.deepEqual(await scores(live), []);
         await clickText(live, 'Confirm draw action');
-        await live.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent.includes('Live score saved'));
+        await live.waitForFunction(() => document.querySelector('dialog [role=status]')?.textContent.includes('Live score saved'), { polling: 50 });
         assert.deepEqual((await scores(live))[0][1].p_result, {
             kind:'live', winner:null, summary:[1,0], sets:[{ games:[7,6], tiebreak:[7,5], duration:33, match_tiebreak:false }],
         });
@@ -3418,7 +3417,7 @@ test('host scores Silver matches and corrects completed Bronze results through t
         await clickText(revoked, 'Review result');
         await revoked.evaluate(() => { window.hostPlatesRevoked = true; });
         await clickText(revoked, 'Confirm draw action');
-        await revoked.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('Current owner or admin access'));
+        await revoked.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('Current owner or admin access'), { polling: 50 });
         assert.deepEqual(await scores(revoked), []);
     } finally { await revoked.close(); }
 });
@@ -4086,7 +4085,7 @@ test('host scheduling preserves the older draw workspace and never falls back af
     const older = await open('host-schedule-legacy');
     try {
         await clickText(older, 'Open court schedule');
-        await older.waitForFunction(() => document.querySelector('.tm-body')?.textContent.includes('requires the tournament scheduling update'));
+        await older.waitForFunction(() => document.querySelector('.tm-body')?.textContent.includes('requires the tournament scheduling update'), { polling: 50 });
         assert.deepEqual(await older.$$eval('.tm-tabs a', links => links.map(link => link.textContent)), ['Players','Divisions','Draws']);
         assert.deepEqual(await older.evaluate(() => window.calls.map(([name]) => name)), ['tm_host_schedule','tm_host_draw_preparation']);
     } finally { await older.close(); }
@@ -4095,7 +4094,7 @@ test('host scheduling preserves the older draw workspace and never falls back af
     try {
         await revoked.evaluate(() => { window.hostScheduleRevoked=true; });
         await clickText(revoked, 'Open court schedule');
-        await revoked.waitForFunction(() => document.querySelector('.tm-body [role=alert]')?.textContent.includes('Current owner or admin access is required'));
+        await revoked.waitForFunction(() => document.querySelector('.tm-body [role=alert]')?.textContent.includes('Current owner or admin access is required'), { polling: 50 });
         assert.deepEqual(await revoked.evaluate(() => window.calls.map(([name]) => name)), ['tm_host_schedule']);
     } finally { await revoked.close(); }
 });
@@ -4110,22 +4109,24 @@ test('organisation hosts review and publish both Americano rotation variants ins
             await page.waitForSelector('.tm-tabs');
             await clickText(page, 'Review player list');
             await clickText(page, 'Confirm player list');
-            await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Player list confirmed'));
+            await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Player list confirmed'), { polling: 50 });
             await page.$eval('.tm-tabs a:nth-child(3)', link => link.click());
             await clickText(page, 'Review format and seeds');
-            await page.waitForSelector('button[aria-label="Competition format"]');
-            await page.click('button[aria-label="Competition format"]');
-            await page.waitForSelector('[role=listbox][aria-label="Competition format"] [role=option]', { visible: true });
-            await page.$$eval('[role=listbox][aria-label="Competition format"] [role=option]', (options, text) => options.find(o => o.firstChild.textContent === text).click(), label);
+            const format = 'button[aria-label="Competition format"]';
+            const formats = '[role=listbox][aria-label="Competition format"] [role=option]';
+            await page.waitForSelector(format);
+            await page.$eval(format, button => button.click());
+            await page.waitForFunction(selector => [...document.querySelectorAll(selector)].some(option => option.getClientRects().length), { polling: 50 }, formats);
+            await page.$$eval(formats, (options, text) => options.find(option => option.firstChild.textContent === text).click(), label);
             await clickText(page, 'Confirm format');
-            await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Format and rules confirmed'));
+            await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Format and rules confirmed'), { polling: 50 });
             await page.$eval('.tm-tabs a:nth-child(3)', link => link.click());
             await clickText(page, 'Generate draw preview');
             await clickText(page, 'Save draft');
-            await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Private draw saved'));
+            await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Private draw saved'), { polling: 50 });
             await page.$eval('input[type=checkbox]', input => input.click());
             await clickText(page, 'Publish draw');
-            await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent === 'Draw published');
+            await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent === 'Draw published', { polling: 50 });
             assert.deepEqual(await page.$$eval('.tm-tabs a', links => links.map(link => link.textContent)), ['Players','Divisions','Draws']);
             const writes = (await page.evaluate(() => window.calls)).filter(([, args]) => !['snapshot','read_draft_rotation_schedule'].includes(args.p_action));
             assert.ok(writes.every(([, args]) => args.p_organisation === 'org-a' && String(args.p_event)==='505'));
@@ -4194,7 +4195,7 @@ test('hosts enter and correct reviewed Americano scores and complete only when e
         await fill(dialog + ' [aria-label="Pair 1 rally points"]', one);
         await fill(dialog + ' [aria-label="Pair 2 rally points"]', two);
     };
-    const saved = message => page.waitForFunction(text => document.querySelector('.tm-body [role=status]')?.textContent === text, {}, message);
+    const saved = message => page.waitForFunction(text => document.querySelector('.tm-body [role=status]')?.textContent === text, { polling: 50 }, message);
     try {
         await clickText(page, 'Draw generator');
         await page.waitForSelector(panel);
@@ -4205,7 +4206,7 @@ test('hosts enter and correct reviewed Americano scores and complete only when e
         await scores(14,10);
         await page.evaluate(() => { window.hostScoreStale=true; });
         await clickText(page, 'Save score');
-        await page.waitForFunction(() => document.querySelector('dialog[open] [role=alert]')?.textContent.includes('rotation match changed'));
+        await page.waitForFunction(() => document.querySelector('dialog[open] [role=alert]')?.textContent.includes('rotation match changed'), { polling: 50 });
         await clickText(page, 'Cancel');
         await clickText(page, 'Refresh');
         await saved('Tournament refreshed');
@@ -4294,9 +4295,9 @@ test('hosts can review and confirm exactly the eligible best-placed override wit
         await clickText(page, 'Override selection', panel + ' button');
         assert.deepEqual(await page.$$eval(panel + ' input[aria-label]', inputs =>
             inputs.map(input => [input.getAttribute('aria-label'), input.checked])), [['Advance Team 5', true], ['Advance Team 2', false]]);
-        await page.click(panel + ' input[aria-label="Advance Team 2"]');
+        await page.$eval(panel + ' input[aria-label="Advance Team 2"]', input => input.click());
         assert.equal(await reviewDisabled(), true);
-        await page.click(panel + ' input[aria-label="Advance Team 5"]');
+        await page.$eval(panel + ' input[aria-label="Advance Team 5"]', input => input.click());
         assert.equal(await reviewDisabled(), true);
         await page.type(reason, 'Reviewed the group scorecards');
         assert.equal(await reviewDisabled(), false);
@@ -4306,8 +4307,8 @@ test('hosts can review and confirm exactly the eligible best-placed override wit
         assert.deepEqual(await page.$$eval(panel + ' ol li', items => items.map(item => item.textContent)), ['Team 1', 'Team 4', 'Team 5']);
 
         await clickText(page, 'Override selection', panel + ' button');
-        await page.click(panel + ' input[aria-label="Advance Team 5"]');
-        await page.click(panel + ' input[aria-label="Advance Team 2"]');
+        await page.$eval(panel + ' input[aria-label="Advance Team 5"]', input => input.click());
+        await page.$eval(panel + ' input[aria-label="Advance Team 2"]', input => input.click());
         await page.type(reason, 'Reviewed the group scorecards');
         await clickText(page, 'Review elimination bracket', panel + ' button');
         assert.deepEqual(await page.$$eval(panel + ' ol li', items => items.map(item => item.textContent)), ['Team 1', 'Team 4', 'Team 2']);
@@ -4315,14 +4316,14 @@ test('hosts can review and confirm exactly the eligible best-placed override wit
             buttons => buttons.find(button => button.textContent === 'Create elimination phase').disabled), true);
         assert.deepEqual(await calls(), []);
 
-        await page.click(confirmation);
+        await page.$eval(confirmation, input => input.click());
         await page.type(reason, ' with both referees');
         assert.equal(await page.$(confirmation), null);
         await clickText(page, 'Review elimination bracket', panel + ' button');
         assert.match(await page.$eval(panel, section => section.textContent), /Reviewed the group scorecards with both referees/);
-        await page.click(confirmation);
+        await page.$eval(confirmation, input => input.click());
         await clickText(page, 'Create elimination phase', panel + ' button');
-        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Elimination matches created'));
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Elimination matches created'), { polling: 50 });
 
         const writes = await calls();
         assert.equal(writes.length, 1);
@@ -4372,9 +4373,9 @@ test('hosts review the exact finishing-place routes and their reserved court bef
         assert.match(bracketText, /Court 7/);
         assert.equal(await page.$$eval(panel + ' section[aria-label="Places 3–4"]', sections => sections.length), 1);
         assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name === 'tm_host_group_qualification')), []);
-        await page.click(panel + ' input[type="checkbox"]');
+        await page.$eval(panel + ' input[type="checkbox"]', input => input.click());
         await clickText(page, 'Create elimination phase', panel + ' button');
-        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Elimination matches created'));
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Elimination matches created'), { polling: 50 });
         const calls = await page.evaluate(() => window.calls.filter(([name]) => name === 'tm_host_group_qualification'));
         assert.equal(calls.length, 1);
         const [, args] = calls[0];

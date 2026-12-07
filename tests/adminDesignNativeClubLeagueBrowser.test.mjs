@@ -8,6 +8,8 @@ import puppeteer from 'puppeteer';
 
 const fixture = await mkdtemp(path.join(tmpdir(), '4m-club-league-admin-'));
 const script = path.join(fixture, 'app.js');
+// The intercepted loopback origin lets the league editor generate pool IDs with Web Crypto.
+const fixtureUrl = 'http://localhost/club-league-admin-fixture';
 let browser, bundle, css;
 
 before(async () => {
@@ -338,7 +340,7 @@ before(async () => {
         } }],
     });
     [bundle, css] = await Promise.all([readFile(script, 'utf8'), readFile(script.replace(/\.js$/, '.css'), 'utf8')]);
-    browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--unsafely-treat-insecure-origin-as-secure=http://fixture.invalid'] });
+    browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
 });
 
 after(async () => {
@@ -351,10 +353,10 @@ async function open(kind, tab = 'league') {
     page.setDefaultTimeout(6500);
     await page.setViewport({ width: 1280, height: 960 });
     await page.setRequestInterception(true);
-    page.on('request', request => request.url() === 'http://fixture.invalid/' ? request.respond({
+    page.on('request', request => request.url() === fixtureUrl ? request.respond({
         contentType: 'text/html', body: '<main id="root"></main>',
     }) : request.abort());
-    await page.goto('http://fixture.invalid/');
+    await page.goto(fixtureUrl);
     await page.addStyleTag({ content: css });
     await page.addScriptTag({ content: bundle });
     await page.evaluate((kind, tab) => window.renderFixture(kind, tab), kind, tab);
