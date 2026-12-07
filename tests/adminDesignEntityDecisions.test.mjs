@@ -69,12 +69,18 @@ export const client={
    if(args.p_event_id!==11 || args.p_entity_id!=='our-fed' || args.p_kind!=='federations' || args.p_expected!==token) return {error:{message:'Incorrect approved review'}};
    Object.assign(amendment,{city:'New city',pending_changes:null,pending_changes_status:null});
    return {data:{event_id:11,status:'approved'}};
- }if(name==='is_super_admin')return {data:view==='federation-team-platform'||(view.startsWith('organisation')&&!view.startsWith('organisation-profile')&&!(['organisation-activity','organisation-rejected-feedback'].includes(view)&&window.fixture.revoked))};if(name==='is_organisation_admin')return {data:!window.fixture.revoked};return {data:true}},
+ }if(name==='is_super_admin')return {data:(view==='federation-team-platform'||view.startsWith('federation-create'))&&!window.fixture.revoked||(view.startsWith('organisation')&&!view.startsWith('organisation-profile')&&!(['organisation-activity','organisation-rejected-feedback'].includes(view)&&window.fixture.revoked))};if(name==='is_organisation_admin')return {data:!window.fixture.revoked};return {data:true}},
  storage:{from(bucket){return {async upload(path,file,options){calls.push(['upload',bucket,path,file.type,options]);return {data:{path}}},getPublicUrl(path){return {data:{publicUrl:'https://fixture.invalid/'+path}}}}}},
  functions:{async invoke(name,args){calls.push(['function',name,args.body]);return {data:{messageId:'synthetic'}}}},
  from(table){
-    const predicates=[],matches=[];let update,row,fields,from=0,to=Infinity;
+    const predicates=[],matches=[];let update,row,insert,fields,from=0,to=Infinity;
     function execute(single=false){
+      if(insert){
+        calls.push(['insert',table,insert]);
+        if(data[table].some(item=>item.slug===insert.slug))return {error:{code:'23505'}};
+        data[table].push(insert);
+        return {data:view==='federation-create-wrong-receipt'?{...insert,id:federation.id}:insert};
+      }
       if(row){
         calls.push(['upsert',table,row]);
         if(view==='organisation-owner-failure')return {error:{message:'Synthetic denial'}};
@@ -105,7 +111,7 @@ export const client={
     }
     return {select(value){fields=value;return this},eq(key,val){matches.push([key,val]);predicates.push(item=>typeof item[key]==='object'&&item[key]!==null?JSON.stringify(item[key])===val:String(item[key])===String(val));return this},
       in(key,ids){predicates.push(item=>ids.includes(item[key]));return this},is(key,val){predicates.push(item=>(item[key]??null)===val);return this},ilike(){return this},
-      or(){return this},not(){return this},limit(n){to=n-1;return this},order(){return this},range(start,end){from=start;to=end;return this},abortSignal(){return this},update(value){update=value;return this},upsert(value){row=value;return this},
+      or(){return this},not(){return this},limit(n){to=n-1;return this},order(){return this},range(start,end){from=start;to=end;return this},abortSignal(){return this},update(value){update=value;return this},upsert(value){row=value;return this},insert(value){insert=value;return this},
       async maybeSingle(){return execute(true)},async single(){return execute(true)},then(resolve,reject){return Promise.resolve(execute()).then(resolve,reject)}
     };
  }
@@ -323,7 +329,7 @@ test('a multi-table draft submitted after an editor opens aborts Calendar save p
 
 test('federation staff sees only its records and receives no decision controls',async()=>{
     await withPage('federation-staff',async page=>{
-        await text(page,'Current profile-edit authority');
+        await text(page,'Read-only profile');
         await page.waitForSelector('details.of-related');
         assert.equal((await page.evaluate(()=>document.body.innerText)).includes('Foreign federation'),false);
         assert.equal((await page.evaluate(()=>document.body.innerText)).includes('Review sanction'),false);
@@ -410,6 +416,76 @@ test('platform federation members can search the existing player directory by na
     });
 });
 
+const federationInserts=async page=>(await calls(page)).filter(([kind,table])=>kind==='insert'&&table==='federations');
+const federationCreationDialog='dialog[open][aria-labelledby="of-profile-title"]';
+async function editNewFederation(page,name){
+    await click(page,'Create federation');
+    await page.waitForSelector(`${federationCreationDialog} [name=name]`);
+    await fillField(page,`${federationCreationDialog} [name=name]`,name);
+}
+
+test('platform reviews a new federation and opens the exact saved profile',async()=>{
+    await withPage('federation-create',async page=>{
+        await page.setViewport({width:375,height:812});
+        await editNewFederation(page,'Fixture Federation');
+        const slug=`${federationCreationDialog} [name=slug]`;
+        assert.equal(await page.$eval(slug,node=>node.value),'fixture-federation');
+        await fillField(page,slug,'fixture-branch');
+        await fillField(page,`${federationCreationDialog} [name=name]`,'Fixture Regional Federation');
+        assert.equal(await page.$eval(slug,node=>node.value),'fixture-branch');
+        await fillField(page,`${federationCreationDialog} [name=contact_email]`,'regional@example.invalid');
+        await page.$eval(`${federationCreationDialog} select`,select=>{
+            select.value='published';select.dispatchEvent(new Event('change',{bubbles:true}));
+        });
+        await click(page,'Review federation');
+        await text(page,'This federation will appear on the public website after creation.');
+        assert.equal(await page.evaluate(()=>document.activeElement.textContent),'Review new federation');
+        assert.deepEqual(await federationInserts(page),[]);
+        await click(page,'Confirm create federation');
+        await text(page,'Federation created.');
+        const [[,,saved]]=await federationInserts(page);
+        assert.deepEqual(saved,{id:saved.id,name:'Fixture Regional Federation',slug:'fixture-branch',brand_color:'#1B5E3B',
+            contact_email:'regional@example.invalid',status:'published'});
+        assert.match(saved.id,/^[0-9a-f-]{36}$/);
+        await click(page,'Open federation profile');
+        await page.waitForFunction(selector=>document.querySelector(selector+' h2')?.textContent==='Fixture Regional Federation',{},federationCreationDialog);
+        await page.waitForSelector(`${federationCreationDialog} a[href="https://4mpadel.co.za/federations/fixture-branch"]`);
+        await click(page,'Manage members');
+        await text(page,'Federation members');
+    },false);
+});
+
+test('federation creation cancels without a write and is unavailable to federation owners',async()=>{
+    await withPage('federation-create',async page=>{
+        await editNewFederation(page,'Cancelled Federation');
+        await page.keyboard.press('Escape');
+        await click(page,'Discard changes');
+        await page.waitForFunction(()=>document.activeElement?.textContent==='Create federation');
+        assert.deepEqual(await federationInserts(page),[]);
+    },false);
+    await withPage('federation-team',async page=>{
+        await text(page,'Our federation');
+        assert.equal(await page.evaluate(()=>[...document.querySelectorAll('button')].some(node=>node.textContent==='Create federation')),false);
+    },false);
+});
+
+test('federation creation rejects revoked access, duplicate slugs and unrelated receipts',async()=>{
+    for(const {mode,name,expected,writes} of [
+        {mode:'federation-create-revoked',name:'New Federation',expected:'Current platform super-admin access is required.',writes:0},
+        {mode:'federation-create-duplicate',name:'Our Federation',expected:'A federation already uses this public page slug.',writes:1},
+        {mode:'federation-create-wrong-receipt',name:'New Federation',expected:'The new federation could not be confirmed.',writes:1},
+    ])await withPage(mode,async page=>{
+        await editNewFederation(page,name);
+        if(mode.endsWith('duplicate'))await fillField(page,`${federationCreationDialog} [name=slug]`,'our-fed');
+        await click(page,'Review federation');
+        if(mode.endsWith('revoked'))await page.evaluate(()=>{window.fixture.revoked=true;});
+        await click(page,'Confirm create federation');
+        await text(page,expected);
+        assert.equal((await federationInserts(page)).length,writes);
+        assert.equal(await page.evaluate(()=>document.body.innerText.includes('Federation created.')),false);
+    },false);
+});
+
 const orgActions=async page=>(await calls(page)).filter(([kind,name,args])=>kind==='rpc'&&name==='admin_organisation_records'&&args.p_action!=='capability');
 test('organisation creation reviews an existing owner before one atomic RPC',async()=>{
     await withPage('organisation-control-create',async page=>{
@@ -453,6 +529,7 @@ test('organisation team protects the last owner and scopes reviewed additions',a
 
 test('organisation deletion requires the exact reviewed name and never makes browser cascade writes',async()=>{
     await withPage('organisation-control-delete',async page=>{
+        await click(page,'Administrative actions','summary');
         await click(page,'Delete organisation');
         await fillField(page,'dialog input','Incorrect');
         await click(page,'Review organisation deletion');
@@ -489,6 +566,7 @@ async function stageLogo(page) {
 test('organisation owner reviews public profile and uploads the exact logo only after confirmation',async()=>{
     await withPage('organisation-profile-update',async page=>{
         assert.equal(await page.evaluate(()=>document.body.innerText.includes('Foreign organisation')),false);
+        await click(page,'Edit profile');
         await fillField(page,'[name=coverage]','Cape Town');
         await fillField(page,'[name=year_established]','2024');
         await stageLogo(page);
@@ -510,6 +588,7 @@ test('organisation owner reviews public profile and uploads the exact logo only 
 
 test('organisation owner revocation blocks staged upload and profile update',async()=>{
     await withPage('organisation-profile-revoke',async page=>{
+        await click(page,'Edit profile');
         await stageLogo(page);
         await click(page,'Review changes');
         await page.evaluate(()=>{window.fixture.revoked=true;});
@@ -556,6 +635,7 @@ test('organisation relationships unlink and link exact gallery albums and federa
 
 test('sponsor logo follows its sponsor if a prior sponsor is removed before confirmation',async()=>{
     await withPage('organisation-profile-sponsor',async page=>{
+        await click(page,'Edit profile');
         await click(page,'Sponsors and partners','summary');
         await page.evaluate(()=>{
           const label=[...document.querySelectorAll('label')].find(node=>node.textContent.trim()==='Upload sponsor 2 logo');

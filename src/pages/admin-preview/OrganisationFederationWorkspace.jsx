@@ -1,10 +1,11 @@
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import RecordLoading from './RecordLoading';
-import {ENTITY_FIELDS,loadEntities,saveEntityProfile,entityPatch,entityEqual,loadEntityRelated,loadOrganisationRejectionFeedback} from './organisationFederationData';
+import {ENTITY_FIELDS,loadEntities,saveEntityProfile,entityPatch,entityEqual,loadEntityRelated,loadOrganisationRejectionFeedback,createFederation,federationSlug} from './organisationFederationData';
 import {useEventOperation} from './useEventOperation';
 import FederationProfileFields from './FederationProfileFields';
 import FederationMembersDialog from './FederationMembersDialog.jsx';
+import EntityProfileOverview, { EntityProfileHeader } from './EntityProfileOverview.jsx';
 import OrganisationProfileFields from './OrganisationProfileFields.jsx';
 import OrganisationRecordDialog from './OrganisationRecordDialog.jsx';
 import OrganisationRelationships from './OrganisationRelationships.jsx';
@@ -31,12 +32,14 @@ export default function OrganisationFederationWorkspace({kind,client,session,sco
 }
 function Directory({kind,client,session,scopeId,setReload,onOpenPayouts}){
   const [data,setData]=useState(null),[error,setError]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[selected,setSelected]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+  const [newFederation,setNewFederation]=useState(null);
   useEffect(()=>{const controller=new AbortController();const timer=setTimeout(()=>{controller.abort();setError('Loading timed out. Reload records to try again.');},30000);loadEntities(client,kind,{userId:session?.user?.id,scopeId,signal:controller.signal}).then(value=>{if(!controller.signal.aborted)setData(value);}).catch(err=>{if(!controller.signal.aborted)setError(err.message);}).finally(()=>clearTimeout(timer));return()=>{clearTimeout(timer);controller.abort();};},[client,kind,session?.user?.id,scopeId]);
   const [canManageRecords,setCanManageRecords]=useState(false),[recordDialog,setRecordDialog]=useState(null);
   const [hostOrganisation,setHostOrganisation]=useState(null);
   const [activityOpen,setActivityOpen]=useState(false);
   const [rankingsOpen,setRankingsOpen]=useState(false);
   const rankingTrigger=useRef(null);
+  const federationCreateTrigger=useRef(null);
   const userId=session?.user?.id;
   const platformOrganisations=kind==='organisations'&&scopeId==='all'&&data?.superAdmin===true;
   const platformFederations=kind==='federations'&&scopeId==='all'&&data?.superAdmin===true;
@@ -64,7 +67,12 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts}){
   </Suspense>;
   const title=kind==='organisations'?'Organisations':'Federations';
   const rows=(data?.rows||[]).filter(row=>(!status||row.status===status)&&[row.name,row.short_name,row.contact_email].some(value=>String(value||'').toLowerCase().includes(query.toLowerCase())));
-  return <div className="of-workspace"><header className="ap-page-heading"><div><p className="ap-kicker">Administration</p><h1>{title}</h1><p>Profiles and contact details from the existing {title.toLowerCase()} register.</p></div><div className="ap-heading-actions">{platformFederations&&<button ref={rankingTrigger} type="button" className="ap-secondary" disabled={busy} onClick={()=>setRankingsOpen(true)}>Ranking editions</button>}{platformOrganisations&&canManageRecords&&<button type="button" className="ap-primary" disabled={busy} onClick={()=>openRecordAction('create',null)}>Create organisation</button>}{platformOrganisations&&<button type="button" className="ap-secondary" disabled={busy} onClick={()=>setActivityOpen(true)}>Activity log</button>}<button className="ap-secondary" disabled={busy} onClick={()=>setReload(value=>value+1)}>Reload records</button></div></header>
+  return <div className="of-workspace"><header className="ap-page-heading"><div><p className="ap-kicker">Administration</p><h1>{title}</h1><p>Profiles and contact details from the existing {title.toLowerCase()} register.</p></div><div className="ap-heading-actions">
+    {platformFederations&&<><button ref={federationCreateTrigger} type="button" className="ap-primary" disabled={busy} onClick={()=>setNewFederation({id:crypto.randomUUID(),status:'draft',brand_color:'#1B5E3B'})}>Create federation</button>
+      <button ref={rankingTrigger} type="button" className="ap-secondary" disabled={busy} onClick={()=>setRankingsOpen(true)}>Ranking editions</button></>}
+    {platformOrganisations&&canManageRecords&&<button type="button" className="ap-primary" disabled={busy} onClick={()=>openRecordAction('create',null)}>Create organisation</button>}
+    {platformOrganisations&&<button type="button" className="ap-secondary" disabled={busy} onClick={()=>setActivityOpen(true)}>Activity log</button>}
+    <button className="ap-secondary" disabled={busy} onClick={()=>setReload(value=>value+1)}>Reload records</button></div></header>
     {notice&&<p role="status" className="of-notice">{notice}</p>}
     {!data&&!error?<RecordLoading label={`Loading ${title.toLowerCase()}…`}/>:error?<p role="alert" className="of-notice">{error}</p>:<><div className="ap-filter-bar"><label className="of-search">Search {title.toLowerCase()}<input type="search" value={query} disabled={busy} onChange={e=>setQuery(e.target.value)} placeholder="Name or contact email…"/></label><label>Status<SearchableDropdown value={status} disabled={busy} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{[...new Set(data.rows.map(row=>row.status).filter(Boolean))].sort().map(value=><option key={value}>{value}</option>)}</SearchableDropdown></label></div>
     <section className="ap-section of-table"><table><thead><tr><th>Name</th><th>Contact</th><th>Status</th><th>Profile</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><div className="of-name">{row.logo_url&&<img src={safeMedia(row.logo_url)} referrerPolicy="no-referrer" width="44" height="44" alt="" loading="lazy"/>}<span><strong>{row.name}</strong><small>{row.short_name||row.slug||'No short name recorded'}</small></span></div></td><td>{row.contact_email||'No contact email'}<small>{row.contact_phone}</small></td><td><span className="ap-status">{row.status||'Not recorded'}</span></td><td><button className="ap-secondary" disabled={busy} onClick={()=>setSelected(row)}>View profile</button></td></tr>)}</tbody></table>{!rows.length&&<p className="of-notice">No records match these filters.</p>}</section><p>{rows.length} of {data.rows.length} records</p></>}
@@ -73,6 +81,15 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts}){
       setNotice(result.message);
       if(kind==='organisations'&&result.action==='application')setData(current=>({...current,rows:current.rows.map(row=>String(row.id)===String(result.targetId)?{...row,status:result.status}:row)}));
     }}/>}
+    {platformFederations&&newFederation&&<ProfileDialog key={`new-federation:${newFederation.id}`} {...{kind,client,session,scopeId}} row={newFederation} creating
+      onBusyChange={setBusy} onClose={({refresh})=>{
+        setNewFederation(null);
+        if(refresh&&!data.rows.some(row=>row.id===newFederation.id))setReload(value=>value+1);
+        else requestAnimationFrame(()=>federationCreateTrigger.current?.focus());
+      }} onSaved={saved=>{
+        setData(current=>({...current,rows:[...current.rows,saved].sort((a,b)=>a.name.localeCompare(b.name))}));
+        setStatus('');setQuery('');setNotice('Federation created.');
+      }} onOpenCreated={saved=>{setNewFederation(null);setSelected(saved);}}/>}
     {recordDialog&&<OrganisationRecordDialog key={recordDialog.mode+':'+(recordDialog.organisation?.id||'new')} client={client} session={session}
       scopeId={scopeId} {...recordDialog} onBusyChange={setBusy}
       onClose={({refresh})=>{setRecordDialog(null);if(refresh)setReload(value=>value+1);}}
@@ -99,61 +116,174 @@ function OrganisationRejectionFeedback({ client, userId, scopeId, organisationId
     <p className="of-rejection-feedback">{result.feedback}</p></section>;
 }
 
-function ProfileDialog({kind,client,session,scopeId,row,readOnly,onOpenPayouts,onOpenHost,onRecordAction,canManageLinks,canManageFederationMembers,canSearchDirectory,onClose,onSaved,onBusyChange,onDecisionSaved}){
+const federationSections = [
+  ['Identity', ['name', 'short_name', 'slug', 'about']],
+  ['Contact and website', ['contact_email', 'contact_phone', 'whatsapp_number', 'website_url']],
+  ['Branding and images', ['brand_color', 'logo_url', 'cover_image_url']],
+  ['RankedIn references', ['rankedin_events_org_id', 'rankedin_rankings_org_id']],
+];
+
+function FederationFields({draft,change,firstField}) {
+  return <div className="of-federation-editor">
+    {federationSections.map(([title, fields], index) => <details key={title} className="of-edit-section" open={index === 0 || undefined}>
+      <summary>{title}</summary>
+      <div className="of-fields">{fields.map(key => <label key={key} className={key === 'about' ? 'of-wide-field' : undefined}>{labels[key]}
+        {key === 'about' ? <textarea name={key} rows={4} value={draft[key] || ''} onChange={event => change(key, event.target.value)} />
+          : <input name={key} required={key === 'name' || key === 'slug'} ref={key === 'name' ? firstField : undefined}
+              type={key.includes('email') ? 'email' : key.endsWith('_url') ? 'url' : key.endsWith('_phone') || key === 'whatsapp_number' ? 'tel' : 'text'}
+              value={draft[key] || ''} onChange={event => change(key, event.target.value)} />}
+        {['logo_url', 'cover_image_url'].includes(key) && safeMedia(draft[key]) && <img src={safeMedia(draft[key])} referrerPolicy="no-referrer"
+          width="160" height="90" alt={`${labels[key]} preview`} />}
+      </label>)}</div>
+    </details>)}
+    <FederationProfileFields draft={draft} onChange={change} />
+  </div>;
+}
+
+function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,onOpenCreated,onOpenPayouts,onOpenHost,onRecordAction,canManageLinks,canManageFederationMembers,canSearchDirectory,onClose,onSaved,onBusyChange,onDecisionSaved}){
   const [related,setRelated]=useState(null),[relatedError,setRelatedError]=useState('');
   const [federationMembersOpen,setFederationMembersOpen]=useState(false);
   const memberTrigger=useRef(null);
-  useEffect(()=>{const controller=new AbortController();const timer=setTimeout(()=>{controller.abort();setRelatedError('Linked records timed out. Close and reopen to retry.');},30000);loadEntityRelated(client,kind,row,{userId:session?.user?.id,scopeId,signal:controller.signal}).then(value=>{if(!controller.signal.aborted)setRelated(value);}).catch(err=>{if(!controller.signal.aborted)setRelatedError(err.message);}).finally(()=>clearTimeout(timer));return()=>{clearTimeout(timer);controller.abort();};},[client,kind,row,session?.user?.id,scopeId]);
+  useEffect(()=>{if(creating)return;const controller=new AbortController();const timer=setTimeout(()=>{controller.abort();setRelatedError('Linked records timed out. Close and reopen to retry.');},30000);loadEntityRelated(client,kind,row,{userId:session?.user?.id,scopeId,signal:controller.signal}).then(value=>{if(!controller.signal.aborted)setRelated(value);}).catch(err=>{if(!controller.signal.aborted)setRelatedError(err.message);}).finally(()=>clearTimeout(timer));return()=>{clearTimeout(timer);controller.abort();};},[client,creating,kind,row,session?.user?.id,scopeId]);
   const [draft,setDraft]=useState({...row}),[files,setFiles]=useState({}),[review,setReview]=useState(false),[validation,setValidation]=useState('');
+  const [editing, setEditing] = useState(creating);
   const {bindDialog,busy,error,result,close,run}=useEventOperation({client,event:{id:row.id},session,scopeId,onClose,onSaved,onBusyChange});
-  const change=(key,value)=>{setDraft(current=>({...current,[key]:value}));setValidation('');};
+  const slugManuallyEdited=useRef(false), reviewTitle=useRef(null), firstField=useRef(null), editTitle=useRef(null), editTrigger=useRef(null), profileBody=useRef(null);
+  const overview = !creating && (!editing || Boolean(result));
+  useEffect(()=>{
+    if (profileBody.current) profileBody.current.scrollTop = 0;
+    if (!editing || result) return;
+    if (review) reviewTitle.current?.focus();
+    else if (creating) firstField.current?.focus();
+    else editTitle.current?.focus();
+  },[creating,editing,review,result]);
+  const change=(key,value)=>{
+    if(creating&&key==='slug')slugManuallyEdited.current=true;
+    const slug=creating&&key==='name'&&!slugManuallyEdited.current?federationSlug(value):null;
+    setDraft(current=>({...current,[key]:value,...(slug!==null&&{slug})}));setValidation('');
+  };
   const onFile=(key,file)=>{
     setFiles(current=>Object.fromEntries([...Object.entries(current).filter(([field])=>field!==key),...(file ? [[key,file]] : [])]));
     setValidation('');
   };
   const submit=e=>{
     e.preventDefault();
-    if(readOnly||decisionBusy||decisionDone)return;
+    if(!editing||readOnly||decisionBusy||decisionDone)return;
     try{
-      const patch=entityPatch(kind,row,draft);
+      const patch=entityPatch(kind,creating?{}:row,draft);
       if(Object.keys(files).some(key=>sponsorFileIndex(key)!=null&&!String(draft.sponsors?.[sponsorFileIndex(key)]?.name||'').trim())){
         setValidation('Name each sponsor with a staged logo.');
         return;
       }
       if(!Object.keys(patch).length&&!Object.keys(files).length){setValidation('No changes to save.');return;}
       if(!review){setReview(true);return;}
-      run(checks=>saveEntityProfile(client,kind,row,draft,{userId:session?.user?.id,scopeId,files,isCurrent:checks.isCurrent,onAttempt:checks.onAttempt}));
+      const context={userId:session?.user?.id,scopeId,files};
+      run(checks=>creating?createFederation(client,row.id,draft,{...context,...checks})
+        :saveEntityProfile(client,kind,row,draft,{...context,...checks}));
     }catch(err){setValidation(err.message);}
   };
   const dirty=Object.keys(files).length>0||ENTITY_FIELDS[kind].some(key=>!entityEqual(draft[key]??'',row[key]??''));
   useEffect(()=>{if(!dirty)return;const handler=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler);},[dirty]);
-  const [discard,setDiscard]=useState(false),[decisionBusy,setDecisionBusy]=useState(false),[decisionDone,setDecisionDone]=useState(false);
+  const [discard,setDiscard]=useState(null),[decisionBusy,setDecisionBusy]=useState(false),[decisionDone,setDecisionDone]=useState(false);
   const changeDecisionBusy=value=>{setDecisionBusy(value);onBusyChange?.(value);};
-  const requestClose=()=>{if(busy||decisionBusy)return;if(dirty&&!result)setDiscard(true);else close();};
-  return <><dialog ref={bindDialog} className="ap-payment-dialog of-dialog" aria-labelledby="of-profile-title" onCancel={e=>{e.preventDefault();requestClose();}}><header><div><p>{kind==='organisations'?'Organisation':'Federation'} profile</p><h2 id="of-profile-title">{row.name}</h2></div><button type="button" disabled={busy||decisionBusy} onClick={requestClose} aria-label="Close profile">×</button></header>
-    <form onSubmit={submit}>{readOnly&&<p className="of-notice">Read-only profile. Current profile-edit authority is required to save changes.</p>}{result?<p role="status">Profile changes saved.</p>:<><p>Status: {row.status||'Not recorded'}. {kind==='federations'?'Publishing status and verification can be edited below.':'Approval is unchanged by this editor.'} Membership is unchanged.</p>{review?<><h3>Review profile changes</h3><dl>{Object.entries({...entityPatch(kind,row,draft),...files}).map(([key,value])=><div key={key}><dt>{labels[key]||(sponsorFileIndex(key)!=null?`${draft.sponsors?.[sponsorFileIndex(key)]?.name||'Sponsor'} logo`:key)}</dt><dd className="of-review-pair"><div><small>Current</small><EntityProfileReviewValue field={sponsorFileIndex(key)!=null?'logo_url':key} value={sponsorFileIndex(key)!=null?previousSponsorLogo(row.sponsors,draft.sponsors?.[sponsorFileIndex(key)]?.name):row[key]}/></div><div><small>After saving</small>{files[key] ? <span>Upload {value.name}</span> : <EntityProfileReviewValue field={key} value={value}/>}</div></dd></div>)}</dl></>:<fieldset disabled={readOnly||busy||decisionBusy||decisionDone||!!error} className="of-fields">{kind==='organisations' ? <OrganisationProfileFields draft={draft} onChange={change} files={files} onFile={onFile} onRemoveSponsor={index=>setFiles(previous=>removeSponsorMedia(previous,index))} onValidation={setValidation} /> : <>{ENTITY_FIELDS[kind].filter(key=>!['status','verified','is_national_governing_body','socials','personnel','committees'].includes(key)).map(key=><label key={key}>{labels[key]}{key==='about'?<textarea rows="5" value={draft[key]||''} onChange={e=>change(key,e.target.value)}/>:<input name={key} required={key==='name'||key==='slug'||(kind==='organisations'&&key==='contact_email')} type={key.includes('email')?'email':key.endsWith('_url')?'url':'text'} value={draft[key]||''} onChange={e=>change(key,e.target.value)}/>} {['logo_url','cover_image_url'].includes(key)&&draft[key]&&<img src={safeMedia(draft[key])} referrerPolicy="no-referrer" width="160" height="90" alt={`${labels[key]} preview`}/>}</label>)}<FederationProfileFields draft={draft} onChange={change}/></>}</fieldset>}
-    {(validation||error)&&<p role="alert">{validation||error}</p>}</>}
-    {kind==='organisations'&&canManageLinks&&row.status==='rejected'&&<OrganisationRejectionFeedback
-      client={client} userId={session?.user?.id} scopeId={scopeId} organisationId={row.id}/>}
-    <details className="of-related"><summary>Linked records</summary>{relatedError?<p role="alert">{relatedError}</p>:!related?<p>Loading linked records…</p>:<>{kind==='federations'&&<><h3>Organisations ({related.organisations.length})</h3>{related.organisations.map(item=><p key={item.id}>{item.name} · {item.status}</p>)}</>}<h3>Events ({related.events.length})</h3>{related.events.map(item=><p key={item.id}>{item.event_name} · {item.start_date||'Date not recorded'} · {item.federation_sanction_status||item.sanction_status||'Status not recorded'}{item.pending_changes_status==='pending'?' · Amendment pending':''}</p>)}</>}</details>
-    {!dirty&&!result&&!review&&!decisionDone&&<EntityDecisionPanel kind={kind} client={client} session={session} scopeId={scopeId} entity={row}
-      profileBusy={busy} onBusyChange={changeDecisionBusy} onSaved={outcome=>{onDecisionSaved?.(outcome);if(kind==='organisations'&&outcome.action==='application')setDecisionDone(true);}}/>}
-    {onOpenHost&&!dirty&&!busy&&!decisionBusy&&<button className="ap-secondary" type="button" onClick={onOpenHost}>Open host events</button>}
-    {kind==='organisations'&&row.status==='approved'&&onOpenPayouts&&!dirty&&!busy&&!decisionBusy&&
-        <button className="ap-secondary" type="button" onClick={()=>onOpenPayouts(row)}>Banking and payouts</button>}
-    {kind==='organisations'&&canManageLinks&&!dirty&&!result&&!review&&!decisionDone&&<OrganisationRelationships client={client} organisation={row} session={session}
-      scopeId={scopeId} onBusyChange={changeDecisionBusy}/>}
-    {kind==='organisations'&&onRecordAction&&!dirty&&!busy&&!decisionBusy&&!decisionDone&&<div className="of-decision-actions">
-      <button className="ap-secondary" type="button" onClick={()=>onRecordAction('team')}>Manage members</button>
-      <button className="ap-danger" type="button" onClick={()=>onRecordAction('delete')}>Delete organisation</button>
-    </div>}
-    {canManageFederationMembers&&!dirty&&!busy&&!decisionBusy&&!result&&<div className="of-decision-actions">
-      <button ref={memberTrigger} type="button" className="ap-secondary" onClick={()=>setFederationMembersOpen(true)}>Manage members</button>
-    </div>}
-    {kind==='organisations'&&row.status==='approved'&&row.slug&&<a className="ap-secondary" target="_blank" rel="noopener noreferrer" href={`https://4mpadel.co.za/organisations/${encodeURIComponent(row.slug)}`}>View public page</a>}
-    {decisionDone&&<p role="status">Application decision saved. Close to return to the updated register.</p>}
-    {discard&&<div className="of-notice"><p>Discard these unsaved profile changes?</p><button className="ap-secondary" type="button" onClick={()=>setDiscard(false)}>Keep editing</button><button className="ap-secondary" type="button" onClick={close}>Discard changes</button></div>}
-    <footer><button className="ap-secondary" type="button" disabled={busy||decisionBusy} onClick={requestClose}>{result?'Done':'Close'}</button>{review&&!result&&<button type="button" className="ap-secondary" disabled={busy||!!error} onClick={()=>setReview(false)}>Back to editing</button>}{!result&&!readOnly&&!decisionDone&&<button className="ap-primary" disabled={busy||decisionBusy||!!error}>{busy?'Saving…':review?'Confirm profile changes':'Review changes'}</button>}</footer></form></dialog>
+  const returnToOverview = () => {
+    setDraft({...row}); setFiles({}); setReview(false); setEditing(false); setDiscard(null); setValidation('');
+    requestAnimationFrame(() => editTrigger.current?.focus());
+  };
+  const requestLeave = target => {
+    if (busy || decisionBusy) return;
+    if (dirty && !result) setDiscard(target);
+    else if (target === 'overview') returnToOverview();
+    else close();
+  };
+  const displayed = result || row;
+  const organisation = kind === 'organisations';
+  const publicProfile = displayed.slug && displayed.status === (organisation ? 'approved' : 'published');
+  const actions = <div className="of-profile-actions">
+    {!readOnly && !result && !decisionDone && <button type="button" ref={editTrigger} className="ap-primary" disabled={decisionBusy}
+      onClick={() => setEditing(true)}>Edit profile</button>}
+    {onOpenHost && <button className="ap-secondary" type="button" disabled={decisionBusy} onClick={onOpenHost}>Open host events</button>}
+    {organisation && displayed.status === 'approved' && onOpenPayouts && <button className="ap-secondary" type="button" disabled={decisionBusy}
+      onClick={() => onOpenPayouts(displayed)}>Banking and payouts</button>}
+    {organisation && onRecordAction && !decisionDone && <button className="ap-secondary" type="button" disabled={decisionBusy}
+      onClick={() => onRecordAction('team')}>Manage members</button>}
+    {canManageFederationMembers && <button ref={memberTrigger} type="button" className="ap-secondary" disabled={decisionBusy}
+      onClick={() => setFederationMembersOpen(true)}>Manage members</button>}
+    {publicProfile && <a className="ap-secondary" target="_blank" rel="noopener noreferrer"
+      href={`https://4mpadel.co.za/${kind}/${encodeURIComponent(displayed.slug)}`}>View public page</a>}
+  </div>;
+  return <><dialog ref={bindDialog} className="ap-payment-dialog of-dialog of-profile-dialog" aria-labelledby="of-profile-title"
+    onCancel={event => { event.preventDefault(); requestLeave('close'); }}>
+    <EntityProfileHeader {...{kind, creating}} row={displayed} media={safeMedia} busy={busy || decisionBusy} onClose={() => requestLeave('close')} />
+    <form onSubmit={submit}>
+      <div className="of-profile-body" ref={profileBody}>
+        {result && <p className="of-profile-notice" role="status">{creating ? 'Federation created.' : 'Profile changes saved.'}</p>}
+        {overview && <>
+          <EntityProfileOverview kind={kind} row={displayed} media={safeMedia} actions={actions} readOnly={readOnly} />
+          {organisation && canManageLinks && row.status === 'rejected' && <OrganisationRejectionFeedback
+            client={client} userId={session?.user?.id} scopeId={scopeId} organisationId={row.id} />}
+          <details className="of-related"><summary>Linked records{related ? ` · ${related.events.length} ${related.events.length === 1 ? 'event' : 'events'}` : ''}</summary>
+            {relatedError ? <p role="alert">{relatedError}</p> : !related ? <p>Loading linked records…</p> : <>
+              {!organisation && <><h3>Organisations ({related.organisations.length})</h3>
+                {related.organisations.map(item => <p key={item.id}>{item.name} · {item.status}</p>)}</>}
+              <h3>Events ({related.events.length})</h3>
+              {related.events.map(item => <p key={item.id}>{item.event_name} · {item.start_date || 'Date not recorded'} · {item.federation_sanction_status || item.sanction_status || 'Status not recorded'}{item.pending_changes_status === 'pending' ? ' · Amendment pending' : ''}</p>)}
+            </>}
+          </details>
+          {!result && !decisionDone && <EntityDecisionPanel kind={kind} client={client} session={session} scopeId={scopeId} entity={row}
+            profileBusy={busy} onBusyChange={changeDecisionBusy} onSaved={outcome => {
+              onDecisionSaved?.(outcome); if (organisation && outcome.action === 'application') setDecisionDone(true);
+            }} />}
+          {organisation && canManageLinks && !result && !decisionDone && <OrganisationRelationships client={client} organisation={row} session={session}
+            scopeId={scopeId} onBusyChange={changeDecisionBusy} />}
+          {organisation && onRecordAction && !decisionDone && <details className="of-related">
+            <summary>Administrative actions</summary><button className="ap-danger" type="button" disabled={decisionBusy}
+              onClick={() => onRecordAction('delete')}>Delete organisation</button>
+          </details>}
+          {decisionDone && <p role="status" className="of-profile-notice">Application decision saved. Close to return to the updated register.</p>}
+        </>}
+        {!overview && !result && (review ? <section className="of-profile-review">
+          <h3 ref={reviewTitle} tabIndex={-1}>{creating ? 'Review new federation' : 'Review profile changes'}</h3>
+          {creating && draft.status === 'published' && <p>This federation will appear on the public website after creation.</p>}
+          <dl>{Object.entries({...entityPatch(kind, creating ? {} : row, draft), ...files}).map(([key,value]) => {
+            const sponsorIndex = sponsorFileIndex(key);
+            return <div key={key}><dt>{labels[key] || (sponsorIndex != null ? `${draft.sponsors?.[sponsorIndex]?.name || 'Sponsor'} logo` : key)}</dt>
+              {creating ? <dd><EntityProfileReviewValue field={key} value={value} /></dd> : <dd className="of-review-pair">
+                <div><small>Current</small><EntityProfileReviewValue field={sponsorIndex != null ? 'logo_url' : key}
+                  value={sponsorIndex != null ? previousSponsorLogo(row.sponsors, draft.sponsors?.[sponsorIndex]?.name) : row[key]} /></div>
+                <div><small>After saving</small>{files[key] ? <span>Upload {value.name}</span> : <EntityProfileReviewValue field={key} value={value} />}</div>
+              </dd>}</div>;
+          })}</dl>
+        </section> : <section className="of-profile-edit">
+          {!creating && <h3 ref={editTitle} tabIndex={-1}>Edit profile</h3>}
+          <fieldset className="of-profile-fieldset" disabled={readOnly || busy || decisionBusy || decisionDone || Boolean(error)}
+            onInvalidCapture={event => {
+              const section = event.target.closest('details:not([open])');
+              if (section) { section.open = true; requestAnimationFrame(() => event.target.focus()); }
+            }}>
+            {organisation ? <OrganisationProfileFields draft={draft} onChange={change} files={files} onFile={onFile}
+              onRemoveSponsor={index => setFiles(previous => removeSponsorMedia(previous,index))} onValidation={setValidation} />
+              : <FederationFields {...{draft,change,firstField}} />}
+          </fieldset>
+        </section>)}
+        {(validation || error) && <p role="alert" className="of-profile-error">{validation || error}</p>}
+        {discard && <div className="of-profile-discard" role="group" aria-label="Unsaved profile changes"><p>Discard these unsaved profile changes?</p>
+          <div className="of-profile-actions"><button className="ap-secondary" type="button" onClick={() => setDiscard(null)}>Keep editing</button>
+            <button className="ap-danger" type="button" onClick={discard === 'overview' ? returnToOverview : close}>Discard changes</button></div>
+        </div>}
+      </div>
+      <footer className="of-profile-footer">
+        <button className="ap-secondary" type="button" disabled={busy || decisionBusy} onClick={() => requestLeave('close')}>{result ? 'Done' : 'Close'}</button>
+        {!creating && !overview && <button type="button" className="ap-secondary" disabled={busy || decisionBusy}
+          onClick={() => requestLeave('overview')}>Back to overview</button>}
+        {creating && result && <button className="ap-primary" type="button" onClick={() => onOpenCreated(result)}>Open federation profile</button>}
+        {review && !result && <button type="button" className="ap-secondary" disabled={busy || Boolean(error)} onClick={() => setReview(false)}>Back to editing</button>}
+        {editing && !result && !readOnly && !decisionDone && <button className="ap-primary" disabled={busy || decisionBusy || Boolean(error)}>
+          {busy ? 'Saving…' : creating ? (review ? 'Confirm create federation' : 'Review federation') : (review ? 'Confirm profile changes' : 'Review changes')}
+        </button>}
+      </footer>
+    </form>
+  </dialog>
     {federationMembersOpen&&canManageFederationMembers&&<FederationMembersDialog federation={row} {...{client,session,scopeId,canSearchDirectory}}
       onBusyChange={onBusyChange} onClose={()=>{setFederationMembersOpen(false);requestAnimationFrame(()=>memberTrigger.current?.focus());}}/>}
   </>;

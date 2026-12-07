@@ -6,6 +6,8 @@ export const ENTITY_FIELDS = {
   organisations: organisationFields,
   federations: ['name','short_name','slug','about','website_url','brand_color','contact_email','contact_phone','whatsapp_number','logo_url','cover_image_url','rankedin_events_org_id','rankedin_rankings_org_id','status','verified','is_national_governing_body','socials','personnel','committees'],
 };
+export const federationStatuses = ['draft','published','archived'];
+export const federationSlug = value => String(value ?? '').toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const projection = kind => ['id', 'status', ...ENTITY_FIELDS[kind],
   ...(kind === 'organisations' ? ['created_by','slug','federation_id','verified','sapa_sanctioned'] : []),
 ].filter((value,index,fields)=>fields.indexOf(value)===index).join(',');
@@ -82,17 +84,32 @@ export function entityPatch(kind, original, draft) {
     if (kind === 'organisations') value = normaliseOrganisationField(key,value);
     if (kind === 'federations') {
       if(['verified','is_national_governing_body'].includes(key)){patch[key]=!!value;continue;}
-      if(key==='status'){if(!['draft','published'].includes(value))throw new Error('Choose a supported federation status.');patch[key]=value;continue;}
+      if(key==='status'){if(!federationStatuses.includes(value))throw new Error('Choose a supported federation status.');patch[key]=value;continue;}
       if(key==='socials'){patch[key]=Object.fromEntries(['instagram','facebook','tiktok','youtube'].map(platform=>[platform,String(value?.[platform]||'').trim()]));continue;}
       if(key==='personnel'){patch[key]=(Array.isArray(value)?value:[]).filter(p=>p&&typeof p==='object').map(p=>({name:String(p.name||p.title||'').trim(),role:String(p.role||p.position||'').trim()})).filter(p=>p.name||p.role);continue;}
       if(key==='committees'){patch[key]=(Array.isArray(value)?value:[]).filter(c=>c&&typeof c==='object').map(c=>({name:String(c.name||c.title||'').trim(),members:String(c.membersText??(Array.isArray(c.members)?c.members.join(','):c.members)??'').split(',').map(m=>m.trim()).filter(Boolean)})).filter(c=>c.name||c.members.length);continue;}
       if (['name','short_name'].includes(key)) value = String(value).trim();
-      if (key === 'slug') {value = String(value).toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');if(!value)throw new Error('Slug must contain letters or numbers.');}
+      if (key === 'slug') {value = federationSlug(value);if(!value)throw new Error('Slug must contain letters or numbers.');}
       if (!value && key !== 'name' && key !== 'slug') value = null;
     }
     patch[key] = value;
   }
   return patch;
+}
+
+export async function createFederation(client, id, draft, context) {
+  const profile = entityPatch('federations', {}, { ...draft, status: draft.status || 'draft' });
+  const access = await verifyEntityAccess(client, 'federations', context);
+  if (!access.superAdmin || context.scopeId !== 'all') throw new Error('Current platform super-admin access is required.');
+  check(context);
+  context.onAttempt?.();
+  const { data, error } = await client.from('federations').insert({ ...profile, id }).select(projection('federations')).single();
+  check(context);
+  if (error?.code === '23505') throw new Error('A federation already uses this public page slug.');
+  if (error || data?.id !== id || Object.entries(profile).some(([field,value]) => !entityEqual(data[field],value))) {
+    throw new Error('The new federation could not be confirmed.');
+  }
+  return data;
 }
 
 export async function saveEntityProfile(client,kind,original,draft,context) {
