@@ -396,6 +396,8 @@ Use the order in [the disposable SQL rehearsal](../tests/tournament/integration.
 
 The acceptance run starts from a fresh fictional event and steps through entries, seeding, draws, publication, court scheduling, results, division finalisation and the points review. Verify authorised event staff, denied foreign staff, and signed-out public visibility. Confirm the result and award totals from independent readback across Admin, web and app. The ranking edition confirmation replaces the category's current edition, so the write rehearsal belongs to the isolated project throughout. Use the fixture in `tests/tournament/integration.sql` as the local comparison for 113 bookings, 113 matches and 94 Major awards.
 
+Public draw readback must observe the current Calendar and division status. The disposable test checks native draw, group, entry, match, set, standings and announcement reads directly as anonymous and signed-in players, plus the existing organiser access. Web and mobile check the known event status before reading native draws or falling back to the provider. Staging needs the division cancellation metadata before installing the draw visibility policy.
+
 | Area | Remaining work |
 | --- | --- |
 | Draws and timetable | Verify saved knockout swaps, organisation timetable scheduling across formats, organiser scoring, group progression and plate controls against the released RPC versions. |

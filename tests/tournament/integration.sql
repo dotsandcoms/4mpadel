@@ -76,4 +76,5 @@ LANGUAGE sql STABLE AS $$ SELECT NULL::jsonb $$;
 \ir ../../supabase/migrations/20261203113122_native_sapa_edition_from_awards_calculator.sql
 \ir ../../supabase/migrations/20261203113136_publish_native_sapa_edition_from_awards.sql
 \ir nationals.generated.sql
+\ir public-native-draw-visibility.sql
 ROLLBACK;

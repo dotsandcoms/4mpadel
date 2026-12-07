@@ -96,10 +96,14 @@ test('event teasers distinguish native publication from completed results and ig
 
 test('a result bookmark respects current visibility and approved preview remains separately scoped', async () => {
     for (const changes of [{ is_visible: false }, { registration_access: 'code' }, { event_status: 'canceled' },
-        { event_status: 'draft' }, { cancelled_at: '2026-12-02' }, { sanction_status: 'pending' }]) {
+        { event_status: 'DRAFT' }, { event_status: 'withdrawn' }, { cancelled_at: '2026-12-02' }, { sanction_status: 'pending' }]) {
         const event = { ...linkedEvent, ...changes };
-        const { client } = fixture({ events: [event] });
+        const { client, calls } = fixture({ events: [event] });
         assert.equal(await resolvePublicDrawRoute(client, '123', true), null);
+        assert.equal(await resolvePublicDrawRoute(client, event.slug, false), null);
+        assert.equal(await resolvePublicDrawRoute(client, event.rankedin_id, false), null);
+        assert.equal(await loadPublicNativeDrawStatus(client, event), null);
+        assert.equal(calls.some(([table]) => table === 'draws'), false);
         assert.deepEqual(await resolvePublicDrawRoute(client, '123', true, true), { source: 'native', event });
     }
 });

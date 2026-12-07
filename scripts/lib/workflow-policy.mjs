@@ -16,6 +16,7 @@ const sharedWebFiles = new Set([
   'mobile/src/lib/native-team-league-score-reports.ts',
   'mobile/src/lib/native-team-league-standings.ts',
   'mobile/src/lib/event-draws.ts',
+  'mobile/src/lib/public-event-competition.ts',
   'mobile/src/lib/home-results.ts',
   'mobile/src/lib/native-event-winners.ts',
   'mobile/src/lib/player-completed-matches.ts',

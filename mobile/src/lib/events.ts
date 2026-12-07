@@ -35,6 +35,7 @@ export type EventDetail = CalendarEvent & {
   rankings_updated_at?: string | null;
   description?: string | null;
   event_status?: string | null;
+  cancelled_at?: string | null;
   is_visible?: boolean | null;
   sanction_status?: string | null;
   is_weekly?: boolean | null;

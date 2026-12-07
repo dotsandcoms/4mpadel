@@ -3,20 +3,45 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
-const clubLeague = { exports: {} };
-vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/club-league-publication.ts', 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText, { module: clubLeague, exports: clubLeague.exports, URL });
-const moduleValue = { exports: {} };
-const code = ts.transpileModule(fs.readFileSync('src/lib/event-draws.ts', 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
-vm.runInNewContext(code, { module: moduleValue, exports: moduleValue.exports, Date, Promise, require: () => clubLeague.exports });
-const { rankedinEventId, eventDrawSource, loadEventDrawStatus, eventDrawPath } = moduleValue.exports;
+function loadModule(file, dependencies = {}) {
+  const moduleValue = { exports: {} };
+  const code = ts.transpileModule(fs.readFileSync(`src/lib/${file}.ts`, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(code, { module: moduleValue, exports: moduleValue.exports, URL, Date, Promise, require: name => {
+    assert.ok(Object.hasOwn(dependencies, name), `Unexpected dependency ${name}`);
+    return dependencies[name];
+  } });
+  return moduleValue.exports;
+}
+const visibility = loadModule('public-event-competition');
+const drawStatus = loadModule('event-draws', {
+  './public-event-competition': visibility,
+  './club-league-publication': loadModule('club-league-publication'),
+});
+const { rankedinEventId, eventDrawSource, loadEventDrawStatus, readArchivedEventRoster, eventDrawPath } = drawStatus;
 
 const hybrid = { id: 470, slug: 'sa-nationals-2026-age-groups', is_manual: true, rankedin_id: '75153' };
 const published = [{ Id: 177841, IsPublished: true, ShowDraws: true, TournamentDraws: [{ Id: 644956 }] }];
 const unpublished = [{ Id: 177841, IsPublished: false, ShowDraws: false, TournamentDraws: [] }];
+test('hidden and cancelled tournaments bypass 4M and provider draw reads', async () => {
+  const denied = () => assert.fail('The private event attempted to read public competition data');
+  const client = { from: denied, rpc: denied, functions: { invoke: denied } };
+  const { fetchTournamentDrawChoices, fetchTournamentDraw } = loadModule('tournament-draw-data', {
+    './supabase': { supabase: client }, './event-draws': drawStatus, './public-event-competition': visibility, './tournament-draw': {},
+  });
+  for (const flags of [{ is_visible: false }, { event_status: 'CANCELED' }, { event_status: 'draft' },
+    { cancelled_at: '2026-12-02' }, { registration_access: 'code' }, { sanction_status: 'pending' }]) {
+    const event = { ...hybrid, ...flags };
+    assert.equal(eventDrawSource(event), 'none');
+    assert.equal((await loadEventDrawStatus(client, event, 'rankedin')).hasDraw, false);
+    assert.equal(await readArchivedEventRoster(client, { ...event, is_manual: false }), null);
+    for (const source of ['native', 'rankedin']) {
+      assert.equal((await fetchTournamentDrawChoices(event, source)).length, 0);
+      await assert.rejects(fetchTournamentDraw(event, source, { id: 'fixture-draw' }, []), /tournament draw is unavailable/);
+    }
+  }
+});
 test('an exact archived summary enables draws and results with no legacy cache reads', async () => {
   const event = { ...hybrid, is_manual: false };
   const client = { from() { assert.fail('Legacy cache queried'); }, async rpc(name, args) {

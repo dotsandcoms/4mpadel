@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { PUBLIC_NATIVE_DRAW_STATUSES, rankedinEventId, readRankedinDrawArchive, type EventDrawStatus } from './event-draws';
+import { canShowPublicEventCompetition } from './public-event-competition';
 import { nativeDrawSections, publishedDrawChoices, rankedinDrawSections, type DrawChoice } from './tournament-draw';
 import type { EventDetail } from './events';
 import type { RankedPlayer } from './event-teams';
@@ -24,6 +25,7 @@ async function sharedRankedin(eventId: number, providerId: string, url: string, 
   throw new Error('Published draws could not load. Please try again.');
 }
 export async function fetchTournamentDrawChoices(event: EventDetail, source: EventDrawStatus['source'], matchId?: string): Promise<DrawChoice[]> {
+  if (!canShowPublicEventCompetition(event)) return [];
   if (source === 'rankedin') {
     const id = rankedinEventId(event);
     if (!id) return [];
@@ -53,6 +55,7 @@ async function allRows(query: (start: number, end: number) => PromiseLike<{ data
   }
 }
 export async function fetchTournamentDraw(event: EventDetail, source: EventDrawStatus['source'], choice: DrawChoice, directory: RankedPlayer[]) {
+  if (!canShowPublicEventCompetition(event) || source === 'none') throw new Error('This tournament draw is unavailable.');
   if (source === 'rankedin') {
     const id = rankedinEventId(event);
     if (!id) throw new Error('This tournament draw is unavailable.');

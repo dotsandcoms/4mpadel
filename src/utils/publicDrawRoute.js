@@ -2,6 +2,7 @@ import { extractRankedinId, readRankedinCompetitionHandover } from './rankedinLi
 import { readArchivedRankedinPublication } from './rankedinEventPublication.js';
 import { KIT_KAT_LEAGUE_ID, isKitKatSourceLink, kitKatCompetitionPath, readKitKatCalendarSeason } from './kitKatLeagueData.js';
 import { clubLeagueCalendarScope, isRankedinClubLeague, readPublicClubLeagueRound } from '../../mobile/src/lib/club-league-publication.ts';
+import { canShowPublicEventCompetition } from '../../mobile/src/lib/public-event-competition.ts';
 
 const published = ['published', 'in_progress', 'completed'];
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -24,16 +25,8 @@ export function withExactCalendarId(row) {
     return calendarId(exactId) && !Number.isSafeInteger(event.id) ? { ...event, id: exactId } : event;
 }
 
-function isPublicDrawEvent(event) {
-    const status = String(event?.event_status ?? '').toLowerCase();
-    return event && event.is_visible !== false && event.cancelled_at == null
-        && !['draft', 'pending', 'private', 'withdrawn', 'cancelled', 'canceled'].includes(status)
-        && (!event.registration_access || event.registration_access === 'public')
-        && (!event.sanction_status || event.sanction_status === 'approved');
-}
-
 export async function loadPublicNativeDrawStatus(client, event) {
-    if (!event?.is_manual) return null;
+    if (!event?.is_manual || !canShowPublicEventCompetition(event)) return null;
     const { data, error } = await client.from('draws').select('status').eq('event_id', event.id).in('status', published);
     if (error) throw error;
     if (!data?.length) return null;
@@ -47,7 +40,7 @@ export function publicNativeDrawPath(event) {
 }
 
 export async function loadFeaturedEventDrawLink(client, event, getTournamentClasses) {
-    if (!isPublicDrawEvent(event)) return null;
+    if (!canShowPublicEventCompetition(event)) return null;
 
     if (isRankedinClubLeague(event)) {
         const scope = clubLeagueCalendarScope(event);
@@ -107,9 +100,9 @@ export async function resolvePublicDrawRoute(client, reference, nativeRoute, pre
         if ((extractRankedinId(linked?.rankedin_id) || extractRankedinId(linked?.rankedin_url)) === reference) event = withExactCalendarId(linked);
     }
 
+    if (event && !preview && !canShowPublicEventCompetition(event)) return null;
     if (nativeRoute) {
         if (!event || (numeric && String(event.id) !== reference)) return null;
-        if (!preview && !isPublicDrawEvent(event)) return null;
         return { source: 'native', event };
     }
     if (isRankedinClubLeague(event)) return { source: 'clubleague', event };
@@ -128,11 +121,8 @@ export async function resolvePublicDrawRoute(client, reference, nativeRoute, pre
             const { data, error: movedError } = await client.from('calendar').select(calendarFields).eq('id', handover.eventId).maybeSingle();
             if (movedError) throw movedError;
             const moved = withExactCalendarId(data);
-            if (!moved || String(moved.id) !== handover.eventId || moved.is_manual !== true || moved.is_visible === false
-                || ['cancelled', 'canceled', 'archived'].includes(String(moved.event_status ?? '').toLowerCase())
-                || moved.cancelled_at != null || moved.rankedin_id || moved.rankedin_url
-                || (moved.registration_access && moved.registration_access !== 'public')
-                || (moved.sanction_status && moved.sanction_status !== 'approved')) return null;
+            if (!moved || String(moved.id) !== handover.eventId || moved.is_manual !== true || !canShowPublicEventCompetition(moved)
+                || String(moved.event_status ?? '').toLowerCase() === 'archived' || moved.rankedin_id || moved.rankedin_url) return null;
             return { source: 'native', event: moved };
         }
     }

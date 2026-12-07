@@ -3,11 +3,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
+const fixtureModules = {
+  './club-league-publication': 'src/lib/club-league-publication.ts',
+  './public-event-competition': 'src/lib/public-event-competition.ts',
+};
 function load(file, modules = {}) {
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: id => modules[id]
-      ?? (id === './club-league-publication' ? load('src/lib/club-league-publication.ts') : {}) });
+      ?? (fixtureModules[id] ? load(fixtureModules[id]) : {}) });
   return mod.exports;
 }
 

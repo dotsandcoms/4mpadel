@@ -1,7 +1,10 @@
 import { isRankedinClubLeague } from './club-league-publication';
+import { canShowPublicEventCompetition, type PublicEventVisibility } from './public-event-competition';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-type DrawEvent = { id: number; is_manual?: boolean | null; rankedin_id?: string | null; rankedin_url?: string | null };
+type DrawEvent = PublicEventVisibility & {
+  id: number; is_manual?: boolean | null; rankedin_id?: string | null; rankedin_url?: string | null;
+};
 export type EventDrawSource = 'native' | 'rankedin';
 export type EventDrawStatus = {
   source: EventDrawSource | 'none';
@@ -44,7 +47,7 @@ export async function readRankedinDrawArchive(
 
 export async function readArchivedEventRoster(client: Partial<Pick<SupabaseClient, 'rpc'>>, event: DrawEvent): Promise<ArchivedRosterDivision[] | null> {
   const providerId = rankedinEventId(event);
-  if (event.is_manual || !providerId) return null;
+  if (event.is_manual || !providerId || !canShowPublicEventCompetition(event)) return null;
   const archive = await readRankedinDrawArchive(client, event.id, providerId, 'roster');
   return Array.isArray(archive?.payload) && archive.payload.length ? archive.payload as ArchivedRosterDivision[] : null;
 }
@@ -58,7 +61,7 @@ export function rankedinEventId(event: DrawEvent): string | null {
 }
 
 export function eventDrawSource(event: DrawEvent): EventDrawStatus['source'] {
-  if (isRankedinClubLeague(event)) return 'none';
+  if (!canShowPublicEventCompetition(event) || isRankedinClubLeague(event)) return 'none';
   if (rankedinEventId(event)) return 'rankedin';
   return event.is_manual ? 'native' : 'none';
 }
