@@ -53,6 +53,10 @@ $$;
 insert into host_review values('ranked-all-previous',pg_temp.ranked_request('all'));
 update draw_matches set result_summary=array[1,0]::smallint[] where id=pg_temp.host_id(1032);
 
+insert into event_play_days(event_id,play_date,start_time,end_time,courts_count,match_duration_minutes,minimum_break_minutes)
+values(9901,'2035-06-07','06:00','23:30',9,30,10)
+on conflict(event_id,play_date) do update set start_time='06:00',end_time='23:30',courts_count=9,minimum_break_minutes=10,is_active=true,is_removed=false;
+
 -- Keep the mock group matches and the other draw's schedule alongside this
 -- draw's provisional slots. Book the known bye on purpose, then remove it.
 with example as (select payload from ranked_fixture_reference where mode='all'),

@@ -116,6 +116,7 @@ do $$ begin
     end if;
 end $$;
 
+\ir tournament-manager-ranked-qualification.sql
 set role authenticated;
 select pg_temp.ranked_qualify(payload) from host_review where fixture='best-placed-finishing-places';
 select pg_temp.host_expect_error($$select pg_temp.ranked_qualify(payload)

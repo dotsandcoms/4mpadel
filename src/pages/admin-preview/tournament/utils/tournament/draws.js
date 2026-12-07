@@ -5,6 +5,7 @@ import { generateAmericano, americanoPlayers } from '../americano.js';
 import { generateTeamAmericano, teamAmericanoPlayers } from '../teamAmericano.js';
 import { resolvePlayerRanking } from '../playerRankingSelection.js';
 import { nativeSapaSeedCategory } from '../../../../../../mobile/src/lib/sapa-main-ranking-edition.ts';
+import { qualificationSize } from '../../../../../utils/drawQualification.js';
 
 export function divisionEntries(data, divisionId, review = {}, rankingSource = 'active') {
     const profiles = new Map((data.players || []).map(p => [p.email?.toLowerCase(), p]));
@@ -65,7 +66,22 @@ export function generateDivisionDraw(data, divisionId, configuration, review, uu
     const draft = format === 'knockout'
         ? generateKnockoutDraft(entries, { seedingMethod: 'manual', seededCount: configuration.seeded_team_count ?? Math.min(8, entries.length), plateMode: configuration.plate_mode || 'none', placementPlayoff: configuration.playoff_mode || 'none', random })
         : generateGroupStageDraft(entries, { format, groupCount: Number(configuration.groups || 1), groupSeeding: configuration.group_seeding || 'snake', seedingMethod: 'manual', seededCount: configuration.seeded_team_count ?? Math.min(8, entries.length) });
-    if (format === 'group_knockout' && (Number(configuration.advancers) < 1 || Number(configuration.advancers) > Math.floor(entries.length / Number(configuration.groups)))) throw new Error('The qualifier count must fit the smallest group.');
+    if (format === 'group_knockout') {
+        const mode = configuration.qualification?.mode ?? 'fixed';
+        const places = Number(configuration.advancers);
+        const extras = Number(configuration.qualification?.extras ?? 0);
+        const sizes = draft.groups.map(group => group.entries.length);
+        if (!['fixed', 'all', 'best_placed'].includes(mode)) throw new Error('Choose a supported qualification method.');
+        if (mode !== 'all' && (!Number.isInteger(places) || places < 1 || places > Math.min(...sizes))) {
+            throw new Error('The qualifier count must fit the smallest group.');
+        }
+        const size = qualificationSize(sizes, mode, places, extras);
+        if (mode === 'best_placed' && (places * sizes.length < 2 || Math.min(...sizes) < 2
+            || !Number.isInteger(extras) || extras < 1 || extras > size.candidates)) {
+            throw new Error('Choose the number of eligible best-placed teams to advance.');
+        }
+        if (size.total < 2) throw new Error('At least two teams must advance to elimination.');
+    }
     return persistableDraft(draft, format, uuid);
 }
 
@@ -118,6 +134,9 @@ export function persistableDraft(draft, format, uuid = () => crypto.randomUUID()
 
 /** Use final group positions; retain entrant IDs and provisional scheduling keys. */
 export function generateElimination(data, draw) {
+    if ((draw.scoring_rules?.qualification?.mode ?? 'fixed') !== 'fixed') {
+        throw new Error('Review ranked qualification before creating the elimination bracket.');
+    }
     const groups = [...new Set(data.entries.filter(e => e.draw_id === draw.id && e.group_id).map(e => e.group_id))].sort();
     const qualifiers = Array.from({ length: Number(draw.advancers_per_group) }, (_, position) => groups.map(group => {
         const standing = data.standings.find(s => s.draw_id === draw.id && s.group_id === group && s.position === position + 1);
@@ -125,6 +144,14 @@ export function generateElimination(data, draw) {
         return data.entries.find(e => e.id === standing.entry_id);
     })).flat();
     return generateRankedElimination(qualifiers, draw);
+}
+
+export function needsReviewedGroupQualification(draw) {
+    const rules = draw.scoring_rules;
+    const plates = rules?.plate_mode;
+    return (rules?.qualification?.mode ?? 'fixed') !== 'fixed'
+        || (Array.isArray(plates) ? plates.length > 0 : Boolean(plates && plates !== 'none'))
+        || Boolean(rules?.playoff_mode && rules.playoff_mode !== 'none');
 }
 
 export function generateRankedElimination(qualifiers, draw) {

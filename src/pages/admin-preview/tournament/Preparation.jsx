@@ -11,6 +11,7 @@ import RegistrationLicenseBadge from './RegistrationLicenseBadge';
 import { formatRegistrationLicenseLabel } from './utils/registrationLicense';
 import { firstRoundDrawSlots } from '../../../utils/drawPreviewEditing.js';
 import { nextPowerOfTwo } from '../../../utils/nativeDrawGenerator.js';
+import { qualificationRuleLabels, qualificationRules, qualificationSize } from '../../../utils/drawQualification.js';
 import { placementRangeOptions, backDrawExplanation } from '../../../utils/drawBackplates.js';
 import { downloadDivisionList } from './utils/tournament/exports';
 import { FORMATS, PUBLISHED, tournamentWorkflow } from './utils/tournament/workflow';
@@ -142,7 +143,29 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const staleCourtPlan = canPlanCourts && data.schedule && data.schedule.source_fingerprint !== data.sourceFingerprint;
     const seededCount = Math.min(entries.length, config.seeded_team_count ?? Math.min(8, entries.length));
     const seedOptions = [...new Set([0, ...Array.from({ length: 9 }, (_, i) => 2 ** i).filter(n => n <= entries.length), entries.length, seededCount])].sort((a, b) => a - b);
-    const eliminationSize = nextPowerOfTwo(config.format === 'group_knockout' ? Number(config.groups) * Number(config.advancers) : entries.length);
+    const qualification = locked ? draw.scoring_rules?.qualification : config.qualification;
+    const groupMode = qualification?.mode ?? 'fixed';
+    const groupCount = Number(config.groups);
+    const places = Number(config.advancers);
+    const extras = Number(qualification?.extras ?? 1);
+    const groupSizes = Number.isInteger(groupCount) && groupCount > 0 && groupCount <= entries.length
+        ? Array.from({ length: groupCount }, (_, index) => Math.floor(entries.length / groupCount) + Number(index < entries.length % groupCount)) : [];
+    const groupSize = qualificationSize(groupSizes, groupMode, places, extras);
+    const eliminationSize = config.format === 'group_knockout' ? groupSize.bracket : nextPowerOfTwo(entries.length);
+    const qualificationReady = config.format !== 'group_knockout' || groupMode === 'fixed'
+        || (groupSize.total >= 2 && (groupMode === 'all' || (groupMode === 'best_placed'
+            && groupCount * places >= 2 && groupSizes.every(size => size >= 2)
+            && Number.isInteger(places) && places > 0 && places <= Math.min(...groupSizes)
+            && Number.isInteger(extras) && extras >= 1 && extras <= groupSize.candidates)));
+    const updateQualification = change => setConfig(current => ({
+        ...current,
+        ...(change.mode === 'all' ? { advancers: Math.max(2, Number(current.advancers) || 2) } : {}),
+        qualification: {
+            ...current.qualification,
+            ...(change.mode === 'best_placed' ? { extras: Math.max(1, Number(current.qualification?.extras) || 1) } : {}),
+            ...change,
+        },
+    }));
     const backHelp = backDrawExplanation(config.plate_mode, eliminationSize);
     const seedDirty = editionIsWorkingCopy || nativeSourceChanged || JSON.stringify(review.seeds) !== JSON.stringify(confirmation?.review?.seeds || [])
         || seededCount !== (confirmation?.configuration?.seeded_team_count ?? Math.min(8, entries.length));
@@ -195,12 +218,16 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
             <section className="tm-panel tm-stack"><h3>Format & match rules</h3><div className="tm-field-row">
                 <label className="tm-field">Competition format<SearchableDropdown className="tm-input" disabled={locked || busy} value={config.format} onChange={e => setField('format', e.target.value)}>{Object.entries(FORMATS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</SearchableDropdown></label>
                 <label className="tm-field">Match format<SearchableDropdown className="tm-input" disabled={locked || busy} value={config.sets_to_win} onChange={e => setField('sets_to_win', Number(e.target.value))}><option value={2}>Best of 3 sets</option><option value={1}>One set</option></SearchableDropdown></label>
-                {config.format.startsWith('group') && <><label className="tm-field">Groups<input type="number" min={1} className="tm-input" value={config.groups} disabled={locked || busy} onChange={e => setField('groups', Number(e.target.value))} /></label><label className="tm-field">Group seeding<SearchableDropdown className="tm-input" disabled={locked || busy} value={config.group_seeding} onChange={e => setField('group_seeding', e.target.value)}><option value="snake">Seeded snake</option><option value="random_pots">Random within seed pots</option></SearchableDropdown></label>{config.format === 'group_knockout' && <label className="tm-field">Qualifiers per group<input type="number" min={1} className="tm-input" value={config.advancers} disabled={locked || busy} onChange={e => setField('advancers', Number(e.target.value))} /></label>}</>}
+                {config.format.startsWith('group') && <><label className="tm-field">Groups<input type="number" min={1} className="tm-input" value={config.groups} disabled={locked || busy} onChange={e => setField('groups', Number(e.target.value))} /></label><label className="tm-field">Group seeding<SearchableDropdown className="tm-input" disabled={locked || busy} value={config.group_seeding} onChange={e => setField('group_seeding', e.target.value)}><option value="snake">Seeded snake</option><option value="random_pots">Random within seed pots</option></SearchableDropdown></label></>}
                 {rotationFormat && <>{config.format === 'americano' && <label className="tm-field">Rounds<input type="number" min={1} max={63} className="tm-input" placeholder="Full rotation" value={config.rounds ?? ''} disabled={locked || busy} onChange={e => setField('rounds', e.target.value === '' ? null : Number(e.target.value))} /></label>}<label className="tm-field">Combined rally points<input className="tm-input" type="number" min={1} value={config.points} disabled={locked || busy} onChange={e => setField('points', Number(e.target.value))} /></label><label className="tm-field">Rotation courts<input className="tm-input" type="number" min={1} value={config.courts || 1} disabled={locked || busy} onChange={e => setField('courts', Number(e.target.value))} /></label></>}
-            </div>{['knockout', 'group_knockout'].includes(config.format) && <details className="tm-backdraw-help" open><summary>Back draws & placement matches</summary><p className="muted">Back draws give teams more matches after a loss. Placement matches decide finishing positions beyond the champion and runner-up.</p><div className="tm-grid">
+            </div>{config.format === 'group_knockout' && <GroupQualificationFields
+                mode={groupMode} places={places} extras={extras} result={groupSize} groupSizes={groupSizes}
+                rules={qualificationRules(qualification?.rules)} disabled={locked || busy}
+                change={updateQualification} changePlaces={value => setField('advancers', value)} />}
+            {['knockout', 'group_knockout'].includes(config.format) && <details className="tm-backdraw-help" open><summary>Back draws & placement matches</summary><p className="muted">Back draws give teams more matches after a loss. Placement matches decide finishing positions beyond the champion and runner-up.</p><div className="tm-grid">
                 <label className="tm-field">Back draw<SearchableDropdown className="tm-input" disabled={locked || busy} value={Array.isArray(config.plate_mode) ? 'custom' : config.plate_mode || 'none'} onChange={e => setField('plate_mode', e.target.value === 'custom' ? [] : e.target.value)}><option value="none">None · main draw only</option><option value="double">Double plate · Main + Silver</option><option value="triple">Triple plate · Main + Silver + Bronze</option><option value="all">Full placement · every position</option><option value="custom">Choose placement ranges</option></SearchableDropdown><span className="tm-notice info" aria-live="polite"><strong>{backHelp.title}</strong><span style={{ display: 'block', marginTop: 8 }}>{backHelp.description}</span><small>{backHelp.example}</small></span></label>
                 <label className="tm-field">Placement playoff<SearchableDropdown className="tm-input" value={config.playoff_mode || 'none'} disabled={locked || busy} onChange={e => setField('playoff_mode', e.target.value)}><option value="none">No separate playoff</option><option value="top4">Top 4 · third-place playoff</option>{eliminationSize >= 8 && <option value="top8">Top 8 · place every quarter-finalist</option>}</SearchableDropdown><span className="muted">Top 4 settles third and fourth place. Top 8 settles all eight quarter-finalists.</span></label>
-            </div>{Array.isArray(config.plate_mode) && <fieldset className="tm-panel"><legend>Back draw · places to play for</legend><p className="muted">Select finishing ranges. Required feeder matches are included automatically. More ranges require more court time.</p><div className="tm-field-row">{placementRangeOptions(eliminationSize).map(range => <label className="tm-check" key={range}><input type="checkbox" disabled={locked || busy} checked={config.plate_mode.includes(range)} onChange={e => setField('plate_mode', e.target.checked ? [...config.plate_mode, range] : config.plate_mode.filter(r => r !== range))} />Places {range.split('_').slice(1).join('–')}</label>)}</div></fieldset>}</details>}{nativeSource ? <p className="muted">Confirm seeds to save these format settings with the reviewed 4M edition.</p> : <div><button className="tm-button primary" disabled={busy || locked || (hostPreparation && rotationFormat && !confirmation?.players_valid)} onClick={() => act(() => client.confirm(data, division.id, 'format', category ? { ...config, ranking_source: 'active' } : config), 'Format and rules confirmed')}>Confirm format</button></div>}</section>
+            </div>{Array.isArray(config.plate_mode) && <fieldset className="tm-panel"><legend>Back draw · places to play for</legend><p className="muted">Select finishing ranges. Required feeder matches are included automatically. More ranges require more court time.</p><div className="tm-field-row">{placementRangeOptions(eliminationSize).map(range => <label className="tm-check" key={range}><input type="checkbox" disabled={locked || busy} checked={config.plate_mode.includes(range)} onChange={e => setField('plate_mode', e.target.checked ? [...config.plate_mode, range] : config.plate_mode.filter(r => r !== range))} />Places {range.split('_').slice(1).join('–')}</label>)}</div></fieldset>}</details>}{nativeSource ? <p className="muted">Confirm seeds to save these format settings with the reviewed 4M edition.</p> : <div><button className="tm-button primary" disabled={busy || locked || !qualificationReady || (hostPreparation && rotationFormat && !confirmation?.players_valid)} onClick={() => act(() => client.confirm(data, division.id, 'format', category ? { ...config, ranking_source: 'active' } : config), 'Format and rules confirmed')}>Confirm format</button></div>}</section>
             <section className="tm-panel tm-stack">
                 <div className="tm-between">
                     <h3>Seed order</h3>
@@ -263,7 +290,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                             </div></td>
                         </tr>)}</tbody>
                     </table></div>
-                    <button className="tm-button primary" disabled={seedControlsDisabled || !playersConfirmed}
+                    <button className="tm-button primary" disabled={seedControlsDisabled || !playersConfirmed || !qualificationReady}
                         onClick={confirmSeeds}>Confirm seeds</button>
                     {!playersConfirmed && <p className="muted">Confirm the player list before locking seeds.</p>}
                 </>}
@@ -312,11 +339,58 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
         {workspace === 'draws' && (privateRotation || (hostRotation && data.event.is_visible && draw.status !== 'completed'))
             && <HostRotationSchedule {...{ data, draw, client, act, busy }} />}
         {workspace === 'draws' && hostRotation && <HostRotationResults {...{ data, draw, client, act, busy, saving, error }} />}
-        {workspace === 'draws' && hostPreparation && draw?.format === 'group_knockout' && ['published', 'in_progress'].includes(draw.status)
+        {workspace === 'draws' && canOpenDraws && draw?.format === 'group_knockout' && ['published', 'in_progress'].includes(draw.status)
             && !matchRows.some(match => match.stage === 'knockout') && <HostGroupQualification {...{ data, draw, client, act, busy }} />}
         {profile && <AdminPlayerProfileModal registration={profile} initialProfile={profiles.get(profile.email?.trim().toLowerCase())} eventId={data.event.id} eventRegistrations={data.registrations} onClose={() => setProfile(null)} />}
         {editing && <RegistrationDialog registration={editing} busy={busy} saving={saving} error={error} onClose={() => setEditing(null)} onSave={async payload => { const ok = await act(() => client.saveRegistration(data, division.id, editing, payload), 'Registration saved; player list needs reconfirmation'); if (ok) setEditing(null); return ok; }} />}
     </div>;
+}
+
+function GroupQualificationFields({ mode, places, extras, result, groupSizes, rules, disabled, change, changePlaces }) {
+    const moveRule = (index, offset) => {
+        const reordered = [...rules];
+        [reordered[index], reordered[index + offset]] = [reordered[index + offset], reordered[index]];
+        change({ rules: reordered });
+    };
+    return <fieldset className="tm-panel tm-stack">
+        <legend>Elimination qualification</legend>
+        <div className="tm-field-row">
+            <label className="tm-field">Teams advancing
+                <SearchableDropdown className="tm-input" value={mode} disabled={disabled} onChange={event => change({ mode: event.target.value })}>
+                    <option value="fixed">Top teams per group</option>
+                    <option value="all">All teams in ranked order</option>
+                    <option value="best_placed">Top teams plus best-placed teams</option>
+                </SearchableDropdown>
+            </label>
+            {mode !== 'all' && <label className="tm-field">Qualifiers per group
+                <input type="number" className="tm-input" min={1} max={groupSizes.length ? Math.min(...groupSizes) : undefined}
+                    value={places} disabled={disabled} onChange={event => changePlaces(Number(event.target.value))} />
+            </label>}
+            {mode === 'best_placed' && <label className="tm-field">Extra best-placed teams
+                <input type="number" className="tm-input" min={1} max={Math.max(1, result.candidates)}
+                    value={extras} disabled={disabled} onChange={event => change({ extras: Number(event.target.value) })} />
+            </label>}
+        </div>
+        {mode !== 'fixed' && <details className="tm-backdraw-help">
+            <summary>Cross-group tiebreak order</summary>
+            <ol className="tm-list">{rules.map((rule, index) => <li className="tm-list-item" key={rule}>
+                <span>{index + 1}. {qualificationRuleLabels[rule]}</span>
+                {rule !== 'draw' && <div className="tm-actions">
+                    <button type="button" className="tm-button quiet tm-icon-button" aria-label={`Move ${qualificationRuleLabels[rule]} up`}
+                        disabled={disabled || index === 0} onClick={() => moveRule(index, -1)}><ArrowUp size={15} /></button>
+                    <button type="button" className="tm-button quiet tm-icon-button" aria-label={`Move ${qualificationRuleLabels[rule]} down`}
+                        disabled={disabled || index >= rules.length - 2} onClick={() => moveRule(index, 1)}><ArrowDown size={15} /></button>
+                </div>}
+            </li>)}</ol>
+        </details>}
+        {groupSizes.length > 0 && <p className="muted" aria-live="polite">
+            {mode === 'best_placed' && groupSizes.some(size => size < 2) ? 'Use at least two teams in each group for best-placed qualification.'
+                : mode === 'best_placed' && groupSizes.length * places < 2 ? 'Select at least two automatic places before choosing best-placed teams.'
+                : mode === 'best_placed' && (extras < 1 || extras > result.candidates)
+                    ? `Choose up to ${result.candidates} eligible extra teams or advance fewer teams per group.`
+                : `${result.total} teams advance to a ${result.bracket}-slot bracket.`}
+        </p>}
+    </fieldset>;
 }
 
 function NativeSeedEditionReview({ edition, working, issue, busy, loading, canReview, locked, onReview }) {

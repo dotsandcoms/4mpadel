@@ -5,7 +5,8 @@ import { tournamentFixtures, localDay, localTime } from './utils/tournament/sche
 import { PUBLISHED, RESOLVED, tournamentWorkflow } from './utils/tournament/workflow';
 import { tournamentDivisionColors as divisionColorMap } from './utils/tournament/colors';
 import { americanoStandings } from './utils/americano';
-import { generateElimination } from './utils/tournament/draws';
+import { generateElimination, needsReviewedGroupQualification } from './utils/tournament/draws';
+import HostGroupQualification from './HostGroupQualification';
 import { teamAmericanoStandings } from './utils/teamAmericano';
 import { canReviewNativeRanking } from '../nativeDrawRanking.js';
 import { NativeDrawRankingDialog } from '../NativeDrawRankingReview.jsx';
@@ -121,9 +122,20 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 const standings = rotation ? (rotation.variant === 'team' ? teamAmericanoStandings(rotation) : americanoStandings(rotation)) : data.standings.filter(s => s.draw_id === draw.id);
                 return standings.length > 0 && <section key={draw.id} className="tm-panel"><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3><div className="tm-table-wrap"><table><thead><tr><th>Position</th><th>Player / team</th><th>Played</th><th>Points</th></tr></thead><tbody>{standings.map(s => <tr key={s.id || s.entry_id}><td>{s.position}{s.requires_manual_resolution ? ' · Review tie' : ''}</td><td>{s.name || data.entries.find(e => e.id === s.entry_id)?.team_name}</td><td>{s.played}</td><td>{s.points ?? s.standings_points}</td></tr>)}</tbody></table></div></section>;
             })}
-            {data.capabilities.includes('draws') && divisionDraws.filter(d => d.format === 'group_knockout' && !data.matches.some(m => m.draw_id === d.id && m.stage === 'knockout')).map(draw => <section className="tm-panel tm-stack" key={draw.id}><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Elimination phase</h3><p className="muted">When all group matches are resolved, create the elimination bracket from the final standings. Reserved court times carry over.</p><button className="tm-button primary" disabled={busy || !data.matches.filter(m => m.draw_id === draw.id).every(m => RESOLVED.includes(m.status))}
-                onClick={() => host ? go('draws', draw.division_id) : act(() => client.qualify(data, draw, generateElimination(data, draw)), 'Elimination matches created from group standings')}>
-                {host ? 'Review elimination qualification' : 'Create elimination phase'}</button></section>)}
+            {data.capabilities.includes('draws') && divisionDraws.filter(draw => draw.format === 'group_knockout'
+                && ['published', 'in_progress'].includes(draw.status) && !data.matches.some(match => match.draw_id === draw.id && match.stage === 'knockout')).map(draw => {
+                const divisionName = data.divisions.find(division => division.id === draw.division_id)?.name;
+                if (!host && needsReviewedGroupQualification(draw)) {
+                    return <HostGroupQualification key={draw.id} {...{ data, draw, client, act, busy, divisionName }} />;
+                }
+                return <section className="tm-panel tm-stack" key={draw.id}>
+                    <h3>{divisionName} · Elimination phase</h3>
+                    <p className="muted">When all group matches are resolved, create the elimination bracket from the final standings. Reserved court times carry over.</p>
+                    <button className="tm-button primary" disabled={busy || !data.matches.filter(match => match.draw_id === draw.id).every(match => RESOLVED.includes(match.status))}
+                        onClick={() => host ? go('draws', draw.division_id) : act(() => client.qualify(data, draw, generateElimination(data, draw)), 'Elimination matches created from group standings')}>
+                        {host ? 'Review elimination qualification' : 'Create elimination phase'}</button>
+                </section>;
+            })}
         </>}
         {rankingAccess && ranking && <NativeDrawRankingDialog {...rankingAccess} {...ranking} onClose={() => setRanking(null)} />}
         {host && matchControls && <HostMatchControls {...matchControls}

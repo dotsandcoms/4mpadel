@@ -6,7 +6,7 @@ import { generateElimination, generateRankedElimination } from './utils/tourname
 const RESOLVED_GROUP = ['completed', 'walkover', 'retired'];
 const RANKED_MODES = ['all', 'best_placed'];
 
-export default function HostGroupQualification({ data, draw, client, act, busy }) {
+export default function HostGroupQualification({ data, draw, client, act, busy, divisionName }) {
     const [preview, setPreview] = useState(null);
     const [override, setOverride] = useState(null);
     const [reviewed, setReviewed] = useState(false);
@@ -84,8 +84,8 @@ export default function HostGroupQualification({ data, draw, client, act, busy }
     };
 
     return <section className="tm-panel tm-stack" aria-label="Elimination phase">
-        <h3>Elimination phase</h3>
-        {unsupportedQualification ? <p className="muted">This division’s qualification rules require an assigned Tournament Manager account.</p>
+        <h3>{divisionName ? `${divisionName} · Elimination phase` : 'Elimination phase'}</h3>
+        {unsupportedQualification ? <p className="muted">Check the saved qualification method before creating elimination.</p>
             : !resolved ? <p className="muted">Finish all group matches to review their qualifiers.</p>
                 : !ready ? <p className="muted">{rankedMode ? 'Check the saved qualification settings and refresh the group results.' : 'Resolve ties and refresh the final group standings to continue.'}</p>
                     : <>

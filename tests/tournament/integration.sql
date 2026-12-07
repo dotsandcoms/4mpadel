@@ -40,6 +40,7 @@ CREATE VIEW public.players_public AS SELECT id,name,approved,account_type FROM p
 \ir ../../supabase/migrations/20261203072346_native_sapa_main_rankings.sql
 \ir ../../supabase/migrations/20261203082646_native_circuit_ranking_editions.sql
 \ir ../../supabase/migrations/20261203074024_native_sapa_draw_seeding.sql
+\ir ../../supabase/migrations/20261207053608_tournament_manager_reviewed_group_qualification.sql
 CREATE FUNCTION pg_temp.expect_denied(query text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
  BEGIN EXECUTE query; EXCEPTION WHEN insufficient_privilege THEN RETURN; END;
