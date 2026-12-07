@@ -65,6 +65,16 @@ function setup(row, live = {}) {
  return {api:module.exports,calls,archiveCalls,fixtureCalls,handoverCalls,calendarCalls};
 }
 function cache(age, overrides={}) {const stamp=new Date(Date.now()-age).toISOString();return {past_matches:[old], upcoming_matches:[], past_matches_updated_at:stamp,upcoming_matches_updated_at:stamp,...overrides};}
+
+test('completed 4M results lead their exact duplicates and preserve distinct older matches', () => {
+ const { mergePlayerCompletedMatches, matchKey } = setup(null).api;
+ const native = { ...old, MatchId: 'exact-result', Info: { ...old.Info, Date: '01/09/2026', NativeEventId: '612', NativeResultId: 'exact-result' } };
+ const duplicate = { ...old, MatchId: 'exact-result' };
+ const other = { ...old, MatchId: 'different-result' };
+ assert.deepEqual(Array.from(mergePlayerCompletedMatches([native], [duplicate, other])), [native, other]);
+ assert.equal(matchKey(native, 3), matchKey(native, 0));
+});
+
 test('fresh complete cache verifies career totals without requesting matches',async()=>{const h=setup(cache(0));const result=await h.api.fetchPlayerMatches('R1');assert.equal(result.past.length,1);assert.equal(result.career.played,1);assert.equal(h.calls.length,1);});
 test('expired cache fetches live results with anonymous token',async()=>{const newer={...old,Info:{...old.Info,EventName:'New result'}};const h=setup(cache(360000),{past:{Payload:[newer]},upcoming:{Payload:[]}});const result=await h.api.fetchPlayerMatches('R1');assert.equal(result.past[0].Info.EventName,'New result');assert.equal(h.calls.length,4);});
 test('offline and placeholder responses retain repaired saved results',async()=>{for(const live of [{fail:true},{past:{Payload:[{Info:{EventName:'EventName'}}]},upcoming:{Payload:[]}}]){const h=setup(cache(360000),live);assert.equal((await h.api.fetchPlayerMatches('R1')).past[0].Score.Score[0].Score1,2);}});

@@ -244,7 +244,7 @@ export default function PlayerProfile() {
             onPress={() => setRanking(ranking === row ? null : row)} />)}
         </>}
         {tab === 'Matches' && <>
-          <RecentNativeMatches key={player.id} playerId={player.id} hasLinkedHistory={Boolean(player.rankedin_id)} />
+          <RecentNativeMatches key={player.id} playerId={player.id} hasLinkedHistory={Boolean(player.rankedin_id)} refreshKey={refreshKey} />
           {matchError ? <Empty>{matchError}</Empty> : !matches ? <ActivityIndicator color={loadingBlue} /> : <>
             {matches.upcomingIncomplete && <Empty>Some published fixtures could not be loaded.</Empty>}
             <View style={{ gap: 12 }}><Heading>Upcoming fixtures</Heading>
@@ -307,16 +307,17 @@ function SavedRankingCard({ ranking, archived = false, expanded, onPress }: {
   </View>;
 }
 
-function RecentNativeMatches({ playerId, hasLinkedHistory }: { playerId: string; hasLinkedHistory: boolean }) {
+function RecentNativeMatches({ playerId, hasLinkedHistory, refreshKey }: { playerId: string; hasLinkedHistory: boolean; refreshKey: number }) {
   const [results, setResults] = useState<NativePlayerMatch[] | null>();
   const [error, setError] = useState(false);
   useEffect(() => {
-    let active = true;
-    fetchPublicPlayerNativeMatches(playerId)
-      .then(rows => { if (active) setResults(rows); })
-      .catch(() => { if (active) setError(true); });
-    return () => { active = false; };
-  }, [playerId]);
+    const controller = new AbortController();
+    setError(false);
+    fetchPublicPlayerNativeMatches(playerId, controller.signal)
+      .then(rows => { if (!controller.signal.aborted) setResults(rows); })
+      .catch(() => { if (!controller.signal.aborted) setError(true); });
+    return () => { controller.abort(); };
+  }, [playerId, refreshKey]);
 
   if (error) return <Empty>4M match results could not be loaded. Pull down to retry.</Empty>;
   if (results === undefined) return <ActivityIndicator accessibilityLabel="Loading 4M match results" color={loadingBlue} />;

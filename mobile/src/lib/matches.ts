@@ -41,6 +41,8 @@ export type PlayerMatch = {
     Location?: string | null;
     Venue?: string | null;
     IsWinner?: boolean;
+    NativeResultId?: string;
+    NativeRetired?: boolean;
   };
   Score?: {
     Score?: { Score1: number; Score2: number }[];
@@ -261,6 +263,7 @@ export function parseMatchDate(dateStr?: string | null) {
 export function matchKey(match: PlayerMatch, index: number) {
   const info = match.Info || {};
   if (info.NativeEventId && info.NativeFixtureId) return `4m:${info.NativeEventId}:${info.NativeFixtureKind}:${info.NativeFixtureId}`;
+  if (info.NativeEventId && info.NativeResultId) return `4m:${info.NativeEventId}:result:${info.NativeResultId}`;
   return `${info.EventName || 'match'}|${info.Date || ''}|${info.Challenger?.Name || ''}|${info.Challenged?.Name || ''}|${info.Challenger1?.Name || ''}|${info.Challenged1?.Name || ''}|${index}`;
 }
 
@@ -300,6 +303,13 @@ function mergePast(past: PlayerMatch[], upcoming: PlayerMatch[]) {
   return list.sort(
     (a, b) => parseMatchDate(b.Info?.Date).getTime() - parseMatchDate(a.Info?.Date).getTime()
   );
+}
+
+export function mergePlayerCompletedMatches(native: PlayerMatch[], history: PlayerMatch[]) {
+  if (!native.length) return history;
+  const resultIds = new Set(native.map(match => match.MatchId));
+  const supplemental = history.filter(match => match.MatchId == null || !resultIds.has(match.MatchId));
+  return mergePast([...native, ...supplemental], []);
 }
 
 type CachedMatches = MatchLists & { upcomingFresh: boolean; pastFresh: boolean; upcomingAvailable: boolean };

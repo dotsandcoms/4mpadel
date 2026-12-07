@@ -35,7 +35,7 @@ test('reads the exact player, event and saved match without rounding bigints or 
 test('separates an empty history, an unavailable RPC and a changed request', async () => {
   assert.deepEqual(await readPlayerCompletedMatches(client({ playerId, matches: [] }), playerId), { playerId, matches: [] });
   assert.equal(await readPlayerCompletedMatches(client(null), playerId), null);
-  for (const code of ['PGRST202', '42883']) assert.equal(await readPlayerCompletedMatches(client(null, { code }), playerId), null);
+  for (const code of ['PGRST202', '42883']) assert.equal(await readPlayerCompletedMatches(client(null, { code }), playerId), undefined);
   await assert.rejects(readPlayerCompletedMatches(client(null, { code: '42501' }), playerId), /could not be loaded/);
   const unexpected = { rpc: () => assert.fail('Invalid input reached the server') };
   for (const id of ['9223372036854775808', '0001', 'two', Number(playerId)]) {

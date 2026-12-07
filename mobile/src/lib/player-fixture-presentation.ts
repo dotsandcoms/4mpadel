@@ -9,6 +9,13 @@ export function nativePlayerFixturePath(match: PlayerMatch): string | null {
   return `/events/${event}?tab=Draws&match=${fixture}`;
 }
 
+export function nativePlayerResultPath(match: PlayerMatch): string | null {
+  const { NativeEventId: event, NativeResultId: result } = match.Info ?? {};
+  // The event screen still uses a numeric Calendar ID. Keep larger IDs in the result sheet.
+  if (!event || !/^[1-9]\d*$/.test(event) || !Number.isSafeInteger(Number(event)) || !result || !fixtureUuid.test(result)) return null;
+  return `/events/${event}?tab=Results&match=${result}`;
+}
+
 export function nativePlayerFixtureDate(match: PlayerMatch): Date | null {
   const { NativeFixtureKind: kind, Date: startsAt } = match.Info ?? {};
   if (!startsAt || (kind !== 'tournament' && kind !== 'league')) return null;

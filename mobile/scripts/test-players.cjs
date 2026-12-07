@@ -4,17 +4,29 @@ const fs = require('node:fs');
 const ts = require('typescript');
 const vm = require('node:vm');
 function load(file, modules) {
- const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
- const exports = {}; vm.runInNewContext(source, { exports, require: name => name === './sapa-main-ranking' ? load('src/lib/sapa-main-ranking.ts', {}) : modules[name], URL }); return exports;
+ const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+ const exports = {}; vm.runInNewContext(source, { exports, console, require: name => name === './sapa-main-ranking'
+  ? load('src/lib/sapa-main-ranking.ts', {}) : name === 'react/jsx-runtime' ? require(name) : modules[name], URL }); return exports;
 }
 const players = load('src/lib/players.ts', { '@/lib/supabase': { supabase: {} } });
 const preferences = load('src/lib/player-preferences.ts', {});
+const completed = load('src/lib/player-completed-matches.ts', {});
+const fixturePresentation = load('src/lib/player-fixture-presentation.ts', {});
+const missing = { error: { code: 'PGRST202' } };
 
-function nativeMatchHistory(response) {
+function nativeMatchHistory(response, current = () => missing) {
  const calls = [];
- const api = load('src/lib/player-native-matches.ts', { './supabase': { supabase: {
-  rpc: async (name, args) => { calls.push([name, args.p_player_id]); return response; },
- } } });
+ const api = load('src/lib/player-native-matches.ts', {
+  './player-completed-matches': completed,
+  './supabase': { supabase: {
+   rpc(name, args) {
+    calls.push([name, args.p_player_id]);
+    const result = Promise.resolve(name === 'get_public_player_completed_matches' ? current(args.p_player_id) : response);
+    result.abortSignal = () => result;
+    return result;
+   },
+  } },
+ });
  return { ...api, calls };
 }
 
@@ -36,7 +48,10 @@ test('public player profiles load 4M matches by their exact local ID with or wit
   assert.equal(retired.match.Score.IsSummary, true);
   assert.deepEqual(Array.from(retired.match.Score.Score, set => [set.Score1, set.Score2]), [[0, 2]]);
  }
- assert.deepEqual(h.calls, [['get_public_player_native_matches', '101'], ['get_public_player_native_matches', '102']]);
+ assert.deepEqual(h.calls, [
+  ['get_public_player_completed_matches', '101'], ['get_public_player_native_matches', '101'],
+  ['get_public_player_completed_matches', '102'], ['get_public_player_native_matches', '102'],
+ ]);
  const screen = fs.readFileSync('src/app/players/[id].tsx','utf8');
  assert.match(screen, /tab === 'Matches' && <>\s*<RecentNativeMatches key=\{player\.id\} playerId=\{player\.id\}/);
  assert.match(screen, /if \(tab !== 'Matches' \|\| !publicPlayerId\) return/);
@@ -52,9 +67,107 @@ test('native history handles older APIs separately from empty results or a faile
  const empty = nativeMatchHistory({ data: [] });
  assert.equal((await empty.fetchPublicPlayerNativeMatches('101')).length, 0);
  await assert.rejects(empty.fetchPublicPlayerNativeMatches('R000000102'), /Player not found/);
- assert.equal(empty.calls.length, 1);
+ assert.equal(empty.calls.length, 2);
  const failed = nativeMatchHistory({ error: { code: '42501' } });
  await assert.rejects(failed.fetchPublicPlayerNativeMatches('101'), /could not be loaded/);
+});
+
+test('verified 4M results use the exact player side and open the published match', async () => {
+ const playerId = '9007199254740995';
+ const result = {
+  id: '866b177a-194e-4808-99de-1e87abc2ad52', eventId: '612', eventName: '4M Open',
+  divisionName: 'Doubles', roundLabel: 'Final', playedAt: '2026-11-07T22:30:00Z',
+  teamOne: ['Same Name', 'First Partner'], teamTwo: ['Same Name', 'Second Partner'], playerTeam: 2,
+  winnerTeam: 2, retired: true, sets: [[5, 7], [1, 2]], resultSummary: [0, 2],
+ };
+ const h = nativeMatchHistory(null, id => ({ data: { playerId: id, matches: [result] } }));
+ const [row] = await h.fetchPublicPlayerNativeMatches(playerId, new AbortController().signal);
+ assert.deepEqual(h.calls, [['get_public_player_completed_matches', playerId]]);
+ assert.equal(row.match.Info.NativeEventId, '612');
+ assert.equal(row.match.Info.IsWinner, true);
+ assert.equal(row.match.Info.Challenger.IsWinner, false);
+ assert.equal(row.match.Info.NativeRetired, true);
+ assert.equal(row.match.Score.IsSummary, false);
+ assert.equal(fixturePresentation.nativePlayerResultPath(row.match), `/events/612?tab=Results&match=${result.id}`);
+ assert.equal(fixturePresentation.nativePlayerResultPath(completed.playerCompletedMatchRow({ ...result, eventId: '9007199254740993' })), null);
+});
+
+test('a hidden, mismatched or cancelled public result does not read the older feed', async () => {
+ const hidden = nativeMatchHistory(null, () => ({ data: null }));
+ assert.equal(await hidden.fetchPublicPlayerNativeMatches('101'), null);
+ const wrong = nativeMatchHistory(null, () => ({ data: { playerId: '102', matches: [] } }));
+ await assert.rejects(wrong.fetchPublicPlayerNativeMatches('101'), /Invalid 4M match history/);
+ const controller = new AbortController();
+ const stale = nativeMatchHistory(null, () => { controller.abort(); return missing; });
+ assert.equal(await stale.fetchPublicPlayerNativeMatches('101', controller.signal), null);
+ for (const check of [hidden, wrong, stale]) assert.deepEqual(check.calls, [['get_public_player_completed_matches', '101']]);
+});
+
+test('My Profile shows the signed-in player’s 4M result while the legacy activity request is pending', async () => {
+ const React = require('react');
+ const { act, create } = require('react-test-renderer');
+ const profile = { id: 9007199254740996, player_id_text: '9007199254740995' };
+ const result = {
+  id: '866b177a-194e-4808-99de-1e87abc2ad52', eventId: '612', eventName: 'Fixture Nationals',
+  divisionName: 'Elite', roundLabel: 'Final', playedAt: '2026-10-07T10:30:00Z', teamOne: ['One'], teamTwo: ['Two'],
+  playerTeam: 2, winnerTeam: 1, retired: false, sets: [[6, 3], [6, 2]], resultSummary: [2, 0],
+ };
+ const hosts = names => Object.fromEntries(names.map(name => [name, name]));
+ const passthrough = ({ children }) => children;
+ const router = { push() {} };
+ const calls = [];
+ let authChanged;
+ let settleLegacy;
+ let signedIn = true;
+ const noFip = { select: () => noFip, eq: () => noFip, limit: () => noFip, maybeSingle: async () => ({ data: null }) };
+ const supabase = {
+  auth: {
+   getUser: async () => ({ data: { user: signedIn ? { id: 'owner', email: 'owner@example.test' } : null } }),
+   onAuthStateChange(fn) { authChanged = fn; return { data: { subscription: { unsubscribe() {} } } }; },
+  },
+  from: () => noFip,
+  async rpc(name, args) { calls.push([name, args.p_player_id]); return { data: { playerId: profile.player_id_text, matches: [result] } }; },
+ };
+ const matches = load('src/lib/matches.ts', {});
+ const { default: Screen } = load('src/app/(tabs)/profile.tsx', {
+  react: React, 'react-native': { ...hosts(['View', 'Text', 'Pressable', 'ActivityIndicator', 'ScrollView']), useWindowDimensions: () => ({ width: 390 }) },
+  'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+  'expo-router': { useRouter: () => router, useFocusEffect: callback => React.useEffect(callback, [callback]) },
+  'expo-observe': { Observe: { reportError() {} } }, 'expo-symbols': hosts(['SymbolView']), 'expo-image': hosts(['Image']),
+  '@/components/app-drawer': hosts(['MenuButton']), '@/components/home-event-card': hosts(['EmptyBlock']),
+  '@/components/home-header': hosts(['NotificationBell']), '@/components/observe-ready': hosts(['ObserveReady']),
+  '@/components/player-license-card': hosts(['PlayerLicenseCard']), '@/components/profile-hero': hosts(['ProfileHero', 'ProfileStatsCard']),
+  '@/components/profile-agenda': { ...hosts(['SectionSwitcher', 'ProfileSectionPager']), PROFILE_SECTIONS: [] },
+  '@/components/fade-up': { FadeUp: passthrough }, '@/components/pressable-scale': hosts(['PressableScale']),
+  '@/components/toast': hosts(['Toast']), '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
+  '@/lib/home': { fetchHomeBundle: () => new Promise(resolve => { settleLegacy = resolve; }) },
+  '@/lib/profile': {
+   async fetchProfileBundle(email, onPlayer) { const player = email ? profile : null; onPlayer(player); return { player, stats: {}, tempLicense: null }; },
+   fetchProfileTransactions: async () => [], galleryOf: () => [], rankingsOf: () => [],
+  },
+  '@/lib/supabase': { supabase }, '@/lib/haptics': {}, '@/lib/site': {}, '@/lib/profile-photos': { MAX_PLAYER_GALLERY_PHOTOS: 6 },
+  '@/lib/matches': matches, '@/lib/player-completed-matches': completed, '@/theme/tokens': { lightBrand: {} },
+ });
+ const wasAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+ let rendered;
+ try {
+  await act(async () => { rendered = create(React.createElement(Screen)); });
+  await act(async () => rendered.root.find(node => typeof node.props.onLayout === 'function').props.onLayout({ nativeEvent: { layout: { height: 400 } } }));
+  const agenda = rendered.root.findByType('ProfileSectionPager');
+  assert.deepEqual(calls, [['get_public_player_completed_matches', profile.player_id_text]]);
+  assert.equal(agenda.props.completedMatches[0].Info.NativeResultId, result.id);
+  assert.equal(agenda.props.completedMatches[0].Info.IsWinner, false);
+  signedIn = false;
+  await act(async () => {
+   authChanged('SIGNED_OUT', null);
+   settleLegacy({ player: profile, pending: [], pastMatches: [] });
+  });
+  assert.equal(rendered.root.findAllByType('ProfileSectionPager').length, 0);
+ } finally {
+  if (rendered) await act(async () => rendered.unmount());
+  globalThis.IS_REACT_ACT_ENVIRONMENT = wasAct;
+ }
 });
 
 test('court side and playing hand labels match the profile selections', () => {

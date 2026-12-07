@@ -6,7 +6,7 @@ import type { PublicPlayer } from '@/lib/players';
 import { playerForm } from '@/lib/players';
 import { courtSideLabel, playingHandLabel } from '@/lib/player-preferences';
 import { parseMatchDate, type PlayerMatch, type MatchSide } from '@/lib/matches';
-import { nativePlayerFixtureLabel, nativePlayerFixturePath } from '@/lib/player-fixture-presentation';
+import { nativePlayerFixtureLabel, nativePlayerFixturePath, nativePlayerResultPath } from '@/lib/player-fixture-presentation';
 import { formatHomeWhen } from '@/lib/when';
 import { lightBrand as b } from '@/theme/tokens';
 
@@ -52,10 +52,12 @@ export function PlayerForm({ player }: { player: PublicPlayer }) {
 export function PlayerMatchCard({ match, upcoming = false }: { match: PlayerMatch; upcoming?: boolean }) {
   const router = useRouter();
   const info = match.Info || {};
-  const destination = upcoming ? nativePlayerFixturePath(match) : null;
+  const destination = upcoming ? nativePlayerFixturePath(match) : nativePlayerResultPath(match);
+  const openMatch = destination ? () => router.push(destination as Href)
+    : !upcoming && info.NativeResultId ? () => router.push({ pathname: '/match-result', params: { match: JSON.stringify(match) } }) : null;
   const fixtureLabel = nativePlayerFixtureLabel(match);
-  const when = destination ? formatHomeWhen(parseMatchDate(info.Date), info.Date) : info.Date;
-  const fixtureDetails = destination && [info.NativeDivisionName, info.NativeRoundLabel, info.Court, info.Venue].filter(Boolean).join(' · ');
+  const when = openMatch ? formatHomeWhen(parseMatchDate(info.Date), info.Date) : info.Date;
+  const fixtureDetails = openMatch && [info.NativeDivisionName, info.NativeRoundLabel, info.Court, info.Venue].filter(Boolean).join(' · ');
   const scores = match.Score?.Score || [];
   const winnerKnown = info.Challenger?.IsWinner === true || info.Challenged?.IsWinner === true;
   const team = (first?: MatchSide, second?: MatchSide, right = false) => <View style={{ flex: 1, gap: 5, alignItems: right ? 'flex-end' : 'flex-start' }}>
@@ -70,8 +72,8 @@ export function PlayerMatchCard({ match, upcoming = false }: { match: PlayerMatc
     <View style={{ borderTopWidth: 1, borderColor: b.edge, paddingTop: 14, flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8 }}>
       {scores.length ? scores.map((set, i) => <View key={i} accessibilityLabel={`${match.Score?.IsSummary ? 'Result' : `Set ${i + 1}`}: ${set.Score1} to ${set.Score2}`} style={{ backgroundColor: b.surface, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9 }}><Text style={{ color: b.premium, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{set.Score1}–{set.Score2}</Text></View>) : <Text style={{ color: b.muted, fontSize: 12 }}>{upcoming ? fixtureLabel || 'Upcoming match' : 'Score not published'}</Text>}
     </View>
-    {destination && <Pressable accessibilityRole="link" onPress={() => router.push(destination as Href)} style={{ minHeight: 44, justifyContent: 'center' }}>
-      <Text style={{ color: b.accent, fontWeight: '700' }}>Open fixture</Text>
+    {openMatch && <Pressable accessibilityRole="link" onPress={openMatch} style={{ minHeight: 44, justifyContent: 'center' }}>
+      <Text style={{ color: b.accent, fontWeight: '700' }}>{upcoming ? 'Open fixture' : 'Open result'}</Text>
     </Pressable>}
   </View>;
 }

@@ -1,4 +1,5 @@
 import type { PlayerMatch } from './matches';
+import { playerCompletedMatchRow, readPlayerCompletedMatches } from './player-completed-matches';
 import { supabase } from './supabase';
 
 type ScorePair = [number, number];
@@ -42,9 +43,16 @@ function toPlayerMatch(row: MatchRow): NativePlayerMatch {
   };
 }
 
-export async function fetchPublicPlayerNativeMatches(playerId: string): Promise<NativePlayerMatch[] | null> {
+export async function fetchPublicPlayerNativeMatches(playerId: string, signal?: AbortSignal): Promise<NativePlayerMatch[] | null> {
   if (!/^[1-9]\d*$/.test(playerId)) throw new Error('Player not found.');
-  const { data, error } = await supabase.rpc('get_public_player_native_matches', { p_player_id: playerId });
+  const receipt = await readPlayerCompletedMatches(supabase, playerId, signal);
+  if (signal?.aborted) return null;
+  if (receipt) return receipt.matches.map(result => ({ id: result.id, match: playerCompletedMatchRow(result), retired: result.retired }));
+  if (receipt === null) return null;
+
+  const request = supabase.rpc('get_public_player_native_matches', { p_player_id: playerId });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  if (signal?.aborted) return null;
   if (error?.code === 'PGRST202' || error?.code === '42883') return null;
   if (error || !Array.isArray(data)) throw new Error('4M match results could not be loaded.');
   return data.map(toPlayerMatch);

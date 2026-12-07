@@ -34,7 +34,7 @@ import {
   parseMatchDate,
   type PlayerMatch,
 } from '@/lib/matches';
-import { nativePlayerFixtureDate, nativePlayerFixtureLabel, nativePlayerFixturePath } from '@/lib/player-fixture-presentation';
+import { nativePlayerFixtureDate, nativePlayerFixtureLabel, nativePlayerFixturePath, nativePlayerResultPath } from '@/lib/player-fixture-presentation';
 import type { ProfileTransaction, RankingRow } from '@/lib/profile';
 import { formatClock } from '@/lib/when';
 import { sapaLabel, sapaTone } from '@/theme/sapa';
@@ -736,19 +736,22 @@ export function ProfileSectionPager({
       flattenGroups(
         groupByMonth(matches, agendaMatchDate, matchView === 'upcoming'),
         (match, index) => {
-          const destination = nativePlayerFixturePath(match);
+          const completed = matchView === 'completed';
+          const destination = completed ? nativePlayerResultPath(match) : nativePlayerFixturePath(match);
           const date = agendaMatchDate(match);
           return {
             id: `match-${matchKey(match, index)}`,
             date,
             title: matchTitle(match),
-            subtitle: destination && date
+            subtitle: completed && destination
+              ? [matchSubtitle(match), match.Info?.NativeDivisionName, match.Info?.NativeRoundLabel].filter(Boolean).join(' · ')
+              : destination && date
               ? [matchSubtitle(match), formatClock(date), match.Info?.Court].filter(Boolean).join(' · ')
               : matchSubtitle(match),
-            status: nativePlayerFixtureLabel(match) || (matchView === 'completed' && !match.Score?.Score?.length ? 'Result not available' : matchStatus(match)),
-            onPress: matchView === 'completed'
-              ? () => router.push({ pathname: '/match-result', params: { match: JSON.stringify(match) } })
-              : destination ? () => router.push(destination as Href) : undefined,
+            status: match.Info?.NativeRetired ? 'Retirement'
+              : nativePlayerFixtureLabel(match) || (completed && !match.Score?.Score?.length ? 'Result not available' : matchStatus(match)),
+            onPress: destination ? () => router.push(destination as Href)
+              : completed ? () => router.push({ pathname: '/match-result', params: { match: JSON.stringify(match) } }) : undefined,
           };
         }
       ),

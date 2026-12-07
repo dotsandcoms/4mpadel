@@ -52,6 +52,8 @@ import {
 } from '@/lib/profile';
 import { openSitePath } from '@/lib/site';
 import { addGalleryPhoto, MAX_PLAYER_GALLERY_PHOTOS } from '@/lib/profile-photos';
+import { mergePlayerCompletedMatches, type PlayerMatch } from '@/lib/matches';
+import { playerCompletedMatchRow, readPlayerCompletedMatches } from '@/lib/player-completed-matches';
 import { supabase } from '@/lib/supabase';
 import { loadingBlue, lightBrand as brand } from '@/theme/tokens';
 
@@ -60,6 +62,7 @@ const EMPTY_PROFILE: ProfileBundle = {
   stats: { matchCount: 0, played: 0, wins: 0, losses: 0, lastFive: [], winRatio: 0 },
   tempLicense: null,
 };
+const EMPTY_MATCHES: PlayerMatch[] = [];
 
 /** Profile tab. Edit lives on `/edit-profile`, pushed as a native stack page. */
 export default function ProfileScreen() {
@@ -71,6 +74,7 @@ export default function ProfileScreen() {
   const [pagerH, setPagerH] = useState(0);
   const [bundle, setBundle] = useState<ProfileBundle>(EMPTY_PROFILE);
   const [home, setHome] = useState<HomeBundle | null>(null);
+  const [nativeResults, setNativeResults] = useState<{ playerId: string; matches: PlayerMatch[] }>();
   const [fipLinked, setFipLinked] = useState(false);
   const [transactions, setTransactions] = useState<ProfileTransaction[]>([]);
   const [txLoading, setTxLoading] = useState(false);
@@ -120,6 +124,12 @@ export default function ProfileScreen() {
         setLoading(false);
         setFipLinked(false);
         if (email && player) {
+          const playerId = player.player_id_text ?? player.id;
+          void readPlayerCompletedMatches(supabase, playerId).then(receipt => {
+            if (currentLoad === loadId.current) setNativeResults(receipt ? {
+              playerId: receipt.playerId, matches: receipt.matches.map(playerCompletedMatchRow),
+            } : undefined);
+          }).catch(() => { if (currentLoad === loadId.current) setNativeResults(undefined); });
           void fetchHomeBundle(email).then(next => {
             if (currentLoad === loadId.current) setHome(next);
           }).catch(err => console.warn('[profile] Activity could not load', err));
@@ -130,6 +140,7 @@ export default function ProfileScreen() {
             .finally(() => { if (currentLoad === loadId.current) setTxLoading(false); });
         } else {
           setHome(null);
+          setNativeResults(undefined);
           setTransactions([]);
         }
         if (player) {
@@ -171,7 +182,7 @@ export default function ProfileScreen() {
         profileActor.current = session?.user.id ?? null;
         if (previous === undefined || previous === profileActor.current) return;
         loadId.current++;
-        setHome(null); setBundle(EMPTY_PROFILE); setTransactions([]);
+        setHome(null); setNativeResults(undefined); setBundle(EMPTY_PROFILE); setTransactions([]);
         setSelectedRanking(null); setLightbox(null); setStatsReady(false); setLoading(true);
         void Promise.resolve().then(() => { if (active) void load(); });
       });
@@ -187,7 +198,11 @@ export default function ProfileScreen() {
   const upcomingEvents = home?.upcomingSchedule ?? [];
   const pastEvents = home?.pastSchedule ?? [];
   const upcomingMatches = home?.upcomingMatches ?? [];
-  const pastMatches = home?.pastMatches ?? [];
+  const playerId = String(player?.player_id_text ?? player?.id ?? '');
+  const savedPlayerId = String(home?.player?.player_id_text ?? home?.player?.id ?? '');
+  const history = playerId === savedPlayerId ? home?.pastMatches ?? EMPTY_MATCHES : EMPTY_MATCHES;
+  const native = nativeResults?.playerId === playerId ? nativeResults.matches : EMPTY_MATCHES;
+  const pastMatches = useMemo(() => mergePlayerCompletedMatches(native, history), [native, history]);
   const pendingEventIds = useMemo(() => {
     const ids = new Set<number>();
     for (const event of upcomingEvents) {

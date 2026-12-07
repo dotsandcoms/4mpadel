@@ -1,5 +1,5 @@
 import { readArchivedPlayerHistory } from '../../mobile/src/lib/player-match-archive.ts';
-import { readPlayerCompletedMatches } from '../../mobile/src/lib/player-completed-matches.ts';
+import { playerCompletedMatchRow, readPlayerCompletedMatches } from '../../mobile/src/lib/player-completed-matches.ts';
 import { readArchivedPlayerParticipation } from '../../mobile/src/lib/player-participation-archive.ts';
 import { mergePlayerUpcomingFixtures, providerTournamentFixtureId, readPlayerUpcomingFixtures, readUpcomingFixtureHandovers } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
 import { excludeProviderTournaments, providerParticipationTournamentId, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
@@ -89,27 +89,6 @@ export function enrichProfileMatchDates(matches, events) {
     });
 }
 
-function nativeResultRow(result) {
-    const [first, firstPartner] = result.teamOne;
-    const [second, secondPartner] = result.teamTwo;
-    const summarized = !result.sets.length && result.resultSummary !== null;
-    const scores = summarized ? [result.resultSummary] : result.sets;
-    return {
-        MatchId: result.id,
-        Info: {
-            EventName: result.eventName, Date: result.playedAt,
-            Challenger: { Name: first, IsWinner: result.winnerTeam === 1 },
-            Challenged: { Name: second, IsWinner: result.winnerTeam === 2 },
-            ...(firstPartner && { Challenger1: { Name: firstPartner } }),
-            ...(secondPartner && { Challenged1: { Name: secondPartner } }),
-            IsWinner: result.winnerTeam === result.playerTeam,
-            NativeEventId: result.eventId, NativeResultId: result.id, NativeDivisionName: result.divisionName,
-            NativeRoundLabel: result.roundLabel, NativeRetired: result.retired,
-        },
-        Score: { Score: scores.map(([Score1, Score2]) => ({ Score1, Score2 })), IsSummary: summarized },
-    };
-}
-
 export async function loadProfilePastMatches({ client, playerId, rankedinId, getPlayerMatches, onPastPreview, signal, take }) {
     let native = [];
     let historical = [];
@@ -117,7 +96,7 @@ export async function loadProfilePastMatches({ client, playerId, rankedinId, get
     const results = () => ({ matches: [...native, ...historical], archived });
     const nativeRequest = readPlayerCompletedMatches(client, playerId, signal).catch(() => null).then(receipt => {
         if (signal?.aborted || !receipt?.matches.length) return;
-        native = receipt.matches.map(nativeResultRow);
+        native = receipt.matches.map(playerCompletedMatchRow);
         onPastPreview?.(results());
     });
     const historicalRequest = async () => {

@@ -1,3 +1,5 @@
+import type { PlayerMatch } from './matches';
+
 type TeamSlot = 1 | 2;
 export type CompletedMatchScore = [number, number];
 
@@ -69,14 +71,15 @@ function decodeMatch(raw: unknown): PlayerCompletedMatch {
 
 export async function readPlayerCompletedMatches(
   client: ResultClient, playerId?: string | number | null, signal?: AbortSignal,
-): Promise<PlayerCompletedMatches | null> {
+): Promise<PlayerCompletedMatches | null | undefined> {
   const id = typeof playerId === 'number' && Number.isSafeInteger(playerId) ? String(playerId) : playerId;
   if (!exactId(id) || signal?.aborted) return null;
   const request = client.rpc('get_public_player_completed_matches', { p_player_id: id });
   const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);
   if (signal?.aborted) return null;
   const code = record(error)?.code;
-  if (code === 'PGRST202' || code === '42883') return null;
+  // Only a missing RPC can fall back to the older reader. A null receipt is authoritative.
+  if (code === 'PGRST202' || code === '42883') return undefined;
   if (error) throw new Error('The 4M match results could not be loaded.');
   if (data === null) return null;
   const result = record(data);
@@ -90,4 +93,24 @@ export async function readPlayerCompletedMatches(
     throw new Error('Invalid 4M match history order or identity.');
   }
   return { playerId: id, matches };
+}
+export function playerCompletedMatchRow(result: PlayerCompletedMatch): PlayerMatch {
+  const [first, firstPartner] = result.teamOne;
+  const [second, secondPartner] = result.teamTwo;
+  const summary = !result.sets.length && result.resultSummary;
+  const scores = summary ? [summary] : result.sets;
+  return {
+    MatchId: result.id,
+    Info: {
+      EventName: result.eventName, Date: result.playedAt,
+      Challenger: { Name: first, IsWinner: result.winnerTeam === 1 },
+      Challenged: { Name: second, IsWinner: result.winnerTeam === 2 },
+      ...(firstPartner && { Challenger1: { Name: firstPartner } }),
+      ...(secondPartner && { Challenged1: { Name: secondPartner } }),
+      IsWinner: result.winnerTeam === result.playerTeam,
+      NativeEventId: result.eventId, NativeResultId: result.id, NativeDivisionName: result.divisionName,
+      NativeRoundLabel: result.roundLabel ?? undefined, NativeRetired: result.retired,
+    },
+    Score: { Score: scores.map(([Score1, Score2]) => ({ Score1, Score2 })), IsSummary: Boolean(summary) },
+  };
 }

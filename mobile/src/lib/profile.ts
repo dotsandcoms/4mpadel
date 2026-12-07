@@ -202,6 +202,7 @@ export type RankingRow = {
 
 export type PlayerRow = {
   id: number;
+  player_id_text?: string;
   name: string | null;
   email: string | null;
   contact_number: string | null;
@@ -381,7 +382,7 @@ async function fetchPlayerRow(email: string): Promise<PlayerRow | null> {
   try {
     const { data, error } = await supabase
       .from('players')
-      .select('*')
+      .select('*, player_id_text:id::text')
       .ilike('email', email)
       .maybeSingle();
     if (error || !data) return null;
