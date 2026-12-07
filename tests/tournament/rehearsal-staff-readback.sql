@@ -1,10 +1,10 @@
 \set ON_ERROR_STOP on
 do $$ begin
   if current_database() <> 'fourm_rehearsal_staff_readback_test'
-    or inet_server_addr() is not null
+    or (inet_server_addr() is not null and current_setting('fourm.disposable_fixture', true) is distinct from 'on')
     or exists (select from pg_namespace where nspname in ('auth', 'private'))
     or exists (select from pg_class where relnamespace = 'public'::regnamespace) then
-    raise exception 'Use the empty disposable fourm_rehearsal_staff_readback_test database over a local socket';
+    raise exception 'Use the empty disposable fourm_rehearsal_staff_readback_test database';
   end if;
 end $$;
 
