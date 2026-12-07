@@ -33,6 +33,16 @@ Generated synthetic SQL is ignored by Git and can be regenerated. No user data o
 
 ## Rehearsal inputs
 
+Run [the read-only readiness report](../../scripts/check-tournament-rehearsal.sql) against the isolated project before importing fixtures. Treat the schema as ready when `rehearsal_ready` is `true`. The report lists any missing or mismatched contract by phase and checks declared routine access, prerequisite columns and indexes, the cancellation trigger, and public draw read policies. Follow it with the synthetic acceptance run to verify privileges and workflow behaviour using real test accounts.
+
+To verify the report itself, use an empty database on a disposable local PostgreSQL instance. Adjust the socket directory and port to match that instance. The test rolls back its catalog fixtures.
+
+```sh
+createdb -U postgres -h /private/tmp -p 55439 fourm_rehearsal_readiness_test
+FOURM_REHEARSAL_CHECK_SOCKET=/private/tmp FOURM_REHEARSAL_CHECK_PORT=55439 \
+  node --test tests/tournament/rehearsal-readiness.test.mjs
+```
+
 Generate a reviewable package for a new isolated staging event. Choose a run name and the first of four playing days.
 
 ```sh
