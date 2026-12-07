@@ -32,6 +32,8 @@
   min-height: 36px; border-top: 1px solid var(--ap-line); padding-block: 5px;
 }
 .ap-league-roster small, .ap-league-roster-read small { margin-inline: 9px; color: var(--ap-muted); }
+.ap-league-score-reports > li { flex-wrap: wrap; padding-block: 10px; }
+.ap-league-score-reports > li > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .ap-league-table { overflow: auto; }
 .ap-league-table table { border-collapse: collapse; text-align: left; width: 100%; font-variant-numeric: tabular-nums; }
 .ap-league-table :is(th, td) { border-top: 1px solid var(--ap-line); padding: 9px; }
@@ -58,6 +60,7 @@
 .ap-league-side { display: grid; gap: 7px; min-width: 0; }
 .ap-league-set { display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 4px; }
 .ap-league-review-list { display: grid; gap: 8px; max-height: 290px; overflow: auto; list-style: none; margin: 0; padding: 0; }
+.ap-league-score-report-dialog .ap-league-review-list { max-height: none; overflow: visible; }
 .ap-league-review-list li { display: grid; gap: 2px; padding: 8px; border-bottom: 1px solid var(--ap-line); }
 .ap-league-review-list span { color: var(--ap-muted); }
 .ap-league-participation-pair { display: grid; gap: 4px; min-width: 160px; }

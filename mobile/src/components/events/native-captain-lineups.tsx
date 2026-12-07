@@ -9,14 +9,16 @@ import { CaptainLineupConflict, readVerifiedCaptainLineups, reviewCaptainPairs, 
   type CaptainFixture, type CaptainLineups } from '@/lib/team-league-captain-lineups';
 import { lightBrand as brand } from '@/theme/tokens';
 import { ActionButton } from './event-ui';
+import { CaptainFixtureScoreReport } from './native-team-score-reports';
 import { EventText as Text } from './website-ui';
 
 type Scope = { actor: string; season: LeagueSeason; controller: AbortController };
 type Read = { scope: Scope; captain: CaptainLineups | null; failed: boolean };
 type FixtureAction = (fixture: LeagueFixture) => ReactNode;
 
-export function NativeCaptainFixtures({ season, children }: {
+export function NativeCaptainFixtures({ season, onRefreshPublic, children }: {
   season: LeagueSeason; children: (fixtureAction: FixtureAction, notice: ReactNode) => ReactNode;
+  onRefreshPublic?: () => Promise<void>;
 }) {
   const [actor, setActor] = useState<string | null>(null);
   const owner = useRef<string | null | undefined>(undefined);
@@ -81,8 +83,11 @@ export function NativeCaptainFixtures({ season, children }: {
     const fixture = captain?.fixtures.find(item => item.id === publicFixture.id);
     if (!current || !captain || !fixture) return null;
     const { scope } = current;
-    return <CaptainFixtureLineup key={`${scope.actor}:${fixture.id}`} captain={captain} fixture={fixture}
-      scored={publicFixture.games.length > 0} actor={scope.actor} scopeSignal={scope.controller.signal}
+    const scored = publicFixture.games.length > 0;
+    return <CaptainFixtureLineup key={`${scope.actor}:${fixture.id}:${season.revision}`} captain={captain} fixture={fixture}
+      scored={scored} actor={scope.actor} scopeSignal={scope.controller.signal}
+      scoreAction={!scored && <CaptainFixtureScoreReport season={season} fixture={publicFixture} teamId={captain.teamId}
+        actor={scope.actor} scopeSignal={scope.controller.signal} pairs={fixture.pairs} onRefreshPublic={onRefreshPublic} />}
       onReload={signal => reload(scope, fixture.id, signal)}
       onSaved={saved => {
         if (!inScope(scope)) return;
@@ -98,8 +103,9 @@ export function NativeCaptainFixtures({ season, children }: {
 
 const canEdit = (fixture: CaptainFixture, scored: boolean) => fixture.editable && !scored && Date.parse(fixture.startsAt) > Date.now();
 
-function CaptainFixtureLineup({ captain, fixture, scored, actor, scopeSignal, onReload, onSaved }: {
+function CaptainFixtureLineup({ captain, fixture, scored, actor, scopeSignal, scoreAction, onReload, onSaved }: {
   captain: CaptainLineups; fixture: CaptainFixture; scored: boolean; actor: string; scopeSignal: AbortSignal;
+  scoreAction: ReactNode;
   onReload: (signal: AbortSignal) => Promise<CaptainFixture | null>; onSaved: (fixture: CaptainFixture) => void;
 }) {
   const [opened, setOpened] = useState(false);
@@ -198,7 +204,7 @@ function CaptainFixtureLineup({ captain, fixture, scored, actor, scopeSignal, on
   });
   const close = () => setOpened(false);
 
-  return <View style={styles.lineup}>
+  return <>{scoreAction}<View style={styles.lineup}>
     {!opened ? <>
       {!!status && <Text accessibilityLiveRegion="polite" style={styles.detail}>{status}</Text>}
       {(editable || fixture.pairs) ? <ActionButton secondary disabled={busy} label={editable
@@ -231,7 +237,7 @@ function CaptainFixtureLineup({ captain, fixture, scored, actor, scopeSignal, on
       </>}
       <ActionButton label={editable ? 'Cancel' : 'Close line-up'} secondary disabled={busy} onPress={close} />
     </>}
-  </View>;
+  </View></>;
 }
 
 const styles = StyleSheet.create({

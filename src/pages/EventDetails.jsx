@@ -749,6 +749,7 @@ const EventDetails = () => {
     // New State for Tabs & Enhanced Data
     const [activeTab, setActiveTab] = useState('overview');
     const [teamLeague, setTeamLeague] = useState(null);
+    const [nativeTeamLeagueRefresh, setNativeTeamLeagueRefresh] = useState(0);
     const [clubArchiveRead, setClubArchiveRead] = useState(null);
     const [nativeClubRead, setNativeClubRead] = useState(null);
     const [cancelledClubRead, setCancelledClubRead] = useState(null);
@@ -859,7 +860,7 @@ const EventDetails = () => {
             window.clearInterval(timer);
             document.removeEventListener('visibilitychange', refresh);
         };
-    }, [teamLeagueEventId, nativeClubEventId, nativeClubRefresh]);
+    }, [teamLeagueEventId, nativeClubEventId, nativeClubRefresh, nativeTeamLeagueRefresh]);
 
     useEffect(() => {
         if (!teamLeagueEventId) return;
@@ -4458,6 +4459,7 @@ const EventDetails = () => {
                             {/* ══ OVERVIEW TAB ══ */}
                             {publishedTeamLeague && <PublicNativeTeamLeague season={publishedTeamLeague} tab={currentTab}
                                 client={supabase} actorId={leagueActorId} matchId={leagueMatch} selectedPoolId={leaguePoolId}
+                                onRefreshSeason={() => setNativeTeamLeagueRefresh(value => value + 1)}
                                 onSelectPool={id => setLeaguePoolChoice({ id, eventId: teamLeagueEventId, search: location.search })} />}
 
                             {showClubCompetition && ['players', 'draws', 'results'].includes(currentTab) && (

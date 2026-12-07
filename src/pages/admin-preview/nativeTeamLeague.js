@@ -12,12 +12,13 @@ const playerId = value => /^[1-9][0-9]*$/.test(String(value))
   && (typeof value !== 'number' || Number.isSafeInteger(value));
 const leagueStates = ['draft', 'published', 'completed'];
 const writeState = { save_setup: 'draft', generate: 'draft', reset: 'draft', save_schedule: 'draft', publish: 'published', move_fixture: 'published', save_result: 'published', complete: 'completed' };
-const exactFields = (items, fields) => items.map(item => fields.map(key => item[key]));
+const exactFields = (items, fields) => items.map(item => fields.map(key => item?.[key]));
 const equal = (first, second) => JSON.stringify(first) === JSON.stringify(second);
 const fullStamp = value => value?.replace(/\.(\d{3})Z$/, (_, milliseconds) => `.${milliseconds}000Z`) ?? null;
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 const requestStatuses = ['pending', 'approved', 'declined', 'withdrawn'];
 const poolFields = ['id', 'name'];
+const scoreGameFields = ['homePlayerIds', 'awayPlayerIds', 'sets'];
 
 function validLeaguePools(season) {
   if (!season.pools?.length || season.state !== 'draft' || season.fixtures.length) return hasVerifiedNativeLeaguePools(season);
@@ -77,8 +78,7 @@ function matchesUnchangedSeason(season, action, payload) {
     }
     case 'save_result': {
       const fixture = season.fixtures.find(row => row.id === payload.fixtureId);
-      const fields = ['homePlayerIds', 'awayPlayerIds', 'sets'];
-      return fixture && equal(exactFields(fixture.games, fields), exactFields(payload.games, fields));
+      return Array.isArray(fixture?.games) && equal(exactFields(fixture.games, scoreGameFields), exactFields(payload.games, scoreGameFields));
     }
     default: return false;
   }
@@ -219,6 +219,80 @@ export async function loadFixtureCaptainLineups(context, season, fixtureId) {
     const roster = new Set(team?.players.map(player => player.id));
     return [side, confirmCaptainProposal(data[side], roster, season.rules.gamesPerFixture)];
   }));
+}
+
+function requirePublishedScoreReview(event, season) {
+  if (season.state !== 'published' || String(season.eventId) !== String(event.id)) {
+    throw new Error('Choose a published team league in this event.');
+  }
+}
+
+function validScoreReport(report, fixture, season) {
+  if (!uuid(report?.id) || !uuid(report.fixtureId) || !uuid(report.teamId) || !Number.isSafeInteger(report.revision) || report.revision < 1
+      || report.status !== 'pending' || typeof report.playerName !== 'string' || !report.playerName.trim()
+      || !fixture || !Array.isArray(fixture.games) || fixture.games.length !== 0
+      || ![fixture.homeTeamId, fixture.awayTeamId].includes(report.teamId)
+      || !Array.isArray(report.games) || report.games.length !== season.rules.gamesPerFixture) return false;
+
+  const [home, away] = [fixture.homeTeamId, fixture.awayTeamId].map(teamId =>
+    new Set(season.teams.find(team => team.id === teamId)?.players.map(player => player.id)));
+  const isPair = (ids, roster) => Array.isArray(ids) && ids.length === 2 && ids[0] !== ids[1]
+    && ids.every(id => roster.has(id));
+  return report.games.every(game => isPair(game?.homePlayerIds, home) && isPair(game.awayPlayerIds, away)
+    && getTeamLeagueGameResult(game.sets));
+}
+
+export async function loadNativeTeamLeagueScoreSubmissions(context, season) {
+  const { client, event, signal } = context;
+  requirePublishedScoreReview(event, season);
+  const check = await verifyActor(context);
+  const { data, error } = await client.rpc('get_native_team_league_score_submissions', { p_event: event.id }).abortSignal(signal);
+  check();
+  if (['PGRST202', '42883'].includes(error?.code)) return null;
+  if (error) throw new Error('Captain score reports could not be loaded.');
+  if (data?.eventId !== String(event.id) || !Number.isSafeInteger(data.revision) || data.revision < 0 || !Array.isArray(data.submissions)) {
+    throw new Error('Captain score reports could not be verified for this event.');
+  }
+  if (data.revision !== season.revision) {
+    throw new Error('The saved league changed. Refresh it to review current reports.', { cause: 'league-revision' });
+  }
+  const fixtures = new Map(season.fixtures.map(fixture => [fixture.id, fixture]));
+  if (new Set(data.submissions.map(report => report?.id)).size !== data.submissions.length
+      || !data.submissions.every(report => validScoreReport(report, fixtures.get(report?.fixtureId), season))) {
+    throw new Error('Captain score reports could not be verified for this event.');
+  }
+  return data.submissions;
+}
+
+export async function reviewNativeTeamLeagueScoreSubmission(context, season, report, decision, onAttempt) {
+  const { client, event } = context;
+  requirePublishedScoreReview(event, season);
+  const fixture = season.fixtures.find(row => row.id === report?.fixtureId);
+  const approving = decision === 'approve';
+  if ((!approving && decision !== 'decline') || !validScoreReport(report, fixture, season)) {
+    throw new Error('Choose a current captain score report.');
+  }
+  const check = await verifyActor(context);
+  onAttempt();
+  const { data, error } = await client.rpc('review_native_team_league_score_submission', {
+    p_event: event.id, p_submission: report.id, p_expected_revision: report.revision,
+    p_expected_season_revision: season.revision, p_decision: decision,
+  });
+  check();
+  if (error) throw new Error(error.code === '40001' ? 'This report or fixture changed.' : 'The score report decision could not be confirmed.');
+  const expectedRevision = season.revision + (approving ? 1 : 0);
+  const submission = data?.submission;
+  const saved = confirmSeason(data?.season, event);
+  const savedFixture = saved.fixtures.find(row => row.id === fixture.id);
+  if (data?.eventId !== String(event.id) || data.seasonRevision !== expectedRevision || saved.revision !== expectedRevision
+      || saved.state !== 'published' || savedFixture?.homeTeamId !== fixture.homeTeamId || savedFixture?.awayTeamId !== fixture.awayTeamId
+      || submission?.id !== report.id || submission.fixtureId !== report.fixtureId || submission.teamId !== report.teamId
+      || submission.revision !== report.revision + 1 || submission.status !== (approving ? 'approved' : 'declined')
+      || !Array.isArray(submission.games) || !equal(exactFields(submission.games, scoreGameFields), exactFields(report.games, scoreGameFields))
+      || !matchesUnchangedSeason(saved, 'save_result', { fixtureId: fixture.id, games: approving ? report.games : fixture.games })) {
+    throw new Error('The score report decision could not be verified.');
+  }
+  return { season: saved, approved: approving };
 }
 
 export async function saveNativeTeamLeague(context, revision, action, payload, onAttempt) {

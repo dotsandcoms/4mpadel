@@ -1064,6 +1064,7 @@ test('native captain reviews and reloads an exact fixture, with read-only scores
     '@/lib/tournament-draw': { drawMatchWhen: () => 'Sun, 1 Nov 13:00 SAST' },
     '@/theme/tokens': { lightBrand: {} },
     './event-ui': { ActionButton: 'ActionButton' },
+    './native-team-score-reports': { CaptainFixtureScoreReport: 'CaptainFixtureScoreReport' },
     './website-ui': { EventText: 'Text' },
   }, { Date: FixtureClock });
   async function fixtureControls() {
@@ -1082,6 +1083,9 @@ test('native captain reviews and reloads an exact fixture, with read-only scores
   const fixtures = await fixtureControls();
   assert.equal(fixtures[1], null);
   assert.equal(fixtures[2].props.fixture.id, selected.id);
+  assert.equal(fixtures[0].props.scoreAction, false);
+  assert.equal(fixtures[2].props.scoreAction.props.fixture.id, selected.id);
+  assert.equal(fixtures[2].props.scoreAction.props.teamId, 'a');
   assert.equal(reads[0].eventId, 41);
 
   const scoredForm = nativeHookHost();
@@ -1142,6 +1146,130 @@ test('native captain reviews and reloads an exact fixture, with read-only scores
   assert.deepEqual(reads.map(read => read.actor), [captainActor, captainActor, 'player-without-captain-access']);
   screen.unmount();
   assert.equal(reads.at(-1).signal.aborted, true);
+});
+
+test('native Team League captain can report an early fixture without a saved line-up or reusing a superseded score', async () => {
+  const host = nativeHookHost(), scope = new AbortController();
+  const id = number => `00000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
+  const [home, away] = leagueSeason.teams.map((team, index) => ({ ...team, id: id(index + 1) }));
+  const fixture = { ...scoredLeagueFixture, id: id(3), homeTeamId: home.id, awayTeamId: away.id,
+    startsAt: '2099-01-01T10:00:00Z', games: [] };
+  const season = { ...leagueSeason, teams: [home, away], fixtures: [fixture], rules: { ...leagueSeason.rules, gamesPerFixture: 2 } };
+  const actor = 'captain-player';
+  const api = load('src/lib/native-team-league-score-reports.ts', { './native-team-league-standings': leagueStandings });
+  const calls = [];
+  const games = [[[6, 3], [6, 2]], [[6, 1], [4, 6], [13, 15]]];
+  const prior = { id: id(4), fixtureId: fixture.id, teamId: home.id, revision: 1, status: 'superseded',
+    games: games.map(sets => ({ sets, homePlayerIds: home.players.map(player => player.id).reverse(),
+      awayPlayerIds: away.players.map(player => player.id) })) };
+  let receipt = { eventId: String(season.eventId), fixtureId: fixture.id, teamId: home.id,
+    seasonRevision: season.revision, open: true, submission: prior };
+  let conflict = true;
+  const client = {
+    auth: { getUser: async () => ({ data: { user: { id: actor } } }) },
+    rpc: async (name, args) => {
+      calls.push(JSON.parse(JSON.stringify({ name, args })));
+      if (name === 'get_my_native_team_league_score_submission') return { data: receipt };
+      if (conflict) { conflict = false; return { error: { code: '40001' } }; }
+      receipt = { ...receipt, submission: {
+        id: id(4), fixtureId: fixture.id, teamId: home.id, revision: args.p_expected_revision + 1,
+        status: 'pending', games: args.p_games,
+      } };
+      return { data: receipt };
+    },
+  };
+  const { CaptainFixtureScoreReport } = load('src/components/events/native-team-score-reports.tsx', {
+    react: host.hooks,
+    'react/jsx-runtime': { jsx: nativeJsx, jsxs: nativeJsx, Fragment: 'Fragment' },
+    'react-native': { View: 'View', TextInput: 'TextInput', StyleSheet: { create: value => value } },
+    '@/lib/native-team-league-score-reports': api,
+    '@/lib/native-team-league-standings': leagueStandings,
+    '@/lib/supabase': { supabase: client },
+    '@/components/select-field': { SelectField: 'SelectField' },
+    '@/theme/tokens': { lightBrand: {} },
+    './event-ui': { ActionButton: 'ActionButton' },
+    './website-ui': { EventText: 'Text' },
+  });
+  const expand = node => {
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node?.type === 'function') return expand(node.type(node.props));
+    return node?.props ? { ...node, props: { ...node.props, children: expand(node.props.children) } } : node;
+  };
+  const render = async () => expand(await host.render(() => CaptainFixtureScoreReport({
+    season, fixture, actor, teamId: home.id, scopeSignal: scope.signal, pairs: null,
+  })));
+  const button = (tree, label) => find(tree, 'ActionButton', props => props.label === label);
+  const field = (tree, label) => find(tree, 'SelectField', props => props.label === label);
+  const input = (tree, label) => find(tree, 'TextInput', props => props.accessibilityLabel === label);
+  const text = (tree, content) => find(tree, 'Text', props => props.children === content);
+
+  let tree = await render();
+  assert.deepEqual(calls, [{ name: 'get_my_native_team_league_score_submission', args: { p_event: String(season.eventId), p_fixture: fixture.id } }]);
+  assert.ok(text(tree, 'Previous score report superseded'));
+  assert.equal(button(tree, 'Edit score report'), undefined);
+  button(tree, 'Report fixture score').onPress();
+  tree = await render();
+  assert.equal(input(tree, `Game 1, set 1, home score for ${home.name}`).value, '');
+  button(tree, 'Review score').onPress();
+  tree = await render();
+  assert.ok(text(tree, 'Choose two different players from each roster for game 1.'));
+  assert.equal(calls.length, 1);
+
+  for (const [index, sets] of games.entries()) {
+    for (const [side, team] of [['home', home], ['away', away]]) {
+      const first = field(tree, `Game ${index + 1}, ${side} player 1`);
+      assert.ok(first.searchable);
+      assert.equal(first.value, '');
+      assert.deepEqual(Array.from(first.options, option => option.value), team.players.map(player => player.id));
+      first.onChange(team.players[0].id);
+      tree = await render();
+      const second = field(tree, `Game ${index + 1}, ${side} player 2`);
+      assert.deepEqual(Array.from(second.options, option => option.value), [team.players[1].id]);
+      second.onChange(team.players[1].id);
+      for (const [setIndex, scores] of sets.entries()) {
+        input(tree, `Game ${index + 1}, set ${setIndex + 1}, ${side} score for ${team.name}`)
+          .onChangeText(String(scores[side === 'home' ? 0 : 1]));
+      }
+      tree = await render();
+    }
+  }
+
+  button(tree, 'Review score').onPress();
+  tree = await render();
+  assert.ok(text(tree, 'Review fixture score'));
+  assert.ok(text(tree, 'The organiser will review your report before publishing the result.'));
+  assert.equal(calls.length, 1);
+  button(tree, 'Send for review').onPress();
+  button(tree, 'Send for review').onPress();
+  await flushNativeEffects();
+  tree = await render();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].args.p_expected_revision, 1);
+  assert.ok(text(tree, 'The fixture or saved report changed. Reload it before submitting.'));
+  assert.equal(button(tree, 'Send for review'), undefined);
+
+  receipt = { ...receipt, submission: { ...prior, revision: 2, status: 'declined' } };
+  button(tree, 'Reload score report').onPress();
+  await flushNativeEffects();
+  tree = await render();
+  assert.ok(text(tree, 'Score returned by the organiser'));
+  assert.equal(input(tree, `Game 2, set 3, away score for ${away.name}`).value, '15');
+  assert.equal(field(tree, 'Game 1, home player 1').value, home.players[0].id);
+  button(tree, 'Review score').onPress();
+  tree = await render();
+  button(tree, 'Send for review').onPress();
+  await flushNativeEffects();
+  tree = await render();
+  assert.ok(text(tree, 'Score sent for review'));
+  assert.ok(button(tree, 'Edit score report'));
+  assert.deepEqual(calls.at(-1), { name: 'save_my_native_team_league_score_submission', args: {
+    p_event: String(season.eventId), p_fixture: fixture.id, p_expected_revision: 2, p_expected_season_revision: season.revision,
+    p_games: games.map(sets => ({ sets, homePlayerIds: home.players.map(player => player.id), awayPlayerIds: away.players.map(player => player.id) })),
+  } });
+  assert.deepEqual(fixture.games, []);
+  scope.abort();
+  assert.equal(await render(), null);
+  host.unmount();
 });
 
 

@@ -20,6 +20,7 @@ test('a captain reviews and submits a private fixture line-up from the public Fi
                     return { data: { ...window.captain,
                         fixtures: [{ ...fixture, ...(window.saved && { pairs: window.saved.pairs, revision: window.saved.revision }) }] } };
                 }
+                if (name === 'get_my_native_team_league_score_submission') return { error: { code: 'PGRST202' } };
                 const {p_pairs, p_expected_revision} = payload;
                 if (window.nextVersionChanged) {
                     window.nextVersionChanged = false;
@@ -73,10 +74,10 @@ test('a captain reviews and submits a private fixture line-up from the public Fi
     }
     await click('Review line-up');
     await waitText('Partner / Reserve');
-    assert.equal(await page.evaluate(() => window.calls.length), 1);
+    assert.equal(await page.evaluate(() => window.calls.filter(([name]) => name === 'save_my_native_team_league_lineup').length), 0);
     await click('Submit line-up');
     await waitText('Line-up shared with your organiser.');
-    assert.deepEqual(await page.evaluate(() => window.calls[1]), ['save_my_native_team_league_lineup', {
+    assert.deepEqual(await page.evaluate(() => window.calls.find(([name]) => name === 'save_my_native_team_league_lineup')), ['save_my_native_team_league_lineup', {
         p_event: '65', p_fixture: fixtureId, p_expected_revision: 0, p_pairs: [['11', '12'], ['12', '13']],
     }]);
 
@@ -91,6 +92,6 @@ test('a captain reviews and submits a private fixture line-up from the public Fi
     await click('Reload saved line-up');
     await page.waitForFunction(() => window.calls.filter(([name]) => name === 'get_my_native_team_league_lineups').length === 2, { polling: 50 });
     await click('Switch account');
-    await page.waitForFunction(() => !document.querySelector('[aria-label="Captain line-ups"]'), { polling: 50 });
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Captain line-ups and scores"]'), { polling: 50 });
     assert.match(await page.$eval('body', node => node.textContent), /AcesvsWolves/);
 });

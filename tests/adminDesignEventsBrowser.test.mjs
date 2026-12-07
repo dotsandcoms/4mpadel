@@ -16,6 +16,9 @@ const awardScope = { p_event:'11', p_division:'51', p_draw:'draw-a' };
 const firstAwardToken = '90000000-aaaa-4aaa-8aaa-000000000001';
 const matchTimingRpc = 'native_save_reviewed_match_schedule';
 const moveFixtureId = '00000000-0000-4000-8000-000000000073';
+const scoreReportsRpc = 'get_native_team_league_score_submissions';
+const scoreReportDecisionRpc = 'review_native_team_league_score_submission';
+const scoreReportIds = ['00000000-0000-4000-8000-000000000701', '00000000-0000-4000-8000-000000000702'];
 let browser;
 
 before(async () => {
@@ -49,6 +52,14 @@ before(async () => {
             const leagueSeason = { eventId:71, revision:0, state:'draft', teams:[], fixtures:[], rules:{gamesPerFixture:4,winPoints:2,drawPoints:1,lossPoints:0} };
             const captainFixtureId = '00000000-0000-4000-8000-000000000071';
             const signupTeamIds = ['00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000102'];
+            const scoreReportIds = ${JSON.stringify(scoreReportIds)};
+            const scoreReports = ['Carla West','Avery East'].map((playerName,index)=>({
+                id:scoreReportIds[index],fixtureId:captainFixtureId,teamId:signupTeamIds[index],
+                playerName,revision:index+1,status:'pending',games:[
+                    {homePlayerIds:['301','302'],awayPlayerIds:['303','304'],sets:[[6,4],[7,5]]},
+                    {homePlayerIds:['302','305'],awayPlayerIds:['304','306'],sets:index?[[6,7],[7,6],[12,10]]:[[2,6],[4,6]]},
+                ],
+            }));
             const signupRequestIds = ['00000000-0000-4000-8000-000000000201','00000000-0000-4000-8000-000000000202'];
             const leagueSignup = { open:false, configured:false, requests:[] };
             const signupSnapshot = () => ({...structuredClone(leagueSignup),eventId:leagueSeason.eventId,seasonRevision:leagueSeason.revision});
@@ -251,6 +262,42 @@ before(async () => {
                         if (count===2) data.eventId=72;
                         if (count===3) data.away.pairs[1]=['304','305'];
                         return {data};
+                    }
+                    if (name==='${scoreReportsRpc}' || name==='${scoreReportDecisionRpc}') {
+                        if (window.kind!=='native-team-league-score-reports') return {error:{code:'PGRST202',message:'Function missing'}};
+                        if (Number(args.p_event)!==leagueSeason.eventId) return {error:{code:'42501',message:'Choose a league in your workspace.'}};
+                        const fixture=leagueSeason.fixtures[0];
+                        if (name==='${scoreReportsRpc}') {
+                            const submissions=fixture.games.length ? [] : structuredClone(scoreReports.filter(report=>report.status==='pending'));
+                            const data={eventId:String(leagueSeason.eventId),revision:leagueSeason.revision,submissions};
+                            if (window.scoreReportReadFault==='foreign') data.eventId='72';
+                            if (window.scoreReportReadFault==='bad-fixture') submissions[0].fixtureId='${moveFixtureId}';
+                            if (window.scoreReportReadFault==='bad-roster') submissions[0].games[0].homePlayerIds[0]='303';
+                            if (window.scoreReportReadFault==='bad-score') submissions[0].games[0].sets[0][0]='6';
+                            if (window.scoreReportReadFault==='outdated-season') {window.scoreReportReadFault=null; data.revision=++leagueSeason.revision;}
+                            return {data};
+                        }
+                        const report=scoreReports.find(row=>row.id===args.p_submission);
+                        if (window.scoreReportDecisionFault==='stale') {window.scoreReportDecisionFault=null;report.revision++;}
+                        if (!report || report.status!=='pending' || fixture.games.length || args.p_expected_revision!==report.revision
+                            || args.p_expected_season_revision!==leagueSeason.revision) return {error:{code:'40001',message:'The report changed.'}};
+                        const approve=args.p_decision==='approve';
+                        if (window.scoreReportDecisionFault==='wrong-score') {
+                            const season=structuredClone(leagueSeason);
+                            season.revision++;
+                            season.fixtures[0].games=structuredClone(report.games);
+                            season.fixtures[0].games[0].sets[0]=[6,2];
+                            return {data:{eventId:String(season.eventId),seasonRevision:season.revision,season,
+                                submission:{...structuredClone(report),status:'approved',revision:report.revision+1}}};
+                        }
+                        if (approve) {
+                            fixture.games=structuredClone(report.games);
+                            leagueSeason.revision++;
+                        }
+                        report.revision++;
+                        report.status=approve?'approved':'declined';
+                        return {data:{eventId:String(leagueSeason.eventId),seasonRevision:leagueSeason.revision,
+                            season:structuredClone(leagueSeason),submission:structuredClone(report)}};
                     }
                     if (name==='get_native_team_league_registration' || name==='manage_native_team_league_registration') {
                         if (!['native-team-league-signup','native-team-league-signup-empty'].includes(window.kind)) return {error:{code:'PGRST202',message:'Function missing'}};
@@ -823,7 +870,7 @@ before(async () => {
                     </MemoryRouter>;
                 }
                 if (kind.startsWith('native-team-league-')) {
-                    const host=['native-team-league-host','native-team-league-foreign','native-team-league-signup','native-team-league-signup-empty','native-team-league-lineups-refresh','native-team-league-pools','native-team-league-participation','native-team-league-move-published'].includes(kind);
+                    const host=['native-team-league-host','native-team-league-foreign','native-team-league-signup','native-team-league-signup-empty','native-team-league-lineups-refresh','native-team-league-pools','native-team-league-participation','native-team-league-move-published','native-team-league-score-reports'].includes(kind);
                     const permissions=host ? { role:'org_owner', orgs:[{id:'org-a',name:'Fixture Club',member_role:'owner',status:'approved'}] }
                         : kind==='native-team-league-unassigned' ? { role:'custom',allowed_tabs:['event-mgmt'] } : {role:'super_admin'};
                     const route=kind==='native-team-league-platform' ? '/admin-preview/events'
@@ -850,14 +897,15 @@ before(async () => {
                             leagueSeason.fixtures[1].games=[{homePlayerIds:['305','306'],awayPlayerIds:['307','308'],sets:[[6,4],[6,4]]}];
                         }
                     }
-                    if (kind.startsWith('native-team-league-lineups') && !leagueSeason.fixtures.length) {
+                    if ((kind.startsWith('native-team-league-lineups') || kind==='native-team-league-score-reports') && !leagueSeason.fixtures.length) {
                         leagueSeason.revision=6;
                         leagueSeason.state='published';
                         leagueSeason.rules.gamesPerFixture=2;
-                        leagueSeason.teams=[['West','west-team',{id:305,name:'Jamie West'}],['East','east-team',{id:306,name:'Taylor East'}]]
+                        const [homeTeamId,awayTeamId]=kind==='native-team-league-score-reports'?signupTeamIds:['west-team','east-team'];
+                        leagueSeason.teams=[['West',homeTeamId,{id:305,name:'Jamie West'}],['East',awayTeamId,{id:306,name:'Taylor East'}]]
                             .map(([name,id,extra],index)=>({id,name,captainId:String(leaguePlayers[index*2].id),
                                 players:[...leaguePlayers.slice(index*2,index*2+2),extra].map(player=>({...player,id:String(player.id)}))}));
-                        leagueSeason.fixtures=[{id:captainFixtureId,round:1,homeTeamId:'west-team',awayTeamId:'east-team',startsAt:'2035-01-21T08:00:00.000000Z',court:'Court 1',games:[]}];
+                        leagueSeason.fixtures=[{id:captainFixtureId,round:1,homeTeamId,awayTeamId,startsAt:'2035-01-21T08:00:00.000000Z',court:'Court 1',games:[]}];
                     }
                     if (kind==='native-team-league-signup' && !leagueSeason.teams.length) {
                         leagueSeason.revision=7;
@@ -1975,6 +2023,111 @@ test('native team league schedule review flags overlapping courts and teams in d
     } finally { await page.close(); }
 });
 
+test('native team league reviews exact captain reports on mobile and counts only approved games', async () => {
+    const page = await open('native-team-league-score-reports');
+    const reports = '[aria-label="Captain score reports"]';
+    const fixtureResults = '[aria-label="Fixture results"]';
+    const standings = '[aria-label="League standings"]';
+    const dialog = 'dialog.ap-league-dialog[open]';
+    const waitText = (selector, text) => page.waitForFunction((selector, text) =>
+        document.querySelector(selector)?.textContent.includes(text), { polling: 50 }, selector, text);
+    const review = side => page.click(`${reports} button[aria-label$="from ${side}"]`);
+    const decide = label => clickText(page, label, `${dialog} button`);
+    const decisions = () => page.evaluate(name => window.calls.filter(([rpc]) => rpc === name), scoreReportDecisionRpc);
+    try {
+        await page.setViewport({width:390,height:844});
+        await waitText(reports, '2 reports awaiting review');
+        assert.equal(await page.$eval(reports, el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), true);
+        await waitText(fixtureResults, '0 of 1 fixtures scored');
+        await review('West');
+        await waitText(dialog, 'Reported by Carla West (West)');
+        await waitText(dialog, 'Game 1 · 6–4, 7–5');
+        await waitText(dialog, 'Morgan West & Jamie West vs Jordan East & Taylor East');
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+        assert.match(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), /from West$/);
+        assert.deepEqual(await decisions(), []);
+
+        await review('West');
+        await decide('Decline report');
+        await waitText(dialog, 'Score report declined.');
+        await decide('Done');
+        await waitText(reports, '1 report awaiting review');
+        await page.waitForFunction(() => document.activeElement.textContent === 'Captain score reports');
+        await waitText(fixtureResults, '0 of 1 fixtures scored');
+        assert.equal(await page.$eval(`${standings} tbody tr:first-child td:last-child`, cell => cell.textContent), '0');
+
+        await review('East');
+        await waitText(dialog, 'Reported by Avery East (East)');
+        await waitText(dialog, 'Game 2 · 6–7, 7–6, 12–10');
+        await decide('Approve result');
+        await waitText(dialog, 'Fixture result saved.');
+        await decide('Done');
+        await waitText(reports, 'No score reports awaiting review.');
+        await waitText(fixtureResults, '1 of 1 fixtures scored');
+        assert.equal(await page.$eval(`${standings} tbody tr:first-child td:last-child`, cell => cell.textContent), '2');
+        await page.select(`${fixtureResults} select`, 'scored');
+        await waitText(fixtureResults, '2–0');
+        await clickText(page, 'Correct result', `${fixtureResults} button`);
+        await waitText(dialog, 'Published fixture · League revision 7');
+        assert.equal(await page.$eval('[aria-label="Game 2 set 3 home score"]', field => field.value), '12');
+        assert.deepEqual(await leagueCalls(page), []);
+        assert.deepEqual(await decisions(), ['decline','approve'].map((p_decision, index) => [scoreReportDecisionRpc, {
+            p_event:71,p_submission:scoreReportIds[index],p_expected_revision:index+1,p_expected_season_revision:6,p_decision,
+        }]));
+    } finally { await page.close(); }
+});
+
+test('native team league refuses unverified or stale captain reports and receipts', async () => {
+    const page = await open('native-team-league-score-reports');
+    const reports = '[aria-label="Captain score reports"]';
+    const fixtureResults = '[aria-label="Fixture results"]';
+    const dialog = 'dialog.ap-league-dialog[open]';
+    const waitText = (selector, text) => page.waitForFunction((selector, text) =>
+        document.querySelector(selector)?.textContent.includes(text), { polling: 50 }, selector, text);
+    const refresh = () => clickText(page, 'Refresh reports', `${reports} button`);
+    const decide = label => clickText(page, label, `${dialog} button`);
+    const review = () => page.click(`${reports} button[aria-label$="from West"]`);
+    const decisions = () => page.evaluate(name => window.calls.filter(([rpc]) => rpc === name), scoreReportDecisionRpc);
+    try {
+        await waitText(reports, '2 reports awaiting review');
+        for (const fault of ['foreign','bad-fixture','bad-roster','bad-score']) {
+            await page.evaluate(fault => { window.scoreReportReadFault = fault; }, fault);
+            await refresh();
+            await waitText(`${reports} [role="alert"]`, 'could not be verified for this event');
+            assert.equal(await page.$(`${reports} ul`), null);
+        }
+        assert.deepEqual(await decisions(), []);
+        await page.evaluate(() => { window.scoreReportReadFault = 'outdated-season'; });
+        await refresh();
+        await waitText(`${reports} [role="alert"]`, 'The saved league changed.');
+        await clickText(page, 'Refresh league', `${reports} button`);
+        await waitText(reports, '2 reports awaiting review');
+
+        await review();
+        await page.evaluate(() => { window.scoreReportDecisionFault = 'stale'; });
+        await decide('Approve result');
+        await waitText(`${dialog} [role="alert"]`, 'This report or fixture changed.');
+        assert.equal(await page.$(`${dialog} [role="status"]`), null);
+        await decide('Close');
+        await waitText(reports, '2 reports awaiting review');
+        await waitText(fixtureResults, '0 of 1 fixtures scored');
+
+        await review();
+        await page.evaluate(() => { window.scoreReportDecisionFault = 'wrong-score'; });
+        await decide('Approve result');
+        await waitText(`${dialog} [role="alert"]`, 'The score report decision could not be verified.');
+        assert.equal(await page.$(`${dialog} [role="status"]`), null);
+        await decide('Close');
+        await waitText(reports, '2 reports awaiting review');
+        await waitText(fixtureResults, '0 of 1 fixtures scored');
+        assert.deepEqual(await leagueCalls(page), []);
+        assert.deepEqual(await decisions(), [1,2].map(p_expected_revision => [scoreReportDecisionRpc, {
+            p_event:71,p_submission:scoreReportIds[0],p_expected_revision,p_expected_season_revision:7,p_decision:'approve',
+        }]));
+    } finally { await page.close(); }
+});
+
 test('native team league rejects foreign captain receipts and prefills each reviewed side independently', async () => {
     const page = await open('native-team-league-lineups');
     const dialog = 'dialog.ap-league-dialog';
@@ -1987,6 +2140,7 @@ test('native team league rejects foreign captain receipts and prefills each revi
     try {
         await clickText(page, 'Enter result');
         await waitText(dialog, 'Published fixture · League revision 6');
+        assert.equal(await page.$('[aria-label="Captain score reports"]'), null);
         for (let attempt=0;attempt<3;attempt++) {
             await clickText(page, 'Retry captain lineups', `${panel} button`);
             assert.equal(await value('Game 1 West player 1'), '');

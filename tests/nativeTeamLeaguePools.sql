@@ -454,4 +454,124 @@ do $$begin
   assert not has_function_privilege('authenticated','private.protect_released_team_league_delete()','EXECUTE');
   assert not has_function_privilege('service_role','private.protect_released_team_league_delete()','EXECUTE');
 end $$;
+
+\ir ../supabase/migrations/20261204133001_native_team_league_score_submissions.sql
+do $$begin
+  assert not has_table_privilege('anon','private.native_team_league_score_submissions','SELECT');
+  assert not has_table_privilege('authenticated','private.native_team_league_score_submissions','SELECT,INSERT,UPDATE,DELETE');
+  assert not has_table_privilege('service_role','private.native_team_league_score_submissions','SELECT,INSERT,UPDATE,DELETE');
+  assert not has_function_privilege('anon','public.get_my_native_team_league_score_submission(bigint,uuid)','EXECUTE');
+  assert not has_function_privilege('anon','public.save_my_native_team_league_score_submission(bigint,uuid,integer,integer,jsonb)','EXECUTE');
+  assert not has_function_privilege('anon','public.get_native_team_league_score_submissions(bigint)','EXECUTE');
+  assert not has_function_privilege('anon','public.review_native_team_league_score_submission(bigint,uuid,integer,integer,text)','EXECUTE');
+  assert not has_function_privilege('authenticated','private.supersede_native_team_league_score_submissions()','EXECUTE');
+end $$;
+
+set local role authenticated;
+do $$
+declare
+  published jsonb:=public.get_public_native_team_league_with_pools(302);
+  fixture jsonb:=published#>'{fixtures,0}'; fixture_id uuid:=(fixture->>'id')::uuid;
+  league_revision integer:=(published->>'revision')::integer;
+  home_email text; away_email text;
+  home_report jsonb; away_report jsonb; review jsonb; moved jsonb;
+  games jsonb:=pg_temp.pool_games(published,fixture);
+  alternative jsonb:=jsonb_set(games,'{0,sets}','[[4,6],[6,7]]');
+begin
+  select 'player'||(h->>'captainId') into home_email
+    from jsonb_array_elements(published->'teams') h where h->>'id'=fixture->>'homeTeamId';
+  select 'player'||(a->>'captainId') into away_email
+    from jsonb_array_elements(published->'teams') a where a->>'id'=fixture->>'awayTeamId';
+  home_email:=home_email||'@example.invalid';
+  away_email:=away_email||'@example.invalid';
+
+  perform set_config('pool_test.email','player2@example.invalid',true);
+  assert public.get_my_native_team_league_score_submission(302,fixture_id) is null;
+  perform pg_temp.expect_pool_error(format('select public.save_my_native_team_league_score_submission(302,%L,%s,0,%L)',
+    fixture_id,league_revision,games),'42501');
+  perform set_config('pool_test.email',home_email,true);
+  assert public.get_my_native_team_league_score_submission(301,fixture_id) is null;
+  assert public.get_my_native_team_league_score_submission(302,fixture_id)->'submission' is not distinct from 'null'::jsonb;
+  perform pg_temp.expect_pool_error(format('select public.save_my_native_team_league_score_submission(302,%L,%s,0,%L)',
+    fixture_id,league_revision-1,games),'40001');
+  perform pg_temp.expect_pool_error(format('select public.save_my_native_team_league_score_submission(302,%L,%s,0,%L)',
+    fixture_id,league_revision,jsonb_set(games,'{0,homePlayerIds}',games#>'{0,awayPlayerIds}')),'P0001','A game lineup must contain%');
+  perform pg_temp.expect_pool_error(format('select public.save_my_native_team_league_score_submission(302,%L,%s,0,%L)',
+    fixture_id,league_revision,'[]'),'P0001','Record all%');
+  home_report:=public.save_my_native_team_league_score_submission(302,fixture_id,league_revision,0,games);
+  assert home_report->>'eventId'='302' and home_report->>'fixtureId'=fixture_id::text;
+  assert home_report->'open'='true'::jsonb and home_report#>>'{submission,status}'='pending';
+  assert home_report#>'{submission,revision}'='1'::jsonb and home_report#>'{submission,games}'=games;
+  assert public.get_my_native_team_league_score_submission(302,fixture_id) is not distinct from home_report;
+  assert public.save_my_native_team_league_score_submission(302,fixture_id,league_revision,0,games) is not distinct from home_report;
+  perform pg_temp.expect_pool_error(format('select public.save_my_native_team_league_score_submission(302,%L,%s,0,%L)',
+    fixture_id,league_revision,alternative),'40001');
+
+  perform set_config('pool_test.email',away_email,true);
+  assert public.get_my_native_team_league_score_submission(302,fixture_id)->'submission' is not distinct from 'null'::jsonb;
+  away_report:=public.save_my_native_team_league_score_submission(302,fixture_id,league_revision,0,alternative);
+  assert away_report#>>'{submission,id}'<>home_report#>>'{submission,id}';
+  assert public.get_public_native_team_league_with_pools(302) is not distinct from published;
+  perform pg_temp.expect_pool_error('select public.get_native_team_league_score_submissions(302)','42501');
+
+  perform set_config('pool_test.email','foreign@example.invalid',true);
+  perform pg_temp.expect_pool_error('select public.get_native_team_league_score_submissions(302)','42501');
+  perform pg_temp.expect_pool_error(format('select public.review_native_team_league_score_submission(302,%L,1,%s,''approve'')',
+    home_report#>>'{submission,id}',league_revision),'42501');
+  perform set_config('pool_test.email','host@example.invalid',true);
+  assert jsonb_array_length(public.get_native_team_league_score_submissions(302)->'submissions')=2;
+  assert public.get_native_team_league_score_submissions(302)#>>'{submissions,0,playerName}' like 'Roster Player %';
+  perform pg_temp.expect_pool_error(format('select public.review_native_team_league_score_submission(302,%L,2,%s,''decline'')',
+    home_report#>>'{submission,id}',league_revision),'40001');
+
+  review:=public.review_native_team_league_score_submission(302,(home_report#>>'{submission,id}')::uuid,1,league_revision,'decline');
+  assert review#>>'{submission,status}'='declined' and review#>'{submission,revision}'='2'::jsonb;
+  assert review->'season' is not distinct from published;
+  assert jsonb_array_length(public.get_native_team_league_score_submissions(302)->'submissions')=1;
+  perform set_config('pool_test.email',home_email,true);
+  assert public.get_my_native_team_league_score_submission(302,fixture_id)->'submission' is not distinct from review->'submission';
+  home_report:=public.save_my_native_team_league_score_submission(302,fixture_id,league_revision,2,games);
+  assert home_report#>'{submission,revision}'='3'::jsonb;
+
+  perform set_config('pool_test.email','host@example.invalid',true);
+  moved:=public.manage_native_team_league(302,league_revision,'move_fixture',jsonb_build_object(
+    'fixtureId',fixture_id,'startsAt',fixture->'startsAt','court','Reviewed outdoor court','durationMinutes',70));
+  league_revision:=(moved->>'revision')::integer;
+  assert public.get_native_team_league_score_submissions(302)->'submissions' is not distinct from '[]'::jsonb;
+  perform set_config('pool_test.email',home_email,true);
+  home_report:=public.get_my_native_team_league_score_submission(302,fixture_id);
+  assert home_report->'open'='true'::jsonb and home_report#>>'{submission,status}'='superseded';
+  home_report:=public.save_my_native_team_league_score_submission(302,fixture_id,league_revision,4,games);
+  assert home_report#>'{submission,revision}'='5'::jsonb;
+  perform set_config('pool_test.email',away_email,true);
+  away_report:=public.get_my_native_team_league_score_submission(302,fixture_id);
+  assert away_report#>>'{submission,status}'='superseded';
+  away_report:=public.save_my_native_team_league_score_submission(302,fixture_id,league_revision,2,alternative);
+  assert away_report#>'{submission,revision}'='3'::jsonb;
+
+  perform set_config('pool_test.email','host@example.invalid',true);
+  review:=public.review_native_team_league_score_submission(302,(home_report#>>'{submission,id}')::uuid,5,league_revision,'approve');
+  league_revision:=league_revision+1;
+  assert review->'seasonRevision'=to_jsonb(league_revision);
+  assert review#>>'{submission,status}'='approved' and review#>'{submission,revision}'='6'::jsonb;
+  assert review#>'{season,fixtures,0,games}'=games;
+  assert review->'season' is not distinct from public.get_public_native_team_league_with_pools(302);
+  assert public.get_native_team_league_score_submissions(302)->'submissions' is not distinct from '[]'::jsonb;
+  perform pg_temp.expect_pool_error(format('select public.review_native_team_league_score_submission(302,%L,3,%s,''approve'')',
+    away_report#>>'{submission,id}',league_revision),'40001');
+  perform set_config('pool_test.email',away_email,true);
+  away_report:=public.get_my_native_team_league_score_submission(302,fixture_id);
+  assert away_report->'open'='false'::jsonb and away_report#>>'{submission,status}'='superseded';
+  perform pg_temp.expect_pool_error(format('select public.save_my_native_team_league_score_submission(302,%L,%s,4,%L)',
+    fixture_id,league_revision,alternative),'40001');
+
+  perform set_config('pool_test.email','host@example.invalid',true);
+  perform public.manage_native_team_league(302,league_revision,'save_result',jsonb_build_object('fixtureId',fixture_id,'games',alternative));
+  perform public.manage_native_team_league(302,league_revision+1,'complete');
+  perform set_config('pool_test.email',home_email,true);
+  home_report:=public.get_my_native_team_league_score_submission(302,fixture_id);
+  assert home_report->'open'='false'::jsonb and home_report#>>'{submission,status}'='superseded';
+  assert public.get_public_native_team_league_with_pools(302)#>'{fixtures,0,games}'=alternative;
+end $$;
+reset role;
 rollback;

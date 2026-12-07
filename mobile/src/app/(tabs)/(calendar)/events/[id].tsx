@@ -380,7 +380,7 @@ function EventContent() {
           {!!event.withdrawal_substitution && <Accordion title="Withdrawal & Substitution" icon="exclamationmark.circle"><EventRichText html={event.withdrawal_substitution} /></Accordion>}
 
         </>}
-        {league && leagueSection && <NativeTeamLeague key={event.id} season={league} section={leagueSection} matchId={matchId} />}
+        {league && leagueSection && <NativeTeamLeague key={event.id} season={league} section={leagueSection} matchId={matchId} onRefreshPublic={load} />}
         {archiveSection && <LightButton label={`View league ${archiveSection.toLowerCase()} on 4M`} role="link" onPress={() => openLeagueArchive(tab)} />}
         {showClubCompetition && clubSection && (clubCompetition
           ? <ClubLeagueRoundView key={clubCompetition.eventId} round={clubCompetition} tab={tab} poolId={pool} roundId={roundId} matchId={matchId}

@@ -13,6 +13,7 @@ const sharedWebFiles = new Set([
   'mobile/src/lib/club-league-score-submissions.ts',
   'mobile/src/lib/club-league-time-proposals.ts',
   'mobile/src/lib/use-club-league-fee.ts',
+  'mobile/src/lib/native-team-league-score-reports.ts',
   'mobile/src/lib/native-team-league-standings.ts',
   'mobile/src/lib/event-draws.ts',
   'mobile/src/lib/home-results.ts',

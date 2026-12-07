@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import { buildTeamLeagueStandingsByPool, getTeamLeagueFixtureResult } from '../../utils/nativeTeamLeagueStandings.js';
 import EventPlayerSearch from './EventPlayerSearch.jsx';
@@ -7,8 +7,8 @@ import RecordLoading from './RecordLoading.jsx';
 import { useEventOperation } from './useEventOperation.js';
 import {
   canMoveTeamLeagueFixture, canReviewLeagueSignup, findTeamLeaguePlayers, leagueFixtureReadiness, leagueRuleFields, leagueScheduleRow, loadFixtureCaptainLineups, loadLeagueRegistration,
-  loadNativeTeamLeague, planFixtureSchedule, rebaseLeagueSignupDraft, reviewedFixtureSchedule,
-  reviewedLeagueScore, reviewedSetup, reviewedTeamLeagueFixtureMove, saveLeagueRegistration, saveNativeTeamLeague,
+  loadNativeTeamLeague, loadNativeTeamLeagueScoreSubmissions, planFixtureSchedule, rebaseLeagueSignupDraft, reviewedFixtureSchedule,
+  reviewedLeagueScore, reviewedSetup, reviewedTeamLeagueFixtureMove, reviewNativeTeamLeagueScoreSubmission, saveLeagueRegistration, saveNativeTeamLeague,
 } from './nativeTeamLeague.js';
 import './NativeTeamLeagueWorkspace.css';
 
@@ -295,7 +295,51 @@ function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openR
   </section>;
 }
 
-function LeagueResults({ season, openScore, openReview, openParticipation }) {
+function CaptainScoreReports({ context, season, openScoreReport, refreshLeague, headingRef, poolNames }) {
+  const [view, setView] = useState(null);
+  const [request, setRequest] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const show = next => {
+      if (!controller.signal.aborted) setView({ ...next, context, season, request });
+    };
+    loadNativeTeamLeagueScoreSubmissions({ ...context, signal: controller.signal }, season)
+      .then(reports => show({ reports }))
+      .catch(error => show({ error: error.message, revisionChanged: error.cause === 'league-revision' }));
+    return () => controller.abort();
+  }, [context, season, request]);
+
+  const current = view?.context === context && view.season === season && view.request === request ? view : null;
+  if (current?.reports === null) return null;
+  const reports = current?.reports || [];
+
+  return <section className="ap-section ap-league-panel" aria-label="Captain score reports">
+    <header><div><h3 ref={headingRef} tabIndex={-1}>Captain score reports</h3>
+      {reports.length > 0 && <p>{reports.length} {reports.length === 1 ? 'report' : 'reports'} awaiting review</p>}</div>
+      <button className="ap-secondary" type="button" disabled={!current}
+        onClick={current?.revisionChanged ? refreshLeague : () => setRequest(value => value + 1)}>
+        {current?.revisionChanged ? 'Refresh league' : 'Refresh reports'}
+      </button>
+    </header>
+    {!current ? <p role="status">Checking for captain score reports…</p> : current.error ? <p role="alert">{current.error}</p>
+      : !reports.length ? <p>No score reports awaiting review.</p> : <ul className="ap-league-roster-read ap-league-score-reports">
+        {reports.map(report => {
+          const fixture = season.fixtures.find(row => row.id === report.fixtureId);
+          const [home, away] = teamPair(season, fixture);
+          const reportingTeam = report.teamId === home.id ? home : away;
+          const match = `${home.name} vs ${away.name}`;
+          const pool = poolNames.get(fixture.poolId);
+          return <li key={report.id}><div><strong>{match}</strong>
+            <p>{pool && `${pool} · `}Round {fixture.round} · {report.playerName} ({reportingTeam.name})</p></div>
+            <button className="ap-secondary" type="button" aria-label={`Review report for ${match} from ${reportingTeam.name}`}
+              onClick={() => openScoreReport(report, fixture)}>Review report</button>
+          </li>;
+        })}
+      </ul>}
+  </section>;
+}
+
+function LeagueResults({ context, season, openScore, openScoreReport, refreshLeague, scoreReportsHeading, openReview, openParticipation }) {
   const [filter, setFilter] = useState('unfinished');
   const [round, setRound] = useState('all');
   const [poolFilter, setPoolFilter] = useState('all');
@@ -314,6 +358,8 @@ function LeagueResults({ season, openScore, openReview, openParticipation }) {
   if (season.state === 'draft') return <section className="ap-section ap-league-panel"><h3>Results and standings</h3><p>Publish the league before entering fixture results.</p></section>;
 
   return <div className="ap-league-stage">
+    {!completed && <CaptainScoreReports context={context} season={season} openScoreReport={openScoreReport}
+      refreshLeague={refreshLeague} headingRef={scoreReportsHeading} poolNames={poolNames} />}
     <section className="ap-section ap-league-panel" aria-label="Fixture results">
       <header><div><h3>Fixture results</h3><p>{visibleFixtures.filter(item => item.result).length} of {visibleFixtures.length} fixtures scored</p></div>
         <div className="ap-league-filters">
@@ -467,6 +513,48 @@ function FixtureMoveDialog({ context, season, moveFixture, onSaved, onClose }) {
   </dialog>;
 }
 
+function ReviewedScoreGames({ games, home, away }) {
+  return <ul className="ap-league-review-list">
+    {games.map((game, index) => <li key={index}><strong>Game {index + 1} · {game.sets.map(set => set.join('–')).join(', ')}</strong>
+      <span>{game.homePlayerIds.map(id => home.players.find(player => player.id === id).name).join(' & ')} vs {game.awayPlayerIds.map(id => away.players.find(player => player.id === id).name).join(' & ')}</span></li>)}
+  </ul>;
+}
+
+function CaptainScoreReportDialog({ context, season, scoreReport, scoreFixture, onSaved, onClose }) {
+  const titleId = useId();
+  const [home, away] = teamPair(season, scoreFixture);
+  const reportingTeam = scoreReport.teamId === home.id ? home : away;
+  const { bindDialog, busy, error, result, close, run } = useEventOperation({
+    ...context, session: { user: { id: context.actorId } },
+    onClose: state => onClose(state.refresh && !result, Boolean(result)), onSaved: saved => onSaved(saved.season),
+  });
+  const decide = decision => run(({ isCurrent, onAttempt }) =>
+    reviewNativeTeamLeagueScoreSubmission({ ...context, isCurrent }, season, scoreReport, decision, onAttempt));
+
+  return <dialog ref={bindDialog} className="ap-payment-dialog ap-league-dialog ap-league-score-report-dialog" aria-labelledby={titleId}
+    onCancel={event => { event.preventDefault(); close(); }}>
+    <header><div><p>Captain score report</p><h2 id={titleId}>{home.name} vs {away.name}</h2>
+      <p>Round {scoreFixture.round} · Reported by {scoreReport.playerName} ({reportingTeam.name})</p></div>
+      <button type="button" className="ap-icon-button" aria-label="Close score report" disabled={busy} onClick={close}>×</button>
+    </header>
+    <form onSubmit={event => event.preventDefault()}>
+      {result ? <p role="status">{result.approved ? 'Fixture result saved.' : 'Score report declined.'}</p> : <>
+        <h3>Reported line-ups and scores</h3>
+        <p>{home.name} is listed first in each set. Approval records these games and updates the league standings.</p>
+        <ReviewedScoreGames games={scoreReport.games} home={home} away={away} />
+      </>}
+      {error && <p role="alert">{error}</p>}
+      <footer>
+        <button type="button" className="ap-secondary" disabled={busy} onClick={close}>{result ? 'Done' : error ? 'Close' : 'Cancel'}</button>
+        {!result && !error && <>
+          <button type="button" className="ap-secondary" disabled={busy} onClick={() => decide('decline')}>Decline report</button>
+          <button type="button" className="ap-primary" disabled={busy} onClick={() => decide('approve')}>{busy ? 'Saving…' : 'Approve result'}</button>
+        </>}
+      </footer>
+    </form>
+  </dialog>;
+}
+
 function LeagueDialog({ context, season, review, scoreFixture, onSaved, onClose }) {
   const titleId = useId();
   const scores = Boolean(scoreFixture);
@@ -505,10 +593,8 @@ function LeagueDialog({ context, season, review, scoreFixture, onSaved, onClose 
     </header>
     <form onSubmit={submit}>
       {result ? <p role="status">{scores ? 'Fixture result saved.' : review.success || 'Team league updated.'}</p> : scores ? <>
-        {reviewed ? <><h3>Review line-ups and scores</h3><ul className="ap-league-review-list">
-          {reviewed.map((game, index) => <li key={index}><strong>Game {index + 1} · {game.sets.map(set => set.join('–')).join(', ')}</strong>
-            <span>{game.homePlayerIds.map(id => home.players.find(player => player.id === id).name).join(' & ')} vs {game.awayPlayerIds.map(id => away.players.find(player => player.id === id).name).join(' & ')}</span></li>)}
-        </ul></> : <><CaptainLineupReview context={context} season={season} fixture={scoreFixture} home={home} away={away}
+        {reviewed ? <><h3>Review line-ups and scores</h3><ReviewedScoreGames games={reviewed} home={home} away={away} />
+        </> : <><CaptainLineupReview context={context} season={season} fixture={scoreFixture} home={home} away={away}
           games={games} apply={(key, pairs) => {
             setValidation('');
             setGames(items => items.map((item, index) => ({ ...item, [key]: [...pairs[index]] })));
@@ -553,6 +639,7 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
   const [teams, setTeams] = useState([]), [rules, setRules] = useState({}), [rows, setRows] = useState([]);
   const [pools, setPools] = useState(undefined);
   const [dialog, setDialog] = useState(null);
+  const scoreReportsHeading = useRef(null);
   const [participation, setParticipation] = useState(null);
   const [signupView, setSignupView] = useState(null), [signupRefresh, setSignupRefresh] = useState(0);
 
@@ -610,13 +697,16 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
     const saved = leagueScheduleRow(season.fixtures[index]);
     return row.starts !== saved.starts || row.court !== saved.court || row.duration !== saved.duration;
   });
-  const closeReview = (refresh) => {
+  const refreshLeague = () => { setView(null); setReload(value => value + 1); };
+  const closeReview = (refresh, reviewedScoreReport) => {
     setDialog(null);
     if (refresh && dialog?.review?.runSignup) refreshSignup();
-    else if (refresh) { setView(null); setReload(value => value + 1); }
+    else if (refresh) refreshLeague();
+    else if (reviewedScoreReport) requestAnimationFrame(() => scoreReportsHeading.current?.focus());
   };
   const openReview = review => setDialog({ review, season, context });
   const openScore = scoreFixture => setDialog({ scoreFixture, season, context });
+  const openScoreReport = (scoreReport, scoreFixture) => setDialog({ scoreReport, scoreFixture, season, context });
   const openFixtureMove = moveFixture => setDialog({ moveFixture, season, context });
   const refreshSignup = () => {
     setSignupView({ context, revision: seasonRevision, loading: true });
@@ -666,7 +756,7 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
         : signup.data?.open && pendingSignup ? 'Close signup and review the pending requests before generating fixtures.'
           : signup.data?.open ? 'Close player signup before generating fixtures.'
             : pendingSignup ? 'Review the pending signup requests before generating fixtures.' : '');
-  const ActiveDialog = dialog?.moveFixture ? FixtureMoveDialog : LeagueDialog;
+  const ActiveDialog = dialog?.scoreReport ? CaptainScoreReportDialog : dialog?.moveFixture ? FixtureMoveDialog : LeagueDialog;
 
   return <div className="ap-team-league" aria-label="Team league workspace">
     <header className="ap-tab-heading"><div><h2>Team league</h2><p>{statusNames[season.state]}</p></div></header>
@@ -688,7 +778,8 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
       ? <Suspense fallback={<RecordLoading label="Opening player participation…" detail="Loading the completed league report." />}>
         <NativeTeamLeagueParticipation context={context} season={season} onBack={() => setParticipation(null)} />
       </Suspense>
-      : <LeagueResults season={season} openReview={openReview} openScore={openScore}
+      : <LeagueResults context={context} season={season} openReview={openReview} openScore={openScore}
+        openScoreReport={openScoreReport} refreshLeague={refreshLeague} scoreReportsHeading={scoreReportsHeading}
         openParticipation={() => setParticipation({ context, revision: season.revision })} />)}
     {dialog?.context === context && <ActiveDialog {...dialog} onClose={closeReview} onSaved={saved => {
       if (dialog.review?.runSignup) {

@@ -87,7 +87,7 @@ function Fixture({ fixture, teams, rules, highlighted }) {
     </li>;
 }
 
-function LeagueFixtures({ season, client, actorId, pool, matchId }) {
+function LeagueFixtures({ season, client, actorId, pool, matchId, onRefreshSeason }) {
     const rounds = useMemo(() => {
         const grouped = new Map();
         for (const fixture of season.fixtures) {
@@ -112,13 +112,14 @@ function LeagueFixtures({ season, client, actorId, pool, matchId }) {
             </label>}
         </div>
         {client && actorId && season.state === 'published' && <TeamLeagueCaptainLineups
-            key={`${season.eventId}:${actorId}`} client={client} season={season} actorId={actorId} />}
+            key={`${season.eventId}:${actorId}`} client={client} season={season} actorId={actorId}
+            matchId={matchId} onRefreshSeason={onRefreshSeason} />}
         <ul className="space-y-2">{(rounds.get(opened) || []).map(fixture => <Fixture key={fixture.id} {...{ fixture, teams, rules: season.rules }}
             highlighted={fixture.id === exact?.id} />)}</ul>
     </section>;
 }
 
-export default function PublicNativeTeamLeague({ season, tab, client, actorId, matchId, selectedPoolId, onSelectPool }) {
+export default function PublicNativeTeamLeague({ season, tab, client, actorId, matchId, selectedPoolId, onSelectPool, onRefreshSeason }) {
     const [choice, setChoice] = useState(null);
     const pools = season.pools ?? [];
     const requested = selectedPoolId ?? (choice?.eventId === season.eventId ? choice.id : null);
@@ -127,7 +128,7 @@ export default function PublicNativeTeamLeague({ season, tab, client, actorId, m
     let content;
     if (tab === 'league-teams') content = <LeagueTeams teams={pool ? season.teams.filter(team => team.poolId === pool.id) : season.teams} />;
     else if (tab === 'league-standings') content = <LeagueStandings season={season} pool={pool} />;
-    else if (tab === 'league-fixtures') content = <LeagueFixtures key={`${season.eventId}:${pool?.id ?? ''}:${matchId ?? ''}`} {...{ season, client, actorId, pool, matchId }} />;
+    else if (tab === 'league-fixtures') content = <LeagueFixtures key={`${season.eventId}:${pool?.id ?? ''}:${matchId ?? ''}`} {...{ season, client, actorId, pool, matchId, onRefreshSeason }} />;
     else return null;
     if (!pool) return content;
     return <div className="space-y-4">

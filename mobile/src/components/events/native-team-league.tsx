@@ -72,7 +72,9 @@ function FixtureCard({ fixture, home, away, rules, highlighted = false, lineup }
   </View>;
 }
 
-function LeagueFixtures({ season, poolId, matchId }: { season: LeagueSeason; poolId: string | null; matchId?: string }) {
+function LeagueFixtures({ season, poolId, matchId, onRefreshPublic }: {
+  season: LeagueSeason; poolId: string | null; matchId?: string; onRefreshPublic?: () => Promise<void>;
+}) {
   const [selected, setSelected] = useState<number | null>(null);
   const rounds = useMemo(() => {
     const grouped = new Map<number, LeagueFixture[]>();
@@ -89,7 +91,11 @@ function LeagueFixtures({ season, poolId, matchId }: { season: LeagueSeason; poo
   const active = selected != null && rounds.has(selected) ? selected
     : focused ?? [...rounds].find(([, fixtures]) => fixtures.some(fixture => !getTeamLeagueFixtureResult(fixture, season.rules)))?.[0]
       ?? [...rounds.keys()].at(-1);
-  return <NativeCaptainFixtures key={active} season={season}>{(lineupFor, notice) => <View style={styles.stack}>
+  const refreshFixtures = onRefreshPublic && (() => {
+    if (active != null) setSelected(active);
+    return onRefreshPublic();
+  });
+  return <NativeCaptainFixtures key={active} season={season} onRefreshPublic={refreshFixtures}>{(lineupFor, notice) => <View style={styles.stack}>
     <Text accessibilityRole="header" style={styles.title}>League fixtures</Text>
     {notice}
     {rounds.size > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rounds}>
@@ -105,9 +111,9 @@ function LeagueFixtures({ season, poolId, matchId }: { season: LeagueSeason; poo
   </View>}</NativeCaptainFixtures>;
 }
 
-type LeagueProps = { season: LeagueSeason; section: TeamLeagueSection; matchId?: string };
+type LeagueProps = { season: LeagueSeason; section: TeamLeagueSection; matchId?: string; onRefreshPublic?: () => Promise<void> };
 
-function LeagueByPool({ season, section, matchId }: LeagueProps) {
+function LeagueByPool({ season, section, matchId, onRefreshPublic }: LeagueProps) {
   const [selectedPoolId, selectPool] = useState<string | null>(null);
   const pools = season.pools ?? [];
   const linkedPoolId = season.fixtures.find(fixture => fixture.id === matchId)?.poolId;
@@ -117,7 +123,7 @@ function LeagueByPool({ season, section, matchId }: LeagueProps) {
       options={pools.map(pool => ({ label: pool.name, value: pool.id }))} onChange={selectPool} />}
     {section === 'Teams' ? <LeagueTeams teams={season.teams.filter(team => (team.poolId ?? null) === poolId)} />
       : section === 'Standings' ? <LeagueStandings season={season} poolId={poolId} />
-        : <LeagueFixtures key={poolId} season={season} poolId={poolId} matchId={matchId} />}
+        : <LeagueFixtures key={poolId} season={season} poolId={poolId} matchId={matchId} onRefreshPublic={onRefreshPublic} />}
   </View>;
 }
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { readCaptainLineups, reviewCaptainPairs, saveCaptainLineup } from '../utils/teamLeagueCaptainLineups.js';
+import TeamLeagueCaptainScoreReport from './TeamLeagueCaptainScoreReport.jsx';
 
 const dateFormat = new Intl.DateTimeFormat('en-ZA', {
     timeZone: 'Africa/Johannesburg', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
@@ -107,7 +108,7 @@ function CaptainReview({ client, captain, fixture, previousPairs, actorId, onClo
     </dialog>;
 }
 
-export default function TeamLeagueCaptainLineups({ client, season, actorId }) {
+export default function TeamLeagueCaptainLineups({ client, season, actorId, matchId, onRefreshSeason }) {
     const [captain, setCaptain] = useState(null);
     const [chosenId, setChosenId] = useState(null);
     const [review, setReview] = useState(null);
@@ -124,12 +125,14 @@ export default function TeamLeagueCaptainLineups({ client, season, actorId }) {
     if (!captain?.fixtures.length) return null;
     const fixtures = captain.fixtures;
     const current = fixtures.find(fixture => fixture.id === chosenId)
+        ?? fixtures.find(fixture => fixture.id === matchId)
         ?? fixtures.find(fixture => fixture.editable && !fixture.pairs) ?? fixtures.find(fixture => fixture.editable) ?? fixtures.at(-1);
+    const scoreFixture = season.fixtures.find(fixture => fixture.id === current.id);
     const previous = review && [...fixtures]
         .filter(fixture => fixture.pairs && Date.parse(fixture.startsAt) < Date.parse(review.startsAt))
         .sort((first, second) => Date.parse(second.startsAt) - Date.parse(first.startsAt))[0];
 
-    return <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4" aria-label="Captain line-ups">
+    return <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4" aria-label="Captain line-ups and scores">
         <div className="flex flex-wrap items-start justify-between gap-3">
             <div><h3 className="font-semibold text-slate-950">Your captain line-ups</h3>
                 <p className="mt-0.5 text-sm text-slate-600">{captain.teamName}</p></div>
@@ -146,6 +149,9 @@ export default function TeamLeagueCaptainLineups({ client, season, actorId }) {
             {current.pairs ? 'Line-up submitted' : current.editable ? 'Line-up needed' : 'Line-up closed'} · {dateFormat.format(new Date(current.startsAt))} SAST
         </p>
         {status && <p role="status" className="text-sm font-semibold text-emerald-800">{status}</p>}
+        {scoreFixture && <TeamLeagueCaptainScoreReport key={`${actorId}:${season.eventId}:${season.revision}:${scoreFixture.id}`}
+            client={client} season={season} actorId={actorId} fixture={scoreFixture} ownTeamId={captain.teamId}
+            ownPairs={current.pairs} onRefreshSeason={onRefreshSeason} />}
         {review && <CaptainReview client={client} captain={captain} fixture={review} actorId={actorId} previousPairs={previous?.pairs}
             onClose={() => setReview(null)}
             onReload={() => { setReview(null); refresh(value => value + 1); }}
