@@ -196,12 +196,6 @@ body:has(.app-landing) {
   font-weight: 750;
 }
 
-.app-landing .landing-status-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 clamp(.9rem, 2.5vw, 2rem);
-}
-
 .app-landing :where(h1, h2) {
   font-weight: 650;
   letter-spacing: -.062em;
