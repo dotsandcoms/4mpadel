@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase';
 import { LIVE_AFTER_MS } from '@/lib/when';
 import { calendarParticipationId } from './calendar-participation';
 import { readArchivedPlayerHistory } from './player-match-archive';
+import type { LeagueResultKind } from './player-completed-matches';
 import { readArchivedPlayerParticipation } from './player-participation-archive';
 import { mergePlayerUpcomingFixtures, providerTournamentFixtureId, readPlayerUpcomingFixtures, readUpcomingFixtureHandovers, type NativeFixtureFields } from './player-upcoming-fixtures';
 import { rankedinEventId, readRankedinDrawArchive } from './event-draws';
@@ -43,6 +44,8 @@ export type PlayerMatch = {
     IsWinner?: boolean;
     NativeResultId?: string;
     NativeRetired?: boolean;
+    NativeResultKind?: LeagueResultKind;
+    NativeResultFixtureId?: string;
   };
   Score?: {
     Score?: { Score1: number; Score2: number }[];

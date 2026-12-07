@@ -135,4 +135,5 @@ do $$begin
   assert (select count(*) from public.get_public_player_native_matches(9007199254740995))=20;
 end $$;
 reset role;
+\ir publicPlayerLeagueResults.sql
 rollback;

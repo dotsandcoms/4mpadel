@@ -25,10 +25,14 @@ export function isNativePlayerFixture(match) {
 }
 
 export function nativePlayerResultHref(match) {
-    const { NativeEventId: eventId, NativeResultId: resultId } = match.Info || {};
-    if (typeof eventId !== 'string' || !calendarIdPattern.test(eventId)
-        || typeof resultId !== 'string' || !fixtureIdPattern.test(resultId)) return null;
-    return `/native-draws/${eventId}?tab=results&match=${resultId}`;
+    const { NativeEventId: eventId, NativeResultId: resultId, NativeResultKind: kind, NativeResultFixtureId: fixtureId } = match.Info || {};
+    if (typeof eventId !== 'string' || !calendarIdPattern.test(eventId)) return null;
+    if (kind === 'team-league' || kind === 'club-league') {
+        if (typeof fixtureId !== 'string' || !fixtureIdPattern.test(fixtureId)) return null;
+        return `/calendar/${eventId}?tab=${kind === 'team-league' ? 'fixtures' : 'results'}&match=${fixtureId}`;
+    }
+    return !kind && typeof resultId === 'string' && fixtureIdPattern.test(resultId)
+        ? `/native-draws/${eventId}?tab=results&match=${resultId}` : null;
 }
 
 export function profileFixtureDateLabel(match) {

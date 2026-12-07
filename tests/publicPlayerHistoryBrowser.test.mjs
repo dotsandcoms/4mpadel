@@ -25,7 +25,7 @@ test('the public player modal shows archived scores and keeps an exact compatibi
                         ? {data:{playerId:'34',fixtures:[]}}
                         : {data:null,error:{code:'PGRST202'}};
                 }
-                if (name === 'get_public_player_completed_matches') return {data:null,error:{code:'PGRST202'}};
+                if (['get_public_player_competition_results', 'get_public_player_completed_matches'].includes(name)) return {data:null,error:{code:'PGRST202'}};
                 return {data:window.historyReceipt};
             }};`,
             '../hooks/useRankedin': `const getPlayerMatches=async(id,past)=>{
@@ -71,8 +71,9 @@ test('the public player modal shows archived scores and keeps an exact compatibi
                     ['get_public_native_sapa_main_ranking_player', { p_player_id: '34' }],
                     ['get_public_native_circuit_ranking_player', { p_player_id: '34' }],
                     ['get_public_player_upcoming_fixtures', { p_player_id: '34' }],
-                    ['get_public_player_completed_matches', { p_player_id: '34' }],
+                    ['get_public_player_competition_results', { p_player_id: '34' }],
                     ['get_public_player_rankedin_match_history', { p_player_id: 34, p_rankedin_id: 'R000000034', p_offset: 0, p_limit: 100 }],
+                    ['get_public_player_completed_matches', { p_player_id: '34' }],
                 ]);
                 assert.equal(await page.evaluate(() => window.providerCalls.some(([, past]) => past)), testCase.pastFetched);
             } finally { await page.close(); }

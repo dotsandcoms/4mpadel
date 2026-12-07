@@ -26,7 +26,7 @@ function fixture(change = value => value, participationResult = null) {
     const calls = [];
     const client = { async rpc(name, args) {
         calls.push([name, args]);
-        if (['get_public_player_upcoming_fixtures', 'get_public_player_completed_matches'].includes(name)) return { data: null, error: { code: 'PGRST202' } };
+        if (['get_public_player_upcoming_fixtures', 'get_public_player_competition_results', 'get_public_player_completed_matches'].includes(name)) return { data: null, error: { code: 'PGRST202' } };
         if (name === 'get_public_player_rankedin_participation') {
             assert.deepEqual(args, { p_player_id: '34', p_rankedin_id: rankedinId, p_offset: 0, p_limit: 100 });
             return { data: participationResult };
@@ -156,7 +156,7 @@ const native = { id: nativeId, eventId: '89', kind: 'tournament', eventName: 'Na
 
 function nativeClient(result) {
     return { async rpc(name, args) {
-        if (name === 'get_public_player_completed_matches') return { data: null, error: { code: 'PGRST202' } };
+        if (['get_public_player_competition_results', 'get_public_player_completed_matches'].includes(name)) return { data: null, error: { code: 'PGRST202' } };
         assert.equal(name, 'get_public_player_upcoming_fixtures');
         assert.deepEqual(args, { p_player_id: '34' });
         return result;
@@ -172,7 +172,7 @@ const completed = { id: completedId, eventId: exactEventId, eventName: '4M Natio
 
 test('4M completed results retain exact player side, scores and event links without RankedIn', async () => {
     const client = { async rpc(name, args) {
-        assert.equal(name, 'get_public_player_completed_matches');
+        assert.equal(name, 'get_public_player_competition_results');
         assert.deepEqual(args, { p_player_id: '34' });
         return { data: { playerId: '34', matches: [completed] } };
     } };
@@ -187,12 +187,27 @@ test('4M completed results retain exact player side, scores and event links with
     assert.match(profileFixtureDateLabel(match), /21:15 SAST$/);
 });
 
+test('completed league results link to the exact released fixture on the calendar', async () => {
+    const fixtureId = '00000000-0000-4000-8000-000000000091';
+    const team = { ...completed, id: `${fixtureId}:1`, fixtureId, kind: 'team-league', eventId: '613' };
+    const club = { ...completed, fixtureId: completedId, kind: 'club-league', eventId: '614' };
+    const client = { async rpc(name) {
+        assert.equal(name, 'get_public_player_competition_results');
+        return { data: { playerId: '34', matches: [team, club] } };
+    } };
+    const result = await loadProfilePastMatches({ client, playerId, getPlayerMatches: () => assert.fail('provider contacted') });
+    assert.deepEqual(result.matches.map(nativePlayerResultHref), [
+        `/calendar/613?tab=fixtures&match=${fixtureId}`, `/calendar/614?tab=results&match=${completedId}`,
+    ]);
+    assert.equal(profileMatchOutcome(result.matches[0], false), false);
+});
+
 test('published 4M results arrive before a slow provider and preserve verified historic rows', async () => {
     let finishArchive, reveal;
     const preview = new Promise(resolve => { reveal = resolve; });
     const archiveWait = new Promise(resolve => { finishArchive = resolve; });
     const client = { rpc(name, args) {
-        if (name === 'get_public_player_completed_matches') return Promise.resolve({ data: { playerId: '34', matches: [completed] } });
+        if (name === 'get_public_player_competition_results') return Promise.resolve({ data: { playerId: '34', matches: [completed] } });
         return archiveWait.then(() => fixture().client.rpc(name, args));
     } };
     const pending = loadProfilePastMatches({ client, playerId, rankedinId, take: 2, onPastPreview: reveal,
@@ -207,7 +222,7 @@ test('published 4M results arrive before a slow provider and preserve verified h
 test('a foreign or malformed native receipt cannot replace a compatible history source', async () => {
     for (const native of [{ playerId: '35', matches: [completed] }, { playerId: '34', matches: [completed, completed] }]) {
         const client = { rpc(name, args) {
-            if (name === 'get_public_player_completed_matches') return Promise.resolve({ data: native });
+            if (name === 'get_public_player_competition_results') return Promise.resolve({ data: native });
             return fixture().client.rpc(name, args);
         } };
         const result = await loadProfilePastMatches({ client, playerId, rankedinId, take: 2 });

@@ -10,10 +10,13 @@ export function nativePlayerFixturePath(match: PlayerMatch): string | null {
 }
 
 export function nativePlayerResultPath(match: PlayerMatch): string | null {
-  const { NativeEventId: event, NativeResultId: result } = match.Info ?? {};
+  const { NativeEventId: event, NativeResultId: result, NativeResultKind: kind, NativeResultFixtureId: fixture } = match.Info ?? {};
   // The event screen still uses a numeric Calendar ID. Keep larger IDs in the result sheet.
-  if (!event || !/^[1-9]\d*$/.test(event) || !Number.isSafeInteger(Number(event)) || !result || !fixtureUuid.test(result)) return null;
-  return `/events/${event}?tab=Results&match=${result}`;
+  if (!event || !/^[1-9]\d*$/.test(event) || !Number.isSafeInteger(Number(event))) return null;
+  if (kind && fixture && fixtureUuid.test(fixture)) {
+    return `/events/${event}?tab=${kind === 'team-league' ? 'Draws' : 'Results'}&match=${fixture}`;
+  }
+  return !kind && result && fixtureUuid.test(result) ? `/events/${event}?tab=Results&match=${result}` : null;
 }
 
 export function nativePlayerFixtureDate(match: PlayerMatch): Date | null {

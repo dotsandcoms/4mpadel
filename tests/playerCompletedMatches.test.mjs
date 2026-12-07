@@ -20,7 +20,7 @@ test('reads the exact player, event and saved match without rounding bigints or 
     sets: [], resultSummary: [0, 1] };
   const data = { playerId, matches: [match] };
   const authClient = { rpc(method, args) {
-    assert.equal(method, 'get_public_player_completed_matches');
+    assert.equal(method, 'get_public_player_competition_results');
     assert.deepEqual(args, { p_player_id: playerId });
     return Object.assign(Promise.resolve({ data }), { abortSignal(requestSignal) {
       assert.equal(requestSignal, signal);
@@ -30,6 +30,25 @@ test('reads the exact player, event and saved match without rounding bigints or 
   assert.deepEqual(await readPlayerCompletedMatches(authClient, playerId, signal), data);
   assert.deepEqual(await readPlayerCompletedMatches(client({ playerId, matches: [completed] }), playerId),
     { playerId, matches: [completed] });
+});
+
+test('reads official league games with distinct match and fixture identities and falls back to v1 on older backends', async () => {
+  const fixtureId = '00000004-0000-4000-8000-000000000002';
+  const team = { ...completed, id: `${fixtureId}:2`, fixtureId, kind: 'team-league', retired: false };
+  const club = { ...completed, id: completed.id, fixtureId: completed.id, kind: 'club-league', playedAt: null };
+  const matches = [team, club];
+  assert.deepEqual(await readPlayerCompletedMatches(client({ playerId, matches }), playerId), { playerId, matches });
+  const methods = [];
+  const legacy = { async rpc(name) {
+    methods.push(name);
+    return methods.length === 1 ? { error: { code: 'PGRST202' } } : { data: { playerId, matches: [completed] } };
+  } };
+  assert.deepEqual(await readPlayerCompletedMatches(legacy, playerId), { playerId, matches: [completed] });
+  assert.deepEqual(methods, ['get_public_player_competition_results', 'get_public_player_completed_matches']);
+  for (const invalid of [{ ...team, id: `${completed.id}:2` }, { ...team, id: `${fixtureId}:0` },
+    { ...club, fixtureId }, { ...club, kind: 'wrong' }, { ...club, kind: undefined }]) {
+    await assert.rejects(readPlayerCompletedMatches(client({ playerId, matches: [invalid] }), playerId), /Invalid 4M match result/);
+  }
 });
 
 test('separates an empty history, an unavailable RPC and a changed request', async () => {

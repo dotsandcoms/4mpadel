@@ -93,7 +93,7 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
                     if (name === 'get_public_event_competition_handovers') {
                         return {data:Object.fromEntries(args.p_provider_ids.flatMap(id => window.handovers?.[id] ? [[id,window.handovers[id]]] : []))};
                     }
-                    if (name === 'get_public_player_completed_matches') {
+                    if (name === 'get_public_player_competition_results') {
                         window.nativeReads.push([name,args]);
                         return { data: { playerId: player.player_id_text, matches: window.completedMatches } };
                     }
@@ -191,7 +191,7 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
                 ? request.respond({ contentType: 'text/html', body: '<main id="root"></main>' }) : request.abort());
             await page.goto(url);
             await page.evaluate((scenario,schedule,completed) => {
-                window.scenario = scenario; window.schedule = schedule; window.completedMatches = [completed];
+                window.scenario = scenario; window.schedule = schedule; window.completedMatches = scenario.completedResults ?? [completed];
                 window.handovers = scenario.handovers;
                 window.deferProviderMatches = scenario.deferProviderMatches;
                 if (scenario.cachedMatch) localStorage.setItem('hero_match_player@fixture.invalid', JSON.stringify({ ts:Date.now(),count:1,match:scenario.cachedMatch }));
@@ -201,7 +201,7 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
             await assertions(page);
             assert.deepEqual(errors, []);
             assert.ok((await page.evaluate(() => window.nativeReads)).every(([name,args]) =>
-                ['get_public_player_upcoming_fixtures', 'get_public_player_completed_matches'].includes(name) && args.p_player_id === exactPlayerId));
+                ['get_public_player_upcoming_fixtures', 'get_public_player_competition_results'].includes(name) && args.p_player_id === exactPlayerId));
         } catch (error) {
             if (errors.length) throw new AggregateError([error, ...errors.map(message => new Error(message))], `${mode} rendered with browser errors`);
             throw error;
@@ -248,6 +248,23 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         await wait(page, 'output', 'Opened exact draw');
         assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, resultHref);
     }));
+
+    await t.test('completed 4M league games open the exact published fixtures on a phone', () => withSurface('profile', false, async page => {
+        await wait(page, 'button', 'Past (2)');
+        await click(page, 'Past (2)');
+        await wait(page, 'main', 'Synthetic Team League Game');
+        await wait(page, 'main', 'Synthetic Club League Result');
+        const teamResult = `/calendar/613?tab=fixtures&match=${leagueId}`;
+        const clubResult = `/calendar/614?tab=results&match=${resultId}`;
+        await page.waitForSelector(selector(clubResult));
+        assert.deepEqual(await page.evaluate(() => window.providerReads), []);
+        await page.$eval(selector(teamResult), node => node.click());
+        await wait(page, 'output', 'Opened exact league');
+        assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, teamResult);
+    }, { viewportWidth: 375, completedResults: [
+        { ...completed, id: `${leagueId}:1`, kind: 'team-league', fixtureId: leagueId, eventId: '613', eventName: 'Synthetic Team League Game' },
+        { ...completed, kind: 'club-league', fixtureId: resultId, eventId: '614', eventName: 'Synthetic Club League Result' },
+    ] }));
 
     await t.test('My Rankings uses the published 4M edition and refreshes only the selected uncovered category', () => withSurface('profile', true, async page => {
         const action = 'button[aria-label="View SAPA Men-Main results"]';

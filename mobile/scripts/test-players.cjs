@@ -21,7 +21,12 @@ function nativeMatchHistory(response, current = () => missing) {
   './supabase': { supabase: {
    rpc(name, args) {
     calls.push([name, args.p_player_id]);
-    const result = Promise.resolve(name === 'get_public_player_completed_matches' ? current(args.p_player_id) : response);
+    const data = {
+     get_public_player_competition_results: () => current(args.p_player_id),
+     get_public_player_completed_matches: () => missing,
+     get_public_player_native_matches: () => response,
+    };
+    const result = Promise.resolve(data[name]());
     result.abortSignal = () => result;
     return result;
    },
@@ -49,8 +54,8 @@ test('public player profiles load 4M matches by their exact local ID with or wit
   assert.deepEqual(Array.from(retired.match.Score.Score, set => [set.Score1, set.Score2]), [[0, 2]]);
  }
  assert.deepEqual(h.calls, [
-  ['get_public_player_completed_matches', '101'], ['get_public_player_native_matches', '101'],
-  ['get_public_player_completed_matches', '102'], ['get_public_player_native_matches', '102'],
+  ['get_public_player_competition_results', '101'], ['get_public_player_completed_matches', '101'], ['get_public_player_native_matches', '101'],
+  ['get_public_player_competition_results', '102'], ['get_public_player_completed_matches', '102'], ['get_public_player_native_matches', '102'],
  ]);
  const screen = fs.readFileSync('src/app/players/[id].tsx','utf8');
  assert.match(screen, /tab === 'Matches' && <>\s*<RecentNativeMatches key=\{player\.id\} playerId=\{player\.id\}/);
@@ -67,7 +72,7 @@ test('native history handles older APIs separately from empty results or a faile
  const empty = nativeMatchHistory({ data: [] });
  assert.equal((await empty.fetchPublicPlayerNativeMatches('101')).length, 0);
  await assert.rejects(empty.fetchPublicPlayerNativeMatches('R000000102'), /Player not found/);
- assert.equal(empty.calls.length, 2);
+ assert.equal(empty.calls.length, 3);
  const failed = nativeMatchHistory({ error: { code: '42501' } });
  await assert.rejects(failed.fetchPublicPlayerNativeMatches('101'), /could not be loaded/);
 });
@@ -82,13 +87,17 @@ test('verified 4M results use the exact player side and open the published match
  };
  const h = nativeMatchHistory(null, id => ({ data: { playerId: id, matches: [result] } }));
  const [row] = await h.fetchPublicPlayerNativeMatches(playerId, new AbortController().signal);
- assert.deepEqual(h.calls, [['get_public_player_completed_matches', playerId]]);
+ assert.deepEqual(h.calls, [['get_public_player_competition_results', playerId]]);
  assert.equal(row.match.Info.NativeEventId, '612');
  assert.equal(row.match.Info.IsWinner, true);
  assert.equal(row.match.Info.Challenger.IsWinner, false);
  assert.equal(row.match.Info.NativeRetired, true);
  assert.equal(row.match.Score.IsSummary, false);
  assert.equal(fixturePresentation.nativePlayerResultPath(row.match), `/events/612?tab=Results&match=${result.id}`);
+ assert.equal(fixturePresentation.nativePlayerResultPath(completed.playerCompletedMatchRow({ ...result,
+  kind: 'team-league', fixtureId: result.id, id: `${result.id}:1` })), `/events/612?tab=Draws&match=${result.id}`);
+ assert.equal(fixturePresentation.nativePlayerResultPath(completed.playerCompletedMatchRow({ ...result,
+  kind: 'club-league', fixtureId: result.id })), `/events/612?tab=Results&match=${result.id}`);
  assert.equal(fixturePresentation.nativePlayerResultPath(completed.playerCompletedMatchRow({ ...result, eventId: '9007199254740993' })), null);
 });
 
@@ -100,7 +109,7 @@ test('a hidden, mismatched or cancelled public result does not read the older fe
  const controller = new AbortController();
  const stale = nativeMatchHistory(null, () => { controller.abort(); return missing; });
  assert.equal(await stale.fetchPublicPlayerNativeMatches('101', controller.signal), null);
- for (const check of [hidden, wrong, stale]) assert.deepEqual(check.calls, [['get_public_player_completed_matches', '101']]);
+ for (const check of [hidden, wrong, stale]) assert.deepEqual(check.calls, [['get_public_player_competition_results', '101']]);
 });
 
 test('My Profile shows the signed-in player’s 4M result while the legacy activity request is pending', async () => {
@@ -155,7 +164,7 @@ test('My Profile shows the signed-in player’s 4M result while the legacy activ
   await act(async () => { rendered = create(React.createElement(Screen)); });
   await act(async () => rendered.root.find(node => typeof node.props.onLayout === 'function').props.onLayout({ nativeEvent: { layout: { height: 400 } } }));
   const agenda = rendered.root.findByType('ProfileSectionPager');
-  assert.deepEqual(calls, [['get_public_player_completed_matches', profile.player_id_text]]);
+  assert.deepEqual(calls, [['get_public_player_competition_results', profile.player_id_text]]);
   assert.equal(agenda.props.completedMatches[0].Info.NativeResultId, result.id);
   assert.equal(agenda.props.completedMatches[0].Info.IsWinner, false);
   signedIn = false;
