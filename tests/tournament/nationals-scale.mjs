@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { canReviewNativeRanking, planNativeRankingAwards } from '../fixtures/nativeRankingAwardPlanning.mjs';
 import { divisionEntries, generateDivisionDraw } from '../../src/pages/admin-preview/tournament/utils/tournament/draws.js';
 import { generateTournamentSchedule } from '../../src/pages/admin-preview/tournament/utils/tournament/scheduling.js';
 import { resolveDrawRoutes } from '../../src/utils/drawBackplates.js';
 import { pricePlacement } from '../../src/utils/matchResult.js';
 import { deriveKnockoutPlacementProposals } from '../../src/utils/nativeDrawPlacements.js';
-import { rehearsalPlayDays, rehearsalRoster } from '../../scripts/tournament-rehearsal-fixture.mjs';
+import { rehearsalRoster, tournamentRehearsalFixture } from '../../scripts/tournament-rehearsal-fixture.mjs';
 
 const majorPoints = [
     ['winner', 2600], ['finalist', 1560], ['semifinal', 936], ['quarterfinal_5_8', 468],
@@ -17,6 +18,7 @@ const eventId = 9981;
 const uuid = n => '98100000-0000-4000-8000-' + String(n).padStart(12, '0');
 const date = '2035-09-07';
 const awardedAt = '2035-09-11T19:00:00.000Z';
+const outcomeReport = readFileSync(new URL('../../scripts/check-tournament-rehearsal-outcome.sql', import.meta.url), 'utf8');
 const literal = value => "'" + String(typeof value === 'object' ? JSON.stringify(value) : value).replaceAll("'", "''") + "'";
 
 function rehearseResults(draft) {
@@ -36,12 +38,14 @@ function rehearseResults(draft) {
 }
 
 export function nationalsScaleSql() {
-    const event = { id: eventId, event_name: 'Nationals-scale synthetic test', start_date: date, end_date: '2035-09-10', is_manual: true };
+    const fixture = tournamentRehearsalFixture('local-sql', date);
+    const event = { id: eventId, ...fixture.event };
     const rosterInputs = rehearsalRoster(index => {
         const id = 98000 + index;
-        return { id, name: 'Synthetic player ' + id, email: `${id}@example.test`, license_type: 'full', points: 1500 - index };
+        const { name, email, seedPoints } = fixture.players[index];
+        return { id, name, email, license_type: 'full', points: seedPoints };
     });
-    const data = { event, divisions: [], draws: [], registrations: [], players: rosterInputs.players, entries: [], matches: [], playDays: rehearsalPlayDays(date) };
+    const data = { event, divisions: [], draws: [], registrations: [], players: rosterInputs.players, entries: [], matches: [], playDays: fixture.playDays };
     let nextId = 100;
     let seed = 2026;
     const random = () => {
@@ -57,7 +61,7 @@ export function nationalsScaleSql() {
                 data.registrations.push({
                     id: uuid(nextId++), event_id: eventId, division_id: division.id,
                     full_name: pair[side].name, email: pair[side].email, partner_name: pair[1 - side].name,
-                    partner_email: pair[1 - side].email, payment_status: 'paid', status: 'registered',
+                    partner_email: pair[1 - side].email, payment_status: 'paid', status: 'registered', is_test: true,
                 });
             }
         }
@@ -107,10 +111,10 @@ export function nationalsScaleSql() {
         const values = rows.map(row => '(' + fields.map(field => literal(row[field])).join(',') + ')').join(',\n');
         sql.push(`INSERT INTO ${table}(${fields.join(',')}) VALUES\n${values};`);
     };
-    insert('calendar', [event], ['id', 'event_name', 'start_date', 'end_date', 'is_manual']);
+    insert('calendar', [event], ['id', 'slug', 'event_name', 'start_date', 'end_date', 'venue', 'is_manual', 'allow_payments']);
     insert('tournament_divisions', data.divisions, ['id', 'event_id', 'name', 'gender']);
     insert('players', data.players, ['id', 'name', 'email', 'license_type', 'points']);
-    insert('event_registrations', data.registrations, ['id', 'event_id', 'division_id', 'full_name', 'email', 'partner_name', 'partner_email', 'payment_status', 'status']);
+    insert('event_registrations', data.registrations, ['id', 'event_id', 'division_id', 'full_name', 'email', 'partner_name', 'partner_email', 'payment_status', 'status', 'is_test']);
     insert('annual_licenses', data.players.map(player => ({ player_id: player.id, season_year: 2035, valid_from: '2035-01-01' })), ['player_id', 'season_year', 'valid_from']);
     insert('event_play_days', data.playDays.map(day => ({ ...day, event_id: eventId })), ['event_id', 'play_date', 'start_time', 'end_time', 'courts_count', 'minimum_break_minutes', 'match_duration_minutes', 'is_active']);
     insert('draws', data.draws.map(draw => ({ ...draw, status: 'draft' })), ['id', 'event_id', 'division_id', 'draw_kind', 'format', 'status']);
@@ -493,5 +497,40 @@ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'Nationals-scale rehearsal passed: 201 registrations, 101 pairs, 4 finalised divisions, ${Object.keys(assignments).length} bookings, ${matchesScored} scored matches, 94 Major awards, 94 ranked players and 94 breakdowns published together from the award ledger' AS result;`);
+    sql.push(`\\set rehearsal_event_id ${eventId}
+\\set rehearsal_slug ${event.slug}
+CREATE TEMP TABLE rehearsal_outcome AS ${outcomeReport}
+DO $$ DECLARE failed text; BEGIN
+  SELECT string_agg(check_name || ' (' || observed || ' of ' || expected || ')', ', ') INTO failed
+  FROM pg_temp.rehearsal_outcome WHERE NOT passed;
+  IF failed IS NOT NULL OR (SELECT count(*) FROM pg_temp.rehearsal_outcome WHERE stored_outcome_passed) <> 22 THEN
+    RAISE EXCEPTION 'The stored Nationals report did not match the fixture: %', failed;
+  END IF;
+END $$;
+SAVEPOINT rehearsal_evidence_drift;
+UPDATE event_registrations SET is_test = false WHERE id = '${openingRegistration.id}';
+UPDATE tournament_schedules SET published_assignments = jsonb_set(published_assignments,
+  ARRAY['${firstBooked}', 'scheduled_start'], '"invalid time"') WHERE event_id = ${eventId};
+UPDATE draw_match_sets SET entry_one_games = entry_one_games + 1 WHERE match_id = '${firstBooked}' AND set_number = 1;
+UPDATE private.native_ranking_breakdown_rows SET counted = false
+  WHERE event_id = ${eventId} AND player_id = ${award.rows[0].player_id};
+CREATE TEMP TABLE rehearsal_drift AS ${outcomeReport}
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_temp.rehearsal_drift WHERE stored_outcome_passed)
+    OR (SELECT count(*) FROM pg_temp.rehearsal_drift WHERE NOT passed AND check_name IN (
+      'Unexpected registrations','Scored matches matching their published booking','Current division finalisations',
+      'Awards in the current 4M standings and player breakdowns')) <> 4 THEN
+    RAISE EXCEPTION 'The stored Nationals report missed altered rehearsal evidence';
+  END IF;
+END $$;
+ROLLBACK TO SAVEPOINT rehearsal_evidence_drift;
+\\set rehearsal_slug nationals-rehearsal-another-run-${date}
+CREATE TEMP TABLE rehearsal_wrong_identity AS ${outcomeReport}
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_temp.rehearsal_wrong_identity WHERE stored_outcome_passed OR observed <> 0) THEN
+    RAISE EXCEPTION 'The stored Nationals report exposed another fixture when its exact slug did not match';
+  END IF;
+END $$;
+SELECT 'Stored Nationals rehearsal outcome report and negative controls passed' AS result;`);
     return sql.join('\n');
 }

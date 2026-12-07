@@ -64,7 +64,8 @@ RESET ROLE;
 ALTER TABLE public.calendar ADD COLUMN rankedin_id text,ADD COLUMN is_league boolean,
   ADD COLUMN registration_access text,ADD COLUMN sanction_status text,
   ADD COLUMN rankedin_url text,ADD COLUMN cancelled_at timestamptz,ADD COLUMN is_quick_event boolean,
-  ADD COLUMN is_weekly boolean,ADD COLUMN sapa_status text;
+  ADD COLUMN is_weekly boolean,ADD COLUMN sapa_status text,ADD COLUMN allow_payments boolean;
+ALTER TABLE public.event_registrations ADD COLUMN is_test boolean;
 CREATE TABLE private.native_team_leagues(event_id bigint PRIMARY KEY,state text,teams jsonb,pools jsonb);
 CREATE FUNCTION public.get_public_native_team_league_with_pools(bigint) RETURNS jsonb
 LANGUAGE sql STABLE AS $$ SELECT NULL::jsonb $$;

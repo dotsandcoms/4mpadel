@@ -55,3 +55,15 @@ The generator writes JSON to standard output. The run name and date namespace th
 The local reference has 101 pairs, 113 booked and scored matches, four completed divisions and 94 test awards in Men's Advanced. The test selects the `r32_17` rule for 15 placements that need a decision. Apply that selection only to the fictional exercise. For ranking edition review, choose an edition date on or after the fictional event's last playing day and within its rolling 12-month window. Use the isolated project's synthetic rankings because publishing an edition replaces the current standings for that category.
 
 Set `VITE_ADMIN_REHEARSAL_PUBLIC_ORIGIN` for the isolated Admin build once the rehearsal public website uses the same staging project. Supply its HTTPS origin only. Until a rehearsal website is configured, the public event and draw controls stay hidden.
+
+## Verify the stored rehearsal outcome
+
+After completing the rehearsal and making its fictional award sheet publicly readable in the isolated project, run the [read-only outcome report](../../scripts/check-tournament-rehearsal-outcome.sql). Connect to the isolated project as its database operator and use the run's actual Calendar ID and generated slug.
+
+```sh
+PGOPTIONS='-c default_transaction_read_only=on' psql -X -v ON_ERROR_STOP=1 \
+  -v rehearsal_event_id=123 -v rehearsal_slug=nationals-rehearsal-stage-trial-2027-01-04 \
+  -f scripts/check-tournament-rehearsal-outcome.sql
+```
+
+Save the report with the app and web test evidence. `stored_outcome_passed` is true when the exact fictional roster, native seeding, published bookings, completed scores, current finalisations, Major award ledger and ranking publication all match the reference. The report compares stored evidence and public points-sheet counts. Exercise organiser and scorer access, signed-out browser visibility and handset readback separately during acceptance.
