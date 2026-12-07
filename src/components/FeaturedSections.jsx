@@ -1432,7 +1432,7 @@ const FeaturedTournamentHero = ({ events = [], session = null }) => {
 };
 
 const FeaturedSections = ({ session = null }) => {
-    const { getRecentTournaments, getTournamentStandings, getTournamentWinners } = useRankedin();
+    const { getTournamentStandings, getTournamentWinners } = useRankedin();
     const [liveTournaments, setLiveTournaments] = useState([]);
     const [featuredTournaments, setFeaturedTournaments] = useState([]);
     const [liveFeaturedTournaments, setLiveFeaturedTournaments] = useState([]);
@@ -1451,7 +1451,7 @@ const FeaturedSections = ({ session = null }) => {
         const fetchTours = async () => {
             try {
                 // First try to fetch results marked as featured_result in our calendar table
-                const { data: featuredResults, error } = await supabase
+                const { data: featuredResults, error: featuredError } = await supabase
                     .from('calendar')
                     .select('*, registered_players, start_date, end_date')
                     .or('featured_result.eq.true,show_in_recent_results.eq.true')
@@ -1461,7 +1461,7 @@ const FeaturedSections = ({ session = null }) => {
                     .limit(10);
 
                 // Include eligible past events, then check official standings before displaying them.
-                const { data: autoTierResults } = await supabase
+                const { data: autoTierResults, error: autoTierError } = await supabase
                     .from('calendar')
                     .select('*, registered_players, start_date, end_date')
                     .in('sapa_status', RECENT_RESULTS_AUTO_TIERS)
@@ -1469,6 +1469,8 @@ const FeaturedSections = ({ session = null }) => {
                     .neq('is_visible', false)
                     .order('start_date', { ascending: false })
                     .limit(30);
+
+                if (featuredError && autoTierError) throw featuredError;
 
                 const byId = new Map();
                 (featuredResults || []).forEach((t) => byId.set(t.id, t));
@@ -1482,34 +1484,25 @@ const FeaturedSections = ({ session = null }) => {
                     .sort((a, b) => new Date(b.start_date) - new Date(a.start_date))
                     .slice(0, 10);
 
-                if (mergedResults.length > 0 && !error) {
-                    const publishedResults = await loadRecentWinnerSources(supabase, mergedResults,
-                        { getTournamentStandings, getTournamentWinners });
+                const publishedResults = await loadRecentWinnerSources(supabase, mergedResults,
+                    { getTournamentStandings, getTournamentWinners });
 
-                    // Map calendar events to the format expected by TournamentCard for results
-                    const mappedResults = publishedResults.map(({ event: t, href, winnerName }) => ({
-                        eventId: t.id,
-                        eventName: t.event_name,
-                        city: t.city,
-                        date: formatTournamentDate(t.start_date, t.end_date),
-                        start_date: t.start_date,
-                        customLink: href,
-                        sapaStatus: t.sapa_status,
-                        registeredPlayers: t.registered_players,
-                        venue: t.venue || t.clubName,
-                        organiserName: t.organiser_name,
-                        winnerName,
-                    }));
-                    setLiveTournaments(mappedResults);
-                } else {
-                    // Fallback to RankedIn API for recent results
-                    const data = await getRecentTournaments(10);
-                    setLiveTournaments(data);
-                }
+                const mappedResults = publishedResults.map(({ event: t, href, winnerName }) => ({
+                    eventId: t.id,
+                    eventName: t.event_name,
+                    city: t.city,
+                    date: formatTournamentDate(t.start_date, t.end_date),
+                    start_date: t.start_date,
+                    customLink: href,
+                    sapaStatus: t.sapa_status,
+                    registeredPlayers: t.registered_players,
+                    venue: t.venue || t.clubName,
+                    organiserName: t.organiser_name,
+                    winnerName,
+                }));
+                setLiveTournaments(mappedResults);
             } catch (err) {
                 console.error("Error fetching tournament results:", err);
-                const data = await getRecentTournaments(10);
-                setLiveTournaments(data);
             }
         };
         fetchTours();
@@ -1628,7 +1621,7 @@ const FeaturedSections = ({ session = null }) => {
         };
 
         fetchLiveFeatured();
-    }, [getRecentTournaments, getTournamentStandings, getTournamentWinners]);
+    }, [getTournamentStandings, getTournamentWinners]);
 
     const loggedOutCta = !session ? (
         <section className="relative border-t border-white/5 bg-[#000000] pt-3 pb-4 lg:pt-4 lg:pb-4">

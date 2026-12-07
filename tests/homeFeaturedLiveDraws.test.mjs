@@ -7,7 +7,7 @@ const exactId = '9007199254740993';
 const event = (id, name, fields = {}) => ({ id, event_name: name, is_manual: true,
     is_visible: true, sanction_status: 'approved', registration_access: 'public', ...fields });
 
-test('home Featured Live uses competition publication for single events and the grid', async t => {
+test('home featured competitions use the 4M Calendar and verified publication', async t => {
     const bundle = await build({ stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
         import { createRoot } from 'react-dom/client';
         import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -26,7 +26,11 @@ test('home Featured Live uses competition publication for single events and the 
             if (path.endsWith('CommunityCtaBanner')) return { contents: 'export default () => null;' };
             if (path.endsWith('useRankedin')) return { contents: `
                 const empty = async () => [];
-                const provider = { getRecentTournaments: empty, getTournamentStandings: empty, getTournamentWinners: empty,
+                const provider = { getTournamentStandings: empty, getTournamentWinners: empty,
+                    async getRecentTournaments() {
+                        window.recentProviderReads++;
+                        return [{ eventId: 9999, eventName: 'Unlisted provider tournament' }];
+                    },
                     async getTournamentClasses(id) {
                         window.providerReads.push(String(id));
                         return [{ IsPublished: true, TournamentDraws: [{}] }];
@@ -38,17 +42,29 @@ test('home Featured Live uses competition publication for single events and the 
                 window.drawReads = [];
                 window.providerReads = [];
                 window.archiveReads = [];
+                window.recentProviderReads = 0;
+                window.recentCalendarReads = 0;
                 export const supabase = {
                     from(table) {
                         const equal = new Map();
                         let columns = '';
                         let statuses = [];
+                        let recent = false;
                         return {
                             select(value) { columns = value; return this; },
                             eq(column, value) { equal.set(column, value); return this; },
-                            in(column, values) { if (column === 'status') statuses = values; return this; },
-                            or() { return this; }, neq() { return this; }, gte() { return this; }, order() { return this; }, limit() { return this; },
+                            in(column, values) {
+                                if (column === 'status') statuses = values;
+                                if (table === 'calendar' && column === 'sapa_status') recent = true;
+                                return this;
+                            },
+                            or(value) { if (value.includes('featured_result')) recent = true; return this; },
+                            neq() { return this; }, gte() { return this; }, order() { return this; }, limit() { return this; },
                             then(resolve) {
+                                if (table === 'calendar' && recent) {
+                                    window.recentCalendarReads++;
+                                    if (window.fixture.calendarUnavailable) return Promise.resolve({ error: { message: 'Calendar unavailable' } }).then(resolve);
+                                }
                                 let data = [];
                                 if (table === 'calendar' && equal.get('featured_live') === true) {
                                     data = window.fixture.events.map(({ event_id_text, ...event }) =>
@@ -126,4 +142,14 @@ test('home Featured Live uses competition publication for single events and the 
         await page.keyboard.press('Enter');
         await page.waitForFunction(() => document.querySelector('#location').textContent === '/native-draws/native-open?tab=results');
     }));
+
+    for (const calendarUnavailable of [false, true]) {
+        await t.test(`recent results never use an unscoped provider list when the Calendar is ${calendarUnavailable ? 'unavailable' : 'empty'}`, () => withFixture({
+            events: [], draws: [], calendarUnavailable,
+        }, async page => {
+            await page.waitForFunction(() => window.recentCalendarReads === 2, { polling: 50 });
+            assert.equal(await page.evaluate(() => window.recentProviderReads), 0);
+            assert.doesNotMatch(await page.$eval('body', node => node.textContent), /Unlisted provider tournament/);
+        }));
+    }
 });
