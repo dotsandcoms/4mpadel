@@ -1,7 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {supabase} from '../../supabaseClient';
 import SearchableDropdown from '../../components/SearchableDropdown';
-import {currentLicenseYear,licenseStartDate,licenseLabel,licenseDate,licenseTimestamp,licenseMoney,licenseSource,readLicenseRpc,loadLicenseOptions,listLicenseArgs,fullLicensePrice,licenseReviewPayload,exportLicenseRegister,licenseCsvCell,writeLicenseReview} from './licenseData';
+import SapaLicenseReconciliation from '../../components/admin/SapaLicenseReconciliation';
+import '../../components/admin/license-dashboard.css';
+import {currentLicenseYear,licenseStartDate,licenseLabel,licenseDate,licenseTimestamp,licenseMoney,licenseSource,readLicenseRpc,loadLicenseOptions,listLicenseArgs,fullLicensePrice,licenseReviewPayload,exportLicenseRegister,licenseCsvCell,writeLicenseReview,recordSapaLicensePayment} from './licenseData';
 import { coverageStatus, groupLicensePayments } from '../../utils/licenseReporting';
 import { hasTenantMembership } from '../../../supabase/functions/_shared/admin-finance-access.mjs';
 import { LicenceFederationExport, LicenceSalesOverview } from './PreviewLicenceSales';
@@ -99,6 +101,14 @@ function LicenseWorkspaceContent({session,permissions,scopeId='all',client=supab
   const [showExport,setShowExport]=useState(false),[notice,setNotice]=useState('');
   const userId=session?.user?.id,context=JSON.stringify([userId,scopeId,permissions]),identity=useRef({});
   const read=React.useCallback((name,args,signal)=>readLicenseRpc(client,{user:{id:userId}},scopeId,name,args,signal),[client,userId,scopeId]);
+  const sapaRpc = React.useCallback((name, args) => {
+    const signal = identity.current.signal;
+    if (name === 'sapa_license_reconciliation') return read(name, args, signal);
+    if (name === 'record_sapa_license_payment') {
+      return recordSapaLicensePayment(client, { user: { id: userId } }, scopeId, args, signal);
+    }
+    throw Error('Unknown SAPA reconciliation action.');
+  }, [client, read, scopeId, userId]);
   useEffect(()=>{const controller=new AbortController();const token={signal:controller.signal};identity.current=token;setOptions(null);setPlayer(null);setFound([]);setState({loading:true});loadLicenseOptions(client,{user:{id:userId}},scopeId,controller.signal).then(data=>{if(!controller.signal.aborted)setOptions(data);}).catch(e=>{if(!controller.signal.aborted)setState({error:e.message});});return()=>{controller.abort();identity.current={};};},[client,userId,scopeId,context,refreshRevision,retry]);
   useEffect(()=>{if(!options)return;let live=true;setState({loading:true});const timer=setTimeout(()=>read('manage_license',listLicenseArgs(filters)).then(result=>{if(live)setState({result});}).catch(e=>{if(live)setState({error:e.message});}),200);return()=>{live=false;clearTimeout(timer);};},[read,options,filters]);
   useEffect(()=>{setPlayer(null);if(!playerId||!options)return;let live=true;read('get_player_licenses',{p_player_id:Number(playerId)}).then(data=>{if(live)setPlayer(data?{...data,player_id:Number(playerId)}:{error:'Player not found.'});}).catch(e=>{if(live)setPlayer({error:e.message});});return()=>{live=false;};},[playerId,read,options]);
@@ -129,8 +139,8 @@ function LicenseWorkspaceContent({session,permissions,scopeId='all',client=supab
     {showExport&&options&&<LicenceFederationExport read={read} year={salesYear} seasons={options.seasons} isCurrent={()=>identity.current===exportToken} onClose={()=>setShowExport(false)}/>}
     {state.error&&<p role="alert">{state.error} <button className="ap-secondary" onClick={()=>setRetry(n=>n+1)}>Retry authorised load</button></p>}
     {!options?<p role="status">{state.error?'Licence data unavailable.':'Loading authorised licence records…'}</p>:playerId?player?.error?<p role="alert">{player.error}<button className="ap-secondary" onClick={()=>setPlayerId(null)}>All licences</button></p>:player?<PlayerPanel key={`${context}-${playerId}-${refreshRevision}`} data={player} options={options} onBack={()=>setPlayerId(null)} onConfirm={saveReview}/>:<p role="status">Loading player licences…</p>:<>
-    <nav className="lw-tabs" aria-label="Licence management">{[['overview','Overview'],['register','Register'],['sales','Temporary sales history'],['settings','Sales and prices']].map(([id,label])=><button key={id} aria-current={tab===id?'page':undefined} onClick={()=>setTab(id)}>{label}</button>)}</nav>
-    {tab==='overview'?<LicenceSalesOverview key={retry} read={read} years={salesYears} year={salesYear} onYearChange={setSalesYear} onRegister={applyCohort} onTemporary={()=>setTab('sales')} download={download}/>:tab==='settings'?<Settings key={`${context}-${refreshRevision}-${retry}`} options={options} onConfirm={saveReview}/>:tab==='sales'?<Sales read={read}/>:<><div className="lw-counts"><div><small>{filters.year||'All years'} licences</small><strong>{result?.total??'—'}</strong></div>{['active','upcoming','expired','revoked'].map(s=><div key={s}><small>{s}</small><strong>{result?.counts?.[s]??'—'}</strong></div>)}</div>
+    <nav className="lw-tabs" aria-label="Licence management">{[['overview','Overview'],['register','Register'],['sapa','SAPA reconciliation'],['sales','Temporary sales history'],['settings','Sales and prices']].map(([id,label])=><button key={id} aria-current={tab===id?'page':undefined} onClick={()=>setTab(id)}>{label}</button>)}</nav>
+    {tab==='sapa'?<div className="license-workspace lw-sapa"><SapaLicenseReconciliation rpc={sapaRpc}/></div>:tab==='overview'?<LicenceSalesOverview key={retry} read={read} years={salesYears} year={salesYear} onYearChange={setSalesYear} onRegister={applyCohort} onTemporary={()=>setTab('sales')} download={download}/>:tab==='settings'?<Settings key={`${context}-${refreshRevision}-${retry}`} options={options} onConfirm={saveReview}/>:tab==='sales'?<Sales read={read}/>:<><div className="lw-counts"><div><small>{filters.year||'All years'} licences</small><strong>{result?.total??'—'}</strong></div>{['active','upcoming','expired','revoked'].map(s=><div key={s}><small>{s}</small><strong>{result?.counts?.[s]??'—'}</strong></div>)}</div>
     <div className="lw-sales-cards" aria-label="Current licence breakdown">{[
       ['total','Current licences',''],['full','Full licences','full'],['temporary','Temporary licences','temporary'],['renewals','Renewed Full','renewal'],
     ].map(([key,label,type])=><button type="button" key={key} className="ap-secondary" onClick={()=>applyCohort({ type, status:'current' })}><span>{label}</span><strong>{result?.current_counts?.[key]??'—'}</strong></button>)}</div>

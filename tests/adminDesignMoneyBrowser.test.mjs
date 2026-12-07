@@ -21,6 +21,7 @@ const licence = { id:'fixture-licence', player_id:5, name:player.name, email:pla
 const request = {id:'existing-payout',event_id:14,event_name:event.event_name,amount:200,last_four:'0155',status:'pending',created_at:'2026-08-05T10:00:00Z'};
 let banking = { saved:true, bank_name:'Fixture Bank', last_four:'0155', version:'account-version' }, requests = fb.mode === 'payout-admin' ? [request] : [];
 const platform = fb.permissions.role === 'super_admin';
+let sapaPayment;
 const tables = { calendar:[event,other], players:[player], payments:[pay], payment_refunds:[], license_seasons:[season],
     commerce_config:[{id:'default',temp_license_price:120,temp_license_enabled:true}], organisations:[{id:'our-org',name:'Our organisation',status:'approved'}] };
 function select(table) {
@@ -52,6 +53,19 @@ export const supabase = {
         counters.push([name,args]);
         if(name==='can_manage_licenses' || name==='is_organisation_admin' || name==='is_super_admin') return {data:true};
         if(name==='get_player_licenses') return {data:{...player,licenses:[licence],payments:[],history:[]}};
+        if(name==='sapa_license_reconciliation')return {data:{
+            year:2026,through:'2026-12-07',rate_cents:20000,payments:sapaPayment?[sapaPayment]:[],
+            months:[{
+                month:'2026-11-01',new_full:43,renewals:21,total:64,refunded:0,
+                due_cents:1280000,paid_cents:sapaPayment?1280000:0,balance_cents:sapaPayment?0:1280000,
+                license_years:[{license_year:2027,new_full:43,renewals:21}],
+            }],
+        }};
+        if(name==='record_sapa_license_payment'){
+            sapaPayment={id:args.p_id,paid_on:args.p_paid_on,amount_cents:args.p_amount_cents,
+                bank_reference:args.p_reference,allocations:args.p_allocations};
+            return {data:args.p_id};
+        }
         if(name==='license_sales_overview') return {data:{series:[],total_sold:1,new_full:1,license_years:[{license_year:2026,total_sold:1,new_full:1,ends_on:'2026-12-31',purchase_years:[]}]}};
         if(name==='manage_license'){
             if(args.p_action==='list')return {data:{rows:[licence],total:1,counts:{},current_counts:{full:1,total:1},reviews:[]}};
@@ -182,6 +196,31 @@ test('licence player and settings flows only save after their review confirmatio
         await click(page,'Review 2026 settings');await click(page,'Back to editing');await click(page,'Review 2026 settings');await click(page,'Confirm and save');
         await includesText(page,'Licence changes saved.');
         assert.ok((await calls(page)).some(([name,args])=>name==='manage_license'&&args.p_action==='save_season'));
+    });
+});
+
+test('SAPA reconciliation verifies the live workspace grant before reading or recording a payment', async () => {
+    await withPage('licences',platform,'all',async page=>{
+        await click(page,'SAPA reconciliation');
+        await includesText(page,'November 2026');
+        await click(page,'due','.lw-sapa button');
+        await input(page,'.lw-sapa input[type="date"]','2026-11-30');
+        await input(page,'.lw-sapa input:not([type])','Fixture EFT');
+        await click(page,'Save payment');
+        await includesText(page,'SAPA payment saved.');
+        await includesText(page,'Reconciled');
+        await includesText(page,'Fixture EFT');
+        const io = await calls(page);
+        for (const name of ['sapa_license_reconciliation','record_sapa_license_payment']) {
+            const index = io.findIndex(([rpc])=>rpc===name);
+            assert.equal(io[index-1][0],'can_manage_licenses');
+        }
+        assert.deepEqual(io.find(([rpc])=>rpc==='record_sapa_license_payment')[1].p_allocations,
+            [{purchase_month:'2026-11-01',amount_cents:1280000}]);
+    });
+    await withPage('licences',owner,'org:our-org',async page=>{
+        await includesText(page,'Platform Licences access is required.');
+        assert.deepEqual(await calls(page),[]);
     });
 });
 

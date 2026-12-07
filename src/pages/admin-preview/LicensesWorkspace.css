@@ -4,3 +4,74 @@
 .lw-sales-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
 .lw-sales-cards button{display:flex;flex-direction:column;gap:6px;align-items:flex-start;text-align:left;padding:14px}
 .lw-sales-cards strong{font-size:22px}
+
+.lw-root .lw-sapa {
+  --license-surface: #fff;
+  --license-border: #d2d8cd;
+  --license-muted: #586352;
+  color: var(--ap-text, #202720);
+}
+
+.lw-root .lw-sapa :is(.license-purchase-heading p, .license-field, .license-empty, .license-loading, .license-table-note) {
+  color: var(--license-muted);
+}
+
+.lw-root .lw-sapa .license-input {
+  color: inherit;
+  background: #fff;
+  border-color: #b9c1b5;
+  color-scheme: light;
+}
+
+.lw-root .lw-sapa :is(.license-button-secondary, .license-icon-button) {
+  background: #fff;
+  color: inherit;
+  border-color: #b9c1b5;
+}
+
+.lw-root .lw-sapa :is(.license-button-secondary, .license-icon-button):hover:not(:disabled) {
+  background: #f5f7ef;
+}
+
+.lw-root .lw-sapa .license-button-primary {
+  color: #fff;
+  background: #344b26;
+  border-color: #344b26;
+}
+
+.lw-root .lw-sapa .license-button-primary:hover:not(:disabled) {
+  background: #405c30;
+}
+
+.lw-root .lw-sapa .license-text-button {
+  color: #405c30;
+}
+
+.lw-root .lw-sapa .license-text-button:hover {
+  text-decoration: underline;
+}
+
+.lw-root .lw-sapa .license-table th {
+  background: #edf0e9;
+  color: var(--license-muted);
+  border-color: var(--license-border);
+}
+
+.lw-root .lw-sapa .license-table td {
+  color: inherit;
+  border-color: var(--license-border);
+  vertical-align: middle;
+}
+
+.lw-root .lw-sapa .license-table-note {
+  border-color: var(--license-border);
+}
+
+.lw-root .lw-sapa .license-table summary {
+  padding: 0;
+  font-weight: inherit;
+}
+
+.lw-root .lw-sapa :is(.text-amber-200, .license-error) {
+  color: #78491e;
+}
