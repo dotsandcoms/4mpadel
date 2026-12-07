@@ -151,7 +151,7 @@
   line-height: 1.4;
   transition: border-color .15s ease, box-shadow .15s ease;
 }
-.ap-root :is(select, .ap-select-trigger):not([multiple]):not([size]) {
+.ap-root select:not([multiple]):not([size]) {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 38px;
@@ -172,7 +172,7 @@
 .ap-root .ax-search input:focus-visible { outline: none; }
 .ap-root .ax-label { gap: 8px; font-size: 13px; font-weight: 550; }
 @media (forced-colors: active) {
-  .ap-root :is(select, .ap-select-trigger):not([multiple]):not([size]) { appearance: auto; -webkit-appearance: auto; background-image: none; }
+  .ap-root select:not([multiple]):not([size]) { appearance: auto; -webkit-appearance: auto; background-image: none; }
 }
 .ap-player-payment-actions {
   display: flex;

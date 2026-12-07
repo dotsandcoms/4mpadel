@@ -2375,10 +2375,34 @@ test('native team league deep link opens the organiser’s hidden draft and reje
     }
 });
 
-test('the Bronze switch updates the original event list', async () => {
+test('the Bronze switch updates the event list and the status filter keeps its chevron aligned', async () => {
     const dashboard = await open('dashboard');
     try {
         await dashboard.waitForFunction(() => document.body.textContent.includes('Silver Open'), { polling: 50 });
+        await dashboard.$eval('#root', root => {
+            root.classList.add('ap-root');
+            root.style.display = 'block';
+        });
+        const filter = 'button[aria-label="Event status"]';
+        for (const width of [1280, 375]) {
+            await dashboard.setViewport({ width, height: 844 });
+            const layout = await dashboard.$eval(filter, button => {
+                const title = button.firstElementChild;
+                const label = title.getBoundingClientRect();
+                const icon = button.querySelector('svg.ap-select-chevron').getBoundingClientRect();
+                const control = button.getBoundingClientRect();
+                return { text: title.textContent, labelRight: label.right, iconLeft: icon.left,
+                    rightInset: control.right - icon.right, centreOffset: (icon.top + icon.bottom - label.top - label.bottom) / 2 };
+            });
+            assert.equal(layout.text, 'Upcoming');
+            assert.ok(Math.abs(layout.centreOffset) <= 1, `${width}px viewport keeps the arrow centred with the label`);
+            assert.ok(layout.iconLeft >= layout.labelRight && layout.rightInset >= 6 && layout.rightInset <= 16, JSON.stringify({ width, ...layout }));
+        }
+        await dashboard.focus(filter);
+        await dashboard.keyboard.press('Enter');
+        await dashboard.waitForSelector('input[aria-label="Search Event status"]', { visible: true });
+        await dashboard.keyboard.press('Escape');
+        await dashboard.waitForFunction(selector => document.activeElement.matches(selector), {}, filter);
         assert.equal(await dashboard.evaluate(() => document.body.textContent.includes('Bronze Open')), false);
         await dashboard.$eval('[role=switch]', button => button.click());
         await dashboard.waitForFunction(() => document.body.textContent.includes('Bronze Open'), { polling: 50 });

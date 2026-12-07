@@ -1,4 +1,5 @@
 import React, { forwardRef, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import './SearchableDropdown.css';
 
 // Keep the real select as the form/validation/event authority. Unsupported
@@ -98,7 +99,7 @@ function SingleDropdown({ children, className = '', style, nativeRef, onChange, 
   return <span className="ap-searchable-select" ref={wrapper} hidden={props.hidden}>
     <select {...props} ref={setNative} className="ap-select-native" tabIndex={-1} aria-hidden="true" onChange={event => { setSelected(event.target.value); setValidation(''); onChange?.(event); }} onFocus={() => trigger.current?.focus()} onInvalid={event => { onInvalid?.(event); event.preventDefault(); setValidation(event.currentTarget.validationMessage); trigger.current?.focus(); }}>{children}</select>
     <button ref={trigger} type="button" className={`ap-select-trigger ${className}`} style={style} disabled={props.disabled} tabIndex={props.tabIndex} title={props.title} onFocus={onFocus} onBlur={onBlur} aria-label={name} aria-labelledby={props['aria-labelledby']} aria-describedby={[props['aria-describedby'], validation ? errorId : ''].filter(Boolean).join(' ') || undefined} aria-invalid={validation ? true : props['aria-invalid']} aria-required={props.required || undefined} aria-haspopup="listbox" aria-expanded={open} aria-controls={listId} onClick={event => { onClick?.(event); if (event.defaultPrevented) return; event.preventDefault(); open ? close() : show(false); }} onKeyDown={event => { onKeyDown?.(event); if (event.defaultPrevented) return; if (['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); show(event.key === 'ArrowUp'); } }}>
-      <span>{chosen?.label || props.placeholder || 'Select an option'}</span><span className="ap-select-chevron" aria-hidden="true">⌄</span>
+      <span>{chosen?.label || props.placeholder || 'Select an option'}</span><ChevronDown className="ap-select-chevron" size={16} strokeWidth={1.8} aria-hidden="true" />
     </button>
     <div ref={popup} popover="auto" className={`ap-select-popover${open ? ' is-open' : ''}`} onToggle={event => { if (event.newState === 'closed') setOpen(false); }} onClick={event => event.stopPropagation()} onKeyDown={navigate}>
       <div className="ap-select-search"><input ref={search} type="search" role="combobox" aria-label={`Search ${name}`} aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-activedescendant={active >= 0 && shown.some(option => option.index === active) ? `${uid}-option-${active}` : undefined} value={query} placeholder="Search options…" autoComplete="off" onChange={event => { const value = event.target.value; setQuery(value); setActive(options.find(option => !option.hidden && !option.disabled && `${option.label} ${option.group}`.toLocaleLowerCase().includes(value.toLocaleLowerCase()))?.index ?? -1); }}/></div>
