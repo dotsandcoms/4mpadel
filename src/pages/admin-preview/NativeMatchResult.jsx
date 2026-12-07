@@ -17,7 +17,7 @@ const defaults = match => ({
   reason: '',
 });
 
-export default function NativeMatchResult({ draw, match, entries, previous, onReview, onCancel }) {
+export default function NativeMatchResult({ draw, match, entries, previous, onReview, onCancel, liveOnly = false }) {
   const [draft, setDraft] = useState(() => previous || defaults(match));
   const [error, setError] = useState('');
   const correcting = hasNativeMatchResult(match);
@@ -28,7 +28,7 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
   if (teams.some(team => !team)) return <p role="alert">The match teams could not be loaded.</p>;
   if (!Number.isInteger(setsToWin) || setsToWin < 1 || setsToWin > 5) return <p role="alert">This match format is unsupported.</p>;
 
-  const showScore = draft.kind === 'played' || draft.kind === 'retirement';
+  const showScore = liveOnly || draft.kind === 'played' || draft.kind === 'retirement';
   const update = (field, value) => setDraft(current => ({ ...current, [field]: value }));
   const setRows = Array.from({ length: Math.max(setsToWin, draft.sets.length) }, (_, index) => draft.sets[index] || emptySet());
   const updateSet = (index, values) => update('sets', setRows.map((row, i) => i === index ? { ...row, ...values } : row));
@@ -49,12 +49,12 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
     }
   };
 
-  return <section className="ap-native-match-score" aria-label={(correcting ? 'Correct ' : 'Enter ') + resultLabel}>
-    <h3>{correcting ? 'Correct result' : 'Enter result'}</h3>
-    <label>Match outcome<select value={draft.kind} onChange={event => update('kind', event.target.value)}>
+  return <section className="ap-native-match-score" aria-label={liveOnly ? 'Enter live score' : (correcting ? 'Correct ' : 'Enter ') + resultLabel}>
+    <h3>{liveOnly ? 'Enter live score' : correcting ? 'Correct result' : 'Enter result'}</h3>
+    {!liveOnly && <label>Match outcome<select value={draft.kind} onChange={event => update('kind', event.target.value)}>
       {Object.entries(outcomes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select></label>
-    {draft.kind !== 'played' && <label>Winning team<select value={draft.winner} onChange={event => update('winner', event.target.value)}>
+    </select></label>}
+    {!liveOnly && draft.kind !== 'played' && <label>Winning team<select value={draft.winner} onChange={event => update('winner', event.target.value)}>
       <option value="">Choose a team</option>
       {teams.map((team, index) => <option key={team.id} value={index + 1}>{team.team_name}</option>)}
     </select></label>}
@@ -89,8 +89,8 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
     {error && <p role="alert">{error}</p>}
     <div className="ap-modal-actions">
       <button type="button" className="ap-secondary" onClick={onCancel}>Cancel score entry</button>
-      {!correcting && draft.kind === 'played' && <button type="button" className="ap-secondary" onClick={() => reviewScore('live')}>Review live score</button>}
-      <button type="button" className="ap-primary" onClick={() => reviewScore(draft.kind)}>{correcting ? 'Review correction' : 'Review result'}</button>
+      {!liveOnly && !correcting && draft.kind === 'played' && <button type="button" className="ap-secondary" onClick={() => reviewScore('live')}>Review live score</button>}
+      <button type="button" className="ap-primary" onClick={() => reviewScore(liveOnly ? 'live' : draft.kind)}>{liveOnly ? 'Review live score' : correcting ? 'Review correction' : 'Review result'}</button>
     </div>
   </section>;
 }

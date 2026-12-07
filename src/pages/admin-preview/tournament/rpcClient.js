@@ -353,6 +353,22 @@ return {
         ...(hostEvent ? { p_source: data.sourceFingerprint } : {}),
     }),
     result: (data, match, result) => tournamentRpc('record_result', { p_event: data.event.id, p_match: match.id, p_expected: match.updated_at, p_result: result }),
+    liveScore: async (data, draw, match, score) => {
+        if (!data.capabilities.includes('results') || data.event.is_visible !== true
+            || String(draw.event_id) !== String(data.event.id) || match.status !== 'in_progress' || score?.kind !== 'live' || score.winner !== null
+            || !data.draws.some(current => current.id === draw.id && current.updated_at === draw.updated_at)
+            || !data.matches.some(current => current.id === match.id && current.draw_id === draw.id
+                && current.updated_at === match.updated_at && current.status === 'in_progress')) {
+            throw new Error('Open the current live match in its authorised tournament workspace.');
+        }
+        const receipt = await tournamentRpc('record_live_score', { p_event: data.event.id, p_draw: draw.id, p_match: match.id,
+            p_expected_draw: draw.updated_at, p_expected_match: match.updated_at, p_result: score });
+        if (!isCurrent() || receipt?.eventId !== String(data.event.id) || receipt.drawId !== draw.id || receipt.matchId !== match.id
+            || receipt.status !== 'in_progress' || !Number.isFinite(Date.parse(receipt.updatedAt)) || receipt.updatedAt === match.updated_at) {
+            throw new Error('Could not verify the saved live score.');
+        }
+        return receipt;
+    },
     finalise: (data, division) => tournamentRpc('finalise', { p_event: data.event.id, p_division: division }),
     access: (data, email, capabilities) => tournamentRpc('set_access', { p_event: data.event.id, p_email: email, p_capabilities: capabilities }),
 };

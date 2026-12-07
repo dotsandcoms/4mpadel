@@ -679,6 +679,15 @@ before(async () => {
                         return {data:true};
                     }
                     if (name==='tm_publish_schedule') { tournament.schedule.status = 'published'; return { data:true }; }
+                    if (name==='tm_record_live_score') {
+                        if (window.kind==='tournament-live-score-stale') return {error:{message:'The live match changed. Refresh and review the score again'}};
+                        const updatedAt='2035-01-21T12:00:10Z';
+                        tournamentMatch.result_summary=args.p_result.summary;
+                        tournamentMatch.updated_at=updatedAt;
+                        tournament.sets=args.p_result.sets.map((set,index)=>({match_id:tournamentMatch.id,set_number:index+1,
+                            entry_one_games:set.games[0],entry_two_games:set.games[1]}));
+                        return {data:{eventId:'11',drawId:tournamentDraw.id,matchId:tournamentMatch.id,status:'in_progress',updatedAt}};
+                    }
                     if (name==='tm_record_result') return { data:true };
                     if (name==='tm_finalise' && window.kind==='tournament-ranking') {
                         if (args.p_event!==event.id || args.p_division!==division.id) return {error:{message:'Wrong division'}};
@@ -984,10 +993,17 @@ before(async () => {
                         id:'awaiting-placement', draw_id:draw.id, stage:'placement', status:'pending', round_number:2,
                         round_label:'Awaiting placement', entry_one_id:'tm-1',
                     });
+                    if (kind.startsWith('tournament-live-score')) {
+                        tournamentDraw.event_id=event.id;
+                        tournamentDraw.scoring_rules={sets_to_win:2};
+                        tournamentMatch.status='in_progress';
+                        tournament.capabilities=kind.endsWith('read-only')?['corrections']:['results'];
+                    }
                     const route = { 'tournament-draw':'?event=11&workspace=draws&division=52', 'tournament-other':'?event=13&workspace=results',
                         'tournament-draw-layout':'?event=11&workspace=draws&division=52',
                         'tournament-schedule':'?event=11&workspace=schedule', 'tournament-precise-schedule':'?event=11&workspace=schedule', 'tournament-result':'?event=11&workspace=results',
-                        'tournament-private-schedule':'?event=11&workspace=overview',
+                        'tournament-live-score':'?event=11&workspace=results','tournament-live-score-stale':'?event=11&workspace=results',
+                        'tournament-live-score-read-only':'?event=11&workspace=results','tournament-private-schedule':'?event=11&workspace=overview',
                         'tournament-private-stale':'?event=11&workspace=schedule', 'tournament-private-blocked':'?event=11&workspace=schedule' }[kind];
                     return <MemoryRouter initialEntries={['/admin-preview/tournaments'+route]}><TournamentWorkspace client={client} session={session} scopeId="all" /></MemoryRouter>;
                 }
@@ -2626,6 +2642,50 @@ test('the original Tournament Results drawer saves an explicitly entered score t
         await page.waitForFunction(() => document.body.textContent.includes('Result saved'), { polling: 50 });
         assert.deepEqual(await page.evaluate(() => window.calls.find(call => call[0] === 'tm_record_result')), ['tm_record_result', { p_event: 11, p_match: 'match-tm-1', p_expected: 'match-v1', p_result: {kind:'played',winner:'tm-1',reason:'',sets:[[6,4]]} }]);
     } finally { await page.close(); }
+});
+
+test('a Tournament Manager scorer reviews and publishes the actual live score without saving a final result', async () => {
+    const page = await open('tournament-live-score');
+    const writes = () => page.evaluate(() => window.calls.filter(([name]) => ['tm_record_live_score','tm_record_result'].includes(name)));
+    try {
+        await page.waitForFunction(() => [...document.querySelectorAll('.tm-live-card button')].some(button => button.textContent.trim() === 'Update live score'));
+        await page.evaluate(() => [...document.querySelectorAll('.tm-live-card button')].find(button => button.textContent.trim() === 'Update live score').focus());
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('dialog[open]');
+        const fields = await page.$$('dialog[open] fieldset input[type=number]:not(details input)');
+        assert.equal(fields.length,4);
+        for (const [index,score] of ['6','4','2','1'].entries()) await fields[index].type(score);
+        await clickText(page, 'Review live score');
+        assert.match(await page.$eval('dialog[open]', dialog => dialog.textContent), /1–0 sets · 6–4, 2–1/);
+        assert.deepEqual(await writes(), []);
+        await clickText(page, 'Save reviewed score');
+        await page.waitForFunction(() => document.querySelector('.tm-live-card')?.textContent.includes('1–0 sets · 6–4, 2–1'));
+        assert.match(await page.$eval('.tm-live-card', card => card.textContent), /Court 1.*Live/s);
+        assert.deepEqual(await writes(), [['tm_record_live_score', {p_event:11,p_draw:'draw-a',p_match:'match-tm-1',
+            p_expected_draw:'draw-v1',p_expected_match:'match-v1',p_result:{kind:'live',winner:null,summary:[1,0],sets:[
+                {games:[6,4],duration:null,tiebreak:null,match_tiebreak:false},{games:[2,1],duration:null,tiebreak:null,match_tiebreak:false}]}}]]);
+        assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()),'Update live score');
+    } finally { await page.close(); }
+});
+
+test('live score review stops on a stale match and stays unavailable without a results grant', async () => {
+    const stale = await open('tournament-live-score-stale');
+    try {
+        await clickText(stale, 'Update live score');
+        await clickText(stale, 'Review live score');
+        await clickText(stale, 'Save reviewed score');
+        await stale.waitForFunction(() => document.querySelector('dialog[open] [role=alert]')?.textContent.includes('The live match changed'));
+        assert.equal(await stale.$eval('dialog[open] button[type=submit]', button => button.disabled),true);
+        assert.equal(await stale.evaluate(() => window.calls.filter(([name]) => name === 'tm_record_live_score').length),1);
+        assert.equal(await stale.evaluate(() => window.calls.some(([name]) => name === 'tm_record_result')),false);
+    } finally { await stale.close(); }
+
+    const readOnly = await open('tournament-live-score-read-only');
+    try {
+        await readOnly.waitForSelector('.tm-live-card');
+        assert.doesNotMatch(await readOnly.$eval('.tm-live-card', card => card.textContent),/Update live score/);
+        assert.equal(await readOnly.evaluate(() => window.calls.some(([name]) => name === 'tm_record_live_score')),false);
+    } finally { await readOnly.close(); }
 });
 
 test('Calendar RankedIn import reviews external IDs before making only the selected public import', async () => {
