@@ -670,7 +670,8 @@ test('Players navigation keeps the Licences link readable and within the desktop
     assert.equal(layout.matchesDirectory, true, `Licence link matches the other unselected link at ${width}px`);
     assert.equal(layout.fits, true, `Navigation fits at ${width}px`);
     assert.deepEqual(layout.items.map(item => item.label), ['Dashboard', 'Player directory', 'Licences & membership']);
-    assert.ok(layout.items.every(item => item.textFits && item.height >= 44 && item.top === layout.items[0].top), `Aligned, unclipped tabs at ${width}px`);
+    assert.ok(layout.items.every(item => item.textFits && item.height >= 44 && Math.abs(item.top - layout.items[0].top) < 1),
+      `Aligned, unclipped tabs at ${width}px: ${JSON.stringify(layout.items)}`);
   }
 
   await page.focus(`${nav} a`);

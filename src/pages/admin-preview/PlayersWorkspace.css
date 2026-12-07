@@ -12,7 +12,10 @@
 .pp-workspace-tabs { flex-wrap:wrap; gap:0 clamp(8px,2vw,20px); overflow:visible; }
 .pp-tabs.pp-workspace-tabs > :is(button,a) { display:flex; align-items:center; min-block-size:44px; max-inline-size:100%; padding:11px 2px; font-size:13px; font-weight:650; line-height:1.35; text-align:start; white-space:normal; overflow-wrap:break-word; }
 .pp-tabs.pp-workspace-tabs > :is(button,a):hover { color:var(--ap-ink); }
-@media (max-width:540px) { .pp-tabs.pp-workspace-tabs > :is(button,a) { flex:1 1 min-content; } }
+@media (max-width:540px) {
+  .pp-workspace-tabs { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,5.25rem),1fr)); }
+  .pp-tabs.pp-workspace-tabs > :is(button,a) { min-inline-size:0; }
+}
 .pp-load-status { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 15px; font-size:12px; color:var(--ap-muted); }
 .pp-stat-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:20px; }
 .pp-stat { text-align:left; padding:19px; border:1px solid var(--ap-line); border-top:3px solid var(--ap-line-strong); background:var(--ap-surface); color:var(--ap-ink); }
