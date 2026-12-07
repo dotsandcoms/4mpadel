@@ -219,6 +219,8 @@ jobs:
           psql -X -q -d fourm_rehearsal_account_foundation_test -f tests/tournament/rehearsal-account-foundation.sql
           createdb fourm_rehearsal_licence_foundation_test
           psql -X -q -d fourm_rehearsal_licence_foundation_test -f tests/tournament/rehearsal-licence-foundation.sql
+          createdb fourm_rehearsal_staff_readback_test
+          psql -X -q -d fourm_rehearsal_staff_readback_test -f tests/tournament/rehearsal-staff-readback.sql
           createdb fourm_reviewed_match_schedule_test
           psql -X -q -d fourm_reviewed_match_schedule_test -f tests/tournament/reviewed-match-schedule.sql
           createdb fourm_native_ranking_award_planner_test

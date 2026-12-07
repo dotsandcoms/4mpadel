@@ -575,23 +575,53 @@ DO $$ BEGIN
   END IF;
 END $$;
 SELECT 'Stored Nationals rehearsal outcome report and negative controls passed' AS result;`);
-    const importFixture = tournamentRehearsalFixture('import-check', date);
+    const importFixture = tournamentRehearsalFixture('import-check', date, { organiser: true });
+    const organiserUser = uuid(950);
     sql.push(`SAVEPOINT seed_rehearsal_fixture;
+INSERT INTO auth.users (id,email,email_confirmed_at) VALUES ('${organiserUser}',${literal(importFixture.organiser.email)},now());
 SELECT ${literal(importFixture)}::text AS rehearsal_fixture \\gset
 \\ir rehearsal-seed.sql
 CREATE TEMP TABLE rehearsal_seed_check AS ${inputReportSql}
 DO $$ BEGIN
-  ASSERT (SELECT count(*) = 15 AND bool_and(passed) FROM pg_temp.rehearsal_seed_check);
+  ASSERT (SELECT count(*) = 16 AND bool_and(passed) FROM pg_temp.rehearsal_seed_check);
   ASSERT (SELECT count(*) FROM public.event_registrations r WHERE r.event_id=${eventId})=201;
   ASSERT (SELECT count(*) FROM public.player_ranking_points p WHERE p.event_id=${eventId})=94;
   ASSERT (SELECT count(*) FROM rehearsal_seed_players p JOIN public.annual_licenses l ON l.player_id=p.player_id
      WHERE l.source='complimentary' AND l.season_year=2035)=196;
+  ASSERT NOT EXISTS (SELECT FROM public.tournament_access WHERE user_id='${organiserUser}');
 END $$;
+SELECT set_config('fixture.rehearsal_organisation',organisation_id::text,true),
+  set_config('fixture.rehearsal_host_event',event_id::text,true) FROM rehearsal_seed_packet;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','${organiserUser}',true);
+DO $$ DECLARE
+  organisation uuid := current_setting('fixture.rehearsal_organisation')::uuid;
+  event_id bigint := current_setting('fixture.rehearsal_host_event')::bigint;
+  snapshot jsonb := public.tm_host_draw_preparation(organisation,event_id,'snapshot','{}');
+BEGIN
+  ASSERT snapshot->>'organisationId'=organisation::text;
+  ASSERT jsonb_array_length(snapshot->'registrations')=201;
+  PERFORM pg_temp.expect_denied(format('SELECT public.tm_host_draw_preparation(%L,9902,''snapshot'',''{}'')',organisation));
+  PERFORM pg_temp.expect_denied(format('SELECT public.tm_host_draw_preparation(%L,9902,''snapshot'',''{}'')',pg_temp.host_id(11)));
+  PERFORM pg_temp.expect_denied(format('SELECT public.tm_snapshot(%s)',event_id));
+END $$;
+RESET ROLE;
+UPDATE public.organisation_members SET role='staff'
+WHERE organisation_id=(SELECT organisation_id FROM rehearsal_seed_packet);
+CREATE TEMP TABLE rehearsal_host_drift AS ${inputReportSql}
+DO $$ BEGIN
+  ASSERT (SELECT array_agg(check_name) FROM pg_temp.rehearsal_host_drift WHERE NOT passed)=ARRAY['Exact rehearsal organiser setup'];
+END $$;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.expect_denied(format('SELECT public.tm_host_draw_preparation(%L,%s,''snapshot'',''{}'')',
+  current_setting('fixture.rehearsal_organisation'),current_setting('fixture.rehearsal_host_event')));
+RESET ROLE;
 ROLLBACK TO SAVEPOINT seed_rehearsal_fixture;
 DO $$ BEGIN
   ASSERT NOT EXISTS (SELECT FROM public.calendar WHERE slug='${importFixture.event.slug}');
+  ASSERT NOT EXISTS (SELECT FROM public.organisations WHERE slug='${importFixture.organiser.slug}');
   ASSERT NOT EXISTS (SELECT FROM public.players WHERE email LIKE 'rehearsal-import-check-%@example.test');
 END $$;
-SELECT 'The transactional seed passed 15 input checks and preserved the reference rehearsal' AS result;`);
+SELECT 'The transactional seed passed 16 input checks, including exact organiser access, and preserved the reference rehearsal' AS result;`);
     return sql.join('\n');
 }

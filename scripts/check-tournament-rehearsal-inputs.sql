@@ -11,11 +11,31 @@ with packet as materialized (
     and jsonb_typeof(fixture->'divisions') = 'array' and jsonb_typeof(fixture->'players') = 'array'
     and jsonb_typeof(fixture->'registrations') = 'array' and jsonb_typeof(fixture->'playDays') = 'array'
 ), exact_event as materialized (
-  select e.id,e.slug,e.start_date,e.end_date,e.is_visible,e.is_league,e.event_status,e.allow_payments,e.rankedin_id,e.rankedin_url
+  select e.id,e.slug,e.start_date,e.end_date,e.is_visible,e.is_league,e.event_status,e.allow_payments,e.rankedin_id,e.rankedin_url,
+    e.organisation_id
   from packet input join public.calendar e on e.id = :'rehearsal_event_id'::bigint and e.slug = input.event->>'slug'
   where e.is_manual is true and e.venue = 'Fictional rehearsal courts'
     and e.event_name = 'Fictional Nationals rehearsal (' || (input.fixture->>'run') || ')'
     and e.start_date::date = (input.event->>'start_date')::date and e.end_date::date = (input.event->>'end_date')::date
+), expected_host as materialized (
+  select fixture ? 'organiser' as host_requested,fixture->'organiser' as organiser,
+    jsonb_build_object('slug',(event->>'slug') || '-host','name','Fictional rehearsal organiser (' || (fixture->>'run') || ')',
+      'email','rehearsal-' || (fixture->>'run') || '-' || (event->>'start_date') || '-organiser@example.test') as expected
+  from packet
+), verified_host as (
+  select e.id from exact_event e cross join expected_host host
+  where (not host.host_requested and e.organisation_id is null) or (
+    host.organiser = host.expected and exists (
+      select from public.organisations o
+      where o.id = e.organisation_id and o.status = 'approved' and o.slug = host.organiser->>'slug'
+        and o.name = host.organiser->>'name' and o.contact_email = host.organiser->>'email'
+        and (select count(*) = 1 and bool_and(m.role = 'owner' and lower(btrim(m.user_email)) = host.organiser->>'email')
+          from public.organisation_members m where m.organisation_id = o.id)
+        and (select count(*) = 1 from auth.users a where lower(btrim(a.email)) = host.organiser->>'email'
+          and a.email_confirmed_at is not null and a.deleted_at is null
+          and (a.banned_until is null or a.banned_until < now()) and a.is_anonymous is not true)
+    )
+  )
 ), expected_divisions as materialized (
   select d.key,d.name,d.configuration->>'format' as format
   from packet input cross join lateral jsonb_to_recordset(input.fixture->'divisions') d(key text,name text,configuration jsonb)
@@ -90,7 +110,8 @@ with packet as materialized (
     (12, 'Play day differences', 0, (select count(*) from day_differences)),
     (13, 'Existing draws', 0, (select count(*) from exact_event e join public.draws d on d.event_id = e.id)),
     (14, 'Existing tournament schedules', 0, (select count(*) from exact_event e join public.tournament_schedules s on s.event_id = e.id)),
-    (15, 'Existing ranking awards', 0, (select count(*) from exact_event e join public.player_ranking_points p on p.event_id = e.id))
+    (15, 'Existing ranking awards', 0, (select count(*) from exact_event e join public.player_ranking_points p on p.event_id = e.id)),
+    (16, 'Exact rehearsal organiser setup', 1, (select count(*) from verified_host))
 )
 select check_name,expected,observed,expected = observed as passed,
   bool_and(expected = observed) over () as rehearsal_inputs_passed

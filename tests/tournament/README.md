@@ -59,7 +59,17 @@ After the isolated project passes Account and licensing and Preparation and draw
 node scripts/seed-tournament-rehearsal.mjs stage-trial 2027-01-04 --apply ISOLATED_PROJECT_REF
 ```
 
-The importer creates the event, profiles, complimentary event-year licences and test entries in one transaction. It rejects collisions with existing event, player or sign-in records. It runs the same 15 input checks before committing and returns the new Calendar ID and slug. If the connection drops before a receipt arrives, look up the exact slug before retrying. The imported players have no sign-in accounts. Staff and player sign-in checks use the isolated project's designated test accounts. Keep payments off for the fixture and complete the readiness report before the full rehearsal.
+The importer creates the event, profiles, complimentary event-year licences and test entries in one transaction. It rejects collisions with existing event, player or sign-in records. It runs the same 16 input checks before committing and returns the new Calendar ID and slug. If the connection drops before a receipt arrives, look up the exact slug before retrying. The imported players have no sign-in accounts. Keep payments off for the fixture and complete the readiness report before the full rehearsal.
+
+For an organiser rehearsal, add `--organiser` to the preview, JSON generator and importer. The preview gives the dedicated test email. Provision that confirmed test user through the isolated project's Auth administration before the approved import, and keep credentials out of the fixture. The user must have no existing staff, tournament or organisation grants. [Supabase Auth administration](https://supabase.com/docs/reference/javascript/auth-admin-createuser)
+
+```sh
+node scripts/seed-tournament-rehearsal.mjs stage-trial 2027-01-04 --organiser
+node scripts/tournament-rehearsal-fixture.mjs stage-trial 2027-01-04 --organiser > .tmp/tournament-rehearsal.json
+node scripts/seed-tournament-rehearsal.mjs stage-trial 2027-01-04 --organiser --apply ISOLATED_PROJECT_REF
+```
+
+The approved import creates one fictional organisation, assigns the dedicated sign-in as its owner, and binds the new Calendar event in that transaction. The receipt includes the organisation ID and slug. Use that owner for the organiser workspace and a separate test account for the cross-organisation denial check.
 
 Before creating a draw, independently check the exact Calendar event against the same generated package from a read-only connection to the isolated project. Use the Calendar ID returned by the import.
 
@@ -69,7 +79,7 @@ PGOPTIONS='-c default_transaction_read_only=on' psql -X -v ON_ERROR_STOP=1 \
   -f scripts/check-tournament-rehearsal-inputs.sql
 ```
 
-Continue when `rehearsal_inputs_passed` is `true`. The report checks that the event is still private with payments disabled, the four divisions are active knockout divisions, and the fixture players have approved 4M profiles and event-year full licences. It compares the exact entrants and partners by division, verifies the four play days, and detects earlier draws, schedules or awards on the event. Output contains only counts. The disposable Nationals run tests the report against matching inputs and against deliberately altered records.
+Continue when `rehearsal_inputs_passed` is `true`. The report checks that the event is still private with payments disabled, the four divisions are active knockout divisions, and the fixture players have approved 4M profiles and event-year full licences. It compares the exact entrants and partners by division, verifies the four play days and the requested organiser binding, and detects earlier draws, schedules or awards on the event. Output contains only counts. The disposable Nationals run tests the report against matching inputs and against deliberately altered records.
 
 The local reference has 101 pairs, 113 booked and scored matches, four completed divisions and 94 test awards in Men's Advanced. The test selects the `r32_17` rule for 15 placements that need a decision. Apply that selection only to the fictional exercise. For ranking edition review, choose an edition date on or after the fictional event's last playing day and within its rolling 12-month window. Use the isolated project's synthetic rankings because publishing an edition replaces the current standings for that category.
 

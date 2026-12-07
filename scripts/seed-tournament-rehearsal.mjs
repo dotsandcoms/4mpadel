@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { tournamentRehearsalFixture } from './tournament-rehearsal-fixture.mjs';
 
 const productionProject = 'uzglrpbixubfijvjbtgz';
-const usage = 'Usage: node scripts/seed-tournament-rehearsal.mjs RUN YYYY-MM-DD [--apply PROJECT_REF]';
+const usage = 'Usage: node scripts/seed-tournament-rehearsal.mjs RUN YYYY-MM-DD [--organiser] [--apply PROJECT_REF]';
+const inputChecks = 16;
 const readSql = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 
 export function rehearsalConnection(project, databaseUrl, caFile) {
@@ -52,12 +53,14 @@ create temporary table rehearsal_seed_verification on commit drop as
 ${readSql('./check-tournament-rehearsal-inputs.sql')}
 do $$ begin
   if exists(select from rehearsal_seed_verification where passed is distinct from true)
-    or (select count(*) from rehearsal_seed_verification) <> 15 then
-    raise exception 'The new rehearsal did not pass all 15 input checks. The import was rolled back.';
+    or (select count(*) from rehearsal_seed_verification) <> ${inputChecks} then
+    raise exception 'The new rehearsal did not pass all ${inputChecks} input checks. The import was rolled back.';
   end if;
 end $$;
-select jsonb_build_object('eventId',event_id::text,'slug',event->>'slug','inputChecks',15,'players',196,'registrations',201,
-  'divisions',4,'playDays',4) as rehearsal_receipt from rehearsal_seed_packet \\gset
+select jsonb_build_object('eventId',event_id::text,'slug',event->>'slug','inputChecks',${inputChecks},'players',196,'registrations',201,
+  'divisions',4,'playDays',4) || case when organisation_id is null then '{}'::jsonb
+    else jsonb_build_object('organisationId',organisation_id,'organisationSlug',organiser->>'slug') end
+  as rehearsal_receipt from rehearsal_seed_packet \\gset
 commit;
 select :'rehearsal_receipt'::jsonb;
 `;
@@ -68,14 +71,20 @@ function run(args) {
         console.log(usage);
         return;
     }
-    if (args.length !== 2 && !(args.length === 4 && args[2] === '--apply')) throw new Error(usage);
-    const [name, date, apply, project] = args;
-    const fixture = tournamentRehearsalFixture(name, date);
+    const [name, date, ...options] = args;
+    const organiser = options[0] === '--organiser';
+    const applyOptions = organiser ? options.slice(1) : options;
+    if (args.length < 2 || (applyOptions.length && !(applyOptions.length === 2 && applyOptions[0] === '--apply'))) {
+        throw new Error(usage);
+    }
+    const [apply, project] = applyOptions;
+    const fixture = tournamentRehearsalFixture(name, date, { organiser });
     const year = fixture.players[0].licenceSeason;
     if (year < 2026 || year > 2200) throw new Error('Choose a valid licence season from 2026 to 2200.');
     if (!apply) {
         console.log(JSON.stringify({ synthetic: true, slug: fixture.event.slug, players: fixture.players.length,
-            registrations: fixture.registrations.length, divisions: fixture.divisions.length, playDays: fixture.playDays.length }, null, 2));
+            registrations: fixture.registrations.length, divisions: fixture.divisions.length, playDays: fixture.playDays.length,
+            ...(organiser && { organiser: fixture.organiser }) }, null, 2));
         return;
     }
 
@@ -91,7 +100,10 @@ function run(args) {
         throw new Error(diagnostic ? diagnostic.replaceAll(connection.PGPASSWORD, '[redacted]') : 'The rehearsal import did not complete.');
     }
     const receipt = JSON.parse(result.stdout.trim());
-    if (receipt.slug !== fixture.event.slug || !/^[1-9]\d*$/.test(receipt.eventId) || receipt.inputChecks !== 15) {
+    if (receipt.slug !== fixture.event.slug || !/^[1-9]\d*$/.test(receipt.eventId) || receipt.inputChecks !== inputChecks
+        || (organiser && (receipt.organisationSlug !== fixture.organiser.slug
+            || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(receipt.organisationId)))
+        || (!organiser && receipt.organisationId != null)) {
         throw new Error('The importer did not return the exact rehearsal receipt. Check the isolated Calendar before retrying.');
     }
     console.log(JSON.stringify(receipt, null, 2));

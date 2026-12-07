@@ -1,6 +1,7 @@
 -- Invoked inside the importer transaction after verifying the connection and schema.
 create temporary table rehearsal_seed_packet on commit drop as
-select fixture, fixture->'event' as event,
+select fixture, fixture->'event' as event, fixture->'organiser' as organiser,
+  case when fixture ? 'organiser' then gen_random_uuid() end as organisation_id,
   800000000 + ((hashtextextended(fixture#>>'{event,slug}',0) & 9223372036854775807) % 300000000) as event_id
 from (select :'rehearsal_fixture'::jsonb fixture) packet;
 
@@ -21,6 +22,8 @@ where p.key ~ '^player-[0-9]{3}$'
 do $$
 declare
   seed rehearsal_seed_packet%rowtype;
+  organiser_email text;
+  organiser_user uuid;
 begin
   select * into strict seed from rehearsal_seed_packet;
   if coalesce(seed.fixture @> '{"schemaVersion":1,"synthetic":true,"event":{"is_manual":true,"is_visible":false,"allow_payments":false}}'
@@ -38,6 +41,32 @@ begin
     or exists (select from rehearsal_seed_players f join auth.users a on lower(btrim(a.email))=f.email) then
     raise exception 'The rehearsal namespace is already in use. Choose a different run name. Existing records were kept.';
   end if;
+
+  if seed.organisation_id is not null then
+    organiser_email := 'rehearsal-' || (seed.fixture->>'run') || '-' || (seed.event->>'start_date') || '-organiser@example.test';
+    if seed.organiser is distinct from jsonb_build_object('email',organiser_email,'slug',(seed.event->>'slug') || '-host',
+        'name','Fictional rehearsal organiser (' || (seed.fixture->>'run') || ')') then
+      raise exception 'Use the fictional organiser from the generated rehearsal packet.';
+    end if;
+
+    begin
+      select a.id into strict organiser_user from auth.users a
+      where lower(btrim(a.email)) = organiser_email and a.email_confirmed_at is not null and a.deleted_at is null
+        and (a.banned_until is null or a.banned_until < now()) and a.is_anonymous is not true
+      for share;
+    exception when no_data_found or too_many_rows then
+      raise exception 'Create the exact confirmed rehearsal organiser in the isolated Auth project before importing.';
+    end;
+
+    if public.is_super_admin(organiser_email) is true
+      or exists (select from public.admin_sidebar_permissions a where lower(btrim(a.email)) = organiser_email)
+      or exists (select from public.tournament_access a where a.user_id = organiser_user)
+      or exists (select from public.organisation_members m where lower(btrim(m.user_email)) = organiser_email)
+      or exists (select from public.organisations o where o.slug = seed.organiser->>'slug') then
+      raise exception 'Use a new rehearsal organisation and a dedicated organiser sign-in without any existing grants.';
+    end if;
+  end if;
+
   perform from public.license_seasons s
   where s.year=extract(year from (seed.event->>'start_date')::date)
     and s.coverage_starts_on <= (seed.event->>'start_date')::date for share;
@@ -47,12 +76,20 @@ begin
 end;
 $$;
 
+insert into public.organisations (id, slug, name, contact_email, status)
+select organisation_id, organiser->>'slug', organiser->>'name', organiser->>'email', 'approved'
+from rehearsal_seed_packet where organisation_id is not null;
+
+insert into public.organisation_members (organisation_id, user_email, role)
+select organisation_id, organiser->>'email', 'owner'
+from rehearsal_seed_packet where organisation_id is not null;
+
 insert into public.calendar(id,slug,event_name,city,venue,event_dates,start_date,end_date,start_time,end_time,courts_count,
   sapa_status,event_status,is_visible,is_manual,is_league,licences_required,license_required_default,
-  entry_fee,payment_method,allow_payments,sanction_status)
+  entry_fee,payment_method,allow_payments,sanction_status,organisation_id)
 select event_id,event->>'slug',event->>'event_name','Johannesburg',event->>'venue',
   (event->>'start_date') || ' – ' || (event->>'end_date'),(event->>'start_date')::date,(event->>'end_date')::date,
-  '07:00','22:00',8,'Major','active',false,true,false,true,true,0,'free',false,'approved'
+  '07:00','22:00',8,'Major','active',false,true,false,true,true,0,'free',false,'approved',organisation_id
 from rehearsal_seed_packet;
 
 insert into public.players(id,name,email,gender,points,approved,account_type)

@@ -76,6 +76,11 @@ LANGUAGE sql STABLE AS $$ SELECT NULL::jsonb $$;
 \ir ../../supabase/migrations/20261203110833_admin_native_ranking_award_confirmation.sql
 \ir ../../supabase/migrations/20261203113122_native_sapa_edition_from_awards_calculator.sql
 \ir ../../supabase/migrations/20261203113136_publish_native_sapa_edition_from_awards.sql
+-- Hosted organiser and Auth columns used by the transactional importer.
+ALTER TABLE public.organisations ADD COLUMN slug text UNIQUE, ADD COLUMN name text, ADD COLUMN contact_email text;
+ALTER TABLE auth.users ADD COLUMN email_confirmed_at timestamptz, ADD COLUMN deleted_at timestamptz,
+  ADD COLUMN banned_until timestamptz, ADD COLUMN is_anonymous boolean NOT NULL DEFAULT false;
+CREATE TABLE public.admin_sidebar_permissions(email text PRIMARY KEY);
 \ir nationals.generated.sql
 \ir public-native-draw-visibility.sql
 \ir live-score.sql

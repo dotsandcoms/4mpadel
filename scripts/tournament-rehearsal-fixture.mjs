@@ -44,7 +44,7 @@ export function rehearsalPlayDays(startDate) {
     }));
 }
 
-export function tournamentRehearsalFixture(run, startDate) {
+export function tournamentRehearsalFixture(run, startDate, { organiser = false } = {}) {
     if (typeof run !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(run) || run.length > 24) {
         throw new Error('Choose a run name of 1–24 lowercase letters, digits or single hyphens.');
     }
@@ -60,13 +60,19 @@ export function tournamentRehearsalFixture(run, startDate) {
         { divisionKey: key, playerKey: pair[0].key, partnerKey: pair[1].key },
         { divisionKey: key, playerKey: pair[1].key, partnerKey: pair[0].key },
     ]).slice(0, count));
+    const slug = `nationals-rehearsal-${run}-${startDate}`;
     return {
         schemaVersion: 1, synthetic: true, run,
         event: {
-            slug: `nationals-rehearsal-${run}-${startDate}`, event_name: `Fictional Nationals rehearsal (${run})`,
+            slug, event_name: `Fictional Nationals rehearsal (${run})`,
             start_date: startDate, end_date: playDays.at(-1).play_date, venue: 'Fictional rehearsal courts',
             is_manual: true, is_visible: false, allow_payments: false, licences_required: true,
         },
+        ...(organiser && { organiser: {
+            slug: `${slug}-host`,
+            name: `Fictional rehearsal organiser (${run})`,
+            email: `rehearsal-${run}-${startDate}-organiser@example.test`,
+        } }),
         playDays,
         divisions: roster.divisions.map(({ key, name, category, count, pairs, configuration }) => ({
             key, name, category, expectedRegistrations: count, expectedPairs: pairs.length, configuration,
@@ -82,12 +88,15 @@ export function tournamentRehearsalFixture(run, startDate) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     const args = process.argv.slice(2);
+    const usage = 'Usage: node scripts/tournament-rehearsal-fixture.mjs RUN YYYY-MM-DD [--organiser]';
     if (args.length === 1 && args[0] === '--help') {
-        console.log('Usage: node scripts/tournament-rehearsal-fixture.mjs RUN YYYY-MM-DD');
+        console.log(usage);
     } else {
         try {
-            if (args.length !== 2) throw new Error('Usage: node scripts/tournament-rehearsal-fixture.mjs RUN YYYY-MM-DD');
-            console.log(JSON.stringify(tournamentRehearsalFixture(...args), null, 2));
+            const [run, date, option] = args;
+            const organiser = option === '--organiser';
+            if (args.length !== 2 && (args.length !== 3 || !organiser)) throw new Error(usage);
+            console.log(JSON.stringify(tournamentRehearsalFixture(run, date, { organiser }), null, 2));
         } catch (error) {
             console.error(error.message);
             process.exitCode = 1;

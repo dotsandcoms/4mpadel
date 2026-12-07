@@ -62,6 +62,28 @@ test('the seed preview needs no connection and identifies exactly which syntheti
     });
 });
 
+test('the organiser preview uses the same isolated namespace as the import packet', () => {
+    const generator = fileURLToPath(new URL('../../scripts/tournament-rehearsal-fixture.mjs', import.meta.url));
+    const importer = fileURLToPath(new URL('../../scripts/seed-tournament-rehearsal.mjs', import.meta.url));
+    const args = ['host-trial', '2027-01-04', '--organiser'];
+    const generated = spawnSync(process.execPath, [generator, ...args], { encoding: 'utf8' });
+    const previewed = spawnSync(process.execPath, [importer, ...args], { encoding: 'utf8' });
+    assert.equal(generated.status, 0, generated.stderr);
+    assert.equal(previewed.status, 0, previewed.stderr);
+    const packet = JSON.parse(generated.stdout);
+    assert.deepEqual(JSON.parse(previewed.stdout).organiser, packet.organiser);
+    assert.deepEqual(packet.organiser, {
+        slug: 'nationals-rehearsal-host-trial-2027-01-04-host',
+        name: 'Fictional rehearsal organiser (host-trial)',
+        email: 'rehearsal-host-trial-2027-01-04-organiser@example.test',
+    });
+    assert.ok(packet.players.every(player => player.email !== packet.organiser.email));
+    assert.equal(packet.event.allow_payments, false);
+    const wrongTarget = spawnSync(process.execPath, [importer, ...args, '--apply', 'uzglrpbixubfijvjbtgz'], { encoding: 'utf8' });
+    assert.equal(wrongTarget.status, 1);
+    assert.match(wrongTarget.stderr, /Live 4M is excluded/);
+});
+
 test('seed connections must use the exact isolated project and verified TLS', () => {
     const target = 'stagingfixture000001';
     const production = 'uzglrpbixubfijvjbtgz';

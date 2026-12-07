@@ -21,7 +21,13 @@ The [account and Tournament Manager foundation](../scripts/tournament-rehearsal/
 
 The two scripts address the ten missing checks in the current staging Account and licensing baseline. They issue no installation-time row inserts, updates or deletes. Record the pre- and post-release readiness report and the same existing record counts. The account test checks exact session authority, the tournament tables and the real licence reader together. The licence test verifies legacy records and grants, replay rejection, event-year eligibility, renewal pricing and archived season visibility. [Account fixture](../tests/tournament/rehearsal-account-foundation.sql) · [Licence fixture](../tests/tournament/rehearsal-licence-foundation.sql)
 
-Tournament Manager RPCs, draw preparation and the subsequent match and ranking phases require separate checks and review before importing a synthetic event.
+## Staging tournament list and workspace reads
+
+The [staff read package](../scripts/tournament-rehearsal/03-staff-tournament-readback.sql) follows the account and licence foundation and the approved division cancellation prerequisite. It adds the event list and workspace snapshot for active staff with exact tournament access. It keeps saved draft scores, standings and private court plans out of results-only snapshots while restoring complete results for their published matches. The two added match timestamps are nullable, and the private rotation-plan table starts empty.
+
+The prepared package covers two more Preparation and draws checks, taking the reviewed staging baseline from 7 of 16 after the earlier prerequisites to 9 of 16 after this package. Hosted draw writes, scheduling and award publication still depend on their own contracts. [Disposable staff read fixture](../tests/tournament/rehearsal-staff-readback.sql)
+
+The organiser importer can bind the fictional event to a new approved organisation and its dedicated test owner once the preparation contracts are available. The local integration test verifies the hosted draw workspace boundary with the new owner and with an unrelated organisation. [Organiser rehearsal instructions](../tests/tournament/README.md#rehearsal-inputs)
 
 ## 5. Ranking, seeding and awards
 
