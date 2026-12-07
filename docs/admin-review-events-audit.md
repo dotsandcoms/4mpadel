@@ -378,9 +378,21 @@ The 4 December read-only comparison covered 140 migration files on the tournamen
 
 The hosted Growthpoint SA Nationals 2026 Open Draws workspace was inspected on 7 December. It showed four divisions with 201 registrations and a saved draft for the selected division. Its **Live database** banner identifies the connection to current Admin records. Use the Growthpoint division sizes as the reference and seed fictional entrants in an approved isolated project for the write rehearsal.
 
-The 7 December staging check found a healthy `4M Padel Staging` project with a Calendar event, 122 existing registrations and one saved draw. Its schema still needs the Tournament Manager, court scheduling and rankings review contracts. Preserve the existing rehearsal records and use a new event for this run. The dedicated Admin build can target the isolated project once its configuration is approved.
+The 7 December staging check found a healthy `4M Padel Staging` project with a Calendar event, 122 existing registrations and one saved draw. Preserve those rehearsal records and allocate a new event and fixture identities for this run. The [rehearsal input generator](../tests/tournament/README.md#rehearsal-inputs) produces the reviewable 201-registration package from the same data as the local Nationals run.
 
-Prepare deployment groups in dependency order. Reconcile the project's native draw schema, licence checks, roles and September Tournament Manager functions first. Then verify the exact-event draw, booking, score and finalisation RPCs. Follow with the ranking edition used to seed the draw, the awards ledger, the ranking edition confirmation and the public ranking and player reads. Review the official points policy and historical award identity evidence separately before selecting any real award source.
+The [read-only schema check](../scripts/check-tournament-rehearsal.sql) compares exact routine signatures and execution grants for this rehearsal. The database catalog returned these results on 7 December.
+
+| Phase | Staging | Live 4M |
+| --- | ---: | ---: |
+| Account and licensing | 4 / 8 | 8 / 8 |
+| Preparation and draws | 1 / 10 | 9 / 10 |
+| Court bookings and results | 1 / 11 | 8 / 11 |
+| Seeding and awards | 2 / 9 | 2 / 9 |
+| Player readback | 0 / 4 | 0 / 4 |
+
+Start by reconciling active-account checks, annual licence eligibility and division cancellation metadata with staging's existing schema. Its existing native draw tables, key Tournament Manager compatibility columns and latest October score validation can carry forward. Review the actual definitions and the nine recorded staging migrations before selecting an apply group. The older licence migrations also backfill player records and change payment handling. The native ranking foundation updates shared points rules. Preserve the installed records, use approved fixture-only seeds, and make the required schema changes additive where possible.
+
+Use the order in [the disposable SQL rehearsal](../tests/tournament/integration.sql) as the dependency reference. First install or reconcile the Tournament Manager core, court schedule, draw operations and preparation contracts. Then add organisation scoping, reviewed results, court reservations and qualification. Follow with the native ranking edition used for seeding, the awards ledger, the ranking edition review and the public player reads. The local suite supplies test-only account and permission helpers, an approved-player view and a Team League stub for the public fixture query. Reconcile the real account, licence, organisation and league dependencies for hosted use. Review the official points policy and historical award identity evidence separately before selecting any real award source.
 
 The acceptance run starts from a fresh fictional event and steps through entries, seeding, draws, publication, court scheduling, results, division finalisation and the points review. Verify authorised event staff, denied foreign staff, and signed-out public visibility. Confirm the result and award totals from independent readback across Admin, web and app. The ranking edition confirmation replaces the category's current edition, so the write rehearsal belongs to the isolated project throughout. Use the fixture in `tests/tournament/integration.sql` as the local comparison for 113 bookings, 113 matches and 94 Major awards.
 

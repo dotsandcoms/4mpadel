@@ -5,11 +5,8 @@ import { generateTournamentSchedule } from '../../src/pages/admin-preview/tourna
 import { resolveDrawRoutes } from '../../src/utils/drawBackplates.js';
 import { pricePlacement } from '../../src/utils/matchResult.js';
 import { deriveKnockoutPlacementProposals } from '../../src/utils/nativeDrawPlacements.js';
+import { rehearsalPlayDays, rehearsalRoster } from '../../scripts/tournament-rehearsal-fixture.mjs';
 
-const divisionsAtNationals = [
-    ["Men's Elite (indicative 5+)", 38], ['Ladies Elite (indicative 4+)', 20],
-    ["Men's Advanced (indicative 3 - 5.2)", 94], ['Ladies Advanced (indicative 2 - 4)', 49],
-];
 const majorPoints = [
     ['winner', 2600], ['finalist', 1560], ['semifinal', 936], ['quarterfinal_5_8', 468],
     ['r16_9', 410], ['r16_10', 351], ['r16_11_12', 293], ['r16_13_16', 234], ['r32_17', 211],
@@ -40,11 +37,11 @@ function rehearseResults(draft) {
 
 export function nationalsScaleSql() {
     const event = { id: eventId, event_name: 'Nationals-scale synthetic test', start_date: date, end_date: '2035-09-10', is_manual: true };
-    const data = { event, divisions: [], draws: [], registrations: [], players: [], entries: [], matches: [], playDays: [] };
-    for (const day of ['07', '08', '09', '10']) data.playDays.push({
-        play_date: '2035-09-' + day, start_time: '07:00', end_time: '22:00', courts_count: 8,
-        is_active: true, minimum_break_minutes: 20, match_duration_minutes: 45,
+    const rosterInputs = rehearsalRoster(index => {
+        const id = 98000 + index;
+        return { id, name: 'Synthetic player ' + id, email: `${id}@example.test`, license_type: 'full', points: 1500 - index };
     });
+    const data = { event, divisions: [], draws: [], registrations: [], players: rosterInputs.players, entries: [], matches: [], playDays: rehearsalPlayDays(date) };
     let nextId = 100;
     let seed = 2026;
     const random = () => {
@@ -52,19 +49,10 @@ export function nationalsScaleSql() {
         return seed / 2 ** 32;
     };
     const fixtures = [];
-    for (const [name, count] of divisionsAtNationals) {
-        const category = name.startsWith('Men') ? 'men' : 'women';
+    for (const { name, category, count, pairs, configuration } of rosterInputs.divisions) {
         const division = { id: uuid(nextId++), event_id: eventId, name, gender: category === 'men' ? 'Men' : 'Ladies' };
         data.divisions.push(division);
-        for (let i = 0; i < Math.ceil(count / 2); i++) {
-            const pair = [0, 1].map(side => {
-                const reused = count === 94 && i < 3 ? data.players[i * 2 + side] : null;
-                if (reused) return reused;
-                const id = 98000 + data.players.length;
-                const player = { id, name: 'Synthetic player ' + id, email: `${id}@example.test`, license_type: 'full', points: 1500 - id + 98000 };
-                data.players.push(player);
-                return player;
-            });
+        for (const [i, pair] of pairs.entries()) {
             for (let side = 0; side < 2 && i * 2 + side < count; side++) {
                 data.registrations.push({
                     id: uuid(nextId++), event_id: eventId, division_id: division.id,
@@ -73,9 +61,6 @@ export function nationalsScaleSql() {
                 });
             }
         }
-        const configuration = { format: 'knockout', seeded_team_count: 8, sets_to_win: 2, plate_mode: 'none', playoff_mode: 'top4' };
-        if (count === 38) configuration.plate_mode = 'double';
-        if (count === 94) configuration.plate_mode = ['places_9_16', 'places_13_16'];
         const roster = divisionEntries(data, division.id);
         const review = { excluded: [], exceptions: {}, seeds: roster.map(row => row.source_registration_id) };
         const initialRandom = seed;
@@ -413,7 +398,7 @@ BEGIN
     OR receipt IS DISTINCT FROM confirm_admin_native_ranking_awards(${eventId},'${ranked.division.id}','${ranked.draw.id}',token) THEN
     RAISE EXCEPTION 'The server did not confirm every reviewed award or replay the matching receipt';
   END IF;
-  IF jsonb_array_length(tm_snapshot(${eventId})->'finalisations') <> ${divisionsAtNationals.length}
+  IF jsonb_array_length(tm_snapshot(${eventId})->'finalisations') <> ${rosterInputs.divisions.length}
     OR (SELECT count(*) FROM player_ranking_points WHERE event_id=${eventId}) <> ${award.rows.length}
     OR (SELECT count(*) FROM player_ranking_points WHERE event_id=${eventId} AND points=2600) <> 2
     OR EXISTS (SELECT 1 FROM player_ranking_points WHERE event_id<>${eventId}) THEN

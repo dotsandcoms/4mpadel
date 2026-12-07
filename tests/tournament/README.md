@@ -30,3 +30,16 @@ Assertions exercise:
 - the Major-tier points review blocks all awards until the R64 exits have a selected points rule, and the local ledger enforces award scope, permissions and uniqueness.
 
 Generated synthetic SQL is ignored by Git and can be regenerated. No user data or secrets are included. Hosted RLS, triggers and broader legacy access must also be tested in a development Supabase environment before release.
+
+## Rehearsal inputs
+
+Generate a reviewable package for a new isolated staging event. Choose a run name and the first of four playing days.
+
+```sh
+mkdir -p .tmp
+node scripts/tournament-rehearsal-fixture.mjs stage-trial 2027-01-04 > .tmp/tournament-rehearsal.json
+```
+
+The generator writes JSON to standard output. The run name and date namespace the event slug and all 196 fictional player emails. The package describes a private event with payments disabled, four divisions, four playing days and 201 test registrations. The registration format links each row to player and division keys. Translate those fixture keys to database IDs for the new staging records during an approved import.
+
+The local reference has 101 pairs, 113 booked and scored matches, four completed divisions and 94 test awards in Men's Advanced. The test selects the `r32_17` rule for 15 placements that need a decision. Apply that selection only to the fictional exercise. For ranking edition review, choose an edition date on or after the fictional event's last playing day and within its rolling 12-month window. Use the isolated project's synthetic rankings because publishing an edition replaces the current standings for that category.
