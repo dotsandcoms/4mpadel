@@ -918,7 +918,7 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
     {canReadClubFees && <NativeClubLeagueFees client={client} session={session} scopeId={scopeId} event={event} readOnly />}
     <EventIncomeStatement key={`${scopeId}:${event.id}:${session?.user?.id}`}
       client={client} session={session} scopeId={scopeId} eventId={event.id} onRequestPayout={onOpenPayouts}
-      includeClubFees={canReadClubFees}
+      includeClubFees={canReadClubFees} canManagePayments={canManagePayments}
       onRegistration={row => { const registration = registrations.find(candidate => candidate.id === row.id) || row; setAction({ type: 'team', registration, team: teamFor(registration) }); }}/>
   </>
     : <section className="ap-section ap-live-loading"><h2>Income statement access is required</h2>

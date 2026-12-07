@@ -6,8 +6,10 @@ import { buildEventFinanceWorkbook } from '../src/utils/eventFinanceExport.js';
 
 const fixtures = `
 const {mode,calls}=window.fixture;
-const actor={id:'fixture',email:'operator@example.invalid'};
+const actor={id:'60000000-0000-0000-0000-000000000001',email:'operator@example.invalid'};
 const payout=mode==='payout';
+const legacy=mode.startsWith('legacy');
+const organisation=mode==='org'||mode==='legacy-org';
 const event={id:73,event_name:'Synthetic tournament',is_manual:true,organisation_id:'fixture-org',club_id:null,
   start_date:'2026-08-01',end_date:'2026-08-01',organiser_name:'Fixture organiser',entry_fee:600,
   organiser_interim_payments:payout?[{id:'interim-1',amount:100,status:'completed'}]:[]};
@@ -16,11 +18,21 @@ const entry={id:'reg-1',event_id:73,full_name:'Fixture player',email:'player@exa
 const payment={id:'pay-1',event_id:73,reference:'MANUAL-ADMIN-reg-1',status:'success',payment_method:'eft',
   payment_type:'event_entry_fee',is_test:false,amount:600,created_at:'2026-07-30T00:00:00Z',
   metadata:{registration_id:entry.id,source:'manual_event_admin',...(payout?{collection_recipient:'4m'}:{})}};
+if(legacy){
+  entry.id='20000000-0000-0000-0000-000000000001';
+  payment.id='40000000-0000-0000-0000-000000000001';
+  payment.reference='EFT-OLDER-RECEIPT';
+  payment.metadata=JSON.stringify({source:'legacy_eft',note:'Previous note',payer:'fixture-payer',email:entry.email,division:entry.division});
+  if(mode==='legacy-gateway')payment.metadata=JSON.stringify({...JSON.parse(payment.metadata),paystack_ref:'T12345678901'});
+  if(mode==='legacy-license')payment.metadata=JSON.stringify({...JSON.parse(payment.metadata),covers:[{type:'entry'},{type:'license'}]});
+}
 const extraEntry=(id, fields)=>({...entry,id,full_name:id,email:id+'@example.invalid',...fields});
 const extraPayment=(id, fields)=>({...payment,id:'pay-'+id,reference:'MANUAL-ADMIN-'+id,
   metadata:{...payment.metadata,registration_id:id,...fields}});
 const data={events:[event],registrations:[entry],payments:[payment],divisions:[{id:'open',event_id:73,name:'Open',entry_fee:600}],licenses:[]};
 const refunds=[];
+if (mode==='legacy-refund') refunds.push({id:'refund-legacy',payment_id:payment.id,event_registration_id:entry.id,
+  paystack_reference:payment.reference,status:'pending',amount:50,metadata:{cover_type:'entry'}});
 if(payout){
   data.registrations.push(extraEntry('pending',{payment_status:'pending'}),extraEntry('complimentary'),
     extraEntry('direct'),extraEntry('withdrawn',{status:'withdrawn'}));
@@ -42,9 +54,17 @@ export const client={
  },
  rpc(name,args){
    calls.push([name,args]);
-   const mapping={can_manage_event:mode!=='blocked',is_super_admin:mode!=='org'&&mode!=='foreign',is_organisation_admin:mode==='org',
+   const mapping={can_manage_event:mode!=='blocked',is_super_admin:!organisation&&mode!=='foreign'&&!window.fixture.revoked,is_organisation_admin:organisation,
      event_finance_overview_source:data, account_is_active:true};
-   const promise=Promise.resolve({data:mapping[name]});
+   let result={data:mapping[name]};
+   if(name==='admin_correct_event_receipt_recipient'){
+     if(mode==='legacy-stale')result={error:{code:'40001',message:'The receipt changed. Reopen it before saving.'}};
+     else {
+       payment.metadata={...JSON.parse(payment.metadata),collection_recipient:args.p_recipient,note:args.p_note,payment_note:args.p_note};
+       result={data:{eventId:73,paymentId:payment.id,recipient:args.p_recipient,note:args.p_note}};
+     }
+   }
+   const promise=Promise.resolve(result);
    promise.abortSignal=()=>promise;
    return promise;
  },
@@ -62,12 +82,13 @@ before(async () => {
             import { createRoot } from 'react-dom/client';
             import EventIncomeStatement from './src/pages/admin-preview/EventIncomeStatement.jsx';
             import { client } from 'statement-fixture';
-            const scopeId=window.fixture.mode==='org'?'org:fixture-org':window.fixture.mode==='foreign'?'org:other-org':'all';
+            const scopeId=['org','legacy-org'].includes(window.fixture.mode)?'org:fixture-org':window.fixture.mode==='foreign'?'org:other-org':'all';
             createRoot(document.getElementById('root')).render(<EventIncomeStatement eventId={73} client={client}
-              session={{user:{id:'fixture'}}} scopeId={scopeId} onRequestPayout={()=>{ window.fixture.payoutClicks++; }}
+              session={{user:{id:'60000000-0000-0000-0000-000000000001'}}} scopeId={scopeId} canManagePayments
+              onRequestPayout={()=>{ window.fixture.payoutClicks++; }}
               download={async(payload,{isCurrent})=>{if(isCurrent())window.fixture.downloads.push(payload)}}/>);
         `, resolveDir: process.cwd(), loader: 'jsx' },
-        write: false, bundle: true, format: 'iife', jsx: 'automatic', logLevel: 'silent',
+        write: false, bundle: true, format: 'iife', jsx: 'automatic', logLevel: 'silent', loader: { '.css': 'empty' },
         plugins: [{ name: 'statement-fixture', setup(build) {
             build.onResolve({ filter: /^statement-fixture$/ }, () => ({ path: 'synthetic', namespace: 'statement' }));
             build.onLoad({ filter: /.*/, namespace: 'statement' }, () => ({ contents: fixtures }));
@@ -174,5 +195,60 @@ test('missing refunds and incomplete gateway checks cannot produce a workbook', 
         await click(page,'Export Excel'); await click(page,'Full Event Report');
         await text(page,'Payment verification is incomplete.');
         assert.equal((await desk(page)).downloads.length,0);
+    });
+});
+
+async function startRecipientReview(page) {
+    await click(page, 'Correct recipient');
+    await text(page, 'Correct receipt recipient');
+    await page.select('dialog select', 'organiser');
+    await page.$eval('dialog textarea', input => input.select());
+    await page.type('dialog textarea', 'Checked the club account');
+}
+
+test('a legacy manual receipt can be reviewed and attributed from the payment ledger', async () => {
+    await withPage('legacy', async page => {
+        await text(page, 'Confirm who received EFT-OLDER-RECEIPT');
+        await startRecipientReview(page);
+        assert.equal((await desk(page)).calls.some(([name]) => name === 'admin_correct_event_receipt_recipient'), false);
+        await click(page, 'Save receipt recipient');
+        await text(page, 'Receipt recipient updated to Club / organiser.');
+        const { calls } = await desk(page);
+        const saves = calls.filter(([name]) => name === 'admin_correct_event_receipt_recipient');
+        assert.deepEqual(saves, [['admin_correct_event_receipt_recipient', {
+            p_event: 73, p_payment: '40000000-0000-0000-0000-000000000001', p_actor: '60000000-0000-0000-0000-000000000001',
+            p_recipient: 'organiser', p_note: 'Checked the club account', p_expected: { amount: 600, method: 'eft', reference: 'EFT-OLDER-RECEIPT',
+                is_test: false, metadata: '{"source":"legacy_eft","note":"Previous note","payer":"fixture-payer","email":"player@example.invalid","division":"Open"}' },
+        }]]);
+        assert.equal(calls.some(([name]) => name === 'event-cash-receipts'), false);
+        await click(page, 'Done');
+        await page.waitForFunction(() => document.querySelector('td small')?.textContent === 'Club / organiser');
+        assert.doesNotMatch(await page.$eval('main', el => el.innerText), /Confirm who received EFT-OLDER-RECEIPT/);
+    });
+});
+
+test('receipt corrections stay hidden in organiser scope and on gateway, licence or refunded receipts', async () => {
+    for (const mode of ['legacy-org', 'legacy-gateway', 'legacy-license', 'legacy-refund']) {
+        await withPage(mode, async page => {
+            await text(page, 'Payment ledger');
+            assert.equal(await page.$('button[aria-label^="Correct recipient for"]'), null);
+            assert.equal((await desk(page)).calls.some(([name]) => name === 'admin_correct_event_receipt_recipient'), false);
+        });
+    }
+});
+
+test('a changed receipt or revoked role stops the reviewed correction', async () => {
+    await withPage('legacy-stale', async page => {
+        await startRecipientReview(page);
+        await click(page, 'Save receipt recipient');
+        await text(page, 'The receipt changed.');
+        assert.equal(await page.$eval('dialog button[type="submit"]', button => button.disabled), true);
+    });
+    await withPage('legacy', async page => {
+        await startRecipientReview(page);
+        await page.evaluate(() => { window.fixture.revoked = true; });
+        await click(page, 'Save receipt recipient');
+        await text(page, 'A verified super-admin account is required.');
+        assert.equal((await desk(page)).calls.some(([name]) => name === 'admin_correct_event_receipt_recipient'), false);
     });
 });

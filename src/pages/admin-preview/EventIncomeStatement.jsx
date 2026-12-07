@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, FileSpreadsheet } from 'lucide-react';
 import { loadEventIncomeStatement, prepareEventIncomeWorkbook } from './eventIncomeStatementData.js';
+import EventReceiptRecipientDialog from './EventReceiptRecipientDialog.jsx';
+import { reviewableEventReceipts } from './eventReceiptRecipient.js';
 import { buildEventIncomeLines } from '../../utils/eventIncomeStatement.js';
 import { ENTRY_COMMISSION_RATE } from '../../utils/registrationFinance.js';
 
@@ -15,7 +17,7 @@ const downloadWorkbook = async (payload, options) => {
 };
 
 export default function EventIncomeStatement({
-    client, session, scopeId, eventId, onRequestPayout, onRegistration, includeClubFees = false,
+    client, session, scopeId, eventId, onRequestPayout, onRegistration, canManagePayments = false, includeClubFees = false,
     read = loadEventIncomeStatement, prepare = prepareEventIncomeWorkbook, download = downloadWorkbook,
 }) {
     const userId = session?.user?.id;
@@ -23,6 +25,7 @@ export default function EventIncomeStatement({
     const [query, setQuery] = useState(''), [page, setPage] = useState(1);
     const [menuOpen, setMenuOpen] = useState(false), [exporting, setExporting] = useState(false);
     const [feedback, setFeedback] = useState(null);
+    const [receiptReview, setReceiptReview] = useState(null);
     const pending = useRef(null);
     const operation = useRef(null);
     operation.current = { client, userId, scopeId, eventId, includeClubFees };
@@ -66,6 +69,8 @@ export default function EventIncomeStatement({
     };
 
     const statement = useMemo(() => data ? buildEventIncomeLines({ ...data, reportStats: data.settlement }) : [], [data]);
+    const canCorrectReceipts = Boolean(data?.platform && canManagePayments && scopeId === 'all');
+    const reviewableReceipts = useMemo(() => canCorrectReceipts ? reviewableEventReceipts(data) : new Map(), [canCorrectReceipts, data]);
     const selectable = data?.platform ? onRegistration : undefined;
     const searchable = statement.filter(row => data?.platform || (row.type !== 'license' && row.category !== 'License refund'));
     const rows = searchable.filter(row => [row.description, row.player, row.email, row.method, row.note, row.reference, row.status, row.bucket]
@@ -137,9 +142,11 @@ export default function EventIncomeStatement({
                 <thead><tr><th>Date</th><th>Description</th><th>Player / division</th><th>Amount</th><th>Status</th><th>Method</th></tr></thead>
                 <tbody>{rows.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row => {
                     const registration = selectable && data.registrations.find(record => record.id === row.registrationId);
+                    const receipt = reviewableReceipts.get(row.paymentId);
                     return <tr key={row.id}><td>{date(row.date)}</td><td>{row.description}<small>{row.bucket}</small></td>
                         <td>{registration ? <button className="fo-type-link" onClick={() => selectable(registration)}>{row.player}</button> : row.player}<small>{row.division}</small></td>
-                        <td>{money(row.amount)}</td><td>{row.status}</td><td>{row.method}</td></tr>;
+                        <td>{money(row.amount)}</td><td>{row.status}</td><td>{row.method}{receipt && <small><button type="button" className="fo-type-link"
+                            onClick={() => setReceiptReview({ key, client, receipt })} aria-label={`Correct recipient for ${row.reference}`}>Correct recipient</button></small>}</td></tr>;
                 })}</tbody>
             </table></div>
             {!rows.length && <p className="ap-table-foot">No payment ledger records match this view.</p>}
@@ -149,5 +156,10 @@ export default function EventIncomeStatement({
                 <button type="button" className="ap-secondary" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}>Next</button>
             </nav>}
         </section>
+        {canCorrectReceipts && receiptReview?.key === key && receiptReview.client === client && <EventReceiptRecipientDialog client={client} session={session}
+            scopeId={scopeId} event={data.event} review={receiptReview.receipt} onClose={({ refresh }) => {
+                setReceiptReview(null);
+                if (refresh) setRevision(value => value + 1);
+            }} />}
     </div>;
 }

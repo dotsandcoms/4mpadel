@@ -8,10 +8,12 @@ do $$ begin
   if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if;
   if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role; end if;
 end $$;
+
 create schema auth;
 create schema private;
 grant usage on schema private to authenticated;
 create function auth.email() returns text language sql stable as $$ select current_setting('fixture.email',true) $$;
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('fixture.actor',true),'')::uuid $$;
 create function private.permission_actor_active() returns boolean language sql stable as
   $$ select current_setting('fixture.active',true)='yes' $$;
 create function public.is_super_admin(email text) returns boolean language sql stable as
@@ -22,7 +24,8 @@ $$;
 create function private.finance_event(event_id bigint) returns boolean language sql stable as
   $$ select private.permission_actor_active() and public.can_manage_event(event_id) $$;
 create table public.calendar (
-  id bigint primary key,organisation_id uuid,club_id uuid,is_manual boolean,event_status text,cancelled_at timestamptz
+  id bigint primary key,organisation_id uuid,club_id uuid,is_manual boolean,event_status text,cancelled_at timestamptz,
+  organiser_settlement_confirmation jsonb
 );
 create table public.players (id bigint primary key,name text,email text);
 create table public.event_registrations (
@@ -32,12 +35,13 @@ create table public.event_registrations (
 );
 create table public.payments (
   id uuid primary key,event_id bigint references public.calendar,amount numeric,
-  status text,payment_type text,payment_method text,reference text,metadata jsonb
+  status text,payment_type text,payment_method text,reference text,metadata jsonb,is_test boolean
 );
 create table private.event_checkout_security_quotes (payment_id uuid primary key references public.payments);
+create table private.event_license_quotes (payment_id uuid primary key references public.payments);
 create table public.payment_refunds (
   id uuid primary key default gen_random_uuid(),event_registration_id uuid references public.event_registrations,
-  payment_id uuid references public.payments,status text
+  payment_id uuid references public.payments,status text,paystack_reference text
 );
 create table public.draws (id uuid primary key,event_id bigint references public.calendar,division_id uuid,status text);
 create table public.draw_entries (draw_id uuid references public.draws,source_registration_id uuid references public.event_registrations);
@@ -46,6 +50,7 @@ create function public._insert_event_activity(bigint,text,text,text,text,text,js
   $$ insert into public.event_activity_log values($1,$2,$3,$4,$5,$6,$7) $$;
 \ir ../mobile/supabase/migrations/20261111083129_correct_paid_manual_event_payment_method.sql
 \ir ../supabase/migrations/20261120053234_admin_registry_profile_and_withdrawn_receipt.sql
+\ir ../supabase/migrations/20261207055229_review_legacy_event_receipt_recipient.sql
 
 insert into public.calendar values
   (11,'10000000-0000-0000-0000-000000000001',null,true,'published',null),
@@ -158,4 +163,91 @@ begin
   assert (select to_jsonb(p)=provider from public.payments p where id=provider_pay);
   assert (select count(*)=1 from public.event_activity_log where action='payment.method_corrected');
   perform pg_temp.rejects(receipt_call,'registration or receipt changed');
+end $$;
+
+
+alter table public.event_activity_log add constraint fixture_audit_write check (details->>'note' <> 'Abort audit');
+
+do $$
+declare
+  operator_id constant uuid:='60000000-0000-0000-0000-000000000001';
+  legacy_pay constant uuid:='40000000-0000-0000-0000-000000000004';
+  original jsonb;
+  reviewed jsonb;
+  original_entries jsonb;
+  bundled_metadata jsonb;
+  receipt_call text;
+  result jsonb;
+begin
+  assert has_function_privilege('authenticated','public.admin_correct_event_receipt_recipient(bigint,uuid,uuid,text,text,jsonb)','execute');
+  assert not has_function_privilege('anon','public.admin_correct_event_receipt_recipient(bigint,uuid,uuid,text,text,jsonb)','execute');
+  assert not has_function_privilege('service_role','public.admin_correct_event_receipt_recipient(bigint,uuid,uuid,text,text,jsonb)','execute');
+  insert into public.payments values (legacy_pay,11,420,'success','event_entry_fee','eft','LEGACY-EFT-1',
+    to_jsonb('{"source":"legacy_eft","payer":"keep-payer","note":"Previous note"}'::text),false);
+  select to_jsonb(p),jsonb_build_object('amount',p.amount,'method',p.payment_method,'reference',p.reference,
+    'metadata',p.metadata,'is_test',p.is_test) into original,reviewed from public.payments p where p.id=legacy_pay;
+  select jsonb_agg(to_jsonb(r) order by r.id) into original_entries from public.event_registrations r;
+  receipt_call:=format('select public.admin_correct_event_receipt_recipient(11,%L,%L,%L,%L,%L)',
+    legacy_pay,operator_id,'organiser','Checked the club account',reviewed);
+  perform set_config('fixture.active','yes',true);
+  perform set_config('fixture.email','owner@example.invalid',true);
+  perform set_config('fixture.actor',operator_id::text,true);
+  perform pg_temp.rejects(receipt_call,'Current platform super-admin access');
+  perform set_config('fixture.email','platform@example.invalid',true);
+  perform set_config('fixture.actor','60000000-0000-0000-0000-000000000002',true);
+  perform pg_temp.rejects(receipt_call,'Current platform super-admin access');
+  perform set_config('fixture.actor',operator_id::text,true);
+  perform set_config('fixture.active','no',true);
+  perform pg_temp.rejects(receipt_call,'Current platform super-admin access');
+  perform set_config('fixture.active','yes',true);
+  perform pg_temp.rejects(replace(receipt_call,'(11,','(12,'),'successful manual entry receipt in this event');
+  perform pg_temp.rejects(replace(receipt_call,'Checked the club account','Gateway T12345678901'), 'Review Paystack references');
+  perform pg_temp.rejects(replace(receipt_call,'Checked the club account','Abort audit'),'fixture_audit_write');
+  assert (select to_jsonb(p)=original from public.payments p where p.id=legacy_pay);
+
+  update public.payments set amount=430 where id=legacy_pay;
+  perform pg_temp.rejects(receipt_call,'The receipt changed');
+  update public.payments set amount=420 where id=legacy_pay;
+  insert into private.event_checkout_security_quotes values (legacy_pay);
+  perform pg_temp.rejects(receipt_call,'different reconciliation workflow');
+  delete from private.event_checkout_security_quotes where payment_id=legacy_pay;
+  insert into private.event_license_quotes values (legacy_pay);
+  perform pg_temp.rejects(receipt_call,'different reconciliation workflow');
+  delete from private.event_license_quotes where payment_id=legacy_pay;
+  update public.payments set metadata=(reviewed->'metadata'#>>'{}')::jsonb || '{"covers":[{"type":"entry"},{"type":"license"}]}'
+    where id=legacy_pay returning metadata into bundled_metadata;
+  perform pg_temp.rejects(format('select public.admin_correct_event_receipt_recipient(11,%L,%L,%L,%L,%L)',
+    legacy_pay,operator_id,'organiser','Checked the club account',jsonb_set(reviewed,'{metadata}',bundled_metadata)),
+    'different reconciliation workflow');
+  update public.payments set metadata=reviewed->'metadata' where id=legacy_pay;
+  update public.calendar set organiser_settlement_confirmation=jsonb_build_object('receipt_links',
+    jsonb_build_array(jsonb_build_object('payment_id',legacy_pay,'reference','T12345678901'))) where id=11;
+  perform pg_temp.rejects(receipt_call,'different reconciliation workflow');
+  update public.calendar set organiser_settlement_confirmation=null where id=11;
+  insert into public.payment_refunds(status,paystack_reference) values ('pending','LEGACY-EFT-1');
+  perform pg_temp.rejects(receipt_call,'This receipt has a refund record');
+  delete from public.payment_refunds where paystack_reference='LEGACY-EFT-1';
+  insert into public.payments values ('40000000-0000-0000-0000-000000000005',11,420,'success','event_entry_fee','eft','LEGACY-EFT-1','{}',false);
+  perform pg_temp.rejects(receipt_call,'shared receipt reference');
+  update public.payments set reference='LEGACY-EFT-2',metadata=to_jsonb('{"paystack_ref":"LEGACY-EFT-1"}'::text)
+    where id='40000000-0000-0000-0000-000000000005';
+  perform pg_temp.rejects(receipt_call,'shared receipt reference');
+  update public.payments set metadata=to_jsonb('malformed metadata'::text) where id='40000000-0000-0000-0000-000000000005';
+  update public.calendar set organiser_settlement_confirmation=jsonb_build_object('receipt_links',
+    jsonb_build_array(jsonb_build_object('payment_id','40000000-0000-0000-0000-000000000005','reference','LEGACY-EFT-1'))) where id=11;
+  perform pg_temp.rejects(receipt_call,'shared receipt reference');
+  update public.calendar set organiser_settlement_confirmation=null where id=11;
+  delete from public.payments where id='40000000-0000-0000-0000-000000000005';
+
+  set local role authenticated;
+  execute receipt_call into result;
+  reset role;
+  assert result=jsonb_build_object('eventId',11,'paymentId',legacy_pay,'recipient','organiser','note','Checked the club account');
+  assert (select to_jsonb(p)-'metadata'=original-'metadata' and metadata=jsonb_build_object(
+    'source','legacy_eft','payer','keep-payer','collection_recipient','organiser','note','Checked the club account',
+    'payment_note','Checked the club account') from public.payments p where id=legacy_pay);
+  assert (select jsonb_agg(to_jsonb(r) order by r.id)=original_entries from public.event_registrations r);
+  assert (select count(*)=1 from public.event_activity_log where action='payment_recipient_updated'
+    and event_id=11 and details->>'payment_id'=legacy_pay::text and details->>'collection_recipient'='organiser');
+  perform pg_temp.rejects(receipt_call,'The receipt changed');
 end $$;
