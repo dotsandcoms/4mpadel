@@ -66,7 +66,8 @@ export async function loadEntities(client, kind, context) {
     return query;
   },context.signal);
   check(context);
-  return { rows, superAdmin: access.superAdmin, editableIds:access.superAdmin?null:kind==='organisations'?(access.members||[]).filter(member=>['owner','admin'].includes(member.role)).map(member=>String(member.organisation_id)):[] };
+  return { rows, superAdmin: access.superAdmin, editableIds:access.superAdmin?null:kind==='organisations'?(access.members||[]).filter(member=>['owner','admin'].includes(member.role)).map(member=>String(member.organisation_id)):[],
+    federationOwnerIds: kind === 'federations' ? (access.members || []).filter(member => member.role === 'owner').map(member => member.federation_id) : [] };
 }
 
 export function entityPatch(kind, original, draft) {

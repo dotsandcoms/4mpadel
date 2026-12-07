@@ -15,12 +15,15 @@ if(view==='organisation-profile-sponsor')org.sponsors=[
   {name:'Current partner',tier:'Official Partner',logo_url:''},
 ];
 const sanction={id:10,event_name:'Fixture sanction',organisation_id:'our-org',federation_id:'our-fed',sanction_status:'pending',federation_sanction_status:'pending',is_visible:false};
+const federationTarget={id:'90000000-0000-0000-0000-000000000001',user_email:'member@example.invalid',federation_id:federation.id,role:'staff',player_id:'9',players:{name:'Current Member'}};
+const foreignMember={id:'90000000-0000-0000-0000-000000000002',user_email:'foreign@example.invalid',federation_id:'other-fed',role:'owner',player_id:'10',players:{name:'Foreign Member'}};
 const amendment={id:11,event_name:'Fixture amendment',city:'Old city',organisation_id:'our-org',federation_id:null,sanction_status:'approved',pending_changes_status:'pending',
  pending_changes_submitted_at:'2026-11-01T12:00:00Z',pending_changes:{payload:{city:'New city'},removed_division_ids:view.startsWith('federation-complex')?['division-5']:null},is_visible:true};
 const data={albums:[{id:'album-a',title:'Fixture album',parent_album_id:null,organisation_id:null},{id:'album-other',title:'Foreign album',parent_album_id:null,organisation_id:'other-org'}],organisations:[org,{id:'other-org',name:'Foreign organisation',federation_id:'other-fed',status:'pending'}],
  federations:[federation,{id:'other-fed',name:'Foreign federation',slug:'other-fed',status:'published'}],
  calendar:[sanction,amendment,{...sanction,id:88,event_name:'Foreign event',organisation_id:'other-org',federation_id:'other-fed'}],
- federation_members:[{user_email:actor.email,federation_id:federation.id,role:view==='federation-staff'?'staff':'owner'}],
+ federation_members:[{id:'90000000-0000-0000-0000-000000000003',user_email:actor.email,federation_id:federation.id,role:view==='federation-staff'?'staff':'owner',player_id:'6'},
+   ...(view.startsWith('federation-team') ? [federationTarget,foreignMember] : [])],
  organisation_members:view.startsWith('organisation-profile')?[{user_email:actor.email,organisation_id:org.id,role:'owner'}]:
   view.startsWith('organisation-control')?[{id:'owner-member',user_email:'owner@example.invalid',organisation_id:org.id,role:'owner',player_id:7}]:[],
  players:[{id:7,name:'Existing Owner',email:'owner@example.invalid'},{id:8,name:'Group Teammate',email:'teammate@example.invalid'}],admin_sidebar_permissions:[],tournament_divisions:[],
@@ -39,6 +42,20 @@ export const client={
    if(args.p_action==='add_member')data.organisation_members.push({id:'new-member',organisation_id:args.p_organisation_id,role:args.p_data.role,user_email:args.p_data.email,player_id:args.p_data.player_id});
    if(args.p_action==='delete')data.organisations=data.organisations.filter(org=>org.id!==args.p_organisation_id);
    return {data:{id:args.p_organisation_id,action:args.p_action}};
+ }if(name==='find_admin_federation_member_player'){
+   const choice=data.players.find(player=>player.email===args.p_email.toLowerCase());
+   return {data:choice?{federationId:args.p_federation_id,player:{...choice,id:String(choice.id)}}:null};
+ }if(name==='admin_federation_member_action'){
+   const {p_federation_id,p_action,p_expected,p_role}=args;
+   if(p_federation_id!==federation.id)return {error:{message:'Wrong federation'}};
+   const {email,playerId,memberId}=p_expected;
+   if(view==='federation-team-wrong-receipt')return {data:{action:p_action,federationId:'other-fed',memberId,playerId,email,role:p_role}};
+   const member=data.federation_members.find(item=>item.id===memberId);
+   if(p_action==='change_role')member.role=p_role;
+   if(p_action==='remove_member')data.federation_members=data.federation_members.filter(item=>item.id!==memberId);
+   const id=memberId||'90000000-0000-0000-0000-000000000004';
+   if(p_action==='add_member')data.federation_members.push({id,federation_id:federation.id,user_email:email,player_id:playerId,role:p_role});
+   return {data:{action:p_action,federationId:federation.id,memberId:id,playerId,email,role:p_role??p_expected.role}};
  }if(name==='admin_review_event_amendment'){
    if(view==='federation-complex')return {error:{code:'PGRST202',message:'Function unavailable'}};
    if(view==='federation-complex-denied')return {error:{code:'42501',message:'Calendar and division edit access is required for this event.'}};
@@ -52,7 +69,7 @@ export const client={
    if(args.p_event_id!==11 || args.p_entity_id!=='our-fed' || args.p_kind!=='federations' || args.p_expected!==token) return {error:{message:'Incorrect approved review'}};
    Object.assign(amendment,{city:'New city',pending_changes:null,pending_changes_status:null});
    return {data:{event_id:11,status:'approved'}};
- }if(name==='is_super_admin')return {data:view.startsWith('organisation')&&!view.startsWith('organisation-profile')&&!(['organisation-activity','organisation-rejected-feedback'].includes(view)&&window.fixture.revoked)};if(name==='is_organisation_admin')return {data:!window.fixture.revoked};return {data:true}},
+ }if(name==='is_super_admin')return {data:view==='federation-team-platform'||(view.startsWith('organisation')&&!view.startsWith('organisation-profile')&&!(['organisation-activity','organisation-rejected-feedback'].includes(view)&&window.fixture.revoked))};if(name==='is_organisation_admin')return {data:!window.fixture.revoked};return {data:true}},
  storage:{from(bucket){return {async upload(path,file,options){calls.push(['upload',bucket,path,file.type,options]);return {data:{path}}},getPublicUrl(path){return {data:{publicUrl:'https://fixture.invalid/'+path}}}}}},
  functions:{async invoke(name,args){calls.push(['function',name,args.body]);return {data:{messageId:'synthetic'}}}},
  from(table){
@@ -83,6 +100,7 @@ export const client={
         return {data:structuredClone(single?selected.map(({rejection_notes,...record})=>record)[0]||null:
           selected.slice(from,to+1).map(({rejection_notes,...record})=>record))};
       }
+      if(view.startsWith('federation-team')&&table==='federation_members'&&fields.startsWith('id,'))calls.push(['federation-members-read',matches]);
       return {data:structuredClone(single?selected[0]||null:selected.slice(from,to+1))};
     }
     return {select(value){fields=value;return this},eq(key,val){matches.push([key,val]);predicates.push(item=>typeof item[key]==='object'&&item[key]!==null?JSON.stringify(item[key])===val:String(item[key])===String(val));return this},
@@ -309,7 +327,86 @@ test('federation staff sees only its records and receives no decision controls',
         await page.waitForSelector('details.of-related');
         assert.equal((await page.evaluate(()=>document.body.innerText)).includes('Foreign federation'),false);
         assert.equal((await page.evaluate(()=>document.body.innerText)).includes('Review sanction'),false);
+        assert.equal((await page.evaluate(()=>document.body.innerText)).includes('Manage members'),false);
         assert.equal((await calls(page)).some(([kind])=>kind==='update'),false);
+    });
+});
+
+const federationActions=async page=>(await calls(page)).filter(([kind,name])=>kind==='rpc'&&name==='admin_federation_member_action');
+const memberDialog='dialog[aria-labelledby="federation-members-title"]';
+test('federation owners add, change and remove exact members through the New Admin profile',async()=>{
+    await withPage('federation-team',async page=>{
+        await click(page,'Manage members');
+        await text(page,'Current Member');
+        assert.equal((await page.$eval(memberDialog,dialog=>dialog.innerText)).includes('Foreign Member'),false);
+        assert.deepEqual((await calls(page)).find(([kind])=>kind==='federation-members-read'),['federation-members-read',[['federation_id','our-fed']]]);
+        await fillField(page,`${memberDialog} [type=search]`,'teammate@example.invalid');
+        await click(page,'Select Group Teammate');
+        await click(page,'Review member addition');
+        assert.deepEqual(await federationActions(page),[]);
+        await click(page,'Confirm add member');
+        await text(page,'Member added.');
+        await click(page,'Done',`${memberDialog} button`);
+        await page.waitForFunction(()=>document.activeElement?.textContent==='Manage members');
+        await click(page,'Manage members');
+        await text(page,'teammate@example.invalid');
+        const row = `${memberDialog} li:has(select)`;
+        await page.evaluate(selector=>{
+            const member=[...document.querySelectorAll(selector)].find(node=>node.innerText.includes('Current Member'));
+            const select=member.querySelector('select');
+            select.value='admin';select.dispatchEvent(new Event('change',{bubbles:true}));
+        },row);
+        await click(page,'Review role change',`${memberDialog} button`);
+        await click(page,'Confirm change role');
+        await text(page,'Member role updated.');
+        await click(page,'Done',`${memberDialog} button`);
+        await click(page,'Manage members');
+        await text(page,'Current Member');
+        await page.evaluate(selector=>{
+            const member=[...document.querySelectorAll(selector)].find(node=>node.innerText.includes('Current Member'));
+            [...member.querySelectorAll('button')].find(button=>button.textContent==='Review member removal').click();
+        },row);
+        await click(page,'Confirm remove member');
+        await text(page,'Member removed.');
+        const writes=(await federationActions(page)).map(([, ,args])=>args);
+        assert.deepEqual(writes,[
+            {p_federation_id:'our-fed',p_action:'add_member',p_expected:{playerId:'8',email:'teammate@example.invalid'},p_role:'admin'},
+            {p_federation_id:'our-fed',p_action:'change_role',p_expected:{memberId:federationTargetId,playerId:'9',email:'member@example.invalid',role:'staff'},p_role:'admin'},
+            {p_federation_id:'our-fed',p_action:'remove_member',p_expected:{memberId:federationTargetId,playerId:'9',email:'member@example.invalid',role:'admin'},p_role:null},
+        ]);
+        assert.equal(await page.evaluate(()=>window.fixture.data.federation_members.some(item=>item.federation_id==='other-fed')),true);
+        assert.deepEqual((await calls(page)).find(([,name])=>name==='find_admin_federation_member_player'),
+            ['rpc','find_admin_federation_member_player',{p_federation_id:'our-fed',p_email:'teammate@example.invalid'}]);
+    });
+});
+const federationTargetId='90000000-0000-0000-0000-000000000001';
+test('federation member review denies revoked owners and rejects unrelated write receipts',async()=>{
+    for(const mode of ['federation-team-revoked','federation-team-wrong-receipt']){
+        await withPage(mode,async page=>{
+            await click(page,'Manage members');
+            await text(page,'Current Member');
+            await fillField(page,`${memberDialog} [type=search]`,'teammate@example.invalid');
+            await click(page,'Select Group Teammate');
+            await click(page,'Review member addition');
+            if(mode.endsWith('revoked'))await page.evaluate(()=>{window.fixture.data.federation_members[0].role='admin';});
+            await click(page,'Confirm add member');
+            await text(page,mode.endsWith('revoked')?'Current platform or federation owner access is required.':'The saved federation membership could not be confirmed.');
+            assert.equal((await federationActions(page)).length,mode.endsWith('revoked')?0:1);
+            assert.equal((await page.$eval(memberDialog,dialog=>dialog.innerText)).includes('Member added.'),false);
+        });
+    }
+});
+
+test('platform federation members can search the existing player directory by name',async()=>{
+    await withPage('federation-team-platform',async page=>{
+        await click(page,'Manage members');
+        await text(page,'Current Member');
+        await fillField(page,`${memberDialog} [type=search]`,'Group Teammate');
+        await click(page,'Select Group Teammate');
+        await click(page,'Review member addition');
+        await text(page,'Grant admin access for Our federation.');
+        assert.equal((await calls(page)).some(([,name])=>name==='find_admin_federation_member_player'),false);
+        assert.deepEqual(await federationActions(page),[]);
     });
 });
 

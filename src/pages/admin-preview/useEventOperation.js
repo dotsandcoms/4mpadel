@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 // Only opt in for operations that can safely repeat the exact submitted request.
-export function useEventOperation({client,event,session,scopeId,onClose,onSaved,onBusyChange,timeoutMs=30000,canRetryError}) {
+export function useEventOperation({client,event,session,scopeId,onClose,onSaved,onBusyChange,timeoutMs=30000,canRetryError,lockScroll=true}) {
   const ref=useRef(null), mounted=useRef(true), lock=useRef(false), attempted=useRef(false);
   const [busy,setBusy]=useState(false),[failure,setFailure]=useState(null),[result,setResult]=useState(null);
   const identity=useMemo(()=>({active:true,client,eventId:event.id,userId:session?.user?.id,scopeId}),[client,event.id,session?.user?.id,scopeId]);
   const [original]=useState(identity);
   useLayoutEffect(()=>{identity.active=true;return()=>{identity.active=false;};},[identity]);
   const isCurrent=()=>mounted.current && identity===original && identity.active;
-  useEffect(()=>{mounted.current=true; const node=ref.current,trigger=document.activeElement,overflow=document.body.style.overflow; node.showModal();document.body.style.overflow='hidden';return()=>{mounted.current=false;node.close();document.body.style.overflow=overflow;trigger?.isConnected&&trigger.focus();};},[]);
+  useEffect(()=>{mounted.current=true; const node=ref.current,trigger=document.activeElement,overflow=document.body.style.overflow; node.showModal();if(lockScroll)document.body.style.overflow='hidden';return()=>{mounted.current=false;node.close();if(lockScroll)document.body.style.overflow=overflow;trigger?.isConnected&&trigger.focus();};},[lockScroll]);
   const close=()=>{if(!lock.current)onClose?.({refresh:attempted.current});};
   async function execute(operation) {
     if(lock.current || result)return;
