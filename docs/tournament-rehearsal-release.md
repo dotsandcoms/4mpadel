@@ -29,6 +29,12 @@ The prepared package covers two more Preparation and draws checks, taking the re
 
 The organiser importer can bind the fictional event to a new approved organisation and its dedicated test owner once the preparation contracts are available. The local integration test verifies the hosted draw workspace boundary with the new owner and with an unrelated organisation. [Organiser rehearsal instructions](../tests/tournament/README.md#rehearsal-inputs)
 
+## Staging draw preparation and publication
+
+After the staff read package, [draw preparation](../scripts/tournament-rehearsal/04-draw-preparation.sql) installs reviewed player, format and seed confirmation, division and registration editing, private draw saves and opening-pair reviews. [Draw publication](../scripts/tournament-rehearsal/05-draw-publication.sql) follows it. Publication verifies an active exact-event session, the saved draw and preparation revision, and the current public Calendar and division status. An approved rotation plan projects its courts in the same transaction. A current, unchanged private tournament timetable retains its source fingerprint.
+
+The disposable test verifies 16 of 16 Preparation and draws checks, including an organiser with no platform grant, cross-event and stale review denial, published anonymous readback and existing draw preservation. The installation leaves existing rows and public read policies in place. Review the separate public visibility policy before applying it to an environment with historical draws. Court bookings, results, seeding and awards still have their own stage checks. [Preparation and publication fixture](../tests/tournament/rehearsal-draw-preparation.sql)
+
 ## 5. Ranking, seeding and awards
 
 Start after the scoped active-account helpers, Tournament Manager finalisation and result-fingerprint contracts are in place. Verify the canonical player public view and the ranking ledger, including award reversals and frozen configuration snapshots. Keep the installed [division seeding-source column](../supabase/migrations/20260903105500_division_seeding_ranking_source.sql) when it matches this contract.

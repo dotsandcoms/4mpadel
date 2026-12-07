@@ -221,6 +221,8 @@ jobs:
           psql -X -q -d fourm_rehearsal_licence_foundation_test -f tests/tournament/rehearsal-licence-foundation.sql
           createdb fourm_rehearsal_staff_readback_test
           PGHOST=127.0.0.1 PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -d fourm_rehearsal_staff_readback_test -f tests/tournament/rehearsal-staff-readback.sql
+          createdb fourm_rehearsal_draw_preparation_test
+          PGHOST=127.0.0.1 PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -d fourm_rehearsal_draw_preparation_test -f tests/tournament/rehearsal-draw-preparation.sql
           createdb fourm_reviewed_match_schedule_test
           psql -X -q -d fourm_reviewed_match_schedule_test -f tests/tournament/reviewed-match-schedule.sql
           createdb fourm_native_ranking_award_planner_test
