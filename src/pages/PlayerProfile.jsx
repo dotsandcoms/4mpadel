@@ -7,6 +7,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import LicensePaymentModal from '../components/LicensePaymentModal';
 import PlayerLicenseCard from '../components/PlayerLicenseCard';
+import PublishedPlayerRankings from '../components/PublishedPlayerRankings';
 import { BirthDateField, PlayerProfileDetailsFields } from '../components/PlayerProfileDetailsFields';
 import { ageFromBirthDate, birthDateError, playtomicDetailsError, playtomicDetailsPayload, playtomicPrivateFields, getProfileDetails, saveProfileDetails, PROOF_BUCKET } from '../utils/profileDetails';
 import { PlayerPreferenceFields, PlayerPreferenceDetails } from '../components/PlayerPreferences';
@@ -18,9 +19,11 @@ import { useRankedin } from '../hooks/useRankedin';
 import { enrichProfileMatchDates, isNativePlayerFixture, loadProfileMatchSources, nativePlayerFixtureHref, nativePlayerResultHref, parseProfileMatchDate, profileFixtureDateLabel, profileFixtureStatusLabel, profileMatchOutcome } from '../utils/playerProfileMatchSources.js';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
+import usePublishedPlayerRankings from '../hooks/usePublishedPlayerRankings';
 import { resultRankingKey } from '../utils/rankedinResults';
 import { formatSapaRankingEditionDate } from '../utils/sapaRankingEditionDisplay.js';
-import { isSapaRankingDate } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+import { isSapaRankingDate, NATIVE_CIRCUIT_RANKINGS, nativeCircuitRankingCategoryFromStoredRanking, nativeSapaMainRankingCategoryFromStoredIds } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+import { resolveSapaMainRanking, sapaPlayerGender } from '../../mobile/src/lib/sapa-main-ranking.ts';
 import { usePendingPayments } from '../hooks/usePendingPayments';
 import { useClubs } from '../hooks/useClubs';
 import SearchableSelect from '../components/SearchableSelect';
@@ -77,6 +80,10 @@ const getProfileMatchDedupeKey = (match) => {
     if (info.NativeResultId) return info.NativeResultId;
     return `${info.EventName || ''}|${info.Date || ''}|${info.Challenger?.Name || ''}|${info.Challenged?.Name || ''}`;
 };
+
+function storedSapaRankingCategory(ranking) {
+    return nativeSapaMainRankingCategoryFromStoredIds(ranking) ?? resolveSapaMainRanking({ rankings: [ranking] })?.gender;
+}
 
 const formatRefundStatus = (status) => {
     const labels = {
@@ -189,8 +196,39 @@ const PlayerProfile = () => {
     const [isEditProfileModalOpen, setIsEditProfileModalOpen] = useState(false);
     const [isMobileEditingProfile, setIsMobileEditingProfile] = useState(false);
     const [selectedRankingForBreakdown, setSelectedRankingForBreakdown] = useState(null);
-    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings(player, Boolean(selectedRankingForBreakdown));
-    const displayedBreakdown = liveRankings.find(row => resultRankingKey(row) === resultRankingKey(selectedRankingForBreakdown)) || selectedRankingForBreakdown;
+    const rankingPlayerId = player?.player_id_text ?? player?.id;
+    const publishedRankings = usePublishedPlayerRankings(rankingPlayerId, true);
+    const hasPublishedRankings = [publishedRankings.editions, publishedRankings.circuitEditions]
+        .some(editions => Object.values(editions || {}).some(Boolean));
+    const storedRankings = Array.isArray(player?.rankings) ? player.rankings : [];
+    const legacyRankings = publishedRankings.loading ? [] : storedRankings.filter(row => {
+        const mainCategory = storedSapaRankingCategory(row);
+        const circuitCategory = nativeCircuitRankingCategoryFromStoredRanking(row);
+        return !publishedRankings.editions?.[mainCategory] && !publishedRankings.circuitEditions?.[circuitCategory];
+    });
+    const preferredRankingKey = player?.preferred_ranking?.trim().toLowerCase();
+    const primaryRanking = preferredRankingKey
+        ? storedRankings.find(row => resultRankingKey(row) === preferredRankingKey)
+        : storedRankings[0];
+    const mainCategory = primaryRanking ? storedSapaRankingCategory(primaryRanking) : player && !preferredRankingKey && sapaPlayerGender(player);
+    const circuitCategory = nativeCircuitRankingCategoryFromStoredRanking(primaryRanking);
+    const primaryEdition = publishedRankings.editions?.[mainCategory] ?? publishedRankings.circuitEditions?.[circuitCategory];
+    const profileRank = primaryEdition ? primaryEdition.row?.rank : player?.rank_label;
+    const profilePoints = primaryEdition ? primaryEdition.row?.points : player?.points;
+    const circuit = NATIVE_CIRCUIT_RANKINGS[circuitCategory];
+    const profileRankingLabel = primaryEdition && mainCategory
+        ? `SAPA ${mainCategory === 'men' ? 'Men' : 'Women'}-Main`
+        : primaryEdition && circuit ? `${circuit.organisation} · ${circuit.label}` : player?.active_ranking_label;
+    const selectedRankingKey = selectedRankingForBreakdown && resultRankingKey(selectedRankingForBreakdown);
+    const selectedLegacyRanking = legacyRankings.find(row => resultRankingKey(row) === selectedRankingKey)
+        ?? (hasPublishedRankings ? null : legacyRankings[0]);
+    const { rankings: [refreshedRanking], error: rankingRefreshError } = useLivePlayerRankings({
+        id: rankingPlayerId, rankedin_id: player?.rankedin_id, rankings: selectedLegacyRanking ? [selectedLegacyRanking] : [],
+    }, activeTab === 'rankings' && Boolean(selectedLegacyRanking) && !publishedRankings.error);
+    const displayedBreakdown = refreshedRanking ?? selectedLegacyRanking;
+    const liveRankings = legacyRankings.map(row => row === selectedLegacyRanking ? displayedBreakdown : row);
+    const publishedRankingCards = readOnly => <PublishedPlayerRankings player={{ ...player, id: rankingPlayerId }}
+        editions={publishedRankings.editions} circuitEditions={publishedRankings.circuitEditions} readOnly={readOnly} />;
     const [tempLicenseDetails, setTempLicenseDetails] = useState(null);
     const [currentMatchPage, setCurrentMatchPage] = useState(1);
 
@@ -317,9 +355,6 @@ const PlayerProfile = () => {
                 showMessage(error.message, 'error');
             } else if (playerData) {
                 setPlayer(playerData);
-                if (playerData.rankings && Array.isArray(playerData.rankings) && playerData.rankings.length > 0) {
-                    setSelectedRankingForBreakdown(playerData.rankings[0]);
-                }
 
                 // Temp licenses are per-event. An older expired event must not wipe a
                 // still-valid upcoming license (e.g. Aura expired, Traidcor still active).
@@ -1663,14 +1698,14 @@ const PlayerProfile = () => {
                                 <div className="flex items-center justify-between w-full text-sm font-bold text-gray-400 py-1 px-1 sm:px-2">
                                     <div className="flex flex-col items-center">
                                         <span className="text-yellow-500 font-extrabold text-base sm:text-lg leading-none">
-                                            {player.rank_label && player.rank_label !== 'Unranked' ? `#${player.rank_label}` : 'Unranked'}
+                                            {profileRank && profileRank !== 'Unranked' ? `#${profileRank}` : 'Unranked'}
                                         </span>
                                         <span className="text-[8px] sm:text-[9px] uppercase tracking-widest text-gray-500 font-black mt-0.5">Rank</span>
                                     </div>
                                     <div className="border-l border-white/10 h-8 shrink-0" />
                                     <div className="flex flex-col items-center">
                                         <span className="text-padel-green font-extrabold text-base sm:text-lg leading-none">
-                                            {player.points !== undefined && player.points !== null ? player.points : '1268'}
+                                            {profilePoints ?? '—'}
                                         </span>
                                         <span className="text-[8px] sm:text-[9px] uppercase tracking-widest text-gray-500 font-black mt-0.5">Points</span>
                                     </div>
@@ -2225,18 +2260,16 @@ const PlayerProfile = () => {
                                 <div className="space-y-4">
                                     <div className="flex justify-between items-center">
                                         <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-300">Rankings Points Breakdown</h4>
-                                                        {rankingRefreshError && <p role="alert" className="text-xs text-amber-300">Some rankings could not refresh. Showing saved results.</p>}
+                                        {(publishedRankings.error || rankingRefreshError) && <p role="alert" className="text-xs text-amber-300">Some rankings could not refresh. Showing saved results.</p>}
                                     </div>
+                                    {publishedRankingCards()}
+                                    {publishedRankings.loading && <p role="status" className="text-xs text-gray-400">Loading ranking editions…</p>}
 
                                     {/* Scrollable organizational pills selection */}
-                                    {player.rankings && player.rankings.length > 0 && (
+                                    {liveRankings.length > 0 && (
                                         <div className="flex gap-1.5 overflow-x-auto no-scrollbar scrollbar-none pb-1 -mx-2 px-2">
                                             {liveRankings.map((r, i) => {
-                                                const isSelected = selectedRankingForBreakdown === r
-                                                    || (selectedRankingForBreakdown
-                                                        && selectedRankingForBreakdown.org === r.org
-                                                        && selectedRankingForBreakdown.age_group === r.age_group
-                                                        && displayedBreakdown.match_type === r.match_type);
+                                                const isSelected = r === displayedBreakdown;
                                                 return (
                                                     <button
                                                         key={i}
@@ -2253,7 +2286,7 @@ const PlayerProfile = () => {
                                         </div>
                                     )}
 
-                                    {selectedRankingForBreakdown ? (
+                                    {displayedBreakdown && (
                                         <div className="space-y-4">
                                             {isSapaRankingDate(displayedBreakdown.verifiedResultEdition) && <p className="text-xs text-gray-400">
                                                 Verified results edition <time dateTime={displayedBreakdown.verifiedResultEdition}>{formatSapaRankingEditionDate(displayedBreakdown.verifiedResultEdition)}</time>
@@ -2310,7 +2343,8 @@ const PlayerProfile = () => {
                                                 )}
                                             </div>
                                         </div>
-                                    ) : (
+                                    )}
+                                    {!displayedBreakdown && !hasPublishedRankings && !publishedRankings.loading && (
                                         <div className="text-center py-10 text-xs text-gray-500 font-black uppercase bg-slate-900/30 border border-white/5 rounded-2xl">
                                             No rankings details available
                                         </div>
@@ -2814,7 +2848,8 @@ const PlayerProfile = () => {
                                             </div>
                                         )}
 
-                                        {player.rankings && Array.isArray(player.rankings) && player.rankings.length > 0 && (
+                                        {publishedRankingCards(true)}
+                                        {liveRankings.length > 0 && (
                                             <div className="bg-white/5 rounded-2xl p-4 border border-white/5 space-y-4">
                                                 <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Organizational Rankings</p>
                                                 <div className="space-y-2">
@@ -2823,7 +2858,7 @@ const PlayerProfile = () => {
                                                         const preferredKey = player.preferred_ranking || '';
                                                         const preferredMatches = preferredKey && preferredKey === `${r.org || ''}|${r.age_group || ''}|${r.match_type || ''}`;
                                                         // Only one card can be preferred — if keys collide (bad/empty org data), first match wins
-                                                        const firstPreferredIdx = (player.rankings || []).findIndex(
+                                                        const firstPreferredIdx = liveRankings.findIndex(
                                                             (x) => preferredKey && preferredKey === `${x.org || ''}|${x.age_group || ''}|${x.match_type || ''}`
                                                         );
                                                         const isPreferred = preferredMatches
@@ -2895,7 +2930,7 @@ const PlayerProfile = () => {
 
                                         <div className="bg-white/5 rounded-2xl p-4 border border-white/5">
                                             <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1">Current Points</p>
-                                            <p className="text-3xl font-black text-white">{player.points}</p>
+                                            <p className="text-3xl font-black text-white">{profilePoints ?? '—'}</p>
                                         </div>
 
                                         <div className="bg-white/5 rounded-2xl p-4 border border-white/5">
@@ -3078,18 +3113,18 @@ const PlayerProfile = () => {
 
                                     {/* Linear Dot-Separated Metadata Grid */}
                                     <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-4 gap-y-2 text-xs md:text-sm font-semibold text-gray-400">
-                                        {player.rank_label && player.rank_label !== 'Unranked' && (
+                                        {profileRank && profileRank !== 'Unranked' && (
                                             <div className="flex items-center gap-1.5">
                                                 <Trophy size={14} className="text-yellow-500 shrink-0" />
-                                                <span className="text-yellow-500 font-black">Rank #{player.rank_label}</span>
+                                                <span className="text-yellow-500 font-black">Rank #{profileRank}</span>
                                             </div>
                                         )}
 
                                         <span className="hidden sm:inline text-white/20">•</span>
 
-                                        {player.points !== undefined && player.points !== null && (
+                                        {profilePoints != null && (
                                             <div className="flex items-center gap-1.5">
-                                                <span className="text-padel-green font-black">{player.points} Points</span>
+                                                <span className="text-padel-green font-black">{profilePoints} Points</span>
                                             </div>
                                         )}
 
@@ -3108,9 +3143,9 @@ const PlayerProfile = () => {
                                         )}
                                     </div>
 
-                                    {player.rank_label && player.rank_label !== 'Unranked' && player.active_ranking_label && (
+                                    {profileRank && profileRank !== 'Unranked' && profileRankingLabel && (
                                         <p className="text-[9px] text-white/20 font-black uppercase tracking-[0.2em] pt-1">
-                                            Active Division: {player.active_ranking_label}
+                                            Active Division: {profileRankingLabel}
                                         </p>
                                     )}
                                 </motion.div>
@@ -3258,7 +3293,8 @@ const PlayerProfile = () => {
                                                     </div>
                                                 )}
 
-                                                {player.rankings && Array.isArray(player.rankings) && player.rankings.length > 0 && (
+                                                {publishedRankingCards(true)}
+                                                {liveRankings.length > 0 && (
                                                     <div className="bg-white/5 rounded-2xl p-4 border border-white/5 space-y-4">
                                                         <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Organizational Rankings</p>
                                                         <div className="space-y-2">
@@ -3267,7 +3303,7 @@ const PlayerProfile = () => {
                                                         const preferredKey = player.preferred_ranking || '';
                                                         const preferredMatches = preferredKey && preferredKey === `${r.org || ''}|${r.age_group || ''}|${r.match_type || ''}`;
                                                         // Only one card can be preferred — if keys collide (bad/empty org data), first match wins
-                                                        const firstPreferredIdx = (player.rankings || []).findIndex(
+                                                        const firstPreferredIdx = liveRankings.findIndex(
                                                             (x) => preferredKey && preferredKey === `${x.org || ''}|${x.age_group || ''}|${x.match_type || ''}`
                                                         );
                                                         const isPreferred = preferredMatches
@@ -3340,7 +3376,7 @@ const PlayerProfile = () => {
 
                                                 <div className="bg-white/5 rounded-2xl p-4 border border-white/5">
                                                     <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1">Current Points</p>
-                                                    <p className="text-3xl font-black text-white">{player.points}</p>
+                                                    <p className="text-3xl font-black text-white">{profilePoints ?? '—'}</p>
                                                 </div>
 
                                                 <div className="bg-white/5 rounded-2xl p-4 border border-white/5">
@@ -3527,12 +3563,7 @@ const PlayerProfile = () => {
                                     <Trophy size={16} /> My Matches
                                 </button>
                                 <button
-                                    onClick={() => {
-                                        setActiveTab('rankings');
-                                        if (player.rankings && player.rankings.length > 0 && !selectedRankingForBreakdown) {
-                                            setSelectedRankingForBreakdown(player.rankings[0]);
-                                        }
-                                    }}
+                                    onClick={() => setActiveTab('rankings')}
                                     className={`whitespace-nowrap px-4 py-4 rounded-2xl font-black uppercase tracking-widest text-[10px] transition-all flex items-center justify-center sm:justify-start gap-3 ${activeTab === 'rankings' ? 'bg-yellow-500 border border-yellow-500 text-black shadow-xl shadow-yellow-500/20' : 'bg-[#0a0a0a]/80 backdrop-blur-xl border border-white/10 text-gray-400 hover:bg-yellow-500/15 hover:text-yellow-300 hover:border-yellow-500/40'}`}
                                 >
                                     <TrendingUp size={16} /> My Rankings
@@ -4127,7 +4158,7 @@ const PlayerProfile = () => {
                                                         <h4 className="font-black text-white uppercase tracking-wider text-sm sm:text-base lg:text-lg truncate">
                                                             RANKINGS POINTS BREAKDOWN
                                                         </h4>
-                                                        {rankingRefreshError && <p role="alert" className="text-xs text-amber-300">Some rankings could not refresh. Showing saved results.</p>}
+                                                        {(publishedRankings.error || rankingRefreshError) && <p role="alert" className="text-xs text-amber-300">Some rankings could not refresh. Showing saved results.</p>}
                                                     </div>
                                                 </div>
                                                 <div className="lg:hidden">
@@ -4144,15 +4175,13 @@ const PlayerProfile = () => {
                                                     exit={{ height: 0, opacity: 0 }}
                                                     className="overflow-hidden space-y-6 pt-6"
                                                 >
+                                                    {publishedRankingCards()}
+                                                    {publishedRankings.loading && <p role="status" className="text-xs text-gray-400">Loading ranking editions…</p>}
                                                     {/* Small ranking list select pills */}
-                                                    {player.rankings && player.rankings.length > 0 && (
+                                                    {liveRankings.length > 0 && (
                                                         <div className="relative z-10 flex flex-wrap gap-1.5 bg-white/[0.03] backdrop-blur-md p-1 rounded-xl w-fit border border-white/10">
                                                             {liveRankings.map((r, i) => {
-                                                                const isSelected = selectedRankingForBreakdown === r
-                                                                    || (selectedRankingForBreakdown
-                                                                        && selectedRankingForBreakdown.org === r.org
-                                                                        && selectedRankingForBreakdown.age_group === r.age_group
-                                                                        && displayedBreakdown.match_type === r.match_type);
+                                                                const isSelected = r === displayedBreakdown;
                                                                 return (
                                                                     <button
                                                                         key={i}
@@ -4169,7 +4198,7 @@ const PlayerProfile = () => {
                                                         </div>
                                                     )}
 
-                                                    {selectedRankingForBreakdown ? (
+                                                    {displayedBreakdown && (
                                                         <div className="relative z-10 space-y-6">
                                                             {isSapaRankingDate(displayedBreakdown.verifiedResultEdition) && <p className="text-xs text-gray-400">
                                                                 Verified results edition <time dateTime={displayedBreakdown.verifiedResultEdition}>{formatSapaRankingEditionDate(displayedBreakdown.verifiedResultEdition)}</time>
@@ -4264,7 +4293,8 @@ const PlayerProfile = () => {
                                                                 )}
                                                             </div>
                                                         </div>
-                                                    ) : (
+                                                    )}
+                                                    {!displayedBreakdown && !hasPublishedRankings && !publishedRankings.loading && (
                                                         <div className="relative z-10 py-12 text-center text-xs text-gray-500 font-bold uppercase tracking-wider">
                                                             No rankings details available.
                                                         </div>

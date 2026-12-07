@@ -30,6 +30,18 @@ const externalLeagueMatch = { MatchId: 722, Info: { EventName: 'External league 
 const formerPlaceholder = { id: 81002, event_name: 'Former registration placeholder', providerUrl: '/en/tournament/81002', providerType: 4, start_date: '2099-12-02' };
 const outsidePlaceholder = { id: 81002, event_name: 'External league registration', providerUrl: '/en/teamleague/81002', providerType: 3, start_date: '2099-12-02' };
 const retired = { 81001: { status: 'moved', eventId: '612', slug: 'native-open' }, 81002: { status: 'unavailable' } };
+const storedSapa = { org: 'SAPA ranking', age_group: 'Men-Main', match_type: 'Men-Doubles',
+    ranking_id: 15809, ranking_type: 3, age_group_id: 82, ranking_participant_id: '70001', rank: 67, points: 520 };
+const storedBroll = { ...storedSapa, org: 'Broll Pro Tour', ranking_id: 16317, ranking_participant_id: '70002' };
+const storedGrandTour = { ...storedSapa, org: 'SA Grand Tour', age_group: 'Men Over 35', ranking_id: 16482,
+    age_group_id: 2, ranking_participant_id: '70003' };
+const nativeSapa = { edition: '2026-12-01', revision: 7,
+    row: { playerId: exactPlayerId, name: player.name, rank: 2, points: 2600, change: 1 } };
+const nativeBreakdown = { version: 1, category: 'men', editionRevision: 7, revision: 2, edition: nativeSapa.edition,
+    playerId: exactPlayerId, rank: 2, points: 2600, rows: [
+        { eventId: '612', divisionId: tournamentId, eventName: 'Fictional tournament award', divisionName: 'Open',
+            eventDate: '2026-11-23', position: '1', points: 2600, counted: true, source: 'native', tier: 'Major', eventType: 'tournament' },
+    ] };
 
 test('web player surfaces show and refresh exact published 4M fixtures', async t => {
     const bundle = await build({
@@ -45,6 +57,19 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
             const session = { user:{ id:'fixture-user', email:player.email } };
             window.nativeReads = [];
             window.providerReads = [];
+            window.rankingReads = [];
+            window.rankingProviderReads = [];
+            const originalFetch = window.fetch.bind(window);
+            window.fetch = async (input, options) => {
+                const url = new URL(String(input), window.location.href);
+                if (url.hostname !== 'api.rankedin.com' || !url.pathname.toLowerCase().includes('/ranking/')) return originalFetch(input, options);
+                const id = url.searchParams.get('id');
+                window.rankingProviderReads.push(id);
+                if (id !== '70002') throw new Error('Unexpected provider ranking request');
+                return new Response(JSON.stringify({ParticipantWithPoints:{Participant:{Id:id},
+                    ParticipantPoints:{AgeGroup:82,Points:100,Standing:4},
+                    EventPoints:{Payload:[{EventName:'Uncovered circuit result', EventPoint:{Points:100, Standing:4}}]}}}), {status:200});
+            };
             window.client = {
                 auth: {
                     getSession: async () => ({ data:{ session } }),
@@ -54,6 +79,15 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
                     },
                 },
                 async rpc(name,args) {
+                    if (name === 'get_public_native_sapa_main_ranking_player') {
+                        window.rankingReads.push([name,args]);
+                        return {data:{men:window.scenario.nativeSapa ?? null,women:null}};
+                    }
+                    if (name === 'get_public_native_circuit_ranking_player') return {data:null,error:{code:'PGRST202'}};
+                    if (name === 'get_public_native_ranking_breakdown') {
+                        window.rankingReads.push([name,args]);
+                        return {data:window.scenario.nativeBreakdown ?? null};
+                    }
                     if (name === 'get_public_player_rankedin_participation') return {data:window.scenario.participationArchive ?? null};
                     if (name === 'get_public_player_rankedin_match_history') return {data:window.scenario.matchArchive ?? null};
                     if (name === 'get_public_event_competition_handovers') {
@@ -92,7 +126,7 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         bundle: true, write: false, outfile: 'fixture.js', jsx: 'automatic', define: { 'import.meta.env': '{}' },
         loader: { '.png': 'dataurl', '.jpeg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl' },
         plugins: [{ name: 'synthetic-player-schedule', setup(builder) {
-            builder.onResolve({ filter: /(?:\/supabaseClient|\/useRankedin|\/useClubs|\/useCommerceConfig|\/usePendingPayments|\/useLivePlayerRankings|\/Navbar|\/HappeningNowWidget|framer-motion)$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
+            builder.onResolve({ filter: /(?:\/supabaseClient|\/useRankedin|\/useClubs|\/useCommerceConfig|\/usePendingPayments|\/Navbar|\/HappeningNowWidget|framer-motion)$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
             builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ loader: 'jsx', resolveDir: process.cwd(), contents: {
                 supabaseClient: 'export const supabase=new Proxy({}, {get:(_,key)=>window.client[key]});',
                 useRankedin: `const provider = method => async (...args) => {
@@ -113,7 +147,6 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
                 useClubs: 'const clubs = []; export const useClubs = () => ({clubs});',
                 useCommerceConfig: 'export const useCommerceConfig = () => ({full:{},temp:{}});',
                 usePendingPayments: 'const pendingPayments = []; export const usePendingPayments = () => ({pendingPayments});',
-                useLivePlayerRankings: 'const rankings = []; export default () => ({rankings});',
                 Navbar: 'export default () => null;',
                 HappeningNowWidget: 'export default () => null;',
                 'framer-motion': `import { createElement } from 'react';
@@ -151,9 +184,9 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         page.on('pageerror', error => errors.push(error.message));
         page.setDefaultTimeout(8000);
         try {
-            await page.setViewport({ width: 1280, height: 900 });
+            await page.setViewport({ width: options.viewportWidth ?? 1280, height: 900 });
             await page.setRequestInterception(true);
-            const url = `${target}${mode === 'profile' ? '/profile?tab=matches' : '/'}`;
+            const url = `${target}${mode === 'profile' ? `/profile?tab=${options.tab ?? 'matches'}` : '/'}`;
             page.on('request', request => request.url() === url
                 ? request.respond({ contentType: 'text/html', body: '<main id="root"></main>' }) : request.abort());
             await page.goto(url);
@@ -162,7 +195,8 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
                 window.handovers = scenario.handovers;
                 window.deferProviderMatches = scenario.deferProviderMatches;
                 if (scenario.cachedMatch) localStorage.setItem('hero_match_player@fixture.invalid', JSON.stringify({ ts:Date.now(),count:1,match:scenario.cachedMatch }));
-            }, { ...options, mode, player: { ...player, rankedin_id: linked ? 'R000000034' : null } }, receipt(options.fixtures ?? [tournament, league]), completed);
+            }, { ...options, mode, player: { ...player, gender: 'men', rankings: options.rankings ?? [],
+                rankedin_id: linked ? 'R000000034' : null, ...options.profileFields } }, receipt(options.fixtures ?? [tournament, league]), completed);
             await page.addScriptTag({ content: bundle.outputFiles[0].text });
             await assertions(page);
             assert.deepEqual(errors, []);
@@ -214,6 +248,45 @@ test('web player surfaces show and refresh exact published 4M fixtures', async t
         await wait(page, 'output', 'Opened exact draw');
         assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, resultHref);
     }));
+
+    await t.test('My Rankings uses the published 4M edition and refreshes only the selected uncovered category', () => withSurface('profile', true, async page => {
+        const action = 'button[aria-label="View SAPA Men-Main results"]';
+        await page.waitForSelector(action);
+        assert.ok(await page.$('section[aria-label="Published SAPA Main standings"] time[datetime="2026-12-01"]'));
+        assert.match(await page.$eval('main', element => element.textContent), /Rank #2/);
+        assert.doesNotMatch(await page.$eval('main', element => element.textContent), /Rank #67|520 Points/);
+        assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')]
+            .some(button => button.textContent.trim() === 'SAPA ranking (Men-Main)')), false);
+        await page.$eval(action, button => button.click());
+        await wait(page, 'dialog[open]', 'Fictional tournament award');
+        assert.deepEqual(await page.evaluate(() => window.rankingReads), [
+            ['get_public_native_sapa_main_ranking_player', { p_player_id: exactPlayerId }],
+            ['get_public_native_ranking_breakdown', { p_category: 'men', p_edition_revision: 7, p_player_id: exactPlayerId }],
+        ]);
+        assert.deepEqual(await page.evaluate(() => window.rankingProviderReads), []);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('dialog[open]', { hidden: true });
+        await click(page, 'Broll Pro Tour (Men-Main)');
+        await wait(page, 'main', 'Uncovered circuit result');
+        assert.deepEqual(await page.evaluate(() => window.rankingProviderReads), ['70002']);
+    }, { tab: 'rankings', rankings: [storedSapa, storedBroll, storedGrandTour], nativeSapa, nativeBreakdown,
+        profileFields: { rank_label: '67', points: 520, active_ranking_label: 'Previous SAPA ranking' } }));
+
+    await t.test('My Rankings respects a published edition with no standing for this player', () => withSurface('profile', true, async page => {
+        await wait(page, 'section[aria-label="Published SAPA Main standings"]', 'No standing in this edition.');
+        assert.equal(await page.$('button[aria-label="View SAPA Men-Main results"]'), null);
+        assert.match(await page.$eval('main', element => element.textContent), /Unranked/);
+        assert.doesNotMatch(await page.$eval('main', element => element.textContent), /#67|1268/);
+        assert.deepEqual(await page.evaluate(() => window.rankingProviderReads), []);
+    }, { tab: 'rankings', viewportWidth: 390, rankings: [storedSapa], nativeSapa: { ...nativeSapa, row: null },
+        profileFields: { rank_label: '67', points: 520 } }));
+
+    await t.test('My Rankings retains a legacy category when there is no published 4M edition', () => withSurface('profile', true, async page => {
+        await wait(page, 'main', 'Uncovered circuit result');
+        assert.match(await page.$eval('main', element => element.textContent), /Rank #67/);
+        assert.equal(await page.$('section[aria-label="Published SAPA Main standings"]'), null);
+        assert.deepEqual(await page.evaluate(() => window.rankingProviderReads), ['70002']);
+    }, { tab: 'rankings', rankings: [storedBroll, storedGrandTour], profileFields: { rank_label: '67', points: 520 } }));
 
     const archiveScope = { source: 'archive', coverage: 'complete-provider-feed', rankedinId: 'R000000034', playerId: exactPlayerId,
         snapshotId: '00000000-0000-4000-8000-000000000001', updatedAt: '2025-01-15T07:00:00Z', total: 1 };
