@@ -18,6 +18,9 @@ const eventId = 9981;
 const uuid = n => '98100000-0000-4000-8000-' + String(n).padStart(12, '0');
 const date = '2035-09-07';
 const awardedAt = '2035-09-11T19:00:00.000Z';
+const inputReport = readFileSync(new URL('../../scripts/check-tournament-rehearsal-inputs.sql', import.meta.url), 'utf8')
+    .replace(":'rehearsal_event_id'", '(SELECT event_id FROM pg_temp.rehearsal_input_request)')
+    .replace(":'rehearsal_fixture'", '(SELECT fixture FROM pg_temp.rehearsal_input_request)');
 const outcomeReport = readFileSync(new URL('../../scripts/check-tournament-rehearsal-outcome.sql', import.meta.url), 'utf8');
 const literal = value => "'" + String(typeof value === 'object' ? JSON.stringify(value) : value).replaceAll("'", "''") + "'";
 
@@ -39,7 +42,7 @@ function rehearseResults(draft) {
 
 export function nationalsScaleSql() {
     const fixture = tournamentRehearsalFixture('local-sql', date);
-    const event = { id: eventId, ...fixture.event };
+    const event = { id: eventId, ...fixture.event, event_status: 'active' };
     const rosterInputs = rehearsalRoster(index => {
         const id = 98000 + index;
         const { name, email, seedPoints } = fixture.players[index];
@@ -54,7 +57,7 @@ export function nationalsScaleSql() {
     };
     const fixtures = [];
     for (const { name, category, count, pairs, configuration } of rosterInputs.divisions) {
-        const division = { id: uuid(nextId++), event_id: eventId, name, gender: category === 'men' ? 'Men' : 'Ladies' };
+        const division = { id: uuid(nextId++), event_id: eventId, name, format: configuration.format, gender: category === 'men' ? 'Men' : 'Ladies' };
         data.divisions.push(division);
         for (const [i, pair] of pairs.entries()) {
             for (let side = 0; side < 2 && i * 2 + side < count; side++) {
@@ -111,12 +114,51 @@ export function nationalsScaleSql() {
         const values = rows.map(row => '(' + fields.map(field => literal(row[field])).join(',') + ')').join(',\n');
         sql.push(`INSERT INTO ${table}(${fields.join(',')}) VALUES\n${values};`);
     };
-    insert('calendar', [event], ['id', 'slug', 'event_name', 'start_date', 'end_date', 'venue', 'is_manual', 'allow_payments']);
-    insert('tournament_divisions', data.divisions, ['id', 'event_id', 'name', 'gender']);
+    insert('calendar', [event], ['id', 'slug', 'event_name', 'start_date', 'end_date', 'venue', 'is_manual', 'allow_payments', 'is_visible', 'event_status']);
+    insert('tournament_divisions', data.divisions, ['id', 'event_id', 'name', 'format', 'gender']);
     insert('players', data.players, ['id', 'name', 'email', 'license_type', 'points']);
     insert('event_registrations', data.registrations, ['id', 'event_id', 'division_id', 'full_name', 'email', 'partner_name', 'partner_email', 'payment_status', 'status', 'is_test']);
     insert('annual_licenses', data.players.map(player => ({ player_id: player.id, season_year: 2035, valid_from: '2035-01-01' })), ['player_id', 'season_year', 'valid_from']);
     insert('event_play_days', data.playDays.map(day => ({ ...day, event_id: eventId })), ['event_id', 'play_date', 'start_time', 'end_time', 'courts_count', 'minimum_break_minutes', 'match_duration_minutes', 'is_active']);
+    sql.push(`CREATE TEMP TABLE rehearsal_input_request (event_id bigint,fixture jsonb);
+INSERT INTO rehearsal_input_request VALUES (${eventId},${literal(fixture)});
+CREATE TEMP VIEW rehearsal_inputs AS ${inputReport}
+DO $$ DECLARE failed text; BEGIN
+  SELECT string_agg(check_name || ' (' || observed || ' of ' || expected || ')', ', ') INTO failed
+  FROM pg_temp.rehearsal_inputs WHERE NOT passed;
+  IF failed IS NOT NULL OR NOT EXISTS (SELECT FROM pg_temp.rehearsal_inputs WHERE rehearsal_inputs_passed) THEN
+    RAISE EXCEPTION 'The seeded Nationals inputs did not match the fixture: %', failed;
+  END IF;
+END $$;
+SAVEPOINT rehearsal_input_drift;
+UPDATE calendar SET is_visible = true, allow_payments = true WHERE id = ${eventId};
+UPDATE event_registrations SET partner_email = ${literal(data.players.at(-1).email)} WHERE id = '${data.registrations[0].id}';
+UPDATE players SET rankedin_id = 'R000000001' WHERE id = ${data.players[0].id};
+UPDATE annual_licenses SET revoked_at = now() WHERE player_id = ${data.players[1].id};
+UPDATE event_play_days SET start_time = '07:15' WHERE event_id = ${eventId} AND play_date = '${date}';
+INSERT INTO draws (id,event_id,division_id,draw_kind,format,status) VALUES
+  ('${data.draws[0].id}',${eventId},'${data.divisions[0].id}','main','knockout','draft');
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_temp.rehearsal_inputs WHERE rehearsal_inputs_passed)
+    OR (SELECT count(*) FROM pg_temp.rehearsal_inputs WHERE NOT passed AND check_name IN (
+      'Private native tournament with payments disabled','Registration differences','Exact approved 4M player profiles',
+      'Event-year full licences','Play day differences','Existing draws')) <> 6 THEN
+    RAISE EXCEPTION 'The seeded Nationals report missed altered rehearsal inputs';
+  END IF;
+END $$;
+ROLLBACK TO SAVEPOINT rehearsal_input_drift;
+SAVEPOINT rehearsal_input_wrong_event;
+UPDATE rehearsal_input_request SET event_id = event_id + 1;
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_temp.rehearsal_inputs WHERE rehearsal_inputs_passed)
+    OR EXISTS (SELECT FROM pg_temp.rehearsal_inputs WHERE observed <> 0 AND check_name IN (
+      'Exact seeded Calendar event','Stored divisions','Exact approved 4M player profiles','Registered pairs across divisions')) THEN
+    RAISE EXCEPTION 'The seeded Nationals report inspected another event';
+  END IF;
+END $$;
+ROLLBACK TO SAVEPOINT rehearsal_input_wrong_event;
+SELECT 'Seeded Nationals rehearsal input report and negative controls passed' AS result;
+UPDATE calendar SET is_visible = true WHERE id = ${eventId};`);
     insert('draws', data.draws.map(draw => ({ ...draw, status: 'draft' })), ['id', 'event_id', 'division_id', 'draw_kind', 'format', 'status']);
     const ranked = fixtures.find(row => row.count === 94);
     sql.push(`SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub', '${admin}', false);

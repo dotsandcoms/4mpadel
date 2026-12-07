@@ -52,6 +52,16 @@ node scripts/tournament-rehearsal-fixture.mjs stage-trial 2027-01-04 > .tmp/tour
 
 The generator writes JSON to standard output. The run name and date namespace the event slug and all 196 fictional player emails. The package describes a private event with payments disabled, four divisions, four playing days and 201 test registrations. The registration format links each row to player and division keys. Translate those fixture keys to database IDs for the new staging records during an approved import.
 
+After the import and before creating a draw, check the exact Calendar event against the same generated package from a read-only connection to the isolated project. Use the new Calendar ID assigned during import.
+
+```sh
+PGOPTIONS='-c default_transaction_read_only=on' psql -X -v ON_ERROR_STOP=1 \
+  -v rehearsal_event_id=123 -v rehearsal_fixture="$(cat .tmp/tournament-rehearsal.json)" \
+  -f scripts/check-tournament-rehearsal-inputs.sql
+```
+
+Continue when `rehearsal_inputs_passed` is `true`. The report checks that the event is still private with payments disabled, the four divisions are active knockout divisions, and the fixture players have approved 4M profiles and event-year full licences. It compares the exact entrants and partners by division, verifies the four play days, and detects earlier draws, schedules or awards on the event. Output contains only counts. The disposable Nationals run tests the report against matching inputs and against deliberately altered records.
+
 The local reference has 101 pairs, 113 booked and scored matches, four completed divisions and 94 test awards in Men's Advanced. The test selects the `r32_17` rule for 15 placements that need a decision. Apply that selection only to the fictional exercise. For ranking edition review, choose an edition date on or after the fictional event's last playing day and within its rolling 12-month window. Use the isolated project's synthetic rankings because publishing an edition replaces the current standings for that category.
 
 Set `VITE_ADMIN_REHEARSAL_PUBLIC_ORIGIN` for the isolated Admin build once the rehearsal public website uses the same staging project. Supply its HTTPS origin only. Until a rehearsal website is configured, the public event and draw controls stay hidden.

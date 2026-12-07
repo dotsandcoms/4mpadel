@@ -88,6 +88,8 @@ The organisation host workspace exposes **Playing days & courts** and **Schedule
 
 In **Schedule**, select or search for a booked match to change its date, court and exact SAST start. The move retains its duration. The timetable checks court availability, player rest, draw order and match status before the organiser can save the draft. Publishing the draft releases the new booking.
 
+Tournament Manager scorers can review and publish partial games and sets on **Results** after starting a fixed-pair match. The live score appears on the court card. The final-result review remains the action that records the winner and advances the draw. The server binds the live score to the event, division, draw, fixture and current score version.
+
 **Find match** searches the published fixtures by player, team, court or round and filters to an exact draw, including linked plates. A 30-match browser rehearsal scored a main draw fixture outside the Live courts shortlist and a linked Silver fixture through their respective reviewed scoring actions. Private, inactive and other-event fixtures were excluded.
 
 From **Results & standings**, organisation owners and admins can enable Silver, review the opening-round losers and their results, and publish each linked Silver or Bronze draw. The same workspace scores and completes the linked draw. A court-schedule link keeps the division selected. The browser rehearsal exercised cancellation, completion, a stale review, a changed account and the transition to Schedule.
@@ -244,6 +246,8 @@ The public Growthpoint SA Nationals Open archive was captured read-only and pass
 
 The 7 December read-only recapture with the stricter timetable checks found that the public source explicitly withheld court and start details for all 166 matches marked played. No booking was recovered from the public brackets. The approved event timetable is separate evidence and was not inferred from these results. [RankedIn public match feed](https://api.rankedin.com/v1/tournament/GetMatchesSectionAsync?Id=75314&LanguageCode=en&IsReadonly=true)
 
+Platform super-admins can now open **Private timetable** on a tournament with archived results, download the exact match template and review an organiser-supplied CSV. Each played match needs one date, start time in SAST and court within the event window. Saving records the source reference, administrator and private revision. A changed archive or competing save requires a fresh review. Public archive fields and live draw and schedule records stay separate from this evidence.
+
 ### Player history review
 
 Calendar → Player history review shows platform administrators which approved, publicly listed players have verified RankedIn match history available in 4M. Search by player name, 4M ID or RankedIn ID. Missing, invalid and shared links have separate statuses. Players without a RankedIn link can have native 4M history.
@@ -393,6 +397,8 @@ The 4 December read-only comparison covered 140 migration files on the tournamen
 The hosted Growthpoint SA Nationals 2026 Open Draws workspace was inspected on 7 December. It showed four divisions with 201 registrations and a saved draft for the selected division. Its **Live database** banner identifies the connection to current Admin records. Use the Growthpoint division sizes as the reference and seed fictional entrants in an approved isolated project for the write rehearsal.
 
 The 7 December staging check found a healthy `4M Padel Staging` project with a Calendar event, 122 existing registrations and one saved draw. Preserve those rehearsal records and allocate a new event and fixture identities for this run. The [rehearsal input generator](../tests/tournament/README.md#rehearsal-inputs) produces the reviewable 201-registration package from the same data as the local Nationals run.
+
+The read-only [pre-draw input check](../scripts/check-tournament-rehearsal-inputs.sql) matches the seeded rehearsal against the expected package before a draw is generated. It verifies the exact private event, four divisions and playing days, 196 approved and licensed fictional profiles, 201 test registrations, 101 pairs and the absence of existing competition or award records.
 
 The [read-only schema check](../scripts/check-tournament-rehearsal.sql) checks routine signatures and execution grants, required columns and indexes, the division cancellation trigger and public draw policies. The expanded check returned these results on 7 December. Both projects returned `rehearsal_ready: false`.
 
