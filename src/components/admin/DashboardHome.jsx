@@ -63,7 +63,7 @@ const QuickAction = ({ icon: ActionIcon, label, onClick, delay }) => (
 
 
 
-const DashboardHome = ({ onTabChange }) => {
+const DashboardHome = ({ onTabChange, pendingCoachCount }) => {
     const [stats, setStats] = useState({
         totalPlayers: 0,
         totalClubs: 0,
@@ -291,7 +291,9 @@ const DashboardHome = ({ onTabChange }) => {
                 <StatCard
                     title="Coaches"
                     value={stats.totalCoaches}
-                    subtext={`${stats.approvedCoaches} Approved`}
+                    subtext={pendingCoachCount == null
+                        ? `${stats.approvedCoaches} Approved`
+                        : `${stats.approvedCoaches} Approved · ${pendingCoachCount} Pending`}
                     icon={UserPlus}
                     delay={0.25}
                     loading={loading}
