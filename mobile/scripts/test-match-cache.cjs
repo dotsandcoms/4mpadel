@@ -398,13 +398,55 @@ const providerMatch = (name, reference, date = '01/01/2099 11:00') => ({
  Info: { EventName: name, EventUrl: `https://www.rankedin.com/en/${reference}`, Date: date },
 });
 
+test('a fresh verified empty fixture cache does not require a RankedIn profile read', async () => {
+ const h = setup(cache(0, { upcoming_matches_updated_at: null, updated_at: new Date().toISOString() }));
+ const result = await h.api.fetchPlayerMatches('R000000012', { includeHistory: false, requireUpcoming: true });
+ assert.equal(result.upcoming.length, 0);
+ assert.equal(result.past.length, 0);
+ assert.deepEqual(h.calls, []);
+});
+
+test('a full shared cache page can still load an uncovered legacy fixture', async () => {
+ const all = Array.from({ length: 21 }, (_, index) => ({
+  ...providerMatch(`External Fixture ${index + 1}`, 'tournament/751/external'), MatchId: index + 1,
+ }));
+ const cached = cache(0, { upcoming_matches: all.slice(0, 20) });
+ const h = setup(cached, {
+  respond: url => {
+   assert.equal(url.searchParams.get('takehistory'), 'false');
+   const skip = Number(url.searchParams.get('skip'));
+   return { Payload: all.slice(skip, skip + 20), HasMore: skip === 0 };
+  },
+ });
+ const result = await h.api.fetchPlayerMatches('R000000012', { includeHistory: false, requireUpcoming: true });
+ assert.equal(result.upcoming.length, 21);
+ assert.equal(result.upcoming.at(-1).MatchId, 21);
+ assert.equal(h.calls.filter(url => url.includes('playerprofileinfo')).length, 1);
+ assert.deepEqual(h.calls.filter(url => url.includes('GetPlayerMatches')).map(url => Number(new URL(url).searchParams.get('skip'))), [0, 20]);
+ const offline = setup(cached, { fail: true });
+ const saved = await offline.api.fetchPlayerMatches('R000000012', { includeHistory: false, requireUpcoming: true });
+ assert.deepEqual(Array.from(saved.upcoming, item => item.MatchId), cached.upcoming_matches.map(item => item.MatchId));
+});
+
+test('a partly invalid cache refreshes the legacy fixture list instead of treating it as complete', async () => {
+ const saved = providerMatch('Cached result', 'tournament/751/external');
+ const recovered = providerMatch('Another legacy fixture', 'tournament/752/external');
+ const h = setup(cache(0, { upcoming_matches: [saved, { Info: { EventName: 'EventName' } }] }), {
+  upcoming: { Payload: [saved, recovered], HasMore: false },
+ });
+ const result = await h.api.fetchPlayerMatches('R000000012', { includeHistory: false, requireUpcoming: true });
+ assert.deepEqual(Array.from(result.upcoming, item => item.Info.EventName), ['Cached result', 'Another legacy fixture']);
+ assert.equal(h.calls.filter(url => url.includes('playerprofileinfo')).length, 1);
+});
+
 test('native fixture preview arrives while RankedIn is pending and final matches honour handover', async () => {
  let finishProfile;
  const profileResponse = new Promise(resolve => { finishProfile = resolve; });
  const moved = providerMatch('Former tournament', 'tournament/750/transferred');
  const other = providerMatch('Still in RankedIn', 'tournament/751/external');
- const h = setup(cache(0, { upcoming_matches: [moved, other] }), {
-  profileResponse, fixtureResponse: { data: { playerId: '12', fixtures: [nativeFixture] } },
+ const h = setup(cache(360000, { upcoming_matches: [moved, other] }), {
+  profileResponse, upcoming: { Payload: [moved, other], HasMore: false },
+  fixtureResponse: { data: { playerId: '12', fixtures: [nativeFixture] } },
   handoverResponse: () => ({ data: { '750': { status: 'moved', eventId: '912', slug: null } } }),
  });
  const previews = [];
@@ -416,6 +458,7 @@ test('native fixture preview arrives while RankedIn is pending and final matches
   assert.equal(previews.length, 1);
   assert.equal(previews[0].nativeUpcomingAvailable, true);
   assert.deepEqual(Array.from(previews[0].upcoming, row => row.Info.NativeFixtureId), [nativeFixture.id]);
+  assert.equal(h.calls.filter(url => url.includes('playerprofileinfo')).length, 1);
   assert.deepEqual(h.handoverCalls, []);
  } finally {
   finishProfile({ Id: 123 });
@@ -442,7 +485,7 @@ test('handover rechecks a stable RankedIn cache and retires fixtures before nati
  assert.deepEqual(Array.from(after.upcoming, row => row.Info.EventName), ['External Open', 'Distinct league']);
  assert.equal(after.nativeUpcomingAvailable, true);
  assert.equal(after.upcomingIncomplete, undefined);
- assert.equal(h.calls.length, 1);
+ assert.deepEqual(h.calls, []);
  assert.deepEqual(Array.from(h.handoverCalls, ([name,args]) => [name, Array.from(args.p_provider_ids)]), [
   ['get_public_event_competition_handovers', ['750', '752', '751']],
   ['get_public_event_competition_handovers', ['750', '752', '751']],

@@ -12,6 +12,7 @@ const RANKEDIN_PROFILE =
 const RANKEDIN_MATCHES = 'https://api.rankedin.com/v1/player/GetPlayerMatchesAsync';
 const RANKEDIN_API = 'https://api.rankedin.com/v1';
 const CACHE_MS = 5 * 60 * 1000;
+const UPCOMING_PAGE_SIZE = 20;
 
 export type MatchSide = {
   Name?: string | null;
@@ -170,9 +171,14 @@ async function fetchProviderPlayerMatches(rankedinId?: string | null, options?: 
 }
 
 async function loadPlayerMatches(rankedinId: string, includeHistory: boolean, archived?: PendingMatchRequest['archived']): Promise<LoadedMatches> {
+  const cache = readCache(rankedinId);
+  const readProfile = async () => {
+    if (!includeHistory && (await cache).upcomingFresh) return null;
+    return fetchJson(`${RANKEDIN_PROFILE}?rankedinId=${encodeURIComponent(rankedinId)}&language=en`).catch(() => null);
+  };
   const [cached, profile] = await Promise.all([
-    readCache(rankedinId),
-    fetchJson(`${RANKEDIN_PROFILE}?rankedinId=${encodeURIComponent(rankedinId)}&language=en`).catch(() => null),
+    cache,
+    readProfile(),
   ]);
   const career = careerStatistics(profile?.Statistics);
   // The shared website cache may contain only the latest five tournaments.
@@ -311,7 +317,9 @@ async function readCache(rankedinId: string): Promise<CachedMatches> {
     const past = validList(data.past_matches);
     return {
       upcoming: upcoming || [], past: past || [], upcomingAvailable: upcoming !== null,
-      upcomingFresh: upcoming !== null && isFresh(data.upcoming_matches_updated_at || data.updated_at),
+      // The shared cache records the first page without pagination metadata.
+      upcomingFresh: upcoming !== null && upcoming.length === data.upcoming_matches.length
+        && upcoming.length < UPCOMING_PAGE_SIZE && isFresh(data.upcoming_matches_updated_at || data.updated_at),
       pastFresh: past !== null && isFresh(data.past_matches_updated_at || data.updated_at),
     };
   } catch {
@@ -354,7 +362,7 @@ async function fetchLive(profile: RankedInProfile | null, upcoming: boolean, pas
     if (layout?.AnonymousToken) headers['x-anonymous-token'] = layout.AnonymousToken;
     const load = async (history: boolean) => {
       try {
-        return await fetchPages<PlayerMatch>(`${RANKEDIN_MATCHES}?playerid=${internalId}&takehistory=${history}&language=en`, history ? 40 : 20, headers, validList,
+        return await fetchPages<PlayerMatch>(`${RANKEDIN_MATCHES}?playerid=${internalId}&takehistory=${history}&language=en`, history ? 40 : UPCOMING_PAGE_SIZE, headers, validList,
           match => String(match.ChallengeId || match.MatchId || matchKey(match, 0)));
       } catch { return undefined; }
     };
