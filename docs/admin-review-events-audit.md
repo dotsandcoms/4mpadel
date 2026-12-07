@@ -212,6 +212,8 @@ The disposable Nationals rehearsal published synthetic men's and women's edition
 
 The archive worker verifies the exact player, ranking, category, published date, rank and points across all source pages. Best 8 must reconcile with the counted rows and points in the full results. The worker saves both lists together under that edition date. Four live, read-only SAPA samples matched the source. The sample with eight counted results and 20 total also passed an anonymous read from a disposable PostgreSQL database, which rolled back the imported records.
 
+**Federations → Ranking editions → Review archive coverage** shows the last imported SAPA Main edition for the selected category. Platform administrators can search by name or exact RankedIn ID and check whether each breakdown is verified, still being captured, or needs evidence. The report uses the same verification as the public rankings and requires a refresh if the imported edition changes between pages.
+
 The website and app use a verified archive for Best 8, full results and trophy history when it covers the selected player and ranking. Linked profiles must have a unique public 4M identity. A player without a linked public profile can use an archive that matches the current verified SAPA Main standing exactly. The worker can queue those public histories from the saved national sheets and pauses jobs for hidden or ambiguous 4M identities without interrupting an active lease.
 
 ### Publishing ranking breakdowns in 4M
@@ -380,15 +382,15 @@ The hosted Growthpoint SA Nationals 2026 Open Draws workspace was inspected on 7
 
 The 7 December staging check found a healthy `4M Padel Staging` project with a Calendar event, 122 existing registrations and one saved draw. Preserve those rehearsal records and allocate a new event and fixture identities for this run. The [rehearsal input generator](../tests/tournament/README.md#rehearsal-inputs) produces the reviewable 201-registration package from the same data as the local Nationals run.
 
-The [read-only schema check](../scripts/check-tournament-rehearsal.sql) compares exact routine signatures and execution grants for this rehearsal. The database catalog returned these results on 7 December.
+The [read-only schema check](../scripts/check-tournament-rehearsal.sql) checks routine signatures and execution grants, required columns and indexes, the division cancellation trigger and public draw policies. The expanded check returned these results on 7 December. Both projects returned `rehearsal_ready: false`.
 
 | Phase | Staging | Live 4M |
 | --- | ---: | ---: |
-| Account and licensing | 4 / 8 | 8 / 8 |
-| Preparation and draws | 1 / 10 | 9 / 10 |
-| Court bookings and results | 1 / 11 | 8 / 11 |
-| Seeding and awards | 2 / 9 | 2 / 9 |
-| Player readback | 0 / 4 | 0 / 4 |
+| Account and licensing | 13 / 23 | 23 / 23 |
+| Preparation and draws | 4 / 16 | 14 / 16 |
+| Court bookings and results | 6 / 16 | 13 / 16 |
+| Seeding and awards | 3 / 10 | 3 / 10 |
+| Player readback | 7 / 17 | 8 / 17 |
 
 Prepare a new, isolated Supabase rehearsal project from reviewed, versioned schema alone. Use the real account, organisation, licence and league definitions with fixture identities and fictional event data. Validate table and column shapes, indexes, routine definitions and exact execution grants before seeding. Verify the New Admin, web and app test builds all point to the same project. Use the tracked release SQL and the dependency order below to prepare the release manifest. The disposable suite exercises these tournament contracts and supplies test doubles for infrastructure that the hosted rehearsal needs to exercise directly. [Read-only schema check](../scripts/check-tournament-rehearsal.sql) · [Disposable SQL rehearsal](../tests/tournament/integration.sql)
 

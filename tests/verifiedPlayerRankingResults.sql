@@ -10,10 +10,23 @@ do $$begin
   if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role; end if;
 end $$;
 create table public.players(id bigint primary key,approved boolean,account_type text,rankedin_id text,listed boolean);
-create view public.players_public as select id from public.players where approved and listed;
+create view public.players_public as select id, approved, account_type, 'Player ' || id as name from public.players where approved and listed;
+create schema auth;
+create function auth.uid() returns uuid language sql stable as $$
+  select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid
+$$;
+create function auth.email() returns text language sql stable as $$ select 'operator@example.invalid'::text $$;
+create function public.is_super_admin(text) returns boolean language sql stable as $$
+  select $1 = 'operator@example.invalid' and current_setting('fixture.admin', true) = 'true'
+$$;
 \ir ../supabase/migrations/20261123114507_rankedin_history_archive.sql
+create function private.permission_actor_active() returns boolean language sql stable as $$
+  select current_setting('fixture.active', true) = 'true'
+$$;
 \ir ../supabase/migrations/20261202130000_sapa_main_ranking_editions.sql
 \ir ../supabase/migrations/20261202140000_serve_verified_player_ranking_results.sql
+\ir ../supabase/migrations/20261203072346_native_sapa_main_rankings.sql
+\ir ../supabase/migrations/20261207064043_admin_sapa_ranking_archive_coverage.sql
 
 insert into public.players values
   (1,true,'player',' r000000001 ',true),
@@ -75,6 +88,46 @@ select public.publish_sapa_main_ranking_edition('men',date '2026-11-23',6,'[
 select public.publish_sapa_main_ranking_edition('women',date '2026-11-23',1,'[
   {"providerId":"R000000012","participantId":"12","name":"Twelve","rank":1,"points":120.75,"change":null}
 ]');
+
+insert into private.rankedin_history_jobs(job_key,kind,args,completed_at,issue) values
+  ('points:published-sapa:R000000008:8:82','points',
+    '{"provider_id":"R000000008","participant_id":"8","age_group":82,"ranking_id":"15809","edition":"2026-11-23","rank":5,"points":120.75}',null,null),
+  ('points:published-sapa:R000000009:9:82','points',
+    '{"provider_id":"R000000009","participant_id":"9","age_group":82,"ranking_id":"15809","edition":"2026-11-23","rank":6,"points":120.75}',now(),'player_points_publication_unverified');
+
+do $$begin
+  assert not has_function_privilege('anon','public.review_admin_sapa_ranking_archive_coverage(text,text,integer,timestamptz)','execute');
+  assert not has_function_privilege('service_role','public.review_admin_sapa_ranking_archive_coverage(text,text,integer,timestamptz)','execute');
+  assert has_function_privilege('authenticated','public.review_admin_sapa_ranking_archive_coverage(text,text,integer,timestamptz)','execute');
+end $$;
+set local role authenticated;
+do $$begin
+  perform public.review_admin_sapa_ranking_archive_coverage('men');
+  raise exception 'A signed-in account without current platform authority received the archive report';
+exception when insufficient_privilege then null;
+end $$;
+set local fixture.admin = 'true';
+set local fixture.active = 'true';
+do $$
+declare report jsonb; searched jsonb;
+begin
+  report := public.review_admin_sapa_ranking_archive_coverage('men');
+  assert report->>'edition' = '2026-11-23' and report->'sourceCount' = '6'::jsonb;
+  assert jsonb_path_query_array(report, '$.rows[*].status') =
+    '["verified","verified","hidden_profile","shared_link","queued","needs_evidence"]'::jsonb;
+  assert report#>'{rows,0,resultCount}' = '3'::jsonb and report#>'{rows,5,resultCount}' = 'null'::jsonb;
+  assert not report::text like '%synthetic-only%' and not report::text like '%participantId%';
+  searched := public.review_admin_sapa_ranking_archive_coverage('men', 'r000000009', 1, (report->>'verifiedAt')::timestamptz);
+  assert searched->>'total' = '1' and searched#>>'{rows,0,providerId}' = 'R000000009';
+  assert public.review_admin_sapa_ranking_archive_coverage('women', 'tWeLve')->>'total' = '1';
+  assert public.review_admin_sapa_ranking_archive_coverage('men', null, 2)->'rows' = '[]'::jsonb;
+  begin
+    perform public.review_admin_sapa_ranking_archive_coverage('men', null, 1, '2026-01-01T10:00:00Z');
+    raise exception 'An outdated edition was accepted';
+  exception when serialization_failure then null;
+  end;
+end $$;
+reset role;
 
 do $$begin
   if has_table_privilege('anon','private.rankedin_history_records','SELECT')

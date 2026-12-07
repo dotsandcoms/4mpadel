@@ -61,6 +61,10 @@ const fixture = `
   const identityPlayers = [{playerId:'${playerId}',name:'Grady Example',providerId:'R000000001'},
     {playerId:'9223372036854775807',name:'Grady Example',providerId:null}];
   const breakdowns = {};
+  const archivePlayers = Array.from({ length: 26 }, (_, index) => ({
+    providerId: 'R' + String(index + 1).padStart(9, '0'), name: 'Archived Player ' + (index + 1), rank: index + 1,
+    status: index === 0 ? 'verified' : index === 1 ? 'needs_evidence' : 'queued', resultCount: index === 0 ? 12 : null,
+  }));
   const client = {
     auth: { getUser: async () => ({ data: { user: window.changedAwardActor ? { ...user, id:'another-operator' } : user } }) },
     from(name) {
@@ -83,6 +87,16 @@ const fixture = `
       if (name === 'get_admin_native_sapa_main_status') {
         if (window.mode === 'old-backend') return { error: { code: 'PGRST202' } };
         return { data: { ...editions } };
+      }
+      if (name === 'review_admin_sapa_ranking_archive_coverage') {
+        if (window.revoked) return { error: { code: '42501' } };
+        if (args.p_category !== 'men') return { data: null };
+        const verifiedAt = window.changedArchive ? '2026-11-19T09:00:00.000000Z' : '2026-11-18T09:00:00.000000Z';
+        if (args.p_expected_verified_at && args.p_expected_verified_at !== verifiedAt) return { error: { code: '40001' } };
+        const term = (args.p_search || '').toLowerCase();
+        const rows = archivePlayers.filter(row => !term || row.providerId.toLowerCase() === term || row.name.toLowerCase().includes(term));
+        return { data: { category: 'men', edition: '2026-11-17', verifiedAt, sourceCount: archivePlayers.length,
+          page: args.p_page, total: rows.length, rows: rows.slice((args.p_page - 1) * 25, args.p_page * 25) } };
       }
       if (name === 'review_native_sapa_main_ranking_edition') {
         const revision = editions[args.p_category]?.revision ?? 0;
@@ -318,6 +332,40 @@ test('Official ranking publication in Federations', async t => {
     await fill(page, 'input[name=reference]', 'SAPA approval 11-28');
     await fill(page, 'textarea', csv);
   }
+
+  await t.test('staff can inspect and search the exact imported archive without publishing an edition', () => withPage('admin', 320, async page => {
+    const section = 'section[aria-labelledby="sapa-archive-coverage"]';
+    const method = 'review_admin_sapa_ranking_archive_coverage';
+    await click(page, 'Ranking editions');
+    await click(page, 'Review archive coverage');
+    await wait(page, `${section} tbody`, 'Needs evidence');
+    await wait(page, `${section} [role=status]`, '1–25 of 26 players');
+    assert.deepEqual(await page.$$eval(`${section} tbody tr:first-child td`, cells => cells.map(cell => cell.textContent)), ['1','12','Verified']);
+    assert.equal(await page.$eval(`${section} h2`, heading => heading === document.activeElement), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+
+    await click(page, 'Next');
+    await wait(page, `${section} tbody`, 'Archived Player 26');
+    assert.deepEqual((await calls(page, method)).at(-1), {
+      p_category: 'men', p_search: null, p_page: 2, p_expected_verified_at: '2026-11-18T09:00:00.000000Z',
+    });
+    await fill(page, `${section} input`, 'R000000002');
+    await click(page, 'Search');
+    await wait(page, `${section} [role=status]`, '1–1 of 1 player');
+    assert.equal(await page.$eval(`${section} tbody th`, row => row.textContent), 'Archived Player 2R000000002');
+
+    await page.evaluate(() => { window.changedArchive = true; });
+    await click(page, 'Search');
+    await wait(page, `${section} [role=alert]`, 'The imported edition changed.');
+    await click(page, 'Reload archive coverage');
+    await wait(page, `${section} tbody`, 'Needs evidence');
+    await page.evaluate(() => { window.revoked = true; });
+    await click(page, 'Reload archive coverage');
+    await wait(page, `${section} [role=alert]`, 'Current platform administrator access is required.');
+    await click(page, 'Back to ranking editions');
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Review archive coverage', { polling: 50 });
+    assert.deepEqual(await calls(page, publishCall), []);
+  }));
 
   await t.test('an exact validated review can be edited before the separate, deliberate publish', () => withPage('admin', 390, async page => {
     await prepare(page);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import NativeAwardsEditionWorkspace from './NativeAwardsEditionWorkspace.jsx';
 import RankingBreakdownWorkspace from './RankingBreakdownWorkspace.jsx';
+import SapaArchiveCoverage from './SapaArchiveCoverage.jsx';
 import SapaEditionStandings from './SapaEditionStandings.jsx';
 import { isSapaMainCategory } from './nativeAwardsEdition.js';
 import { rankingPublicationGroups, rankingPublicationLabels, readStandingsCsv, requestSapaMainPublication, standingsCsvLimit } from './sapaMainPublication.js';
@@ -18,6 +19,7 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
   const [review, setReview] = useState(null);
   const [showBreakdown, setShowBreakdown] = useState(false);
   const [showAwards, setShowAwards] = useState(false);
+  const [showArchive, setShowArchive] = useState(false);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
   const [inputError, setInputError] = useState('');
@@ -32,12 +34,13 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
   const csvField = useRef(null);
   const breakdownTrigger = useRef(null);
   const awardsTrigger = useRef(null);
+  const archiveTrigger = useRef(null);
   const csvHelp = useId();
   const csvError = useId();
   const groups = editions ? rankingPublicationGroups.filter(group => Object.hasOwn(editions, group.categories[0][0])) : [];
   const currentGroup = groups.find(group => group.categories.some(([category]) => category === draft.category));
   const currentEdition = editions?.[draft.category];
-  const showEditor = !showBreakdown && !showAwards;
+  const showEditor = !showBreakdown && !showAwards && !showArchive;
 
   const run = useCallback(async (action, payload, expectedRevision) => {
     if (operation.current) return;
@@ -203,9 +206,11 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
           </div>;
         })}
       </dl>}
-      {!review && currentEdition && !needsReload && <div className="ap-sapa-actions">
-        <button type="button" className="ap-secondary" ref={breakdownTrigger} disabled={Boolean(busy) || readingFile}
-          onClick={() => setShowBreakdown(true)}>Manage points breakdown</button>
+      {!review && currentGroup && !needsReload && <div className="ap-sapa-actions">
+        {isSapaMainCategory(draft.category) && <button type="button" className="ap-secondary" ref={archiveTrigger}
+          disabled={Boolean(busy) || readingFile} onClick={() => setShowArchive(true)}>Review archive coverage</button>}
+        {currentEdition && <button type="button" className="ap-secondary" ref={breakdownTrigger} disabled={Boolean(busy) || readingFile}
+          onClick={() => setShowBreakdown(true)}>Manage points breakdown</button>}
       </div>}
       {editions && !currentGroup && <p>The selected circuit is unavailable on this connection. Choose an available category to prepare an edition.</p>}
     </section>}
@@ -217,6 +222,12 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
     {showAwards && isSapaMainCategory(draft.category) && <NativeAwardsEditionWorkspace key={`${scopeId}:${userId}:${draft.category}`}
       client={client} userId={userId} scopeId={scopeId} category={draft.category} current={currentEdition} onBack={closeAwards}
       onReload={() => { closeAwards(); void run('status'); }} onPublished={readAwardPublication} />}
+
+    {showArchive && <SapaArchiveCoverage key={`${scopeId}:${userId}:${draft.category}`} client={client} userId={userId}
+      category={draft.category} onBack={() => {
+        setShowArchive(false);
+        requestAnimationFrame(() => archiveTrigger.current?.focus());
+      }} />}
 
     {showEditor && (review ? <EditionReview review={review.proposal} titleRef={reviewTitle} busy={Boolean(busy)} onEdit={editEdition}
       onPublish={() => run('publish', { ...review.payload, p_review_key: review.proposal.reviewKey })} /> : currentGroup && !needsReload &&
