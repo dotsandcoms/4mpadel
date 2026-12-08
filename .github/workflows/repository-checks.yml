@@ -137,6 +137,11 @@ jobs:
           createdb fourm_license_dashboard_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_license_dashboard_test -f tests/licenses/dashboard.sql -f tests/licenses/confirmation-email.sql
 
+      - name: Verify reviewed federation membership
+        run: |
+          createdb fourm_federation_members_test
+          PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -v ON_ERROR_STOP=1 -d fourm_federation_members_test -f tests/adminFederationMembers.sql
+
   gate:
     name: Repository checks
     needs: [changes, web, mobile, backend]
