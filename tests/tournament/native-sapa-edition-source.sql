@@ -217,5 +217,9 @@ do $$ begin
         and public_points is not distinct from public.get_event_points_sheet(pg_temp.award_event(22))
       from prior_public_ranking_state);
 end $$;
+\if :{?native_sapa_public_fixture}
+\i :native_sapa_public_fixture
+\endif
+
 rollback;
 select 'Native award edition review, Best 8 ranking, publication and public-stat preservation passed' result;
