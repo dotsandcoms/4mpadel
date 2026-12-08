@@ -585,8 +585,9 @@ test('direct calendar organisers and co-admins read and send exact-event Messagi
       await clickText(page, 'a', 'Open Messaging');
       await route(page, '/admin-preview/messaging');
       await heading(page, 'Messaging');
-      await page.waitForSelector('[aria-label="Event selection"] .ap-select-trigger', { visible: true });
-      await page.click('[aria-label="Event selection"] .ap-select-trigger');
+      const eventPicker = '[aria-label="Event selection"] .ap-select-trigger:enabled';
+      await page.waitForSelector(eventPicker, { visible: true });
+      await page.click(eventPicker);
       await clickText(page, '[role="option"]', 'North open');
     }
     await heading(page, 'Messaging');
