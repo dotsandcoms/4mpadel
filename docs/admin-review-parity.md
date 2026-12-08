@@ -193,3 +193,9 @@ The [dedicated New Admin preview](https://4madmin.vercel.app/admin-preview/event
 The [dedicated New Admin preview](https://4madmin.vercel.app/admin-preview/events) moved to Vercel deployment `dpl_5QpJVVPfgyhMaRvEm52iv65Hbypj` from `bbd1d39a7db9633764eb1616917dc2dd96c48194`. The preceding deployment was `dpl_3a6bn5Aio7Y9WLhJWFRUyqpBNZ2U`. The protected candidate and public preview matched the compiled entry files, JavaScript and stylesheet across 13 Admin routes. [Branch validation](https://github.com/dotsandcoms/4mpadel/actions/runs/47982293817)
 
 All 94 disposable SQL fixture groups, eight focused schedule and dropdown checks, and eight registration browser checks passed. This preview adds a per-player WhatsApp checklist in Teams and a timetable publication review for authorised Tournament Manager staff. The isolated organiser backend passed the Nationals-sized court scheduling test and was kept as a local release package. The release made no hosted schema or event changes.
+
+## 8 December 2026 Edit profile link release
+
+The [dedicated New Admin preview](https://4madmin.vercel.app/admin-preview/players) moved to Vercel deployment `dpl_6U7CwZZY1pMeAjS58QqqpAc6YtzF` from `2da4e946de92808a1b2193a1fee8e650c147d299`. The previous deployment was `dpl_5QpJVVPfgyhMaRvEm52iv65Hbypj`. The hosted preview matched the checked JavaScript and stylesheet with SHA-256 values `994a3f94f0e43d06c716cbe3327fe8605429c822dca90ad7c515b3bfe0be1d25` and `5bfa44926f113e77da517abebcd1f024edf86e267960566a265f2a30dcec0933`.
+
+Five focused Chromium checks passed before release. They verified the Edit profile licence link's contrast and layout at 1,280 and 320 pixels, keyboard navigation to the exact player, and the editor-only access boundary. The compiled sign-in rendered at desktop and phone widths, and 13 Admin routes matched before and after the preview switch. Hosted verification did not edit any player profile or licence.
