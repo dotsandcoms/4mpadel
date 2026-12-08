@@ -1,5 +1,8 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { useRankedin } from '../hooks/useRankedin';
+import { supabase } from '../supabaseClient';
+import { readPublicProfileHistory } from '../utils/publicProfileHistory';
+import { archivedTournamentDateLabel } from '../../mobile/src/lib/player-match-archive.ts';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trophy, MapPin, Instagram, Download, Share2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -18,78 +21,96 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
 
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
-    const [matchViewTab, setMatchViewTab] = useState('upcoming');
+    const [matchViewTab, setMatchViewTab] = useState(() => player?.rankedin_id ? 'upcoming' : 'past');
     const { getPlayerMatches, getPlayerEventsAsync } = useRankedin();
 
     useEffect(() => {
-        if (player?.rankedin_id && activeTab === 'matches' && matchHistory.upcoming.length === 0 && matchHistory.history.length === 0 && !loadingMatches) {
-            const fetchMatches = async () => {
-                setLoadingMatches(true);
-                try {
-                    const parseDate = (dateStr) => {
-                        if (!dateStr) return new Date(0);
-                        if (dateStr.includes('T') || dateStr.includes('-')) return new Date(dateStr);
-                        const [datePart, timePart] = dateStr.split(' ');
-                        const [day, month, year] = datePart.split('/');
-                        return new Date(`${year}-${month}-${day}T${timePart || '00:00'}:00`);
-                    };
+        if (activeTab !== 'matches') return;
+        const playerId = player?.player_id_text ?? player?.id;
+        const rankedinId = player?.rankedin_id;
+        setMatchHistory({ upcoming: [], history: [] });
+        if (!playerId && !rankedinId) {
+            setLoadingMatches(false);
+            return;
+        }
+        const controller = new AbortController();
+        const { signal } = controller;
+        const fetchMatches = async () => {
+            setLoadingMatches(true);
+            try {
+                const parseDate = (dateStr) => {
+                    if (!dateStr) return new Date(0);
+                    if (dateStr.includes('T') || dateStr.includes('-')) return new Date(dateStr);
+                    const [datePart, timePart] = dateStr.split(' ');
+                    const [day, month, year] = datePart.split('/');
+                    return new Date(`${year}-${month}-${day}T${timePart || '00:00'}:00`);
+                };
 
-                    const [upcoming, history, events] = await Promise.all([
-                        getPlayerMatches(player.rankedin_id, false),
-                        getPlayerMatches(player.rankedin_id, true),
-                        getPlayerEventsAsync ? getPlayerEventsAsync(player.rankedin_id) : Promise.resolve([])
-                    ]);
+                const [upcoming, history, events] = await Promise.all([
+                    rankedinId ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
+                    readPublicProfileHistory({ client: supabase, playerId, rankedinId, signal,
+                        loadLegacy: () => getPlayerMatches(rankedinId, true, 20, signal),
+                        onSavedMatches: history => {
+                            setMatchHistory(current => ({ ...current, history }));
+                            setLoadingMatches(false);
+                        },
+                    }),
+                    rankedinId && getPlayerEventsAsync ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
+                ]);
+                if (signal.aborted) return;
 
-                    const filterValid = (matches) => (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
-                    
-                    const startOfToday = new Date();
-                    startOfToday.setHours(0, 0, 0, 0);
+                const filterValid = (matches) => (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
 
-                    const upcomingEvents = (events || []).filter(e => {
-                        const eventEnd = e.end_date ? new Date(e.end_date) : new Date(e.start_date);
-                        eventEnd.setHours(23, 59, 59, 999);
-                        return eventEnd >= startOfToday && e.state !== 2;
+                const startOfToday = new Date();
+                startOfToday.setHours(0, 0, 0, 0);
+
+                const upcomingEvents = (events || []).filter(e => {
+                    const eventEnd = e.end_date ? new Date(e.end_date) : new Date(e.start_date);
+                    eventEnd.setHours(23, 59, 59, 999);
+                    return eventEnd >= startOfToday && e.state !== 2;
+                });
+
+                const actualUpcomingMatches = filterValid(upcoming);
+                const matchEventNames = new Set(actualUpcomingMatches.map(m => m.Info?.EventName?.trim().toLowerCase()).filter(Boolean));
+
+                const formattedEvents = upcomingEvents
+                    .filter(e => {
+                        const evName = e.event_name || e.name || "";
+                        return !matchEventNames.has(evName.trim().toLowerCase());
+                    })
+                    .map(e => {
+                        const startDate = new Date(e.start_date);
+                        const dateStr = `${startDate.getDate().toString().padStart(2, '0')}/${(startDate.getMonth() + 1).toString().padStart(2, '0')}/${startDate.getFullYear()}`;
+                        return {
+                            isEventPlaceholder: true,
+                            Info: {
+                                Date: dateStr,
+                                EventName: e.event_name || e.name || "Tournament",
+                            }
+                        };
                     });
 
-                    const actualUpcomingMatches = filterValid(upcoming);
-                    const matchEventNames = new Set(actualUpcomingMatches.map(m => m.Info?.EventName?.trim().toLowerCase()).filter(Boolean));
+                const validUpcoming = [...actualUpcomingMatches, ...formattedEvents];
+                const validHistory = filterValid(history);
 
-                    const formattedEvents = upcomingEvents
-                        .filter(e => {
-                            const evName = e.event_name || e.name || "";
-                            return !matchEventNames.has(evName.trim().toLowerCase());
-                        })
-                        .map(e => {
-                            const startDate = new Date(e.start_date);
-                            const dateStr = `${startDate.getDate().toString().padStart(2, '0')}/${(startDate.getMonth() + 1).toString().padStart(2, '0')}/${startDate.getFullYear()}`;
-                            return {
-                                isEventPlaceholder: true,
-                                Info: {
-                                    Date: dateStr,
-                                    EventName: e.event_name || e.name || "Tournament",
-                                }
-                            };
-                        });
+                const sorterAsc = (a, b) => parseDate(a.Info?.Date) - parseDate(b.Info?.Date);
+                const pastDate = match => parseDate(match.Info?.Date
+                    || (match.Info?.ArchivedTournamentResult ? match.Info.EventStartDate : null));
+                const sorterDesc = (a, b) => pastDate(b) - pastDate(a);
 
-                    const validUpcoming = [...actualUpcomingMatches, ...formattedEvents];
-                    const validHistory = filterValid(history);
+                validUpcoming.sort(sorterAsc);
+                validHistory.sort(sorterDesc);
 
-                    const sorterAsc = (a, b) => parseDate(a.Info?.Date) - parseDate(b.Info?.Date);
-                    const sorterDesc = (a, b) => parseDate(b.Info?.Date) - parseDate(a.Info?.Date);
-                    
-                    validUpcoming.sort(sorterAsc);
-                    validHistory.sort(sorterDesc);
-
-                    setMatchHistory({ upcoming: validUpcoming, history: validHistory });
-                } catch (err) {
-                    console.error("Match fetch error:", err);
-                } finally {
-                    setLoadingMatches(false);
-                }
-            };
-            fetchMatches();
-        }
-    }, [player?.rankedin_id, activeTab, getPlayerMatches]);
+                setMatchHistory({ upcoming: validUpcoming, history: validHistory });
+            } catch (err) {
+                if (!signal.aborted) console.error('Match fetch error:', err);
+            } finally {
+                if (!signal.aborted) setLoadingMatches(false);
+            }
+        };
+        fetchMatches();
+        return () => controller.abort();
+    }, [player?.id, player?.player_id_text, player?.rankedin_id, activeTab, getPlayerMatches, getPlayerEventsAsync]);
 
     const tabs = [
         { id: 'info', label: 'Info' },
@@ -567,7 +588,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                             return (
                                                                 <div key={idx} className="bg-white/5 border border-white/10 rounded-2xl p-4">
                                                                     <div className="flex justify-between items-start mb-2">
-                                                                        <div className="text-[10px] text-gray-400 font-bold uppercase">{info.Date}</div>
+                                                                        <div className="text-[10px] text-gray-400 font-bold uppercase">{archivedTournamentDateLabel(info)}</div>
                                                                         <div className="text-[10px] font-black text-padel-green uppercase tracking-widest text-right truncate max-w-[120px] sm:max-w-[150px]">{info.EventName}</div>
                                                                     </div>
                                                                     {match.isEventPlaceholder ? (
