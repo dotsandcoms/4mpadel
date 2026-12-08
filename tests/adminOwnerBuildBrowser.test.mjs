@@ -46,6 +46,17 @@ const match = { id:'match-one', draw_id:draw.id, status:'pending', stage:'knocko
 const snapshot = { event, divisions, draws:[draw], matches:[match], entries, sets:[], standings:[],
   confirmations:[], registrations:[], players:[], playDays:[], settings:{}, audit:[], access:[], finalisations:[],
   tournamentFinish:{ finishedAt:null } };
+const sourceFingerprint = 'a'.repeat(32);
+const scheduledSnapshot = {
+  ...snapshot, sourceFingerprint, settingsRevision:1,
+  playDays:[{ play_date:event.start_date, start_time:'08:00', end_time:'18:00', courts_count:2, is_active:true }],
+};
+const savedSchedule = {
+  revision:4, source_fingerprint:sourceFingerprint, settings:{ duration:60, rest:10 },
+  assignments:{ [match.id]: { scheduled_start:'2034-10-03T08:00:00Z', scheduled_end:'2034-10-03T09:00:00Z', court_name:'Court 1' } },
+};
+const messageEvent = { id:event.id, title:event.event_name, postingOpen:true, organisation:'Fictional Organisation' };
+const eventChannel = { id:'f8888888-8888-4888-8888-888888888888', kind:'event_announcements', manager:true, canSend:true };
 const contentTypes = {
   '.js':'text/javascript', '.css':'text/css', '.png':'image/png', '.svg':'image/svg+xml',
   '.jpg':'image/jpeg', '.webp':'image/webp', '.woff2':'font/woff2',
@@ -66,7 +77,11 @@ const projectRef = 'abcdefghijklmnopqrst';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const artifactRoot = new URL('../.tmp/admin-rehearsal/', import.meta.url);
 let browser;
-async function withPage(role, route, run) {
+async function withPage(role, route, run, schedule = null) {
+  // Each page owns its fixture so a confirmed publication cannot alter another case.
+  let timetable = schedule;
+  let currentSnapshot = scheduledSnapshot;
+  const tournamentSnapshot = () => timetable ? { ...currentSnapshot, schedule:timetable } : snapshot;
   const page = await browser.newPage();
   const isPlatform = role === 'platform';
   const isOwner = ['owner', 'owner-with-transactions'].includes(role);
@@ -79,6 +94,11 @@ async function withPage(role, route, run) {
     if (role !== 'signed-out') await page.evaluateOnNewDocument((key, value) => localStorage.setItem(key, JSON.stringify(value)),
       'sb-abcdefghijklmnopqrst-auth-token', localSession);
     await page.setRequestInterception(true);
+    if (timetable) {
+      const connection = await page.createCDPSession();
+      await connection.send('Network.enable');
+      await connection.send('Network.setBlockedURLs', { urls:['wss://*'] });
+    }
     page.on('request', async request => {
       try {
         const { origin, pathname, searchParams } = new URL(request.url());
@@ -139,7 +159,10 @@ async function withPage(role, route, run) {
           case '/rest/v1/organisation_members': data = isOwner
             ? [{ role:'owner', user_email:user.email, organisations:{ id:organisationId, status:'approved', name:'Fictional Organisation' } }]
             : []; break;
-          case '/rest/v1/rpc/tm_list_events': data = role === 'scorer' ? [{ ...event, capabilities:['results'] }] : []; break;
+          case '/rest/v1/rpc/tm_list_events':
+            data = role === 'scorer' ? [{ ...event, capabilities:['results'] }]
+              : role === 'scheduler' ? [{ ...event, capabilities:['schedule'] }] : [];
+            break;
           case '/rest/v1/calendar':
             if (!isPlatform) {
               if (role === 'assigned-finance') assert.equal(searchParams.get('id'), 'in.(77)');
@@ -211,13 +234,49 @@ async function withPage(role, route, run) {
             assert.equal(role,'owner');
             assert.equal(args.p_organisation,organisationId);
             assert.equal(String(args.p_event),'77');
-            assert.equal(args.p_action,'snapshot');
-            data = { ...snapshot, organisationId, hostDrawPreparation:true, hostSchedule:true,
-              capabilities:['host_players_review','draws','seeds','schedule','host_schedule_settings'] }; break;
+            if (args.p_action === 'publish_schedule') {
+              assert.equal(timetable?.status,'draft');
+              assert.deepEqual(args.p_payload,{ p_expected:savedSchedule.revision,p_source:sourceFingerprint });
+              const publishedFingerprint = 'c'.repeat(32);
+              const booking = timetable.assignments[match.id];
+              timetable = { ...timetable, status:'published', source_fingerprint:publishedFingerprint };
+              currentSnapshot = { ...currentSnapshot, sourceFingerprint:publishedFingerprint,
+                matches:[{ ...match, ...booking, status:'scheduled' }] };
+              data = { organisationId,eventId:event.id,action:'publish_schedule',status:'published',revision:timetable.revision };
+            } else {
+              assert.equal(args.p_action,'snapshot');
+              data = { ...tournamentSnapshot(), organisationId, hostDrawPreparation:true, hostSchedule:true,
+                capabilities:['host_players_review','draws','seeds','schedule','host_schedule_settings'] };
+            }
+            break;
           case '/rest/v1/rpc/tm_snapshot':
-            assert.equal(role,'scorer');
+            assert(['scorer','scheduler','platform'].includes(role));
             assert.equal(String(args.p_event),'77');
-            data = { ...snapshot, capabilities:['results'] }; break;
+            data = { ...tournamentSnapshot(), capabilities:role === 'scorer' ? ['results'] : ['schedule'] }; break;
+          case '/rest/v1/rpc/messaging_event_directory':
+            data = timetable && isOwner ? [messageEvent] : []; break;
+          case '/rest/v1/rpc/messaging_event_analytics':
+            assert(isOwner);
+            assert.deepEqual(args,{ p_event:event.id });
+            data = { event:messageEvent,summary:{ audience:4 },announcements:[] }; break;
+          case '/rest/v1/rpc/messaging_api':
+            if (args.p_action === 'events') { data = []; break; }
+            assert(isOwner);
+            assert(timetable?.status === 'published');
+            switch (args.p_action) {
+              case 'status': data = { enabled:true,eventStaffOnly:true,rulesAccepted:true }; break;
+              case 'open_event':
+                assert.deepEqual(args.p_data,{ eventId:event.id });
+                data = [eventChannel]; break;
+              case 'read':
+                assert.deepEqual(args.p_data,{ conversationId:eventChannel.id });
+                data = { messages:[] }; break;
+              case 'audience':
+                assert.deepEqual(args.p_data,{ conversationId:eventChannel.id,divisionIds:null });
+                data = { allCount:4,divisions:[{ id:divisions[0].id,name:divisions[0].name,count:4 }] }; break;
+              default: assert.fail('Unexpected messaging action ' + args.p_action);
+            }
+            break;
           default: data = [];
         }
         if (searchParams.has('offset') && Array.isArray(data)) data = data.slice(Number(searchParams.get('offset')));
@@ -343,6 +402,47 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     assert(!calls.some(call => call.pathname.endsWith('/tm_snapshot')));
   });
   console.log('Organiser membership admits the exact event and preserves division scope across Draws, Schedule and Results.');
+  await t.test('an organiser can open the published event’s announcement with its eligible audience', async () => {
+    const scheduleRoute = '/admin-preview/event?event=77&action=host-draw&workspace=schedule&division=one';
+    await withPage('owner',scheduleRoute,async (page,calls) => {
+      await contains(page,'Private draft');
+      assert(!await page.$$eval('button', buttons => buttons.some(button => button.textContent.trim()==='Message players')));
+      await click(page,'Publish schedule');
+      await contains(page,'1 booking across 1 playing day.');
+      await click(page,'Publish timetable','dialog button');
+      await contains(page,'Schedule published to the public court calendar');
+      assert.deepEqual(calls.filter(call => call.args?.p_action === 'publish_schedule').map(call => String(call.args.p_event)), ['77']);
+      assert(!calls.some(call => call.args?.p_action === 'open_event'));
+
+      await click(page,'Message players');
+      await contains(page,'4 eligible app accounts · one copy per player');
+      const url = new URL(page.url());
+      assert.equal(url.pathname + url.search,'/admin-preview/messaging?event=77');
+      assert.equal(await page.$eval('[aria-label="Event selection"] h2', heading => heading.textContent),event.event_name);
+      assert.equal(await page.$eval('#em-message', input => input.value),'');
+      await page.type('#em-message','Court 1 opens at 10:00 SAST.');
+      await click(page,'Review message');
+      await contains(page,'All registered players · 4 eligible app accounts');
+      assert(calls.every(call => !['send','publish'].includes(call.args?.p_action)));
+    },{ ...savedSchedule,status:'draft' });
+  });
+  await t.test('the schedule shortcut requires fresh publication and existing event messaging access', async () => {
+    for (const [role,route,schedule] of [
+      ['owner','/admin-preview/event?event=77&action=host-draw&workspace=schedule',{ ...savedSchedule,status:'published',source_fingerprint:'b'.repeat(32) }],
+      ['scheduler','/admin-preview/tournaments?event=77&workspace=schedule',{ ...savedSchedule,status:'published' }],
+    ]) {
+      await withPage(role,route,async (page,calls) => {
+        await contains(page,'Tournament schedule');
+        await contains(page,'Published');
+        assert(!await page.$$eval('button', buttons => buttons.some(button => button.textContent.trim()==='Message players')));
+        assert(!calls.some(call => call.args?.p_action === 'open_event'));
+      },schedule);
+    }
+    await withPage('platform','/admin-preview/tournaments?event=77&workspace=schedule',async page => {
+      await contains(page,'Published');
+      await contains(page,'Message players');
+    },{ ...savedSchedule,status:'published' });
+  });
   await withPage('owner','/admin-preview/event?event=999&action=host-draw&workspace=draws',async (page,calls) => {
     await contains(page,'This event is not available in your admin scope.');
     assert(!calls.some(call => call.pathname.endsWith('/tm_host_schedule')));

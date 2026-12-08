@@ -54,7 +54,7 @@ export default function TournamentWorkspace(props) {
         ? { client: raw, session: props.session, scopeId } : undefined;
     return <TournamentController key={context.generation} {...props} client={client} rankingAccess={rankingAccess} initialEvents={initialEvents} />;
 }
-function TournamentController({ client, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, hostEvent, returnHref, rankingAccess, initialEvents }) {
+function TournamentController({ client, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, onOpenEventMessages, hostEvent, returnHref, rankingAccess, initialEvents }) {
     const [params, setParams] = useSearchParams();
     const eventId = hostEvent?.id || params.get('event');
     const alive = useRef(true);
@@ -207,7 +207,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                         ? <CourtAvailability key={`${data.settingsRevision}:${data.sourceFingerprint}`} data={data} client={client} act={act} busy={busy || needsRefresh} onSchedule={() => go('schedule')} />
                         : <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />)}
                     {['players', 'divisions', 'draws'].includes(workspace) && <Preparation key={`${workspace}:${selectedDivision || ''}`} workspace={workspace} selectedDivision={selectedDivision} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} go={go} hostEvent={hostEvent} />}
-                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} selectedDivision={selectedDivision} hostResults={hostResults} />}
+                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} selectedDivision={selectedDivision} hostResults={hostResults} onOpenEventMessages={onOpenEventMessages} />}
                     {workspace === 'results' && <Results host={hostResults} rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={resultData} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
                     {workspace === 'access' && (hostEvent
                         ? <TournamentScoringStaff eventName={data.event.event_name} client={client.scoringStaff} disabled={busy || needsRefresh} />
