@@ -1,3 +1,5 @@
+import { CoachProfileTab } from '@/components/coach-profile-tab';
+import { useCoachProfile } from '@/components/coach-profile-provider';
 import { PlayerLicenseCard } from '@/components/player-license-card';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -61,6 +63,11 @@ const EMPTY_PROFILE: ProfileBundle = {
 
 /** Profile tab. Edit lives on `/edit-profile`, pushed as a native stack page. */
 export default function ProfileScreen() {
+  const { coach, viewingCoach } = useCoachProfile();
+  return coach && viewingCoach ? <CoachProfileTab coach={coach} /> : <PlayerProfileScreen />;
+}
+
+function PlayerProfileScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const tabPad = useTabScenePadding();

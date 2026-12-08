@@ -1,3 +1,4 @@
+import { useCoachProfile } from '@/components/coach-profile-provider';
 import { useHelpInbox } from '@/components/help-inbox-provider';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
@@ -120,12 +121,17 @@ export function DrawerMenu({
 }) {
   const insets = useSafeAreaInsets();
   const help = useHelpInbox();
+  const { coach, viewingCoach, refresh: refreshCoach, switchProfile } = useCoachProfile();
   const router = useRouter();
   const pathname = usePathname();
   const [player, setPlayer] = useState<PlayerCard | null>(null);
   const [email, setEmail] = useState('');
   const [openMenus, setOpenMenus] = useState<string[]>([]);
   const signedIn = Boolean(email);
+
+  useEffect(() => {
+    if (visible) refreshCoach();
+  }, [refreshCoach, visible]);
 
   useEffect(() => {
     let cancelled = false;
@@ -292,6 +298,27 @@ export function DrawerMenu({
         className="flex-1"
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12 }}
         keyboardShouldPersistTaps="handled">
+        {coach ? (
+          <Pressable
+            accessibilityRole="menuitem"
+            onPress={() => {
+              hapticLight();
+              switchProfile();
+              onClose();
+              router.navigate('/(tabs)/profile');
+            }}
+            className="mb-3 min-h-12 flex-row items-center gap-3 rounded-xl border border-court-edge bg-court-surface px-4 py-2">
+            <SymbolView
+              name={{ ios: 'arrow.left.arrow.right', android: 'swap_horiz', web: 'swap_horiz' }}
+              size={17}
+              tintColor={brand.accent}
+              accessibilityElementsHidden
+            />
+            <Text className="flex-1 text-sm font-bold text-court-ink">
+              {viewingCoach ? 'Switch to Player' : 'Switch to Coach'}
+            </Text>
+          </Pressable>
+        ) : null}
         <ContextualTip chapter="menu" ready={visible} matchPath={false} style={{ marginBottom: 12 }} />
         <TourTarget id="menu.items" enabled={visible}>
         {NAV.filter((item) => !item.hidden).map((item) => {

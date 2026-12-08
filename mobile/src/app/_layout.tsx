@@ -1,3 +1,4 @@
+import { CoachProfileProvider } from '@/components/coach-profile-provider';
 import { MessagingProvider } from '@/components/messaging/messaging-provider';
 import { AppIconBadge } from '@/components/app-icon-badge';
 import { IncomingMessageBanner } from '@/components/messaging/incoming-banner';
@@ -330,7 +331,11 @@ function ObservedRootLayout() {
 
   return <ObserveRoot errorBoundaryFallback={({ resetError }) => <ObserveFailure onRetry={resetError} />}>
     <SentryBoundary fallback={({ resetError }) => <ObserveFailure onRetry={resetError} />}>
-      <MessagingProvider><AppIconBadge /><RootLayout /><IncomingMessageBanner /></MessagingProvider>
+      <MessagingProvider>
+        <AppIconBadge />
+        <CoachProfileProvider><RootLayout /></CoachProfileProvider>
+        <IncomingMessageBanner />
+      </MessagingProvider>
     </SentryBoundary>
   </ObserveRoot>;
 }

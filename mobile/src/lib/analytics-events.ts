@@ -32,6 +32,7 @@ const SCREENS: Record<string, string> = {
   onboarding: 'onboarding', 'sign-in': 'sign_in', 'complete-profile': 'complete_profile',
   'app-tour': 'app_tour', 'email-change': 'email_change',
   settings: 'account_settings', 'edit-profile': 'edit_profile', 'delete-account': 'delete_account',
+  'edit-coach-profile': 'edit_coach_profile',
   license: 'sapa_licence', payments: 'payments', 'my-entries': 'my_entries',
   'events/register': 'event_registration', 'events/pay-balance': 'entry_balance',
   'events/switch-division': 'switch_division', 'events/points': 'event_points',
