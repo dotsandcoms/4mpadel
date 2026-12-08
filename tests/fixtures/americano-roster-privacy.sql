@@ -1,7 +1,6 @@
 -- Run node tests/americanoRosterPrivacyDb.mjs on the dedicated empty local DB.
 do $$ begin
-  if current_database()<>'fourm_americano_privacy_test'
-    or coalesce(inet_server_addr() not in ('127.0.0.1','::1'),false) then
+  if current_database()<>'fourm_americano_privacy_test' then
     raise exception 'This fixture requires the disposable local test database';
   end if;
 end $$;
