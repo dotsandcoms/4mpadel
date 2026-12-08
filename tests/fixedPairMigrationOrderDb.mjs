@@ -18,8 +18,18 @@ const setup = readFileSync(new URL('tests/fixtures/americano-roster-predecessors
 const reviewedAdmin = readFunction('supabase/migrations/20260809_payments_own_insert_rls.sql', 'public', 'is_super_admin');
 const temporary = mkdtempSync(join(tmpdir(), 'fourm-fixed-pair-migrations-'));
 const predecessorFixture = join(temporary, 'predecessors.sql');
+const checkoutIntegrityFixture = join(temporary, 'checkout-integrity.sql');
 
 try {
+  if (composed) {
+    const integrity = readFileSync(new URL(
+      'mobile/supabase/migrations/20261111043810_verified_payment_and_registration_integrity.sql', root,
+    ), 'utf8');
+    // Keep the authored migration inside the tournament fixture's rollback.
+    assert.equal(integrity.match(/^begin;$/gmi)?.length, 1);
+    assert.equal(integrity.match(/^commit;$/gmi)?.length, 1);
+    writeFileSync(checkoutIntegrityFixture, integrity.replace(/^(?:begin|commit);$/gmi, ''));
+  }
   writeFileSync(predecessorFixture, `
 drop function public.is_super_admin(text);
 ${reviewedAdmin}
@@ -38,7 +48,7 @@ ${setup.replace('-- Install the reviewed Live function definitions here.',
     const result = spawnSync('psql', ['-X', '-q', '--host', host, '--dbname', 'fourm_prod_finish_fixture',
       '-v', 'ON_ERROR_STOP=1', '-v', 'fixed_pair_release_compatibility=1',
       '-v', `privacy_first=${privacyFirst ? 'on' : 'off'}`, '-v', `fixed_pair_predecessors=${predecessorFixture}`,
-      ...(composed ? ['-v', 'composed_tournament_release=1'] : []),
+      ...(composed ? ['-v', 'composed_tournament_release=1', '-v', 'checkout_integrity=' + checkoutIntegrityFixture] : []),
       '-f', 'tests/tournament/reviewed-tournament-finish.sql'], {
       cwd: fileURLToPath(root), stdio: 'inherit',
     });

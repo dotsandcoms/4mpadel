@@ -71,9 +71,13 @@ in timestamp order and rolls back every change.
 PGHOST=/private/tmp PGPORT=55443 PGUSER=postgres node tests/fixedPairMigrationOrderDb.mjs --composed
 ```
 
-The fixture covers registration and licences, group matches, reserved
-elimination courts, scorer permissions, a linked Silver plate, tournament
-finish and the public points sheet. It publishes an edition from those awards
+Four fictional payers reserve a place and pay for both partners. The public
+roster stays empty while checkout is pending. A local worker simulation checks
+the stored amount and finalises each receipt twice. The resulting eight
+paid entries supply exactly four draw teams. The fixture then checks licence
+coverage, group matches, reserved elimination courts, scorer permissions, a
+linked Silver plate, tournament finish and the public points sheet. It makes
+no requests to a payment provider. It publishes an edition from those awards
 after verifying a fictional saved baseline, then uses the edition to seed the
 next draw and review an opening swap. Historical Americano fingerprints and
 points are checked before and after the tournament scenario. The fixture also

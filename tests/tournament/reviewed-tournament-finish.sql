@@ -166,6 +166,7 @@ reset role;
 \endif
 \if :{?composed_tournament_release}
 \ir composed-tournament-prerequisites.sql
+\ir composed-checkout-prerequisites.sql
 \endif
 create table test_fixture.baseline(actor integer primary key,snapshot jsonb not null);
 grant select,insert on test_fixture.baseline to authenticated;
@@ -405,6 +406,12 @@ end $$;
 \endif
 
 \if :{?composed_tournament_release}
+select set_config('request.jwt.claims','{}',true) as claims \gset
+\i :checkout_integrity
+update private.security_release_state set integrity_enabled=true;
+\ir ../../supabase/migrations/20261117101743_paid_registration_checkout_holds.sql
+\ir ../../supabase/migrations/20261130053942_verified_checkout_partner_entries.sql
+\ir ../../supabase/migrations/20261130130840_pay_for_registered_partner.sql
 \ir composed-tournament-workflow.sql
 \ir composed-tournament-rankings.sql
 do $$ begin

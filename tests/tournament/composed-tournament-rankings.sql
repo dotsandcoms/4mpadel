@@ -44,7 +44,8 @@ begin
 end $$;
 reset role;
 
--- The next organiser draw consumes the newly earned native edition.
+-- Seed the next fictional event, then open its draw as the organiser.
+select set_config('request.jwt.claims','{}',true) as claims \gset
 insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id,is_visible,sapa_status)
 values (940052,'Fictional next seeded Open',current_date+1,current_date+1,'Fixture courts','fixture-native-seed-next',
   true,test_fixture.draw_object(101),false,'Gold');
@@ -52,9 +53,9 @@ insert into public.tournament_divisions(id,event_id,name,format,gender)
 values(test_fixture.draw_object(252),940052,'Men Open','doubles','men');
 insert into public.temporary_licenses(player_id,event_id) values (3008,940052);
 insert into public.event_registrations(id,event_id,division_id,division,full_name,email,partner_name,partner_email,payment_status)
-select test_fixture.draw_object(n+1000),940052,test_fixture.draw_object(252),division,
+select test_fixture.draw_object(11000+n),940052,test_fixture.draw_object(252),division,
   full_name,email,partner_name,partner_email,payment_status
-from generate_series(10001,10004) n join public.event_registrations r on r.id=test_fixture.draw_object(n);
+from generate_series(1,4) n join public.event_registrations r on r.id=test_fixture.composed_paid_entry(n);
 
 set local role authenticated;
 select test_fixture.claims(1,1) as claims \gset

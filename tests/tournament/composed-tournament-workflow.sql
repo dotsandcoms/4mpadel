@@ -3,29 +3,25 @@ insert into auth.users(id,email,email_confirmed_at) values
   (test_fixture.actor(10),'operator-10@example.invalid',now());
 insert into auth.sessions(id,user_id) values (test_fixture.session(10),test_fixture.actor(10));
 select test_fixture.claims(6,6) as claims \gset
-insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id,is_visible,sapa_status)
+insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id,is_visible,sapa_status,
+  payment_method,allow_payments,registration_opens_at,registration_closes_at)
 values (940051,'Fictional combined group Open',current_date,current_date,'Fixture courts','fixture-combined-release',
-  true,test_fixture.draw_object(101),false,'Gold');
-insert into public.tournament_divisions(id,event_id,name,format,gender,ranking_tier_id,ranking_category)
-select test_fixture.draw_object(251),940051,'Men Open','doubles','men',id,1 from public.ranking_tiers where code='gold';
+  true,test_fixture.draw_object(101),true,'Gold','platform',true,now()-interval '1 day',now()+interval '1 hour');
+insert into public.tournament_divisions(id,event_id,name,format,gender,ranking_tier_id,ranking_category,entry_fee,entry_limit,license_required)
+select test_fixture.draw_object(251),940051,'Men Open','doubles','men',id,1,100,4,true from public.ranking_tiers where code='gold';
 insert into public.players(id,name,email,rankedin_id)
-select n,'Combined player '||n,'combined-'||n||'@example.invalid','R6000'||n from generate_series(3001,3008) n;
+select n,'Combined player '||n,'operator-'||(n-2970)||'@example.invalid','R6000'||n from generate_series(3001,3008) n;
 insert into public.annual_licenses(player_id,season_year)
 select n,extract(year from current_date)::integer from generate_series(3001,3008) n where n<>3008;
 insert into public.temporary_licenses(player_id,event_id) values (3008,940051);
-insert into public.event_registrations(id,event_id,division_id,division,full_name,email,partner_name,partner_email,payment_status)
-select test_fixture.draw_object(10000+n),940051,test_fixture.draw_object(251),'Men Open',
-  'Combined player '||(2999+2*n),'combined-'||(2999+2*n)||'@example.invalid',
-  'Combined player '||(3000+2*n),'combined-'||(3000+2*n)||'@example.invalid',
-  case when n=4 then 'comped' else 'paid' end
-from generate_series(1,4) n;
+\ir composed-paid-entries.sql
 
-create function test_fixture.composed_group_draft() returns jsonb language sql immutable as $$
+create function test_fixture.composed_group_draft() returns jsonb language sql stable as $$
   select jsonb_build_object('format','group_knockout',
     'groups', (select jsonb_agg(jsonb_build_object(
       'id',test_fixture.draw_object(10300+n),'name','Group '||n,'display_order',n) order by n) from generate_series(1,2) n),
     'entries',(select jsonb_agg(jsonb_build_object('id',test_fixture.draw_object(10100+n),
-      'source_registration_id',test_fixture.draw_object(10000+n),'group_id',test_fixture.draw_object(10300+(n+1)/2)) order by n)
+      'source_registration_id',test_fixture.composed_paid_entry(n),'group_id',test_fixture.draw_object(10300+(n+1)/2)) order by n)
       from generate_series(1,4) n),
     'matches',(select jsonb_agg(jsonb_build_object('id',test_fixture.draw_object(10200+n),'stage','group',
       'group_id',test_fixture.draw_object(10300+n),'round_number',1,'bracket_position',1,'round_code','group','round_label','Group',
@@ -72,7 +68,7 @@ select public.tm_host_draw_preparation(test_fixture.draw_object(101),940051,'con
   'p_kind','format_and_seeds','p_division',test_fixture.draw_object(251),'p_expected',1,
   'p_payload',jsonb_build_object('configuration',
     '{"format":"group_knockout","groups":2,"advancers":2,"ranking_source":"active","sets_to_win":2,"seeded_team_count":2,"plate_mode":"none"}'::jsonb,
-    'seeds',(select jsonb_agg(test_fixture.draw_object(10000+n) order by n) from generate_series(1,4) n))));
+    'seeds',(select jsonb_agg(test_fixture.composed_paid_entry(n) order by n) from generate_series(1,4) n))));
 select public.tm_host_draw_preparation(test_fixture.draw_object(101),940051,'save_draw',jsonb_build_object(
   'p_division',test_fixture.draw_object(251),'p_expected',3,'p_draw_token',null,'p_draw',test_fixture.composed_group_draft()))
   ->>'drawId' as combined_draw \gset
@@ -92,7 +88,6 @@ select test_fixture.composed_schedule('save_schedule',jsonb_build_object('p_expe
     from unnest(array['r1-m1','r1-m2','r2-m1']) key)));
 reset role;
 
-update public.calendar set is_visible=true where id=940051;
 set local role authenticated;
 select test_fixture.claims(1,1) as claims \gset
 select item->>'updated_at' as combined_draw_version,item->>'_review_token' as combined_draw_token
@@ -173,10 +168,21 @@ select public.confirm_admin_native_ranking_awards(940051,test_fixture.draw_objec
   (:'combined_awards'::jsonb->>'reviewToken')::uuid);
 reset role;
 
+do $$ begin
+  assert (select array_agg(e.source_registration_id order by e.source_registration_id)
+    from public.draw_entries e join public.draws d on d.id=e.draw_id
+    where d.event_id=940051 and d.draw_kind='main')
+    = (select array_agg(test_fixture.composed_paid_entry(n) order by test_fixture.composed_paid_entry(n))
+       from generate_series(1,4) n);
+end $$;
+
 set local role anon;
 select set_config('request.jwt.claims','{"role":"anon"}',true) as claims \gset
 do $$ begin
   assert jsonb_array_length(public.get_event_points_sheet(940051)#>'{divisions,0,rows}')=8;
+  assert (select array_agg(r#>>'{players,0}' order by r#>>'{players,0}')
+    from jsonb_array_elements(public.get_event_points_sheet(940051)#>'{divisions,0,rows}') r)
+    = (select array_agg('Combined player '||n order by n) from generate_series(3001,3008) n);
   assert (select array_agg((r->>'points')::integer order by (r->>'points')::integer desc)
     from jsonb_array_elements(public.get_event_points_sheet(940051)#>'{divisions,0,rows}') r)
     =array[1000,1000,600,600,360,360,360,360];
@@ -184,4 +190,4 @@ do $$ begin
     where id='83000000-0000-4000-8000-000000010201');
 end $$;
 reset role;
-\echo Passed organiser groups, published courts, scorer delegation, Silver plate and signed-out awards.
+\echo Passed paid registrations, organiser groups, published courts, scorer delegation, Silver plate and signed-out awards.
