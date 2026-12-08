@@ -77,7 +77,7 @@ const projectRef = 'abcdefghijklmnopqrst';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const artifactRoot = new URL('../.tmp/admin-rehearsal/', import.meta.url);
 let browser;
-async function withPage(role, route, run, schedule = null) {
+async function withPage(role, route, run, schedule = null, eventList = null) {
   // Each page owns its fixture so a confirmed publication cannot alter another case.
   let timetable = schedule;
   let currentSnapshot = scheduledSnapshot;
@@ -171,7 +171,14 @@ async function withPage(role, route, run, schedule = null) {
                 assert.equal(searchParams.get('organisation_id'), 'eq.' + organisationId);
               }
             }
-            data = searchParams.get('id') === 'eq.999' ? [] : [finances ? paidEvent : event]; break;
+            data = eventList ? eventList.events.filter(row =>
+              (isPlatform || row.organisation_id === organisationId)
+              && (!searchParams.has('id') || searchParams.get('id') === 'eq.' + row.id))
+              : searchParams.get('id') === 'eq.999' ? [] : [finances ? paidEvent : event];
+            break;
+          case '/rest/v1/event_management_completion':
+            data = eventList?.completions.filter(row => searchParams.get('event_id')?.slice(4,-1).split(',').includes(String(row.event_id))) || [];
+            break;
           case '/rest/v1/payments':
             assert(isPlatform || role === 'transactions');
             if (role === 'transactions') assert(searchParams.has('is_test') && searchParams.has('payment_method'));
@@ -224,12 +231,14 @@ async function withPage(role, route, run, schedule = null) {
             data = [{ id:88, title:'Fictional club news', slug:'fictional-club-news', status:'Draft', date:'2034-10-03' }];
             break;
           case '/functions/v1/event-finance-summary':
-            assert.deepEqual(args, { event_ids:[77] });
-            data = { summaries:[{ id:77, stats:{ entries:5, billed:750, collected:600, outstanding:150,
+            if (eventList) assert(args.event_ids.every(id => eventList.events.some(row =>
+              row.id === id && (isPlatform || row.organisation_id === organisationId))));
+            else assert.deepEqual(args, { event_ids:[77] });
+            data = { summaries:args.event_ids.map(id => ({ id, stats:{ entries:5, billed:750, collected:600, outstanding:150,
               paidCount:4, compedCount:0, uniquePlayersCount:10, licenses:{ full:8,temp:2,none:0 } },
               settlement:{ basis:'current_registrations_v1', activeEntries:5, grossEntryFees:750, totalAmountBilled:750,
                 pendingAmount:150, paid4M:4, paidClub:0, compedEntries:0, commission:20, interimPaid:0,
-                organiserRetained:0, entryFeesRefunded:0, dueToOrg:580, issues:[] } }] }; break;
+                organiserRetained:0, entryFeesRefunded:0, dueToOrg:580, issues:[] } })) }; break;
           case '/rest/v1/rpc/tm_host_schedule':
             assert.equal(role,'owner');
             assert.equal(args.p_organisation,organisationId);
@@ -390,6 +399,63 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     assert.equal(await page.$eval('.ap-event-title h1', title => title.textContent), event.event_name);
   });
   console.log('Event Manager retains the Bronze filter, closing and entry columns, progressive totals and scoped record link.');
+  await t.test('Event Manager opens on live, upcoming and ended events with unfinished operations', async () => {
+    const date = offset => new Intl.DateTimeFormat('en-CA', { timeZone:'Africa/Johannesburg' })
+      .format(new Date(Date.now() + offset * 86_400_000));
+    const stagedEvent = (id, name, start, end = start) => ({
+      ...event, id,event_name:name,start_date:date(start),end_date:date(end),
+    });
+    const active = stagedEvent(event.id,'Fixture tournament in progress',-1,1);
+    const next = { ...stagedEvent(78,'Fixture next tournament',3), is_manual:false, rankedin_id:'74440001' };
+    const pending = stagedEvent(79,'Fixture latest tournament awaiting completion',-3,-2);
+    const older = { ...stagedEvent(80,'Fixture older tournament awaiting completion',-7,-6),
+      is_manual:false, rankedin_id:'74440002' };
+    const completed = stagedEvent(81,'Fixture explicitly completed tournament',4);
+    const foreign = { ...stagedEvent(82,'Fixture other organisation tournament',8), organisation_id:'f9999999-9999-4999-8999-999999999999' };
+    const listing = { events:[older,completed,next,foreign,pending,active],
+      completions:[{ event_id:completed.id,completed_at:new Date().toISOString() }] };
+    const rows = page => page.$$eval('.em-table tbody tr td:first-child button', buttons => buttons.map(button => button.textContent));
+    const waitForList = page => page.waitForFunction(() => !document.body.innerText.includes('Checking event status…')
+      && Boolean(document.querySelector('.em-table .em-paid')), { polling:100 });
+    for (const role of ['owner','platform']) {
+      await withPage(role,'/admin-preview/events',async (page,calls) => {
+        await waitForList(page);
+        const upcoming = role === 'owner' ? [next.event_name] : [next.event_name,foreign.event_name];
+        assert.deepEqual(await rows(page),[active.event_name,...upcoming,pending.event_name,older.event_name]);
+        assert.equal(await page.$eval('.em-status-filter .ap-select-trigger span', item => item.textContent),'Open events');
+
+        await clickSelector(page,'.em-stats [data-state="In progress"]');
+        assert.deepEqual(await rows(page),[active.event_name]);
+        await clickSelector(page,'.em-stats [data-state="Upcoming"]');
+        assert.deepEqual(await rows(page),upcoming);
+        await clickSelector(page,'.em-stats [data-state="Completed"]');
+        assert.deepEqual(await rows(page),[completed.event_name]);
+        await clickSelector(page,'.em-stats [data-state="Open events"]');
+        assert.deepEqual(await rows(page),[active.event_name,...upcoming,pending.event_name,older.event_name]);
+        assert(!calls.some(call => call.pathname.includes('set_event_management_completed')));
+
+        if (role === 'owner') {
+          await click(page,active.event_name);
+          await page.waitForSelector('.ap-event-title h1');
+          assert.equal(await page.$eval('.ap-event-title h1', heading => heading.textContent),active.event_name);
+          assert(calls.some(call => call.pathname === '/rest/v1/calendar' && call.query.id === 'eq.' + active.id
+            && call.query.organisation_id === 'eq.' + organisationId));
+        } else {
+          const reviewTargets = async expected => {
+            await click(page,'Bulk sync RankedIn rosters');
+            await page.waitForSelector('dialog[open] fieldset');
+            assert.deepEqual(await page.$$eval('dialog[open] fieldset label', labels => labels.map(label => label.textContent.trim())), expected);
+            await click(page,'Cancel','dialog[open] button');
+            await page.waitForSelector('dialog[open]',{ hidden:true });
+          };
+          await reviewTargets([next.event_name]);
+          await clickSelector(page,'.em-status-filter .ap-select-trigger');
+          await click(page,'Awaiting completion','[role="option"]');
+          await reviewTargets([older.event_name]);
+        }
+      },null,listing);
+    }
+  });
   await withPage('owner','/admin-preview/event?event=77&action=host-draw&workspace=draws&division=one',async (page,calls) => {
     await contains(page,'Fictional Organiser Open');
     await page.waitForSelector('.tm-tabs [aria-current="page"][href*="workspace=draws"]');

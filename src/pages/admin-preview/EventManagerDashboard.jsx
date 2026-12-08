@@ -14,11 +14,24 @@ import { bulkImportedRosterEvents } from './importedParticipantBulkSync.js';
 import ImportedParticipantBulkSyncDialog from './ImportedParticipantBulkSyncDialog.jsx';
 import CalendarRecordAction from './CalendarRecordAction.jsx';
 
+const OPEN_EVENTS = 'Open events';
+const OPEN_STAGE_ORDER = { 'In progress': 0, Upcoming: 1, 'Awaiting completion': 2, Active: 3 };
+
+function matchesPhase(event, phase) {
+  return phase === OPEN_EVENTS ? !event.management_completed_at : event.managerStage === phase;
+}
+
+function compareOpenEvents(left, right) {
+  const stageOrder = OPEN_STAGE_ORDER[left.managerStage] - OPEN_STAGE_ORDER[right.managerStage];
+  return stageOrder || (left.managerStage === 'Awaiting completion'
+    ? compareEventDates(right, left) : compareEventDates(left, right));
+}
+
 const Badge = ({ tone = 'neutral', children }) => <span className={`ap-status ap-status--${tone}`}>{children}</span>;
 export default function EventManagerDashboard({ events, registrations, go, canOpenCalendar = false, canReadSnapshots = false, client = supabase,
   session, scopeId = 'all', canBulkSyncRankedin = false, canRemoveEvents = false, showBronzeEvents, onShowBronzeEvents, onRefresh }) {
   const [query, setQuery] = useState('');
-  const [phase, setPhase] = useState('Upcoming');
+  const [phase, setPhase] = useState(OPEN_EVENTS);
   const [localBronze, setLocalBronze] = useState(false);
   const showBronze = showBronzeEvents ?? localBronze;
   const [page, setPage] = useState(1);
@@ -52,7 +65,11 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     })().catch(error => publish(null, error.message));
     return () => { active = false; };
   }, [client, userId, completionKey, canReadSnapshots, listedEvents]);
-  const managedEvents = listedEvents.map(event => ({ ...event, management_completed_at: currentCompletion?.map?.get(Number(event.id)) || null }));
+  const now = new Date();
+  const managedEvents = listedEvents.map(event => {
+    const record = { ...event, management_completed_at: currentCompletion?.map?.get(Number(event.id)) || null };
+    return { ...record, managerStage: managedEventStage(record, now) };
+  });
   const entries = useMemo(() => {
     const result = new Map();
     activeEventEntries(registrations).forEach(row => result.set(String(row.event_id), (result.get(String(row.event_id)) || 0) + 1));
@@ -61,14 +78,17 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
   const search = query.toLowerCase();
   const matching = managedEvents.filter(event => [event.event_name, event.venue, event.city, event.organisations?.name, event.organiser_name]
     .some(value => String(value || '').toLowerCase().includes(search)));
-  const phaseMatches = phase ? matching.filter(event => managedEventStage(event) === phase) : matching;
+  const phaseMatches = phase ? matching.filter(event => matchesPhase(event, phase)) : matching;
   // The date filter can surface useful candidates while explicit completion is unknown.
   // Leave their status neutral and keep rows openable even if no date falls in the phase.
   const useProvisionalRows = !completionKnown && (phase === 'Completed' || !phaseMatches.length);
-  const filtered = [...(useProvisionalRows ? matching : phaseMatches)].sort(compareEventDates);
+  const filtered = [...(useProvisionalRows ? matching : phaseMatches)].sort(phase === OPEN_EVENTS ? compareOpenEvents : compareEventDates);
   const canSyncRosters = canBulkSyncRankedin && scopeId === 'all' && Boolean(userId);
   const canRemove = canRemoveEvents && canReadSnapshots && scopeId === 'all' && Boolean(session?.user?.id);
-  const bulkEvents = canSyncRosters && completionKnown ? bulkImportedRosterEvents(filtered) : [];
+  // Keep upcoming events as the default selection for the reviewed provider import.
+  const bulkEvents = canSyncRosters && completionKnown ? bulkImportedRosterEvents(
+    phase === OPEN_EVENTS ? filtered.filter(event => event.managerStage === 'Upcoming') : filtered
+  ) : [];
   const bulkOpen = canSyncRosters && bulk && bulk.client === client && bulk.userId === session?.user?.id;
   const removalOpen = canRemove && removal && removal.client === client && removal.userId === session.user.id;
   const pages = Math.max(1, Math.ceil(filtered.length / 50));
@@ -99,18 +119,18 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     return () => controller.abort();
   }, [snapshotKey, pageKey, client, listedEvents, canReadSnapshots, userId, accessToken]);
   const filter = value => { setPhase(value); setPage(1); if (list.current) list.current.scrollTop = 0; };
-  const stats = [['All events', '', listedEvents.length], ...['In progress', 'Upcoming', 'Completed'].map(label => [label, label,
-    completionKnown ? managedEvents.filter(event => managedEventStage(event) === label).length : null])];
+  const stats = [OPEN_EVENTS, 'In progress', 'Upcoming', 'Completed'].map(label => [label,
+    completionKnown ? managedEvents.filter(event => matchesPhase(event, label)).length : null]);
   return <div className="em-workspace">
     <header className="ap-page-heading"><div><p className="ap-kicker">Operate / Event manager</p><h1>Event manager</h1><p>Teams, registrations, draws and settlement — organised by event.</p></div><div className="ap-heading-actions">
       {canSyncRosters && <button type="button" className="ap-secondary" disabled={!bulkEvents.length} onClick={() => setBulk({ events: bulkEvents, client, userId: session.user.id })}><RefreshCw size={16} /> Bulk sync RankedIn rosters</button>}
       {canOpenCalendar && <button className="ap-secondary" onClick={() => go('calendar')}><CalendarDays size={16} /> Calendar & setup <ArrowRight size={16} /></button>}
     </div></header>
-    <div className="em-stats">{stats.map(([title, value, count]) => <button key={title} className="ap-section" data-state={value || 'all'} aria-pressed={phase === value} onClick={() => filter(value)}><span className="em-stat-label">{title}<span className="em-stat-icon" aria-hidden="true">{value === 'In progress' ? <Radio size={20} /> : value === 'Upcoming' ? <CalendarDays size={20} /> : value === 'Completed' ? <CircleCheck size={20} /> : <Layers size={20} />}</span></span><strong>{count == null ? '—' : <AnimatedCount value={count} />}</strong><small>{phase === value ? <>Showing events <Check size={14} /></> : <>View events <ArrowRight size={14} /></>}</small></button>)}</div>
+    <div className="em-stats">{stats.map(([value, count]) => <button key={value} className="ap-section" data-state={value} aria-pressed={phase === value} onClick={() => filter(value)}><span className="em-stat-label">{value}<span className="em-stat-icon" aria-hidden="true">{value === 'In progress' ? <Radio size={20} /> : value === 'Upcoming' ? <CalendarDays size={20} /> : value === 'Completed' ? <CircleCheck size={20} /> : <Layers size={20} />}</span></span><strong>{count == null ? '—' : <AnimatedCount value={count} />}</strong><small>{phase === value ? <>Showing events <Check size={14} /></> : <>View events <ArrowRight size={14} /></>}</small></button>)}</div>
     <section className="ap-section em-guide"><div><h2>Inside each event</h2><p>Open an event to review its overview, players and teams, registrations, draws, income statement and activity log.</p></div><small>Completed is an explicit Event Manager status, independent of calendar dates.</small></section>
-    <div className="ap-filter-bar"><label className="ap-filter-search"><Search size={17} /><span className="ap-visually-hidden">Search events</span><input value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="Search event, organiser, venue or city" /></label><label className="em-status-filter">Event status <SearchableDropdown value={phase} onChange={e => filter(e.target.value)}><option value="">All statuses</option>{['Upcoming', 'In progress', 'Awaiting completion', 'Completed', 'Active'].map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label></div>
+    <div className="ap-filter-bar"><label className="ap-filter-search"><Search size={17} /><span className="ap-visually-hidden">Search events</span><input value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="Search event, organiser, venue or city" /></label><label className="em-status-filter">Event status <SearchableDropdown value={phase} onChange={e => filter(e.target.value)}><option>{OPEN_EVENTS}</option><option value="">All statuses</option>{['Upcoming', 'In progress', 'Awaiting completion', 'Completed', 'Active'].map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label></div>
     {canReadSnapshots && <label className="em-bronze-filter"><input type="checkbox" role="switch" checked={showBronze} onChange={event => { (onShowBronzeEvents || setLocalBronze)(event.target.checked); setPage(1); }} /> Show Bronze events</label>}
-    {checkingCompletion && listedEvents.length > 0 && <p role="status" className="em-note">Checking event status…{phase && (useProvisionalRows
+    {checkingCompletion && listedEvents.length > 0 && <p role="status" className="em-note">Checking event status…{phase && (useProvisionalRows || phase === OPEN_EVENTS
       ? ' Showing all matching events until completion is verified.' : ' Showing date matches until completion is verified.')}</p>}
     {currentCompletion?.error && <p role="alert">Completion status unavailable. {currentCompletion.error} <button className="ap-text-button" onClick={() => setStatusRetry(value => value + 1)}>Retry status</button></p>}
     <p className="em-note">Totals use the same calculation as the live Admin. Licence status counts unique players.</p>
@@ -119,7 +139,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
       <span>{loadedSummaries} of {pageEvents.length} events updated</span></div>}
     {currentSnapshot?.error && <p role="alert">{loadedSummaries ? 'Remaining event totals unavailable.' : 'Event totals unavailable.'} {currentSnapshot.error} <button className="ap-text-button" onClick={() => setSummaryRetry(value => value + 1)}>Retry totals</button></p>}
     <div ref={list} className="ap-section pp-table-wrap"><table className="pp-table em-table"><thead><tr>{['Event / organiser', 'Dates / host club', 'Event tier', 'Registration closes in', 'Entries', 'Collected / billed', 'Licence status', 'Event status', ''].map((name, i) => <th key={i} scope="col">{name}</th>)}</tr></thead><tbody>{pageEvents.map(event => {
-      const status = completionKnown ? managedEventStage(event) : checkingCompletion ? 'Checking status…' : 'Status unavailable';
+      const status = completionKnown ? event.managerStage : checkingCompletion ? 'Checking status…' : 'Status unavailable';
       const deadline = registrationCloseState(event.registration_closes_at);
       const snapshot = canReadSnapshots ? currentSnapshot?.data?.get(Number(event.id)) : null;
       const pending = !canReadSnapshots ? 'Sign in to view' : currentSnapshot?.error ? 'Unavailable' : 'Loading…';
