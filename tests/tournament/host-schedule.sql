@@ -786,6 +786,9 @@ do $$ begin
     assert public.tm_snapshot(940031)=(select payload from receipts where label='historic-platform');
 end $$;
 reset role;
+\if :{?organiser_linked_plates_fixture}
+\i :organiser_linked_plates_fixture
+\endif
 \if :{?group_qualification_fixture}
 \i :group_qualification_fixture
 \endif
