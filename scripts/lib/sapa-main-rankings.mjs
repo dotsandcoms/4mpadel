@@ -73,25 +73,3 @@ export async function collectSapaMainRankingEdition(category, fetchPage) {
     }
     return { category, edition, sourceCount, rows, firstPage };
 }
-
-export async function publishSapaMainRankingEdition(supabase, snapshot) {
-    const { category, edition, sourceCount, rows } = snapshot;
-    const { data, error } = await supabase.rpc('publish_sapa_main_ranking_edition', {
-        p_category: category,
-        p_edition: edition,
-        p_source_count: sourceCount,
-        p_rows: rows,
-    });
-    if (error?.code === 'PGRST202' || error?.code === '42883') return false;
-    if (error || data?.category !== category || data?.edition !== edition || data?.sourceCount !== sourceCount) {
-        throw new Error('Could not publish the verified SAPA Main rankings' + (error?.code ? ' (' + error.code + ').' : '.'));
-    }
-    return true;
-}
-
-export function sapaMainSourceCategory(rankingId, rankingType, ageGroup) {
-    if (rankingId !== ORGANISATION) return null;
-    return Object.keys(CATEGORIES).find(category =>
-        CATEGORIES[category].rankingType === rankingType && CATEGORIES[category].ageGroup === ageGroup
-    ) ?? null;
-}
