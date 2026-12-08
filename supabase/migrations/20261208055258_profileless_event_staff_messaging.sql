@@ -126,6 +126,7 @@ begin
   return u.id;$new$),
     ('messaging.event_directory(text)', 'declare uid uuid:=messaging.actor();', 'declare uid uuid:=messaging.event_staff_actor();'),
     ('messaging.event_analytics(bigint)', 'declare uid uuid:=messaging.actor();', 'declare uid uuid:=messaging.event_staff_actor(p_event);'),
+    ('messaging.event_audience(bigint,jsonb)', 'declare uid uuid:=messaging.actor();', 'declare uid uuid:=messaging.event_staff_actor(p_event);'),
     ('public.messaging_event_directory_preview(text,text)', 'uid uuid := messaging.actor();', 'uid uuid := messaging.event_staff_actor();'),
     ('messaging.event_access(bigint,uuid)', $old$u.email_confirmed_at is not null and not a.suspended;$old$,
       $new$u.email_confirmed_at is not null and not a.suspended and a.player_id is not null;$new$),
@@ -158,6 +159,10 @@ begin
     return result||jsonb_build_object('groupsEnabled',(select groups_enabled from messaging.configuration where singleton)
       and not coalesce((result->>'eventStaffOnly')::boolean,false));
   end if;$new$),
+    ('messaging.snapshot(boolean)',
+      $old$rows:=case when status->>'enabled'='true' then messaging.api('list') else '[]'::jsonb end;$old$,
+      $new$rows:=case when status->>'enabled'='true' and status->>'eventStaffOnly' is distinct from 'true'
+    then messaging.api('list') else '[]'::jsonb end;$new$),
     ('messaging.can_read_before_groups(uuid,uuid)', $old$  if c.id is null then return false; end if;$old$,
       $new$  if c.id is null then return false; end if;
   if messaging.is_event_staff_only(p_user) then

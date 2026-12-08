@@ -7,9 +7,11 @@ insert into auth.users(id,email,email_confirmed_at) values
  ('00000000-0000-0000-0000-000000000073','profileless-ordinary@test.test',now()),
  ('00000000-0000-0000-0000-000000000074','profileless-unconfirmed@test.test',null),
  ('00000000-0000-0000-0000-000000000075','profileless-duplicate@test.test',now()),
- ('00000000-0000-0000-0000-000000000076','profileless-linked@test.test',now());
+ ('00000000-0000-0000-0000-000000000076','profileless-linked@test.test',now()),
+ ('00000000-0000-0000-0000-000000000077','profileless-platform@test.test',now());
 insert into auth.sessions(id,user_id) select ('10000000-0000-0000-0000-'||right(id::text,12))::uuid,id
-from auth.users where id between '00000000-0000-0000-0000-000000000071'::uuid and '00000000-0000-0000-0000-000000000076'::uuid;
+from auth.users where id between '00000000-0000-0000-0000-000000000071'::uuid and '00000000-0000-0000-0000-000000000077'::uuid;
+insert into public.admin_sidebar_permissions(email,allowed_tabs,role) values ('profileless-platform@test.test','{}','super_admin');
 insert into public.players(id,email,name) values
  (70072,'profileless-recipient@test.test','Fixture adult player'),
  (70075,'profileless-duplicate@test.test','Fixture duplicate one'),
@@ -25,8 +27,10 @@ insert into public.calendar(id,event_name,start_date,end_date,event_status,organ
  (703,'Fictional foreign event',current_date,current_date,'active','staff@test.test','{}'),
  (704,'Fictional expired assignment',current_date-100,current_date-100,'active','profileless-host@test.test','{}'),
  (705,'Fictional temporarily read-only event',current_date-15,current_date-15,'completed','profileless-host@test.test','{}');
-insert into public.event_registrations(event_id,email,payment_status) values
- (701,'profileless-recipient@test.test','paid'),(703,'profileless-host@test.test','paid');
+insert into public.tournament_divisions(id,event_id,name) values
+ ('70000000-0000-0000-0000-000000000001',701,'Fixture Open');
+insert into public.event_registrations(event_id,division_id,email,payment_status) values
+ (701,'70000000-0000-0000-0000-000000000001','profileless-recipient@test.test','paid'),(703,null,'profileless-host@test.test','paid');
 update messaging.configuration set enabled=true,sending_enabled=true,requests_enabled=true,groups_enabled=true,pilot_player_ids='{}';
 
 set local role authenticated;
@@ -51,6 +55,10 @@ select pg_temp.login(71);
 select pg_temp.expect(public.messaging_api('status') @> '{"eventStaffOnly":true,"enabled":true,"interactive":false,"rulesAccepted":false,
   "needsBirthDate":false,"junior":false,"allowRequests":false,"supportAllowed":false,"groupsEnabled":false,"consents":[]}',
   'verified event-only staff can load Messaging without a player row');
+select pg_temp.expect(public.messaging_snapshot(true)->'status' @> '{"eventStaffOnly":true,"enabled":true}'
+  and public.messaging_snapshot(true)->'rows'='[]'::jsonb,
+  'installed app can load its snapshot without requesting staff access to the player inbox');
+select pg_temp.reject($q$select public.messaging_api('list')$q$,'Complete your player profile');
 select pg_temp.expect((select array_agg((item->>'id')::int order by item->>'id') from jsonb_array_elements(public.messaging_event_directory('')) item)
   =array[701,702],'directory exposes only fresh open assigned events');
 select pg_temp.expect((select array_agg((item->>'id')::int order by item->>'id') from jsonb_array_elements(public.messaging_api('events')) item)
@@ -69,6 +77,11 @@ select pg_temp.expect((select count(*) from jsonb_array_elements(:'staff_channel
   where channel @> '{"manager":true,"canSend":false}')=2,'staff can read either channel before accepting the posting rules');
 select item->>'id' ann from jsonb_array_elements(:'staff_channels'::jsonb) item where item->>'kind'='event_announcements' \gset
 select item->>'id' chat from jsonb_array_elements(:'staff_channels'::jsonb) item where item->>'kind'='event_discussion' \gset
+select pg_temp.expect(public.messaging_api('audience',jsonb_build_object('conversationId',:'ann'))
+  @> '{"allCount":1,"selectedCount":1,"unassignedCount":0}', 'the announcement review counts only eligible players');
+select pg_temp.expect(public.messaging_api('audience',jsonb_build_object('conversationId',:'ann',
+  'divisionIds',jsonb_build_array('70000000-0000-0000-0000-000000000001')))
+  @> '{"selectedCount":1,"divisions":[{"name":"Fixture Open","count":1}]}', 'staff can preview their exact division audience');
 select pg_temp.expect(messaging.realtime_can_read('messaging-thread:'||:'ann')
   and messaging.realtime_can_read('messaging-thread:'||:'chat'),'active assigned staff can receive both exact event realtime topics');
 select pg_temp.expect(not messaging.realtime_can_read('messaging-thread:'||:'incoming_dm'),'private DM realtime topic stays denied');
@@ -111,6 +124,16 @@ set local role authenticated;
 select pg_temp.login(72);
 select pg_temp.expect(public.messaging_api('read',jsonb_build_object('conversationId',:'ann'))#>>'{messages,0,sender,name}'='Event team',
   'eligible existing player reads the staff announcement normally');
+select pg_temp.login(77);
+select pg_temp.expect(public.messaging_api('status')->>'eventStaffOnly'='true','the platform admin can open Messaging without a player profile');
+select pg_temp.expect((select array_agg((item->>'id')::int order by item->>'id')
+  from jsonb_array_elements(public.messaging_event_directory_preview('profileless-host@test.test','')) item)=array[701,702],
+  'the profileless platform admin may review the organiser’s scoped directory');
+select public.messaging_api('accept_rules','{"version":"2026-11-05"}');
+select item->>'id' platform_ann from jsonb_array_elements(public.messaging_api('open_event','{"eventId":703}')) item
+  where item->>'kind'='event_announcements' \gset
+select pg_temp.expect(public.messaging_api('send',jsonb_build_object('conversationId',:'platform_ann','clientId',gen_random_uuid(),
+  'body','Fictional platform announcement'))#>>'{sender,name}'='4M Admin','platform announcements carry the official platform identity');
 select pg_temp.login(73);
 select pg_temp.reject($q$select public.messaging_api('status')$q$,'Complete your player profile');
 select pg_temp.login(74);
@@ -159,6 +182,7 @@ select pg_temp.login(71);
 select pg_temp.expect(public.messaging_api('status')->>'eventStaffOnly'='true','another assigned event still admits staff');
 select pg_temp.expect(not messaging.realtime_can_read('messaging-thread:'||:'ann'),'revocation closes the old event realtime topic');
 select pg_temp.reject(format('select public.messaging_api(''read'',%L)',jsonb_build_object('conversationId',:'ann')),'Event messaging access denied');
+select pg_temp.reject(format('select public.messaging_api(''audience'',%L)',jsonb_build_object('conversationId',:'ann')),'Event messaging access denied');
 select pg_temp.reject(format('select public.messaging_api(''send'',%L)',jsonb_build_object('conversationId',:'chat','clientId',gen_random_uuid(),'body','Revoked')),
   'Event messaging access denied');
 select pg_temp.reject($q$select public.messaging_event_analytics(701)$q$,'Event messaging access denied');
