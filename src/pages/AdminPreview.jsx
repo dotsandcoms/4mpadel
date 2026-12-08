@@ -1,5 +1,4 @@
 import SearchableDropdown from "../components/SearchableDropdown";
-import EventParticipantsWorkspace from "./admin-preview/EventParticipantsWorkspace.jsx";
 import EventDetailsDialog from "./admin-preview/EventEditingDialog.jsx";
 import EventCancellationDialog from "./admin-preview/EventCancellationDialog.jsx";
 import { verifyEventCancellationAccess } from "./admin-preview/eventCancellation.js";
@@ -35,21 +34,13 @@ import EventGroupDrawDialog from './admin-preview/EventGroupDrawDialog.jsx';
 import { registrationPaymentLink } from '../utils/provisionalEntry.js';
 import { calculateEventSettlement } from '../utils/eventSettlement.js';
 import { findFinancePayment } from '../utils/eventFinanceReconciliation.js';
-import RegistrationsWorkspace from './admin-preview/RegistrationsWorkspace.jsx';
 import { safeCsvCell } from './admin-preview/registrationExports.js';
 import EventPaymentDialog from './admin-preview/EventPaymentDialog.jsx';
 import RecordLoading from './admin-preview/RecordLoading.jsx';
 import { CreateEventMenu, ReviewNotifications } from './admin-preview/ReviewNavigationDialogs.jsx';
-import MessagingWorkspace from './admin-preview/MessagingWorkspace.jsx';
-import HelpRequestsWorkspace from './admin-preview/HelpRequestsWorkspace.jsx';
-import AccountSecurityWorkspace from './admin-preview/AccountSecurityWorkspace.jsx';
-import ReviewSettingsWorkspace from './admin-preview/ReviewSettingsWorkspace.jsx';
-import ReviewBlogWorkspace from './admin-preview/ReviewBlogWorkspace.jsx';
-import ReviewAuditWorkspace from './admin-preview/ReviewAuditWorkspace.jsx';
 import EventActivityLog from './admin-preview/EventActivityLog.jsx';
 import { loadEventActivity } from './admin-preview/reviewAuditData.js';
-import ReviewIntegrationsWorkspace from './admin-preview/ReviewIntegrationsWorkspace.jsx';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion as Motion, useIsPresent, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle, ArrowLeft, ArrowRight, Banknote, Bell, Building2, CalendarDays,
@@ -64,7 +55,6 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from '../supabaseClient';
 import { useAdminPermissions } from '../hooks/useAdminPermissions';
 import { adminPublicEventUrl } from '../utils/adminPublicLinks.js';
-import AccessWorkspace from './admin-preview/AccessWorkspace';
 import { canOpenReviewPage, canReadPreviewEvents, restrictPreviewEvents, previewScopes } from './admin-preview/access';
 import {
   getRegistrationEntryFeePaid,
@@ -82,31 +72,42 @@ import EventIncomeStatement from './admin-preview/EventIncomeStatement.jsx';
 import { ledgerRegistrations, sessionIdentity } from './admin-preview/eventLedger';
 import './AdminPreview.css';
 import './admin-preview/TeamDetails.css';
-import PlayersWorkspace from './admin-preview/PlayersWorkspace';
-import CalendarWorkspace from './admin-preview/CalendarWorkspace';
-import CoachesWorkspace from './admin-preview/CoachesWorkspace';
 import { tierTone } from './admin-preview/calendarData';
 import EventManagerDashboard from './admin-preview/EventManagerDashboard';
 import { readAll } from './admin-preview/playersData';
 import { activeEventEntries, loadRegistrationShortcuts } from './admin-preview/eventManagerData';
 import AdminLogin from '../components/admin/AdminLogin';
-import FinanceOverview from './admin-preview/FinanceOverview.jsx';
-import PaymentsWorkspace from './admin-preview/PaymentsWorkspace.jsx';
-import PayoutsWorkspace from './admin-preview/PayoutsWorkspace.jsx';
-import ClubsWorkspace from './admin-preview/ClubsWorkspace.jsx';
-import OrganisationsWorkspace from './admin-preview/OrganisationsWorkspace.jsx';
 import { payoutScope } from './admin-preview/payoutOperations.js';
-import FederationsWorkspace from './admin-preview/FederationsWorkspace.jsx';
-import GalleryWorkspace from './admin-preview/GalleryWorkspace.jsx';
-import EmailBroadcastWorkspace from './admin-preview/EmailBroadcastWorkspace.jsx';
-import PushBroadcastWorkspace from './admin-preview/PushBroadcastWorkspace.jsx';
-import LicensesWorkspace from './admin-preview/LicensesWorkspace.jsx';
-import TournamentAdminWorkspace from './admin-preview/TournamentAdminWorkspace.jsx';
 import { eventTournamentWorkspaces } from './admin-preview/tournament/utils/tournament/permissions.js';
 import { eventRankedinId } from './admin-preview/rankedinSync.js';
 import EventRecordState from './admin-preview/EventRecordState.jsx';
 import EventAttentionList from './admin-preview/EventAttentionList.jsx';
 import { isSoloTeam } from './admin-preview/soloEntries.js';
+
+const AccessWorkspace = lazy(() => import('./admin-preview/AccessWorkspace'));
+const AccountSecurityWorkspace = lazy(() => import('./admin-preview/AccountSecurityWorkspace.jsx'));
+const CalendarWorkspace = lazy(() => import('./admin-preview/CalendarWorkspace'));
+const ClubsWorkspace = lazy(() => import('./admin-preview/ClubsWorkspace.jsx'));
+const CoachesWorkspace = lazy(() => import('./admin-preview/CoachesWorkspace'));
+const EmailBroadcastWorkspace = lazy(() => import('./admin-preview/EmailBroadcastWorkspace.jsx'));
+const EventParticipantsWorkspace = lazy(() => import('./admin-preview/EventParticipantsWorkspace.jsx'));
+const FederationsWorkspace = lazy(() => import('./admin-preview/FederationsWorkspace.jsx'));
+const FinanceOverview = lazy(() => import('./admin-preview/FinanceOverview.jsx'));
+const GalleryWorkspace = lazy(() => import('./admin-preview/GalleryWorkspace.jsx'));
+const HelpRequestsWorkspace = lazy(() => import('./admin-preview/HelpRequestsWorkspace.jsx'));
+const LicensesWorkspace = lazy(() => import('./admin-preview/LicensesWorkspace.jsx'));
+const MessagingWorkspace = lazy(() => import('./admin-preview/MessagingWorkspace.jsx'));
+const OrganisationsWorkspace = lazy(() => import('./admin-preview/OrganisationsWorkspace.jsx'));
+const PaymentsWorkspace = lazy(() => import('./admin-preview/PaymentsWorkspace.jsx'));
+const PayoutsWorkspace = lazy(() => import('./admin-preview/PayoutsWorkspace.jsx'));
+const PlayersWorkspace = lazy(() => import('./admin-preview/PlayersWorkspace'));
+const PushBroadcastWorkspace = lazy(() => import('./admin-preview/PushBroadcastWorkspace.jsx'));
+const RegistrationsWorkspace = lazy(() => import('./admin-preview/RegistrationsWorkspace.jsx'));
+const ReviewAuditWorkspace = lazy(() => import('./admin-preview/ReviewAuditWorkspace.jsx'));
+const ReviewBlogWorkspace = lazy(() => import('./admin-preview/ReviewBlogWorkspace.jsx'));
+const ReviewIntegrationsWorkspace = lazy(() => import('./admin-preview/ReviewIntegrationsWorkspace.jsx'));
+const ReviewSettingsWorkspace = lazy(() => import('./admin-preview/ReviewSettingsWorkspace.jsx'));
+const TournamentAdminWorkspace = lazy(() => import('./admin-preview/TournamentAdminWorkspace.jsx'));
 
 const PREVIEW_EVENT = {
   id: 'preview-cape-town-open', event_name: 'Cape Town Open', city: 'Cape Town',
@@ -228,15 +229,25 @@ const readinessFor = (event, regs = []) => {
   return { label: 'On track', tone: 'positive' };
 };
 
-function usePreviewData(session, permissions, forceFixture = false, focusEventId = null, publicLive = false, scope = null, loadEntries = true) {
+const EVENT_RELATIONS = 'organisations:organisation_id(id,name,slug), clubs:club_id(id,name,short_name,slug)';
+const EVENT_INDEX_FIELDS = [
+  'id,event_name,slug,venue,city,organiser_name,organisation_id,club_id,start_date,end_date,registration_closes_at',
+  'sapa_status,is_manual,is_quick_event,finance_managed,is_weekly,series_id,rankedin_id,rankedin_url,event_status,cancelled_at',
+  EVENT_RELATIONS,
+].join(',');
+
+function usePreviewData(session, permissions, forceFixture, focusEventId, scope, mode) {
   const identity = sessionIdentity(session);
-  const request = useRef(0);
-  const accessKey = `${identity}|${JSON.stringify(permissions)}|${scope?.id}|${focusEventId}|${forceFixture}|${loadEntries}`;
+  const request = useRef(null);
+  const accessKey = `${identity}|${JSON.stringify(permissions)}|${scope?.id}|${focusEventId}|${forceFixture}|${mode}`;
   const [state, setState] = useState({ events: [], registrations: [], players: [], ...EMPTY_RELATED, loading: true, error: null, source: 'live' });
   const load = useCallback(async () => {
-    const version = ++request.current;
-    const publish = next => { if (request.current === version) setState({ ...next, accessKey }); };
+    request.current?.abort();
     if (!identity || !permissions) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    const publish = next => { if (!signal.aborted) setState({ ...next, accessKey }); };
     if (forceFixture) {
       publish({ events: PREVIEW_EVENTS, registrations: PREVIEW_REGISTRATIONS, players: [], ...EMPTY_RELATED, loading: false, error: null, source: 'preview' });
       return;
@@ -245,52 +256,51 @@ function usePreviewData(session, permissions, forceFixture = false, focusEventId
     try {
       if (!canReadPreviewEvents(permissions, scope)) throw new Error('Event Manager access is required.');
       if (!isSupabaseConfigured()) throw new Error('Supabase is not configured for this local preview.');
-      const eventFields = '*, organisations:organisation_id(id,name,slug), clubs:club_id(id,name,short_name,slug)';
+      const eventFields = mode === 'events' ? EVENT_INDEX_FIELDS : `*, ${EVENT_RELATIONS}`;
       const events = await readAll(() => {
         let query = supabase.from('calendar').select(eventFields).order('id');
         if (focusEventId) query = query.eq('id', focusEventId);
         return restrictPreviewEvents(query, permissions, scope);
-      });
+      }, signal);
       if (focusEventId && !events?.length) throw new Error('This event is not available in your admin scope.');
       const eventIds = (events || []).map((event) => event.id);
-      let registrations = [];
-      if (loadEntries && eventIds.length) {
-        const registrationSource = publicLive ? 'event_registrations_public' : 'event_registrations';
+      // Imported and host-draw workspaces load their own exact-event records.
+      const readCommandCentre = mode === 'event' && Boolean(focusEventId) && Boolean(events[0]?.is_manual);
+      const readDetails = Boolean(focusEventId) && (readCommandCentre || mode === 'payment' || mode === 'home');
+      const readEntries = readCommandCentre || mode === 'home' || mode === 'payment';
+      const canReadFinance = readDetails && permissions.role === 'super_admin';
+      const readRegistrations = async () => {
+        const rows = [];
         for (let offset = 0; offset < eventIds.length; offset += 50) {
           const ids = eventIds.slice(offset, offset + 50);
-          registrations.push(...await readAll(() => supabase.from(registrationSource).select('*').in('event_id', ids).order('id')));
+          rows.push(...await readAll(() => supabase.from('event_registrations').select('*').in('event_id', ids).order('id'), signal));
         }
-      }
-      let payments = [];
-      let divisions = [];
-      let activity = [];
-      let draws = [];
-      let refunds = [];
-      if (focusEventId) {
-        const canReadFinance = !publicLive && permissions.role === 'super_admin';
-        const [paymentResult, divisionResult, activityResult, drawResult] = await Promise.all([
-          !canReadFinance ? [] : readAll(() => supabase.from('payments').select('*').eq('event_id', focusEventId).order('id')),
-          readAll(() => supabase.from('tournament_divisions').select('*').eq('event_id', focusEventId).order('id')),
-          publicLive ? [] : loadEventActivity(supabase, focusEventId, canReadFinance && scope?.id === 'all'),
-          readAll(() => supabase.from('draws').select('id, event_id, division_id, draw_kind, format, status, generated_at, public_announcement, tournament_divisions(name)').eq('event_id', focusEventId).order('id')),
-        ]);
-        payments = paymentResult;
-        divisions = divisionResult;
-        activity = activityResult;
-        draws = drawResult;
-        if (!publicLive && payments.length) {
-          for (let offset = 0; offset < payments.length; offset += 50) {
-            const ids = payments.slice(offset, offset + 50).map(payment => payment.id);
-            refunds.push(...await readAll(() => supabase.from('payment_refunds').select('*').in('payment_id', ids).order('id')));
-          }
+        return rows;
+      };
+      const readRefunds = async payments => {
+        const rows = [];
+        for (let offset = 0; offset < payments.length; offset += 50) {
+          const ids = payments.slice(offset, offset + 50).map(payment => payment.id);
+          rows.push(...await readAll(() => supabase.from('payment_refunds').select('*').in('payment_id', ids).order('id'), signal));
         }
-      }
-      const emails = [...new Set(registrations.flatMap((row) => [row.email, row.partner_email]).filter(Boolean))];
-      let players = [];
-      if (emails.length && !publicLive && focusEventId) {
-        players = await readEventProfiles(supabase, emails);
-        players = await hydrateEventLicenses(supabase, players, focusEventId);
-      }
+        return rows;
+      };
+      const paymentsRequest = canReadFinance ? readAll(() => supabase.from('payments').select('*').eq('event_id', focusEventId).order('id'), signal) : Promise.resolve([]);
+      const registrationsRequest = readEntries ? readRegistrations() : Promise.resolve([]);
+      const playersRequest = registrationsRequest.then(registrations => {
+        if (!focusEventId) return [];
+        const emails = [...new Set(registrations.flatMap(row => [row.email, row.partner_email]).filter(Boolean))];
+        return emails.length ? readEventProfiles(supabase, emails, signal).then(players => hydrateEventLicenses(supabase, players, focusEventId, signal)) : [];
+      });
+      const [registrations, payments, divisions, activity, draws, refunds, players] = await Promise.all([
+        registrationsRequest,
+        paymentsRequest,
+        readDetails ? readAll(() => supabase.from('tournament_divisions').select('*').eq('event_id', focusEventId).order('id'), signal) : [],
+        readDetails ? loadEventActivity(supabase, focusEventId, canReadFinance && scope?.id === 'all') : [],
+        readDetails ? readAll(() => supabase.from('draws').select('id, event_id, division_id, draw_kind, format, status, generated_at, public_announcement, tournament_divisions(name)').eq('event_id', focusEventId).order('id'), signal) : [],
+        paymentsRequest.then(readRefunds),
+        playersRequest,
+      ]);
       const playerByEmail = buildPlayersByEmailMap(players);
       const enrichedRegistrations = registrations.map((registration) => {
         const player = playerByEmail.get(String(registration.email || '').toLowerCase().trim()) || null;
@@ -298,18 +308,20 @@ function usePreviewData(session, permissions, forceFixture = false, focusEventId
           ...registration,
           _player: player,
           _partnerPlayer: playerByEmail.get(String(registration.partner_email || '').toLowerCase().trim()) || null,
-          _licenseCategory: !publicLive && registration.email
+          _licenseCategory: registration.email
             ? resolveRegistrationLicenseCategory(registration.email, registration.event_id, player, payments)
             : null,
         };
       });
       publish({ events: events || [], registrations: enrichedRegistrations, players, payments, divisions, activity, draws, refunds, loading: false, error: null, source: 'live' });
     } catch (error) {
+      if (signal.aborted) return;
+      controller.abort();
       console.warn('Admin preview data load failed:', error);
-      publish({ events: [], registrations: [], players: [], ...EMPTY_RELATED, loading: false, error: error.message, source: 'error' });
+      setState({ events: [], registrations: [], players: [], ...EMPTY_RELATED, loading: false, error: error.message, source: 'error', accessKey });
     }
-  }, [identity, permissions, forceFixture, focusEventId, publicLive, scope, accessKey, loadEntries]);
-  useEffect(() => { load(); return () => { request.current += 1; }; }, [load]);
+  }, [identity, permissions, forceFixture, focusEventId, scope, accessKey, mode]);
+  useEffect(() => { load(); return () => request.current?.abort(); }, [load]);
   return { ...(state.accessKey === accessKey ? state : { events: [], registrations: [], players: [], ...EMPTY_RELATED, loading: true, error: null }), reload: load };
 }
 
@@ -1053,6 +1065,12 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const [scopeSelection, setScopeSelection] = useState(null);
   const scopes = useMemo(() => previewScopes(fixturePermissions, page), [fixturePermissions, page]);
   const scope = scopes.find(item => scopeSelection?.identity === session?.user?.id && item.id === scopeSelection?.id) || scopes[0];
+  const userId = session?.user?.id;
+  const tournamentAssignmentReceipt = useMemo(() => {
+    if (!userId || scope?.id !== 'all' || !verifiedPermissions || verifiedPermissions.role === 'super_admin'
+      || !Array.isArray(verifiedPermissions.tournamentAssignments)) return undefined;
+    return { userId, scopeId: scope.id, events: verifiedPermissions.tournamentAssignments };
+  }, [userId, scope?.id, verifiedPermissions]);
   const setScope = item => {
     setContext({ event: null, registration: null });
     setCommandOpen(false);
@@ -1063,7 +1081,9 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   };
   const mayLoadEvents = ['home', 'events', 'event', 'registrations', 'payment'].includes(page)
     && canOpen(page) && canReadPreviewEvents(fixturePermissions, scope);
-  const data = usePreviewData(!mayLoadEvents || permissionsLoading ? null : effectiveSession, fixturePermissions, localFixture, page === 'registrations' ? null : focusEventId, false, scope, !['events', 'registrations'].includes(page));
+  const dataMode = page === 'event' && queryParams.get('action') === 'host-draw' ? 'host-draw' : page;
+  const data = usePreviewData(!mayLoadEvents || permissionsLoading ? null : effectiveSession, fixturePermissions, localFixture,
+    page === 'registrations' ? null : focusEventId, scope, dataMode);
   const activeWorkspace = workspaces.find(workspace => workspace.items.some(item => (item.activePages || [item.page]).includes(page)))?.id || 'operate';
   const setActiveWorkspace = (id) => { const first = workspaces.find(workspace => workspace.id === id)?.items[0]; if (first) go(first.page); };
   const go = useCallback((target, payload = {}) => {
@@ -1178,8 +1198,9 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'push') content = <PushBroadcastWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} />;
   else if (page === 'licenses') content = <LicensesWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
   else if (page === 'tournaments' && (!session || scope.id !== 'all' || !(permissions?.role === 'super_admin' || permissions?.tournamentAssignments?.length))) content = <section className="ap-section"><ShieldCheck size={28}/><h2>Tournament Manager access is required</h2><p>Use your account workspace with an assigned tournament capability. Sidebar permissions alone do not grant tournament access.</p></section>;
-  else if (page === 'tournaments') content = <TournamentAdminWorkspace key={`${session.user.id}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} canBuildEvents={!localFixture && permissions?.role === 'super_admin'} />;
-  else if (page === 'events' && data.loading) content = <section className="ap-section"><RecordLoading label="Loading Event Manager records…" detail="Reading events and registrations available in your current workspace. Larger histories may take longer."/></section>;
+  else if (page === 'tournaments') content = <TournamentAdminWorkspace key={`${session.user.id}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh}
+    verifiedEventList={tournamentAssignmentReceipt} canBuildEvents={!localFixture && permissions?.role === 'super_admin'} />;
+  else if (page === 'events' && data.loading) content = <section className="ap-section"><RecordLoading label="Loading Event Manager records…" detail="Reading events in your current workspace."/></section>;
   else if (page === 'events' && data.error) content = <section className="ap-section ap-live-loading"><h2>Event Manager could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'events') content = <EventManagerDashboard key={eventListKey} events={data.events} registrations={data.registrations} go={go} session={session} scopeId={scope.id} canOpenCalendar={canOpen('calendar')} canReadSnapshots={Boolean(session) && !localFixture}
     showBronzeEvents={bronzePreference?.key === eventListKey && bronzePreference.value} onShowBronzeEvents={value => setBronzePreference({ key: eventListKey, value })}
@@ -1235,7 +1256,11 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
         <ScreenReaderStatus>{RECORD_WORKSPACE_PAGES.includes(page) ? `${page === 'email' ? 'Email broadcast' : page} workspace` : data.loading ? 'Loading records' : `${data.events.length} events and ${data.registrations.length} registrations loaded`}</ScreenReaderStatus>
         {!RECORD_WORKSPACE_PAGES.includes(page) && data.error && !focusEventId && <div className="ap-data-notice"><AlertCircle size={16} /><span><b>Live data unavailable.</b> Live data could not be loaded: {data.error}</span></div>}
         <Motion.div key={`${activeWorkspace}-${page}-${focusEventId || 'all'}`} className="ap-screen"
-          initial={reduceMotion ? false : { y: 8 }} animate={{ y: 0 }} transition={{ duration: .18 }}>{content}</Motion.div>
+          initial={reduceMotion ? false : { y: 8 }} animate={{ y: 0 }} transition={{ duration: .18 }}>
+          <Suspense fallback={<section className="ap-section ap-live-loading" role="status"><LoaderCircle className="ap-spin" aria-hidden="true" /> Loading workspace…</section>}>
+            {content}
+          </Suspense>
+        </Motion.div>
       </main>
     </div>
     {shellDialog === 'notifications' && permissions?.role === 'super_admin' && <ReviewNotifications canOpen={canOpen} go={go} onClose={() => setShellDialog(null)} />}

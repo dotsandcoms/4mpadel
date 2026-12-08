@@ -123,6 +123,10 @@ function query(table) {
         }
         if (window.fixtureGalleryUncertain) return Promise.resolve(result(null)).then(resolve, reject);
       } else calls().push(['read', table, fields]);
+      if (table === 'event_registrations' && window.fixtureHoldEventRegistrations) {
+        return new Promise(done => { window.fixtureReleaseEventRegistrations = done; })
+          .then(() => result(single ? rows[0] || null : rows)).then(resolve, reject);
+      }
       return Promise.resolve(result(single ? rows[0] || null : rows)).then(resolve, reject);
     },
   };
@@ -312,6 +316,26 @@ async function clickText(page, selector, label, exact = true) {
 }
 
 const destination = (page, label) => clickText(page, '.ap-nav-destination', label);
+
+test('Event Manager loads a small event index and starts the selected event reads together', async t => {
+  const page = await open(t, '/admin-preview/events');
+  await heading(page, 'Event manager');
+  await page.waitForFunction(() => document.querySelector('.em-table tbody button')?.textContent === 'North open');
+  const indexReads = await page.evaluate(() => window.fixtureCalls.filter(call => call[0] === 'read'));
+  const calendar = indexReads.find(call => call[1] === 'calendar');
+  assert.match(calendar[2], /\bregistration_closes_at\b/);
+  for (const field of ['slug', 'is_weekly', 'series_id']) assert.ok(calendar[2].split(',').includes(field));
+  assert.doesNotMatch(calendar[2], /\*/);
+  assert.ok(!indexReads.some(call => ['event_registrations', 'payments', 'draws', 'tournament_divisions'].includes(call[1])));
+
+  await page.evaluate(() => { window.fixtureCalls = []; window.fixtureHoldEventRegistrations = true; });
+  await clickText(page, '.em-table tbody button', 'North open');
+  await route(page, '/admin-preview/event?event=101');
+  await page.waitForFunction(() => window.fixtureReleaseEventRegistrations && ['payments', 'draws', 'tournament_divisions']
+    .every(table => window.fixtureCalls.some(call => call[0] === 'read' && call[1] === table)));
+  await page.evaluate(() => { window.fixtureHoldEventRegistrations = false; window.fixtureReleaseEventRegistrations(); });
+  await heading(page, 'North open');
+});
 
 test('a failed payment opens its exact event and registration from the dashboard and after a fresh sign-in', async t => {
   const page = await open(t, '/admin-preview/home', 'platform-payment');

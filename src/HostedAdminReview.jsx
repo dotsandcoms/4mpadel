@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import AdminLogin from './components/admin/AdminLogin.jsx';
-import AdminPreview from './pages/AdminPreview.jsx';
 import { FOURM_PUBLIC_ORIGIN } from './constants/site.js';
 import { supabase, isSupabaseConfigured } from './supabaseClient.js';
 import { verifyHostedReviewAccess } from './pages/admin-preview/hostedReviewAccess.js';
@@ -10,6 +9,8 @@ import './HostedAdminReview.css';
 
 const CURRENT_ADMIN = `${FOURM_PUBLIC_ORIGIN}/admin`;
 const rehearsal = import.meta.env.VITE_ADMIN_REHEARSAL === true;
+const loadAdminPreview = () => import('./pages/AdminPreview.jsx');
+const AdminPreview = lazy(loadAdminPreview);
 
 function ReviewNotice() {
   if (rehearsal) return <aside className="hosted-review-notice" aria-label="Isolated rehearsal">
@@ -71,6 +72,8 @@ export default function HostedAdminReview() {
 
   useEffect(() => {
     if (!candidate) return;
+    // Fetch the workspace code while the account's permissions are checked.
+    loadAdminPreview().catch(() => {});
     const controller = new AbortController();
     verifyHostedReviewAccess(supabase, candidate.user, controller.signal, { discoverMessagingAccess }).then(verified => {
       if (!controller.signal.aborted) setAccess(previous => {
@@ -125,8 +128,8 @@ export default function HostedAdminReview() {
       && <Link className="ap-primary" to="/admin-preview/messaging">Open Messaging</Link>}
     <button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out and use another account'}</button>{!rehearsal && <a href={CURRENT_ADMIN}>Return to the current admin</a>}</main></>;
   if (access.state !== 'ready' || access.user?.id !== candidate?.user?.id || access.user?.email !== candidate?.user?.email) return <><ReviewNotice /><main className="ap-loading"><p role="status">{rehearsal ? 'Checking your rehearsal access…' : 'Checking your live admin access…'}</p></main></>;
-  return <><Routes>
+  return <><Suspense fallback={<main className="ap-loading"><p role="status">Loading your Admin workspace…</p></main>}><Routes>
     <Route path="/admin-preview/*" element={<AdminPreview key={`${access.user.id}:${access.user.email}:${access.version}`} session={candidate} permissions={access.permissions} onRefreshPermissions={() => setAuthRevision(value => value + 1)} reviewNotice={<ReviewNotice />} currentAdminUrl={rehearsal ? '/admin-preview' : CURRENT_ADMIN} />} />
     <Route path="*" element={<StartReview />} />
-  </Routes><Toaster position="top-right" /></>;
+  </Routes></Suspense><Toaster position="top-right" /></>;
 }

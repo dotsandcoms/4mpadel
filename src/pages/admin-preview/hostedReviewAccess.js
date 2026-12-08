@@ -67,12 +67,13 @@ export async function verifyHostedReviewAccess(client, expectedUser, signal, { d
   }
   if (!permissions) {
     const literal = user.email.replace(/[\\%_]/g, '\\$&');
-    const [permissionRow, orgRows, clubRows, federationRows, ownPlayer] = await Promise.all([
+    const [permissionRow, orgRows, clubRows, federationRows, ownPlayer, tournamentAssignments] = await Promise.all([
       superAdmin ? Promise.resolve(null) : client.from('admin_sidebar_permissions').select('email, role, allowed_tabs, module_permissions').eq('email', user.email).maybeSingle().then(read),
       client.from('organisation_members').select('role, user_email, organisations(*)').ilike('user_email', literal).then(read),
       client.from('club_members').select('role, user_email, clubs(*)').ilike('user_email', literal).then(read),
       client.from('federation_members').select('role, user_email, federations(*)').ilike('user_email', literal).then(read),
       client.from('players').select('id, email').ilike('email', literal).maybeSingle().then(read),
+      superAdmin ? [] : readTournamentAssignments(client, user.email).catch(() => null),
     ]);
     check();
     const orgs = ownMemberships(orgRows, 'organisations', user.email, record => record.status === 'approved');
@@ -90,7 +91,6 @@ export async function verifyHostedReviewAccess(client, expectedUser, signal, { d
         if (org.id && String(org.created_by) === String(ownPlayer.id) && !membershipIds.has(org.id)) orgs.push({ ...org, member_role: 'owner' });
       }
     }
-    const tournamentAssignments = superAdmin ? [] : await readTournamentAssignments(client, user.email).catch(() => []);
     check();
     const direct = permissionRow?.email === user.email && permissionRow.role === 'custom' ? permissionRow : null;
     const allowedTabs = Array.isArray(direct?.allowed_tabs) ? direct.allowed_tabs : [];

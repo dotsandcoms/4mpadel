@@ -16,6 +16,15 @@ import './TournamentWorkspace.css';
 const PHASES = ['Setup', 'Prepare', 'Schedule', 'Live', 'Complete'];
 let contextGeneration = 0;
 const missingClient = { list: async () => { throw new Error('Tournament connection is unavailable.'); }, load: async () => { throw new Error('Tournament connection is unavailable.'); } };
+
+function isTournamentList(events) {
+    return Array.isArray(events) && events.every(event => event && /^\d+$/.test(String(event.id))
+        && Number.isSafeInteger(Number(event.id)) && Number(event.id) > 0
+        && typeof event.event_name === 'string' && [event.start_date, event.venue].every(value => value == null || typeof value === 'string')
+        && Array.isArray(event.capabilities) && event.capabilities.every(capability => typeof capability === 'string'))
+        && new Set(events.map(event => Number(event.id))).size === events.length;
+}
+
 export default function TournamentWorkspace(props) {
     const [params] = useSearchParams();
     const raw = props.client || missingClient;
@@ -24,7 +33,10 @@ export default function TournamentWorkspace(props) {
     const eventId = params.get('event');
     const hostEventId = props.hostEvent?.id;
     const hostOrganisationId = props.hostEvent?.organisationId;
-    const context = useMemo(() => ({ active: true, generation: ++contextGeneration }), [raw, userId, scopeId, eventId, hostEventId, hostOrganisationId, props.refreshRevision]);
+    const verified = props.verifiedEventList;
+    const initialEvents = !eventId && !props.hostEvent && userId && scopeId === 'all' && verified?.userId === userId
+        && verified.scopeId === scopeId && isTournamentList(verified.events) ? verified.events : null;
+    const context = useMemo(() => ({ active: true, generation: ++contextGeneration }), [raw, userId, scopeId, eventId, hostEventId, hostOrganisationId, props.refreshRevision, initialEvents]);
     useLayoutEffect(() => { context.active = true; return () => { context.active = false; }; }, [context]);
     const client = useMemo(() => {
         if (raw.rpc) return createTournamentClient(raw, {
@@ -38,9 +50,9 @@ export default function TournamentWorkspace(props) {
     }, [raw, userId, scopeId, hostEventId, hostOrganisationId, context]);
     const rankingAccess = props.canAwardRankingPoints && userId && scopeId === 'all' && !hostEventId && raw.from
         ? { client: raw, session: props.session, scopeId } : undefined;
-    return <TournamentController key={context.generation} {...props} client={client} rankingAccess={rankingAccess} />;
+    return <TournamentController key={context.generation} {...props} client={client} rankingAccess={rankingAccess} initialEvents={initialEvents} />;
 }
-function TournamentController({ client, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, hostEvent, returnHref, rankingAccess }) {
+function TournamentController({ client, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, hostEvent, returnHref, rankingAccess, initialEvents }) {
     const [params, setParams] = useSearchParams();
     const eventId = hostEvent?.id || params.get('event');
     const alive = useRef(true);
@@ -48,7 +60,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
     const uncertain = useRef(false);
     const request = useRef(0);
     useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-    const [events, setEvents] = useState([]);
+    const [events, setEvents] = useState(initialEvents);
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
@@ -65,7 +77,18 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
             setData({ ...result, settings: { ...defaultSettings(result.divisions), ...result.settings } });
             uncertain.current = false;
             setNeedsRefresh(false);
-        } else { const result = await client.list(); if (!alive.current || sequence !== request.current) return; setEvents(result); setData(null); }
+        } else {
+            try {
+                const result = await client.list();
+                if (!alive.current || sequence !== request.current) return;
+                if (!isTournamentList(result)) throw new Error('The tournament list returned an unexpected response.');
+                setEvents(result);
+                setData(null);
+            } catch (error) {
+                if (alive.current && sequence === request.current) setEvents(null);
+                throw error;
+            }
+        }
     }, [client, eventId]);
     useEffect(() => {
         let current = true;
@@ -93,7 +116,8 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
         if (pending.current || !alive.current) return;
         pending.current = true; setBusy(true); setError(''); setMessage('');
         try { await load(); if (alive.current) setMessage('Tournament refreshed'); }
-        catch (e) { if (alive.current) { uncertain.current = true; setNeedsRefresh(true); setError('Refresh failed. Changes remain locked until a fresh snapshot is loaded. ' + e.message); } }
+        catch (e) { if (alive.current) { uncertain.current = true; setNeedsRefresh(true); setError(eventId
+            ? 'Refresh failed. Changes remain locked until a fresh snapshot is loaded. ' + e.message : e.message); } }
         finally { pending.current = false; if (alive.current) setBusy(false); }
     };
     const href = (workspace, division, target = eventId) => {
@@ -131,14 +155,15 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
             <main className="tm-body tm-stack">
                 {hostEvent && <Link className="tm-back" to={returnHref}>Back to event draws</Link>}
                 {error && <div role="alert" className="tm-notice">{error}</div>}
-                {hostEvent ? (loading && <p role="status">Loading this tournament…</p>) : <>
+                {eventId ? (loading && <p role="status">Loading this tournament…</p>) : <>
                 {canBuildEvents && onCreateEvent && <button className="tm-button primary" onClick={onCreateEvent}>Create tournament</button>}
                 <input aria-label="Search tournaments" className="tm-input tm-search" placeholder="Search tournament or venue…" value={search} onChange={e => setSearch(e.target.value)} />
-                {loading ? <p role="status">Loading tournaments…</p> : <div className="tm-grid">{events.filter(e => (e.event_name + ' ' + e.venue).toLowerCase().includes(search.toLowerCase())).map(event =>
+                {(loading || busy) && <p role="status">{events ? 'Refreshing tournaments…' : 'Loading tournaments…'}</p>}
+                {events && <div className="tm-grid">{events.filter(e => (e.event_name + ' ' + e.venue).toLowerCase().includes(search.toLowerCase())).map(event =>
                     <Link key={event.id} className="tm-event-card" to={href(defaultWorkspace(event.capabilities || []), null, event.id)}>
                         <span className="tm-event-icon"><Trophy size={24} /></span><div style={{ flex: 1 }}><h2>{event.event_name}</h2><p className="muted">{event.start_date} · {event.venue || 'Venue to be confirmed'}</p></div><ArrowRight size={19} />
                     </Link>)}</div>}
-                {!loading && !events.length && !error && <div className="tm-empty"><h2>No tournaments assigned</h2><p>A tournament administrator can give you access to an existing native event.</p></div>}
+                {events?.length === 0 && !error && <div className="tm-empty"><h2>No tournaments assigned</h2><p>A tournament administrator can give you access to an existing native event.</p></div>}
                 </>}
                 {error && <button className="tm-button" onClick={refresh} disabled={busy}>Try again</button>}
             </main>
