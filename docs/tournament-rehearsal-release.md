@@ -35,6 +35,12 @@ After the staff read package, [draw preparation](../scripts/tournament-rehearsal
 
 The disposable test verifies 16 of 16 Preparation and draws checks, including an organiser with no platform grant, cross-event and stale review denial, published anonymous readback and existing draw preservation. The installation leaves existing rows and public read policies in place. Review the separate public visibility policy before applying it to an environment with historical draws. Court bookings, results, seeding and awards still have their own stage checks. [Preparation and publication fixture](../tests/tournament/rehearsal-draw-preparation.sql)
 
+## Staging court scheduling
+
+[Event scheduling](../scripts/tournament-rehearsal/06-event-scheduling.sql) follows draw publication and the reviewed match timing and timetable compatibility schema. It adds the existing organiser and staff contracts for court availability, saving a private timetable, and publishing the reviewed revision. The publication checks the active event, current source, public visibility and sanction. It updates the booked courts together and protects started or resolved matches. An event's timetable can reserve courts for group qualifiers before their names are known.
+
+The disposable test builds the four fictional Nationals divisions through the organiser draw APIs and verifies 113 published bookings, 13 automatic placements without a court, and the schedule shown to a signed-out player. It also checks court clashes, shared-player rest, stale revisions, early publication, exact event access and rescheduling with simulated results already recorded. The rehearsal still needs the reviewed scoring and finalisation contracts for a complete run through points. [Nationals scheduling fixture](../tests/tournament/rehearsal-event-scheduling.sql)
+
 ## 5. Ranking, seeding and awards
 
 Start after the scoped active-account helpers, Tournament Manager finalisation and result-fingerprint contracts are in place. Verify the canonical player public view and the ranking ledger, including award reversals and frozen configuration snapshots. Keep the installed [division seeding-source column](../supabase/migrations/20260903105500_division_seeding_ranking_source.sql) when it matches this contract.

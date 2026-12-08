@@ -41,7 +41,7 @@ function rehearseResults(draft) {
     return { expected, scores };
 }
 
-export function nationalsScaleSql() {
+function nationalsScaleScenario() {
     const fixture = tournamentRehearsalFixture('local-sql', date);
     const event = { id: eventId, ...fixture.event, event_status: 'active' };
     const rosterInputs = rehearsalRoster(index => {
@@ -110,6 +110,27 @@ export function nationalsScaleSql() {
     const schedule = generateTournamentSchedule(data, timings);
     assert.equal(Object.keys(schedule.assignments).length, 113);
     assert.ok([...automaticMatches].every(id => !schedule.assignments[id]));
+    return { fixture, event, data, fixtures, automaticMatches, legacySchedule, schedule };
+}
+
+export function nationalsSchedulingFixture() {
+    const { event, data, fixtures, automaticMatches, schedule } = nationalsScaleScenario();
+    return {
+        event,
+        divisions: fixtures.map(({ division, configuration, review, draft }) => ({
+            ...division, configuration, seeds: review.seeds, draft,
+        })),
+        registrations: data.registrations,
+        players: data.players,
+        playDays: data.playDays,
+        assignments: schedule.assignments,
+        settings: schedule.settings,
+        automatic: [...automaticMatches],
+    };
+}
+
+export function nationalsScaleSql() {
+    const { fixture, event, data, fixtures, automaticMatches, legacySchedule, schedule } = nationalsScaleScenario();
     const sql = [];
     const insert = (table, rows, fields) => {
         const values = rows.map(row => '(' + fields.map(field => literal(row[field])).join(',') + ')').join(',\n');
@@ -445,7 +466,7 @@ BEGIN
     OR receipt IS DISTINCT FROM confirm_admin_native_ranking_awards(${eventId},'${ranked.division.id}','${ranked.draw.id}',token) THEN
     RAISE EXCEPTION 'The server did not confirm every reviewed award or replay the matching receipt';
   END IF;
-  IF jsonb_array_length(tm_snapshot(${eventId})->'finalisations') <> ${rosterInputs.divisions.length}
+  IF jsonb_array_length(tm_snapshot(${eventId})->'finalisations') <> ${data.divisions.length}
     OR (SELECT count(*) FROM player_ranking_points WHERE event_id=${eventId}) <> ${award.rows.length}
     OR (SELECT count(*) FROM player_ranking_points WHERE event_id=${eventId} AND points=2600) <> 2
     OR EXISTS (SELECT 1 FROM player_ranking_points WHERE event_id<>${eventId}) THEN
