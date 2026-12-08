@@ -55,7 +55,7 @@ export function checkPaidStagingPreflight(args, env = process.env, postgres = sp
     }
     const checks = ['paymentColumns', 'fixtureProtected', 'payerConfirmed', 'testOnlyRosterAndReceipts',
         'verifiedCheckoutRoutines', 'privateCheckoutTables', 'paymentIntegrityTrigger',
-        'legacyWhatsappDormant', 'knownCheckoutTriggerBodies'];
+        'privateHoldTriggerEnabled', 'quoteCaptureEnabled', 'legacyWhatsappDormant', 'knownCheckoutTriggerBodies'];
     if (evidence === null || checks.some(check => typeof evidence[check] !== 'boolean')) {
         throw new Error('The Staging catalog returned incomplete checkout evidence.');
     }

@@ -15,6 +15,8 @@ const fullCatalog = {
     verifiedCheckoutRoutines: true,
     privateCheckoutTables: true,
     paymentIntegrityTrigger: true,
+    privateHoldTriggerEnabled: true,
+    quoteCaptureEnabled: true,
     legacyWhatsappDormant: true,
     knownCheckoutTriggerBodies: true,
 };

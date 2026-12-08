@@ -33,6 +33,13 @@ select exists (
 \set fixture_protected false
 \endif
 
+select to_regclass('private.security_release_state') is not null as has_security_state \gset
+\if :has_security_state
+select coalesce((select integrity_enabled from private.security_release_state where id),false) as quote_capture_enabled \gset
+\else
+\set quote_capture_enabled false
+\endif
+
 with input as (
     select :'event_id'::bigint as event_id, :'payer_auth_id'::uuid as payer_auth_id,
       'rehearsal-' || substr(:'event_slug', length('paid-rehearsal-') + 1) || '-' as prefix
@@ -45,16 +52,20 @@ with input as (
       and p.approved is true and p.contact_number is not null and p.email = u.email
       and u.email = i.prefix || '001@example.test'
 ), required_routines(signature, body_md5, worker_execute) as (
-    -- 20261111043810, 20261119092755, 20261130053942 and 20261130130840.
-    values ('public.payment_verification_context(text)', '4819116ea7ac75741bf4953d90c6cee2', true),
-      ('public.prepare_native_checkout_payment(text,text,bigint,bigint,numeric,boolean,jsonb)', 'f8ff36bb8cd2a06aa1707206da69db18', true),
+    -- Exact fixture-scoped definitions from staging-paid-checkout/assemble.py.
+    values ('public.payment_verification_context(text)', '97308fb5964ecc8180c6f4ff3eaa61b7', true),
+      ('public.prepare_native_checkout_payment(text,text,bigint,bigint,numeric,boolean,jsonb)', 'b94ac5f484024f247733e0539c865569', true),
       ('public.resolve_native_checkout_reference(text)', '7f945c46a62f213d62b18b45ebc4f70f', true),
-      ('public.save_native_checkout_url(text,text)', 'c142138facb4a9a348785cf4ea0a1635', true),
+      ('public.save_native_checkout_url(text,text)', '86dbbbe33e019cdb3ef94bd23bd9c145', true),
       ('private.finalize_standard_event_checkout(uuid)', '71bddfc0358377e26e0760851878864b', false),
-      ('public.finalize_paid_event_checkout(uuid)', '2ed26d595ba10d3902132fe5d7230d64', true)
+      ('public.finalize_paid_event_checkout(uuid)', '5fbf254f09177489cb56846501819a62', true),
+      ('private.is_staging_paid_checkout_event(bigint)', '1a094242abff5b603a11fbdeeeb494c1', false),
+      ('private.require_staging_paid_checkout(bigint,bigint,boolean,jsonb)', '186f2782a098846d8ba25536e249ac86', false),
+      ('private.require_staging_paid_checkout_open(bigint,jsonb)', '90b70d6a6f4ece9ccc2b85a3585a0ad8', false)
 ), checkout_tables(name) as (
     values ('private.event_checkout_holds'), ('private.event_checkout_security_quotes'),
-      ('private.native_checkout_references')
+      ('private.native_checkout_references'), ('private.event_checkout_policy'),
+      ('private.security_release_state')
 ), checkout_triggers as (
     select n.nspname || '.' || c.relname as relation, t.tgname::text as trigger_name,
       t.tgenabled, md5(p.prosrc) as body_md5
@@ -76,15 +87,16 @@ with input as (
       ('public.event_registrations', 'trg_enforce_quick_event_capacity', '19e509fd2cfb17eaa0b6caa0acdf1440'),
       ('public.event_registrations', 'trg_event_registration_activity', '9eae6260e9975c2ce0002f6e271268ea'),
       ('public.event_registrations', 'trg_manual_event_registration_pending', '069f1d77679901fb878da2aa1a20343d'),
-      ('public.event_registrations', 'guard_registration_integrity', 'ed28727b5cc522dade01c9b9df75efe3'),
-      ('public.event_registrations', 'sync_registration_partner_status', 'b88ecbc3a742068f7d0eaeac0f893e66'),
+      ('public.event_registrations', 'guard_registration_integrity', '207d88326d7031a99ebf6ae929840e2b'),
+      ('public.event_registrations', 'sync_registration_partner_status', 'e5b39a4b398b61b882d5a14439a64ca7'),
       ('public.event_registrations', 'sync_verified_registration_participant', '9fc8633ff4019a2447e5a8964716aa2c'),
-      ('public.event_registrations', 'require_paid_online_registration', '2368f56999d9eb384392b44283028669'),
+      ('public.event_registrations', 'require_paid_online_registration', '339074e70e6ccd3041a86622258eb825'),
       ('public.payments', 'enforce_payment_registration_deadline', '8cb8d93ed8aed04f25bdd22c4f1b1446'),
       ('public.payments', 'reserve_division_places_before_payment', '6aff6376b499d1a33f66c9997b9711a1'),
-      ('public.payments', 'reserve_division_places_before_payment', '58198bdf4787db688d52498205181fd4'),
+      ('public.payments', 'reserve_division_places_before_payment', '6e36781946edd5a5a177d5f564f0a0aa'),
+      ('public.payments', 'staging_reserve_paid_checkout_holds', '8adf8b9d0ae8088217c9c78a3969a708'),
       ('public.payments', 'trg_event_payment_activity', '91c193290d0f7a069d8be6d95cebfb6c'),
-      ('public.payments', 'guard_payment_integrity', '8bcf93e4075600aad7d258daa45b25bf'),
+      ('public.payments', 'guard_payment_integrity', '30482036f77019ef4bfeb9346c042ddc'),
       ('public.payments', 'guard_partner_checkout', 'f34b717390f9d0b062e9d2aea38c53db')
 )
 select jsonb_build_object(
@@ -118,7 +130,7 @@ select jsonb_build_object(
         where c.oid is null or c.relkind <> 'r' or not c.relrowsecurity
           or exists (
               select 1 from pg_roles role
-              where role.rolname in ('anon', 'authenticated')
+              where role.rolname in ('anon', 'authenticated', 'service_role')
                 and (has_any_column_privilege(role.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
                   or has_table_privilege(role.oid,c.oid,'DELETE,TRUNCATE,TRIGGER'))
           )
@@ -129,8 +141,20 @@ select jsonb_build_object(
           and t.tgname = 'guard_payment_integrity' and t.tgenabled in ('O','A') and t.tgtype = 23
           and t.tgqual is null and t.tgnargs = 0 and t.tgattr = ''::int2vector
           and t.tgfoid = to_regprocedure('private.guard_payment_integrity()')
-          and md5(p.prosrc) = '8bcf93e4075600aad7d258daa45b25bf'
+          and md5(p.prosrc) = '30482036f77019ef4bfeb9346c042ddc'
     ),
+    'privateHoldTriggerEnabled', (
+      select count(*) = 2
+      from pg_trigger t join pg_proc p on p.oid=t.tgfoid
+      join (values
+        ('reserve_division_places_before_payment', 'private.reserve_division_places_before_payment()', '6e36781946edd5a5a177d5f564f0a0aa'),
+        ('staging_reserve_paid_checkout_holds', 'private.staging_reserve_paid_checkout_holds()', '8adf8b9d0ae8088217c9c78a3969a708')
+      ) expected(name,signature,body_hash) on expected.name=t.tgname
+      where t.tgrelid='public.payments'::regclass and t.tgenabled in ('O','A') and t.tgtype=7
+        and t.tgqual is null and t.tgnargs=0 and t.tgattr=''::int2vector
+        and t.tgfoid=to_regprocedure(expected.signature) and md5(p.prosrc)=expected.body_hash
+    ),
+    'quoteCaptureEnabled', :'quote_capture_enabled'::boolean,
     'legacyWhatsappDormant', not exists (
         select 1 from checkout_triggers t where t.relation = 'public.event_registrations'
           and t.trigger_name = 'trigger_enqueue_partner' and t.tgenabled <> 'D'

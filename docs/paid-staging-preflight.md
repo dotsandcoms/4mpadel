@@ -14,6 +14,8 @@ The fixture has one Gold doubles division with four team places, two courts, eig
 
 ## Staging prerequisites
 
+Use the [scoped checkout database package](../scripts/tournament-rehearsal/staging-paid-checkout/README.md) to reproduce the reviewed Staging definitions in a disposable database before any hosted approval.
+
 The 8 December read-only catalog review of project `cefmzkwabdqqoagxhekc` confirmed the standard Calendar payment-method column, code unlock and licence eligibility routines. The project still needs the following before the paid fixture can be prepared.
 
 - The `calendar.paystack_subaccount_checkout` column, the reviewed checkout routines and private holds, and the isolated tournament enrolment table with its draw and schedule bridge.
