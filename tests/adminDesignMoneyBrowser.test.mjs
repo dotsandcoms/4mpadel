@@ -342,7 +342,13 @@ before(async()=>{
         plugins:[{name:'synthetic-finance',setup(builder){
             builder.onResolve({filter:/\/supabaseClient(?:\.js)?$/},()=>({path:'data',namespace:'fixture'}));
             builder.onResolve({filter:/^file-saver$/},()=>({path:'export',namespace:'fixture'}));
-            builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path==='data'?dataFixture:'export const saveAs=(blob,name)=>{window.fixture.exportBlob=blob;window.fixture.calls.push(["download",name]);};'}));
+            builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path==='data'?dataFixture:`
+                export const saveAs = (blob, name) => {
+                    window.fixture.exportBlob = blob;
+                    window.fixture.calls.push(['download', name]);
+                };
+                export default { saveAs };
+            `}));
         }}],
     });
     bundle = built.outputFiles[0].text;

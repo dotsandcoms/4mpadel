@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { southAfricanToday } from '../../utils/licenseReporting';
+import { downloadLicenseSalesWorkbook } from '../../utils/licenseSalesExport';
 import { licenseCsvCell, licenseDate } from './licenseData';
 
 const number = value => Number(value || 0).toLocaleString('en-ZA');
@@ -108,13 +109,11 @@ export function LicenceFederationExport({ read, year, seasons, isCurrent, onClos
       const report = await read('license_federation_sales_export', {
         p_from: form.from, p_to: form.to, p_license_year: form.licenceYear ? Number(form.licenceYear) : null, p_type: form.type || null,
       });
-      const { buildLicenseSalesWorkbook } = await import('../../utils/licenseSalesExport');
-      const buffer = await buildLicenseSalesWorkbook(report).xlsx.writeBuffer();
-      if (!isCurrent()) return;
-      const { saveAs } = await import('file-saver');
-      if (!isCurrent()) return;
-      saveAs(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `4M-federation-licence-sales-${form.from}-${form.to}.xlsx`);
-      setStatus({ message: `Excel prepared with ${number(report.total_sold)} licences.` });
+      const downloaded = await downloadLicenseSalesWorkbook(report, {
+        filename: `4M-federation-licence-sales-${form.from}-${form.to}.xlsx`,
+        isCurrent,
+      });
+      if (downloaded && isCurrent()) setStatus({ message: `Excel prepared with ${number(report.total_sold)} licences.` });
     } catch (error) {
       if (isCurrent()) setStatus({ error: error.message || 'Could not prepare Excel.' });
     }
