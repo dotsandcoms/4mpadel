@@ -12,6 +12,18 @@ const db = 'https://abcdefghijklmnopqrst.supabase.co';
 const userId = 'f1111111-1111-4111-8111-111111111111';
 const sessionId = 'f2222222-2222-4222-8222-222222222222';
 const organisationId = 'f3333333-3333-4333-8333-333333333333';
+const club = {
+  id: 'f4444444-4444-4444-8444-444444444444', name: 'Fictional Padel Club', slug: 'fictional-padel-club', status: 'draft',
+  city: 'Cape Town', province: 'Western Cape', country: 'South Africa', club_type: 'Indoor club',
+  contact_email: 'club@fixture.invalid', about: 'Fictional community padel venue.', verified: false,
+};
+const foreignClub = { id:'f5555555-5555-4555-8555-555555555555', name:'Other Fixture Club', status:'published' };
+const coaches = [
+  { id:'f6666666-6666-4666-8666-666666666666', full_name:'Fictional Coach', status:'pending',
+    email:'coach@fixture.invalid', city:'Cape Town', coaching_location:club.name, bio:'Fictional technique programme.' },
+  { id:'f7777777-7777-4777-8777-777777777777', full_name:'Approved Fixture Coach', status:'approved',
+    email:'approved@fixture.invalid', city:'George', coaching_location:foreignClub.name },
+];
 const divisions = [{ id: 'one', event_id:77, name: 'Open doubles', is_active: true }];
 const event = {
   id: 77, event_name: 'Fictional Organiser Open', organisation_id: organisationId,
@@ -19,6 +31,12 @@ const event = {
   sanction_status: 'approved', start_date:'2034-10-03', end_date:'2034-10-04',
   registration_closes_at:'2034-10-01T12:00:00Z', venue:'Fictional Courts', sapa_status:'Silver', finance_managed:true,
 };
+const recordedPayout = { id:'payout-fixture', note:'Fictional interim payout', amount:125, paid_at:'2034-10-05' };
+const paidEvent = { ...event, organiser_interim_payments:[recordedPayout] };
+const receiptReference = 'EVREG-FIXTURE-77';
+const receipt = { id:'fixture-payment', player_id:501, event_id:event.id, amount:600, is_test:false,
+  status:'success', payment_method:'paystack', payment_type:'event_entry_fee', reference:receiptReference, currency:'ZAR',
+  created_at:'2034-10-02T08:00:00Z', players:{ id:501, name:'Fictional payer' }, calendar:paidEvent };
 const draw = { id:'draw-one', event_id:77, division_id:'one', draw_kind:'main', format:'knockout',
   status:'published', scoring_rules:{ sets_to_win:2 }, updated_at:'2034-10-03T10:00:00Z' };
 const entries = [{ id:'entry-a', draw_id:draw.id, team_name:'Pair A' },{ id:'entry-b', draw_id:draw.id, team_name:'Pair B' }];
@@ -40,7 +58,8 @@ const token = to64({ alg:'HS256', typ:'JWT' }) + '.' + to64({ sub:userId, sessio
 const localSession = { user, access_token:token, refresh_token:'fictional-refresh-token', token_type:'bearer', expires_at:future, expires_in:3600 };
 
 const cors = { 'access-control-allow-origin':'*',
-  'access-control-allow-methods':'GET,POST,OPTIONS',
+  'access-control-allow-methods':'GET,HEAD,POST,OPTIONS',
+  'access-control-expose-headers':'content-range',
   'access-control-allow-headers':'apikey,authorization,content-type,x-client-info,x-supabase-api-version,range,range-unit,prefer', 'content-range':'0-9/10' };
 
 const projectRef = 'abcdefghijklmnopqrst';
@@ -49,6 +68,9 @@ const artifactRoot = new URL('../.tmp/admin-rehearsal/', import.meta.url);
 let browser;
 async function withPage(role, route, run) {
   const page = await browser.newPage();
+  const isPlatform = role === 'platform';
+  const isOwner = ['owner', 'owner-with-transactions'].includes(role);
+  const finances = route.startsWith('/admin-preview/reports') || route.startsWith('/admin-preview/payouts');
   const calls = [], issues = [], unexpected = [];
   try {
     await page.setViewport({ width:390, height:844 });
@@ -79,19 +101,99 @@ async function withPage(role, route, run) {
         switch (pathname) {
           case '/auth/v1/user': data = user; break;
           case '/rest/v1/rpc/account_is_active': data = true; break;
-          case '/rest/v1/rpc/is_super_admin': data = role === 'platform'; break;
+          case '/rest/v1/rpc/is_super_admin': data = isPlatform; break;
           case '/rest/v1/admin_sidebar_permissions':
-            data = role === 'platform' ? [{ email:user.email, role:'super_admin', allowed_tabs:[], module_permissions:{} }] : [];
+            if (['transactions', 'owner-with-transactions'].includes(role)) {
+              data = { email:user.email, role:'custom', allowed_tabs:['finance'],
+                module_permissions:{ finance:{ allowedTabs:['transactions'] } } };
+            } else if (role === 'assigned-finance') {
+              data = { email:user.email, role:'custom', allowed_tabs:['finance'],
+                module_permissions:{ finance:{ allowedEvents:[event.id] } } };
+            } else if (role === 'coach-staff' || isPlatform) {
+              data = [{ email:user.email, role:isPlatform ? 'super_admin' : 'custom',
+                allowed_tabs:isPlatform ? [] : ['coaches'], module_permissions:{} }];
+            } else data = [];
             break;
-          case '/rest/v1/organisation_members': data = role === 'owner'
+          case '/rest/v1/club_members':
+            data = role === 'club-manager' && searchParams.has('user_email')
+              ? [{ role:'owner', user_email:user.email, clubs:club }] : []; break;
+          case '/rest/v1/rpc/can_manage_club':
+            assert.equal(role,'club-manager');
+            assert.equal(args.p_club_id,club.id);
+            data = true; break;
+          case '/rest/v1/clubs': {
+            const id = searchParams.get('id');
+            if (role === 'club-manager') assert.equal(id, 'eq.' + club.id);
+            assert(['platform','club-manager','coach-staff'].includes(role));
+            data = [club,foreignClub].filter(row => !id || id === 'eq.' + row.id);
+            break;
+          }
+          case '/rest/v1/coach_applications': {
+            assert(['platform','coach-staff'].includes(role));
+            const id = searchParams.get('id');
+            const status = searchParams.get('status');
+            data = coaches.filter(row => (!id || id === 'eq.' + row.id) && (!status || status === 'eq.' + row.status));
+            if (request.method() === 'HEAD') return request.respond({ status:200, headers:{...cors, 'content-range':'0-0/1'} });
+            break;
+          }
+          case '/rest/v1/organisation_members': data = isOwner
             ? [{ role:'owner', user_email:user.email, organisations:{ id:organisationId, status:'approved', name:'Fictional Organisation' } }]
             : []; break;
           case '/rest/v1/rpc/tm_list_events': data = role === 'scorer' ? [{ ...event, capabilities:['results'] }] : []; break;
           case '/rest/v1/calendar':
-            if (role === 'platform') { data = [event]; break; }
-            assert.equal(role,'owner');
-            assert.equal(searchParams.get('organisation_id'), 'eq.' + organisationId);
-            data = searchParams.get('id') === 'eq.999' ? [] : [event]; break;
+            if (!isPlatform) {
+              if (role === 'assigned-finance') assert.equal(searchParams.get('id'), 'in.(77)');
+              else {
+                assert.equal(isOwner,true);
+                assert.equal(searchParams.get('organisation_id'), 'eq.' + organisationId);
+              }
+            }
+            data = searchParams.get('id') === 'eq.999' ? [] : [finances ? paidEvent : event]; break;
+          case '/rest/v1/payments':
+            assert(isPlatform || role === 'transactions');
+            if (role === 'transactions') assert(searchParams.has('is_test') && searchParams.has('payment_method'));
+            data = [receipt]; break;
+          case '/rest/v1/payment_refunds':
+            assert(isPlatform);
+            data = []; break;
+          case '/rest/v1/rpc/is_organisation_admin':
+            assert(isOwner);
+            assert.deepEqual(args, { p_organisation_id:organisationId });
+            data = true; break;
+          case '/rest/v1/rpc/organisation_banking':
+            assert(isOwner);
+            assert.equal(args.p_org_id,organisationId);
+            assert.deepEqual(args.p_data,{});
+            assert(['summary','list'].includes(args.p_action));
+            data = args.p_action === 'summary' ? { saved:true, bank_name:'Fixture Bank', last_four:'5512', version:1 }
+              : { requests:[], can_process:false };
+            break;
+          case '/functions/v1/paystack-transactions': {
+            assert(isPlatform || role === 'transactions');
+            const mode = searchParams.get('mode');
+            assert.equal(mode,'live');
+            data = { mode, transactions:[{ id:'FAKE-GATEWAY-77', amount:'R 600.00', status:'success', is_test:false,
+              user:'gateway-fixture@example.invalid', rawDate:'2034-10-02T08:00:00Z', channel:'card' }] };
+            break;
+          }
+          case '/functions/v1/admin-paystack-backfill':
+            assert(isPlatform);
+            assert.deepEqual(args, { action:'review', scopeId:'all', reference:'FAKE-GATEWAY-77' });
+            return request.respond({ status:404, contentType:'application/json', headers:cors,
+              body:JSON.stringify({ code:'NOT_FOUND', message:'Requested function was not found' }) });
+          case '/functions/v1/paystack-organisation-settlement':
+            assert(isPlatform);
+            assert.deepEqual(args, { action:'organisations' });
+            data = { settings:{ mode:'test', canEnable:false }, organisations:[] }; break;
+          case '/rest/v1/rpc/event_finance_overview_source':
+            assert(isPlatform || isOwner || role === 'assigned-finance');
+            assert.deepEqual(args, { p_event_ids:[77] });
+            data = { events:[paidEvent], participants:[], payments:[], registrations:[], refunds:[], divisions };
+            break;
+          case '/functions/v1/event-cash-receipts':
+            assert(isOwner);
+            assert.equal(args.event_id,77);
+            data = { receipts:[], unresolved:[], next_offset:null }; break;
           case '/rest/v1/tournament_divisions': data = divisions; break;
           case '/rest/v1/draws': data = [draw]; break;
           case '/rest/v1/blogs':
@@ -119,7 +221,8 @@ async function withPage(role, route, run) {
           default: data = [];
         }
         if (searchParams.has('offset') && Array.isArray(data)) data = data.slice(Number(searchParams.get('offset')));
-        return request.respond({ contentType:'application/json',headers:cors,body:JSON.stringify(data) });
+        const single = request.headers().accept?.includes('application/vnd.pgrst.object+json');
+        return request.respond({ contentType:'application/json',headers:cors,body:JSON.stringify(single && Array.isArray(data) ? data[0] || null : data) });
       } catch (error) {
         issues.push(error.message);
         if (!request.isInterceptResolutionHandled()) return request.abort();
@@ -129,8 +232,10 @@ async function withPage(role, route, run) {
     await run(page,calls);
     assert.deepEqual(issues,[]);
     assert.deepEqual(unexpected,[]);
-    assert.deepEqual(calls.filter(call => !['GET','POST'].includes(call.method)),[]);
-    assert(calls.filter(call => call.method === 'POST').every(({pathname}) => pathname.includes('/rpc/') || pathname === '/functions/v1/event-finance-summary'));
+    assert.deepEqual(calls.filter(call => !['GET','HEAD','POST'].includes(call.method)),[]);
+    const mockedReads = ['/functions/v1/event-finance-summary','/functions/v1/event-cash-receipts',
+      '/functions/v1/paystack-organisation-settlement','/functions/v1/admin-paystack-backfill'];
+    assert(calls.filter(call => call.method === 'POST').every(({pathname}) => pathname.includes('/rpc/') || mockedReads.includes(pathname)));
   } catch (issue) {
     console.error('Fixture diagnostics', role, issues, unexpected, calls.slice(-30), await page.evaluate(() => document.body.innerText.slice(0,3500)));
     throw issue;
@@ -138,11 +243,18 @@ async function withPage(role, route, run) {
 }
 async function click(page, label, selector='button') {
   await page.waitForFunction((selector,label) => [...document.querySelectorAll(selector)]
-    .some(node => !node.disabled && node.textContent.trim()===label), {}, selector,label);
+    .some(node => !node.disabled && node.textContent.trim()===label), { polling:100 }, selector,label);
   await page.$$eval(selector, (items,label) => items.find(node=>!node.disabled&&node.textContent.trim()===label).click(),label);
 }
-const contains = (page, text) => page.waitForFunction(text => document.body.innerText.includes(text),{},text);
-test('isolated owner Admin preserves scoped event operations in the compiled build', async t => {
+async function clickSelector(page, selector) {
+  await page.waitForFunction(selector => {
+    const button = document.querySelector(selector);
+    return Boolean(button && !button.disabled);
+  }, { polling:100 }, selector);
+  await page.$eval(selector, button => button.click());
+}
+const contains = (page, text) => page.waitForFunction(text => document.body.innerText.includes(text),{polling:100},text);
+test('isolated owner Admin preserves scoped event and finance operations in the compiled build', async t => {
   const env = {
     ...process.env, VITE_SUPABASE_URL:db,
     VITE_SUPABASE_ANON_KEY:'sb_publishable_fixtureOnlyDataOnly00000000000',
@@ -155,7 +267,7 @@ test('isolated owner Admin preserves scoped event operations in the compiled bui
   const html = await readFile(new URL('admin-rehearsal.html', artifactRoot), 'utf8');
   assert.match(html, /Content-Security-Policy/);
   assert.match(html, /noindex, nofollow, noarchive/);
-  browser = await puppeteer.launch({ headless:true, args:['--no-sandbox'] });
+  browser = await puppeteer.launch({ headless:true, args:['--no-sandbox', '--disable-frame-rate-limit'] });
   t.after(() => browser.close());
 
   await withPage('signed-out','/admin-preview/events',async (page,calls) => {
@@ -198,6 +310,121 @@ test('isolated owner Admin preserves scoped event operations in the compiled bui
     assert(!await page.$$eval('button', buttons => buttons.some(button => button.textContent.trim()==='Finish tournament')));
   });
   console.log('An assigned scorer opens the exact Results workspace with no finish authority.');
+  await t.test('platform Finance and full recorded Payments launch from the Money group', async () => {
+    await withPage('platform','/admin-preview/reports',async (page,calls) => {
+      await contains(page,'Finance overview');
+      await contains(page,'1 successful payments');
+      await click(page,'Payments','.ap-nav-destination');
+      await contains(page,receiptReference);
+      await click(page,receiptReference);
+      await contains(page,'Payment details');
+      assert(calls.some(call => call.pathname === '/rest/v1/payments' && call.query.payment_method === 'eq.paystack'));
+      assert(!calls.some(call => call.pathname.startsWith('/functions/v1/paystack-')));
+    });
+  });
+  await t.test('a delegated Transactions grant reads synthetic gateway data without broad ledger access', async () => {
+    await withPage('transactions','/admin-preview/payments',async (page,calls) => {
+      await contains(page,'FAKE-GATEWAY-77');
+      assert(calls.some(call => call.pathname === '/functions/v1/paystack-transactions' && call.query.mode === 'live'));
+      assert(!calls.some(call => call.pathname === '/rest/v1/payment_refunds'));
+      assert(!await page.$$eval('button', buttons => buttons.some(button => ['Recorded payments','Review missing receipt'].includes(button.textContent.trim()))));
+    });
+  });
+  await t.test('a missing receipt recovery service leaves the receipt read-only', async () => {
+    await withPage('platform','/admin-preview/payments',async (page,calls) => {
+      await click(page,'Paystack gateway');
+      await contains(page,'FAKE-GATEWAY-77');
+      await click(page,'Review missing receipt');
+      await contains(page,'The receipt operation could not be confirmed. Refresh and review it before retrying.');
+      assert(!await page.$$eval('button', buttons => buttons.some(button =>
+        button.textContent.trim()==='Confirm receipt recording' && !button.disabled)));
+      assert.deepEqual(calls.filter(call => call.pathname === '/functions/v1/admin-paystack-backfill')
+        .map(call => call.args.action), ['review']);
+      assert(!calls.some(call => call.pathname === '/functions/v1/confirm-manual-payment'));
+    });
+  });
+  await t.test('organisation Finance reports read only the approved organisation events', async () => {
+    await withPage('owner','/admin-preview/reports',async (page,calls) => {
+      await contains(page,'Event settlements');
+      await contains(page,'Fictional Organiser Open');
+      await contains(page,'580,00');
+      assert(calls.some(call => call.pathname === '/rest/v1/rpc/is_organisation_admin'));
+      assert(calls.some(call => call.pathname === '/functions/v1/event-finance-summary'));
+      assert(!calls.some(call => call.pathname === '/rest/v1/payments' || call.pathname === '/functions/v1/paystack-transactions'));
+    });
+  });
+  await t.test('platform recorded payouts and organiser payout requests use their separate scopes', async () => {
+    await withPage('platform','/admin-preview/payouts',async (page,calls) => {
+      await contains(page,recordedPayout.note);
+      assert(!calls.some(call => call.pathname === '/rest/v1/rpc/organisation_banking'));
+    });
+    const foreign = 'f5555555-5555-4555-8555-555555555555';
+    await withPage('owner','/admin-preview/payouts?event=999&organisation='+foreign,async (page,calls) => {
+      await contains(page,'Fixture Bank · Account ending 5512');
+      await contains(page,'Payout requests');
+      assert.deepEqual(calls.filter(call => call.pathname === '/rest/v1/rpc/organisation_banking')
+        .map(call => [call.args.p_action,call.args.p_org_id]), [['summary',organisationId],['list',organisationId]]);
+      assert(!calls.some(call => JSON.stringify(call).includes(foreign) || call.query.id === 'eq.999'));
+      assert(!await page.$$eval('button', buttons => buttons.some(button => button.textContent.trim()==='Recorded payouts')));
+    });
+  });
+  await t.test('tenant and event-assigned users cannot load global gateway or payout records by deep link', async () => {
+    for (const [role,route] of [['owner-with-transactions','payments'], ['assigned-finance','payments'], ['assigned-finance','payouts'], ['scorer','reports']]) {
+      await withPage(role,'/admin-preview/'+route,async (page,calls) => {
+        await contains(page,'Workspace unavailable');
+        assert(!calls.some(call => /payments|payout|\/functions\/|calendar/.test(call.pathname)));
+      });
+    }
+  });
+  await withPage('platform','/admin-preview/clubs',async (page,calls) => {
+    await page.setViewport({ width:1280,height:900 });
+    await contains(page,'Club directory');
+    await click(page,'Clubs','.ap-nav-destination');
+    await contains(page,club.name);
+    await clickSelector(page,`[aria-label="View club details for ${club.name}"]`);
+    await page.waitForSelector('dialog[open] .clubs-fields');
+    await contains(page,club.about);
+    await clickSelector(page,'[aria-label="Close club details"]');
+    await page.waitForSelector('dialog[open]', { hidden:true });
+    assert(calls.some(call => call.pathname === '/rest/v1/clubs' && call.query.id === 'eq.' + club.id));
+    await page.waitForSelector('[aria-label="Coaches"] .ap-nav-badge');
+    await clickSelector(page,'.ap-nav-destination[aria-label="Coaches"]');
+    await contains(page,'Coach applications');
+    assert(new URL(page.url()).pathname.endsWith('/coaches'));
+  });
+  await withPage('club-manager','/admin-preview/clubs',async (page,calls) => {
+    await contains(page,club.name);
+    assert(!await page.$('nav[aria-label="Club views"]'));
+    assert(!await page.$('.ap-nav-destination[aria-label="Coaches"]'));
+    assert(!(await page.evaluate(() => document.body.innerText)).includes(foreignClub.name));
+    await clickSelector(page,`[aria-label="View club details for ${club.name}"]`);
+    await contains(page,club.about);
+    assert(calls.some(call => call.pathname.endsWith('/can_manage_club')));
+    assert(calls.filter(call => call.pathname === '/rest/v1/clubs').every(call => call.query.id === 'eq.' + club.id));
+    assert(!calls.some(call => call.pathname === '/rest/v1/coach_applications'));
+  });
+  await withPage('coach-staff','/admin-preview/coaches?coach_status=pending',async (page,calls) => {
+    await page.waitForSelector('.co-person');
+    assert.deepEqual(await page.$$eval('.co-person b', rows => rows.map(row => row.textContent)), [coaches[0].full_name]);
+    await clickSelector(page,'.co-person');
+    await contains(page,coaches[0].bio);
+    await click(page,'Approve application','dialog[open] button');
+    await contains(page,'Approve Fictional Coach?');
+    await click(page,'Back','dialog[open] button');
+    await click(page,'Edit coach profile','dialog[open] button');
+    await page.waitForSelector('.pp-coach-photo-picker svg');
+    await page.waitForSelector('input[name="city"]');
+    await page.$eval('input[name="city"]', input => { input.focus(); input.select(); });
+    await page.keyboard.type('Stellenbosch');
+    await click(page,'Review changes','dialog[open] button');
+    await contains(page,'Cape Town → Stellenbosch');
+    assert(!calls.some(call => call.pathname.startsWith('/storage/') || call.pathname.startsWith('/functions/')));
+  });
+  await withPage('owner','/admin-preview/coaches?coach=' + coaches[0].id,async (page,calls) => {
+    await contains(page,'Workspace unavailable');
+    assert(!calls.some(call => call.pathname === '/rest/v1/coach_applications'));
+  });
+  console.log('Clubs and Coaches navigate in the compiled build, enforce separate roles, and review exact fictional profiles without writes.');
   await t.test('platform settings, publishing and access mount through the signed-in shell', async () => {
     for (const [route, title] of [
       ['settings', 'Checkout fees'], ['blog', 'Fictional club news'], ['gallery', 'Gallery albums'],

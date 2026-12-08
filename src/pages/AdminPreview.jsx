@@ -87,6 +87,7 @@ import { eventRankedinId } from './admin-preview/rankedinSync.js';
 import EventRecordState from './admin-preview/EventRecordState.jsx';
 import EventAttentionList from './admin-preview/EventAttentionList.jsx';
 import { isSoloTeam } from './admin-preview/soloEntries.js';
+import { canReadCoaches } from './admin-preview/coachesData.js';
 
 const AccountSecurityWorkspace = lazy(() => import('./admin-preview/AccountSecurityWorkspace.jsx'));
 const CalendarWorkspace = lazy(() => import('./admin-preview/CalendarWorkspace'));
@@ -105,6 +106,12 @@ const ReviewIntegrationsWorkspace = lazy(() => import('./admin-preview/ReviewInt
 const ReviewSettingsWorkspace = lazy(() => import('./admin-preview/ReviewSettingsWorkspace.jsx'));
 const ReviewBlogWorkspace = lazy(() => import('./admin-preview/ReviewBlogWorkspace.jsx'));
 const GalleryWorkspace = lazy(() => import('./admin-preview/GalleryWorkspace.jsx'));
+const ClubsWorkspace = lazy(() => import('./admin-preview/ClubsWorkspace.jsx'));
+const CoachesWorkspace = lazy(() => import('./admin-preview/CoachesWorkspace.jsx'));
+const FederationsWorkspace = lazy(() => import('./admin-preview/FederationsWorkspace.jsx'));
+const FinanceOverview = lazy(() => import('./admin-preview/FinanceOverview.jsx'));
+const PaymentsWorkspace = lazy(() => import('./admin-preview/PaymentsWorkspace.jsx'));
+const PayoutsWorkspace = lazy(() => import('./admin-preview/PayoutsWorkspace.jsx'));
 const AccessWorkspace = lazy(() => import('./admin-preview/AccessWorkspace'));
 const TournamentAdminWorkspace = lazy(() => import('./admin-preview/TournamentAdminWorkspace.jsx'));
 
@@ -133,12 +140,6 @@ const PREVIEW_REGISTRATIONS = [
 const EMPTY_RELATED = { payments: [], divisions: [], activity: [], draws: [], refunds: [] };
 const RECORD_WORKSPACE_PAGES = ['messaging', 'help', 'security', 'settings', 'blog', 'audit-log', 'integrations', 'players', 'calendar', 'coaches', 'clubs', 'organisations', 'federations', 'reports', 'payments', 'payouts', 'team-access', 'gallery', 'email', 'push', 'licenses', 'tournaments'];
 const REFRESH_WORKSPACE_PAGES = RECORD_WORKSPACE_PAGES;
-const OWNER_WORKSPACES = new Set([
-  'home', 'events', 'event', 'tournaments', 'registrations', 'payment', 'calendar',
-  'organisations', 'players', 'player', 'licenses', 'messaging', 'help', 'security', 'email', 'push',
-  'audit-log', 'integrations', 'settings', 'blog', 'gallery', 'team-access',
-]);
-
 
 const WORKSPACES = [
   { id: 'operate', label: 'Operate', icon: Zap, caption: 'Run events', items: [
@@ -1162,7 +1163,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const permissions = verifiedPermissions || localPermissions;
   const permissionsLoading = !verifiedPermissions && localPermissionsLoading;
   const fixturePermissions = useMemo(() => previewBypass ? { role: 'super_admin', orgs: [], clubs: [] } : permissions, [previewBypass, permissions]);
-  const canOpen = useCallback(target => OWNER_WORKSPACES.has(target) && canOpenReviewPage(fixturePermissions, target), [fixturePermissions]);
+  const canOpen = useCallback(target => canOpenReviewPage(fixturePermissions, target), [fixturePermissions]);
   const workspaces = useMemo(() => WORKSPACES.map(group => ({
     ...group, items: group.items.filter(item => canOpen(item.page)),
   })).filter(group => group.items.length), [canOpen]);
@@ -1286,6 +1287,12 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'players' && session && (permissionsLoading || !permissions)) content = <section className="ap-section ap-live-loading" role="status">Checking Players access…</section>;
   else if (page === 'players' && session && permissions?.role !== 'super_admin' && !permissions?.allowed_tabs?.includes('players')) content = <section className="ap-section ap-live-loading"><ShieldCheck size={28} /><h2>Players access is required</h2><p>This account does not have access to the existing Players admin module.</p></section>;
   else if (page === 'players') content = <PlayersWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} scopeId={scope.id} permissions={permissions} canManageLicences={canOpen('licenses')} />;
+  else if (page === 'reports') content = <FinanceOverview key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
+  else if (page === 'payments') content = <PaymentsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
+  else if (page === 'payouts') content = <PayoutsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} initialEventId={queryParams.get('event')} initialOrganisationId={queryParams.get('organisation')} />;
+  else if (page === 'federations') content = <FederationsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} />;
+  else if (page === 'clubs') content = <ClubsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
+  else if (page === 'coaches') content = <CoachesWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}-${playerRefresh}`} session={session} permissions={permissions} scopeId={scope.id} onPendingCountChange={refreshCoachCount} />;
   else if (page === 'organisations') {
     const bankingScope = payoutScope(session, permissions, scope.id);
     content = <OrganisationsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh}
@@ -1358,7 +1365,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   return <div className="ap-root">
     <a className="ap-skip" href="#admin-preview-content">Skip to content</a>
     <Sidebar activeWorkspace={activeWorkspace} setActiveWorkspace={setActiveWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} workspaces={workspaces} currentAdminUrl={currentAdminUrl}
-      canCountCoachApplications={false} coachCountRevision={coachCountRevision} />
+      canCountCoachApplications={!localFixture && canOpen('coaches') && canReadCoaches(session, permissions, scope?.id)} coachCountRevision={coachCountRevision} />
     <div className="ap-app">{reviewNotice}<Topbar onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
       onRefreshPermissions?.();
       refreshCoachCount();
