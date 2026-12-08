@@ -117,8 +117,14 @@ export function nationalsSchedulingFixture() {
     const { event, data, fixtures, automaticMatches, schedule } = nationalsScaleScenario();
     return {
         event,
-        divisions: fixtures.map(({ division, configuration, review, draft }) => ({
+        divisions: fixtures.map(({ division, configuration, review, draft, expected, scores }) => ({
             ...division, configuration, seeds: review.seeds, draft,
+            expected: expected.map(({ id, status, winner_entry_id, loser_entry_id }) => ({
+                id, status, winner_entry_id: winner_entry_id ?? null, loser_entry_id: loser_entry_id ?? null,
+            })),
+            results: Object.entries(scores).map(([matchId, score]) => ({
+                matchId, result: { ...score, sets: score.sets.map(games => ({ games })) },
+            })),
         })),
         registrations: data.registrations,
         players: data.players,

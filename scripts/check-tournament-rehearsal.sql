@@ -63,6 +63,8 @@ with phases(step, phase) as (
     (3, 'function', 'public.tm_qualify_reviewed(bigint,jsonb)', 'staff'),
     (3, 'function', 'public.tm_host_group_qualification(uuid,bigint,text,jsonb)', 'staff'),
     (3, 'function', 'public.tm_finalise(bigint,uuid)', 'staff'),
+    (3, 'function', 'public.tm_review_division_finalisation(bigint,uuid)', 'staff'),
+    (3, 'function', 'public.tm_finalise_reviewed_division(bigint,uuid,text)', 'staff'),
     (4, 'relation', 'public.ranking_points_table', null),
     (4, 'relation', 'public.player_ranking_points', null),
     (4, 'relation', 'private.native_sapa_main_ranking_editions', null),
