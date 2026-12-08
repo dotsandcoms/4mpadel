@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { joinedOne } from './query-result';
 
 export const PUBLIC_CLUB_STATUSES = ['published', '4m_approved', '4m_premium'] as const;
 const GROUP_FIELDS = 'id,name,slug,short_name,status,logo_url,website_url,share_logo,share_website';
@@ -35,6 +36,14 @@ export function parseClub(row: Record<string, unknown>): Club | null {
   return { approved: row.verified === true || row.status === '4m_approved' || row.status === '4m_premium', sapaRegistered: row.sapa_registered === true, clubType: text(row.club_type), group, groupId: text(row.group_id) || group?.id || null, shortName: text(row.short_name), id: text(row.id), name: text(row.name), slug: text(row.slug), status: text(row.status), logo: group?.shareLogo && group.logo ? group.logo : publicPhoto(row.logo_url), cover: publicPhoto(row.cover_image_url), city: text(row.city), province: text(row.province), country: text(row.country), address: text(row.address), coordinate: coordinate(row.lat, row.lng), indoor: count(object(courts.indoor).count), outdoor: count(object(courts.outdoor).count) };
 }
 export function clubLocation(club: Club) { return [club.city, club.province].filter(Boolean).join(' · ') || club.country || 'Location not listed'; }
+export function eventVenueClubs(event: { venue?: string | null; venues?: string[] | null }, clubs: Club[]) {
+  const venues = [...(event.venues ?? []), event.venue].map(value => text(value).toLowerCase()).filter(Boolean);
+  return clubs.filter((club): club is Club & { logo: string } => {
+    if (!club.logo) return false;
+    return [club.name, club.shortName].map(value => text(value).toLowerCase()).filter(Boolean)
+      .some(name => venues.some(venue => venue === name || venue.startsWith(`${name},`)));
+  });
+}
 export async function fetchPublicClubArea(id: string, name: string) {
   if (!id && !name) return null;
   const query = supabase.from('clubs').select('city,country,lat,lng').in('status', [...PUBLIC_CLUB_STATUSES]);
@@ -180,6 +189,17 @@ export async function fetchClubOrganisations(clubId: string, signal?: AbortSigna
   if (signal) query = query.abortSignal(signal);
   const { data, error } = await query; if (error) throw error;
   return (data ?? []).flatMap(row => { const org = object(Array.isArray(row.organisations) ? row.organisations[0] : row.organisations); return org.status === 'approved' && text(org.id) && text(org.name) ? [{ id: text(org.id), name: text(org.name), logo: publicPhoto(org.logo_url), type: text(org.org_type) }] : []; });
+}
+
+export async function fetchOrganisationClubs(organisationId: string, signal: AbortSignal): Promise<Club[]> {
+  const { data, error } = await supabase.from('club_organisations')
+    .select(`clubs(${FIELDS})`).eq('organisation_id', organisationId).abortSignal(signal);
+  if (error) throw error;
+  return (data ?? []).flatMap(row => {
+    const joined = joinedOne<Record<string, unknown>>(row.clubs);
+    const club = joined && parseClub(joined);
+    return club ? [club] : [];
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 /** Same approved coach directory as the website, without application/contact fields. */
 export async function fetchClubCoaches(club: Club, signal?: AbortSignal): Promise<ClubCoach[]> {

@@ -1,5 +1,5 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm'), ts=require('typescript');
-function load(file, deps={}){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module:m,exports:m.exports,require:id=>deps[id]||{},URL,Date,Intl});return m.exports;}
+function load(file, deps={}){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{module:m,exports:m.exports,require:id=>deps[id]||{},URL,Date,Intl});return m.exports;}
 const parser=load('src/lib/tournament-draw.ts');
 const event={id:521,is_visible:true,registration_access:'public',sanction_status:'approved',is_manual:true,rankedin_id:'75763'};
 const choice=(id,source='rankedin')=>({id,classId:id,name:`Division ${id}`,stage:0,strength:0,source,key:`${source}:${id}`});
@@ -48,4 +48,117 @@ test('partial draw failure and stale snapshots are visible; complete failures ar
 test('same numeric IDs from different event/source identities cannot collide',()=>{
  const s=setup();const a=s.model.matchUpdatesFromDraw(521,choice('c'),sections([match('1')])),b=s.model.matchUpdatesFromDraw(522,choice('c'),sections([match('1')])),n=s.model.matchUpdatesFromDraw(521,choice('n','native'),sections([match('1')]));
  assert.equal(s.model.sortMatchUpdates([...a,...b,...n]).length,3);
+});
+
+test('the tournament list can continue past an unavailable division batch', async () => {
+  const { model } = setup({ draw: async (_event, _source, draw) => {
+    if (draw.id !== 'published') throw Error('offline');
+    return { sections: sections([match('result')]), stale: false };
+  } });
+  const draws = catalog([choice('failed1'), choice('failed2'), choice('published')]);
+  const unavailable = await model.fetchMatchUpdateBatch(event, [], draws, 0, true);
+  assert.equal(unavailable.next, 2);
+  assert.equal(unavailable.items.length, 0);
+  assert.match(unavailable.warning, /could not refresh/);
+  const available = await model.fetchMatchUpdateBatch(event, [], draws, unavailable.next, true);
+  assert.equal(available.next, 3);
+  assert.equal(available.items[0].match.id, 'result');
+});
+
+test('status and division filters apply across main and consolation draws', () => {
+  const { model } = setup();
+  const men = { ...choice('main'), divisionName: 'Men’s Open' };
+  const consolation = { ...choice('consolation', 'native'), divisionName: 'Men’s Open' };
+  const women = { ...choice('women'), divisionName: 'Ladies Open' };
+  const items = [
+    ...model.matchUpdatesFromDraw(event.id, men, sections([match('main'), match('bye', { status: 'Bye' })])),
+    ...model.matchUpdatesFromDraw(event.id, consolation, sections([match('consolation')])),
+    ...model.matchUpdatesFromDraw(event.id, women, sections([match('women'), match('scheduled', { completed: false, status: 'Upcoming match' }), match('live', { completed: false, status: 'Live' })])),
+  ];
+  const ids = rows => Array.from(rows, item => item.match.id);
+  assert.deepEqual(ids(model.filterEventMatches(items, '', 'results')), ['main', 'consolation', 'women']);
+  assert.deepEqual(ids(model.filterEventMatches(items, model.matchDivisionKey(men), 'results')), ['main', 'consolation']);
+  assert.deepEqual(ids(model.filterEventMatches(items, model.matchDivisionKey(women), 'all')), ['women', 'scheduled', 'live']);
+  assert.deepEqual(ids(model.filterEventMatches(items, '', 'upcoming')), ['scheduled']);
+});
+
+test('Matches starts with Results, retains search and upcoming fixtures, and opens linked results first', async () => {
+  const React = require('react');
+  const { create, act } = require('react-test-renderer');
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  const { model, calls } = setup({
+    choices: { rankedin: [choice('1'), choice('2'), choice('3')] },
+    draw: async (_event, _source, draw) => ({ sections: sections([
+      match(draw.id, draw.id === '3' ? { winner: 2, scores: [[4, 6], [3, 6]] } : {}), ...(draw.id === '3' ? [match('next', {
+        completed: false, status: 'Upcoming match', scores: [], winner: null,
+        one: { players: [{ name: 'Renée Botha' }] }, two: { players: [{ name: 'Sam Taylor' }] },
+        start: '2026-12-04T10:00:00Z', court: 'Gayle Court 4',
+      })] : []),
+    ]), stale: false }),
+  });
+  const { lightBrand } = load('src/theme/tokens.ts');
+  const { EventMatchUpdates } = load('src/components/events/event-match-updates.tsx', {
+    react: React, 'react/jsx-runtime': require('react/jsx-runtime'),
+    'react-native': {
+      AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, StyleSheet: { create: value => value },
+      ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
+    },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@/components/home-action': { HomeAction: 'HomeAction' },
+    '@/components/home-feed': { FeedPortrait: 'Portrait' }, '@/components/error-banner': { ErrorBanner: 'ErrorBanner' },
+    '@/hooks/use-screen-active': { useScreenActive: () => true }, '@/lib/home': { isEventFinished: () => true },
+    '@/lib/tournament-draw': parser, '@/lib/event-match-updates': model, '@/theme/tokens': { lightBrand },
+  });
+  let screen;
+  try {
+    await act(async () => {
+      screen = create(React.createElement(EventMatchUpdates, { event, directory: [], mode: 'matches', onView() {} }));
+    });
+    assert.deepEqual(calls.filter(([kind]) => kind === 'draw').map(call => call[3]), ['1', '2', '3']);
+    const actions = label => screen.root.findAllByType('HomeAction').filter(item => item.props.label === label);
+    const filter = label => screen.root.findAllByType('Pressable').find(item => item.findAllByType('Text').some(text => text.props.children === label));
+    const texts = label => screen.root.findAllByType('Text').filter(item => item.props.children === label);
+    const search = value => act(async () => screen.root.findByType('TextInput').props.onChangeText(value));
+    assert.deepEqual(screen.root.findAllByType('Pressable').slice(0, 3).map(item => item.findByType('Text').props.children), ['Results', 'Upcoming', 'All']);
+    assert.equal(filter('Results').props.accessibilityState.selected, true);
+    assert.equal(texts('Final score').length, 3);
+    assert.equal(texts('Renée Botha').length, 0);
+    assert.equal(screen.root.findAllByType('Text').filter(item => item.props.accessibilityLabel === 'Set 1, 6').length, 3);
+    assert.equal(texts('Winner').length, 3);
+    const winnerLabel = texts('Winner')[0];
+    assert.equal(winnerLabel.props.style.color, lightBrand.padel);
+    assert.ok(winnerLabel.parent.parent.props.style.some(style => style?.backgroundColor === lightBrand.premium));
+    assert.equal(texts('RankedIn').length, 0);
+    assert.equal(actions('View result').length, 0);
+    assert.equal(actions('View match').length, 0);
+    await act(async () => filter('Upcoming').props.onPress());
+    assert.equal(texts('Final score').length, 0);
+    assert.equal(texts('Winner').length, 0);
+    assert.equal(texts('Renée Botha').length, 1);
+    assert.equal(texts('Gayle Court 4').length, 1);
+    await act(async () => filter('Results').props.onPress());
+    assert.equal(texts('Final score').length, 3);
+    assert.equal(texts('Renée Botha').length, 0);
+    await act(async () => filter('Division 3').props.onPress());
+    assert.equal(texts('Final score').length, 1);
+    assert.equal(texts('Winner')[0].parent.findAllByType('Text').some(item => item.props.children === 'B'), true);
+    await act(async () => filter('All').props.onPress());
+    await search('RENEE Taylor, court 4');
+    assert.equal(texts('Renée Botha').length, 1);
+    assert.equal(texts('Final score').length, 0);
+    await search('unknown player');
+    assert.equal(texts('No matches found').length, 1);
+    const clear = screen.root.findAllByType('Pressable').find(item => item.props.accessibilityLabel === 'Clear match search');
+    await act(async () => clear.props.onPress());
+    assert.equal(texts('Final score').length, 1);
+    assert.equal(texts('Renée Botha').length, 1);
+    assert.deepEqual(calls.filter(([kind]) => kind === 'draw').map(call => call[3]), ['1', '2', '3']);
+
+    await act(async () => screen.update(React.createElement(EventMatchUpdates, {
+      key: 'linked-result', event, directory: [], mode: 'matches', target: { matchId: '3', source: 'rankedin' }, onView() {},
+    })));
+    assert.equal(texts('Final score').length, 3);
+    assert.equal(texts('Winner')[0].parent.findAllByType('Text').some(item => item.props.children === 'B'), true);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+  }
 });
