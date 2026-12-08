@@ -65,6 +65,7 @@ test('disposable database seeds only a protected paid fixture and preserves all 
         assert.match(result.eventId, /^[1-9][0-9]{8,9}$/);
         const event = Number(result.eventId);
         assert.equal(checkedSql('select count(*) from public.players'), '9');
+        assert.equal(checkedSql("select count(*) from public.players where license_type='full' and paid_registration and id<>42"), '8');
         assert.equal(checkedSql("select count(*) from public.annual_licenses where source='complimentary'"), '8');
         assert.equal(checkedSql('select count(*) from public.tournament_divisions where event_id=' + event + ' and entry_limit=4 and license_required'), '1');
         assert.equal(checkedSql('select count(*) from public.event_play_days where event_id=' + event + ' and courts_count=2'), '1');
