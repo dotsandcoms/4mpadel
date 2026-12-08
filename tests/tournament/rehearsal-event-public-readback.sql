@@ -382,5 +382,6 @@ do $$ begin
     from public_readback_readiness r where r.phase='Player readback'),
     (select r.issues::text from public_readback_readiness r where r.phase='Player readback');
 end $$;
+\ir rehearsal-americano-roster-privacy.sql
 rollback;
 \echo 'Staging Nationals public fixtures, completed results and points readback fixture passed'

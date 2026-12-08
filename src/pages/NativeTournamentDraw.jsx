@@ -15,6 +15,11 @@ import { planningSlotLabel } from '../utils/drawPlanning';
 import '../components/tournament/public-tournament.css';
 
 const emptyData = { ids: '', entries: [], matches: [], sets: [], groups: [], standings: [], profiles: [] };
+function publicProfileId(value) {
+    if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? String(value) : null;
+    return typeof value === 'string' && /^[1-9]\d*$/.test(value) ? value : null;
+}
+
 async function publicRows(table, column, ids, select = '*') {
     const rows = [];
     if (!ids.length) return rows;
@@ -91,15 +96,13 @@ export default function NativeTournamentDraw({ event, preview = false, defaultTa
                     publicRows('draw_matches', 'draw_id', ids),
                     publicRows('draw_groups', 'draw_id', ids), publicRows('draw_standings', 'draw_id', ids),
                 ]);
-                const playerIds = [...new Set(entries.flatMap(entry => [entry.player_one_id, entry.player_two_id]).filter(Boolean))];
-                const names = [...new Set(entries.flatMap(entry => [entry.player_one_name, entry.player_two_name]).filter(Boolean))];
-                const [sets, byId, byName] = await Promise.all([
+                const playerIds = [...new Set(entries.flatMap(entry => [entry.player_one_id, entry.player_two_id]).map(publicProfileId).filter(Boolean))];
+                const [sets, publicProfiles] = await Promise.all([
                     publicRows('draw_match_sets', 'match_id', matches.map(match => match.id)),
-                    playerIds.length ? supabase.from('players').select('id, name, image_url').in('id', playerIds) : { data: [] },
-                    names.length ? supabase.from('players').select('id, name, image_url').in('name', names) : { data: [] },
+                    playerIds.length ? supabase.from('players_public').select('id, image_url').in('id', playerIds) : { data: [] },
                 ]);
                 if (!active) return;
-                setData({ ids: drawIds, entries, matches, sets, groups, standings, profiles: [...(byId.data || []), ...(byName.data || [])] });
+                setData({ ids: drawIds, entries, matches, sets, groups, standings, profiles: publicProfiles.data || [] });
                 setLastUpdated(new Date());
             } catch (failure) {
                 if (active) setDetailError(failure.message || 'Please try again.');
@@ -142,6 +145,14 @@ export default function NativeTournamentDraw({ event, preview = false, defaultTa
     }, []);
 
     const entryById = useMemo(() => new Map([...data.entries, ...rotations.entries].map(entry => [entry.id, entry])), [data.entries, rotations.entries]);
+    const profilesById = useMemo(() => {
+        const profiles = new Map();
+        for (const profile of data.profiles) {
+            const id = publicProfileId(profile.id);
+            if (id) profiles.set(id, profile);
+        }
+        return profiles;
+    }, [data.profiles]);
     const drawById = useMemo(() => new Map(draws.map(draw => [draw.id, draw])), [draws]);
     const matches = useMemo(() => [...data.matches.filter(match => drawById.has(match.draw_id) && !drawById.get(match.draw_id).scoring_rules?.americano).map(match => ({ ...match, division_id: drawById.get(match.draw_id).division_id })), ...rotations.matches], [data.matches, drawById, rotations.matches]);
     const selectedMatches = useMemo(() => matches.filter(match => match.draw_id === selectedDrawId).sort((a, b) => a.round_number - b.round_number || a.bracket_position - b.bracket_position), [matches, selectedDrawId]);
@@ -174,30 +185,37 @@ export default function NativeTournamentDraw({ event, preview = false, defaultTa
     const openMatch = match => changeParams({ tab, draw: match.draw_id, match: match.id });
     const card = (match, showDivision = false, compact = false) => <MatchCard key={match.id} match={match} sets={data.sets} entryById={entryById} sideName={sideName} division={colors.get(match.division_id)} onOpen={openMatch} showDivision={showDivision} compact={compact} />;
 
-    const openPlayer = async player => {
-        const summary = data.profiles.find(profile => profile.id === player.id || profile.name?.trim().toLowerCase() === player.name?.trim().toLowerCase());
-        const id = summary?.id || player.id;
-        if (!id || openingPlayerKey) return;
+    const openPlayer = async id => {
+        if (!profilesById.has(id) || openingPlayerKey) return;
         if (selectedMatch) changeParams({ match: null }, { replace: true });
-        setOpeningPlayerKey(String(id));
+        setOpeningPlayerKey(id);
         try {
             const { data: profile, error: failure } = await supabase.from('players_public').select('id, name, image_url, rankedin_id, rankings, points, skill_rating, sponsors, additional_images, home_club, region, racket_brand, rank_label, category, active_ranking_label, level, bio, age, gender, nationality, win_rate, match_form').eq('id', id).maybeSingle();
             if (failure) throw failure;
-            if (profile) setSelectedPlayer({ ...summary, ...profile });
+            if (profile && publicProfileId(profile.id) === id) setSelectedPlayer(profile);
             else toast.message('No 4M profile found for this player');
         } catch { toast.error('Could not load this player profile. Please try again.'); }
         finally { setOpeningPlayerKey(''); }
     };
-    const renderPlayers = entry => {
+    const renderPlayers = (entry, allowProfileLinks = true) => {
         if (!entry) return <span>To be decided</span>;
         const players = [{ id: entry.player_one_id, name: entry.player_one_name }, { id: entry.player_two_id, name: entry.player_two_name }].filter(player => player.name);
         if (!players.length) return <span>{entry.team_name || 'Team'}</span>;
         return <span className="pt-player-links">{players.map((player, index) => {
-            const profile = data.profiles.find(item => item.id === player.id || item.name?.trim().toLowerCase() === player.name.trim().toLowerCase());
+            const id = allowProfileLinks ? publicProfileId(player.id) : null;
+            const profile = id && profilesById.get(id);
             const content = <><span className="pt-avatar" aria-hidden="true">{player.name.split(/\s+/).slice(0, 2).map(part => part[0]).join('')}{profile?.image_url && <img loading="lazy" src={profile.image_url} alt="" onError={e => { e.currentTarget.style.display = 'none'; }} />}</span><span>{player.name}</span></>;
-            return player.id || profile?.id ? <button key={index} type="button" title={`View ${player.name}'s profile`} disabled={Boolean(openingPlayerKey)} onClick={() => openPlayer(player)}>{content}<ArrowLeft className="pt-profile-arrow" size={13} aria-hidden="true" /></button> : <span key={index}>{content}</span>;
+            return profile ? <button key={index} type="button" title={`View ${player.name}'s profile`} disabled={Boolean(openingPlayerKey)} onClick={() => openPlayer(id)}>{content}<ArrowLeft className="pt-profile-arrow" size={13} aria-hidden="true" /></button> : <span key={index}>{content}</span>;
         })}</span>;
     };
+    // Rotation IDs identify saved participants and pairs only. This response
+    // has no verified public profile IDs for the rotation roster.
+    const renderRotationPlayers = entry => renderPlayers(entry, false);
+    const renderMatchPlayers = selectedMatch?.stage === 'americano' ? renderRotationPlayers : renderPlayers;
+    const hasMatchProfile = selectedMatch && selectedMatch.stage !== 'americano' && [selectedMatch.entry_one_id, selectedMatch.entry_two_id].some(id => {
+        const entry = entryById.get(id);
+        return [entry?.player_one_id, entry?.player_two_id].some(profileId => profilesById.has(publicProfileId(profileId)));
+    });
     const share = async () => {
         const query = tournamentParams(searchParams, { tab, draw: tab === 'order-of-play' && !selectedMatch ? null : selectedDrawId });
         const path = preview ? `/draws-preview/${encodeURIComponent(event.slug || event.id)}` : publicNativeDrawPath(event);
@@ -233,7 +251,7 @@ export default function NativeTournamentDraw({ event, preview = false, defaultTa
                 {tab === 'draws' && (rotation ? <PublicRotation key={selectedDrawId} state={rotation} /> : <><div className="pt-view-heading"><div><h2>{branch?.label || 'Group stage'}</h2><p>{division?.name} · {entries.length} teams · {selectedDraw?.format?.replaceAll('_', ' ')}</p></div></div>{groups.length > 0 && <><GroupTables groups={groups} standings={standings} entryById={entryById} /><details className="pt-result-matches"><summary>Group fixtures</summary><div className="pt-match-grid pt-results-body">{selectedMatches.filter(match => match.group_id).map(match => card(match))}</div></details></>}{branch ? <PublicBracket branch={branch} activeRoundIndex={activeRoundIndex} setActiveRoundIndex={setActiveRoundIndex} card={card} /> : !groups.length && <EmptyView title="The bracket will appear here once available." />}</>)}
                 {tab === 'results' && (rotation ? <PublicRotation key={selectedDrawId} state={rotation} results /> : <PublicResults key={selectedDrawId} draw={selectedDraw} entries={entries} matches={selectedMatches} groups={groups} standings={standings} entryById={entryById} renderPlayers={renderPlayers} card={card} />)}
                 {tab === 'results' && <PublicEventPoints event={event} preview={preview} draws={draws} refreshTick={refreshTick} />}
-                {tab === 'players' && <PublicRoster key={selectedDrawId} entries={entries} renderPlayers={renderPlayers} rotation={rotation} />}
+                {tab === 'players' && <PublicRoster key={selectedDrawId} entries={entries} renderPlayers={rotation ? renderRotationPlayers : renderPlayers} rotation={rotation} />}
             </>}
         </section>
         {!busy && draws.length > 0 && <footer className="pt-page-footer"><span>4M Padel · {preview ? 'Unpublished preview' : 'Updates automatically'}</span><button type="button" onClick={() => setRefreshTick(tick => tick + 1)}><RefreshCw size={13} />Refresh{lastUpdated && <span> · {sastTime(lastUpdated)}</span>}</button></footer>}
@@ -241,8 +259,8 @@ export default function NativeTournamentDraw({ event, preview = false, defaultTa
     {selectedMatch && <DrawActionDialog open title={`${selectedMatch.round_label || 'Match'} · Match ${selectedMatch.bracket_position || '–'}`} onClose={() => changeParams({ match: null }, { replace: true })} wide><div className="pt-match-detail"><div className="pt-detail-meta"><span style={{ color: colors.get(selectedMatch.division_id)?.color }}>{colors.get(selectedMatch.division_id)?.name}</span><span>{matchStatusLabel(selectedMatch)}</span></div><div className="pt-detail-legend"><span>Players</span><span className="pt-score-numbers">{scoreColumns(selectedMatch, data.sets)[0].sets.map((_, index) => <span key={index}>Set {index + 1}</span>)}<strong>{selectedMatch.score_unit === 'points' ? 'Points' : 'Sets'}</strong></span></div><div className="pt-detail-score">{[1, 2].map((slot, index) => {
         const id = selectedMatch[slot === 1 ? 'entry_one_id' : 'entry_two_id'];
         const score = scoreColumns(selectedMatch, data.sets)[index];
-        return <div key={slot} className={id && selectedMatch.winner_entry_id === id ? 'pt-detail-winner' : ''}><div>{entryById.has(id) ? renderPlayers(entryById.get(id)) : sideName(selectedMatch, slot)}{id && selectedMatch.winner_entry_id === id && <span className="pt-winner-label"><Check size={13} />Winner</span>}</div><div className="pt-score-numbers">{score.sets.map((set, i) => <span key={i} title={`Set ${i + 1}`}>{set.games}{set.tiebreak != null && <sup>{set.tiebreak}</sup>}</span>)}<strong title={selectedMatch.score_unit === 'points' ? 'Points' : 'Sets won'}>{score.total ?? '–'}</strong></div></div>;
-    })}</div><p className="pt-detail-schedule">{matchStatusLabel(selectedMatch) === 'Bye' ? 'Automatic advance · No match to be played' : <>{selectedMatch.scheduled_start ? `${playDayLabel(sastDay(selectedMatch.scheduled_start), true)} · ${sastTime(selectedMatch.scheduled_start)} SAST` : 'Time to be confirmed'} · {selectedMatch.court_name || 'Court to be confirmed'}</>}</p>{selectedMatch.result_type === 'retirement' && <p className="pt-table-note">Match ended by retirement. Only recorded set scores are shown.</p>}{finishedMatch(selectedMatch) && selectedMatch.entry_one_id && selectedMatch.entry_two_id && selectedMatch.score_unit !== 'points' && !data.sets.some(set => set.match_id === selectedMatch.id) && <p className="pt-table-note">Detailed set scores were not recorded for this match.</p>}<p className="pt-table-note">Select a player’s name to view their 4M profile.</p></div></DrawActionDialog>}
+        return <div key={slot} className={id && selectedMatch.winner_entry_id === id ? 'pt-detail-winner' : ''}><div>{entryById.has(id) ? renderMatchPlayers(entryById.get(id)) : sideName(selectedMatch, slot)}{id && selectedMatch.winner_entry_id === id && <span className="pt-winner-label"><Check size={13} />Winner</span>}</div><div className="pt-score-numbers">{score.sets.map((set, i) => <span key={i} title={`Set ${i + 1}`}>{set.games}{set.tiebreak != null && <sup>{set.tiebreak}</sup>}</span>)}<strong title={selectedMatch.score_unit === 'points' ? 'Points' : 'Sets won'}>{score.total ?? '–'}</strong></div></div>;
+    })}</div><p className="pt-detail-schedule">{matchStatusLabel(selectedMatch) === 'Bye' ? 'Automatic advance · No match to be played' : <>{selectedMatch.scheduled_start ? `${playDayLabel(sastDay(selectedMatch.scheduled_start), true)} · ${sastTime(selectedMatch.scheduled_start)} SAST` : 'Time to be confirmed'} · {selectedMatch.court_name || 'Court to be confirmed'}</>}</p>{selectedMatch.result_type === 'retirement' && <p className="pt-table-note">Match ended by retirement. Only recorded set scores are shown.</p>}{finishedMatch(selectedMatch) && selectedMatch.entry_one_id && selectedMatch.entry_two_id && selectedMatch.score_unit !== 'points' && !data.sets.some(set => set.match_id === selectedMatch.id) && <p className="pt-table-note">Detailed set scores were not recorded for this match.</p>}{hasMatchProfile && <p className="pt-table-note">Select a player’s name to view their 4M profile.</p>}</div></DrawActionDialog>}
     <AnimatePresence initial={false}>{selectedPlayer && <PlayerModal player={selectedPlayer} onClose={() => setSelectedPlayer(null)} />}</AnimatePresence>
     </main>;
 }
