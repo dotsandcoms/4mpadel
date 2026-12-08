@@ -1,7 +1,7 @@
 .em-workspace {min-width:0;}
 .em-stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:24px 0;}
 .em-stats>button {--em-state-ink:#3d5260;--em-state-bg:#eaf0f3;padding:20px 22px;text-align:left;color:var(--ap-ink);cursor:pointer;border:1px solid var(--ap-line);background:var(--em-state-bg);transition:border-color .15s;}
-.em-stats>button[data-state="all"] {--em-state-ink:#405514;--em-state-bg:#f0f5df;}
+.em-stats>button[data-state="Open events"] {--em-state-ink:#405514;--em-state-bg:#f0f5df;}
 .em-stats>button[data-state="In progress"] {--em-state-ink:var(--ap-positive);--em-state-bg:var(--ap-positive-bg);}
 .em-stats>button[data-state="Upcoming"] {--em-state-ink:var(--ap-info);--em-state-bg:var(--ap-info-bg);}
 .em-stats>button:hover {border-color:var(--ap-line-strong);}
