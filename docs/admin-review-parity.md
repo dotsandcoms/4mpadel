@@ -178,7 +178,7 @@ The approved second release remains on `dpl_3nymTeNwgZMJ7LcTGZzH3oiKxKPF`. Its e
 
 The [dedicated New Admin preview](https://4madmin.vercel.app/admin-preview/events) serves Vercel deployment `dpl_EA38SNiQb1y3Ua76PWpuF575LNMc` from `9504c66ed464dac707a3e92338c04a1b3ddda6be` on `brad/shared-tournament-workflow`. [Repository checks](https://github.com/dotsandcoms/4mpadel/actions/runs/47794767215) passed on that commit. The prior preview deployment was `dpl_5ykoNfuNQXKLRKfYXDM1FPoRAKi7`.
 
-Event organisers and co-admins with a verified assignment can open Messaging after signing in. The release carries forward the weekend's Messaging and Help changes and the deployed SAPA reconciliation workspace. It also includes a responsive Players navigation and exact player licence links. The synthetic browser fixtures cover announcement review, tenant denial and licence reconciliation.
+The release carries forward the weekend's authenticator removal for event Messaging and Help and the deployed SAPA reconciliation workspace. At this deployment, the Messaging inbox still required a matching player profile. The release also includes responsive Players navigation and exact player licence links. The synthetic browser fixtures cover announcement review, tenant denial and licence reconciliation.
 
 The candidate and stable URL served matching entry files across 13 Admin routes, the private draw rehearsal iframe, and the legacy Admin redirect. The JavaScript SHA-256 is `12ba8329644154832fc2c25bb311801bddaff1d3f86a211450e79f5455f23662`, and the stylesheet SHA-256 is `ea226f5b17c82f8277d63b224f4cf6ec917611ab40cbf58c808ec1e3e38b2192`. The compiled sign-in rendered at desktop and phone widths.
 
@@ -219,3 +219,9 @@ The dedicated [Admin preview](https://4madmin.vercel.app/admin-preview/events) m
 Event Manager displays its event index before completion and financial checks finish. It updates totals after each validated batch and leaves earlier batches visible if a later request fails. Opening a native event starts its independent record reads together. Players defers event and payment history until requested and reads licence payment dates for visible players. The complete filtered export still includes payment dates. Delegated Tournament Manager displays the verified assignment list during its refresh and loads fresh details and permissions for the selected event.
 
 Cold Chromium checks against the compiled artifacts reduced compressed JavaScript and CSS from 1,457,152 to 331,009 bytes at sign-in and to 686,578 bytes for a fixture-authenticated Events page. Licences, Calendar, Tournament Manager and Excel assets were deferred until needed. The loading and access-denied screens retained their layout with the workspace assets held back. No hosted event or database records changed.
+
+## Event staff Messaging access correction
+
+The Messaging inbox still used a database check for exactly one matching player profile after the authenticator requirement was removed. Migration `20261208055258_profileless_event_staff_messaging.sql` lets a signed-in admin or organiser use Messaging for events they are authorised to manage. Staff can read event announcements and discussion, accept the Messaging rules, then post using their official event role. Private player conversations retain their profile and consent requirements.
+
+The database fixture uses fictional staff, players and events. The Chromium fixture verifies that a profileless organiser can open a managed event, accept the rules, review an announcement and publish it. It also checks that an unauthorised event stays inaccessible. The shared database rollout needs its own release approval.

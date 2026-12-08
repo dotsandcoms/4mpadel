@@ -233,6 +233,10 @@ jobs:
           PGHOST=127.0.0.1 PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -d fourm_rehearsal_event_awards_test -f tests/tournament/rehearsal-event-awards.sql
           createdb fourm_rehearsal_event_public_readback_test
           PGHOST=127.0.0.1 PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -d fourm_rehearsal_event_public_readback_test -f tests/tournament/rehearsal-event-public-readback.sql
+          createdb fourm_rehearsal_team_league_pools_readback_test
+          PGHOST=127.0.0.1 PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -d fourm_rehearsal_team_league_pools_readback_test -f tests/tournament/rehearsal-team-league-pools-readback.sql
+          createdb fourm_rehearsal_competition_results_test
+          PGHOST=127.0.0.1 PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -d fourm_rehearsal_competition_results_test -f tests/tournament/rehearsal-competition-results-readback.sql
           createdb fourm_reviewed_match_schedule_test
           psql -X -q -d fourm_reviewed_match_schedule_test -f tests/tournament/reviewed-match-schedule.sql
           createdb fourm_native_ranking_award_planner_test
@@ -247,6 +251,10 @@ jobs:
           psql -X -q -d fourm_public_player_completed_matches_test -f tests/publicPlayerCompletedMatches.sql
           createdb fourm_my_calendar_participation_test
           psql -X -q -d fourm_my_calendar_participation_test -f tests/myCalendarParticipation.sql
+      - name: Verify Messaging access and delivery for event staff and players
+        run: |
+          createdb fourm_messaging_test
+          psql -X -q -d fourm_messaging_test -f mobile/tests/messaging.sql
       - name: Verify event migration status, reviewed archive requests and competition handover
         run: |
           createdb fourm_admin_event_migration_sources_test

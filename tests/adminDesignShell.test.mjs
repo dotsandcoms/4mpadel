@@ -20,7 +20,7 @@ const result = data => ({ data, error: null });
 const calls = () => window.fixtureCalls;
 const tenant = () => window.fixtureAccount === 'tenant';
 const paymentFixture = () => window.fixtureAccount === 'platform-payment';
-const platform = () => window.fixtureAccount === 'platform' || paymentFixture();
+const platform = () => ['platform', 'platform-no-birth-date'].includes(window.fixtureAccount) || paymentFixture();
 const dashboardOnly = () => window.fixtureAccount === 'dashboard-only';
 const emailOnly = () => window.fixtureAccount === 'email-only';
 const tenantEmailGrant = () => window.fixtureAccount === 'tenant-email-grant';
@@ -29,6 +29,7 @@ const clubAssignee = () => window.fixtureAccount === 'club-event-assignee';
 const clubFixture = () => clubAssignee() || window.fixtureAccount === 'club-no-assignment';
 const directMessagingManager = () => ['direct-organiser', 'direct-co-admin'].includes(window.fixtureAccount);
 const directMessagingFixture = () => directMessagingManager() || window.fixtureAccount === 'entered-player';
+const messagingRulesAccepted = () => window.fixtureAccount !== 'direct-co-admin' || window.fixtureMessagingRulesAccepted === true;
 const communicationsFixture = () => eventCoAdmin() || clubFixture() || directMessagingFixture();
 const canManageCommunications = () => eventCoAdmin() || clubAssignee() || directMessagingManager();
 const playerFixture = () => window.fixturePlayersRoute === true;
@@ -184,10 +185,16 @@ export const supabase = {
         : { error: { code: '42501', message: 'Event messaging access denied.' } };
     }
     if (name === 'messaging_api') {
-      if (action === 'status') return result({ enabled: true, rulesAccepted: true, groupsEnabled: true, interactive: true });
+      if (action === 'status') return result({ enabled: true, rulesAccepted: messagingRulesAccepted(), groupsEnabled: true,
+        interactive: !directMessagingManager(), eventStaffOnly: directMessagingManager(),
+        needsBirthDate: window.fixtureAccount === 'platform-no-birth-date' });
+      if (action === 'accept_rules' && directMessagingManager() && args.p_data.version === '2026-11-05') {
+        window.fixtureMessagingRulesAccepted = true;
+        return result({});
+      }
       if (action === 'events') return result(directMessagingFixture() ? [{ id: event.id, manager: directMessagingManager() }] : []);
       if (communicationsFixture() && action === 'open_event' && canManageCommunications() && Number(args.p_data.eventId) === event.id) {
-        return result([{ id: 'exact-announcements', kind: 'event_announcements', manager: true, canSend: true }]);
+        return result([{ id: 'exact-announcements', kind: 'event_announcements', manager: true, canSend: messagingRulesAccepted() }]);
       }
       if (directMessagingFixture() && ['read', 'mark_read', 'audience', 'send'].includes(action)) {
         if (!directMessagingManager() || args.p_data.conversationId !== 'exact-announcements') {
@@ -563,6 +570,13 @@ test('direct calendar organisers and co-admins read and send exact-event Messagi
     await page.waitForFunction(() => document.querySelector('#em-message') && window.fixtureCalls.some(call => call[1] === 'messaging_api'
       && call[2]?.p_action === 'audience' && call[2]?.p_data?.conversationId === 'exact-announcements'));
     await page.type('#em-message', message);
+    if (account === 'direct-co-admin') {
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')]
+        .find(button => button.textContent.trim() === 'Review message').disabled), true);
+      await clickText(page, 'button', 'Accept messaging rules');
+      await page.waitForFunction(() => [...document.querySelectorAll('button')]
+        .some(button => button.textContent.trim() === 'Review message' && !button.disabled));
+    }
     await clickText(page, 'button', 'Review message');
     assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[2]?.p_action === 'send')), false);
     await clickText(page, 'button', 'Publish announcement');
@@ -573,6 +587,7 @@ test('direct calendar organisers and co-admins read and send exact-event Messagi
       { conversationId: 'exact-announcements', body: message, divisionIds: null });
     assert.deepEqual(await page.$$eval('.ap-nav-destination', nodes => nodes.map(node => node.textContent.trim())), ['Messaging']);
     assert.doesNotMatch(await page.$eval('[aria-label="Messaging"]', node => node.textContent), /Authenticator|Preview organiser messaging access/i);
+    assert.doesNotMatch(await page.$eval('[aria-label="Messaging"]', node => node.textContent), /Complete your private profile|Player messages/i);
     assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[0] === 'mfa')), false);
     await page.evaluate(() => window.fixtureNavigate('/admin-preview/messaging?event=202'));
     await page.waitForFunction(() => window.fixtureCalls.some(call => call[1] === 'messaging_event_analytics' && call[2]?.p_event === 202));
@@ -583,6 +598,18 @@ test('direct calendar organisers and co-admins read and send exact-event Messagi
     await heading(page, 'Workspace unavailable');
     assert.equal(await page.evaluate(() => window.fixtureCalls.some(call => call[1] === 'help_api')), false);
   }
+});
+
+test('the player birth-date setting does not block the staff event workspace', async t => {
+  const page = await open(t, '/admin-preview/messaging', 'platform-no-birth-date');
+  await page.waitForSelector('section[aria-label="Event selection"]');
+  assert.equal(await page.$('a[href$="/profile"].ap-primary'), null);
+  await clickText(page, '[aria-label="Messaging workspace"] button', 'Player messages');
+  await page.waitForSelector('a[href$="/profile"].ap-primary');
+  assert.match(await page.$eval('[aria-label="Messaging"]', node => node.textContent), /date of birth to use private player messages/i);
+  await clickText(page, '[aria-label="Messaging workspace"] button', 'Event messages');
+  await page.waitForSelector('section[aria-label="Event selection"]');
+  assert.equal(await page.$('a[href$="/profile"].ap-primary'), null);
 });
 
 test('a registered player cannot mount New Admin Messaging from the direct event link', async t => {

@@ -7,7 +7,7 @@ import { useEventMessaging } from './useEventMessaging';
 const button = 'min-h-11 rounded-xl px-4 py-3 text-sm font-semibold border border-white/15 hover:bg-white/10 disabled:opacity-40';
 export default function EventMessaging() {
     const {
-        workspace, setWorkspace, status, error, feedback, busy,
+        workspace, setWorkspace, canUsePlayerMessages, status, error, feedback, busy,
         owner, rpc, eventId, open, load, act, support, eventPanel, loadSupport
     } = useEventMessaging();
     return <section className="em-dashboard space-y-6 text-white" aria-label="Event messaging">
@@ -18,10 +18,11 @@ export default function EventMessaging() {
         {status?.enabled && <>
 
 
-            {status.needsBirthDate && <div className="rounded-2xl border border-white/10 p-5 space-y-3"><h3 className="font-semibold">Complete your private profile</h3><p className="text-sm text-gray-400">Add your date of birth before publishing messages. It stays private and is used for messaging eligibility.</p><a className={`${button} inline-block`} href="/profile">Update my profile</a></div>}
             {!status.rulesAccepted && <div className="rounded-2xl border border-white/10 p-5 space-y-3"><h3 className="font-semibold">Messaging community rules</h3><p className="text-sm text-gray-400">Respect players. Harassment, threats, sexual exploitation, scams, spam and sharing private contact or identity details are prohibited. Event messages are visible to eligible players and authorised organisers. Reports are reviewed by the relevant moderation team.</p><button type="button" className={button} disabled={busy} onClick={() => void act('accept_rules', { version: '2026-11-05' }, 'Messaging rules accepted.')}>Accept messaging rules</button></div>}
-            {status.groupsEnabled && <nav className="em-tabs" aria-label="Messaging workspace"><button type="button" aria-pressed={workspace === 'events'} onClick={() => setWorkspace('events')}>Event messages</button><button type="button" aria-pressed={workspace === 'players'} onClick={() => setWorkspace('players')}>Player messages</button></nav>}
-            {workspace === 'players' && status.groupsEnabled && <PlayerMessaging key={owner.current} rpc={rpc} owner={owner.current} />}
+            {canUsePlayerMessages && <nav className="em-tabs" aria-label="Messaging workspace"><button type="button" aria-pressed={workspace === 'events'} onClick={() => setWorkspace('events')}>Event messages</button><button type="button" aria-pressed={workspace === 'players'} onClick={() => setWorkspace('players')}>Player messages</button></nav>}
+            {workspace === 'players' && (status.needsBirthDate
+                ? <div className="rounded-2xl border border-white/10 p-5 space-y-3"><h3 className="font-semibold">Complete your private profile</h3><p className="text-sm text-gray-400">Add your date of birth to use private player messages.</p><a className={`${button} inline-block`} href="/profile">Update my profile</a></div>
+                : <PlayerMessaging key={owner.current} rpc={rpc} owner={owner.current} />)}
             {workspace === 'events' && <EventMessagingWorkspace {...eventPanel} />}
             {status.supportAllowed && <details className="em-support"><summary>Reported private-message evidence</summary><div className="space-y-4 mt-4">
                 <h3 className="font-semibold">Reported private messages</h3>

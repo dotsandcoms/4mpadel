@@ -35,6 +35,8 @@ grant select,insert,update,delete on public.push_outbox to service_role;
 -- same legacy permission model throughout every tenant-isolation assertion.
 create function public.can_manage_event(bigint) returns boolean language sql stable as $$
   select (auth.email()='staff@test.test' and $1=100) or auth.email() in ('org-a@test.test','org-b@test.test','broad-tab@test.test','assigned@test.test','co-admin@test.test')
+    or exists (select from public.calendar c where c.id=$1 and auth.email() like 'profileless-%@test.test'
+      and (lower(c.organiser_email)=lower(auth.email()) or lower(auth.email())=any(c.event_co_admins)))
 $$;
 create table public.admin_sidebar_permissions(email text,allowed_tabs text[],role text,module_permissions jsonb default '{}');
 insert into public.admin_sidebar_permissions(email,allowed_tabs,role) values('staff@test.test','{}','super_admin');
@@ -482,6 +484,7 @@ select public.messaging_api('preferences','{"allowRequests":false}');
 select pg_temp.login(4);
 select pg_temp.reject($q$select public.messaging_api('request',jsonb_build_object('playerId',21,'body','Opted out','clientId',gen_random_uuid()))$q$,'Messaging is unavailable');
 reset role;
+\ir messaging-event-staff-without-profile.sql
 rollback;
 
 \echo 'Messaging DB: grants, account/session isolation, requests, retries, event history, withdrawal, consent, realtime boundaries and deletion passed.'

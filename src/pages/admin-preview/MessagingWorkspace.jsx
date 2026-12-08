@@ -197,7 +197,7 @@ function SupportEvidence({ state }) {
 
 function Messenger({ actor, initialEventId, canPreviewOrganiserAccess }) {
   const state = useEventMessaging({ initialEventId, initialActorId: actor.id });
-  const { status, workspace, setWorkspace, error, feedback, busy } = state;
+  const { status, workspace, setWorkspace, canUsePlayerMessages, error, feedback, busy } = state;
   const refresh = () => void (workspace === 'events' && status?.enabled && state.eventId ? state.open() : state.load());
   return <section className="ap-communications" aria-label="Messaging">
     <CommunicationHeading eyebrow="Operate" title="Messaging" description="Event announcements, player conversations and group messages." onRefresh={refresh} refreshing={busy} />
@@ -205,15 +205,16 @@ function Messenger({ actor, initialEventId, canPreviewOrganiserAccess }) {
     {!status && !error && <p role="status">Checking messaging access…</p>}
     {status && !status.enabled && <p className="ap-comms-notice">Messaging is awaiting activation.</p>}
     {status?.enabled && <>
-      {status.needsBirthDate && <div className="ap-section ap-comms-panel"><h2>Complete your private profile</h2><p>Add your date of birth to use messaging.</p><div className="ap-comms-actions"><a className="ap-primary" href={`${FOURM_PUBLIC_ORIGIN}/profile`}>Update my profile</a></div></div>}
       {!status.rulesAccepted && <section className="ap-section ap-comms-panel"><h2>Messaging community rules</h2><p>Respect other players. Threats, harassment, exploitation, scams, spam and sharing private contact or identity details are prohibited. Authorised teams review reports.</p>
         <div className="ap-comms-actions"><button className="ap-primary" type="button" disabled={busy} onClick={() => void state.act('accept_rules', { version: '2026-11-05' }, 'Messaging rules accepted.')}>Accept messaging rules</button></div>
       </section>}
-      {status.groupsEnabled && <nav className="ap-record-tabs ap-comms-tab-bar" aria-label="Messaging workspace">
+      {canUsePlayerMessages && <nav className="ap-record-tabs ap-comms-tab-bar" aria-label="Messaging workspace">
         <button type="button" className={workspace === 'events' ? 'is-active' : ''} aria-pressed={workspace === 'events'} onClick={() => setWorkspace('events')}>Event messages</button>
         <button type="button" className={workspace === 'players' ? 'is-active' : ''} aria-pressed={workspace === 'players'} onClick={() => setWorkspace('players')}>Player messages</button>
       </nav>}
-      {workspace === 'players' && status.groupsEnabled && <PlayerMessagesWorkspace rpc={state.rpc} owner={state.owner.current} />}
+      {workspace === 'players' && (status.needsBirthDate
+        ? <div className="ap-section ap-comms-panel"><h2>Complete your private profile</h2><p>Add your date of birth to use private player messages.</p><div className="ap-comms-actions"><a className="ap-primary" href={`${FOURM_PUBLIC_ORIGIN}/profile`}>Update my profile</a></div></div>
+        : <PlayerMessagesWorkspace rpc={state.rpc} owner={state.owner.current} />)}
       {workspace === 'events' && <EventMessages view={state.eventPanel}
         accountPreview={canPreviewOrganiserAccess && <EventMessagingAccessPreview client={supabase} actor={actor} />} />}
       {status.supportAllowed && <SupportEvidence state={state} />}

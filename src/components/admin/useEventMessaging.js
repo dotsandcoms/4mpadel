@@ -21,6 +21,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
     const [targetDivisions, setTargetDivisions] = useState(null), [audience, setAudience] = useState(null), [audienceLoading, setAudienceLoading] = useState(false);
     const [reports, setReports] = useState([]), [entrants, setEntrants] = useState([]), [approval, setApproval] = useState('');
     const eventReady = Boolean(status?.enabled);
+    const canUsePlayerMessages = Boolean(status?.enabled && status.groupsEnabled && !status.eventStaffOnly);
     const version = useRef(0), alive = useRef(true), sending = useRef(false), retry = useRef(null), owner = useRef(initialActorId);
     const conversation = channels.find(c => c.kind === kind);
     // Event selection clears the previous conversation, while account changes
@@ -130,7 +131,11 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         try {
             await rpc(action, { conversationId: conversation?.id, ...payload });
             if (!alive.current || epoch !== version.current) return;
-            setFeedback(success); if (action === 'resolve_report') setReports(rows => rows.filter(row => row.id !== payload.reportId)); if (action === 'support_resolve') setSupport(rows => rows.filter(row => row.id !== payload.reportId)); if (action === 'accept_rules') await load(); else await open();
+            setFeedback(success);
+            if (action === 'resolve_report') setReports(rows => rows.filter(row => row.id !== payload.reportId));
+            if (action === 'support_resolve') setSupport(rows => rows.filter(row => row.id !== payload.reportId));
+            if (action === 'accept_rules') await load();
+            if (alive.current && epoch === version.current) await open();
         } catch (e) { if (alive.current && epoch === version.current) setError(e.message); }
         finally { sending.current = false; if (alive.current) setBusy(false); }
     };
@@ -178,7 +183,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         } catch (e) { if (alive.current && epoch === version.current) setError(e.message); }
     };
     return {
-        workspace, setWorkspace, status, error, feedback, busy,
+        workspace: canUsePlayerMessages ? workspace : 'events', setWorkspace, canUsePlayerMessages, status, error, feedback, busy,
         owner, rpc, eventId, open, load, act, support, eventPanel, loadSupport
     };
 }
