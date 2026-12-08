@@ -244,6 +244,7 @@ begin
         'p_division',division_id,'p_kind','format_and_seeds','p_expected',1,
         'p_payload',jsonb_build_object('configuration',jsonb_build_object('format','group_knockout','groups',2,
             'advancers',1,'ranking_source','active','sets_to_win',2,'seeded_team_count',0,'plate_mode','none',
+            'playoff_mode',case when mode='all' then 'top4' else 'none' end,
             'qualification',jsonb_build_object('mode',mode,'extras',case when mode='best_placed' then 1 else 0 end)),
             'seeds',registrations)));
     with teams as (
@@ -277,7 +278,8 @@ create function test_fixture.ranked_group_schedule(event_id bigint,base integer)
         (test_fixture.draw_object(base+302)::text,test_fixture.booking(2,'09:00','09:45')),
         (s.draw_id||':future:r1-m1',test_fixture.booking(1,'11:00','11:45')),
         (s.draw_id||':future:r1-m2',test_fixture.booking(2,'12:15','13:00')),
-        (s.draw_id||':future:r2-m1',test_fixture.booking(2,'13:30','14:15'))) v(fixture_id,booking))
+        (s.draw_id||':future:r2-m1',test_fixture.booking(2,'13:30','14:15')),
+        (s.draw_id||':future:placement-3-4',test_fixture.booking(3,'14:45','15:30'))) v(fixture_id,booking))
     select jsonb_build_object('p_expected',0,'p_source',source,'p_settings',test_fixture.court_settings(),
         'p_assignments',jsonb_object_agg(fixture_id,booking),
         'p_fixtures',jsonb_agg(jsonb_build_object('id',fixture_id,'draw_id',draw_id) order by fixture_id))
@@ -307,9 +309,13 @@ insert into receipts values ('all-qualifiers',to_jsonb(array[test_fixture.draw_o
     test_fixture.draw_object(2002),test_fixture.draw_object(2004)]));
 insert into receipts values ('best-qualifiers',to_jsonb(array[test_fixture.draw_object(3001),test_fixture.draw_object(3004),test_fixture.draw_object(3002)]));
 insert into receipts values ('all-bracket',jsonb_build_array(
-        test_fixture.advancement_match(8011,1,1,test_fixture.draw_object(2003),test_fixture.draw_object(2002),8013,1),
-        test_fixture.advancement_match(8012,1,2,test_fixture.draw_object(2004),test_fixture.draw_object(2001),8013,2),
-        test_fixture.advancement_match(8013,2,1,null,null)));
+        test_fixture.advancement_match(8011,1,1,test_fixture.draw_object(2003),test_fixture.draw_object(2002),8013,1)
+            ||jsonb_build_object('loser_to_match_id',test_fixture.draw_object(8014),'loser_to_slot',1),
+        test_fixture.advancement_match(8012,1,2,test_fixture.draw_object(2004),test_fixture.draw_object(2001),8013,2)
+            ||jsonb_build_object('loser_to_match_id',test_fixture.draw_object(8014),'loser_to_slot',2),
+        test_fixture.advancement_match(8013,2,1,null,null),
+        jsonb_build_object('id',test_fixture.draw_object(8014),'key','placement-3-4','stage','placement',
+            'round_number',2,'bracket_position',2,'round_code','3_4','round_label','3rd place playoff')));
 insert into receipts values ('best-bracket',jsonb_build_array(
         test_fixture.advancement_match(8021,1,1,test_fixture.draw_object(3001),null,8023,1,test_fixture.draw_object(3001)),
         test_fixture.advancement_match(8022,1,2,test_fixture.draw_object(3002),test_fixture.draw_object(3004),8023,2),
@@ -326,6 +332,8 @@ select test_fixture.expect_state($$select test_fixture.advance(940044,payload) f
 select test_fixture.claims(1,1) as claims \gset
 select test_fixture.expect_state($$select test_fixture.advance(940045,jsonb_set(payload,'{p_ranked_qualifiers,2}',to_jsonb(test_fixture.draw_object(3005))))
     from receipts where label='best-packet'$$,'40001');
+select test_fixture.timetable_error($$select test_fixture.advance(940044,jsonb_set(payload,'{p_matches,0,loser_to_slot}','2'))
+    from receipts where label='all-packet'$$,array['P0001','22023'],'finishing-place route');
 
 -- A lead can replace the automatic best-placed pair only with a fresh eligible
 -- alternative and a reason. Use a savepoint to exercise automatic selection too.
@@ -357,6 +365,7 @@ do $$ begin
     assert (select payload @> '{"eventId":940045,"action":"qualify"}' from receipts where label='best-advanced');
     assert (select status='draft' and published_revision is null and published_assignments='{}' and
         (assignments->test_fixture.draw_object(8011)::text->>'scheduled_start')::timestamptz='2035-01-22T11:00:00+02:00'::timestamptz
+        and assignments->test_fixture.draw_object(8014)::text->>'court_name'='Court 3'
         and not exists(select from jsonb_object_keys(assignments) k where k like '%:future:%')
         from public.tournament_schedules where event_id=940044);
     assert (select count(*)=3 from public.draw_matches where id in(test_fixture.draw_object(8021),test_fixture.draw_object(8022),test_fixture.draw_object(8023)));
@@ -364,13 +373,16 @@ do $$ begin
         from public.draw_matches where id=test_fixture.draw_object(8022));
     assert (select status='walkover' and winner_entry_id=test_fixture.draw_object(3001)
         from public.draw_matches where id=test_fixture.draw_object(8021));
+    assert (select array_agg(m.loser_to_slot order by m.loser_to_slot)=array[1,2]::smallint[]
+        from public.draw_matches m where m.loser_to_match_id=test_fixture.draw_object(8014));
     assert (select to_jsonb(d) from public.draws d where d.event_id=940043)=(select payload from receipts where label='legacy-draw-before-qualification');
 end $$;
 set local role anon;
 select set_config('request.jwt.claims','{"role":"anon"}',true) as claims \gset
 do $$ begin
-    assert (select count(*)=3 and bool_and(status='pending' and scheduled_start is null and scheduled_end is null and court_name is null)
-        from public.draw_matches where id in(test_fixture.draw_object(8011),test_fixture.draw_object(8012),test_fixture.draw_object(8013)));
+    assert (select count(*)=4 and bool_and(status='pending' and scheduled_start is null and scheduled_end is null and court_name is null)
+        from public.draw_matches where id in(test_fixture.draw_object(8011),test_fixture.draw_object(8012),
+            test_fixture.draw_object(8013),test_fixture.draw_object(8014)));
 end $$;
 reset role;
-\echo 'PASS: organiser group qualification, fixed/All/Best-placed modes, private and public court transfers, and legacy API preservation'
+\echo 'PASS: organiser group qualification, fixed/All/Best-placed modes, third-place court transfer, and legacy API preservation'
