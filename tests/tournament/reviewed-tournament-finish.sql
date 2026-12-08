@@ -1,8 +1,11 @@
 \set ON_ERROR_STOP on
 set client_min_messages = warning;
 begin;
+\if :{?fixed_pair_release_compatibility}
+set local test_fixture.allow_tcp = 'yes';
+\endif
 do $$ begin
-  if current_database()<>'fourm_prod_finish_fixture' or inet_server_addr() is not null
+  if current_database()<>'fourm_prod_finish_fixture' or (inet_server_addr() is not null and current_setting('test_fixture.allow_tcp',true) is distinct from 'yes')
     or to_regclass('public.calendar') is not null then
     raise exception 'Use only a fresh Unix-socket local fourm_prod_finish_fixture database';
   end if;
@@ -157,6 +160,9 @@ select test_fixture.claims(5,5) as claims \gset
 select public.tm_finalise(940031,test_fixture.draw_object(201));
 reset role;
 
+\if :{?fixed_pair_release_compatibility}
+\ir ../../supabase/migrations/20260819_native_ranking_foundation.sql
+\endif
 create table test_fixture.baseline(actor integer primary key,snapshot jsonb not null);
 grant select,insert on test_fixture.baseline to authenticated;
 set role authenticated;
@@ -178,11 +184,15 @@ end $$;
 
 alter table auth.users add column email_confirmed_at timestamptz default now();
 alter table public.players add column approved boolean not null default true;
+\if :{?fixed_pair_release_compatibility}
+\i :fixed_pair_predecessors
+\else
 create table public.ranking_points_table(id bigint primary key, round_label text, display_order integer);
 create table public.player_ranking_points(
     id bigint primary key, event_id bigint not null, division_id uuid not null, player_id bigint not null,
     points_table_id bigint, points numeric not null, round_code text, reversal_of bigint
 );
+\endif
 \ir ../../mobile/supabase/migrations/20261116090531_published_event_points_sheet.sql
 update public.calendar set sapa_status = 'Gold' where id = 940031;
 insert into public.calendar(id,event_name,start_date,end_date,venue,is_manual,organisation_id,sapa_status)
@@ -192,13 +202,24 @@ insert into public.tournament_divisions(id,event_id,name,format,is_active,cancel
 values (test_fixture.draw_object(202),940032,'Historical Open','doubles',false,now());
 insert into public.draws(id,event_id,division_id,draw_kind,format,status,completed_at)
 values (test_fixture.draw_object(302),940032,test_fixture.draw_object(202),'main','knockout','completed',now()-interval '1 day');
+\if :{?fixed_pair_release_compatibility}
+\ir fixed-pair-privacy-history.sql
+\endif
 insert into public.tournament_finalisations(division_id,event_id,fingerprint,finalised_by)
 select test_fixture.draw_object(202),940032,public.tm_result_fingerprint(test_fixture.draw_object(202)),test_fixture.actor(5);
 insert into public.players(id,name) values (1122,'Fictional points recipient');
+\if :{?fixed_pair_release_compatibility}
+insert into public.player_ranking_points(event_id,division_id,player_id,points_table_id,points,round_code,event_date)
+  select d.event_id,d.id,1122,p.id,case when d.event_id=940031 then 250 else 100 end,'winner',c.start_date
+  from public.tournament_divisions d join public.calendar c on c.id=d.event_id
+  cross join public.ranking_points_table p join public.ranking_tiers t on t.id=p.tier_id
+  where t.code='gold' and p.round_code='winner' and p.category=1 and d.event_id in (940031,940032);
+\else
 insert into public.ranking_points_table values (10,'Winner',1);
 insert into public.player_ranking_points values
     (1,940031,test_fixture.draw_object(201),1122,10,250,'winner',null),
     (2,940032,test_fixture.draw_object(202),1122,10,100,'winner',null);
+\endif
 
 create temp table baseline_points as select public.get_event_points_sheet(940032) as sheet;
 create temp table baseline_points_api as
@@ -208,6 +229,11 @@ do $$ begin
   assert public.get_event_points_sheet(940031) is null;
 end $$;
 
+\if :{?fixed_pair_release_compatibility}
+\if :privacy_first
+\ir ../../supabase/migrations/20261208152547_native_americano_roster_privacy.sql
+\endif
+\endif
 \ir ../../supabase/migrations/20261208074137_organiser_scoring_access.sql
 \ir ../../supabase/migrations/20261208112435_reviewed_tournament_finish.sql
 
@@ -346,6 +372,15 @@ end $$;
 
 \if :{?direct_organiser_scoring_fixture}
 \i :direct_organiser_scoring_fixture
+\endif
+
+\if :{?fixed_pair_release_compatibility}
+\ir ../../supabase/migrations/20261208123634_reviewed_native_ranking_awards.sql
+\if :privacy_first
+\else
+\ir ../../supabase/migrations/20261208152547_native_americano_roster_privacy.sql
+\endif
+\ir fixed-pair-privacy-compatibility.sql
 \endif
 
 rollback;

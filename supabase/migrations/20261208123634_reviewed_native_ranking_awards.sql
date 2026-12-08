@@ -4,6 +4,8 @@
 do $reviewed_award_release$
 declare
   requirement record;
+  roster_table regclass:=to_regclass('private.americano_saved_rosters');
+  roster_reader regprocedure:=to_regprocedure('private.draw_rules_with_saved_roster(uuid,jsonb)');
   missing text;
 begin
   if to_regclass('private.admin_native_ranking_award_reviews') is not null
@@ -21,7 +23,19 @@ begin
       where p.oid=to_regprocedure(requirement.signature) and p.prorettype=to_regtype(requirement.result)
         and p.prokind='f' and p.provolatile='s' and p.prosecdef and not p.proretset
         and p.proconfig=requirement.config and has_function_privilege(current_user,p.oid,'EXECUTE')
-        and md5(regexp_replace(p.prosrc,'[[:space:]]+','','g'))=requirement.body) then
+        and case when requirement.signature<>'public.tm_result_fingerprint(uuid)' then
+          md5(regexp_replace(p.prosrc,'[[:space:]]+','','g'))=requirement.body
+        when roster_table is null and roster_reader is null then
+          md5(regexp_replace(p.prosrc,'[[:space:]]+','','g'))=requirement.body
+        else
+          md5(regexp_replace(p.prosrc,'[[:space:]]+','','g'))='5fa71a0ba58ccbd1c49500dc2620e683'
+          and roster_table is not null and exists (
+            select from pg_proc r where r.oid=roster_reader and r.prokind='f'
+              and r.prorettype='jsonb'::regtype and not r.proretset and not r.prosecdef and r.provolatile='s'
+              and r.proisstrict and r.proconfig=array['search_path=""']
+              and md5(regexp_replace(r.prosrc,'[[:space:]]+','','g'))='93711b2ccc090d130db27f52cadb57ff'
+          )
+        end) then
       raise exception 'The ranking award release requires the reviewed definition of %',requirement.signature using errcode='55000';
     end if;
   end loop;

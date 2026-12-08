@@ -127,6 +127,10 @@ jobs:
         run: |
           createdb fourm_americano_privacy_test
           node tests/americanoRosterPrivacyDb.mjs
+      - name: Verify both fixed-pair scoring, ranking and Americano privacy migration orders
+        run: |
+          createdb fourm_prod_finish_fixture
+          node tests/fixedPairMigrationOrderDb.mjs
       - name: Verify native checkout reference compatibility
         run: |
           createdb fourm_native_checkout_test

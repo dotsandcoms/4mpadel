@@ -37,7 +37,9 @@ begin
     if not exists(select from pg_proc p where p.oid=to_regprocedure(contract.signature)
       and p.prokind='f' and p.provolatile::text=contract.volatility and p.proconfig=array['search_path=public']
       and p.prosecdef=contract.security_definer
-      and md5(regexp_replace(p.prosrc,'[[:space:]]+','','g'))=contract.digest) then
+      and (md5(regexp_replace(p.prosrc,'[[:space:]]+','','g'))=contract.digest
+        or (contract.signature='public.tm_result_fingerprint(uuid)'
+          and md5(regexp_replace(p.prosrc,'[[:space:]]+','','g'))='8b654a79b98240d9f3896e3e744cc985'))) then
       raise exception 'Unexpected Americano privacy prerequisite: %',contract.signature using errcode='55000';
     end if;
   end loop;

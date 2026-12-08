@@ -579,19 +579,10 @@ notify pgrst,'reload schema';
 do $score_fingerprint_predecessor$
 declare
     predecessor oid:=to_regprocedure('public.tm_result_fingerprint(uuid)');
-begin
-    if not exists (
-        select from pg_proc p where p.oid=predecessor and p.prokind='f'
-            and p.prorettype='text'::regtype and not p.proretset and p.prosecdef and p.provolatile='s'
-            and p.proargnames=array['p_division'] and p.proconfig=array['search_path=public']
-            and md5(regexp_replace(p.prosrc,'[[:space:]]+','','g'))='6dcf3602db8336d9e87170991791f7ff'
-    ) then
-        raise exception 'Review the installed legacy result fingerprint before adding reviewed summary scores'
-            using errcode='55000';
-    end if;
-end;
-$score_fingerprint_predecessor$;
-
+    roster_table regclass:=to_regclass('private.americano_saved_rosters');
+    roster_reader regprocedure:=to_regprocedure('private.draw_rules_with_saved_roster(uuid,jsonb)');
+    digest text;
+    definition constant text:=$definition$
 create or replace function public.tm_result_fingerprint(p_division uuid) returns text
 language sql stable security definer set search_path = public as $fingerprint$
   with history as (
@@ -620,6 +611,31 @@ language sql stable security definer set search_path = public as $fingerprint$
     else history.evidence || jsonb_build_array(summaries.evidence) end)::text)
   from history cross join summaries
 $fingerprint$;
+$definition$;
+begin
+    select md5(regexp_replace(p.prosrc,'[[:space:]]+','','g')) into digest
+    from pg_proc p where p.oid=predecessor and p.prokind='f'
+        and p.prorettype='text'::regtype and not p.proretset and p.prosecdef and p.provolatile='s'
+        and p.proargnames=array['p_division'] and p.proconfig=array['search_path=public'];
+
+    if digest='6dcf3602db8336d9e87170991791f7ff' and roster_table is null and roster_reader is null then
+        execute definition;
+    elsif digest='f76e5623be7b9370e346edafca8f62c9' and roster_table is not null and exists (
+        select from pg_proc p where p.oid=roster_reader and p.prokind='f'
+            and p.prorettype='jsonb'::regtype and not p.proretset and not p.prosecdef and p.provolatile='s'
+            and p.proisstrict and p.proconfig=array['search_path=""']
+            and md5(regexp_replace(p.prosrc,'[[:space:]]+','','g'))='93711b2ccc090d130db27f52cadb57ff'
+    ) then
+        -- Keep the private frozen roster in the hash after adding summary scores.
+        execute replace(definition,$legacy$d.scoring_rules->'americano'$legacy$,
+            $projected$private.draw_rules_with_saved_roster(d.id,d.scoring_rules)->'americano'$projected$);
+    else
+        raise exception 'Review the installed legacy result fingerprint before adding reviewed summary scores'
+            using errcode='55000';
+    end if;
+end;
+$score_fingerprint_predecessor$;
+
 -- Results-only grants from a host confer access only while the exact event
 -- is public and the original organisation and scorer session are current.
 create function private.tm_host_scorer_read_denied(p_event bigint)
