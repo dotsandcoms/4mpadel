@@ -78,3 +78,12 @@ after verifying a fictional saved baseline, then uses the edition to seed the
 next draw and review an opening swap. Historical Americano fingerprints and
 points are checked before and after the tournament scenario. The fixture also
 models the court clock so the reserved handoff can run at any time.
+
+## Isolated fixed-pair browser rehearsal
+
+For the enrolled fictional tournament in 4M Padel Staging, set
+`VITE_ADMIN_REHEARSAL_FIXED_PAIR_EVENT_ID` to that event's ID when building
+the protected Admin with `npm run build:admin-review -- --rehearsal <project-ref>`.
+The organiser's draw and schedule workspace checks both staging gateways
+before enabling saves. If either gateway is missing, the workspace shows
+an error. Other events keep their regular routes.
