@@ -219,6 +219,7 @@ begin
         join private.native_sapa_main_public_players p on p.id=r.player_id
     ), page as (select * from visible order by position limit p_take)
     select jsonb_build_object('category',s.category,'edition',to_char(s.edition,'YYYY-MM-DD'),'revision',s.revision,
+        'publication','reviewed',
         'verifiedAt',to_char(s.published_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
         'sourceCount',(select count(*) from visible),
         'rows',coalesce((select jsonb_agg(jsonb_build_object('playerId',p.player_id::text,'name',p.name,'rank',p.ranking_rank,
