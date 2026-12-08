@@ -12,7 +12,8 @@ const refused = 'Checkout is outside the configured Staging rehearsal.';
 export function stagingCheckoutConfiguration(url: string) {
     const eventId = Deno.env.get('FOURM_PAID_STAGING_EVENT_ID');
     const payerId = Deno.env.get('FOURM_PAID_STAGING_PAYER_ID');
-    const deployedProject = Deno.env.get('DENO_DEPLOYMENT_ID')?.split('_')[0];
+    const deployment = Deno.env.get('DENO_DEPLOYMENT_ID');
+    const deployedProject = deployment?.split('_')[0];
     if (url !== projectUrl) {
         const namedStagingHost = /^https?:\/\/cefmzkwabdqqoagxhekc\.supabase\.co(?=[/:?#]|$)/i.test(url);
         if (eventId !== undefined || payerId !== undefined || deployedProject === project || namedStagingHost) {
@@ -20,11 +21,11 @@ export function stagingCheckoutConfiguration(url: string) {
         }
         return null;
     }
-    if ((deployedProject && deployedProject !== project) || !eventId || !/^[1-9][0-9]{8,9}$/.test(eventId)
-        || Number(eventId) < 800000000 || Number(eventId) >= 1100000000 || !payerId || !uuid.test(payerId)) {
+    if ((deployment !== undefined && deployedProject !== project) || !eventId || !/^[1-9]\d*$/.test(eventId)
+        || !Number.isSafeInteger(Number(eventId)) || !payerId || !uuid.test(payerId)) {
         throw new Error(refused);
     }
-    const secret = Deno.env.get('PAYSTACK_SECRET_KEY_TEST')?.trim();
+    const secret = Deno.env.get('PAYSTACK_SECRET_KEY_TEST');
     if (!secret || !/^sk_test_[A-Za-z0-9]+$/.test(secret)) throw new Error('Staging test payment verification is unavailable.');
     return { eventId, payerId, secret };
 }
@@ -57,7 +58,7 @@ export async function assertStagingCheckoutPayment(
     }
 
     const [eventResult, payerResult, profileResult] = await Promise.all([
-        client.from('calendar').select('slug,is_manual,is_visible,paystack_subaccount_checkout')
+        client.from('calendar').select('slug,is_manual,is_visible,sanction_status,registration_access,allow_payments,payment_method,weekly_payment_policy,is_weekly,is_quick_event,series_id,paystack_subaccount_checkout')
             .eq('id', configuration.eventId).maybeSingle(),
         client.auth.admin.getUserById(configuration.payerId),
         client.from('players').select('email').eq('id', payment.player_id).maybeSingle(),
@@ -70,9 +71,11 @@ export async function assertStagingCheckoutPayment(
     const prefix = `rehearsal-${namespace}-`;
     const fixtureContact = (value: unknown) => typeof value === 'string' && value.startsWith(prefix)
         && /^(00[1-9]|0[1-9][0-9]|1[0-8][0-9]|19[0-6])@example\.test$/.test(value.slice(prefix.length));
-    if (eventResult.error || payerResult.error || profileResult.error || event?.is_manual !== true
-        || event.is_visible !== false || event.paystack_subaccount_checkout === true
-        || !namespace
+    if (eventResult.error || payerResult.error || profileResult.error || !namespace
+        || event?.is_visible !== true || event.is_manual !== true || event.sanction_status !== 'approved'
+        || event.registration_access !== 'code' || event.allow_payments !== true || event.payment_method !== 'platform'
+        || event.weekly_payment_policy === 'allow_reserve' || event.is_weekly || event.is_quick_event || event.series_id
+        || event.paystack_subaccount_checkout === true
         || payer?.id !== configuration.payerId || !payer.email_confirmed_at || !fixtureContact(email)
         || profileResult.data?.email !== email || metadata.registrant_email !== email
         || !Array.isArray(metadata.covers) || !metadata.covers.length

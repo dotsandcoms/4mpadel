@@ -367,7 +367,8 @@ const stagingScope = {
   PAYSTACK_SECRET_KEY_TEST: 'sk_test_FictionalOnly',
 };
 const stageEvent = { id: Number(stagingScope.FOURM_PAID_STAGING_EVENT_ID), slug: 'paid-rehearsal-payment-checkout-2031-05-08',
-  is_manual: true, is_visible: false, paystack_subaccount_checkout: false };
+  is_manual: true, is_visible: true, sanction_status: 'approved', registration_access: 'code',
+  allow_payments: true, payment_method: 'platform', paystack_subaccount_checkout: false };
 const stagePartner = 'rehearsal-payment-checkout-2031-05-08-002@example.test';
 const stageReceipt = { id: 'fictional-payment', reference: namedReference, player_id: 8, event_id: stageEvent.id,
   payment_type: 'event_entry_fee', payment_method: 'paystack', amount: 420, currency: 'ZAR', is_test: true, status: 'processing',
@@ -379,7 +380,7 @@ const stageReceipt = { id: 'fictional-payment', reference: namedReference, playe
 const stageTransaction = { reference: namedReference, amount: 42000, currency: 'ZAR', status: 'success', domain: 'test' };
 
 function buildStagingCallbacks({
-  payment = stageReceipt, actor = stagingPayer, payer = stagingPayer, environment = {}, gateway = stageTransaction,
+  payment = stageReceipt, actor = stagingPayer, payer = stagingPayer, fixtureEvent = stageEvent, environment = {}, gateway = stageTransaction,
   mapping = { app_reference: appToken, gateway_reference: namedReference, event_id: stageEvent.id },
   binding = { ...stageReceipt }, roster = [],
 } = {}) {
@@ -393,7 +394,7 @@ function buildStagingCallbacks({
       calls.push(['table', table, filters, update]);
       if (table === 'payments') return update ? [{ ...payment, status: 'success' }] : payment;
       if (table === 'players') return { email: stagingPayer.email };
-      if (table === 'calendar') return stageEvent;
+      if (table === 'calendar') return fixtureEvent;
       if (table === 'event_registrations') return update ? [{ id: 'fictional-entry' }] : roster;
       assert.fail(`Unexpected table ${table}`);
     }),
@@ -460,6 +461,9 @@ test('Staging never finalizes an unbound payer, payment, roster or provider rece
   const attempts = [
     { actor: { ...stagingPayer, id: attemptId } },
     { payer: { ...stagingPayer, email: stagePartner } },
+    { fixtureEvent: { ...stageEvent, is_visible: false, allow_payments: false, payment_method: 'free' } },
+    { fixtureEvent: { ...stageEvent, registration_access: 'public' } },
+    { fixtureEvent: { ...stageEvent, paystack_subaccount_checkout: true } },
     { mapping: null },
     { mapping: { app_reference: oldToken.replace('40dbeb56', '22222222'), gateway_reference: namedReference, event_id: stageEvent.id } },
     { payment: { ...stageReceipt, event_id: stageEvent.id + 1 } },
@@ -498,7 +502,7 @@ test('Staging callback deployment and test keys fail closed before reaching data
   for (const environment of [
     { SUPABASE_URL: 'https://wrong.example.test' },
     { DENO_DEPLOYMENT_ID: 'wrong_fixture_1' },
-    { FOURM_PAID_STAGING_EVENT_ID: '517' },
+    { FOURM_PAID_STAGING_EVENT_ID: '0' },
     { FOURM_PAID_STAGING_PAYER_ID: undefined },
     { PAYSTACK_SECRET_KEY_TEST: 'sk_live_FictionalWrong' },
   ]) {
