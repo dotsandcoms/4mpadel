@@ -68,14 +68,14 @@ create temp table paid_fixture_cart as
 select jsonb_build_object(
  'source','manual_event','is_test',true,'event_id',f.event_id,'registrant_email',f.payer_email,'staging_payer_auth_id',f.payer_actor,
  'solo_link_updates','[]'::jsonb,'registration_rows',jsonb_agg(jsonb_build_object(
-   'event_id',f.event_id,'division_id',f.division_id,'division','Open','access_grant_id',f.access_grant,
+   'event_id',f.event_id,'division_id',f.division_id,'division','Men Open','access_grant_id',f.access_grant,
    'email',r.email,'full_name',r.name,'partner_email',r.partner_email,'partner_name',r.partner_name,
    'status','registered','payment_status','pending','payment_method','platform','registered_by',f.payer_email) order by r.email),
- 'covers',jsonb_agg(jsonb_build_object('type','entry','event_id',f.event_id,'email',r.email,'division','Open') order by r.email)
+ 'covers',jsonb_agg(jsonb_build_object('type','entry','event_id',f.event_id,'email',r.email,'division','Men Open') order by r.email)
 ) as metadata
 from paid_fixture f cross join lateral (values
- (f.payer_email,'Fictional checkout payer',f.teammate_email,'Fictional checkout teammate'),
- (f.teammate_email,'Fictional checkout teammate',f.payer_email,'Fictional checkout payer')
+ (f.payer_email,'Fictional paid rehearsal player 001',f.teammate_email,'Fictional paid rehearsal player 002'),
+ (f.teammate_email,'Fictional paid rehearsal player 002',f.payer_email,'Fictional paid rehearsal player 001')
 ) r(email,name,partner_email,partner_name)
 group by f.event_id,f.payer_email,f.payer_actor;
 grant select on paid_fixture_cart to authenticated,service_role;
@@ -120,29 +120,29 @@ begin
   select metadata into strict cart from paid_fixture_cart;
   wrong_access:=jsonb_set(cart,'{registration_rows,0,access_grant_id}',to_jsonb(f.other_grant));
   perform pg_temp.expect_checkout_error(format(
-   'select public.prepare_native_checkout_payment(%L,%L,251,%s,210,true,%L::jsonb)',
-   app_ref,provider_ref,f.event_id,wrong_access),'42501','A code grant issued to the teammate');
+   'select public.prepare_native_checkout_payment(%L,%L,%s,%s,210,true,%L::jsonb)',
+   app_ref,provider_ref,f.payer_player,f.event_id,wrong_access),'42501','A code grant issued to the teammate');
 
   reset role;
   select expires_at into strict access_expires_at from public.event_access_grants where id=f.access_grant;
   update public.event_access_grants set expires_at=now()-interval '1 second' where id=f.access_grant;
   set local role service_role;
   perform pg_temp.expect_checkout_error(format(
-   'select public.prepare_native_checkout_payment(%L,%L,251,%s,210,true,%L::jsonb)',
-   app_ref,provider_ref,f.event_id,cart),'42501','An expired code grant at checkout creation');
+   'select public.prepare_native_checkout_payment(%L,%L,%s,%s,210,true,%L::jsonb)',
+   app_ref,provider_ref,f.payer_player,f.event_id,cart),'42501','An expired code grant at checkout creation');
   reset role;
   update public.event_access_grants set expires_at=access_expires_at where id=f.access_grant;
   set local role service_role;
 
   perform pg_temp.expect_checkout_error(format(
-   'select public.prepare_native_checkout_payment(%L,%L,251,%s,209,true,%L::jsonb)',
-   app_ref,provider_ref,f.event_id,cart),'22023','An amount below the server quote');
+   'select public.prepare_native_checkout_payment(%L,%L,%s,%s,209,true,%L::jsonb)',
+   app_ref,provider_ref,f.payer_player,f.event_id,cart),'22023','An amount below the server quote');
   perform pg_temp.expect_checkout_error(format(
-   'select public.prepare_native_checkout_payment(%L,%L,251,%s,210,false,%L::jsonb)',
-   app_ref,provider_ref,f.event_id,cart),'42501','A real-mode payment for the enrolled test event');
+   'select public.prepare_native_checkout_payment(%L,%L,%s,%s,210,false,%L::jsonb)',
+   app_ref,provider_ref,f.payer_player,f.event_id,cart),'42501','A real-mode payment for the enrolled test event');
   perform pg_temp.expect_checkout_error(format(
-   'select public.prepare_native_checkout_payment(%L,%L,251,942001,210,true,%L::jsonb)',
-   app_ref,provider_ref,cart),'42501','A test checkout for an unrelated event');
+   'select public.prepare_native_checkout_payment(%L,%L,%s,942001,210,true,%L::jsonb)',
+   app_ref,provider_ref,f.payer_player,cart),'42501','A test checkout for an unrelated event');
   perform pg_temp.expect_checkout_error(format(
    'select public.finalize_paid_event_checkout(id) from public.payments where reference=%L',
    'fixture-before-paid'),'42501','A legacy captured payment through the rehearsal finalizer');
@@ -155,11 +155,11 @@ begin
   assert not exists(select from private.event_checkout_security_quotes);
   set local role service_role;
 
-  payment:=public.prepare_native_checkout_payment(app_ref,provider_ref,251,f.event_id,210,true,cart);
+  payment:=public.prepare_native_checkout_payment(app_ref,provider_ref,f.payer_player,f.event_id,210,true,cart);
   payment_id:=(payment->>'id')::uuid;
   assert payment->>'reference'=provider_ref and (payment->>'event_id')::bigint=f.event_id;
   assert payment->>'status'='processing' and (payment->>'is_test')::boolean;
-  assert public.prepare_native_checkout_payment(app_ref,retry_ref,251,f.event_id,210,true,cart)=payment;
+  assert public.prepare_native_checkout_payment(app_ref,retry_ref,f.payer_player,f.event_id,210,true,cart)=payment;
   reset role;
   assert (select count(*)=2 and bool_and(h.state='active' and h.expires_at>now()
     and h.payment_id=(payment->>'id')::uuid and h.division_id=f.division_id and h.owner_email=f.payer_email)
@@ -231,6 +231,6 @@ do $$ begin
   assert not exists(select from private.event_checkout_security_quotes q join public.payments p on p.id=q.payment_id where p.event_id=942001);
   perform pg_temp.assert_existing_checkout_rows();
 end $$;
-rollback;
+commit;
 \echo Fake named payment verified two paid registrations with one receipt and no changes to existing records.
 \echo A new ordinary checkout still reserves through the legacy registration path.

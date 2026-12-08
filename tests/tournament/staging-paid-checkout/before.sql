@@ -21,6 +21,10 @@ insert into public.players(id,name,email,approved) values
 -- Same capacity and licence schema as the stock paid registration fixture.
 alter table public.calendar add primary key(id);
 alter table public.tournament_divisions add primary key(id);
+create table public.draws(
+ id uuid primary key default gen_random_uuid(),event_id bigint not null references public.calendar,
+ division_id uuid not null references public.tournament_divisions
+);
 create function private.verified_email_change_context() returns boolean language sql stable as $$select false$$;
 create function public.can_manage_licenses() returns boolean language sql stable security definer set search_path='' as $$
  select private.admin_module('licenses')
@@ -52,6 +56,8 @@ alter table public.calendar drop column allow_payments_after_close;
 create table private.staging_fixed_pair_forward_events(event_id bigint primary key, organisation_id uuid not null);
 revoke all on table private.staging_fixed_pair_forward_events from public,anon,authenticated,service_role;
 alter table auth.users add column email_confirmed_at timestamptz;
+create extension pgcrypto;
+create table public.event_access_settings(event_id bigint primary key references public.calendar,code_hash text,updated_by uuid);
 create table public.event_access_grants(id uuid primary key,event_id bigint,user_id uuid,expires_at timestamptz);
 alter table public.event_access_grants enable row level security;
 revoke all on table public.event_access_grants from public,anon,authenticated,service_role;
@@ -91,15 +97,20 @@ create temp table paid_fixture(
  event_id bigint generated always as (800000000 + ((hashtextextended(slug,0) & 9223372036854775807) % 300000000)) stored,
  division_id uuid not null,
  organiser uuid not null,
+ organiser_actor uuid not null,
+ organiser_email text not null,
  access_grant uuid not null,
  other_grant uuid not null,
  payer_actor uuid not null,
  teammate_actor uuid not null,
  payer_email text not null,
- teammate_email text not null
+ teammate_email text not null,
+ payer_player bigint generated always as (1200000000 + ((hashtextextended(slug,1) & 9223372036854775807) % 150000000) + 1) stored
 );
-insert into paid_fixture(slug,division_id,organiser,access_grant,other_grant,payer_actor,teammate_actor,payer_email,teammate_email) values(
- 'paid-rehearsal-fixture-2031-05-08','60000000-0000-0000-0000-000000000251','20000000-0000-0000-0000-000000000001',
+insert into paid_fixture(slug,division_id,organiser,organiser_actor,organiser_email,access_grant,other_grant,
+ payer_actor,teammate_actor,payer_email,teammate_email) values(
+ 'paid-rehearsal-fixture-2031-05-08','60000000-0000-0000-0000-000000000251','20000000-0000-0000-0000-000000000251',
+ '00000000-0000-0000-0000-000000000259','rehearsal-fixture-2031-05-08-organiser@example.test',
  '70000000-0000-0000-0000-000000000251','70000000-0000-0000-0000-000000000252',
  '00000000-0000-0000-0000-000000000251','00000000-0000-0000-0000-000000000252',
  'rehearsal-fixture-2031-05-08-001@example.test','rehearsal-fixture-2031-05-08-002@example.test'
@@ -107,29 +118,41 @@ insert into paid_fixture(slug,division_id,organiser,access_grant,other_grant,pay
 grant select on paid_fixture to authenticated,service_role;
 insert into auth.users(id,email,email_confirmed_at)
 select payer_actor,payer_email,now() from paid_fixture union all
-select teammate_actor,teammate_email,now() from paid_fixture;
+select teammate_actor,teammate_email,now() from paid_fixture union all
+select organiser_actor,organiser_email,now() from paid_fixture;
 insert into auth.sessions(id,user_id)
 select payer_actor,payer_actor from paid_fixture union all
-select teammate_actor,teammate_actor from paid_fixture;
-insert into public.players(id,name,email,approved,contact_number)
-select 251,'Fictional checkout payer',payer_email,true,'0000000251' from paid_fixture union all
-select 252,'Fictional checkout teammate',teammate_email,true,'0000000252' from paid_fixture;
+select teammate_actor,teammate_actor from paid_fixture union all
+select organiser_actor,organiser_actor from paid_fixture;
+insert into public.organisations(id,slug,name,contact_email,status)
+select organiser,slug||'-host','Fictional paid rehearsal organiser',organiser_email,'approved' from paid_fixture;
+insert into public.organisation_members(organisation_id,user_email,role)
+select organiser,organiser_email,'owner' from paid_fixture;
+insert into public.players(id,name,email,approved,contact_number,gender,points,account_type,license_type,paid_registration)
+select payer_player+player_no-1,'Fictional paid rehearsal player '||lpad(player_no::text,3,'0'),
+ 'rehearsal-'||substr(slug,length('paid-rehearsal-')+1)||'-'||lpad(player_no::text,3,'0')||'@example.test',
+ true,'000000000'||player_no,'male',0,'player','full',true
+from paid_fixture cross join generate_series(1,8) player_no;
 insert into public.calendar(id,slug,event_name,organisation_id,is_manual,is_visible,sanction_status,registration_access,
  payment_method,allow_payments,start_date,end_date,registration_opens_at,registration_closes_at,entry_fee,
- event_status,weekly_payment_policy,is_quick_event,is_weekly)
-select event_id,slug,'Native Paid Staging Fixture',organiser,true,true,'approved','code',
- 'platform',true,current_date+3,current_date+3,now()-interval '1 day',now()+interval '2 days',100,'active','pay_now',false,false from paid_fixture
+ event_status,weekly_payment_policy,is_quick_event,is_weekly,is_league,licences_required,license_required_default)
+select event_id,slug,'Fictional paid tournament rehearsal',organiser,true,true,'approved','code',
+ 'platform',true,date '2031-05-08',date '2031-05-08',now()-interval '1 day',now()+interval '2 days',100,'active','pay_now',
+ false,false,false,true,true from paid_fixture
 union all
-select 942001,'unrelated-local-checkout','Unrelated checkout history',organiser,true,true,'approved','public',
- 'platform',true,current_date+3,current_date+3,now()-interval '1 day',now()+interval '2 days',100,'active','pay_now',false,false from paid_fixture;
+select 942001,'unrelated-local-checkout','Unrelated checkout history','20000000-0000-0000-0000-000000000001',
+ true,true,'approved','public','platform',true,current_date+3,current_date+3,now()-interval '1 day',now()+interval '2 days',100,
+ 'active','pay_now',false,false,false,false,false from paid_fixture;
+insert into public.event_access_settings(event_id,code_hash,updated_by)
+select event_id,crypt('disposable-checkout',gen_salt('bf')),organiser_actor from paid_fixture;
 insert into private.staging_fixed_pair_forward_events
 select event_id,organiser from paid_fixture;
 insert into public.event_access_grants
 select access_grant,event_id,payer_actor,now()+interval '15 minutes' from paid_fixture union all
 select other_grant,event_id,teammate_actor,now()+interval '15 minutes' from paid_fixture;
-insert into public.tournament_divisions(id,event_id,name,entry_fee,entry_limit,license_required,is_active)
-select division_id,event_id,'Open',100,2,false,true from paid_fixture
-union all select '60000000-0000-0000-0000-000000942001'::uuid,942001,'Open',100,10,false,true;
+insert into public.tournament_divisions(id,event_id,name,entry_fee,entry_limit,license_required,is_active,gender,format)
+select division_id,event_id,'Men Open',100,4,true,true,'Men','doubles' from paid_fixture
+union all select '60000000-0000-0000-0000-000000942001'::uuid,942001,'Open',100,10,false,true,'Men','doubles';
 
 -- Seed a future legacy unpaid cart which the original Hold migration would
 -- withdraw, and paid and EFT history in the same unrelated division.

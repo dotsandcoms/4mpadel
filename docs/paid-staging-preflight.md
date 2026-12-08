@@ -38,12 +38,24 @@ node scripts/check-paid-staging-preflight.mjs EVENT_ID SLUG PAYER_AUTH_ID --proj
 
 The preflight verifies Staging through a certificate-checked direct or session-pooler connection and reports boolean catalog evidence. It checks the fixture's access settings, fictional payer, test-only registrations and receipts, approved checkout routines and grants, private tables, and active trigger definitions. An invalid target or failed query exits 1. A completed catalog check exits 2 because the database cannot verify deployed Edge sources, test Paystack credentials or notification routing.
 
-Exercise the real test payment for the exact fictional payer and teammate through the native registration path. Verify the receipt and both player entries before continuing to licence review, draws, courts, scorer access, results, and published points. Keep retries and test entries inside the same fictional event. This setup and preflight send no payments or notifications. The local automated tournament suite separately covers four paid pairs through awards.
+Exercise the real test payment from player 001 for the pair 001 and 002. Verify the receipt and both paid entries before proceeding. Keep retries inside the same fictional event and reconcile them before the handoff. The setup and preflight send no payments or notifications.
+
+## Close registration and prepare public readback
+
+After approval of the isolated Staging run, use the event ID, slug and payer Auth UUID from the setup receipt. Use the same certificate-verified connection.
+
+~~~sh
+node scripts/complete-paid-staging-registration.mjs EVENT_ID SLUG PAYER_AUTH_ID --apply --project cefmzkwabdqqoagxhekc
+~~~
+
+The transaction requires the nominated pair's verified test receipt, both paid entries, and converted checkout holds. It refuses an unsettled payment, active hold, different roster or existing draw. It adds pairs 003/004, 005/006 and 007/008 as complimentary test entries, closes event and division registration, disables late payment, and opens the fixture's public readback scope together. The original payment, paid entries, code settings and grant stay intact. A repeat with the exact completed state returns a receipt without adding rows.
+
+The organiser can then review licences and the four teams, publish the draw and courts, assign a scorer, and finish the tournament. Run the signed-out points check on or after the fictional playing day, once the native draw and official points are published. The local automated tournament suite separately covers four paid pairs through awards.
 
 ## Local validation
 
 ~~~sh
-node --test tests/paidStagingFixture.test.mjs tests/paidStagingFixtureDb.test.mjs tests/paidStagingPreflight.test.mjs
+node --test tests/paidStaging*.test.mjs tests/stagingPaidCheckoutDb.test.mjs
 ~~~
 
 With PostgreSQL server tools on PATH, the test starts a disposable socket-only instance. It verifies the access code and roster, rejection without the isolated setup prerequisites, rejection of unconfirmed payers and fixture replay, and preservation of existing event, player, entry and payment rows.
