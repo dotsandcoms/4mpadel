@@ -3,11 +3,12 @@ import { test } from 'node:test';
 import { checkPaidStagingPreflight } from '../scripts/check-paid-staging-preflight.mjs';
 
 const project = 'cefmzkwabdqqoagxhekc';
-const scope = ['812345678', 'nationals-rehearsal-checkout-2031-05-08', '11111111-1111-4111-8111-111111111111'];
+const scope = ['812345678', 'paid-rehearsal-checkout-2031-05-08', '11111111-1111-4111-8111-111111111111'];
 const args = [...scope, '--project', project];
 const direct = `postgresql://postgres:sample%21only@db.${project}.supabase.co:5432/postgres?sslmode=require`;
 const environment = url => ({ FOURM_REHEARSAL_DATABASE_URL: url, PATH: '/fixture/bin' });
 const fullCatalog = {
+    paymentColumns: true,
     fixtureProtected: true,
     payerConfirmed: true,
     testOnlyRosterAndReceipts: true,
@@ -44,6 +45,7 @@ test('rejects other projects, database options and unscoped fixture inputs befor
         [[...scope, '--project', project, 'extra'], direct],
         [['724', ...args.slice(1)], direct],
         [[args[0], 'real-event', ...args.slice(2)], direct],
+        [[args[0], 'nationals-rehearsal-checkout-2031-05-08', ...args.slice(2)], direct],
         [[...args.slice(0, 2), 'invalid-payer-id', ...args.slice(3)], direct],
         [args, direct.replace(project, other)],
         [args, direct.replace('5432', '6543')],
@@ -57,8 +59,9 @@ test('accepts the staging session pooler with its project-bound username and kee
     const url = `postgresql://postgres.${project}:sample@aws-0-example.pooler.supabase.com:5432/postgres`;
     const report = checkPaidStagingPreflight(args, environment(url), (_cmd, _flags, options) => {
         assert.equal(options.env.PGUSER, `postgres.${project}`);
-        return fixtureResponse({ ...fullCatalog, payerConfirmed: false, legacyWhatsappDormant: false });
+        return fixtureResponse({ ...fullCatalog, paymentColumns: false, payerConfirmed: false, legacyWhatsappDormant: false });
     });
+    assert.equal(report.catalog.paymentColumns, false);
     assert.equal(report.catalog.payerConfirmed, false);
     assert.equal(report.catalog.legacyWhatsappDormant, false);
     assert.equal(report.admission, 'blocked');

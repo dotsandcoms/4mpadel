@@ -2,11 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const stagingProject = 'cefmzkwabdqqoagxhekc';
+export const stagingProject = 'cefmzkwabdqqoagxhekc';
 const preflightSql = fileURLToPath(new URL('./tournament-rehearsal/paid-staging-preflight.sql', import.meta.url));
 const usage = 'Usage: node scripts/check-paid-staging-preflight.mjs EVENT_ID SLUG PAYER_AUTH_ID --project cefmzkwabdqqoagxhekc';
 
-function stagingConnection(databaseUrl, caFile) {
+export function stagingConnection(databaseUrl, caFile) {
     let url;
     let user;
     let password;
@@ -34,7 +34,7 @@ export function checkPaidStagingPreflight(args, env = process.env, postgres = sp
     const [eventId, slug, payerAuthId, option, project] = args;
     if (args.length !== 5 || option !== '--project' || project !== stagingProject
         || !/^[1-9][0-9]{8,9}$/.test(eventId) || Number(eventId) < 800000000 || Number(eventId) >= 1100000000
-        || !/^nationals-rehearsal-[a-z0-9]+(?:-[a-z0-9]+)*-\d{4}-\d{2}-\d{2}$/.test(slug)
+        || !/^paid-rehearsal-[a-z0-9]+(?:-[a-z0-9]+)*-\d{4}-\d{2}-\d{2}$/.test(slug)
         || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(payerAuthId)) throw new Error(usage);
 
     const pg = stagingConnection(env.FOURM_REHEARSAL_DATABASE_URL, env.FOURM_REHEARSAL_CA_FILE);
@@ -53,7 +53,7 @@ export function checkPaidStagingPreflight(args, env = process.env, postgres = sp
     } catch {
         throw new Error('The Staging catalog returned no valid checkout evidence.');
     }
-    const checks = ['fixtureProtected', 'payerConfirmed', 'testOnlyRosterAndReceipts',
+    const checks = ['paymentColumns', 'fixtureProtected', 'payerConfirmed', 'testOnlyRosterAndReceipts',
         'verifiedCheckoutRoutines', 'privateCheckoutTables', 'paymentIntegrityTrigger',
         'legacyWhatsappDormant', 'knownCheckoutTriggerBodies'];
     if (evidence === null || checks.some(check => typeof evidence[check] !== 'boolean')) {
@@ -65,8 +65,8 @@ export function checkPaidStagingPreflight(args, env = process.env, postgres = sp
         catalog: Object.fromEntries(checks.map(check => [check, evidence[check]])),
         admission: 'blocked',
         pending: [
-            'The checked native route rejects the protected, payment-disabled fixture and does not admit its fictional payer.',
-            'Verify deployed checkout and callback source, one-event and one-payer admission, test-only Paystack credentials and isolated notification delivery.',
+            'Verify the deployed checkout and callback revisions, one-event and one-payer configuration, Paystack test credentials and isolated notification delivery.',
+            'Complete a test payment in the native Staging client and verify the resulting entries before admitting a draw.',
         ],
     };
 }

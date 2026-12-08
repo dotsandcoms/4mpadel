@@ -1,9 +1,13 @@
--- Read-only paid checkout evidence for one protected Nationals rehearsal.
+-- Read-only paid checkout evidence for one separate access-code-only paid rehearsal.
 begin isolation level repeatable read read only;
 set local statement_timeout = '8s';
 set local search_path = pg_catalog;
 
-select exists (
+select (select count(*) from pg_attribute where attrelid=to_regclass('public.calendar')
+    and attname in ('payment_method','paystack_subaccount_checkout') and not attisdropped) = 2 as payment_columns
+\gset
+
+select :'payment_columns'::boolean and to_regclass('public.event_access_settings') is not null and exists (
     select 1 from pg_class c where c.oid = to_regclass('private.staging_fixed_pair_forward_events')
       and c.relkind = 'r' and c.relrowsecurity
       and not exists (select 1 from pg_roles r where r.rolname in ('anon','authenticated','service_role')
@@ -14,11 +18,16 @@ select exists (
 select exists (
     select 1 from private.staging_fixed_pair_forward_events f
     join public.calendar c on c.id = f.event_id and c.organisation_id = f.organisation_id
+    join public.event_access_settings a on a.event_id = c.id
+    join public.organisations o on o.id = f.organisation_id
     where f.event_id = :'event_id'::bigint and c.slug = :'event_slug'
       and c.id = 800000000 + ((hashtextextended(c.slug, 0) & 9223372036854775807) % 300000000)
-      and c.is_manual is true and c.is_visible is false and c.allow_payments is false
-      and c.payment_method = 'free' and c.entry_fee = 0 and c.event_status = 'active'
-      and c.sanction_status = 'approved'
+      and c.is_manual is true and c.is_visible is true and c.allow_payments is true
+      and c.payment_method = 'platform' and c.entry_fee > 0 and c.event_status = 'active'
+      and c.sanction_status = 'approved' and c.registration_access = 'code' and length(a.code_hash) > 40
+      and c.paystack_subaccount_checkout is false and c.weekly_payment_policy = 'pay_now'
+      and not c.is_weekly and not c.is_quick_event and not coalesce(c.is_league, false) and c.series_id is null
+      and o.slug = c.slug || '-host' and o.status = 'approved'
 ) as fixture_protected \gset
 \else
 \set fixture_protected false
@@ -26,14 +35,15 @@ select exists (
 
 with input as (
     select :'event_id'::bigint as event_id, :'payer_auth_id'::uuid as payer_auth_id,
-      'rehearsal-' || substr(:'event_slug', length('nationals-rehearsal-') + 1) || '-' as prefix
+      'rehearsal-' || substr(:'event_slug', length('paid-rehearsal-') + 1) || '-' as prefix
 ), payer as (
     select p.id from input i join auth.users u on u.id = i.payer_auth_id
     join public.players p on lower(p.email) = u.email
     where :'fixture_protected'::boolean and u.email_confirmed_at is not null
       and (u.banned_until is null or u.banned_until <= statement_timestamp())
-      and p.approved is true and starts_with(u.email, i.prefix)
-      and substr(u.email, length(i.prefix) + 1) ~ '^(00[1-9]|0[1-9][0-9]|1[0-8][0-9]|19[0-6])@example\.test$'
+      and u.deleted_at is null and u.is_anonymous is not true
+      and p.approved is true and p.contact_number is not null and p.email = u.email
+      and u.email = i.prefix || '001@example.test'
 ), required_routines(signature, body_md5, worker_execute) as (
     -- 20261111043810, 20261119092755, 20261130053942 and 20261130130840.
     values ('public.payment_verification_context(text)', '4819116ea7ac75741bf4953d90c6cee2', true),
@@ -78,19 +88,22 @@ with input as (
       ('public.payments', 'guard_partner_checkout', 'f34b717390f9d0b062e9d2aea38c53db')
 )
 select jsonb_build_object(
+    'paymentColumns', :'payment_columns'::boolean,
     'fixtureProtected', :'fixture_protected'::boolean,
     'payerConfirmed', (select count(*) = 1 from payer),
     'testOnlyRosterAndReceipts', :'fixture_protected'::boolean and (select count(*) = 1 from payer) and not exists (
         select 1 from public.event_registrations r join input i on i.event_id = r.event_id
         where r.is_test is distinct from true or not starts_with(r.email, i.prefix)
-          or r.email is null or r.email !~ '^[a-z0-9-]+@example\.test$'
+          or r.email is null or substr(r.email, length(i.prefix) + 1) !~ '^00[1-8]@example\.test$'
           or (r.partner_email is not null and (not starts_with(r.partner_email, i.prefix)
-            or r.partner_email !~ '^[a-z0-9-]+@example\.test$'))
+            or substr(r.partner_email, length(i.prefix) + 1) !~ '^00[1-8]@example\.test$'))
     ) and not exists (
         select 1 from public.payments p join input i on i.event_id = p.event_id
         where p.is_test is distinct from true or p.metadata->'is_test' is distinct from 'true'::jsonb
           or p.metadata->>'source' is distinct from 'manual_event'
           or p.player_id is distinct from (select min(id) from payer)
+          or p.metadata->>'staging_payer_auth_id' is distinct from i.payer_auth_id::text
+          or p.reference !~ '^MOBILE-[A-Z0-9][A-Z0-9-]{0,35}-[0-9]{23}$'
     ),
     'verifiedCheckoutRoutines', not exists (
         select 1 from required_routines r left join pg_proc p on p.oid = to_regprocedure(r.signature)
