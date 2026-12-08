@@ -14,9 +14,9 @@ The fixture has one Gold doubles division with four team places, two courts, eig
 
 ## Staging prerequisites
 
-The 8 December read-only catalog review of project `cefmzkwabdqqoagxhekc` confirmed the existing code unlock and licence eligibility routines. The project still needs the following before the paid fixture can be prepared.
+The 8 December read-only catalog review of project `cefmzkwabdqqoagxhekc` confirmed the standard Calendar payment-method column, code unlock and licence eligibility routines. The project still needs the following before the paid fixture can be prepared.
 
-- Compatible `calendar.payment_method` and `calendar.paystack_subaccount_checkout` columns, the reviewed checkout routines and private holds, and the isolated tournament enrolment table with its draw and schedule bridge.
+- The `calendar.paystack_subaccount_checkout` column, the reviewed checkout routines and private holds, and the isolated tournament enrolment table with its draw and schedule bridge.
 - The chosen year's licence season, active Gold ranking rules, and the fixture's two dedicated, confirmed Auth accounts from the plan.
 - The staged native checkout, payment confirmation, webhook and notification-isolation revisions. A test device needs a native development client configured for the exact Staging project and a Paystack test account.
 
