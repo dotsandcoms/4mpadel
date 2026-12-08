@@ -3,12 +3,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
-const moduleValue = { exports: {} };
-const code = ts.transpileModule(fs.readFileSync('src/lib/event-draws.ts', 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
-vm.runInNewContext(code, { module: moduleValue, exports: moduleValue.exports, Date, Promise });
-const { rankedinEventId, eventDrawSource, loadEventDrawStatus, eventDrawPath } = moduleValue.exports;
+function load(name, modules = {}) {
+  const mod = { exports: {} };
+  const code = ts.transpileModule(fs.readFileSync(`src/lib/${name}.ts`, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: name => modules[name] || {}, Date, Promise, Intl });
+  return mod.exports;
+}
+const archive = load('rankedin-event-archive');
+const draws = load('event-draws', { './rankedin-event-archive': archive });
+const { rankedinEventId, eventDrawSource, loadEventDrawStatus, eventDrawPath } = draws;
 
 const hybrid = { id: 470, slug: 'sa-nationals-2026-age-groups', is_manual: true, rankedin_id: '75153' };
 const published = [{ Id: 177841, IsPublished: true, ShowDraws: true, TournamentDraws: [{ Id: 644956 }] }];
@@ -81,4 +86,42 @@ test('draw and result links preserve the selected source for hybrid tournaments'
   assert.equal(eventDrawPath(hybrid, 'rankedin'), '/draws/sa-nationals-2026-age-groups');
   assert.equal(eventDrawPath(hybrid, 'rankedin', true), '/results/sa-nationals-2026-age-groups');
   assert.equal(eventDrawPath(hybrid, 'native'), '/native-draws/sa-nationals-2026-age-groups');
+});
+
+
+test('verified mobile draws use exact archive receipts without cache or gateway calls', async () => {
+  const event = { id: 501, rankedin_id: '75153', is_manual: false, event_status: 'completed' };
+  const calls = [];
+  let selected = [{ BaseType: 'Elimination' }];
+  let responseError = null;
+  const client = {
+    rpc(name, args) {
+      calls.push([name, args.p_section, args.p_event, args.p_rankedin_id, args.p_class_id, args.p_stage, args.p_strength]);
+      const payload = { summary: { classes: published, winners: [], hasResults: true }, classes: published, draw: selected }[args.p_section];
+      return { data: { source: 'archive', eventId: event.id, providerId: '75153', section: args.p_section,
+        updatedAt: '2026-11-01T12:00:00Z', payload }, error: responseError };
+    },
+    from() { throw new Error('Unexpected cache read'); },
+    functions: { invoke() { throw new Error('Unexpected provider gateway request'); } },
+  };
+  const data = load('tournament-draw-data', {
+    './supabase': { supabase: client }, './rankedin-event-archive': archive, './event-draws': draws,
+    './tournament-draw': {
+      publishedDrawChoices: rows => rows.map(row => ({ id: row.TournamentDraws[0].Id, classId: String(row.Id), stage: 0, strength: 1 })),
+      rankedinDrawSections: payload => payload,
+    },
+  });
+  assert.equal((await loadEventDrawStatus(client, event)).hasResults, true);
+  const [choice] = await data.fetchTournamentDrawChoices(event, 'rankedin');
+  assert.equal(choice.archived, true);
+  assert.equal((await data.fetchTournamentDraw(event, 'rankedin', choice, [])).sections[0].BaseType, 'Elimination');
+  selected = null;
+  await assert.rejects(data.fetchTournamentDraw(event, 'rankedin', choice, []), /archived division draw is unavailable/);
+  responseError = { code: 'PGRST202' };
+  await assert.rejects(data.fetchTournamentDraw(event, 'rankedin', choice, []), /archived division draw is unavailable/);
+  assert.deepEqual(calls, [
+    ['get_rankedin_event_publication', 'summary', 501, '75153', undefined, undefined, undefined],
+    ['get_rankedin_event_publication', 'classes', 501, '75153', undefined, undefined, undefined],
+    ...Array.from({ length: 3 }, () => ['get_rankedin_event_publication', 'draw', 501, '75153', '177841', 0, 1]),
+  ]);
 });
