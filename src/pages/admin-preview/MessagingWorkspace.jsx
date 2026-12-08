@@ -12,6 +12,13 @@ import { eventContext } from './communicationEvent.js';
 import EventMessagingAccessPreview from './EventMessagingAccessPreview.jsx';
 
 const count = value => Number(value || 0).toLocaleString('en-ZA');
+const pushDeliveryStates = [
+  ['pushFailed', 'failed', 'danger'],
+  ['pushQueued', 'queued', 'warning'],
+  ['pushAccepted', 'accepted by Expo', 'info'],
+  ['pushConfirmed', 'provider confirmed', 'positive'],
+  ['pushSkipped', 'skipped', 'neutral'],
+];
 
 function Audience({ audience, selected, onChange, loading, busy }) {
   const segmented = Array.isArray(selected);
@@ -36,6 +43,13 @@ function Audience({ audience, selected, onChange, loading, busy }) {
 
 function Announcement({ row, pinned, busy, act }) {
   const isPinned = row.id === pinned?.id;
+  const delivery = pushDeliveryStates.filter(([field]) => row[field] != null)
+    .map(([field, label, tone]) => ({ label, tone, total: Number(row[field]) }));
+  const totalShown = delivery.reduce((total, state) => total + state.total, 0);
+  const jobs = row.pushJobs == null ? null : Number(row.pushJobs);
+  if (jobs > totalShown) delivery.push({ label: 'status unavailable', tone: 'neutral', total: jobs - totalShown });
+  const active = delivery.filter(state => state.total > 0);
+  const noActivity = jobs === 0 ? 'No push jobs' : 'Push status unavailable';
   return <article className="ap-comms-announcement">
     <header className="ap-comms-inline-row">
       <div><strong>{row.sender?.name || 'Event team'}</strong><small>{communicationDate(row.createdAt)}{isPinned ? ' · Pinned' : ''}</small></div>
@@ -44,13 +58,18 @@ function Announcement({ row, pinned, busy, act }) {
     <details>
       <summary>{row.body}</summary>
       <p className="ap-comms-subtext">{row.audienceTarget?.all ? 'All registered players' : (row.audienceTarget?.divisions || []).join(', ') || 'Selected divisions'}</p>
-      <p className="ap-comms-subtext">{count(row.pushQueued)} queued · {count(row.pushAccepted)} accepted by Expo · {count(row.pushConfirmed)} provider confirmed · {count(row.pushFailed)} failed · {count(row.pushSkipped)} skipped</p>
-      {!row.pushJobs && <p className="ap-comms-subtext">No separate device job was recorded for this announcement.</p>}
+      {delivery.length > 0 && <p className="ap-comms-subtext">{delivery.map(state => `${count(state.total)} ${state.label}`).join(' · ')}</p>}
+      {jobs === 0 && <p className="ap-comms-subtext">No separate device job was recorded for this announcement.</p>}
       <div className="ap-comms-actions">
         <button type="button" className="ap-secondary" disabled={busy} onClick={() => void act('pin', { messageId: isPinned ? null : row.id }, isPinned ? 'Announcement unpinned.' : 'Announcement pinned.')}>{isPinned ? 'Unpin' : 'Pin announcement'}</button>
         <button type="button" className="ap-secondary" disabled={busy} onClick={() => void act('remove', { messageId: row.id }, 'Message removed.')}>Remove</button>
       </div>
     </details>
+    <div className="ap-comms-delivery-status" role="group" aria-label="Push delivery">
+      <span>Push delivery</span>
+      {active.length ? active.map(state => <span className={`ap-status ap-status--${state.tone}`} key={state.label}>{count(state.total)} {state.label}</span>)
+        : <span className="ap-status ap-status--neutral">{noActivity}</span>}
+    </div>
   </article>;
 }
 
@@ -136,6 +155,7 @@ function EventMessages({ view, accountPreview }) {
         <div><dt>App audience</dt><dd>{count(summary.audience)}</dd></div><div><dt>Announcements</dt><dd>{count(summary.announcements)}</dd></div>
         <div><dt>Marked read</dt><dd>{summary.readAudience ? `${Math.round(summary.read / summary.readAudience * 100)}%` : '—'}</dd></div>
         <div><dt>Open reports</dt><dd>{count(summary.openReports)}</dd></div>
+        {summary.pushIssues > 0 && <div><dt>Push delivery</dt><dd><span className="ap-status ap-status--danger">{count(summary.pushIssues)} failed</span></dd></div>}
       </dl>}
     </section>
     {selected && <>
@@ -152,6 +172,7 @@ function EventMessages({ view, accountPreview }) {
             : <p className="ap-comms-notice">No announcements yet.</p>
             : <CommunicationThread messages={page?.messages} earlier={page?.next ? onEarlier : undefined} busy={busy}
                 onReply={conversation?.canSend ? onReply : undefined} onRemove={message => void onAction('remove', { messageId: message.id }, 'Message removed.')} />}
+          {announcements && analytics?.announcements?.length > 0 && <p className="ap-comms-subtext">Expo acceptance comes before provider confirmation. Reads are recorded separately in the app.</p>}
         </section>
         <EventComposer view={view} conversation={conversation} announcement={announcements} />
       </div>

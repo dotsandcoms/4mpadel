@@ -95,6 +95,7 @@
 .ap-comms-announcement { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--ap-line); background: var(--ap-surface); }
 .ap-comms-announcement details > summary { cursor: pointer; overflow-wrap: anywhere; }
 .ap-comms-announcement .ap-comms-actions { margin-top: 8px; }
+.ap-comms-delivery-status { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; color: var(--ap-muted); font-size: 12px; }
 .ap-comms-player-filters { grid-template-columns: minmax(0,1.4fr) repeat(3,minmax(110px,1fr)); }
 .ap-comms-member-results { max-height: 340px; overflow: auto; }
 .ap-comms-member-results label { display: flex; align-items: center; gap: 10px; min-height: 36px; }

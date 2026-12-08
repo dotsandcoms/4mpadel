@@ -118,7 +118,8 @@ const mockClient = `
       const event = { id: 101, title: 'North Court event', organisation: 'North Court', postingOpen: true };
       if (name === 'messaging_event_directory') return result([event]);
       if (name === 'messaging_event_analytics') return eventId === 101
-        ? result({ event, summary: { audience: 4, announcements: 1 }, announcements: [] })
+        ? result({ event, summary: { audience: 4, announcements: window.deliveryRows?.length || 1, pushIssues: window.deliveryIssues || 0 },
+          announcements: window.deliveryRows || [] })
         : { error: { code: '42501', message: 'Event messaging access denied.' } };
       if (action === 'open_event') return result([{ id: 'fixture-announcements', kind: 'event_announcements', manager: true, canSend: true }]);
       if (action === 'audience') return result({ allCount: 4, selectedCount: 2, divisions: [{ id: 'division-1', name: 'Open mixed', count: 2 }] });
@@ -263,6 +264,62 @@ test('event shortcuts open managed messaging and scope Help to the originating e
     await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Event messaging access denied.'), { polling: 50 });
     assert.equal(await page.evaluate(() => window.messagingCalls.some(call => call.action === 'open_event' && call.data.eventId === 202)), false);
     assert.doesNotMatch(await page.$eval('body', body => body.textContent), /Fictional fixture announcement/);
+  } finally {
+    await page.close();
+  }
+});
+
+test('event announcement history separates push acceptance, confirmation and incomplete receipts before opening details', async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.setViewport({ width: 390, height: 844 });
+    await page.setContent('<div id="root"></div>');
+    await page.evaluate(() => {
+      const sender = { name: 'Fictional organiser' };
+      const createdAt = '2026-11-16T07:10:00Z';
+      window.deliveryRows = [
+        { id: 'mixed', body: 'Court change', sender, createdAt, audience: 12, read: 3, pushJobs: 15,
+          pushFailed: 1, pushQueued: 2, pushAccepted: 3, pushConfirmed: 4, pushSkipped: 5 },
+        { id: 'none', body: 'Welcome', sender, createdAt, pushJobs: 0 },
+        { id: 'partial', body: 'Gate information', sender, createdAt, pushJobs: 2, pushAccepted: 1 },
+        { id: 'missing', body: 'Old notice', sender, createdAt },
+      ];
+      window.deliveryIssues = 1;
+    });
+    await page.addScriptTag({ path: bundle });
+    await page.addStyleTag({ path: bundle.replace(/\.js$/, '.css') });
+    await click(page, 'Open authorised event');
+    await page.waitForSelector('.ap-comms-announcement');
+    const visible = () => page.$$eval('.ap-comms-delivery-status', nodes => nodes.map(node => [...node.querySelectorAll('.ap-status')].map(badge => badge.innerText)));
+    assert.deepEqual(await visible(), [
+      ['1 failed', '2 queued', '3 accepted by Expo', '4 provider confirmed', '5 skipped'],
+      ['No push jobs'],
+      ['1 accepted by Expo', '1 status unavailable'],
+      ['Push status unavailable'],
+    ]);
+    assert.equal(await page.$$eval('.ap-comms-announcement details[open]', nodes => nodes.length), 0);
+    assert.match(await page.$eval('.ap-comms-announcement header', node => node.innerText), /3 read · 12 eligible/);
+    assert.match(await page.$eval('[aria-label="Event selection"] dl', node => node.innerText), /Push delivery\s+1 failed/);
+    assert.equal(await page.$$eval('.ap-comms-delivery-status', nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1)), true);
+    assert.match(await page.$eval('[aria-label="Event message activity"]', node => node.innerText), /Expo acceptance comes before provider confirmation/);
+
+    await page.$eval('.ap-comms-announcement summary', summary => summary.click());
+    assert.match(await page.$eval('.ap-comms-announcement details[open]', node => node.innerText), /3 accepted by Expo · 4 provider confirmed/);
+    assert.equal(await page.$$eval('.ap-comms-announcement details[open]', nodes => nodes.length), 1);
+
+    await page.evaluate(() => {
+      Object.assign(window.deliveryRows[0], { pushAccepted: 2, pushConfirmed: 5 });
+    });
+    await click(page, 'Refresh messages');
+    await page.waitForFunction(() => document.querySelector('.ap-comms-delivery-status')?.textContent.includes('5 provider confirmed'), { polling: 50 });
+    assert.deepEqual((await visible())[0], ['1 failed', '2 queued', '2 accepted by Expo', '5 provider confirmed', '5 skipped']);
+
+    await click(page, 'Open other event');
+    await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Event messaging access denied.'), { polling: 50 });
+    assert.equal(await page.$('.ap-comms-delivery-status'), null);
+    assert.equal(await page.evaluate(() => window.messagingCalls.some(call => ['send', 'pin', 'remove'].includes(call.action)
+      || (call.action === 'open_event' && call.data.eventId === 202))), false);
   } finally {
     await page.close();
   }
