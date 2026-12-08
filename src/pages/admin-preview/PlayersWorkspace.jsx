@@ -8,7 +8,7 @@ import { supabase } from '../../supabaseClient';
 import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
 import { findPaymentForRegistration, getRegistrationEntryFeePaid, normalizePaymentMetadata, resolveRegistrationPaymentMethod, resolveRegistrationPayer } from '../../utils/paymentRegistrationMatch';
 import { resolveRegistrationLicenseDisplay } from '../../utils/registrationLicense';
-import { PAGE_SIZE, dateLabel, directoryLicense, distribution, filterPlayers, isPublicPlayer, loadDirectory, loadPlayerConnections, moneyLabel, playerStats, textValue } from './playersData';
+import { PAGE_SIZE, dateLabel, directoryLicense, distribution, filterPlayers, isPublicPlayer, loadDirectory, loadMembershipPaymentDates, loadPlayerConnections, moneyLabel, playerStats, textValue } from './playersData';
 import './PlayersWorkspace.css';
 import PlayerProfileEditDialog from './PlayerProfileEditDialog';
 import PlayerAccountDialog from './PlayerAccountDialog';
@@ -18,6 +18,7 @@ const paymentTone = status => ({ paid: 'positive', success: 'positive', pending:
 const fullTone = kind => ({ full: 'positive', temp: 'info', active: 'violet', none: 'danger' }[kind] || 'neutral');
 const eventUrl = id => `/admin-preview/event?event=${encodeURIComponent(id)}`;
 const normalEmail = email => String(email || '').trim().toLowerCase();
+const emptyPlayers = [];
 
 function Avatar({ player, large = false }) {
   const [failed, setFailed] = useState(false);
@@ -78,29 +79,41 @@ function Distribution({ title, values, total, onPick, tone = 'payment' }) {
   </details>;
 }
 
-function PlayerDrawer({ player, events, onClose, onAction, canEditProfile, canManageAccounts, canManageLicences, onPlayer, client, initialTab }) {
+const usesPlayerConnections = tab => tab === 'Events & teams' || tab === 'Payments';
+
+function PlayerDrawer({ player, onClose, onAction, canEditProfile, canManageAccounts, canManageLicences, onPlayer, client, initialTab }) {
   const [tab, setTab] = useState(initialTab || 'Profile');
+  const [loadConnections, setLoadConnections] = useState(() => usesPlayerConnections(initialTab));
   const [retry, setRetry] = useState(0);
-  const [connections, setConnections] = useState(null);
-  const [error, setError] = useState('');
+  const [linked, setLinked] = useState(null);
+  const current = linked?.player === player && linked.client === client && linked.retry === retry ? linked : null;
+  const { connections, error } = current || {};
   useEffect(() => {
+    if (!loadConnections) return;
     const controller = new AbortController();
-    loadPlayerConnections(client, player, controller.signal).then(result => { if (!controller.signal.aborted) setConnections(result); }).catch(err => { if (!controller.signal.aborted) setError(err.message || 'Unable to read linked records'); });
+    const publish = result => {
+      if (!controller.signal.aborted) setLinked({ player, client, retry, ...result });
+    };
+    loadPlayerConnections(client, player, controller.signal).then(connections => publish({ connections }))
+      .catch(err => publish({ error: err.message || 'Unable to read linked records' }));
     return () => controller.abort();
-  }, [player, retry, client]);
+  }, [loadConnections, player, retry, client]);
   const accountActions = [...(canEditProfile ? ['Edit profile'] : []), ...(canManageAccounts ? ['Send login invite', 'Reset password', 'Preview player account', 'Delete player'] : [])];
   const licence = directoryLicense(player);
   const selectedPayments = connections ? [...new Map([...connections.ownPayments, ...connections.registrations.map(r => findPaymentForRegistration(connections.payments, r)).filter(Boolean)].map(p => [p.id, p])).values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))) : [];
   const ledgerPayments = selectedPayments.map(p => ({ ...p, metadata: normalizePaymentMetadata(p.metadata) }));
-  const eventName = id => [...(connections?.events || []), ...events].find(e => String(e.id) === String(id))?.event_name || `Event ${id}`;
+  const eventName = id => connections?.events.find(e => String(e.id) === String(id))?.event_name || `Event ${id}`;
   return <Dialog title="Player record" drawer onClose={onClose}>
     <div className="pp-profile-heading"><Avatar player={player} large /><div><h3>{player.name || 'Unnamed player'}</h3><p>{player.rank_label || 'Rank not recorded'} · {player.points == null ? 'Points not recorded' : `${Number(player.points).toLocaleString()} points`}</p><Badge tone={licence.tone}>{licence.label}</Badge> <Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Publicly visible' : 'Hidden profile'}</Badge></div></div>
-    <nav className="pp-tabs" aria-label="Player record sections">{['Profile', 'Events & teams', ...(canManageLicences ? ['Licences'] : []), 'Payments', 'Manage'].map(item => <button key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => setTab(item)}>{item}</button>)}</nav>
+    <nav className="pp-tabs" aria-label="Player record sections">{['Profile', 'Events & teams', ...(canManageLicences ? ['Licences'] : []), 'Payments', 'Manage'].map(item => <button key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => {
+      setTab(item);
+      if (usesPlayerConnections(item)) setLoadConnections(true);
+    }}>{item}</button>)}</nav>
     <div className="pp-drawer-body">
       {tab === 'Profile' && <><section><h3>Contact & identity</h3><Facts entries={[["Player ID", player.id], ['Email', player.email], ['Phone', player.contact_number], ['Account type', player.account_type], ['Registered', dateLabel(player.created_at)], ['Last login', dateLabel(player.last_login)]]} /></section><section><h3>On court</h3><Facts entries={[["Club", player.home_club], ['Club ID', player.club_id], ['Region', player.region], ['Category', player.category], ['Gender', player.gender], ['Age group', player.age_group], ['Nationality', player.nationality], ['Level', player.level], ['Rank', player.rank_label], ['Points', player.points], ['Win rate', player.win_rate], ['RankedIn ID', player.rankedin_id], ['Playing hand', ({ right: 'Right-handed', left: 'Left-handed' })[player.playing_hand]], ['Court side', ({ left: 'Left', right: 'Right', either: 'Either' })[player.court_side]], ['Racket brand', player.racket_brand], ['Sponsors', player.sponsors]]} /></section><section><h3>About</h3><p className="pp-prose">{textValue(player.bio, 'No biography recorded.')}</p></section><div className="pp-notice">Public visibility follows the existing admin: approved, paid registration and a full licence are all required.</div></>}
-      {['Events & teams', 'Payments'].includes(tab) && !connections && !error && <p role="status">Reading linked registrations and payments…</p>}
-      {error && <div role="alert" className="pp-notice">{error}<button className="ap-secondary" onClick={() => { setError(''); setRetry(r => r + 1); }}>Retry</button></div>}
-      {tab !== 'Profile' && connections?.warnings.map(w => <div role="status" className="pp-notice" key={w}>{w}</div>)}
+      {usesPlayerConnections(tab) && !connections && !error && <p role="status">Reading linked registrations and payments…</p>}
+      {usesPlayerConnections(tab) && error && <div role="alert" className="pp-notice">{error}<button className="ap-secondary" onClick={() => setRetry(r => r + 1)}>Retry</button></div>}
+      {usesPlayerConnections(tab) && connections?.warnings.map(w => <div role="status" className="pp-notice" key={w}>{w}</div>)}
       {tab === 'Events & teams' && connections && <>{connections.registrations.length === 0 && <p>No matching registrations returned for this profile’s email.</p>}{connections.registrations.map(reg => {
         const partner = connections.partners.find(p => normalEmail(p.email) === normalEmail(reg.partner_email));
         const partnerReg = connections.teamRegistrations.find(r => normalEmail(r.email) === normalEmail(reg.partner_email) && String(r.event_id) === String(reg.event_id) && r.division === reg.division && r.status !== 'withdrawn');
@@ -136,37 +149,64 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
   const [action, setAction] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState('');
+  const [membership, setMembership] = useState(null);
+  const directoryRequest = useRef(null);
   const sessionId = session?.user?.id;
   useEffect(() => { setAction(null); }, [sessionId, scopeId, client]);
   useEffect(() => {
-    if (!sessionId) { setData(null); setNotice(''); return; }
+    setData(null); setNotice(''); setError(''); setExporting(false);
+    if (!sessionId) return;
     const controller = new AbortController();
+    directoryRequest.current = controller;
+    setLoading(true);
     loadDirectory(client, controller.signal).then(result => { if (!controller.signal.aborted) { setData(result); setError(''); setLoading(false); } }).catch(err => { if (!controller.signal.aborted) { setError(err.message || 'Unable to load players'); setLoading(false); } });
     return () => controller.abort();
-  }, [sessionId, refresh, client]);
+  }, [sessionId, scopeId, refresh, client]);
   const update = (values, replace = false) => setParams(current => { const next = new URLSearchParams(current); Object.entries(values).forEach(([key, value]) => value ? next.set(key, value) : next.delete(key)); return next; }, { replace });
   const view = ['dashboard', 'directory', 'licences'].includes(params.get('view')) ? params.get('view') : 'dashboard';
-  const filters = Object.fromEntries(['q', 'licence', 'visibility', 'region', 'category', 'sort'].map(key => [key, params.get(key) || '']));
-  const players = data?.players || [];
-  const filtered = filterPlayers(players, filters);
+  const filters = useMemo(() => Object.fromEntries(['q', 'licence', 'visibility', 'region', 'category', 'sort'].map(key => [key, params.get(key) || ''])), [params]);
+  const players = data?.players || emptyPlayers;
+  const filtered = useMemo(() => filterPlayers(players, filters), [players, filters]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const page = Math.min(pageCount, Math.max(1, Math.floor(Number(params.get('p'))) || 1));
-  const currentRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const stats = playerStats(players);
+  const recentlyRegistered = useMemo(() => filterPlayers(players, {}).slice(0, 6), [players]);
+  const currentRows = view === 'dashboard' ? recentlyRegistered
+    : view === 'directory' ? filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : [];
+  const stats = useMemo(() => playerStats(players), [players]);
   const selected = players.find(p => String(p.id) === params.get('player'));
-  const latestPayment = useMemo(() => { const map = new Map(); for (const p of data?.membershipPayments || []) if (!map.has(p.player_id) || map.get(p.player_id) < p.created_at) map.set(p.player_id, p.created_at); return map; }, [data]);
+  const visiblePlayersKey = JSON.stringify(currentRows.map(player => String(player.id)).sort());
+  const membershipResult = membership?.key === visiblePlayersKey && membership.directory === data
+    && membership.request === directoryRequest.current && !membership.request.signal.aborted ? membership : null;
+  useEffect(() => {
+    const ids = JSON.parse(visiblePlayersKey);
+    const request = directoryRequest.current;
+    if (!data || !request || request.signal.aborted || !ids.length) return;
+    const controller = new AbortController();
+    const publish = result => {
+      if (!controller.signal.aborted && !request.signal.aborted) setMembership({ directory: data, key: visiblePlayersKey, request, ...result });
+    };
+    loadMembershipPaymentDates(client, ids, controller.signal).then(dates => publish({ dates }))
+      .catch(() => publish({ unavailable: true }));
+    return () => controller.abort();
+  }, [data, visiblePlayersKey, client]);
   const filter = values => update({ ...values, p: '', view: 'directory' });
-  const reload = () => { setLoading(true); setRefresh(r => r + 1); };
+  const reload = () => { directoryRequest.current?.abort(); setLoading(true); setRefresh(r => r + 1); };
   async function exportPlayers() {
+    const { signal } = directoryRequest.current || {};
+    if (!signal || signal.aborted) return;
     const exportRows = view === 'licences' ? players : filtered;
     setExporting(true); setNotice('');
     try {
-      const { default: ExcelJS } = await import('exceljs');
+      const [paymentDates, { default: ExcelJS }] = await Promise.all([
+        loadMembershipPaymentDates(client, exportRows.length === players.length ? null : exportRows.map(player => player.id), signal),
+        import('exceljs'),
+      ]);
+      if (signal.aborted) return;
       const book = new ExcelJS.Workbook();
       const sheet = book.addWorksheet('Players');
       const fields = ['id', 'name', 'email', 'contact_number', 'region', 'home_club', 'category', 'gender', 'age_group', 'nationality', 'rankedin_id', 'points', 'rank_label', 'win_rate', 'license_type', 'paid_registration', 'approved', 'created_at', 'last_login', 'racket_brand'];
       sheet.addRow([...fields.map(f => f.replaceAll('_', ' ')), 'Public visibility', 'Full licence paid at']);
-      exportRows.forEach(p => sheet.addRow([...fields.map(f => textValue(p[f], '')), isPublicPlayer(p) ? 'Visible' : 'Hidden', dateLabel(latestPayment.get(p.id))]));
+      exportRows.forEach(p => sheet.addRow([...fields.map(f => textValue(p[f], '')), isPublicPlayer(p) ? 'Visible' : 'Hidden', dateLabel(paymentDates.get(String(p.id)))]));
       sheet.getRow(1).font = { bold: true };
       sheet.views = [{ state: 'frozen', ySplit: 1 }];
       sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: fields.length + 2 } };
@@ -175,10 +215,13 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
       licences.addRow(['Player ID', 'Name', 'Event ID', 'Event', 'Event date', 'Recorded']);
       exportRows.forEach(p => (p.temporary_licenses || []).forEach(l => licences.addRow([String(p.id), p.name, l.event_id, l.event_name, l.event_date, l.created_at])));
       licences.columns.forEach(col => { col.width = 24; });
-      const url = URL.createObjectURL(new Blob([await book.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const buffer = await book.xlsx.writeBuffer();
+      if (signal.aborted) return;
+      const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       const a = document.createElement('a'); a.href = url; a.download = `4M-players-${new Date().toISOString().slice(0, 10)}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
       setNotice(`Exported ${exportRows.length.toLocaleString()} players and their temporary licences. No database changes.`);
-    } catch { setNotice('Export failed. Please try again.'); } finally { setExporting(false); }
+    } catch { if (!signal.aborted) setNotice('Export failed. Please try again.'); }
+    finally { if (!signal.aborted) setExporting(false); }
   }
   return <div className="pp-workspace"><header className="pp-heading"><div><p className="ap-eyebrow">Network / Players</p><h1>Players</h1><p>Membership, profiles and the events that connect them.</p></div><div className="pp-actions"><button className="ap-secondary" disabled={!data || loading || exporting} onClick={exportPlayers}><Download size={16} />{exporting ? 'Exporting…' : 'Export Excel'}</button>{canManageAccounts && <button className="ap-primary" disabled={!sessionId} onClick={() => setAction({ name: 'Add player' })}>Add player</button>}</div></header>
 
@@ -191,19 +234,20 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
     {!sessionId ? <section className="ap-section pp-gate"><LockKeyhole size={32} /><h2>Sign in to read the full Players module</h2><p>Private profiles, licences and payments use your existing admin permissions. This preview does not replace protected records with sample data.</p><a href="/admin" target="_blank" rel="noreferrer" className="ap-primary">Open local admin sign-in <ExternalLink size={16} /></a><p>After signing in, return here. The module loads automatically.</p></section> : loading ? <section className="ap-section"><RecordLoading label="Loading player records…" detail="Reading accessible profiles and linked licence records. The directory will appear when loading is complete."/></section> : error ? <section className="ap-section pp-gate" role="alert"><h2>Players could not be loaded</h2><p>{error}</p><button className="ap-primary" onClick={reload}>Try again</button></section> : <>
       <div className="pp-load-status"><span>{players.length.toLocaleString()} accessible profiles · {dateLabel(new Date())}</span><button className="ap-text-button" onClick={reload}><RefreshCw size={14} />Refresh players</button></div>
       {data?.warnings.map(w => <div className="pp-notice" key={w}>{w}</div>)}
+      {membershipResult?.unavailable && <div className="pp-notice" role="status">Licence payment dates could not be read.</div>}
       {notice && <div className="pp-notice" role="status">{notice}</div>}
       {view !== 'directory' && <div className="pp-stat-grid">{[['All players', stats.total, '', 'neutral'], ['Full licences', stats.full, 'full', 'payment'], ['Temporary licences', stats.temporary, 'temporary', 'info'], ['Unpaid / no licence', stats.unpaid, 'unpaid', 'warning']].map(([label, value, licence, tone]) => <button className={`pp-stat pp-stat--${tone}`} key={label} onClick={() => filter({ licence, visibility: '', q: '', region: '', category: '' })}><span>{label}<ArrowRight size={16} /></span><strong><AnimatedCount value={value} /></strong><small>View matching players</small></button>)}</div>}
       {view === 'dashboard' && <><div className="pp-dashboard-grid"><Distribution title="Players by region" values={distribution(players, 'region')} total={players.length} onPick={region => filter({ region: region === 'Unassigned' ? '__unassigned' : region })} /><Distribution title="Playing categories" values={distribution(players, 'category')} total={players.length} onPick={category => filter({ category: category === 'Unassigned' ? '__unassigned' : category })} tone="info" /><Distribution title="Gender" values={distribution(players, 'gender')} total={players.length} tone="info" /><Distribution title="New profiles by month" values={distribution(players.filter(p => p.created_at), 'created_at').reduce((acc, [date, count]) => { const month = date.slice(0, 7); const found = acc.find(a => a[0] === month); if (found) found[1] += count; else acc.push([month, count]); return acc; }, []).sort((a, b) => b[0].localeCompare(a[0]))} total={players.length} /></div><div className="pp-section-title"><h2>Recently registered</h2><button className="ap-text-button" onClick={() => update({ view: 'directory' })}>All players <ArrowRight size={16} /></button></div></>}
       {view === 'licences' && <section className="ap-section"><h2>Licences have moved to the register</h2><p>View annual coverage, purchase dates, temporary event licences and full change history in the dedicated module.</p><Link className="ap-primary" to="/admin-preview/licenses">Open licence register <ArrowRight size={16}/></Link></section>}
       {view === 'directory' && <div className="pp-filters"><label className="pp-search"><Search size={17} /><span className="ap-visually-hidden">Search players</span><input placeholder="Name, email, phone, club or player ID…" value={filters.q} onChange={e => update({ q: e.target.value, p: '' }, true)} /></label><label>Licence<SearchableDropdown value={filters.licence} onChange={e => update({ licence: e.target.value, p: '' })}><option value="">All licences</option><option value="full">Full</option><option value="temporary">Temporary</option><option value="unpaid">Unpaid / none</option><option value="unknown">Needs checking</option></SearchableDropdown></label><label>Visibility<SearchableDropdown value={filters.visibility} onChange={e => update({ visibility: e.target.value, p: '' })}><option value="">All profiles</option><option value="visible">Visible</option><option value="hidden">Hidden</option></SearchableDropdown></label>{['region', 'category'].map(field => <label key={field}>{field}<SearchableDropdown value={filters[field]} onChange={e => update({ [field]: e.target.value, p: '' })}><option value="">All {field === 'region' ? 'regions' : 'categories'}</option><option value="__unassigned">Unassigned</option>{distribution(players, field).filter(([name]) => name !== 'Unassigned').sort((a, b) => a[0].localeCompare(b[0])).map(([name]) => <option key={name}>{name}</option>)}</SearchableDropdown></label>)}<label>Sort<SearchableDropdown value={filters.sort} onChange={e => update({ sort: e.target.value, p: '' })}><option value="">Newest first</option><option value="name">Name A–Z</option><option value="points">Points: highest</option></SearchableDropdown></label><button className="ap-text-button" onClick={() => update({ q: '', licence: '', visibility: '', category: '', region: '', sort: '', p: '' })}>Clear filters</button></div>}
-      {view !== 'licences' && <div className="ap-section pp-table-wrap"><table className="pp-table"><thead><tr>{['Player', 'Licence', 'Visibility', 'Registered / last login', 'Category / region', 'Home club', 'Points', ''].map((h, i) => <th key={i} scope="col">{h}</th>)}</tr></thead><tbody>{(view === 'dashboard' ? filterPlayers(players, {}).slice(0, 6) : currentRows).map(player => { const licence = directoryLicense(player); return <tr key={player.id} className="pp-player-row" onClick={event => {
+      {view !== 'licences' && <div className="ap-section pp-table-wrap"><table className="pp-table"><thead><tr>{['Player', 'Licence', 'Visibility', 'Registered / last login', 'Category / region', 'Home club', 'Points', ''].map((h, i) => <th key={i} scope="col">{h}</th>)}</tr></thead><tbody>{currentRows.map(player => { const licence = directoryLicense(player); const paidAt = membershipResult?.dates?.get(String(player.id)); return <tr key={player.id} className="pp-player-row" onClick={event => {
         if (event.target.closest('button, a, input, select, textarea')) return;
         if (window.getSelection()?.toString()) return;
         update({ player: player.id, detail: '' });
-      }}><td><button className="pp-person" onClick={() => update({ player: player.id })}><Avatar player={player} /><span><b>{player.name || 'Unnamed player'}</b><small>{player.email || `ID ${player.id}`}</small></span></button></td><td><Badge tone={licence.tone}>{licence.label}</Badge>{player.license_type === 'temporary' && <small>{player.temporary_licenses?.length || 0} event licence records</small>}{latestPayment.has(player.id) && <small>Paid {dateLabel(latestPayment.get(player.id))}</small>}</td><td><Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Visible' : 'Hidden'}</Badge></td><td>{dateLabel(player.created_at)}<small>Login: {dateLabel(player.last_login)}</small></td><td>{textValue(player.category, '—')}<small>{textValue(player.region, '—')}</small></td><td>{textValue(player.home_club, '—')}</td><td className="pp-points">{player.points == null ? '—' : Number(player.points).toLocaleString()}</td><td><button className="ap-icon-button" aria-label={`View ${player.name || 'player'}`} onClick={() => update({ player: player.id })}><ChevronRight size={18} /></button></td></tr>; })}</tbody></table>{(view === 'dashboard' ? !players.length : !filtered.length) && <div className="pp-gate"><h3>No players found</h3><p>{players.length ? 'Try clearing the filters or searching another name.' : 'Your current permissions returned no player records.'}</p></div>}</div>}
+      }}><td><button className="pp-person" onClick={() => update({ player: player.id })}><Avatar player={player} /><span><b>{player.name || 'Unnamed player'}</b><small>{player.email || `ID ${player.id}`}</small></span></button></td><td><Badge tone={licence.tone}>{licence.label}</Badge>{player.license_type === 'temporary' && <small>{player.temporary_licenses?.length || 0} event licence records</small>}{paidAt && <small>Paid {dateLabel(paidAt)}</small>}</td><td><Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Visible' : 'Hidden'}</Badge></td><td>{dateLabel(player.created_at)}<small>Login: {dateLabel(player.last_login)}</small></td><td>{textValue(player.category, '—')}<small>{textValue(player.region, '—')}</small></td><td>{textValue(player.home_club, '—')}</td><td className="pp-points">{player.points == null ? '—' : Number(player.points).toLocaleString()}</td><td><button className="ap-icon-button" aria-label={`View ${player.name || 'player'}`} onClick={() => update({ player: player.id })}><ChevronRight size={18} /></button></td></tr>; })}</tbody></table>{(view === 'dashboard' ? !players.length : !filtered.length) && <div className="pp-gate"><h3>No players found</h3><p>{players.length ? 'Try clearing the filters or searching another name.' : 'Your current permissions returned no player records.'}</p></div>}</div>}
       {view === 'directory' && <nav className="ap-pagination" aria-label="Player pages"><span>{filtered.length ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)}` : '0'} of {filtered.length.toLocaleString()} players · 50 per page</span><div><button className="ap-secondary" disabled={page === 1} onClick={() => update({ p: page - 1 })}><ChevronLeft size={16} />Previous</button><span>Page {page} of {pageCount}</span><button className="ap-secondary" disabled={page >= pageCount} onClick={() => update({ p: page + 1 })}>Next<ChevronRight size={16} /></button></div></nav>}
       {params.has('player') && !selected && <div className="pp-notice">This player is not available to the current account.<button className="ap-text-button" onClick={() => update({ player: '' })}>Dismiss</button></div>}
-      {selected && <PlayerDrawer canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} events={data?.events || []} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={(name, player) => setAction({ name, player })} />}
+      {selected && <PlayerDrawer canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={(name, player) => setAction({ name, player })} />}
     </>}
 {sessionId && (canManageAccounts || (canEditProfile && action?.name === 'Edit profile')) && (['Edit profile', 'Add player'].includes(action?.name) ? <PlayerProfileEditDialog key={`${sessionId}:${scopeId}:${action.player?.id || "new"}`} client={client} creating={action.name === "Add player"} canManageLicences={canManageLicences} userId={sessionId} scopeId={scopeId} player={action.player} onClose={() => setAction(null)} onSaved={saved => { setData(current => current ? ({ ...current, players: action.name === "Add player" ? [saved, ...current.players] : current.players.map(player => String(player.id) === String(saved.id) ? { ...player, ...saved } : player) }) : current); setAction(null); setNotice('Player profile changes saved. No payment was collected or sign-in account migrated.'); }}/> : action && <PlayerAccountDialog client={client} userId={sessionId} scopeId={scopeId} key={`${sessionId}:${scopeId}:${action.name}:${action.player?.id}`} action={action.name} player={action.player} onClose={() => setAction(null)} onDeleted={id => {
   setAction(null);

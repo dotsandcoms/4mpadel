@@ -66,14 +66,43 @@ export function distribution(rows, field) {
 }
 
 export async function loadDirectory(client, signal) {
-  const [players, paymentResult, eventResult, clubResult] = await Promise.all([
+  const [players, clubResult] = await Promise.all([
     readAll(() => client.from('players').select(`${PLAYER_FIELDS},temporary_licenses(id,event_id,event_name,event_date,created_at,revoked_at)`).order('id'), signal),
-    readAll(() => client.from('payments').select('id,player_id,created_at,amount,payment_type,status').in('payment_type', ['membership', 'full_license']).eq('status', 'success').order('id'), signal).then(data => ({ data }), error => ({ error })),
-    readAll(() => client.from('calendar').select('id,event_name,start_date').order('id'), signal).then(data => ({ data }), error => ({ error })),
     readAll(() => client.from('clubs').select('id,name').order('id'), signal).then(data => ({ data }), error => ({ error })),
   ]);
-  const clubs = clubResult.data || [];
-  return { players: players.map(p => ({ ...activeTemporaryLicenses(p), home_club: p.home_club || clubs.find(c => String(c.id) === String(p.club_id))?.name || null })), clubs, membershipPayments: paymentResult.data || [], events: eventResult.data || [], warnings: [paymentResult.error && 'Licence-payment history could not be read.', eventResult.error && 'The calendar could not be read.', clubResult.error && 'Club names could not be read.'].filter(Boolean), paymentsAvailable: !paymentResult.error };
+  const clubNames = new Map((clubResult.data || []).map(club => [String(club.id), club.name]));
+  return {
+    players: players.map(p => ({ ...activeTemporaryLicenses(p), home_club: p.home_club || clubNames.get(String(p.club_id)) || null })),
+    warnings: clubResult.error ? ['Club names could not be read.'] : [],
+  };
+}
+
+export async function loadMembershipPaymentDates(client, playerIds, signal) {
+  const dates = new Map();
+  const read = async ids => {
+    const payments = await readAll(() => {
+      const query = client.from('payments').select('player_id,created_at')
+        .in('payment_type', ['membership', 'full_license']).eq('status', 'success').order('id');
+      return ids ? query.in('player_id', ids) : query;
+    }, signal);
+    for (const { player_id, created_at } of payments) {
+      if (player_id == null || !created_at) continue;
+      const id = String(player_id);
+      if (!dates.has(id) || dates.get(id) < created_at) dates.set(id, created_at);
+    }
+  };
+  if (playerIds === null) {
+    // An explicitly requested full-directory export needs the complete history.
+    await read(null);
+  } else {
+    const ids = [...new Set(playerIds.map(String))];
+    const batches = [];
+    for (let i = 0; i < ids.length; i += 100) batches.push(ids.slice(i, i + 100));
+    for (let i = 0; i < batches.length; i += 4) {
+      await Promise.all(batches.slice(i, i + 4).map(read));
+    }
+  }
+  return dates;
 }
 
 export async function loadPlayerConnections(client, player, signal) {
@@ -81,19 +110,26 @@ export async function loadPlayerConnections(client, player, signal) {
   const safe = async (label, promise) => { try { return await promise; } catch (error) { if (signal?.aborted) throw error; warnings.push(`${label} could not be read. This is not a zero balance or an empty history.`); return []; } };
   // Escape ILIKE wildcards so one identity never expands into other players.
   const email = String(player.email || '').trim().replace(/[\\%_]/g, '\\$&');
-  const registrations = email ? await safe('Registrations', readAll(() => client.from('event_registrations').select('*').ilike('email', email).order('id'), signal)) : [];
+  const [registrations, ownPayments] = await Promise.all([
+    email ? safe('Registrations', readAll(() => client.from('event_registrations').select('*').ilike('email', email).order('id'), signal)) : [],
+    safe('Player payments', readAll(() => client.from('payments').select('*').eq('player_id', player.id).order('id'), signal)),
+  ]);
   if (!email) warnings.push('No email is recorded; event registrations cannot be matched safely.');
-  const ids = [...new Set(registrations.map(r => r.event_id).filter(Boolean))];
-  const ownPayments = await safe('Player payments', readAll(() => client.from('payments').select('*').eq('player_id', player.id).order('id'), signal));
+  const ids = new Set(registrations.map(row => row.event_id).filter(Boolean).map(String));
+  const extraEventIds = [...new Set(ownPayments.map(payment => payment.event_id).filter(Boolean).map(String))]
+    .filter(id => !ids.has(id));
+  const registrationEventIds = [...ids];
   const eventPayments = [];
   const teamRegistrations = [];
   const events = [];
-  for (let i = 0; i < ids.length; i += 30) {
-    const batch = ids.slice(i, i + 30);
+  const eventIds = [...registrationEventIds, ...extraEventIds];
+  for (let i = 0; i < eventIds.length; i += 30) {
+    const registrationBatch = registrationEventIds.slice(i, i + 30);
+    const eventBatch = eventIds.slice(i, i + 30);
     const result = await Promise.all([
-      safe('Event payments', readAll(() => client.from('payments').select('*').in('event_id', batch).order('id'), signal)),
-      safe('Team registrations', readAll(() => client.from('event_registrations').select('*').in('event_id', batch).order('id'), signal)),
-      safe('Event details', readAll(() => client.from('calendar').select('id,event_name,start_date,venue').in('id', batch).order('id'), signal)),
+      registrationBatch.length ? safe('Event payments', readAll(() => client.from('payments').select('*').in('event_id', registrationBatch).order('id'), signal)) : [],
+      registrationBatch.length ? safe('Team registrations', readAll(() => client.from('event_registrations').select('*').in('event_id', registrationBatch).order('id'), signal)) : [],
+      safe('Event details', readAll(() => client.from('calendar').select('id,event_name,start_date,venue').in('id', eventBatch).order('id'), signal)),
     ]);
     eventPayments.push(...result[0]); teamRegistrations.push(...result[1]); events.push(...result[2]);
   }

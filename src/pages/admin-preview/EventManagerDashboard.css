@@ -15,6 +15,8 @@
 .em-workspace .em-table th {color:var(--ap-surface);padding-block:16px;}
 .em-guide h2 {font-size:17px;margin:0 0 8px;}
 .em-guide p,.em-note {color:var(--ap-muted);font-size:13px;line-height:1.6;}
+.em-totals-progress {display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:10px 0 14px;padding:10px 14px;background:var(--ap-info-bg);color:var(--ap-ink);font-size:13px;line-height:1.5;}
+.em-totals-progress progress {flex:0 1 12rem;width:min(100%,12rem);height:8px;accent-color:var(--ap-positive);}
 .em-guide small {color:var(--ap-muted);}
 .em-table {min-width:1450px;}
 .em-table td:first-child {min-width:210px;}
