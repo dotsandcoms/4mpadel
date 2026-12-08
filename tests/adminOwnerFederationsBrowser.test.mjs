@@ -20,10 +20,14 @@ const federation = { id:'20000000-0000-4000-8000-000000000001', name:'Fictional 
 const foreignFederation = { ...federation, id:'20000000-0000-4000-8000-000000000002', name:'Other Federation' };
 const membership = { id:'30000000-0000-4000-8000-000000000001', federation_id:federation.id,
   role:'owner', user_email:identity.email, player_id:'17', players:{name:'Fictional Owner'}, federations:federation };
+const candidate = { id:'9007199254740995', email:'exact@fixture.invalid', name:'Fictional Candidate' };
+const addedMemberId = '30000000-0000-4000-8000-000000000002';
 const edition = { category:'men', edition:'2034-10-01', revision:3,
   reference:'Fictional approved rankings', sourceCount:2, publishedAt:'2034-10-01T12:00:00Z' };
 const reviewKey = 'a'.repeat(64);
 const rpc = name => '/rest/v1/rpc/' + name;
+const federationMemberLookup = rpc('find_admin_federation_member_player');
+const federationMemberAction = rpc('admin_federation_member_action');
 const publicReview = rpc('review_native_sapa_public_edition');
 const publicActivation = rpc('activate_native_sapa_public_edition');
 const reviewScope = { p_category:edition.category, p_revision:edition.revision };
@@ -106,7 +110,7 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
             assert.equal(query.get('status'), 'eq.pending');
             return request.respond({status:200,headers:{...cors,'content-range':'*/0','access-control-expose-headers':'content-range'}});
           }
-          assert(['GET','POST'].includes(method), 'The fixture supports only reads and reviewed ranking activation');
+          assert(['GET','POST'].includes(method), 'The fixture supports only reads and reviewed RPC actions');
           let data = [];
           switch (endpoint) {
             case '/auth/v1/user': data = identity; break;
@@ -125,6 +129,21 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
             case '/rest/v1/federations':
               if (!platform) assert.equal(query.get('id'), 'in.(' + federation.id + ')');
               data = platform ? [federation, foreignFederation] : [federation];
+              break;
+            case '/rest/v1/players':
+              if (role === 'federation-owner') assert.equal(query.get('email'), 'ilike.' + identity.email);
+              break;
+            case federationMemberLookup:
+              assert.equal(role, 'federation-owner');
+              assert.deepEqual(args, { p_federation_id:federation.id, p_email:candidate.email });
+              data = { federationId:federation.id, player:candidate };
+              break;
+            case federationMemberAction:
+              assert.equal(role, 'federation-owner');
+              assert.deepEqual(args, { p_federation_id:federation.id, p_action:'add_member',
+                p_expected:{ playerId:candidate.id, email:candidate.email }, p_role:'admin' });
+              data = { action:'add_member', federationId:federation.id, memberId:addedMemberId,
+                playerId:candidate.id, email:candidate.email, role:'admin' };
               break;
             case '/rest/v1/calendar':
               if (role === 'federation-owner') assert.equal(query.get('federation_id'), 'eq.' + federation.id);
@@ -200,6 +219,23 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
       await page.goto(origin + '/admin-preview/licenses');
       await contains(page,'Workspace unavailable');
       assert.deepEqual(callsFor(calls, rpc('can_manage_licenses')), []);
+    }));
+
+  await t.test('an owner can find an exact player and confirm membership in their federation', () =>
+    withPage('federation-owner', async (page,calls) => {
+      await click(page,'View profile');
+      await click(page,'Manage members','dialog[open] button');
+      const search = 'dialog[open] input[type=search]';
+      await page.waitForSelector(search);
+      await page.type(search, candidate.email);
+      await click(page,'Select ' + candidate.name + ' (' + candidate.email + ')','dialog[open] button');
+      await click(page,'Review member addition','dialog[open] button');
+      await contains(page,'Grant admin access for ' + federation.name,'dialog[open]');
+      assert.deepEqual(callsFor(calls, federationMemberAction), []);
+      await click(page,'Confirm add member','dialog[open] button');
+      await contains(page,'Member added.','dialog[open]');
+      assert.equal(callsFor(calls, federationMemberAction).length, 1);
+      assert.deepEqual(callsFor(calls, federationMemberLookup), [{ p_federation_id:federation.id, p_email:candidate.email }]);
     }));
 
   await t.test('platform profile review keeps edits private until its existing confirmation', () =>
