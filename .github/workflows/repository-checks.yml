@@ -131,6 +131,8 @@ jobs:
         run: |
           createdb fourm_prod_finish_fixture
           node tests/fixedPairMigrationOrderDb.mjs
+      - name: Verify complete 4M tournament backend release
+        run: node tests/fixedPairMigrationOrderDb.mjs --composed
       - name: Verify native checkout reference compatibility
         run: |
           createdb fourm_native_checkout_test

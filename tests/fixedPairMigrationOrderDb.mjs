@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { americanoPredecessors, readFunction } from './fixtures/americano-release-predecessors.mjs';
 
+const composed = process.argv[2] === '--composed';
 const root = new URL('../', import.meta.url);
 const host = process.env.PGHOST || '127.0.0.1';
 const loopback = ['localhost', '127.0.0.1', '::1'];
@@ -29,12 +30,15 @@ create view public.players_public as select id,name,approved,account_type from p
 ${setup.replace('-- Install the reviewed Live function definitions here.',
     () => americanoPredecessors({ includeMatchPlayers: false }))}
 `);
-  for (const [privacyFirst, order] of [[true, 'Roster privacy before scoring and awards'],
-    [false, 'Scoring and awards before roster privacy']]) {
+  const releaseOrders = composed ? [[false, 'Full reviewed backend release in migration order']] : [
+    [true, 'Roster privacy before scoring and awards'], [false, 'Scoring and awards before roster privacy'],
+  ];
+  for (const [privacyFirst, order] of releaseOrders) {
     process.stdout.write(`\n${order}\n`);
     const result = spawnSync('psql', ['-X', '-q', '--host', host, '--dbname', 'fourm_prod_finish_fixture',
       '-v', 'ON_ERROR_STOP=1', '-v', 'fixed_pair_release_compatibility=1',
       '-v', `privacy_first=${privacyFirst ? 'on' : 'off'}`, '-v', `fixed_pair_predecessors=${predecessorFixture}`,
+      ...(composed ? ['-v', 'composed_tournament_release=1'] : []),
       '-f', 'tests/tournament/reviewed-tournament-finish.sql'], {
       cwd: fileURLToPath(root), stdio: 'inherit',
     });

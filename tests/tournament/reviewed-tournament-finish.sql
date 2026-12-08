@@ -3,6 +3,7 @@ set client_min_messages = warning;
 begin;
 \if :{?fixed_pair_release_compatibility}
 set local test_fixture.allow_tcp = 'yes';
+set local timezone = 'Africa/Johannesburg';
 \endif
 do $$ begin
   if current_database()<>'fourm_prod_finish_fixture' or (inet_server_addr() is not null and current_setting('test_fixture.allow_tcp',true) is distinct from 'yes')
@@ -163,6 +164,9 @@ reset role;
 \if :{?fixed_pair_release_compatibility}
 \ir ../../supabase/migrations/20260819_native_ranking_foundation.sql
 \endif
+\if :{?composed_tournament_release}
+\ir composed-tournament-prerequisites.sql
+\endif
 create table test_fixture.baseline(actor integer primary key,snapshot jsonb not null);
 grant select,insert on test_fixture.baseline to authenticated;
 set role authenticated;
@@ -236,6 +240,9 @@ end $$;
 \endif
 \ir ../../supabase/migrations/20261208074137_organiser_scoring_access.sql
 \ir ../../supabase/migrations/20261208112435_reviewed_tournament_finish.sql
+\if :{?composed_tournament_release}
+\ir ../../supabase/migrations/20261208115254_scoped_organiser_fixed_pair_draw_preparation.sql
+\endif
 
 do $$ begin
   assert (select sheet = public.get_event_points_sheet(940032) from baseline_points);
@@ -355,6 +362,17 @@ select test_fixture.claims(4,4) as claims \gset
 select public.tm_snapshot(940031)::text as existing_scorer_snapshot \gset
 reset role;
 \ir ../../supabase/migrations/20261208121701_activate_reviewed_organiser_scoring.sql
+\if :{?composed_tournament_release}
+\ir ../../supabase/migrations/20261208123022_scoped_organiser_fixed_pair_court_scheduling.sql
+\ir ../../supabase/migrations/20261208123634_reviewed_native_ranking_awards.sql
+\ir ../../supabase/migrations/20261208125112_scoped_organiser_group_advancement.sql
+\ir ../../supabase/migrations/20261208125511_scoped_direct_organiser_scoring.sql
+\ir ../../supabase/migrations/20261208132946_reviewed_saved_opening_pairings.sql
+\ir ../../supabase/migrations/20261208133702_reviewed_organiser_linked_plates.sql
+\ir ../../supabase/migrations/20261208134140_scoped_native_sapa_edition_source.sql
+\ir ../../supabase/migrations/20261208134153_scoped_host_frozen_sapa_seeding.sql
+\ir ../../supabase/migrations/20261208135745_reviewed_public_sapa_rankings.sql
+\endif
 set role authenticated;
 select test_fixture.claims(4,4) as claims \gset
 select public.tm_snapshot(940031)::text = :'existing_scorer_snapshot' as scorer_snapshot_unchanged \gset
@@ -375,12 +393,25 @@ end $$;
 \endif
 
 \if :{?fixed_pair_release_compatibility}
+\if :{?composed_tournament_release}
+\else
 \ir ../../supabase/migrations/20261208123634_reviewed_native_ranking_awards.sql
+\endif
 \if :privacy_first
 \else
 \ir ../../supabase/migrations/20261208152547_native_americano_roster_privacy.sql
 \endif
 \ir fixed-pair-privacy-compatibility.sql
+\endif
+
+\if :{?composed_tournament_release}
+\ir composed-tournament-workflow.sql
+\ir composed-tournament-rankings.sql
+do $$ begin
+  assert (select public.tm_result_fingerprint(test_fixture.draw_object(202))=result_fingerprint
+    and public.tm_source_fingerprint(940032)=source_fingerprint from historical_americano_baseline);
+  assert (select sheet=public.get_event_points_sheet(940032) from baseline_points);
+end $$;
 \endif
 
 rollback;

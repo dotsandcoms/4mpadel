@@ -59,3 +59,22 @@ psql -X -h /private/tmp -p 55439 -U postgres -d fourm_host_schedule_test \
   -v "schedule_migration=$PWD/supabase/migrations/20261208123022_scoped_organiser_fixed_pair_court_scheduling.sql" \
   -f tests/tournament/host-schedule.sql
 ```
+
+
+## Combined 4M tournament release
+
+From the repository root, use the empty `fourm_prod_finish_fixture` database on
+a disposable local PostgreSQL 17 instance. The test runs the reviewed migrations
+in timestamp order and rolls back every change.
+
+```sh
+PGHOST=/private/tmp PGPORT=55443 PGUSER=postgres node tests/fixedPairMigrationOrderDb.mjs --composed
+```
+
+The fixture covers registration and licences, group matches, reserved
+elimination courts, scorer permissions, a linked Silver plate, tournament
+finish and the public points sheet. It publishes an edition from those awards
+after verifying a fictional saved baseline, then uses the edition to seed the
+next draw and review an opening swap. Historical Americano fingerprints and
+points are checked before and after the tournament scenario. The fixture also
+models the court clock so the reserved handoff can run at any time.
