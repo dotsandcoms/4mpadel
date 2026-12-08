@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 import { fetchDivisions, fetchEvent, fetchEventPlayerRankings, fetchPublicEntries, type EventDetail } from './events';
 import { buildEventTeams, type RankedPlayer } from './event-teams';
 import { readRankedinEventArchive } from './rankedin-event-archive';
-import { rankedinEventId } from './event-draws';
+import { loadPublishedNativeDraws, rankedinEventId } from './event-draws';
 import { resolveSapaMainRanking } from './sapa-main-ranking';
 
 export type SheetPlayer = { name: string; country: string | null; rank: number | null; points: number | null };
@@ -106,14 +106,16 @@ export function rankedinPointsRows(payload: unknown, rankingId: number) {
   });
 }
 
-const pointSheets = new Map<number, { expires: number; request: Promise<PointsSheet | null> }>();
-export function fetchEventPointsSheet(event: EventDetail, fresh = false): Promise<PointsSheet | null> {
-  if (!isSapaEvent(event)) return Promise.resolve(null);
-  const saved = pointSheets.get(event.id);
+const pointSheets = new Map<string, { expires: number; request: Promise<PointsSheet | null> }>();
+export async function fetchEventPointsSheet(event: EventDetail, fresh = false): Promise<PointsSheet | null> {
+  if (!isSapaEvent(event)) return null;
+  const id = rankedinEventId(event);
+  const useNative = !id || (event.is_manual && (await loadPublishedNativeDraws(supabase, event.id)).length > 0);
+  const key = `${event.id}:${useNative ? 'native' : `rankedin:${id}`}`;
+  const saved = pointSheets.get(key);
   if (!fresh && saved && saved.expires > Date.now()) return saved.request;
   const request = (async (): Promise<PointsSheet | null> => {
-    const id = rankedinEventId(event);
-    if (id) {
+    if (!useNative) {
       const archive = await readRankedinEventArchive(supabase, event, id, 'points');
       if (archive) return archive.payload?.divisions.length
         ? { eventName: event.event_name || 'SAPA event', updatedAt: archive.updatedAt, divisions: archive.payload.divisions }
@@ -133,7 +135,7 @@ export function fetchEventPointsSheet(event: EventDetail, fresh = false): Promis
     if (error) throw new Error('Published ranking points could not load. Please retry.');
     if (!data || !Array.isArray(data.divisions) || !data.divisions.length) return null;
     return { eventName: event.event_name || 'SAPA event', updatedAt: data.updatedAt, divisions: data.divisions };
-  })().catch(error => { pointSheets.delete(event.id); throw error; });
-  pointSheets.set(event.id, { request, expires: Date.now() + 2 * 60_000 });
+  })().catch(error => { if (pointSheets.get(key)?.request === request) pointSheets.delete(key); throw error; });
+  pointSheets.set(key, { request, expires: Date.now() + 2 * 60_000 });
   return request;
 }

@@ -9,13 +9,26 @@ const sapa = load('src/lib/sapa-main-ranking.ts');
 const now = new Date('2026-11-16T08:00:00Z');
 const event = { id: 1, event_name: 'SAPA Cup', is_manual: true, sapa_status: 'Gold', start_date: '2026-11-13', end_date: '2026-11-15', registration_closes_at: '2026-11-16T07:00:00Z' };
 const ranking = (rank, points) => [{ ranking_id: 15809, age_group_id: 82, age_group: 'Men-Main', ranking_type: 3, match_type: 'Men-Doubles', rank, points }];
-function setup({ row = event, profiles = [], divisions = [], entries = [], provider = {}, rpcData = null, rpcError = null, archivePayloads = {} } = {}) {
+function setup({ row = event, profiles = [], divisions = [], entries = [], nativeDraws = [], provider = {}, rpcData = null, rpcError = null, archivePayloads = {} } = {}) {
   const calls = [];
   const archive = load('src/lib/rankedin-event-archive.ts');
   const draws = load('src/lib/event-draws.ts', { './rankedin-event-archive': archive });
   const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {} });
   const api = load('src/lib/event-documents.ts', {
-    './supabase': { supabase: { rpc: async (name, args) => { calls.push([name, args]);
+    './supabase': { supabase: { from(table) {
+      assert.equal(table, 'draws');
+      return { select: columns => {
+        assert.equal(columns, 'id, status');
+        return { eq: (field, eventId) => {
+          assert.equal(field, 'event_id');
+          return { in: (status, statuses) => {
+            assert.equal(status, 'status');
+            calls.push(['draws', eventId]);
+            return { data: nativeDraws.filter(draw => statuses.includes(draw.status)) };
+          } };
+        } };
+      } };
+    }, rpc: async (name, args) => { calls.push([name, args]);
       if (name === 'get_event_points_sheet') return { data: rpcData, error: rpcError };
       const section = name === 'get_rankedin_event_roster' ? 'roster' : args.p_section;
       return { data: Object.hasOwn(archivePayloads, section) ? {
@@ -65,15 +78,16 @@ test('external points must be explicitly published, active SAPA awards, and reta
 });
 test('unfinished RankedIn tournaments never expose a points-updated sheet', async () => {
   const api = setup({ provider: { GetStandingsAsync: { IsFinished: false, Classes: [{ Id: 4, Name: 'Open' }], Rankings: [{ Id: 15809 }] } } });
-  assert.equal(await api.fetchEventPointsSheet({ ...event, rankedin_id: '76235' }), null);
+  assert.equal(await api.fetchEventPointsSheet({ ...event, is_manual: false, rankedin_id: '76235' }), null);
   assert.equal(api.calls.length, 2);
   assert.equal(api.calls[0][0], 'get_rankedin_event_publication');
 });
 test('completed RankedIn tournaments use the SAPA ranking ID and report points per player', async () => {
-  const api = setup({ provider: { GetStandingsAsync: { IsFinished: true, Classes: [{ Id: 4, Name: 'Open' }], Rankings: [{ Id: 16482 }, { Id: 15809 }] }, GetResultsAsync: { Data: [{ Player1Name: 'One', Player2Name: 'Two', Standing: 1, RankingPoint: { RankingId: 15809, IsActive: true, Points: 2600 } }] } } });
+  const api = setup({ nativeDraws: [{ id: 'draft', status: 'draft' }], provider: { GetStandingsAsync: { IsFinished: true, Classes: [{ Id: 4, Name: 'Open' }], Rankings: [{ Id: 16482 }, { Id: 15809 }] }, GetResultsAsync: { Data: [{ Player1Name: 'One', Player2Name: 'Two', Standing: 1, RankingPoint: { RankingId: 15809, IsActive: true, Points: 2600 } }] } } });
   const sheet = await api.fetchEventPointsSheet({ ...event, rankedin_id: '76235' });
   assert.equal(sheet.divisions[0].rows[0].points, 2600); assert.equal(sheet.divisions[0].rows[0].players.length, 2);
-  assert.ok(api.calls[2].includes('rankingId=15809'));
+  assert.deepEqual(api.calls[0], ['draws', event.id]);
+  assert.ok(api.calls[3].includes('rankingId=15809'));
 });
 test('native points use the public final-awards projection and reject failed loads', async () => {
   const api = setup({ rpcData: { updatedAt: now.toISOString(), divisions: [{ name: 'Open', rows: [{ position: 'Winner', players: ['One'], points: 1000 }] }] } });
@@ -81,6 +95,28 @@ test('native points use the public final-awards projection and reject failed loa
   assert.equal(api.calls[0][0], 'get_event_points_sheet');
   await assert.rejects(setup({ rpcError: Error('Unavailable') }).fetchEventPointsSheet(event), /could not load/);
 });
+test('a completed 4M draw with a retained RankedIn link publishes only native points', async () => {
+  const linked = { ...event, rankedin_url: 'https://www.rankedin.com/en/tournament/76235/final' };
+  const api = setup({
+    nativeDraws: [{ id: '4m', status: 'completed' }],
+    rpcData: { updatedAt: now.toISOString(), divisions: [{ name: '4M Open', rows: [{ position: 'Winner', players: ['One'], points: 1000 }] }] },
+  });
+  assert.equal((await api.fetchEventPointsSheet(linked)).divisions[0].rows[0].points, 1000);
+  assert.deepEqual(api.calls.map(call => call[0]), ['draws', 'get_event_points_sheet']);
+});
+
+test('a published 4M draw supersedes cached archived points and waits for its own awards', async () => {
+  const linked = { ...event, rankedin_id: '76235' };
+  const nativeDraws = [];
+  const api = setup({ nativeDraws, archivePayloads: {
+    points: { rankingId: 15809, divisions: [{ name: 'Legacy Open', rows: [{ position: 'Winner', players: ['One'], points: 2000 }] }] },
+  } });
+  assert.equal((await api.fetchEventPointsSheet(linked)).divisions[0].rows[0].points, 2000);
+  nativeDraws.push({ id: '4m', status: 'published' });
+  assert.equal(await api.fetchEventPointsSheet(linked), null);
+  assert.deepEqual(api.calls.map(call => call[0]), ['draws', 'get_rankedin_event_publication', 'draws', 'get_event_points_sheet']);
+});
+
 test('Player-list PDF escapes names and uses repeated table headers', () => {
   const pdf = load('src/lib/event-pdf-html.ts');
   const html = pdf.entrySheetHtml({ eventName: '<script>unsafe</script>', generatedAt: now.toISOString(), registrationClosesAt: event.registration_closes_at, dates: 'Nov 2026', divisions: [{ name: 'Men & Women', teams: [{ position: 1, players: [{ name: 'Player <One>', rank: 3, points: 0, country: 'ZA' }], total: null }] }] });
