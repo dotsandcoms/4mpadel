@@ -2,7 +2,18 @@ import { rankedinEventReference, readRankedinEventArchive } from './rankedin-eve
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const PUBLIC_NATIVE_DRAW_STATUSES = ['published', 'in_progress', 'completed'];
-type DrawEvent = { id: number; is_manual?: boolean | null; rankedin_id?: string | null; rankedin_url?: string | null };
+const UNPUBLISHED_EVENT_STATUSES = new Set(['draft', 'pending', 'private', 'withdrawn', 'cancelled', 'canceled']);
+type DrawEvent = {
+  id: number;
+  is_manual?: boolean | null;
+  rankedin_id?: string | null;
+  rankedin_url?: string | null;
+  is_visible?: boolean | null;
+  cancelled_at?: string | null;
+  event_status?: string | null;
+  registration_access?: string | null;
+  sanction_status?: string | null;
+};
 export type EventDrawStatus = {
   source: 'native' | 'rankedin' | 'none';
   hasDraw: boolean; hasResults: boolean; isFinished: boolean; isLive: boolean;
@@ -13,10 +24,18 @@ export function rankedinEventId(event: DrawEvent): string | null {
   return rankedinEventReference(event);
 }
 
+/** The fallback source when no published 4M draw has been verified. */
 export function eventDrawSource(event: DrawEvent, preferNative = false): EventDrawStatus['source'] {
   if (preferNative && event.is_manual) return 'native';
   if (rankedinEventId(event)) return 'rankedin';
   return event.is_manual ? 'native' : 'none';
+}
+
+export function isPublicDrawEvent(event: DrawEvent): boolean {
+  return event.is_visible !== false && event.cancelled_at == null
+    && !UNPUBLISHED_EVENT_STATUSES.has(String(event.event_status ?? '').trim().toLowerCase())
+    && (event.registration_access ?? 'public') === 'public'
+    && (event.sanction_status ?? 'approved') === 'approved';
 }
 
 export function hasPublishedRankedinDraw(classes: unknown): boolean {
@@ -30,16 +49,16 @@ export async function loadPublishedNativeDraws(client: Pick<SupabaseClient, 'fro
   return data ?? [];
 }
 
-/** Both clients consume the shared cache; no per-device provider requests. */
+/** Read native publications before consulting the shared archive or legacy cache. */
 export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'> & Partial<Pick<SupabaseClient, 'rpc'>>, event: DrawEvent, preferNative = false): Promise<EventDrawStatus> {
-  const source = eventDrawSource(event, preferNative);
+  const source = isPublicDrawEvent(event) ? eventDrawSource(event, preferNative) : 'none';
   const empty = { source, hasDraw: false, hasResults: false, isFinished: false, isLive: false };
   if (source === 'none') return empty;
-  if (source === 'native') {
-    const data = await loadPublishedNativeDraws(client, event.id);
-    const started = data.length ? await client.from('draw_matches').select('id', { count: 'exact', head: true }).in('draw_id', data.map(row => row.id)).in('status', ['in_progress', 'completed', 'walkover', 'retired']) : { count: 0, error: null };
+  const nativeDraws = event.is_manual ? await loadPublishedNativeDraws(client, event.id) : [];
+  if (nativeDraws.length || source === 'native') {
+    const started = nativeDraws.length ? await client.from('draw_matches').select('id', { count: 'exact', head: true }).in('draw_id', nativeDraws.map(row => row.id)).in('status', ['in_progress', 'completed', 'walkover', 'retired']) : { count: 0, error: null };
     if (started.error) throw started.error;
-    return { source, hasDraw: data.length > 0, hasResults: data.some(row => row.status === 'completed'), isFinished: data.length > 0 && data.every(row => row.status === 'completed'), isLive: (started.count ?? 0) > 0 };
+    return { source: 'native', hasDraw: nativeDraws.length > 0, hasResults: nativeDraws.some(row => row.status === 'completed'), isFinished: nativeDraws.length > 0 && nativeDraws.every(row => row.status === 'completed'), isLive: (started.count ?? 0) > 0 };
   }
   const id = rankedinEventId(event)!;
   const archive = await readRankedinEventArchive(client, event, id, 'summary');

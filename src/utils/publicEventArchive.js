@@ -1,4 +1,4 @@
-import { loadPublishedNativeDraws } from '../../mobile/src/lib/event-draws.ts';
+import { isPublicDrawEvent, loadPublishedNativeDraws } from '../../mobile/src/lib/event-draws.ts';
 import { rankedinEventReference, readRankedinEventArchive } from '../../mobile/src/lib/rankedin-event-archive.ts';
 
 async function findCalendarEvent(client, routeId, native) {
@@ -18,16 +18,9 @@ async function findCalendarEvent(client, routeId, native) {
     return matches.length === 1 ? matches[0] : null;
 }
 
-const closedCalendarStatuses = new Set(['draft', 'pending', 'private', 'withdrawn', 'cancelled', 'canceled']);
-
 export async function loadPublicCompetitionSource(client, event, providerId = event && rankedinEventReference(event)) {
     if (event?.is_manual) {
-        if (event.is_visible === false || event.cancelled_at != null
-            || closedCalendarStatuses.has(String(event.event_status ?? '').trim().toLowerCase())
-            || (event.registration_access ?? 'public') !== 'public'
-            || (event.sanction_status ?? 'approved') !== 'approved') {
-            return { source: 'unavailable' };
-        }
+        if (!isPublicDrawEvent(event)) return { source: 'unavailable' };
         const draws = await loadPublishedNativeDraws(client, event.id);
         if (draws.length || !providerId) {
             return {
