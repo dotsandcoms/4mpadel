@@ -35,26 +35,36 @@ export function adminReviewTarget(args, env) {
   return { rehearsal, url, key, publicOrigin };
 }
 
-export function rehearsalHostingConfig(url, { routes = ['/', '/admin-preview/:path*'], entry = '/admin-rehearsal.html', realtime = true } = {}) {
+export function rehearsalHostingConfig(url, {
+  routes = ['/', '/admin-preview/:path*'], entry = '/admin-rehearsal.html', realtime = true, privateDrawFrame = false,
+} = {}) {
   const policy = [
     "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self' data:",
     `img-src 'self' data: blob: ${url}`, `connect-src ${url}${realtime ? ` ${url.replace('https:', 'wss:')}` : ''}`,
     "frame-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'none'",
   ].join('; ');
+  const privacyHeaders = [
+    { key: 'X-Robots-Tag', value: 'noindex, nofollow, noarchive' },
+    { key: 'Cache-Control', value: 'private, no-store' },
+  ];
+  const headers = [{
+    source: privateDrawFrame ? '/((?!private-draw-rehearsal(?:/|$)).*)' : '/(.*)',
+    headers: [...privacyHeaders, { key: 'Content-Security-Policy', value: `${policy}; frame-ancestors 'self'` }],
+  }];
+  if (privateDrawFrame) {
+    // The generated draw frame has its own network-denying CSP and inline bundle.
+    headers.push({
+      source: '/private-draw-rehearsal/:path*',
+      headers: [...privacyHeaders, { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" }],
+    });
+  }
   return {
     policy,
     vercel: {
       framework: null,
       buildCommand: null,
       installCommand: null,
-      headers: [{
-        source: '/(.*)',
-        headers: [
-          { key: 'X-Robots-Tag', value: 'noindex, nofollow, noarchive' },
-          { key: 'Cache-Control', value: 'private, no-store' },
-          { key: 'Content-Security-Policy', value: `${policy}; frame-ancestors 'self'` },
-        ],
-      }],
+      headers,
       rewrites: routes.map(source => ({ source, destination: entry })),
     },
   };
@@ -110,7 +120,7 @@ async function buildAdminReview(args, env) {
   const builtEntry = new URL('admin-review.html', output);
   let html = await readFile(builtEntry, 'utf8');
   if (target.rehearsal) {
-    const { policy, vercel } = rehearsalHostingConfig(target.url);
+    const { policy, vercel } = rehearsalHostingConfig(target.url, { privateDrawFrame: true });
     html = html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`)
       .replace('4M Admin · Live review', '4M Admin · Isolated rehearsal')
       .replace('4M Padel admin review. Existing admin account required; connected to the live 4M database.', '4M Padel rehearsal with an isolated test database.');

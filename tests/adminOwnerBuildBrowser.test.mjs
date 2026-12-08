@@ -270,6 +270,51 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
   browser = await puppeteer.launch({ headless:true, args:['--no-sandbox', '--disable-frame-rate-limit'] });
   t.after(() => browser.close());
 
+  await t.test('the hosted rehearsal policy allows the offline draw frame to start', async () => {
+    const framePath = '/private-draw-rehearsal/index.html';
+    const config = JSON.parse(await readFile(new URL('vercel.json', artifactRoot), 'utf8'));
+    const [adminRule, frameRule] = config.headers;
+    const adminPattern = new RegExp('^' + adminRule.source + '$');
+    assert(adminPattern.test('/admin-preview/events'));
+    assert(!adminPattern.test(framePath));
+    assert.equal(frameRule.source, '/private-draw-rehearsal/:path*');
+    const frameHeaders = Object.fromEntries(frameRule.headers.map(({ key, value }) => [key, value]));
+    const frameHtml = await readFile(new URL(framePath.slice(1), artifactRoot), 'utf8');
+    assert.match(frameHtml, /connect-src 'none'/);
+
+    const page = await browser.newPage();
+    try {
+      await page.evaluateOnNewDocument(fixtureSnapshot => {
+        if (window !== window.top) return;
+        window.addEventListener('message', message => {
+          const frame = document.querySelector('iframe');
+          if (message.source === frame?.contentWindow && message.origin === 'null' && message.data?.type === '4m-rehearsal-ready') {
+            frame.contentWindow.postMessage({ type:'4m-rehearsal-init', snapshot:fixtureSnapshot }, '*');
+          }
+        });
+      }, { version:1, owner_id:userId, copied_at:'2034-10-03T08:00:00Z', event, divisions,
+        registrations:[], players:[], play_days:[], ranking_tiers:[], ranking_points_table:[] });
+      await page.setRequestInterception(true);
+      const requests = [];
+      page.on('request', request => {
+        const { origin, pathname } = new URL(request.url());
+        if (origin !== fixture) {
+          requests.push(request.url());
+          return request.abort();
+        }
+        if (pathname === framePath) return request.respond({ contentType:'text/html', headers:frameHeaders, body:frameHtml });
+        return request.respond({ contentType:'text/html',
+          body:`<iframe src="${framePath}" sandbox="allow-scripts allow-downloads"></iframe>` });
+      });
+      await page.goto(fixture + '/frame-fixture');
+      const frame = await page.waitForFrame(candidate => candidate.url() === fixture + framePath);
+      await frame.waitForFunction(() => document.body.innerText.includes('Your tournament at a glance'), { polling:100, timeout:8_000 });
+      assert.deepEqual(requests, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   await withPage('signed-out','/admin-preview/events',async (page,calls) => {
     await page.waitForSelector('input[type=password]');
     assert.deepEqual(calls,[]);
