@@ -187,3 +187,9 @@ The 93 disposable SQL fixture groups passed, including the original Nationals-sc
 ## 8 December 2026 dropdown alignment release
 
 The [dedicated New Admin preview](https://4madmin.vercel.app/admin-preview/events) moved to Vercel deployment `dpl_3a6bn5Aio7Y9WLhJWFRUyqpBNZ2U` from `ad65d9fe84932a1f92cfeded78f51766f84d8643`. Chromium verified the Upcoming filter at 1,280 and 375 pixels, including keyboard opening, dismissal and focus return. The candidate and stable preview served the exact checked entry files, stylesheet and JavaScript across 13 Admin routes. The previous deployment was `dpl_EA38SNiQb1y3Ua76PWpuF575LNMc`. [Branch validation](https://github.com/dotsandcoms/4mpadel/actions/runs/47981836030)
+
+## 8 December 2026 Teams and timetable preview release
+
+The [dedicated New Admin preview](https://4madmin.vercel.app/admin-preview/events) moved to Vercel deployment `dpl_5QpJVVPfgyhMaRvEm52iv65Hbypj` from `bbd1d39a7db9633764eb1616917dc2dd96c48194`. The preceding deployment was `dpl_3a6bn5Aio7Y9WLhJWFRUyqpBNZ2U`. The protected candidate and public preview matched the compiled entry files, JavaScript and stylesheet across 13 Admin routes. [Branch validation](https://github.com/dotsandcoms/4mpadel/actions/runs/47982293817)
+
+All 94 disposable SQL fixture groups, eight focused schedule and dropdown checks, and eight registration browser checks passed. This preview adds a per-player WhatsApp checklist in Teams and a timetable publication review for authorised Tournament Manager staff. The isolated organiser backend passed the Nationals-sized court scheduling test and was kept as a local release package. The release made no hosted schema or event changes.
