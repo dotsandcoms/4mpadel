@@ -3241,14 +3241,16 @@ test('Draws keeps long division choices inside the rail and carries the selected
         await page.setViewport({ width: 1280, height: 900 });
         await clickText(page, 'Draw generator');
         const activeChoice = '.tm-division-choice[aria-pressed=true]';
+        const advancedDraws = '[data-query="?event=505&workspace=draws&division=fixture-advanced-division"]';
         await page.waitForSelector(activeChoice);
         await page.$$eval('.tm-division-choice', choices => choices[1].click());
-        await page.waitForSelector('[data-query="?event=505&workspace=draws&division=fixture-advanced-division"]');
+        await page.waitForSelector(advancedDraws);
         const desktop = await page.$eval(activeChoice, choice => {
             const rail = choice.parentElement.getBoundingClientRect();
-            return choice.getBoundingClientRect().right <= rail.right && choice.scrollWidth <= choice.clientWidth;
+            return { text: choice.textContent, fits: choice.getBoundingClientRect().right <= rail.right && choice.scrollWidth <= choice.clientWidth };
         });
-        assert.equal(desktop, true);
+        assert.match(desktop.text, /Challengers/);
+        assert.equal(desktop.fits, true);
         await clickText(page, 'Players', '.tm-tabs a');
         await page.waitForSelector('[data-query="?event=505&workspace=players&division=fixture-advanced-division"]');
         await clickText(page, 'Divisions', '.tm-tabs a');
@@ -3256,6 +3258,8 @@ test('Draws keeps long division choices inside the rail and carries the selected
         assert.match(await page.$eval('.tm-division-card.selected', card => card.textContent), /Challengers/);
         await clickText(page, 'Draws', '.tm-tabs a');
         await page.setViewport({ width: 390, height: 844 });
+        await page.waitForSelector(advancedDraws);
+        await page.waitForSelector(activeChoice, { visible: true });
         assert.match(await page.$eval(activeChoice, choice => choice.textContent), /Challengers/);
         assert.equal(await page.$eval(activeChoice, choice => choice.scrollWidth <= choice.clientWidth), true);
     } finally { await page.close(); }
