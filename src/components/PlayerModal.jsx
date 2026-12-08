@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import { readPublicProfileHistory } from '../utils/publicProfileHistory';
+import { archivedTournamentDateLabel } from '../../mobile/src/lib/player-match-archive.ts';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trophy, MapPin, Instagram, Download, Share2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -25,7 +26,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
 
     useEffect(() => {
         if (activeTab !== 'matches') return;
-        const playerId = player?.id;
+        const playerId = player?.player_id_text ?? player?.id;
         const rankedinId = player?.rankedin_id;
         setMatchHistory({ upcoming: [], history: [] });
         if (!playerId && !rankedinId) {
@@ -49,7 +50,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                     rankedinId ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
                     readPublicProfileHistory({ client: supabase, playerId, rankedinId, signal,
                         loadLegacy: () => getPlayerMatches(rankedinId, true, 20, signal),
-                        onNative: history => {
+                        onSavedMatches: history => {
                             setMatchHistory(current => ({ ...current, history }));
                             setLoadingMatches(false);
                         },
@@ -93,7 +94,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                 const validHistory = filterValid(history);
 
                 const sorterAsc = (a, b) => parseDate(a.Info?.Date) - parseDate(b.Info?.Date);
-                const sorterDesc = (a, b) => parseDate(b.Info?.Date) - parseDate(a.Info?.Date);
+                const pastDate = match => parseDate(match.Info?.Date
+                    || (match.Info?.ArchivedTournamentResult ? match.Info.EventStartDate : null));
+                const sorterDesc = (a, b) => pastDate(b) - pastDate(a);
 
                 validUpcoming.sort(sorterAsc);
                 validHistory.sort(sorterDesc);
@@ -107,7 +110,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
         };
         fetchMatches();
         return () => controller.abort();
-    }, [player?.id, player?.rankedin_id, activeTab, getPlayerMatches, getPlayerEventsAsync]);
+    }, [player?.id, player?.player_id_text, player?.rankedin_id, activeTab, getPlayerMatches, getPlayerEventsAsync]);
 
     const tabs = [
         { id: 'info', label: 'Info' },
@@ -585,7 +588,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                             return (
                                                                 <div key={idx} className="bg-white/5 border border-white/10 rounded-2xl p-4">
                                                                     <div className="flex justify-between items-start mb-2">
-                                                                        <div className="text-[10px] text-gray-400 font-bold uppercase">{info.Date}</div>
+                                                                        <div className="text-[10px] text-gray-400 font-bold uppercase">{archivedTournamentDateLabel(info)}</div>
                                                                         <div className="text-[10px] font-black text-padel-green uppercase tracking-widest text-right truncate max-w-[120px] sm:max-w-[150px]">{info.EventName}</div>
                                                                     </div>
                                                                     {match.isEventPlaceholder ? (

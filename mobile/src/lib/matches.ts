@@ -1,7 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import { LIVE_AFTER_MS } from '@/lib/when';
 import { playerCompletedMatchRow, readPlayerCompletedMatches, type LeagueResultKind } from './player-completed-matches';
-import { readArchivedPlayerHistory, type ArchivedPlayerHistory } from './player-match-archive';
+import { mergePublishedTournamentResults, readArchivedPlayerHistory, readArchivedPlayerTournamentResults,
+  type ArchivedPlayerHistory } from './player-match-archive';
 
 const RANKEDIN_PROFILE =
   'https://api.rankedin.com/v1/player/playerprofileinfoasync';
@@ -31,6 +32,7 @@ export type PlayerMatch = {
     Location?: string | null;
     Venue?: string | null;
     IsWinner?: boolean;
+    ArchivedTournamentResult?: true;
     NativeEventId?: string;
     NativeResultId?: string;
     NativeDivisionName?: string;
@@ -89,12 +91,14 @@ export async function fetchPublicPlayerMatchLists(
   const signal = options?.signal;
   if (signal?.aborted) return EMPTY;
 
-  const saved: { nativeMatches: PlayerMatch[]; archive: ArchivedPlayerHistory | null } = { nativeMatches: [], archive: null };
+  const saved: { nativeMatches: PlayerMatch[]; archive: ArchivedPlayerHistory | null; tournamentResults: PlayerMatch[] } =
+    { nativeMatches: [], archive: null, tournamentResults: [] };
   const showSavedMatches = () => {
-    const { nativeMatches, archive } = saved;
-    if (!signal?.aborted && (nativeMatches.length || archive?.matches.length)) {
+    const { nativeMatches, archive, tournamentResults } = saved;
+    const historical = archive?.matches ?? tournamentResults;
+    if (!signal?.aborted && (nativeMatches.length || historical.length)) {
       options?.onSavedMatches?.({
-        upcoming: [], past: mergePast([...nativeMatches, ...(archive?.matches ?? [])], []), career: archive?.career,
+        upcoming: [], past: mergePast([...nativeMatches, ...historical], []), career: archive?.career,
       });
     }
   };
@@ -109,15 +113,25 @@ export async function fetchPublicPlayerMatchLists(
       showSavedMatches();
     }
     if (signal?.aborted) return EMPTY;
-    return fetchPlayerMatches(rankedinId, saved.archive ? { includeHistory: false } : undefined);
+    const live = fetchPlayerMatches(rankedinId, saved.archive ? { includeHistory: false } : undefined);
+    if (!rankedinId || saved.archive) return live;
+    const archivedTournamentResults = readArchivedPlayerTournamentResults(supabase, localPlayerId, rankedinId, signal)
+      .then(matches => {
+        saved.tournamentResults = matches;
+        if (matches.length) showSavedMatches();
+      });
+    const [result] = await Promise.allSettled([live, archivedTournamentResults]);
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
   };
 
   const [localResult, providerResult] = await Promise.allSettled([native, provider()]);
   if (signal?.aborted) return EMPTY;
 
   const legacy = providerResult.status === 'fulfilled' ? providerResult.value : EMPTY;
-  const { nativeMatches, archive } = saved;
-  const past = mergePast([...nativeMatches, ...(archive?.matches ?? legacy.past)], []);
+  const { nativeMatches, archive, tournamentResults } = saved;
+  const historical = archive?.matches ?? mergePublishedTournamentResults(legacy.past, tournamentResults);
+  const past = mergePast([...nativeMatches, ...historical], []);
   if (!past.length && !legacy.upcoming.length && !archive) {
     if (localResult.status === 'rejected') throw localResult.reason;
     if (providerResult.status === 'rejected') throw providerResult.reason;
@@ -233,9 +247,9 @@ function mergePast(past: PlayerMatch[], upcoming: PlayerMatch[]) {
     keys.add(key);
     list.push(match);
   });
-  return list.sort(
-    (a, b) => parseMatchDate(b.Info?.Date).getTime() - parseMatchDate(a.Info?.Date).getTime()
-  );
+  const chronology = (match: PlayerMatch) => parseMatchDate(match.Info?.Date
+    ?? (match.Info?.ArchivedTournamentResult ? match.Info.EventStartDate : null)).getTime();
+  return list.sort((a, b) => chronology(b) - chronology(a));
 }
 
 type CachedMatches = MatchLists & { upcomingFresh: boolean; pastFresh: boolean; upcomingAvailable: boolean };

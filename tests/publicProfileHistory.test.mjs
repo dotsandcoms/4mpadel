@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readArchivedPlayerHistory } from '../mobile/src/lib/player-match-archive.ts';
+import { archivedTournamentDateLabel, readArchivedPlayerHistory, readArchivedPlayerTournamentResults } from '../mobile/src/lib/player-match-archive.ts';
 import { readPublicProfileHistory } from '../src/utils/publicProfileHistory.js';
 
 const playerId = '9007199254740995';
@@ -18,7 +18,7 @@ const archivedPage = {
   total: 1, matches: [legacyMatch], career: { played: 1, wins: 1, losses: 0 },
 };
 
-function historyClient(page) {
+function historyClient(page, tournamentPage = null) {
   return { async rpc(name, args) {
     assert.equal(args.p_player_id, playerId);
     switch (name) {
@@ -28,6 +28,9 @@ function historyClient(page) {
         assert.equal(args.p_rankedin_id, rankedinId);
         assert.equal(args.p_offset, 0);
         return { data: await page };
+      case 'get_public_player_archived_tournament_results':
+        assert.equal(args.p_rankedin_id, rankedinId);
+        return { data: await tournamentPage };
       default: assert.fail(`Unexpected RPC ${name}`);
     }
   } };
@@ -49,7 +52,7 @@ test('shows native results while the saved history loads, then adds verified his
   let showNative;
   const native = new Promise(resolve => { showNative = resolve; });
   const matches = readPublicProfileHistory({ client: historyClient(page), playerId, rankedinId, loadLegacy: failLegacy,
-    onNative: showNative });
+    onSavedMatches: showNative });
   const [row] = await native;
   assert.equal(row.Info.NativeResultId, nativeMatch.id);
   resolveArchive(archivedPage);
@@ -72,7 +75,88 @@ test('distinguishes a verified empty archive from missing or unsafe evidence', a
 test('discards late reads when a different player profile is opened', async () => {
   const controller = new AbortController();
   const request = readPublicProfileHistory({ client: historyClient(archivedPage), playerId, rankedinId,
-    loadLegacy: failLegacy, onNative: failLegacy, signal: controller.signal });
+    loadLegacy: failLegacy, onSavedMatches: failLegacy, signal: controller.signal });
   controller.abort();
   assert.deepEqual(await request, []);
+});
+
+
+const recovered = {
+  MatchId: '9007199254740997', Info: { EventName: 'Saved tournament match', EventStartDate: '2026-11-04' },
+  Score: { Score: [{ Score1: 2, Score2: 0 }], IsSummary: true },
+};
+const tournamentReceipt = {
+  source: 'archive', coverage: 'published-tournament-results', playerId, rankedinId,
+  revision: '0123456789abcdef0123456789abcdef', total: 1, matches: [recovered],
+};
+
+test('saved tournament results render before the provider then remain available after provider failure', async () => {
+  let rejectProvider;
+  const provider = new Promise((_, reject) => { rejectProvider = reject; });
+  let showRecovered;
+  const preview = new Promise(resolve => { showRecovered = resolve; });
+  const completed = readPublicProfileHistory({
+    client: historyClient(null, tournamentReceipt), playerId, rankedinId, loadLegacy: () => provider,
+    onSavedMatches: rows => {
+      const row = rows.find(row => row.MatchId === recovered.MatchId);
+      if (row) showRecovered(row);
+    },
+  });
+  const match = await preview;
+  assert.equal(match.Info.ArchivedTournamentResult, true);
+  assert.equal(Object.hasOwn(match.Info, 'Date'), false);
+  assert.equal(Object.hasOwn(match.Info, 'IsWinner'), false);
+  assert.match(archivedTournamentDateLabel(match.Info), /^Event date · /);
+  rejectProvider(new Error('Provider offline'));
+  assert.deepEqual((await completed).map(row => row.Info.EventName), [nativeMatch.eventName, recovered.Info.EventName]);
+});
+
+test('exact match IDs merge saved scores with legacy results without changing their date or their outcome', async () => {
+  const overlap = { MatchId: recovered.MatchId, Info: { EventName: recovered.Info.EventName, Date: '06/11/2026 10:30', IsWinner: false } };
+  const sameNumberDifferentNamespace = { ChallengeId: recovered.MatchId, Info: { EventName: 'Distinct legacy result' } };
+  const rows = await readPublicProfileHistory({ client: historyClient(null, tournamentReceipt), playerId, rankedinId,
+    loadLegacy: async () => [overlap, sameNumberDifferentNamespace] });
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1].Info.Date, overlap.Info.Date);
+  assert.equal(rows[1].Info.IsWinner, false);
+  assert.equal(rows[1].Info.ArchivedTournamentResult, undefined);
+  assert.deepEqual(rows[1].Score, recovered.Score);
+  assert.equal(rows[2], sameNumberDifferentNamespace);
+});
+
+test('a full archived career, including verified zero, never consults supplemental records', async () => {
+  for (const page of [archivedPage, { ...archivedPage, total: 0, matches: [], career: { played: 0, wins: 0, losses: 0 } }]) {
+    const client = historyClient(page);
+    const request = client.rpc;
+    client.rpc = (name, args) => {
+      assert.notEqual(name, 'get_public_player_archived_tournament_results');
+      return request(name, args);
+    };
+    assert.equal((await readPublicProfileHistory({ client, playerId, rankedinId, loadLegacy: failLegacy })).length, 1 + page.total);
+  }
+});
+
+test('paginated supplementary results reject crossed identities, duplicate rows and changing revisions', async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({ ...recovered, MatchId: String(200 + i) }));
+  for (const wrong of [null, { playerId: Number(playerId) }, { rankedinId: 'R900000009' },
+    { revision: '0123456789abcdef0123456789abcdef'.replace('0', '1') }, { matches: rows.slice(0, 1) }]) {
+    const offsets = [];
+    const client = {
+      async rpc(name, args) {
+        assert.equal(name, 'get_public_player_archived_tournament_results');
+        assert.equal(args.p_player_id, playerId);
+        assert.equal(args.p_limit, 100);
+        offsets.push(args.p_offset);
+        return { data: { ...tournamentReceipt, total: rows.length, matches: rows.slice(args.p_offset, args.p_offset + 100),
+          ...(args.p_offset ? wrong : {}) } };
+      },
+    };
+    const result = await readArchivedPlayerTournamentResults(client, playerId, rankedinId);
+    assert.deepEqual(offsets, [0, 100]);
+    assert.equal(result.length, wrong ? 0 : 101);
+  }
+  assert.deepEqual(await readArchivedPlayerTournamentResults({ rpc: failLegacy }, Number(playerId), rankedinId), []);
+  assert.deepEqual(await readArchivedPlayerTournamentResults({
+    rpc: async () => ({ data: { ...tournamentReceipt, matches: [{ ...recovered, MatchId: 9007199254740996 }] } }),
+  }, playerId, rankedinId), []);
 });

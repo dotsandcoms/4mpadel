@@ -7,7 +7,7 @@ const compile = file => ts.transpileModule(fs.readFileSync(file, 'utf8'), { comp
 const source = compile('src/lib/matches.ts');
 function decoder(file) {
  const module = { exports: {} };
- vm.runInNewContext(compile(file), { module, exports: module.exports });
+ vm.runInNewContext(compile(file), { module, exports: module.exports, Date, Intl });
  return module.exports;
 }
 const decoders = {
@@ -25,7 +25,8 @@ function setup(row, live = {}) {
  vm.runInNewContext(source, { module, exports: module.exports,
  require: name => decoders[name] || (name.includes('supabase') ? { supabase } : { LIVE_AFTER_MS: 0 }),
  Date, URL, AbortController, setTimeout, clearTimeout,
- fetch: async (url, options) => { calls.push(url); if(live.fail)throw Error('offline');
+ fetch: async (url, options) => { calls.push(url); if (url.includes('playerprofileinfo')) await live.releaseProfile;
+ if(live.fail)throw Error('offline');
  let data = url.includes('playerprofileinfo') ? (live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
  if(url.includes('GetPlayerMatches'))assert.equal(options.headers['x-anonymous-token'], 'test-token');
  return {ok:true,json:async()=>data}; } });
@@ -189,4 +190,61 @@ test('profile career totals use published records and exclude upcoming fixtures'
  vm.runInNewContext(code,{module,exports:module.exports,Date,require:name=>name.includes('sapa-main-ranking')?(()=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/sapa-main-ranking.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module:m,exports:m.exports});return m.exports;})():name.includes('matches')?{fetchPlayerMatches:async()=>({upcoming:[old],past:[old],career:{played:56,wins:35,losses:21}}),isMatchWinner:()=>false}:name.includes('supabase')?{supabase:{from:()=>query}}:{}});
  const {stats}=await module.exports.fetchProfileBundle('player@example.com');
  assert.equal(stats.matchCount,56);assert.equal(stats.played,56);assert.equal(stats.wins,35);assert.equal(stats.losses,21);assert.equal(stats.winRatio,62.5);
+});
+
+
+const oldTournamentResult = { MatchId: '9007199254740997', Info: { EventName: 'Saved historical results', EventStartDate: '2026-11-03' },
+  Score: { Score: [{ Score1: 0, Score2: 2 }], IsSummary: true } };
+const tournamentPage = { source: 'archive', coverage: 'published-tournament-results', playerId: exactPlayerId, rankedinId: legacyId,
+  total: 1, revision: '0123456789abcdef0123456789abcdef', matches: [oldTournamentResult] };
+
+test('public app result previews show tournament rows promptly and retain them if the provider is offline', async () => {
+ let releaseProvider;
+ const pending = new Promise(resolve => { releaseProvider = resolve; });
+ let previewReady;
+ const preview = new Promise(resolve => { previewReady = resolve; });
+ const h = setup(null, {
+  fail: true, releaseProfile: pending,
+  rpc: (name, args) => {
+   if (name === 'get_public_player_archived_tournament_results') {
+    assert.equal(args.p_player_id, exactPlayerId);
+    assert.equal(args.p_rankedin_id, legacyId);
+    return { data: tournamentPage };
+   }
+   if (name === 'get_public_player_competition_results') return { data: { playerId: exactPlayerId, matches: [localMatch] } };
+   return { error: { code: 'PGRST202' } };
+  },
+ });
+ const request = h.api.fetchPublicPlayerMatchLists(exactPlayerId, legacyId, { onSavedMatches: list => {
+  if (list.past.some(match => match.MatchId === oldTournamentResult.MatchId)) previewReady(list);
+ } });
+ const beforeProvider = await preview;
+ const match = beforeProvider.past.find(row => row.MatchId === oldTournamentResult.MatchId);
+ assert.equal(match.Info.ArchivedTournamentResult, true);
+ assert.equal(Object.hasOwn(match.Info, 'Date'), false);
+ releaseProvider();
+ const result = await request;
+ assert.deepEqual(Array.from(result.past, row => row.Info.EventName), [oldTournamentResult.Info.EventName, localMatch.eventName]);
+ assert.equal(result.career, undefined);
+ assert.equal(result.upcoming.length, 0);
+});
+
+test('public app merges matching stored results while retaining the provider career and upcoming fixture', async () => {
+ const overlap = { MatchId: oldTournamentResult.MatchId, Info: { ...old.Info, Date: '14/08/2026', IsWinner: true }, Score: { Score: [] } };
+ const upcoming = { MatchId: '36', Info: { ...old.Info, Date: '01/01/2099' } };
+ const h = setup(cache(360000, { past_matches: [] }), {
+  profile: { Id:123, Statistics:{ CareerWinLossDoubles:'1-0',CareerWinLossSingles:'0-0' } },
+  past: { Payload: [overlap], TotalCount: 1 }, upcoming: { Payload: [upcoming], TotalCount: 1 },
+  rpc: name => name === 'get_public_player_archived_tournament_results' ? { data: tournamentPage } : null,
+ });
+ const result = await h.api.fetchPublicPlayerMatchLists(exactPlayerId, legacyId);
+ assert.equal(result.past.filter(match => match.MatchId === overlap.MatchId).length, 1);
+ const match = result.past.find(match => match.MatchId === overlap.MatchId);
+ assert.equal(match.Info.Date, overlap.Info.Date);
+ assert.equal(match.Info.IsWinner, true);
+ assert.equal(match.Score.Score[0].Score1, 0);
+ assert.equal(match.Score.Score[0].Score2, 2);
+ assert.equal(result.career.played, 1);
+ assert.equal(result.career.wins, 1);
+ assert.equal(result.upcoming[0].MatchId, upcoming.MatchId);
 });
