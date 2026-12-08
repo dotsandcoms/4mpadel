@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -11,6 +11,7 @@ const albumId = '50000000-0000-4000-8000-000000000001';
 const fixture = `
   import { createRoot } from 'react-dom/client';
   import { MemoryRouter } from 'react-router-dom';
+  import './src/pages/AdminPreview.css';
   import GalleryWorkspace from './src/pages/admin-preview/GalleryWorkspace.jsx';
   import CoachesWorkspace from './src/pages/admin-preview/CoachesWorkspace.jsx';
   const actor = { id: 'fictional-operator', email: 'reviewer@example.test' };
@@ -21,11 +22,12 @@ const fixture = `
   const image = name => origin + '/storage/v1/object/public/gallery/albums/${albumId}/photo' + name + '_1760000000000_full.jpg';
   const tables = {
     admin_sidebar_permissions: [grant],
-    calendar: [], organisations: [], players: [],
+    calendar: [], organisations: [], players: [], clubs: [{ id: 1, name: 'Fixture Padel Club' }],
     albums: [{ id: '${albumId}', title: 'Fictional gallery', description: '', is_active: true, slug: 'fictional-gallery',
       event_id: null, updated_at: date, created_at: date }],
     gallery_images: [1, 2].map(id => ({ id: 'photo-' + id, album_id: '${albumId}', image_url: image(id), thumbnail_url: null, sort_order: id, created_at: date })),
     coach_applications: [{ id: 'coach-a', full_name: 'Fictional coach', email: 'coach@example.test', created_at: date, status: 'approved',
+      coaching_location: 'Fixture Padel Club',
       profile_pic_url: origin + '/storage/v1/object/public/coach-profiles/real-coach.jpg' }],
   };
   if (window.sharedPhoto) {
@@ -41,7 +43,7 @@ const fixture = `
     from(table) {
       let offset = 0, count = Number.MAX_SAFE_INTEGER, single = false, criteria = [], action = 'read', payload;
       const query = {
-        select() { return query; }, ilike() { return query; }, order() { return query; }, abortSignal() { return query; },
+        select() { return query; }, ilike() { return query; }, order() { return query; }, not() { return query; }, abortSignal() { return query; },
         eq(key, value) { criteria.push(row => row[key] === value); return query; },
         is(key, value) { criteria.push(row => (row[key] ?? null) === value); return query; },
         in(key, values) { criteria.push(row => values.includes(row[key])); return query; },
@@ -174,6 +176,48 @@ test('Coaches restores application charts and confirms record deletion before re
     await page.waitForFunction(() => document.body.textContent.includes('Coach application deleted.'));
     assert.deepEqual(await page.evaluate(() => window.calls.map(call => [call.table, call.action])), [['coach_applications', 'delete'], ['coach-profiles', 'storage-remove']]);
     assert.equal(await page.$('.co-person'), null);
+  } finally { await page.close(); }
+});
+
+test('The coach photo upload control opens from the keyboard and saves after confirmation', async () => {
+  const page = await open(true);
+  const picker = '.pp-coach-photo-picker';
+  const photo = join(directory, 'replacement-coach.png');
+  await writeFile(photo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2vQAAAAASUVORK5CYII=', 'base64'));
+  try {
+    await page.waitForSelector('.co-person');
+    await page.click('.co-person');
+    await click(page, 'Edit coach profile');
+    await page.waitForSelector(picker);
+    for (const width of [1280, 320]) {
+      await page.setViewport({ width, height: 800 });
+      const layout = await page.$eval(picker, label => {
+        const button = label.getBoundingClientRect();
+        const icon = label.querySelector('svg').getBoundingClientRect();
+        const input = label.querySelector('input');
+        return { label: input.labels[0].textContent.trim(), hasIcon: icon.width > 0 && icon.height > 0,
+          fits: button.left >= 0 && button.right <= innerWidth && button.height >= 44 };
+      });
+      assert.deepEqual(layout, { label: 'Choose replacement photo', hasIcon: true, fits: true });
+    }
+    await page.keyboard.press('Tab');
+    await page.focus(picker + ' input');
+    assert.equal(await page.$eval(picker, label => getComputedStyle(label).outlineStyle), 'solid');
+    const [chooser] = await Promise.all([page.waitForFileChooser(), page.keyboard.press('Space')]);
+    await chooser.accept([photo]);
+    await page.waitForFunction(() => {
+      const preview = document.querySelector('img[alt="Coach photo preview"]');
+      return preview?.currentSrc.startsWith('blob:') && preview.naturalWidth > 0;
+    });
+    assert.equal(await page.$eval('.pp-coach-photo-name', status => status.textContent), 'replacement-coach.png');
+    await click(page, 'Review changes');
+    await page.waitForSelector('img[alt="New coach photo preview"]');
+    assert.deepEqual(await page.evaluate(() => window.calls), []);
+    await page.evaluate(() => { crypto.randomUUID ??= () => '6a071824-6f38-46ec-bd47-cdd183f27751'; });
+    await click(page, 'Confirm coach changes');
+    await page.waitForFunction(() => window.calls.some(call => call.table === 'coach_applications' && call.action === 'update'));
+    assert.deepEqual(await page.evaluate(() => window.calls.map(call => [call.table, call.action])),
+      [['coach-profiles', 'storage-upload'], ['coach_applications', 'update']]);
   } finally { await page.close(); }
 });
 

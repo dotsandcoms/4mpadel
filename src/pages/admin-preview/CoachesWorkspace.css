@@ -44,6 +44,16 @@
 .pp-coach-edit .pp-form-grid {align-items:start;}
 .pp-coach-edit input,.pp-coach-edit textarea {min-width:0;width:100%;}
 .pp-coach-edit img {object-fit:cover;border-radius:8px;margin-bottom:12px;}
+.pp-coach-photo-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.pp-coach-edit .pp-coach-photo-picker {
+  position:relative;display:inline-flex;min-height:44px;max-width:100%;margin:0;
+  color:var(--ap-ink);white-space:normal;cursor:pointer;
+}
+.pp-coach-photo-picker svg {flex-shrink:0;}
+.pp-coach-photo-picker input {position:absolute;inset:0;height:100%;opacity:0;cursor:inherit;}
+.pp-coach-photo-picker:has(input:focus-visible) {outline:2px solid var(--ap-info);outline-offset:2px;}
+.pp-coach-photo-name {color:var(--ap-muted);overflow-wrap:anywhere;}
+.pp-coach-photo-name:not(:empty) {margin-top:8px;}
 .pp-coach-edit .pp-facts dd {white-space:pre-wrap;overflow-wrap:anywhere;}
 .pp-coach-edit p {font-size:13px;line-height:1.6;margin:12px 0;}
 @media(max-width:650px) {.co-profile-layout {grid-template-columns:1fr;gap:24px;}.co-profile-summary {border-right:0;border-bottom:1px solid var(--ap-line);padding:0 0 20px;}.co-profile-portrait,.co-profile-placeholder {width:96px;height:96px;}.co-profile-dialog {width:calc(100vw - 16px);}}

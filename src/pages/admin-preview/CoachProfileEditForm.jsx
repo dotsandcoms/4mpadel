@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Upload } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import RecordLoading from './RecordLoading';
 import { readAll } from './playersData';
@@ -6,6 +7,7 @@ import { coachProfilePatch, createCoachDraft, loadCoachProfile, saveCoachProfile
 
 const labels = { firstName: 'Name', lastName: 'Surname', full_name: 'Full name', email: 'Email address', contact_number: 'Contact number', city: 'City', gender: 'Gender', coaching_location: 'Coaching clubs', website_link: 'Website link', instagram_link: 'Instagram link', youtube_link: 'YouTube link', bio: 'Coaching bio' };
 export default function CoachProfileEditForm({ row, actor, client, scopeId, onCancel, onSaved, onBusyChange }) {
+  const photoHint = useId();
   const [original, setOriginal] = useState(null), [draft, setDraft] = useState(null), [clubs, setClubs] = useState([]), [clubError, setClubError] = useState('');
   const [file, setFile] = useState(null), [preview, setPreview] = useState(''), [review, setReview] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false);
   const generation = useRef(0), lock = useRef(false), busyCallback = useRef(onBusyChange); busyCallback.current = onBusyChange;
@@ -40,6 +42,17 @@ export default function CoachProfileEditForm({ row, actor, client, scopeId, onCa
     } catch (err) { if (generation.current === current) { setError(err.message); if (lock.current) setBlocked(true); } }
     finally { if (generation.current === current) { lock.current = false; setBusy(false); busyCallback.current?.(false); } }
   };
+  const choosePhoto = event => {
+    const chosen = event.target.files?.[0];
+    event.target.value = '';
+    if (!chosen) return;
+    if (!chosen.type.startsWith('image/') || !chosen.size) {
+      setError('Choose a non-empty image file.');
+      return;
+    }
+    setFile(chosen);
+    setError('');
+  };
   const input = (key, type = 'text') => <label key={key}>{labels[key]}<input name={key} type={type} value={draft[key]} onChange={event => change(key, event.target.value)}/></label>;
   return <form className="pp-action-form pp-coach-edit" onSubmit={submit}>
     <h3>Edit coach information</h3>
@@ -50,7 +63,20 @@ export default function CoachProfileEditForm({ row, actor, client, scopeId, onCa
       <section><h4>Clubs you coach at · {draft.clubs.length}/3</h4><div className="pp-actions">{draft.clubs.map((name, index) => <button className="ap-secondary" type="button" key={`${name}-${index}`} aria-label={`Remove ${name}`} onClick={() => change('clubs', draft.clubs.filter((_, i) => i !== index))}>{name} ×</button>)}</div><label>Add coaching club<SearchableDropdown value="" disabled={draft.clubs.length >= 3 || !!clubError} onChange={event => { const club = clubs.find(value => String(value.id) === event.target.value); if (club && draft.clubs.length < 3 && !draft.clubs.some(name => name.toLowerCase() === club.name.toLowerCase())) change('clubs', [...draft.clubs, club.name]); }}><option value="">Search and select a club</option>{clubs.filter(club => !draft.clubs.some(name => name.toLowerCase() === club.name.toLowerCase())).map(club => <option key={club.id} value={club.id}>{club.name}</option>)}</SearchableDropdown></label>{clubError && <p role="status">{clubError}</p>}</section>
       <div className="pp-form-grid">{input('website_link', 'url')}{input('instagram_link', 'url')}{input('youtube_link', 'url')}</div>
       <label>Coaching bio<textarea name="bio" rows={6} value={draft.bio} onChange={event => change('bio', event.target.value)}/></label>
-      <section><h4>Profile photo</h4>{(preview || original.profile_pic_url) && <img src={preview || original.profile_pic_url} alt="Coach photo preview" width="96" height="96"/>}<label>Choose replacement photo<input type="file" accept="image/*" onChange={event => { const chosen = event.target.files?.[0]; event.target.value = ''; if (!chosen) return; if (!chosen.type.startsWith('image/') || !chosen.size) { setError('Choose a non-empty image file.'); return; } setFile(chosen); setError(''); }}/></label>{file && <button type="button" className="ap-secondary" onClick={() => setFile(null)}>Keep current photo</button>}<p>The photo is previewed locally and uploaded only after you confirm the changes.</p></section>
+      <section>
+        <h4>Profile photo</h4>
+        {(preview || original.profile_pic_url) && <img src={preview || original.profile_pic_url} alt="Coach photo preview" width="96" height="96"/>}
+        <div className="pp-coach-photo-controls">
+          <label className="ap-secondary pp-coach-photo-picker">
+            <Upload size={16} aria-hidden="true"/>
+            {original.profile_pic_url || file ? 'Choose replacement photo' : 'Upload photo'}
+            <input type="file" accept="image/*" aria-describedby={photoHint} onChange={choosePhoto}/>
+          </label>
+          {file && <button type="button" className="ap-secondary" onClick={() => setFile(null)}>Keep current photo</button>}
+        </div>
+        <div className="pp-coach-photo-name" role="status">{file?.name}</div>
+        <p id={photoHint}>The photo is previewed locally and uploaded only after you confirm the changes.</p>
+      </section>
     </fieldset>)}
     <footer className="pp-actions"><button type="button" className="ap-secondary" disabled={busy} onClick={() => { if (!lock.current) onCancel(); }}>Cancel</button>{review && <button type="button" className="ap-secondary" disabled={busy || blocked} onClick={() => setReview(null)}>Back to editing</button>}<button className="ap-primary" disabled={!draft || busy || blocked}>{busy ? 'Saving…' : review ? 'Confirm coach changes' : 'Review changes'}</button></footer>
   </form>;
