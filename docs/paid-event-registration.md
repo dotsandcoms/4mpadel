@@ -9,6 +9,8 @@ A new player-initiated pay-now checkout is not registration. Existing entries, s
 - Temporary licences are purchased only as part of registration for a division requiring a licence, for that event. Annual licences remain available separately. Licence activation occurs in the same transaction as paid registration.
 - Registration, partner-paid and payment confirmation emails check the actual confirmed entry before delivery. A paid first division cannot authorise confirmation of an unpaid second division. Partner invitations are sent only after the inviter is confirmed and ask the partner to register and pay.
 
+Test receipts still finalise the paid entry and ledger, while their automatic confirmation and partner emails stay suppressed. The protected Staging project's `send-email` function accepts authorized rehearsal requests and reports delivery skipped before loading any provider key or writing to the email queue.
+
 The rule applies only going forward. Historical unpaid entries remain saved and payable. Authorised event staff can add unpaid players and teams regardless of the player checkout policy. Event setup exposes the existing `weekly_payment_policy` values for both weekly and tournament events: `pay_now` or `allow_reserve`. The separate `allow_payments_after_close` setting controls whether existing entries can start payment after their entry deadline; new registration stays closed. No historical migrations are replayed.
 
 ## Access and verification
