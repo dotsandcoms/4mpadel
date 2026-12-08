@@ -46,6 +46,7 @@ const result = data => ({ data, error: null });
 window.requests = [];
 window.downloads = [];
 window.setStale = () => { registrations.find(row=>row.id==='alpha').whatsapp_added = true; };
+window.groupRecords = () => registrations.filter(row => ['alpha', 'teammate'].includes(row.id)).map(row => [row.event_id, row.id, row.whatsapp_added]);
 const click = HTMLAnchorElement.prototype.click;
 HTMLAnchorElement.prototype.click = function () {
   if (this.download) { window.downloads.push(this.download); return; }
@@ -70,7 +71,7 @@ const client = {
   rpc(name, args) {
     window.requests.push(['rpc',name,args]);
     let data = null;
-    if (name==='can_manage_event') data = args.p_event_id===11 && window.fixtureRole!=='viewer';
+    if (name==='can_manage_event') data = args.p_event_id===11 && window.fixtureRole!=='viewer' && !window.fixtureEventGrantRevoked;
     if (name==='is_super_admin') data = window.fixtureRole==='platform';
     if (name==='account_is_active') data = true;
     if (name==='event_license_status') data = args.p_player_ids.map(id=>({player_id:id, eligibility:{full:id===31,temporary:id===41}}));
@@ -123,9 +124,15 @@ const client = {
         const found = (tables[table] || []).filter(row=>matching.every(fn=>fn(row)));
         const rows = range ? found.slice(...range) : found;
         window.requests.push([update?'write':'read',table,conditions,...(update?[update]:[])]);
-        if (update) rows.forEach(row => Object.assign(row,update));
-        const data = rows.map(row=>({...row}));
-        return Promise.resolve(result(single ? data[0] || null : data)).then(resolve,reject);
+        function finish() {
+          if (update) rows.forEach(row => Object.assign(row,update));
+          const data = rows.map(row=>({...row}));
+          return result(single ? data[0] || null : data);
+        }
+        if (update && window.delayTeamGroupReceipt && Object.hasOwn(update, 'whatsapp_added')) {
+          return new Promise(acknowledge => { window.finishTeamGroupWrite = () => acknowledge(finish()); }).then(resolve, reject);
+        }
+        return Promise.resolve(finish()).then(resolve, reject);
       },
     };
     return query;
@@ -135,8 +142,10 @@ const client = {
 
 before(async () => {
   await build({ stdin: { resolveDir: process.cwd(), loader: 'jsx', contents: `
+    import { useState } from 'react';
     import { createRoot } from 'react-dom/client';
     import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+    import { LiveEventCommandCentre } from './src/pages/AdminPreview.jsx';
     import RegistrationsWorkspace from './src/pages/admin-preview/RegistrationsWorkspace.jsx';
     import { loadRegistrationWorkspace } from './src/pages/admin-preview/registrationWorkspaceData.js';
     import './src/pages/AdminPreview.css';
@@ -144,16 +153,28 @@ before(async () => {
     window.supabaseFixture = client;
     function App() {
       const location = useLocation(), navigate = useNavigate();
+      const [revision, setRevision] = useState(0);
       const values = new URLSearchParams(location.search);
       const scopeId = window.fixtureRole === 'platform' ? 'all' : 'org:north';
       const go = (page, payload = {}) => navigate('/admin-preview/'+page+(payload.event ? '?'+new URLSearchParams({ event:payload.event.id, ...(payload.registration ? { registration:payload.registration.id } : {}) }) : ''));
       const scopedEvents = scopeId==='all' ? events : events.filter(event=>event.organisation_id==='north');
+      const event = scopedEvents.find(row => String(row.id) === values.get('event'));
       return <div className="ap-root"><main className="ap-main"><output hidden>{location.pathname+location.search}</output>
         {location.pathname.endsWith('/registrations') && <RegistrationsWorkspace client={client} session={session} scopeId={scopeId} events={scopedEvents}
-          eventId={values.get('event')} initialRegistrationId={values.get('registration')} canReadLedger={scopeId==='all'} canOpenMessages canOpenPlayer={scopeId==='all'} go={go}/>}</main></div>;
+          eventId={values.get('event')} initialRegistrationId={values.get('registration')} canReadLedger={scopeId==='all'} canOpenMessages canOpenPlayer={scopeId==='all'} go={go}/>}
+        {location.pathname.endsWith('/event') && values.get('tab') === 'teams' && event && <LiveEventCommandCentre key={revision} initialTab="teams" {...{ client, session, scopeId, event, go }}
+          registrations={registrations.filter(row => row.event_id === event.id && ['alpha', 'teammate'].includes(row.id)).map(row => ({...row}))}
+          divisions={tables.tournament_divisions.filter(row => row.event_id === event.id)} payments={[]} activity={[]}
+          onRefresh={() => setRevision(value => value + 1)} />}</main></div>;
     }
     window.start = (role, route) => {
       window.fixtureRole=role;
+      if (route.includes('tab=teams')) {
+        const alpha = registrations.find(row => row.id === 'alpha');
+        Object.assign(alpha, { partner_name: 'Team Mate', partner_email: 'teammate@example.invalid' });
+        registrations.push(registration('teammate', 11, 'Team Mate', { partner_name: alpha.full_name, partner_email: alpha.email, whatsapp_added: true }),
+          registration('alpha', 21, 'South Player with same record ID', { whatsapp_added: false }));
+      }
       if (route.includes('registration=historical')) {
         registrations.push(registration('historical',11,'Historical Fixture',{status:'withdrawn',payment_status:'paid',payment_method:'eft'}));
         tables.payments.push({...receipt,id:'historical-receipt',reference:'MANUAL-ADMIN-historical',
@@ -183,7 +204,7 @@ before(async () => {
   loader: { '.svg': 'dataurl', '.png': 'dataurl', '.jpg': 'dataurl', '.woff2': 'dataurl' },
   plugins: [{ name: 'registration-synthetic-only', setup(plugin) {
     plugin.onResolve({ filter: /\/supabaseClient(?:\.js)?$/ }, () => ({ path: 'supabase', namespace: 'synthetic-only' }));
-    plugin.onLoad({ filter: /.*/, namespace: 'synthetic-only' }, () => ({ contents: `export const supabase = new Proxy({}, { get: (_target,key) => window.supabaseFixture[key] });` }));
+    plugin.onLoad({ filter: /.*/, namespace: 'synthetic-only' }, () => ({ contents: `export const supabase = new Proxy({}, { get: (_target,key) => window.supabaseFixture[key] }); export const isSupabaseConfigured = () => true;` }));
   } }], });
   browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'], protocolTimeout: 20000 });
 });
@@ -339,6 +360,80 @@ test('stale WhatsApp and unlisted events fail before a mutation; platform receip
   assert.doesNotMatch(await viewer.$eval('.ap-drawer', item => item.innerText), /Update group record|Replace player/);
   await clickText(viewer, '.ap-drawer button', 'Resolve payment');
   await routeTo(viewer, '/admin-preview/payment?event=11&registration=zulu');
+});
+
+const teamRoute = '/admin-preview/event?event=11&tab=teams';
+const groupCheckbox = player => `input[aria-label$="WhatsApp for ${player}"]`;
+const groupWrites = page => page.evaluate(() => window.requests.filter(call => call[0] === 'write'));
+
+async function openTeamGroup(page) {
+  await page.waitForSelector('.ap-team-division summary');
+  await click(page, '.ap-team-division summary');
+  await page.waitForSelector('.ap-team-member-entry', { visible: true });
+}
+
+test('Teams shows both saved WhatsApp states and changes one exact registration after its receipt', async t => {
+  const page = await open(t, 'tenant', teamRoute);
+  await openTeamGroup(page);
+  const alpha = groupCheckbox('Alpha Player');
+  const teammate = groupCheckbox('Team Mate');
+  await page.waitForSelector(alpha, { visible: true });
+  assert.equal(await page.$eval(alpha, box => box.checked), false);
+  assert.equal(await page.$eval(teammate, box => box.checked), true);
+  await page.evaluate(() => { window.delayTeamGroupReceipt = true; });
+  await page.$eval(alpha, box => box.focus());
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => typeof window.finishTeamGroupWrite === 'function');
+  const pending = await page.evaluate(({ alpha, teammate }) => {
+    const box = document.querySelector(alpha);
+    const state = { checked: box.checked, disabled: box.disabled, teammate: document.querySelector(teammate).checked };
+    window.delayTeamGroupReceipt = false;
+    window.finishTeamGroupWrite();
+    return state;
+  }, { alpha, teammate });
+  assert.deepEqual(pending, { checked: false, disabled: true, teammate: true });
+  await page.waitForFunction(selector => document.querySelector(selector)?.checked === true, { polling: 50 }, alpha).catch(async error => {
+    const observed = await page.evaluate(selector => ({ records: window.groupRecords(), checkbox: document.querySelector(selector)?.outerHTML, status: [...document.querySelectorAll('.ap-team-group-status')].map(node => node.textContent) }), alpha);
+    throw new Error('The verified Teams receipt was not reflected: ' + JSON.stringify(observed), { cause: error });
+  });
+  await bodyText(page, 'Group record saved.');
+  assert.notEqual(await page.$('.ap-team-division[open]'), null);
+  await click(page, teammate);
+  await page.waitForFunction(selector => document.querySelector(selector)?.checked === false, { polling: 50 }, teammate);
+  assert.deepEqual(await groupWrites(page), [
+    ['write', 'event_registrations', [['event_id', 11], ['id', 'alpha'], ['status', 'registered'], ['whatsapp_added', null]], { whatsapp_added: true }],
+    ['write', 'event_registrations', [['event_id', 11], ['id', 'teammate'], ['status', 'registered'], ['whatsapp_added', true]], { whatsapp_added: false }],
+  ]);
+  assert.deepEqual(await page.evaluate(() => window.groupRecords()), [[11, 'alpha', true], [11, 'teammate', false], [21, 'alpha', false]]);
+  assert.equal(await page.evaluate(() => window.requests.some(call => call[0] === 'edge')), false);
+  await clickText(page, '[role="tablist"] button', 'Overview');
+  await clickText(page, '[role="tablist"] button', 'Teams1');
+  await openTeamGroup(page);
+  assert.equal(await page.$eval(alpha, box => box.checked), true);
+  assert.equal(await page.$eval(teammate, box => box.checked), false);
+});
+
+test('Teams rejects stale and revoked changes and keeps read-only group status available', async t => {
+  const page = await open(t, 'tenant', teamRoute);
+  await openTeamGroup(page);
+  const alpha = groupCheckbox('Alpha Player');
+  const teammate = groupCheckbox('Team Mate');
+  await page.waitForSelector(alpha, { visible: true });
+  await page.evaluate(() => window.setStale());
+  await click(page, alpha);
+  await bodyText(page, 'The registration changed.');
+  assert.equal(await page.$eval(alpha, box => box.checked), false);
+  assert.deepEqual(await groupWrites(page), []);
+  await page.evaluate(() => { window.fixtureEventGrantRevoked = true; });
+  await click(page, teammate);
+  await bodyText(page, 'Current Event Manager authority is required for this event.');
+  assert.equal(await page.$eval(teammate, box => box.checked), true);
+  assert.deepEqual(await groupWrites(page), []);
+  await clickText(page, '.ap-team-group-error button', 'Reload entries');
+  await openTeamGroup(page);
+  assert.equal(await page.$(alpha), null);
+  assert.deepEqual(await page.$$eval('.ap-team-group-status > span:first-child', nodes => nodes.map(node => node.textContent)), ['On WhatsApp', 'On WhatsApp']);
+  assert.deepEqual(await groupWrites(page), []);
 });
 
 

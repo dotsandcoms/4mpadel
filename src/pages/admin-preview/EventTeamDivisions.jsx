@@ -2,6 +2,24 @@ import React from 'react';
 import { ChevronDown } from 'lucide-react';
 import './EventTeamDivisions.css';
 
+export function EventTeamGroupStatus({ name, registration, checklist, canEdit, onRefresh }) {
+  if (!Object.hasOwn(registration, 'whatsapp_added')) return null;
+  const { value, busy, error, saved } = checklist.get(registration);
+  const label = value ? 'On WhatsApp' : 'Not on WhatsApp';
+
+  return <div className="ap-team-group-status">
+    {canEdit ? <label>
+      <input type="checkbox" checked={Boolean(value)} disabled={busy || Boolean(error)}
+        aria-label={`${label} for ${name}`} onChange={() => void checklist.update(registration)} />
+      <span>{busy ? 'Saving…' : label}</span>
+    </label> : <span>{label}</span>}
+    <span className="ap-visually-hidden" role="status">{saved && !error ? `${name} · ${label}. Group record saved.` : ''}</span>
+    {error && <div className="ap-team-group-error"><p role="alert">{error}</p>
+      {onRefresh && <button type="button" className="ap-text-button" onClick={onRefresh}>Reload entries</button>}
+    </div>}
+  </div>;
+}
+
 export default function EventTeamDivisions({ groups, renderTeam, formatMoney }) {
   return <div className="ap-team-divisions">
     {groups.length === 0 && <p className="ap-empty-inline">No teams match these filters.</p>}
