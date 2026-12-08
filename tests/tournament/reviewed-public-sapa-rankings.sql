@@ -118,6 +118,7 @@ do $$ declare board jsonb:=public.get_public_native_sapa_main_ranking_edition('m
     detail jsonb:=public.get_public_native_ranking_breakdown('men','9223372036854775807',1);
 begin
     assert board->'sourceCount'='4'::jsonb and board->'revision'='1'::jsonb and jsonb_array_length(board->'rows')=2;
+    assert board->>'publication'='reviewed';
     assert profile#>>'{men,row,playerId}'='9223372036854775807' and profile->'women'='null'::jsonb;
     assert detail->>'playerId'='9223372036854775807' and detail->'points'=profile#>'{men,row,points}';
     assert jsonb_array_length(detail->'rows')=9;
