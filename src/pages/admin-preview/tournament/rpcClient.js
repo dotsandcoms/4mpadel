@@ -8,12 +8,19 @@ import { canOpenGroupQualification, needsReviewedGroupQualification } from './ut
 import { tournamentWorkflow } from './utils/tournament/workflow.js';
 import { createHostScoringAccess } from './hostScoringAccess.js';
 import { readPublishedEventPoints } from '../../../utils/publicEventPoints.js';
+import { isFictionalRehearsalEventId, stagingProject } from '../../../utils/adminRehearsalTarget.js';
 
 // Exact current MAIN tm_* contracts, isolated from the legacy admin.
 const HOST_ROTATION_RESULTS = ['record_rotation_score', 'complete_rotation'];
 const HOST_ROTATION_SCHEDULE = ['preview_rotation_schedule', 'apply_rotation_schedule',
     'read_draft_rotation_schedule', 'discard_draft_rotation_schedule'];
 const HOST_EVENT_SCHEDULE = ['snapshot', 'save_availability', 'save_schedule', 'publish_schedule'];
+const fixedPairRehearsalEvent = import.meta.env?.VITE_ADMIN_REHEARSAL === true
+    ? import.meta.env.VITE_ADMIN_REHEARSAL_FIXED_PAIR_EVENT_ID : null;
+const fixedPairRehearsalRpc = {
+    tm_host_draw_preparation: 'tm_host_fixed_draw_preparation',
+    tm_host_schedule: 'tm_host_fixed_court_schedule',
+};
 const HOST_ACTIONS = new Set(['confirm', 'save_draw', 'publish_draw', 'qualify', ...HOST_ROTATION_RESULTS, ...HOST_ROTATION_SCHEDULE, ...HOST_EVENT_SCHEDULE]);
 const scheduleSettings = new Set(['centreCourt', 'duration', 'rest', 'finalsTime', 'divisionDays', 'divisionRoles', 'divisionDurations', 'divisionFinalTimes']);
 const missingRpc = error => ['PGRST202', '42883'].includes(error?.code);
@@ -89,6 +96,13 @@ export function tournamentSessionId(session) {
 }
 
 export function createTournamentClient(supabase, { userId, sessionId, scopeId = 'all', hostEvent, isCurrent = () => true } = {}) {
+const usesFixedPairRehearsal = isFictionalRehearsalEventId(fixedPairRehearsalEvent)
+    && supabase.supabaseUrl === `https://${stagingProject}.supabase.co`
+    && String(hostEvent?.id) === fixedPairRehearsalEvent;
+let rehearsalReady = false;
+let rehearsalLoad = 0;
+let rehearsalWriting = false;
+
 async function verifyActor() {
     if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
     const { data: auth, error: authError } = await supabase.auth.getUser();
@@ -349,6 +363,49 @@ function saveHostPlate(snapshot, draw, review) {
     return hostDrawOperation(snapshot, draw, { type: 'plate', plate: current });
 }
 
+function matchesRehearsalSnapshot(data, { p_organisation, p_event }) {
+    return data?.organisationId === p_organisation && String(data.event?.id) === String(p_event)
+        && data.hostDrawPreparation === true && Array.isArray(data.capabilities) && data.capabilities.includes('draws');
+}
+
+async function fixedPairRehearsalRequest(operation, payload) {
+    if (!sessionId || typeof supabase.auth.getClaims !== 'function') throw new Error(CONTEXT_CHANGED);
+    await verifyFinishSession();
+    if (rehearsalWriting) throw new Error('Wait for the staging tournament save to finish.');
+    if (payload.p_action !== 'snapshot') {
+        if (!rehearsalReady) throw new Error('Load the authorised staging tournament before saving.');
+        rehearsalReady = false;
+        rehearsalWriting = true;
+        try {
+            return await supabase.rpc(fixedPairRehearsalRpc[operation], payload);
+        } finally {
+            rehearsalWriting = false;
+        }
+    }
+
+    // The enrolled event must use both staging gateways. A different event
+    // keeps the normal loader with its existing compatibility fallback.
+    const load = ++rehearsalLoad;
+    rehearsalReady = false;
+    const schedule = await supabase.rpc(fixedPairRehearsalRpc.tm_host_schedule, payload);
+    if (schedule.error || schedule.data?.error) return schedule;
+    if (!matchesRehearsalSnapshot(schedule.data, payload) || schedule.data.hostSchedule !== true
+        || !schedule.data.capabilities.includes('schedule') || !/^[a-f0-9]{32}$/.test(schedule.data.sourceFingerprint)) {
+        throw new Error('The staging timetable did not match the reviewed event and organisation.');
+    }
+
+    await verifyFinishSession();
+    if (load !== rehearsalLoad) throw new Error(CONTEXT_CHANGED);
+    const draws = await supabase.rpc(fixedPairRehearsalRpc.tm_host_draw_preparation, payload);
+    if (draws.error || draws.data?.error || !matchesRehearsalSnapshot(draws.data, payload)) {
+        throw new Error('Could not verify the staging draw preparation route for this event.');
+    }
+    await verifyFinishSession();
+    if (load !== rehearsalLoad) throw new Error(CONTEXT_CHANGED);
+    rehearsalReady = true;
+    return schedule;
+}
+
 async function tournamentRpc(name, args = {}) {
     let operation = `tm_${name}`;
     let payload = args;
@@ -372,8 +429,10 @@ async function tournamentRpc(name, args = {}) {
         if (!userId || scopeId !== 'all') throw new Error('Open Tournament Manager in the all-workspaces scope with your signed-in account before saving.');
         await verifyActor();
     }
-    let { data, error } = await supabase.rpc(operation, payload);
-    if (hostEvent && name === 'snapshot' && missingRpc(error)) {
+    const fixedPairRequest = usesFixedPairRehearsal && Object.hasOwn(fixedPairRehearsalRpc, operation);
+    let { data, error } = await (fixedPairRequest
+        ? fixedPairRehearsalRequest(operation, payload) : supabase.rpc(operation, payload));
+    if (!fixedPairRequest && hostEvent && name === 'snapshot' && missingRpc(error)) {
         await verifyActor();
         ({ data, error } = await supabase.rpc('tm_host_draw_preparation', payload));
     }

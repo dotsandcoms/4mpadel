@@ -3,6 +3,7 @@ import { readFile, readdir, copyFile, mkdir, writeFile, unlink } from 'node:fs/p
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { rehearsalWebsiteOrigin } from '../src/utils/adminPublicLinks.js';
+import { isFictionalRehearsalEventId, stagingProject } from '../src/utils/adminRehearsalTarget.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const liveProject = 'uzglrpbixubfijvjbtgz';
@@ -32,7 +33,11 @@ export function adminReviewTarget(args, env) {
   if (configuredOrigin && (!publicOrigin || new URL(publicOrigin).hostname.replace(/\.+$/, '') === new URL(url).hostname)) {
     throw new Error('Set VITE_ADMIN_REHEARSAL_PUBLIC_ORIGIN to the isolated public website’s HTTPS origin.');
   }
-  return { rehearsal, url, key, publicOrigin };
+  const fixedPairEvent = String(env.VITE_ADMIN_REHEARSAL_FIXED_PAIR_EVENT_ID || '').trim();
+  if (fixedPairEvent && (project !== stagingProject || !isFictionalRehearsalEventId(fixedPairEvent))) {
+    throw new Error('Set VITE_ADMIN_REHEARSAL_FIXED_PAIR_EVENT_ID to the enrolled 4M Padel Staging event ID.');
+  }
+  return { rehearsal, url, key, publicOrigin, ...(fixedPairEvent && { fixedPairEvent }) };
 }
 
 export function rehearsalHostingConfig(url, {
@@ -105,6 +110,7 @@ async function buildAdminReview(args, env) {
     config.envDir = false;
     config.define = {
       'import.meta.env.VITE_ADMIN_REHEARSAL': 'true',
+      'import.meta.env.VITE_ADMIN_REHEARSAL_FIXED_PAIR_EVENT_ID': JSON.stringify(target.fixedPairEvent || ''),
       'import.meta.env.VITE_ADMIN_REHEARSAL_PUBLIC_ORIGIN': JSON.stringify(target.publicOrigin),
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(target.url),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(target.key),
