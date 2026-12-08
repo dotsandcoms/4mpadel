@@ -64,9 +64,9 @@ function MatchScoreCard({ item }: { item: EventMatchUpdate }) {
   </View>;
 }
 
-export function EventMatchUpdates({ event, directory, preview = false, mode = 'activity', refreshKey = 0, target, resultsHeader, onShowAll, onOpen, onView }: {
+export function EventMatchUpdates({ event, directory, preview = false, mode = 'activity', initialFilter = 'results', refreshKey = 0, target, resultsHeader, onShowAll, onOpen, onView }: {
   event: EventDetail; directory: RankedPlayer[]; preview?: boolean; mode?: 'activity' | 'matches'; refreshKey?: number;
-  target?: EventMatchTarget; resultsHeader?: ReactNode;
+  initialFilter?: EventMatchFilter; target?: EventMatchTarget; resultsHeader?: ReactNode;
   onShowAll?: () => void; onOpen?: (item: EventMatchUpdate) => void; onView: (tab: 'Draws' | 'Results') => void;
 }) {
   const tournamentWide = mode === 'matches';
@@ -75,7 +75,7 @@ export function EventMatchUpdates({ event, directory, preview = false, mode = 'a
   const [loading, setLoading] = useState(true), [error, setError] = useState('');
   const [visible, setVisible] = useState(20);
   const [division, setDivision] = useState<string | null>(null);
-  const [status, setStatus] = useState<EventMatchFilter>('results');
+  const [status, setStatus] = useState<EventMatchFilter>(initialFilter);
   const [query, setQuery] = useState('');
   const version = useRef(0), locked = useRef(false);
   const inputs = useRef({ event, directory }); inputs.current = { event, directory };

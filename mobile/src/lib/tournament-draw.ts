@@ -20,11 +20,17 @@ const rows = (value: unknown): Row[] => Array.isArray(value) ? value.filter(row 
 const key = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
 const country = (value: unknown) => typeof value === 'string' && /^[a-z]{2}$/i.test(value.trim()) ? value.trim().toUpperCase() : null;
 function photo(value: unknown) { try { const url = new URL(String(value || '')); return url.protocol === 'https:' ? url.href : null; } catch { return null; } }
+const rankedinKey = (value: unknown) => typeof value === 'string' || typeof value === 'number' ? String(value).trim().toLowerCase() : '';
 function person(value: Row, directory: RankedPlayer[]): DrawPerson | null {
   const name = String(value.Name || value.name || '').trim();
   if (!name || /^(pending|bye|tbd)$/i.test(name)) return null;
-  const rankedinId = value.RankedinId || value.PlayerUrl?.match(/\/player\/([^/]+)/)?.[1];
-  const matches = directory.filter(p => value.profileId ? String(p.id) === String(value.profileId) : rankedinId ? p.rankedin_id === rankedinId : key(p.name) === key(name));
+  const rankedinId = rankedinKey(value.RankedinId) || rankedinKey(typeof value.PlayerUrl === 'string'
+    ? value.PlayerUrl.match(/\/player\/([^/?#]+)/i)?.[1] : null);
+  const matches = directory.filter(profile => {
+    if (value.profileId) return String(profile.id) === String(value.profileId);
+    if (rankedinId) return rankedinKey(profile.rankedin_id) === rankedinId;
+    return key(profile.name) === key(name);
+  });
   const profile = matches.length === 1 ? matches[0] : null;
   return { name, id: profile?.id ? String(profile.id) : null, photo: photo(profile?.image_url), country: country(value.CountryShort) || (typeof profile?.nationality === 'string' ? profile.nationality.trim() || null : null) };
 }

@@ -114,7 +114,7 @@ function ScoreTeam({ players, scores, winner, final = false, overlap = false }: 
   </View>;
 }
 
-export function SpotlightRail({ events, onOpen, onAction, active }: { events: CalendarEvent[]; onOpen: (event: CalendarEvent) => void; onAction: (event: CalendarEvent) => void; active: boolean }) {
+export function SpotlightRail({ events, onOpen, onAction, active, now }: { events: CalendarEvent[]; now?: number; onOpen: (event: CalendarEvent) => void; onAction: (event: CalendarEvent) => void; active: boolean }) {
   const reducedMotion = useReducedMotion();
   return <SwipeCards items={events} peek={{ animate: active && !reducedMotion }} itemKey={event => String(event.id)} renderCard={event => <View style={[s.spotlight, { padding: 12 }]}>
     <View style={[s.tagRow, { gap: 6 }]}><SourceTag label="4M" />{event.sapa_status && <Text style={s.meta}>{event.sapa_status} · SAPA</Text>}<View style={s.spotlightBadge}><SymbolView name={{ ios: 'star.fill', android: 'star', web: 'star' }} size={12} tintColor="#775316" /><Text style={{ fontSize: 11, fontWeight: '600', color: '#775316' }}>Spotlight</Text></View><EventNotificationBell eventId={event.id} eventName={event.event_name || 'Tournament'} /></View>
@@ -129,7 +129,7 @@ export function SpotlightRail({ events, onOpen, onAction, active }: { events: Ca
     </Pressable>
     <View style={[s.spotlightFooter, { paddingTop: 8, paddingBottom: 0, flexWrap: 'wrap' }]}>
       <SpotlightCountdown event={event} compact />
-      <HomeAction kind="primary" compact label={resolveFeaturedCta(event).label} onPress={() => onAction(event)} />
+      <HomeAction kind="primary" compact label={resolveFeaturedCta(event, now).label} onPress={() => onAction(event)} />
     </View>
   </View>} />;
 }

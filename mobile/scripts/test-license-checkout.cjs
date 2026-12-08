@@ -258,3 +258,53 @@ test('SAPA Benefits can collapse and reopen with each sponsor logo and contact a
     if (screen) await act(async () => screen.unmount());
   }
 });
+
+test('the federation card uses the current account and ignores a licence response after sign-out', async () => {
+  const React = require('react');
+  const { act, create } = require('react-test-renderer');
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  const mod = { exports: {} };
+  const requests = [];
+  let notifyAuth;
+  let unsubscribed = false;
+  const modules = {
+    react: React,
+    'react/jsx-runtime': require('react/jsx-runtime'),
+    'react-native': { ActivityIndicator: 'ActivityIndicator', Text: 'Text', View: 'View', StyleSheet: { create: styles => styles } },
+    'expo-router': { useFocusEffect: callback => React.useEffect(callback, [callback]), useRouter: () => ({ push() {} }) },
+    '@/components/home-action': { HomeAction: 'HomeAction' },
+    '@/components/license-summary': { LicenseSummary: 'LicenseSummary' },
+    '@/lib/licenses': { fetchLicenses: () => new Promise(resolve => { requests.push(resolve); }) },
+    '@/lib/supabase': { supabase: { auth: { onAuthStateChange(callback) {
+      notifyAuth = callback;
+      return { data: { subscription: { unsubscribe() { unsubscribed = true; } } } };
+    } } } },
+    '@/theme/tokens': { lightBrand: {} },
+  };
+  const source = ts.transpileModule(fs.readFileSync('src/components/sapa/current-licence.tsx', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  vm.runInNewContext(source, { module: mod, exports: mod.exports, require: id => modules[id] });
+
+  const logoUrl = 'https://example.test/sapa.png';
+  const first = { player_id: 1, name: 'First account', licenses: [] };
+  const second = { player_id: 2, name: 'Second account', licenses: [] };
+  let screen;
+  try {
+    await act(async () => { screen = create(React.createElement(mod.exports.CurrentSapaLicence, { logoUrl })); });
+    await act(async () => notifyAuth('INITIAL_SESSION', { user: { id: 'first' } }));
+    assert.equal(requests.length, 1);
+    await act(async () => notifyAuth('SIGNED_OUT', null));
+    await act(async () => requests[0](first));
+    assert.equal(screen.root.findAllByType('LicenseSummary').length, 0);
+    assert.equal(screen.root.findByType('HomeAction').props.label, 'Sign in');
+
+    await act(async () => notifyAuth('SIGNED_IN', { user: { id: 'second' } }));
+    await act(async () => requests[1](second));
+    assert.equal(screen.root.findByType('LicenseSummary').props.bundle, second);
+    assert.equal(screen.root.findByType('LicenseSummary').props.logoUrl, logoUrl);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+  }
+  assert.equal(unsubscribed, true);
+});

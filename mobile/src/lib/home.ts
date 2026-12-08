@@ -6,11 +6,12 @@ import { supabase } from '@/lib/supabase';
 import { siteUrl } from '@/lib/site';
 import { fetchEntryBalances } from '@/lib/entry-balances';
 import type { EntryBalance } from '@/lib/events';
-import { formatMoney } from '@/lib/event-rules';
+import { compareEventDates, formatMoney, isSapaProTour, SAPA_PRO_TOUR_TIERS } from '@/lib/event-rules';
+import { spotlightEventPhase } from './home-feed';
 import { resultHighlights, resultPortraits, type ResultHighlight } from './home-results';
 
 const CALENDAR_FIELDS =
-  'id, event_name, start_date, end_date, city, venue, sapa_status, slug, registered_players, featured_event, is_spotlight, is_manual, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
+  'id, event_name, start_date, end_date, start_time, end_time, event_status, city, venue, sapa_status, slug, registered_players, featured_event, is_spotlight, is_manual, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
 
 const RANKEDIN_PROFILE =
   'https://api.rankedin.com/v1/player/playerprofileinfoasync';
@@ -20,6 +21,9 @@ export type CalendarEvent = {
   event_name: string | null;
   start_date: string | null;
   end_date: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  event_status?: string | null;
   city: string | null;
   venue: string | null;
   sapa_status: string | null;
@@ -465,35 +469,40 @@ export async function fetchHappeningNow(strict = false): Promise<CalendarEvent[]
   }
 }
 
-/** Show up to five featured events, with spotlight events first. */
-export function selectSpotlightEvents(featured: CalendarEvent[]): CalendarEvent[] {
-  const byDate = (a: CalendarEvent, b: CalendarEvent) => (a.start_date || '').localeCompare(b.start_date || '');
-  const curated = featured.filter(event => event.featured_event || event.is_spotlight)
-    .sort((a, b) => Number(!!b.is_spotlight) - Number(!!a.is_spotlight) || byDate(a, b));
-  const unique = new Map<number, CalendarEvent>();
-  for (const event of curated) {
-    if (!unique.has(event.id)) unique.set(event.id, event);
-  }
-  return [...unique.values()].slice(0, 5);
+function spotlightCancelled(event: CalendarEvent) {
+  return /^(cancelled|canceled)$/i.test(event.event_status?.trim() || '');
+}
+
+export function selectSpotlightEvents(events: CalendarEvent[], now = Date.now()): CalendarEvent[] {
+  const ordered = events.filter(event => !spotlightCancelled(event)).sort((a, b) => a.start_date === b.start_date
+    ? (a.start_time || '').localeCompare(b.start_time || '') || a.id - b.id : compareEventDates(a, b));
+  const pinned = ordered.filter(event => event.is_spotlight && spotlightEventPhase(event, now) !== 'finished');
+  const nextTourEvents = [...new Map(ordered.filter(event => event.start_date && isSapaProTour(event.sapa_status) &&
+    spotlightEventPhase(event, now) === 'upcoming').map(event => [event.id, event])).values()].slice(0, 3);
+  const featured = ordered.filter(event => event.featured_event);
+  const featuredActive = featured.filter(event => spotlightEventPhase(event, now) !== 'finished');
+  const featuredFinished = featured.filter(event => spotlightEventPhase(event, now) === 'finished').reverse();
+  return [...new Map([...pinned, ...nextTourEvents, ...featuredActive, ...featuredFinished].map(event => [event.id, event])).values()];
 }
 
 export async function fetchFeatured(strict = false): Promise<CalendarEvent[]> {
   try {
-    const today = isoDate(new Date());
-    const { data, error } = await supabase
-      .from('calendar')
-      .select(CALENDAR_FIELDS)
-      .or('featured_event.eq.true,is_spotlight.eq.true')
+    const now = Date.now();
+    const [today, clock] = new Date(now + 7200000).toISOString().split('T');
+    const published = () => supabase.from('calendar').select(CALENDAR_FIELDS)
       .or('sanction_status.eq.approved,sanction_status.is.null')
-      .or(`start_date.gte.${today},end_date.gte.${today}`)
-      .neq('is_visible', false)
-      .order('is_spotlight', { ascending: false, nullsFirst: false })
-      .order('start_date', { ascending: true })
-      .limit(5);
-    if (error && strict) throw error;
-    if (error || !data) return [];
-    const rows = selectSpotlightEvents(data as CalendarEvent[]);
-    return await enrichManualCounts(rows);
+      .or('event_status.is.null,event_status.not.in.(cancelled,canceled)')
+      .neq('is_visible', false);
+    const [upcoming, featured] = await Promise.all([
+      published()
+        .or(SAPA_PRO_TOUR_TIERS.map(tier => `sapa_status.ilike.${tier}`).join(','))
+        .or(`start_date.gt.${today},and(start_date.eq.${today},start_time.gt.${clock.slice(0, 8)})`)
+        .order('start_date').order('start_time', { nullsFirst: true }).order('id').limit(3),
+      published().or(`featured_event.eq.true,and(is_spotlight.eq.true,or(start_date.gte.${today},end_date.gte.${today}))`)
+        .order('start_date').order('id'),
+    ]);
+    if (strict && (upcoming.error || featured.error)) throw upcoming.error || featured.error;
+    return await enrichManualCounts(selectSpotlightEvents([...(upcoming.data ?? []), ...(featured.data ?? [])] as CalendarEvent[], now));
   } catch (error) {
     if (strict) throw error;
     return [];
@@ -625,9 +634,11 @@ export function registrationStates(rows: Array<{ event_id: number; email?: strin
   return states;
 }
 
-export function resolveFeaturedCta(event: CalendarEvent): { label: string; action: 'register' | 'pay' | 'manage' | 'view' } {
+export function resolveFeaturedCta(event: CalendarEvent, now = Date.now()): { label: string; action: 'register' | 'pay' | 'manage' | 'view' | 'matches' | 'results' } {
+  const phase = spotlightEventPhase(event, now);
+  if (phase === 'finished') return { label: 'View results', action: 'results' };
+  if (phase === 'live') return { label: 'View matches', action: 'matches' };
   if (event.hasEntryBalance) return { label: 'Pay balance', action: 'manage' };
-  if (isEventFinished(event)) return { label: 'View results', action: 'view' };
   if (event.registrationKnown !== true) return { label: 'View event', action: 'view' };
   if (event.isRegistered) {
     if (event.hasOutstandingPayment && event.allow_payments === true) return { label: 'Complete payment', action: 'pay' };

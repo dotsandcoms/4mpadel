@@ -105,7 +105,8 @@ function EventContent() {
     setTab(label);
   };
   const publicMatches = !!event && canReadPublicMatchUpdates(event);
-  const restrictedResults = tab === 'Matches' && !publicMatches;
+  const restrictedMatches = tab === 'Matches' && !publicMatches;
+  const restrictedResults = restrictedMatches && routeTab !== 'matches';
   const [gender, setGender] = useState('Men');
   const request = useRef(0);
   const load = useCallback(async () => {
@@ -308,7 +309,7 @@ function EventContent() {
 
         </>}
         {tab === 'Players' && <>{publicError ? <LightEmpty title="Players could not load" text={publicError} /> : !event.is_manual ? <LightButton label="View entry list on website" onPress={() => void runAction(() => openSitePath(`/calendar/${event.slug || event.id}?tab=players`, { forceBrowser: true }))} /> : teams.length ? teams.map(group => <TeamDivisionCard key={group.division.id} group={group} />) : <LightEmpty title="No players yet" text="Registered players will appear here." />}</>}
-        {(tab === 'Draws' || restrictedResults) && <>
+        {(tab === 'Draws' || restrictedMatches) && <>
           {loading ? <ActivityIndicator accessibilityLabel={restrictedResults ? 'Loading published results' : 'Loading published draws'} color={loadingBlue} /> : drawError ? <LightEmpty title="Tournament draws unavailable" text={drawError} /> : <>
             {drawStatus.source !== 'none' ? <TournamentDraw event={event} source={drawStatus.source} directory={profiles} divisionId={divisionId} choiceId={drawChoiceId} matchId={matchId} results={restrictedResults} refreshKey={request.current} /> : <LightEmpty icon={restrictedResults ? 'trophy' : 'point.3.connected.trianglepath.dotted'} title={restrictedResults ? 'No Results Yet' : 'Draws Coming Soon'} text={restrictedResults ? 'Tournament results will appear here once matches are completed.' : 'Draws will be released shortly before the tournament begins.'} />}
           </>}
@@ -316,7 +317,7 @@ function EventContent() {
         {tab === 'Media' && eventAlbum && <EventMedia key={event.id} event={event} album={eventAlbum} onAction={runAction} />}
         {tab === 'Activity' && <EventActivity event={event} directory={profiles} refreshKey={request.current} />}
         {tab === 'Matches' && publicMatches && <EventMatchUpdates key={`${event.id}:${routeTab ?? ''}:${drawSource ?? ''}:${drawChoiceId ?? ''}:${divisionId ?? ''}:${matchId ?? ''}`}
-            event={event} directory={profiles} mode="matches" refreshKey={request.current} target={resultTarget}
+            event={event} directory={profiles} mode="matches" initialFilter={routeTab === 'matches' ? 'all' : 'results'} refreshKey={request.current} target={resultTarget}
             resultsHeader={drawStatus.source === 'native' ? <TournamentResultPoints eventId={event.id} divisionId={divisionId} refreshKey={request.current} /> : undefined}
             onView={selected => router.setParams({ tab: selected, match: '', division: '', drawChoice: '', drawSource: '' })} />}
 

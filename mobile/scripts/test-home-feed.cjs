@@ -188,15 +188,32 @@ test('Home offers Following in the native picker while the event calendar keeps 
   assert.equal(selected.length, 3);
 });
 
+const shortcutModules = {
+  'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: styles => styles }, Pressable: 'Pressable', View: 'View', Text: 'Text' },
+  './home-action.types': { homeIcons: {} },
+  'expo-symbols': { SymbolView: 'SymbolView' },
+  './sapa/emblem': { SapaEmblem: 'SapaEmblem' },
+  '@/theme/tokens': { lightBrand: {} },
+};
+
 for (const [source, expected] of [
-  ['4m', ['/search?category=events', '/coaches', '/rankings?view=Rankings&source=4m', '/license', '/clubs']],
+  ['4m', ['/search?category=events', '/coaches', '/rankings?view=Rankings&source=4m', '/federations/sapa', '/clubs']],
   ['international', ['/calendar?circuit=pro', '/pro/live', '/rankings?view=Rankings&source=pro', '/rankings?view=Discover&source=pro', '/rankings?view=Following&source=pro']],
 ]) test(`${source} Home shortcut presses open the appropriate source and screen`, () => {
   const mod = { exports: {} }, opened = [];
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-shortcuts.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
-    { module: mod, exports: mod.exports, require: id => id === 'react/jsx-runtime' ? { jsx: (type, props) => ({ type, props }), Fragment: 'Fragment' } : { HomeAction: 'HomeAction' } });
+    { module: mod, exports: mod.exports, require: id => id === 'react/jsx-runtime' ? { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' } : shortcutModules[id] });
   const tree = mod.exports.HomeShortcuts({ source, onOpen: path => opened.push(path) });
   assert.equal(tree.props.children.length, 5);
+  const slot = tree.props.children[0].props.style;
+  assert.equal(slot.flexBasis, 0);
+  assert.equal(slot.flexGrow, 1);
+  assert.ok(tree.props.children.every(action => action.props.style === slot));
+  if (source === '4m') {
+    const sapa = tree.props.children[3];
+    assert.equal(sapa.props.accessibilityLabel, 'SAPA');
+    assert.equal(sapa.props.children[0].props.children.props.children[0].type, 'SapaEmblem');
+  }
   for (const action of tree.props.children) action.props.onPress();
   assert.deepEqual(opened, expected);
 });
@@ -267,7 +284,7 @@ test('FIP Home shortcuts and news open their destinations inside the app', () =>
   const { screen, runtime, navigated, pushed } = homeScreenFixture('international', { id: 73 });
   const shortcuts = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-shortcuts.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
-    { module: shortcuts, exports: shortcuts.exports, require: id => id === 'react/jsx-runtime' ? runtime : { HomeAction: 'HomeAction' } });
+    { module: shortcuts, exports: shortcuts.exports, require: id => id === 'react/jsx-runtime' ? runtime : shortcutModules[id] });
   const list = screen.props.children.find(child => child?.type === 'FlatList');
   const shortcutProps = list.props.renderItem({ item: 'shortcuts' }).props.children.props;
   assert.equal(shortcutProps.source, 'international');
@@ -661,7 +678,7 @@ function homeHarness() {
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/hooks/use-home-feed.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, require: name => modules[name], Date, Promise,
-      setInterval(fn) { const timer = { fn }; timers.add(timer); return timer; }, clearInterval(timer) { timers.delete(timer); } });
+      setInterval(fn, period) { const timer = { fn, period }; timers.add(timer); return timer; }, clearInterval(timer) { timers.delete(timer); } });
   const render = () => { cursor = 0; return mod.exports.useHomeFeed(source, enabled); };
   const flush = async () => { for (let i = 0; i < 16; i++) { render(); while (effects.length) effects.shift()(); await Promise.resolve(); } return render(); };
   return { calls, timers, payments, render, flush, setSource: value => { source = value; }, setActive: value => { active = value; }, setEnabled: value => { enabled = value; }, account: id => auth('SIGNED_IN', { user: { id, email: `${id}@example.com` } }) };
@@ -673,7 +690,10 @@ test('Home mounts safely before auth is ready and displays spotlight before a sl
   assert.equal(state.spotlight.data[0].id, 1);
   assert.equal(state.payments.loading, true);
   assert.equal(app.calls.some(([name]) => name === 'snapshot' || name === 'live' || name === 'news'), false);
-  assert.equal(app.timers.size, 0);
+  assert.deepEqual([...app.timers].map(timer => timer.period), [90000]);
+  const calls = app.calls.filter(([name]) => name === 'spotlight').length;
+  [...app.timers][0].fn(); await app.flush();
+  assert.equal(app.calls.filter(([name]) => name === 'spotlight').length, calls + 1);
   app.payments.resolve([]); await app.flush();
 });
 test('switching source loads international news and scores once and stops its live timer when blurred', async () => {
@@ -686,7 +706,7 @@ test('switching source loads international news and scores once and stops its li
   const count = app.calls.length;
   app.setActive(true); await app.flush();
   assert.equal(app.calls.length, count); // Fresh resources are reused on focus.
-  app.setSource('4m'); await app.flush(); assert.equal(app.timers.size, 0);
+  app.setSource('4m'); await app.flush(); assert.deepEqual([...app.timers].map(timer => timer.period), [90000]);
   app.payments.resolve([]); await app.flush();
 });
 test('the first render after an auth change masks all old-account resource state', async () => {

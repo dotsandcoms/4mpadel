@@ -113,11 +113,15 @@ export default function HomeScreen() {
       navigation.navigate('rankings', { view: params.get('view') || 'Discover', source: params.get('source') || 'all', query: '', gender: 'all' });
     } else router.push(path as Href);
   };
-  const openEvent = (event: CalendarEvent, results = false) => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id), ...(results ? { tab: 'Results' } : {}) } });
+  const openEvent = (event: CalendarEvent, targetTab?: 'Matches' | 'Results') => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id), ...(targetTab ? { tab: targetTab } : {}) } });
   const openAction = (event: CalendarEvent, schedule = false) => {
+    const cta = schedule ? resolveScheduleEntryCta(event) : resolveFeaturedCta(event);
+    if (cta.action === 'matches' || cta.action === 'results') {
+      openEvent(event, cta.action === 'matches' ? 'Matches' : 'Results');
+      return;
+    }
     const balance = feed.payments.data?.find(action => action.eventId === event.id && (action.balanceDue ?? 0) > 0);
     if (event.hasEntryBalance && balance) { void openSitePath(balance.path); return; }
-    const cta = schedule ? resolveScheduleEntryCta(event) : resolveFeaturedCta(event);
     if (event.is_manual && (cta.action === 'register' || cta.action === 'pay')) {
       router.push({ pathname: '/events/register', params: { id: String(event.id), ...(cta.action === 'pay' ? { mode: 'pay' } : {}) } });
     } else openEvent(event);
@@ -137,7 +141,7 @@ export default function HomeScreen() {
     switch (section) {
       case 'spotlight':
         if (local) return <View style={{ marginBottom: 24 }}>
-          {spotlight.length ? <SpotlightRail events={spotlight} active={feed.screenActive} onOpen={openEvent} onAction={event => openAction(event)} /> : state(feed.spotlight, 'New spotlight events will appear here.')}
+          {spotlight.length ? <SpotlightRail events={spotlight} now={now.getTime()} active={feed.screenActive} onOpen={openEvent} onAction={event => openAction(event)} /> : state(feed.spotlight, 'New spotlight events will appear here.')}
         </View>;
         if (!comingUpEvents.length) return null;
         return <FeedSection title="Coming up" onMore={() => open('/calendar?circuit=pro')}>
@@ -168,7 +172,7 @@ export default function HomeScreen() {
         </FeedSection>;
       case 'results':
         return local ? <FeedSection title="Latest results" onMore={() => open('/calendar')}>
-          {feed.results.data?.length ? <LocalResults events={feed.results.data} onOpen={event => openEvent(event, true)} onWinners={event => router.push({ pathname: '/event-winners', params: { id: String(event.id) } })} /> : state(feed.results, 'Results will appear after events finish.')}
+          {feed.results.data?.length ? <LocalResults events={feed.results.data} onOpen={event => openEvent(event, 'Results')} onWinners={event => router.push({ pathname: '/event-winners', params: { id: String(event.id) } })} /> : state(feed.results, 'Results will appear after events finish.')}
         </FeedSection> : <FeedSection title="Latest results" onMore={() => open('/calendar?circuit=pro&timing=past')}>
           {internationalResults.length ? <TourResults matches={internationalResults} onOpen={match => open(`/pro/match/${match.id}`)} /> : state(feed.tour, 'Published tour results will appear here.')}
         </FeedSection>;
