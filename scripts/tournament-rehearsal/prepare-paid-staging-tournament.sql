@@ -114,8 +114,10 @@ select event_id, slug, 'Fictional paid tournament rehearsal', 'Johannesburg', 'F
   now() - interval '5 minutes', (rehearsal_day + time '07:00') at time zone 'Africa/Johannesburg'
 from paid_rehearsal_scope;
 
-insert into public.players (id, name, email, gender, points, approved, account_type, contact_number)
-select player_id, name, email, 'male', 0, true, 'player', '000000000' || player_no::text
+-- The installed partner lookup still returns legacy licence flags. Mirror
+-- the complimentary coverage on these new fictional profiles only.
+insert into public.players (id, name, email, gender, points, approved, account_type, contact_number, license_type, paid_registration)
+select player_id, name, email, 'male', 0, true, 'player', '000000000' || player_no::text, 'full', true
 from paid_rehearsal_players;
 
 insert into public.annual_licenses (player_id, season_year, source, valid_from)

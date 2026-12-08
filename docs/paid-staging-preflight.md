@@ -10,7 +10,7 @@ Run the command without apply arguments to preview the generated slug and the ex
 node scripts/prepare-paid-staging-tournament.mjs RUN YYYY-MM-DD
 ~~~
 
-The fixture has one Gold doubles division with four team places, two courts, eight fictional players with complimentary event-year licence coverage, and an empty registration and payment ledger. The first fictional player is the designated payer. The other named Auth account owns the fixture organisation. The seed uses the existing organiser access-code setter and refuses to reuse an event, player, organisation or account with existing grants. The fixture is visible on the isolated Staging backend with access-code-only registration.
+The fixture has one Gold doubles division with four team places, two courts, eight fictional players with complimentary event-year licence coverage, and an empty registration and payment ledger. The first fictional player is the designated payer. The other named Auth account owns the fixture organisation. The seed uses the existing organiser access-code setter and refuses to reuse an event, player, organisation or account with existing grants. The fixture is visible on the isolated Staging backend with access-code-only registration. The new profiles also mirror their complimentary licence in the legacy fields read by Staging's partner lookup.
 
 ## Staging prerequisites
 

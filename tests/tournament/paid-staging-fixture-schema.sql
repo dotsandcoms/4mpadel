@@ -30,7 +30,7 @@ create table public.calendar(id bigint primary key,slug text unique,event_name t
   sanction_status text,organisation_id uuid references public.organisations,registration_access text,weekly_payment_policy text,
   registration_opens_at timestamptz,registration_closes_at timestamptz,paystack_subaccount_checkout boolean default false,series_id uuid);
 create table public.players(id bigint primary key,name text,email text unique,gender text,points integer,
-  approved boolean,account_type text,contact_number text);
+  approved boolean,account_type text,contact_number text,license_type text,paid_registration boolean);
 create table public.license_seasons(year integer primary key,coverage_starts_on date);
 create table public.annual_licenses(player_id bigint references public.players,season_year integer references public.license_seasons,
   source text,valid_from date);
