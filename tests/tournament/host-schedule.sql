@@ -789,5 +789,8 @@ reset role;
 \if :{?group_qualification_fixture}
 \i :group_qualification_fixture
 \endif
+\if :{?saved_opening_fixture}
+\i :saved_opening_fixture
+\endif
 rollback;
 \echo 'PASS: scoped scheduling integration, private and public publications, future fixtures, and legacy calendar workflow'
