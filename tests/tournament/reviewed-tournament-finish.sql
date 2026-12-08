@@ -8,7 +8,10 @@ do $$ begin
   end if;
 end $$;
 \ir schema.sql
+\ir ../../supabase/migrations/20260916110000_tournament_schedule.sql
 \ir ../../supabase/migrations/20260916120000_tournament_operations.sql
+\ir ../../supabase/migrations/20261019101901_native_match_result_scoring.sql
+grant execute on function public.tm_record_result(bigint,uuid,timestamptz,jsonb) to service_role;
 
 alter table public.calendar rename column organization_id to organisation_id;
 alter table public.calendar add column club_id uuid, add column organiser_email text, add column event_co_admins text[] default '{}',
@@ -243,12 +246,19 @@ select test_fixture.claims(1,1) as claims \gset
 select test_fixture.expect_state('select public.tm_review_tournament_finish(940031,null)','42501');
 select test_fixture.expect_state('select public.tm_snapshot(940031)','42501');
 
-select public.tm_host_scoring_access(test_fixture.draw_object(101),940031,'review_grant',
-  '{"email":"operator-7@example.invalid"}')->>'reviewToken' as scorer_review \gset
-select public.tm_host_scoring_access(test_fixture.draw_object(101),940031,'grant',
-  jsonb_build_object('email','operator-7@example.invalid','reviewToken',:'scorer_review'))->>'status' as granted \gset
+-- This fixture only installs scorer assignment and tournament finish. New
+-- grants must stay off until the reviewed score writers and read scope ship.
+do $$ begin
+  assert public.tm_host_scoring_access(test_fixture.draw_object(101),940031,'list')->'scorers'='[]'::jsonb;
+end $$;
+select test_fixture.expect_state(
+  $query$select public.tm_host_scoring_access(test_fixture.draw_object(101),940031,'review_grant',
+    '{"email":"operator-7@example.invalid"}')$query$,'55000');
+select test_fixture.expect_state(
+  $query$select public.tm_host_scoring_access(test_fixture.draw_object(101),940031,'grant',
+    jsonb_build_object('email','operator-7@example.invalid','reviewToken',repeat('a',64)))$query$,'55000');
 select test_fixture.claims(7,7) as claims \gset
-do $$ begin assert public.tm_capabilities(940031)=array['results']; end $$;
+do $$ begin assert public.tm_capabilities(940031)='{}'::text[]; end $$;
 select test_fixture.expect_state('select public.tm_review_tournament_finish(940031,null)','42501');
 reset role;
 
@@ -314,5 +324,25 @@ do $$ begin
   assert (select sheet = public.get_event_points_sheet(940032) from baseline_points);
   assert (select event_status='active' from public.calendar where id=940031);
 end $$;
+set role authenticated;
+select test_fixture.claims(4,4) as claims \gset
+select public.tm_snapshot(940031)::text as existing_scorer_snapshot \gset
+reset role;
+\ir ../../supabase/migrations/20261208121701_activate_reviewed_organiser_scoring.sql
+set role authenticated;
+select test_fixture.claims(4,4) as claims \gset
+select public.tm_snapshot(940031)::text = :'existing_scorer_snapshot' as scorer_snapshot_unchanged \gset
+\if :scorer_snapshot_unchanged
+\else
+select 1/0;
+\endif
+reset role;
+do $$ begin
+  assert not has_function_privilege('authenticated','private.tm_host_scorer_read_denied(bigint)','EXECUTE');
+  assert not has_function_privilege('anon','public.tm_record_live_score(bigint,uuid,uuid,timestamptz,timestamptz,jsonb)','EXECUTE');
+  assert not has_function_privilege('service_role','public.tm_record_reviewed_result(bigint,uuid,uuid,timestamptz,timestamptz,jsonb)','EXECUTE');
+end $$;
+\ir reviewed-organiser-scoring.sql
+
 rollback;
 \echo Production-compatible scorer, finalisation, finish, and public points integration passed.

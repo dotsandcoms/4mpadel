@@ -37,4 +37,4 @@ createdb -h /private/tmp -p 55439 -U postgres fourm_prod_finish_fixture
 psql -X -q -h /private/tmp -p 55439 -U postgres -d fourm_prod_finish_fixture -f tests/tournament/reviewed-tournament-finish.sql
 ```
 
-The fixture covers organiser scorer grants, exact organisation and session access, stale score reviews, retries, historical points compatibility and same-day public points after a reviewed finish.
+The fixture checks that a partial installation blocks new scorer assignments. It then installs the complete reviewed scoring release and exercises an organiser granting access, the delegated scorer opening the exact public tournament, Start, live scoring, the final result, and organiser revocation. It verifies that hidden tournaments and private draw data stay out of the scorer workspace. Existing platform scorer snapshots, historical points, and same-day points after a reviewed finish are also checked.

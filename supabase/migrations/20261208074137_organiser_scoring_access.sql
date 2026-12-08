@@ -111,6 +111,24 @@ begin
     raise exception 'Provide the exact account email and required review evidence' using errcode = '22023';
   end if;
 
+  -- Do not assign a new scorer until reviewed scoring and the legacy Start
+  -- guard are installed. Listing and revoking existing grants stay available.
+  if granting and (
+    to_regprocedure('private.tm_check_host_scorer_result(bigint,uuid,jsonb)') is null
+    or to_regprocedure('private.tm_host_scorer_read_denied(bigint)') is null
+    or (select count(*) from pg_catalog.pg_proc f
+        where f.oid in (
+          to_regprocedure('public.tm_record_live_score(bigint,uuid,uuid,timestamptz,timestamptz,jsonb)'),
+          to_regprocedure('public.tm_record_reviewed_result(bigint,uuid,uuid,timestamptz,timestamptz,jsonb)')
+        )
+          and f.prosecdef
+          and pg_catalog.has_function_privilege('authenticated', f.oid, 'EXECUTE')
+          and not pg_catalog.has_function_privilege('anon', f.oid, 'EXECUTE')
+          and not pg_catalog.has_function_privilege('service_role', f.oid, 'EXECUTE')) <> 2
+  ) then
+    raise exception 'Reviewed scoring is unavailable for new assignments' using errcode = '55000';
+  end if;
+
   if writing then
     perform pg_advisory_xact_lock(hashtextextended('tm:' || p_event, 0));
     perform private.tm_scoring_host(p_organisation, p_event, true);
