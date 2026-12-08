@@ -1263,8 +1263,10 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     && String(activeEvent?.id) === String(focusEventId) && activeEvent.is_manual
     && activeEvent.organisation_id && scope?.id === `org:${activeEvent.organisation_id}` && scopedHost);
   const canPrepareHostDraw = isScopedHostEvent && activeEvent.event_status !== 'cancelled';
-  const onOpenTournamentMessages = !localFixture && canOpen('messaging')
+  const onOpenEventMessages = !localFixture && canOpen('messaging')
     ? event => go('messaging', { event }) : undefined;
+  const onOpenEventHelp = !localFixture && canOpen('help')
+    ? event => go('help', { event }) : undefined;
   const hostDrawReturn = focusEventId ? `/admin-preview/event?event=${encodeURIComponent(focusEventId)}&tab=draws` : '/admin-preview/events';
   const userName = effectiveSession.user.email?.split('@')[0]?.split(/[._-]/)[0]?.replace(/^./, (letter) => letter.toUpperCase()) || 'there';
   let content;
@@ -1309,7 +1311,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'tournaments' && (!session || scope.id !== 'all' || !(permissions?.role === 'super_admin' || permissions?.tournamentAssignments?.length))) content = <section className="ap-section"><ShieldCheck size={28}/><h2>Tournament Manager access is required</h2><p>Use your account workspace with an assigned tournament capability. Sidebar permissions alone do not grant tournament access.</p></section>;
   else if (page === 'tournaments') content = <TournamentAdminWorkspace key={`${session.user.id}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh}
     verifiedEventList={tournamentAssignmentReceipt} canBuildEvents={!localFixture && permissions?.role === 'super_admin'}
-    onOpenEventMessages={onOpenTournamentMessages} />;
+    onOpenEventMessages={onOpenEventMessages} />;
   else if (page === 'events' && data.loading) content = <section className="ap-section"><RecordLoading label="Loading Event Manager records…" detail="Reading events in your current workspace."/></section>;
   else if (page === 'events' && data.error) content = <section className="ap-section ap-live-loading"><h2>Event Manager could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'events') content = <EventManagerDashboard key={eventListKey} events={data.events} registrations={data.registrations} go={go} session={session} scopeId={scope.id} canOpenCalendar={canOpen('calendar')} canReadSnapshots={Boolean(session) && !localFixture}
@@ -1320,12 +1322,13 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'event' && queryParams.get('action') === 'host-draw') content = canPrepareHostDraw
     ? <TournamentAdminWorkspace client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} returnHref={hostDrawReturn}
       hostEvent={{ id: activeEvent.id, organisationId: activeEvent.organisation_id, registrationClosesAt: activeEvent.registration_closes_at }}
-      onOpenEventMessages={onOpenTournamentMessages} />
+      onOpenEventMessages={onOpenEventMessages} />
     : <section className="ap-section"><ShieldCheck size={28} /><h2>Host tournament access is required</h2>
       <p>Open a 4M event owned by your selected organisation.</p><Link className="ap-secondary" to={hostDrawReturn}>Back to Event Manager</Link></section>;
   else if (page === 'event' && focusEventId && !activeEvent.is_manual) content = <EventParticipantsWorkspace
     key={`${activeEvent.id}-${session?.user?.id}-${scope.id}`} event={activeEvent} go={go} session={session} scopeId={scope.id}
-    initialView={queryParams.get('tab') === 'statement' ? 'dashboard' : 'table'} onRefresh={data.reload} />;
+    initialView={queryParams.get('tab') === 'statement' ? 'dashboard' : 'table'} onRefresh={data.reload}
+    onOpenEventMessages={onOpenEventMessages} onOpenEventHelp={onOpenEventHelp} />;
   else if (page === 'event' && focusEventId) content = <LiveEventCommandCentre key={`${scope.id}:${focusEventId}`} initialTab={queryParams.get('tab')} initialAction={queryParams.get('action')} initialRegistrationId={queryParams.get('registration')} initialDivisionId={queryParams.get('division')} session={session} scopeId={scope.id} event={activeEvent} registrations={data.registrations} payments={data.payments} divisions={data.divisions} activity={data.activity} draws={data.draws} refunds={data.refunds} go={go} financeRestricted={permissions?.role !== 'super_admin' || (localLivePreview && !session)} canManagePayments={Boolean(session) && !localFixture && permissions?.role === 'super_admin' && scope.id === 'all'}
     canReadEventStatement={Boolean(session) && !localFixture && (permissions?.role === 'super_admin'
       || (scope.id.startsWith('org:') && permissions?.orgs?.some(org => `org:${org.id}` === scope.id && ['owner', 'admin'].includes(org.member_role))))}
@@ -1334,8 +1337,8 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     canOperateHostDraw={canPrepareHostDraw}
     canManageTeamLeague={String(activeEvent.id) === String(focusEventId) && (canPrepareHostDraw || Boolean(session && !localFixture && scope.id === 'all' && canOpen('calendar')))}
     canRehearse={permissions?.role === 'super_admin' && scope.id === 'all'}
-    onOpenMessages={canOpen('messaging') ? () => go('messaging', { event: activeEvent }) : undefined}
-    onOpenHelp={canOpen('help') ? () => go('help', { event: activeEvent }) : undefined}
+    onOpenMessages={onOpenEventMessages ? () => onOpenEventMessages(activeEvent) : undefined}
+    onOpenHelp={onOpenEventHelp ? () => onOpenEventHelp(activeEvent) : undefined}
     onOpenPayouts={canOpen('payouts') && activeEvent.organisation_id ? () => go('payouts', { event: activeEvent }) : undefined}
     onOpenFinance={canOpen('reports') ? () => go('reports') : undefined}
     tournamentWorkspaces={canPrepareHostDraw ? ['draws', 'schedule', ...(data.draws.some(canScoreNativeDraw) ? ['results'] : [])] : session && !localFixture ? eventTournamentWorkspaces(permissions, scope.id, activeEvent) : []}

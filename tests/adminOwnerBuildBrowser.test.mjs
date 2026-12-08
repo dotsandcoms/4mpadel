@@ -84,7 +84,12 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
   const tournamentSnapshot = () => timetable ? { ...currentSnapshot, schedule:timetable } : snapshot;
   const page = await browser.newPage();
   const isPlatform = role === 'platform';
-  const isOwner = ['owner', 'owner-with-transactions'].includes(role);
+  const isOwner = ['owner', 'owner-with-transactions', 'owner-revoked'].includes(role);
+  const imported = eventList?.imported;
+  const eventMessages = imported ? { ...messageEvent, id:imported.id, title:imported.event_name } : messageEvent;
+  const audienceCount = imported ? 2 : 4;
+  const canReadTestMessages = () => (isOwner && timetable?.status === 'published')
+    || (imported && (isOwner || isPlatform) && role !== 'owner-revoked');
   const finances = route.startsWith('/admin-preview/reports') || route.startsWith('/admin-preview/payouts');
   const calls = [], issues = [], unexpected = [];
   try {
@@ -94,7 +99,7 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
     if (role !== 'signed-out') await page.evaluateOnNewDocument((key, value) => localStorage.setItem(key, JSON.stringify(value)),
       'sb-abcdefghijklmnopqrst-auth-token', localSession);
     await page.setRequestInterception(true);
-    if (timetable) {
+    if (timetable || imported) {
       const connection = await page.createCDPSession();
       await connection.send('Network.enable');
       await connection.send('Network.setBlockedURLs', { urls:['wss://*'] });
@@ -176,6 +181,19 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
               && (!searchParams.has('id') || searchParams.get('id') === 'eq.' + row.id))
               : searchParams.get('id') === 'eq.999' ? [] : [finances ? paidEvent : event];
             break;
+          case '/rest/v1/rpc/can_manage_event':
+            if (!imported) { data = []; break; }
+            assert(isOwner || isPlatform);
+            assert.deepEqual(args,{ p_event_id:imported.id });
+            data = role !== 'owner-revoked'; break;
+          case '/rest/v1/tournament_participants':
+            assert(canReadTestMessages());
+            assert.equal(searchParams.get('event_id'),'eq.' + imported.id);
+            data = Array.from({ length:audienceCount }, (_, index) => ({
+              id:301 + index,event_id:imported.id,full_name:'Fictional imported player ' + (index + 1),
+              email:'imported-player-' + index + '@fixture.invalid',profile_id:501 + index,class_name:'Open doubles',is_paid:true,
+            }));
+            break;
           case '/rest/v1/event_management_completion':
             data = eventList?.completions.filter(row => searchParams.get('event_id')?.slice(4,-1).split(',').includes(String(row.event_id))) || [];
             break;
@@ -217,8 +235,8 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             data = { settings:{ mode:'test', canEnable:false }, organisations:[] }; break;
           case '/rest/v1/rpc/event_finance_overview_source':
             assert(isPlatform || isOwner || role === 'assigned-finance');
-            assert.deepEqual(args, { p_event_ids:[77] });
-            data = { events:[paidEvent], participants:[], payments:[], registrations:[], refunds:[], divisions };
+            assert.deepEqual(args, { p_event_ids:[imported?.id ?? 77] });
+            data = { events:[imported ?? paidEvent], participants:[], payments:[], registrations:[], refunds:[], divisions:imported ? [] : divisions };
             break;
           case '/functions/v1/event-cash-receipts':
             assert(isOwner);
@@ -263,26 +281,33 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             assert.equal(String(args.p_event),'77');
             data = { ...tournamentSnapshot(), capabilities:role === 'scorer' ? ['results'] : ['schedule'] }; break;
           case '/rest/v1/rpc/messaging_event_directory':
-            data = timetable && isOwner ? [messageEvent] : []; break;
+            data = canReadTestMessages() ? [eventMessages] : []; break;
           case '/rest/v1/rpc/messaging_event_analytics':
-            assert(isOwner);
-            assert.deepEqual(args,{ p_event:event.id });
-            data = { event:messageEvent,summary:{ audience:4 },announcements:[] }; break;
+            assert(canReadTestMessages());
+            assert.deepEqual(args,{ p_event:eventMessages.id });
+            data = { event:eventMessages,summary:{ audience:audienceCount },announcements:[] }; break;
+          case '/rest/v1/rpc/help_api':
+            if (args.p_action === 'inbox') { data = { unread:0,topics:[] }; break; }
+            assert(imported && canReadTestMessages());
+            assert.equal(args.p_action,'list');
+            assert.deepEqual(args.p_data,{ staff:true,status:'',team:'',query:'',eventId:String(imported.id) });
+            data = { rows:[{ id:'f1234567-1111-4111-8111-111111111111', reference:'HELP-FIXTURE-91', requester:{ name:'Fictional requester' },
+              eventId:imported.id,eventName:imported.event_name,topic:'entry',status:'open',recipient:'Fictional Organisation',updatedAt:match.updated_at }],next:null };
+            break;
           case '/rest/v1/rpc/messaging_api':
             if (args.p_action === 'events') { data = []; break; }
-            assert(isOwner);
-            assert(timetable?.status === 'published');
+            assert(canReadTestMessages());
             switch (args.p_action) {
               case 'status': data = { enabled:true,eventStaffOnly:true,rulesAccepted:true }; break;
               case 'open_event':
-                assert.deepEqual(args.p_data,{ eventId:event.id });
+                assert.deepEqual(args.p_data,{ eventId:eventMessages.id });
                 data = [eventChannel]; break;
               case 'read':
                 assert.deepEqual(args.p_data,{ conversationId:eventChannel.id });
                 data = { messages:[] }; break;
               case 'audience':
                 assert.deepEqual(args.p_data,{ conversationId:eventChannel.id,divisionIds:null });
-                data = { allCount:4,divisions:[{ id:divisions[0].id,name:divisions[0].name,count:4 }] }; break;
+                data = { allCount:audienceCount,divisions:[{ id:divisions[0].id,name:divisions[0].name,count:audienceCount }] }; break;
               default: assert.fail('Unexpected messaging action ' + args.p_action);
             }
             break;
@@ -514,6 +539,43 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     assert(!calls.some(call => call.pathname.endsWith('/tm_host_schedule')));
   });
   console.log('A foreign event cannot trigger a tournament snapshot.');
+  await t.test('imported Event Manager records open messaging and help for the same authorised event', async () => {
+    const imported = { ...event, id:91,event_name:'Fictional imported tournament',is_manual:false,rankedin_id:'74440003' };
+    const foreign = { ...imported, id:92,organisation_id:'f9999999-9999-4999-8999-999999999999' };
+    const listing = { events:[imported,foreign],completions:[],imported };
+    const record = '/admin-preview/event?event=' + imported.id;
+    for (const role of ['owner','platform']) {
+      await withPage(role,record,async (page,calls) => {
+        await contains(page,'Fictional imported player');
+        await click(page,'Event messages','.ap-imported-actions button');
+        await contains(page,'2 eligible app accounts · one copy per player');
+        const messagingUrl = new URL(page.url());
+        assert.equal(messagingUrl.pathname + messagingUrl.search,'/admin-preview/messaging?event=91');
+        assert.equal(await page.$eval('[aria-label="Event selection"] h2', heading => heading.textContent),imported.event_name);
+
+        await page.goBack();
+        await contains(page,'Fictional imported player');
+        await click(page,'Help requests','.ap-imported-actions button');
+        await contains(page,'HELP-FIXTURE-91');
+        const helpUrl = new URL(page.url());
+        assert.equal(helpUrl.pathname + helpUrl.search,'/admin-preview/help?event=91');
+        assert(calls.some(call => call.pathname.endsWith('/tournament_participants') && call.query.event_id === 'eq.91'));
+        assert(calls.every(call => !['send','publish','reply'].includes(call.args?.p_action)));
+      },null,listing);
+    }
+    for (const [role,route,notice] of [
+      ['owner','/admin-preview/event?event=92','This event is not available in your admin scope.'],
+      ['owner-revoked',record,'Current Event Manager authority is required for this event.'],
+    ]) {
+      await withPage(role,route,async (page,calls) => {
+        await contains(page,notice);
+        const buttons = await page.$$eval('.ap-imported-actions button', items => items.map(button => button.textContent.trim()));
+        assert(!buttons.includes('Event messages') && !buttons.includes('Help requests'));
+        assert(!calls.some(call => call.pathname.endsWith('/tournament_participants') || call.pathname.endsWith('/messaging_event_analytics')
+          || ['open_event','list','read'].includes(call.args?.p_action)));
+      },null,listing);
+    }
+  });
   await withPage('scorer','/admin-preview/tournaments?event=77&workspace=results',async (page,calls) => {
     await contains(page,'Tournament live & results');
     assert(calls.some(call => call.pathname.endsWith('/tm_snapshot')));

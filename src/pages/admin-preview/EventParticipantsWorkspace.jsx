@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
+import { ArrowLeft, Download, ExternalLink, LifeBuoy, MessageSquare, RefreshCw, Search } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { supabase } from '../../supabaseClient';
 import ImportedParticipantDialog from './ImportedParticipantDialog.jsx';
@@ -19,7 +19,8 @@ import './EventParticipantsWorkspace.css';
 const EMPTY_FILTERS = { query: '', division: '', profile: '', licence: '', payment: '', whatsapp: '' };
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
 
-export default function EventParticipantsWorkspace({ event, go, client = supabase, session, scopeId = 'all', onRefresh, initialView = 'table' }) {
+export default function EventParticipantsWorkspace({ event, go, client = supabase, session, scopeId = 'all',
+  onRefresh, initialView = 'table', onOpenEventMessages, onOpenEventHelp }) {
   const [retry, setRetry] = useState(0);
   const userId = session?.user?.id;
   const [identity, setIdentity] = useState({ client, eventId: event.id, userId, scopeId, retry, initialView, generation: 0 });
@@ -28,10 +29,11 @@ export default function EventParticipantsWorkspace({ event, go, client = supabas
     setIdentity({ client, eventId: event.id, userId, scopeId, retry, initialView, generation: identity.generation + 1 });
     return null;
   }
-  return <EventParticipantsContent key={identity.generation} {...{ event, go, client, session, scopeId, onRefresh, setRetry, initialView }} />;
+  return <EventParticipantsContent key={identity.generation}
+    {...{ event, go, client, session, scopeId, onRefresh, setRetry, initialView, onOpenEventMessages, onOpenEventHelp }} />;
 }
 
-function EventParticipantsContent({ event, go, client, session, scopeId, onRefresh, setRetry, initialView }) {
+function EventParticipantsContent({ event, go, client, session, scopeId, onRefresh, setRetry, initialView, onOpenEventMessages, onOpenEventHelp }) {
   const [state, setState] = useState({ loading: true, rows: [], error: '' });
   const [action, setAction] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -106,6 +108,14 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
     <header className="ap-page-heading">
       <div><p className="ap-kicker">RankedIn event · Imported participants</p><h1>{event.event_name}</h1><p>{event.venue}</p></div>
       <div className="ap-imported-actions">
+        {!state.loading && !state.error && <>
+          {onOpenEventMessages && <button type="button" className="ap-secondary" disabled={locked} onClick={() => onOpenEventMessages(event)}>
+            <MessageSquare size={16} aria-hidden="true" /> Event messages
+          </button>}
+          {onOpenEventHelp && <button type="button" className="ap-secondary" disabled={locked} onClick={() => onOpenEventHelp(event)}>
+            <LifeBuoy size={16} aria-hidden="true" /> Help requests
+          </button>}
+        </>}
         {event.finance_managed === true && !completion.loading && !completion.error && <EventCompletionControl
           client={client} event={{ ...event, management_completed_at: completion.value }} session={session} scopeId={scopeId}
           disabled={locked} onBusyChange={setBusy} onSaved={receipt => setCompletion({ loading: false, value: receipt.completed_at })} onClose={closeAction} />}
