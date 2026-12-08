@@ -14,6 +14,21 @@ const events = [
   { id: 512, rankedin_id: '76100', slug: 'legacy', event_status: 'completed', is_visible: true },
   { id: 513, rankedin_url: 'https://www.rankedin.com/en/tournament/75137/archived-url', slug: 'saved-url', event_name: 'URL archive', event_status: 'completed' },
   { id: 514, rankedin_id: '76101', slug: 'hidden', event_status: 'completed', is_visible: false },
+  { id: 515, rankedin_id: '76201', slug: 'native-awarded', event_name: '4M Awarded Cup', event_status: 'completed',
+    is_manual: true, is_visible: true, start_date: '2024-11-01', end_date: '2024-11-02', sapa_status: 'Gold' },
+  { id: 516, rankedin_url: 'https://www.rankedin.com/en/tournament/76202/retained', slug: 'native-pending',
+    event_name: '4M Pending Cup', event_status: 'active', is_manual: true, is_visible: true,
+    start_date: '2024-11-01', end_date: '2024-11-02', sapa_status: 'Gold' },
+  { id: 517, rankedin_id: '76203', slug: 'native-private', event_name: '4M Private Cup',
+    event_status: 'completed', is_manual: true, is_visible: true, registration_access: 'code', sapa_status: 'Gold' },
+  { id: 518, rankedin_id: '76204', slug: 'legacy-with-4m-draft', event_name: 'Legacy With 4M Draft',
+    event_status: 'completed', is_manual: true, is_visible: true },
+];
+const nativeDraws = [
+  { id: 'native-final', event_id: 515, status: 'completed' },
+  { id: 'native-open-draw', event_id: 516, status: 'published' },
+  { id: 'native-private-draw', event_id: 517, status: 'completed' },
+  { id: 'unpublished-draw', event_id: 518, status: 'draft' },
 ];
 const draw = [
   { BaseType: 'RoundRobin', RoundRobin: { Name: 'Verified pool', Standings: [{ Standing: 1, ParticipantName: 'Archive pair' }] } },
@@ -27,22 +42,27 @@ const matches = [{
     WinnerParticipantId: 19, HasScore: true, Score: { FirstParticipantScore: 2, SecondParticipantScore: 0 } },
 }];
 
-test('public historical bookmarks open verified 4M draws and results without RankedIn', async t => {
+test('public bookmarks and Event Details use confirmed 4M draws and points and preserve legacy history', async t => {
   const js = await build({
     stdin: { contents: `import React from 'react'; import { createRoot } from 'react-dom/client';
       import { BrowserRouter, Routes, Route } from 'react-router-dom'; import TournamentDraw from './src/pages/TournamentDraw.jsx';
-      createRoot(document.getElementById('root')).render(<BrowserRouter><Routes>
+      import EventDetails from './src/pages/EventDetails.jsx'; import { HelmetProvider } from 'react-helmet-async';
+      createRoot(document.getElementById('root')).render(<HelmetProvider><BrowserRouter><Routes>
         <Route path="/draws/:id" element={<TournamentDraw />} />
         <Route path="/results/:id" element={<TournamentDraw />} />
         <Route path="/native-draws/:id" element={<TournamentDraw />} />
-      </Routes></BrowserRouter>);`, resolveDir: process.cwd(), loader: 'jsx' },
-    bundle: true, write: false, define: { 'process.env.NODE_ENV': '"production"' },
+        <Route path="/calendar/:slug" element={<EventDetails />} />
+      </Routes></BrowserRouter></HelmetProvider>);`, resolveDir: process.cwd(), loader: 'jsx' },
+    bundle: true, write: false, define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+    loader: { '.png': 'dataurl', '.svg': 'dataurl', '.css': 'empty' },
     plugins: [{ name: 'isolated-read-fixtures', setup(build) {
-      const paths = /(^@burkcorp\/reactmath$|supabaseClient$|useRankedin$|components\/Navbar$|NativeTournamentDraw$)/;
+      const paths = /(^@burkcorp\/reactmath$|supabaseClient$|useRankedin$|components\/Navbar$|NativeTournamentDraw$|web-analytics\.js$|useCommerceConfig$)/;
       build.onResolve({ filter: paths }, args => ({ path: args.path, namespace: 'fixture' }));
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => {
         if (path === '@burkcorp/reactmath') return { contents: 'export const SEOHead = () => null;' };
         if (path.endsWith('Navbar')) return { contents: 'export default function Navbar() { return null; }' };
+        if (path.endsWith('web-analytics.js')) return { contents: 'export const trackWebEvent = () => {}; export const trackWebPaymentConfirmed = () => {}; export const webAnalyticsRoute = () => ({});' };
+        if (path.endsWith('useCommerceConfig')) return { contents: 'export const useCommerceConfig = () => ({ config: null });' };
         if (path.endsWith('NativeTournamentDraw')) return { contents: `import React from 'react';
           export default ({event}) => <h2>Native 4M event {event.id}</h2>;`, loader: 'jsx', resolveDir: process.cwd() };
         if (path.endsWith('useRankedin')) return { contents: `
@@ -50,27 +70,54 @@ test('public historical bookmarks open verified 4M draws and results without Ran
           const call = (entry, data) => async () => { window.providerCalls.push(entry); return data; };
           const calls = { getTournamentClasses: call('classes', ${JSON.stringify(classes)}),
             getTournamentMatches: call('matches', []), getTournamentDetails: call('details', { eventName: 'Legacy provider view' }),
-            getDrawsForClass: call('draw', []), loading: false, error: null };
+            getDrawsForClass: call('draw', []), getTournamentStandings: call('standings', null),
+            getTournamentInfo: call('info', null), getTournamentWinners: call('winners', []),
+            getTournamentPlayerTabs: call('player tabs', []), getTournamentParticipants: call('participants', []),
+            getOrganisationRankings: call('organisation rankings', []), loading: false, error: null };
           export const useRankedin = () => calls;` };
         return { contents: `
           const events = ${JSON.stringify(events)};
+          const nativeDraws = ${JSON.stringify(nativeDraws)};
           const sections = { classes: ${JSON.stringify(classes)}, draw: ${JSON.stringify(draw)}, matches: ${JSON.stringify(matches)} };
           window.archiveCalls = [];
+          window.pointsCalls = [];
+          window.nativeDrawCalls = [];
+          const player = { id: 'fictional-player', email: 'viewer@example.invalid' };
           export const supabase = {
+            auth: {
+              getSession: async () => ({ data: { session: { user: player } } }),
+              getUser: async () => ({ data: { user: player } }),
+              onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+            },
             from(table) {
-              if (table !== 'calendar') throw new Error('Unexpected table ' + table);
-              let rows = events;
+              if (table === 'draws') window.nativeDrawCalls.push(table);
+              let rows = table === 'calendar' ? events : table === 'draws' ? nativeDraws : [];
               const query = { select: () => query,
                 eq(key, value) { rows = rows.filter(row => String(row[key]) === String(value)); return query; },
+                in(key, values) { rows = rows.filter(row => values.includes(row[key])); return query; },
                 ilike(key, pattern) { rows = rows.filter(row => row[key]?.includes(pattern.replaceAll('%', ''))); return query; },
-                limit: async count => ({ data: rows.slice(0, count) }),
+                neq: () => query, or: () => query, is: () => query, gte: () => query, lt: () => query,
+                order: () => query, range: () => query,
+                update(values) {
+                  if (table !== 'payments' || values.status !== 'abandoned') throw new Error('Unexpected fixture update');
+                  return query;
+                },
+                limit(count) { rows = rows.slice(0, count); return query; },
+                single: async () => ({ data: rows[0] ?? null }),
                 maybeSingle: async () => ({ data: rows[0] ?? null }),
                 then(resolve) { return Promise.resolve({ data: rows }).then(resolve); } };
               return query;
             },
             async rpc(name, args) {
+              if (name === 'get_event_points_sheet') {
+                window.pointsCalls.push(args.p_event);
+                return { data: args.p_event === 515 ? { divisions: [
+                  { name: 'Open', rows: [{ players: ['Fictional Winner'], position: 'Winner', points: 900 }] },
+                ] } : null };
+              }
+              if (name !== 'get_rankedin_event_publication') return { data: null };
               window.archiveCalls.push([name, args]);
-              if (args.p_event === 512) return { error: { code: 'PGRST202' } };
+              if ([512, 518].includes(args.p_event)) return { error: { code: 'PGRST202' } };
               const providerId = { 510:'75136', 513:'75137' }[args.p_event];
               if (providerId !== args.p_rankedin_id) throw new Error('Incorrect archive identity');
               const payload = args.p_strength === 2 ? null : sections[args.p_section];
@@ -135,6 +182,49 @@ test('public historical bookmarks open verified 4M draws and results without Ran
     assert.deepEqual(await page.evaluate(() => [window.providerCalls, window.archiveCalls]), [[], []]);
     assert.deepEqual(unexpected, []);
 
+    await page.goto(origin + '/draws/76201');
+    await contains('Native 4M event 515');
+    assert.equal(new URL(page.url()).pathname, '/native-draws/native-awarded');
+    assert.equal(new URL(page.url()).search, '?tab=draws');
+    assert.deepEqual(await page.evaluate(() => [window.providerCalls, window.archiveCalls]), [[], []]);
+
+    await page.goto(origin + '/results/native-pending');
+    await contains('Native 4M event 516');
+    assert.equal(new URL(page.url()).search, '?tab=results');
+    assert.deepEqual(await page.evaluate(() => [window.providerCalls, window.archiveCalls]), [[], []]);
+
+    await page.goto(origin + '/draws/76203');
+    await contains('This tournament could not be found');
+    assert.deepEqual(await page.evaluate(() => [window.providerCalls, window.archiveCalls, window.nativeDrawCalls]), [[], [], []]);
+
+    for (const [slug, name, eventId, expected] of [
+      ['native-awarded', '4M Awarded Cup', 515, 'Fictional Winner'],
+      ['native-pending', '4M Pending Cup', 516, 'Points are not published yet.'],
+    ]) {
+      await page.goto(origin + '/calendar/' + slug);
+      await contains(name);
+      await page.waitForFunction(() => window.nativeDrawCalls.length > 0);
+      await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Draws').click());
+      await contains('Tournament Draws');
+      const nativeLink = await page.$eval('a[href*="/native-draws/"]', link => link.getAttribute('href'));
+      assert.equal(nativeLink, '/native-draws/' + slug + '?tab=draws');
+      await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Results').click());
+      await contains(expected);
+      const awards = await page.$$eval('[aria-labelledby="published-points-heading"] tbody tr',
+        rows => rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+      assert.deepEqual(awards, eventId === 515 ? [['Fictional Winner', 'Winner', '900']] : []);
+      const resultLink = await page.$eval('a[href*="?tab=results"]', link => link.getAttribute('href'));
+      assert.equal(resultLink, '/native-draws/' + slug + '?tab=results');
+      assert.deepEqual(await page.evaluate(() => [window.providerCalls, window.archiveCalls, window.pointsCalls]), [[], [], [eventId]]);
+    }
+
+    assert.deepEqual(unexpected.filter(url => /rankedin/i.test(new URL(url).hostname)), []);
+
+    await page.goto(origin + '/results/legacy-with-4m-draft');
+    await contains('Legacy provider view');
+    assert.ok((await page.evaluate(() => window.providerCalls)).includes('matches'));
+    assert.deepEqual(await page.evaluate(() => window.nativeDrawCalls), ['draws']);
+
     await page.goto(origin + '/results/legacy');
     await contains('Legacy provider view');
     assert.ok((await page.evaluate(() => window.providerCalls)).includes('matches'));
@@ -142,6 +232,7 @@ test('public historical bookmarks open verified 4M draws and results without Ran
     await page.goto(origin + '/results/hidden');
     await contains('Legacy provider view');
     assert.deepEqual(await page.evaluate(() => window.archiveCalls), []);
+    assert.deepEqual(errors, []);
   } catch (error) {
     throw new Error(JSON.stringify(await page.evaluate(() => ({
       text: document.body.innerText.slice(0, 900), archiveCalls: window.archiveCalls, providerCalls: window.providerCalls,

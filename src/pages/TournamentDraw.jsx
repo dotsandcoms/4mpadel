@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, Link, Navigate } from 'react-router-dom';
 import { SEOHead } from '@burkcorp/reactmath';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Loader2, ChevronDown, GitBranch, Search, X, Trophy, Filter, Calendar } from 'lucide-react';
@@ -10,7 +10,7 @@ import KnockoutBracket from '../components/KnockoutBracket';
 import { getDefaultEventBackground, getEventImage } from '../utils/imageUtils';
 import NativeTournamentDraw from './NativeTournamentDraw';
 import { requiresRankedinPublication } from '../utils/rankedinDrawPublication';
-import { loadPublicDrawSection, loadPublicDrawSource } from '../utils/publicEventArchive.js';
+import { loadPublicDrawSection, loadPublicDrawSource, nativeCompetitionPath } from '../utils/publicEventArchive.js';
 import { rankedinBracketName } from '../utils/rankedinBracket.js';
 
 function TournamentDraw() {
@@ -240,11 +240,14 @@ function TournamentDrawPage({ idOrSlug, pathname }) {
     const publicationRequired = requiresRankedinPublication(resolvedId);
     const awaitingPublication = publicationRequired && !classes.some(c => c.IsPublished === true && c.TournamentDraws?.length > 0);
 
-    if ((isNativePreview || isNativePublic) && !dbEvent) {
+    if (!dbEvent && (isNativePreview || isNativePublic || (!lookupLoading && !resolvedId))) {
         return <main className="pt-page"><div className="pt-shell"><div className="pt-loading" role="status">{lookupLoading ? <><Loader2 size={22} className="animate-spin" />Loading tournament…</> : <><p>This tournament could not be found.</p><Link to="/calendar">Back to events</Link></>}</div></div></main>;
     }
-    if (dbEvent && (isNativePreview || isNativePublic || (dbEvent.is_manual && !resolvedId))) {
+    if (dbEvent && (isNativePreview || isNativePublic)) {
         return <NativeTournamentDraw key={dbEvent.id} event={dbEvent} preview={isNativePreview} />;
+    }
+    if (dbEvent?.is_manual && !resolvedId) {
+        return <Navigate replace to={nativeCompetitionPath(dbEvent, pathname.startsWith('/results/') ? 'results' : 'draws')} />;
     }
 
     return (
