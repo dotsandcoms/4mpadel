@@ -1,30 +1,47 @@
-# Paid Staging checkout preflight
+# Paid Staging tournament rehearsal
 
-Use the event ID and generated slug from protected tournament enrolment and
-the Auth UUID of the explicitly approved fictional payer. The command accepts
-only the existing 4M Padel Staging database. It runs a single read-only
-snapshot over a certificate-verified direct or session-pooler connection, and
-outputs boolean catalog evidence without printing records or credentials.
+Use a new fictional tournament for the paid run. The fee-free Nationals rehearsal has its own event, roster and results.
 
-Supply the existing Staging connection in `FOURM_REHEARSAL_DATABASE_URL`.
-For a custom certificate chain, set `FOURM_REHEARSAL_CA_FILE` to the CA file.
+## Review the fixture
 
-```sh
+Run the command without apply arguments to preview the generated slug and the exact fictional Auth emails. Choose a playing day with enough time to complete registration before 07:00 SAST.
+
+~~~sh
+node scripts/prepare-paid-staging-tournament.mjs RUN YYYY-MM-DD
+~~~
+
+The fixture has one Gold doubles division with four team places, two courts, eight fictional players with complimentary event-year licence coverage, and an empty registration and payment ledger. The first fictional player is the designated payer. The other named Auth account owns the fixture organisation. The seed uses the existing organiser access-code setter and refuses to reuse an event, player, organisation or account with existing grants. The fixture is visible on the isolated Staging backend with access-code-only registration.
+
+## Staging prerequisites
+
+The 8 December read-only catalog review of project `cefmzkwabdqqoagxhekc` confirmed the existing code unlock and licence eligibility routines. The project still needs the following before the paid fixture can be prepared.
+
+- Compatible `calendar.payment_method` and `calendar.paystack_subaccount_checkout` columns, the reviewed checkout routines and private holds, and the isolated tournament enrolment table with its draw and schedule bridge.
+- The chosen year's licence season, active Gold ranking rules, and the fixture's two dedicated, confirmed Auth accounts from the plan.
+- The staged native checkout, payment confirmation, webhook and notification-isolation revisions. A test device needs a native development client configured for the exact Staging project and a Paystack test account.
+
+Once those prerequisites and the separate hosted setup are approved, use the existing Staging connection in `FOURM_REHEARSAL_DATABASE_URL`. Set `FOURM_REHEARSAL_CA_FILE` for a custom certificate chain. Provide a randomly generated fictional access code of 20–64 letters, digits, underscores or hyphens through `FOURM_PAID_STAGING_ACCESS_CODE`. The code is passed as a bound SQL parameter and omitted from printed output. Use a PostgreSQL 16 or newer client.
+
+~~~sh
+node scripts/prepare-paid-staging-tournament.mjs RUN YYYY-MM-DD --apply --project cefmzkwabdqqoagxhekc
+~~~
+
+The transaction verifies access-code protection, exact tournament enrolment, and zero registrations and payments before committing. It returns the event ID and the payer's Auth UUID for the scoped test checkout configuration.
+
+## Verify the isolated tournament
+
+~~~sh
 node scripts/check-paid-staging-preflight.mjs EVENT_ID SLUG PAYER_AUTH_ID --project cefmzkwabdqqoagxhekc
-```
+~~~
 
-A completed report exits 2 because payment admission is still blocked. An
-invalid target or failed query exits 1. The checked native checkout currently
-rejects the existing protected event and fictional payer. The preflight
-requires the event to stay private, free and payment-disabled. The catalog
-checks cover the protected enrolment, confirmed payer, prior test-only
-entries and receipts, verified checkout functions and grants, private
-tables, and trigger bodies on the checkout write surfaces. Trigger
-comparison records catalog evidence and requires an explicit review of
-new definitions.
+The preflight verifies Staging through a certificate-checked direct or session-pooler connection and reports boolean catalog evidence. It checks the fixture's access settings, fictional payer, test-only registrations and receipts, approved checkout routines and grants, private tables, and active trigger definitions. An invalid target or failed query exits 1. A completed catalog check exits 2 because the database cannot verify deployed Edge sources, test Paystack credentials or notification routing.
 
-A separate release must demonstrate the exact deployed Edge source and
-single-event, single-payer admission, provider test credentials and isolated
-email, push and other notification delivery. The catalog cannot attest to
-those deployment settings. The command does not send a payment, a callback
-or a message.
+Exercise the real test payment for the exact fictional payer and teammate through the native registration path. Verify the receipt and both player entries before continuing to licence review, draws, courts, scorer access, results, and published points. Keep retries and test entries inside the same fictional event. This setup and preflight send no payments or notifications. The local automated tournament suite separately covers four paid pairs through awards.
+
+## Local validation
+
+~~~sh
+node --test tests/paidStagingFixture.test.mjs tests/paidStagingFixtureDb.test.mjs tests/paidStagingPreflight.test.mjs
+~~~
+
+With PostgreSQL server tools on PATH, the test starts a disposable socket-only instance. It verifies the access code and roster, rejection without the isolated setup prerequisites, rejection of unconfirmed payers and fixture replay, and preservation of existing event, player, entry and payment rows.
