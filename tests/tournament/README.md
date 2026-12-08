@@ -38,3 +38,24 @@ psql -X -q -h /private/tmp -p 55439 -U postgres -d fourm_prod_finish_fixture -f 
 ```
 
 The fixture checks that a partial installation blocks new scorer assignments. It then installs the complete reviewed scoring release and exercises an organiser granting access, the delegated scorer opening the exact public tournament, Start, live scoring, the final result, and organiser revocation. It verifies that hidden tournaments and private draw data stay out of the scorer workspace. Existing platform scorer snapshots, historical points, and same-day points after a reviewed finish are also checked.
+
+## Organiser court scheduling
+
+The scheduling fixture runs the current Tournament Manager alongside the exact
+fixed-pair draw preparation migration from PR #71. It creates fictional
+entries, playing days and schedules, then rolls back the whole test. It checks
+that organisers can save private timetables, publish once their draws are
+public, and add make-up dates while protecting previous public bookings. It
+also verifies court and player clashes, rest time, exact provisional group
+fixtures and the existing platform schedule path.
+
+Run from the repository root using an empty local
+`fourm_host_schedule_test` database. Set `draw_preparation` to the absolute
+path of the checked draw preparation migration.
+
+```sh
+psql -X -h /private/tmp -p 55439 -U postgres -d fourm_host_schedule_test \
+  -v draw_preparation=/absolute/path/to/20261208115254_scoped_organiser_fixed_pair_draw_preparation.sql \
+  -v "schedule_migration=$PWD/supabase/migrations/20261208123022_scoped_organiser_fixed_pair_court_scheduling.sql" \
+  -f tests/tournament/host-schedule.sql
+```
