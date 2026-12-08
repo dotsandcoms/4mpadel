@@ -33,6 +33,7 @@ export type PlayerMatch = {
     Venue?: string | null;
     IsWinner?: boolean;
     ArchivedTournamentResult?: true;
+    ArchivedCalendarEventId?: string;
     NativeEventId?: string;
     NativeResultId?: string;
     NativeDivisionName?: string;

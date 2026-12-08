@@ -20,7 +20,9 @@ const storedReceipt = {
     ],
 };
 
-function clientFixture({ viewers = [viewer, viewer], missingRpcs = false, profile = true } = {}) {
+function clientFixture({
+    viewers = [viewer, viewer], missingRpcs = false, profile = true, participation = storedReceipt, archivedMatches = [],
+} = {}) {
     const calls = [];
     const calendars = ['101', '102', '103', '104', '105', '106', '107', '108', archiveEventId, otherLargeEventId].map(calendar);
     calendars.find(event => event.calendar_id_text === '106').registration_access = 'code';
@@ -69,7 +71,15 @@ function clientFixture({ viewers = [viewer, viewer], missingRpcs = false, profil
             calls.push([name, args]);
             assert.equal(args.p_player_id, profileId);
             if (missingRpcs || name === 'get_public_player_competition_results') return { error: { code: 'PGRST202' } };
-            if (name === 'get_public_player_rankedin_participation') return { data: storedReceipt };
+            if (name === 'get_public_player_rankedin_participation') return { data: participation };
+            if (name === 'get_public_player_archived_tournament_results') {
+                assert.equal(args.p_rankedin_id, 'R900000123');
+                return { data: {
+                    source: 'archive', coverage: 'published-tournament-results', playerId: profileId,
+                    rankedinId: args.p_rankedin_id, revision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                    total: archivedMatches.length, matches: archivedMatches,
+                } };
+            }
             if (name === 'get_public_player_upcoming_fixtures') return { data: { playerId: profileId,
                 fixtures: [{ kind: 'league', status: 'scheduled', eventId: '107' }] } };
             assert.equal(name, 'get_public_player_completed_matches');
@@ -91,6 +101,20 @@ test('merges only exact personal 4M Calendar IDs from registrations, schedules, 
     assert.ok(!calls.find(call => call[0] === 'calendar').includes(otherLargeEventId));
     assert.equal(exactCalendarId(Number(archiveEventId)), null);
     assert.equal(exactCalendarId(archiveEventId), archiveEventId);
+});
+
+test('a saved scored match joins the exact public Calendar event without a complete career receipt', async () => {
+    const archivedMatches = [archiveEventId, archiveEventId, undefined, Number(otherLargeEventId), '106']
+        .map((eventId, index) => ({
+            MatchId: String(index + 1),
+            Info: { EventName: 'Repeated Tournament Name', ArchivedCalendarEventId: eventId },
+            Score: { IsSummary: false, Score: [{ Score1: 6, Score2: 3 }] },
+        }));
+    const { client, calls } = clientFixture({ participation: null, archivedMatches });
+    const { events } = await loadMyCalendar(client, viewer);
+    assert.deepEqual(events.map(event => event.id), ['101', '102', '107', '108', archiveEventId]);
+    assert.equal(calls.find(call => call[0] === 'calendar').filter(id => id === archiveEventId).length, 1);
+    assert.ok(!calls.find(call => call[0] === 'calendar').includes(otherLargeEventId));
 });
 
 test('authenticated schedules and entries still load without a player profile or the newer 4M readers', async () => {

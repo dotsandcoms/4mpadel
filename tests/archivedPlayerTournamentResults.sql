@@ -39,7 +39,7 @@ insert into public.calendar
 select event_id,'Fictional Archive Open',provider_id,null,visible,false,false,status,'public','approved',
   '2024-08-12','2024-08-13',case when event_id=15 then now() end
 from (values
-  (10,'75001',true,'completed'),(11,'75002',false,'completed'),(12,'75003',true,'cancelled'),
+  (9007199254740995,'75001',true,'completed'),(11,'75002',false,'completed'),(12,'75003',true,'cancelled'),
   (13,'75004',true,'draft'),(14,'75005',true,'withdrawn'),(15,'75006',true,'open')
 ) v(event_id,provider_id,visible,status);
 
@@ -66,7 +66,7 @@ insert into private.rankedin_history_records(kind,record_key,event_key,data)
 select 'event','published-tournament:'||rankedin_id,'tournament:'||rankedin_id,
   jsonb_build_object('version',1,'providerId',rankedin_id,'classes','[{"IsPublished":true}]'::jsonb,
     'draws','[{}]'::jsonb,'winners','[]'::jsonb,'matches',(
-      select jsonb_agg(case when c.id=10 then data
+      select jsonb_agg(case when c.id=9007199254740995 then data
         else jsonb_set(data,'{Id}',to_jsonb((data->>'Id')::bigint+c.id*1000)) end)
       from result))
 from public.calendar c;
@@ -82,6 +82,8 @@ begin
     or first_page->>'revision' !~ '^[a-f0-9]{32}$'
     or first_page->>'revision' is distinct from second_page->>'revision'
     or first_page#>>'{matches,0,MatchId}' is distinct from '502'
+    or first_page#>'{matches,0,Info,ArchivedCalendarEventId}' is distinct from '"9007199254740995"'::jsonb
+    or second_page#>'{matches,0,Info,ArchivedCalendarEventId}' is distinct from '"9007199254740995"'::jsonb
     or first_page#>'{matches,0,Info,IsWinner}' is distinct from 'true'::jsonb
     or first_page#>>'{matches,0,Info,Date}' is distinct from '2024-08-13T09:00:00+02:00'
     or first_page#>'{matches,0,Score}' is distinct from '{"Score":[{"Score1":1,"Score2":6},{"Score1":0,"Score2":6}],"IsSummary":false}'::jsonb
@@ -126,7 +128,7 @@ end $$;
 delete from public.players where id=19;
 
 insert into public.calendar select 20,event_name,rankedin_id,rankedin_url,false,is_league,is_manual,event_status,
-  registration_access,sanction_status,start_date,end_date,cancelled_at from public.calendar where id=10;
+  registration_access,sanction_status,start_date,end_date,cancelled_at from public.calendar where id=9007199254740995;
 do $$
 begin
   if public.get_public_player_archived_tournament_results(9007199254740993,'R000000001')->'total' is distinct from '0'::jsonb then
@@ -134,8 +136,8 @@ begin
   end if;
 end $$;
 delete from public.calendar where id=20;
-update public.calendar set is_manual=true where id=10;
-insert into public.draws values(10,'published');
+update public.calendar set is_manual=true where id=9007199254740995;
+insert into public.draws values(9007199254740995,'published');
 
 set local role authenticated;
 do $$

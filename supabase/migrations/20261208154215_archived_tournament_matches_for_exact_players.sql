@@ -97,11 +97,11 @@ begin
     having count(*)=1 and bool_and(l.url_id is null or l.stored_id is null
       or l.stored_id !~ '^[1-9][0-9]*$' or l.stored_id=l.url_id)
   ), publications as materialized (
-    select c.event_name,coalesce(c.start_date,c.end_date) event_day,
+    select c.id::text calendar_event_id,c.event_name,coalesce(c.start_date,c.end_date) event_day,
       public.get_rankedin_event_publication(c.id,l.provider_id,'matches') receipt
     from exact_links l join public.calendar c on c.id=l.event_id
   ), candidates as (
-    select p.event_name,p.event_day,m.value match,
+    select p.calendar_event_id,p.event_name,p.event_day,m.value match,
       array[m.value#>>'{Challenger,Player1Id}',m.value#>>'{Challenger,Player2Id}',
         m.value#>>'{Challenged,Player1Id}',m.value#>>'{Challenged,Player2Id}'] side_ids
     from publications p
@@ -116,7 +116,7 @@ begin
       and coalesce(nullif(m.value->'Cancellation','null'::jsonb),'false'::jsonb)='false'::jsonb
       and coalesce(nullif(m.value#>'{MatchResult,HasCancellation}','null'::jsonb),'false'::jsonb)='false'::jsonb
   ), exact_matches as (
-    select event_name,event_day,match,array_position(side_ids,provider_player) player_side,
+    select calendar_event_id,event_name,event_day,match,array_position(side_ids,provider_player) player_side,
       count(*) over(partition by match->>'Id') identities,
       case when match->'ScheduleWithheld' is distinct from 'true'::jsonb
         and match->>'Date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})?)?$'
@@ -131,6 +131,7 @@ begin
         'MatchId',m.match->>'Id',
         'Info',jsonb_build_object(
           'EventName',m.event_name,'Date',m.played_at,'EventStartDate',to_char(m.event_day,'YYYY-MM-DD'),
+          'ArchivedCalendarEventId',m.calendar_event_id,
           'Challenger',s.sides->0,'Challenger1',s.sides->1,'Challenged',s.sides->2,'Challenged1',s.sides->3,
           'IsWinner',case when jsonb_typeof(m.match#>'{MatchResult,IsFirstParticipantWinner}')='boolean'
             then (m.match#>'{MatchResult,IsFirstParticipantWinner}'='true'::jsonb)=(m.player_side<=2) end

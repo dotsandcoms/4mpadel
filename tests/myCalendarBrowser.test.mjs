@@ -9,10 +9,12 @@ const events = [
     { id: 102, slug: 'partners', event_name: 'Partner Tournament' },
     { id: 103, slug: 'unrelated', event_name: 'Public Only Tournament' },
     { id: 104, slug: 'account-two', event_name: 'Player Two Tournament' },
-].map(event => ({ ...event, calendar_id_text: String(event.id), is_manual: true, is_visible: true,
-    start_date: '2099-05-01', end_date: '2099-05-02', sapa_status: 'Silver', image_url: '/poster.gif' }));
+    { id: 105, slug: 'saved-past', event_name: 'Archived Tournament', start_date: '2024-11-01', end_date: '2024-11-02' },
+    { id: 106, slug: 'same-name', event_name: 'Archived Tournament', start_date: '2024-11-01', end_date: '2024-11-02' },
+].map(event => ({ start_date: '2099-05-01', end_date: '2099-05-02', ...event,
+    calendar_id_text: String(event.id), is_manual: true, is_visible: true, sapa_status: 'Silver', image_url: '/poster.gif' }));
 
-test('My Calendar opens for an unlinked account and only shows its saved and registered 4M events', async t => {
+test('My Calendar scopes saved events, registrations and a verified past match to the signed-in account', async t => {
     const bundle = await build({
         stdin: { contents: `
             import React from 'react'; import { createRoot } from 'react-dom/client';
@@ -47,7 +49,19 @@ test('My Calendar opens for an unlinked account and only shows its saved and reg
                         return { data: { subscription: { unsubscribe: () => listeners.delete(listener) } } };
                       },
                     },
-                    rpc() { throw new Error('No linked profile should be queried for an optional reader'); },
+                    async rpc(name, args) {
+                      window.personalCalls.push([name, args.p_player_id]);
+                      const linked = actor?.id === 'second' && args.p_player_id === '42';
+                      if (name !== 'get_public_player_archived_tournament_results' || !linked || args.p_rankedin_id !== 'R000000042') {
+                        return { error: { code: 'PGRST202' } };
+                      }
+                      return { data: {
+                        source: 'archive', coverage: 'published-tournament-results', playerId: '42',
+                        rankedinId: 'R000000042', revision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', total: 1,
+                        matches: [{ MatchId: '55', Info: { EventName: 'Archived Tournament', ArchivedCalendarEventId: '105' },
+                          Score: { IsSummary: false, Score: [{ Score1: 6, Score2: 2 }] } }],
+                      } };
+                    },
                     from(table) {
                       const byTable = {
                         calendar: events,
@@ -58,7 +72,8 @@ test('My Calendar opens for an unlinked account and only shows its saved and reg
                           ? [{ event_id: 102, event_id_text: '102', partner_email: first.email, status: 'registered' }]
                           : actor?.id === 'second'
                             ? [{ event_id: 104, event_id_text: '104', email: second.email, status: 'registered' }] : [],
-                        players: [],
+                        players: actor?.id === 'second'
+                          ? [{ player_id_text: '42', email: second.email, rankedin_id: 'R000000042' }] : [],
                       };
                       let rows = byTable[table] ?? [];
                       const query = {
@@ -121,14 +136,28 @@ test('My Calendar opens for an unlinked account and only shows its saved and reg
         await page.waitForSelector('a[href="/calendar/saved"]');
         await page.waitForSelector('a[href="/calendar/partners"]');
         assert.deepEqual(await links('a[href="/calendar/unrelated"], a[href="/calendar/account-two"]'), []);
+        assert.ok(!(await page.evaluate(() => window.personalCalls)).some(([name]) => name.startsWith('get_public_')));
 
         await page.evaluate(() => window.changeCalendarAccount('second'));
         await page.waitForSelector('a[href="/calendar/account-two"]');
         assert.deepEqual(await links('a[href="/calendar/saved"], a[href="/calendar/partners"]'), []);
 
+        const clickButton = label => page.evaluate(text => {
+            const button = [...document.querySelectorAll('button')].find(item => item.textContent.trim() === text);
+            if (!button) return false;
+            button.click();
+            return true;
+        }, label);
+        assert.equal(await clickButton('Filters'), true);
+        await page.waitForSelector('#calendar-timing');
+        await page.select('#calendar-timing', 'Past');
+        assert.equal(await clickButton('Show Results'), true);
+        await page.waitForSelector('a[href="/calendar/saved-past"]');
+        assert.deepEqual(await links('a[href="/calendar/same-name"]'), []);
+
         await page.evaluate(() => window.changeCalendarAccount('none'));
         await page.waitForFunction(() => document.body.innerText.includes('Sign in to view My Calendar.'));
-        assert.deepEqual(await links('a[href="/calendar/account-two"]'), []);
+        assert.deepEqual(await links('a[href="/calendar/account-two"], a[href="/calendar/saved-past"]'), []);
         assert.deepEqual(providerCalls, []);
         assert.deepEqual(errors, []);
     } finally {

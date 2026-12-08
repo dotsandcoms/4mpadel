@@ -1,3 +1,4 @@
+import { readArchivedPlayerTournamentResults } from '../../mobile/src/lib/player-match-archive.ts';
 import { readArchivedPlayerParticipation } from '../../mobile/src/lib/player-participation-archive.ts';
 import { readPlayerCompletedMatches } from '../../mobile/src/lib/player-completed-matches.ts';
 
@@ -74,11 +75,13 @@ export async function loadMyCalendar(client, viewer, signal) {
     if (signal?.aborted) return empty;
 
     const playerId = exactCalendarId(profile?.player_id_text);
-    const [upcoming, completed, archive] = playerId ? await Promise.all([
+    const rankedinId = typeof profile?.rankedin_id === 'string' ? profile.rankedin_id : null;
+    const [upcoming, completed, archive, archivedMatches] = playerId ? await Promise.all([
         readUpcomingEventIds(client, playerId, signal).catch(() => []),
         readPlayerCompletedMatches(client, playerId, signal).catch(() => null),
-        readArchivedPlayerParticipation(client, playerId, typeof profile.rankedin_id === 'string' ? profile.rankedin_id : null, signal),
-    ]) : [[], null, null];
+        readArchivedPlayerParticipation(client, playerId, rankedinId, signal),
+        readArchivedPlayerTournamentResults(client, playerId, rankedinId, signal),
+    ]) : [[], null, null, []];
     if (signal?.aborted) return empty;
 
     const ids = new Set();
@@ -98,6 +101,10 @@ export async function loadMyCalendar(client, viewer, signal) {
     upcoming.forEach(addEvent);
     completed?.matches.forEach(row => addEvent(row.eventId));
     archive?.events.forEach(row => addEvent(row.calendarId));
+    for (const match of archivedMatches) {
+        const eventId = match.Info?.ArchivedCalendarEventId;
+        if (typeof eventId === 'string') addEvent(eventId);
+    }
 
     const requested = [...ids];
     const events = [];
