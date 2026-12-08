@@ -11,6 +11,14 @@ const dateLabel = date => new Date(`${date}T12:00:00`).toLocaleDateString('en-ZA
 const courtNames = day => Array.from({ length: day?.courts_count || 0 }, (_, index) => `Court ${index + 1}`);
 const savedScheduleSettings = data => ({ ...defaultSettings(data.divisions), ...data.settings, ...data.schedule?.settings });
 const scheduleMatchesSource = data => data.schedule.source_fingerprint === data.sourceFingerprint;
+const eventAllowsPublication = data => data.hostSchedule ? data.event.is_visible === true : data.event.is_visible !== false;
+const canReviewPublication = data => data?.schedule?.status === 'draft' && Number.isSafeInteger(data.schedule.revision)
+    && data.schedule.revision > 0 && Boolean(data.sourceFingerprint) && scheduleMatchesSource(data)
+    && data.capabilities?.includes('schedule') && eventAllowsPublication(data) && tournamentWorkflow(data).ready;
+const matchesPublicationReview = (data, review) => canReviewPublication(data)
+    && String(data.event.id) === review.eventId && data.organisationId === review.organisationId
+    && data.schedule.revision === review.revision && data.sourceFingerprint === review.sourceFingerprint
+    && data.settingsRevision === review.settingsRevision;
 const canReviewShift = (data, fixtures) => Number.isInteger(data?.schedule?.revision) && data.schedule.revision > 0
     && data.capabilities?.includes('schedule') && Boolean(data.sourceFingerprint)
     && (scheduleMatchesSource(data) || data.schedule.status === 'published' && tournamentWorkflow(data).ready
@@ -29,6 +37,37 @@ function planBookingShift(data, fixtures, scope) {
         if (issue) throw new Error(issue);
     }
     return { ...plan, settings };
+}
+
+function PublishScheduleDialog({ review, current, busy, trigger, onClose, onPublish }) {
+    const dialog = useRef(null);
+    const title = useId();
+    const summary = useId();
+    useEffect(() => {
+        const node = dialog.current;
+        node.showModal();
+        return () => { node.close(); if (trigger?.isConnected) trigger.focus(); };
+    }, [trigger]);
+    return <dialog ref={dialog} className="tm-dialog" aria-labelledby={title} aria-describedby={summary} onCancel={event => {
+        event.preventDefault();
+        if (!busy) onClose();
+    }}>
+        <form className="tm-stack" onSubmit={event => {
+            event.preventDefault();
+            if (!busy && current) onPublish();
+        }}>
+            <h3 id={title}>Review schedule publication</h3>
+            <div id={summary}>
+                <p><strong>{review.bookingCount} {review.bookingCount === 1 ? 'booking' : 'bookings'}</strong> across {review.dayCount} {review.dayCount === 1 ? 'playing day' : 'playing days'}.</p>
+                <p>This makes the full timetable for {review.eventName} visible on the public court calendar.</p>
+            </div>
+            {!current && <p role="alert" className="tm-notice">The timetable changed. Close this review and check the current draft.</p>}
+            <div className="tm-actions">
+                <button type="button" className="tm-button" autoFocus disabled={busy} onClick={onClose}>Keep private</button>
+                <button className="tm-button primary" disabled={busy || !current}>{busy ? 'Publishing…' : 'Publish timetable'}</button>
+            </div>
+        </form>
+    </dialog>;
 }
 
 function ShiftBookingsDialog({ data, fixtures, day, divisionId, busy, onClose, onSave }) {
@@ -105,6 +144,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const [notice, setNotice] = useState(null);
     const [advanced, setAdvanced] = useState(false);
     const [shiftScope, setShiftScope] = useState(null);
+    const [publication, setPublication] = useState(null);
     const workflow = tournamentWorkflow(data);
     const fixtures = workflow.canPlanSchedule ? tournamentFixtures(data) : [];
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
@@ -118,14 +158,33 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const stale = Boolean(data.schedule && !scheduleMatchesSource(data));
     const canShift = canReviewShift(data, fixtures);
     const pinsForReview = stale ? Object.entries(data.schedule.assignments || {}).filter(([, booking]) => booking.pinned) : [];
-    const hasPublicEvent = !data.hostSchedule || data.event.is_visible === true;
-    const canPublish = workflow.ready && hasPublicEvent && !busy && !dirty && !stale && !issues.length && data.schedule?.status === 'draft';
+    const hasPublicEvent = eventAllowsPublication(data);
+    const canPublish = !dirty && !issues.length && canReviewPublication(data);
     const canEditAvailability = canEditCourtAvailability(data.capabilities);
     const canMove = match => !busy && !stale && data.capabilities.includes('schedule')
         && Boolean(match && assignments[match.id] && bookingMoveStates.includes(match.status));
     const inSelectedDivision = fixture => selectedDivision == null || String(fixture.division_id) === String(selectedDivision);
     const canMoveSelection = canMove(selectedMatch) && inSelectedDivision(selectedMatch);
     const editDay = days.find(d => d.play_date === bookingEdit?.day);
+    const reviewPublication = event => {
+        const bookings = Object.values(data.schedule.assignments || {});
+        setPublication({
+            eventId: String(data.event.id), eventName: data.event.event_name, organisationId: data.organisationId,
+            revision: data.schedule.revision, sourceFingerprint: data.sourceFingerprint, settingsRevision: data.settingsRevision,
+            trigger: event.currentTarget,
+            bookingCount: bookings.length,
+            dayCount: new Set(bookings.filter(booking => Number.isFinite(Date.parse(booking?.scheduled_start)))
+                .map(booking => localDay(booking.scheduled_start))).size,
+        });
+    };
+    const publish = async () => {
+        await act(async () => {
+            const fresh = await client.load(publication.eventId);
+            if (!matchesPublicationReview(fresh, publication)) throw new Error('The saved timetable changed. Review the current draft before publishing.');
+            await client.publishSchedule(fresh);
+        }, 'Schedule published to the public court calendar');
+        setPublication(null);
+    };
     const saveShift = async review => {
         if (busy || dirty) return;
         const changed = 'The timetable changed. Review the booking shift again.';
@@ -245,11 +304,11 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
                     onClick={() => setShiftScope({ playDate: day.play_date, divisionId: selectedDivision })}>Shift bookings</button>}
                 {data.schedule?.status === 'published' && !dirty && (hostResults || data.capabilities.some(c => ['results', 'corrections'].includes(c))) && <button className="tm-button primary" onClick={() => go('results')}>Open results</button>}
                 {dirty && <button className="tm-button" disabled={busy || stale || issues.length > 0} onClick={() => act(() => client.saveSchedule(data, { assignments, fixtures, settings }), 'Private changes saved')}>Save draft</button>}
-                {data.schedule?.status === 'draft' && <button className="tm-button primary" disabled={!canPublish} onClick={() => {
-                    if (window.confirm('Publish this reviewed schedule to the public court calendar?')) act(() => client.publishSchedule(data), 'Schedule published to the public court calendar');
-                }}><Send size={14} />Publish schedule</button>}
+                {data.schedule?.status === 'draft' && <button className="tm-button primary" disabled={busy || !canPublish} onClick={reviewPublication}><Send size={14} />Publish schedule</button>}
             </div>
         </div>
+        {publication && <PublishScheduleDialog review={publication} busy={busy} trigger={publication.trigger} current={canPublish && matchesPublicationReview(data, publication)}
+            onClose={() => setPublication(null)} onPublish={publish} />}
         {shiftScope && shiftDay && <ShiftBookingsDialog {...{data, fixtures, busy}} day={shiftDay} divisionId={shiftScope.divisionId}
             onClose={() => setShiftScope(null)} onSave={saveShift} />}
         {!workflow.ready && <section className="tm-notice info tm-stack" aria-label="Draw publication">

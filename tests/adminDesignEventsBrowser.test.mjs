@@ -985,6 +985,9 @@ before(async () => {
                 }
                 if (kind.startsWith('tournament-')) {
                     if (kind === 'tournament-draw-layout') tournament.divisions[1].name = 'Ladies Challengers/Advanced(Indicative 2.0–3.5)';
+                    if (kind === 'tournament-schedule') window.advanceScheduleRevision = () => {
+                        tournament.schedule = { ...tournament.schedule, revision: tournament.schedule.revision + 1 };
+                    };
                     if (kind === 'tournament-precise-schedule' && tournament.matches.length === 1) {
                         const otherDraw = { ...tournamentDraw, id: 'second-draw', division_id: 52 };
                         const otherBooking = { court_name: 'Court 2', scheduled_start: '2035-01-22T15:00:00Z', scheduled_end: '2035-01-22T16:00:00Z' };
@@ -2605,18 +2608,31 @@ test('Tournament Results finalises a division and lets a platform admin review a
     } finally { await delegated.close(); }
 });
 
-test('the original Tournament schedule publishes only the reviewed revision for its event', async () => {
+test('Tournament schedule publication leaves a cancelled review private and rechecks its exact revision', async () => {
     const page = await open('tournament-schedule');
     try {
         await page.waitForSelector('.tm-match-card');
-        const cancel = dialog => dialog.dismiss();
-        page.once('dialog', cancel);
+        const writes = () => page.evaluate(() => window.calls.filter(call => call[0] === 'tm_publish_schedule'));
         await clickText(page, 'Publish schedule');
-        assert.equal(await page.evaluate(() => window.calls.some(call => call[0] === 'tm_publish_schedule')), false);
-        page.once('dialog', dialog => dialog.accept());
+        await page.waitForSelector('dialog[open]');
+        assert.match(await page.$eval('dialog', element => element.textContent), /1 booking across 1 playing day/);
+        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Keep private');
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('dialog[open]', { hidden: true });
+        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Publish schedule');
+        assert.deepEqual(await writes(), []);
+
         await clickText(page, 'Publish schedule');
+        await page.evaluate(() => window.advanceScheduleRevision());
+        await clickText(page, 'Publish timetable', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body > [role=alert]')?.textContent.includes('The saved timetable changed'),
+            { polling: 50 });
+        assert.deepEqual(await writes(), []);
+        await clickText(page, 'Refresh');
+        await clickText(page, 'Publish schedule');
+        await clickText(page, 'Publish timetable', 'dialog button');
         await page.waitForFunction(() => document.body.textContent.includes('Schedule published to the public court calendar'), { polling: 50 });
-        assert.deepEqual(await page.evaluate(() => window.calls.find(call => call[0] === 'tm_publish_schedule')), ['tm_publish_schedule', { p_event: 11, p_expected: 2 }]);
+        assert.deepEqual(await writes(), [['tm_publish_schedule', { p_event: 11, p_expected: 3 }]]);
     } finally { await page.close(); }
 });
 
@@ -2669,8 +2685,8 @@ test('a scheduled match moves to an exact SAST start and stays private until pub
             scheduled_end: '2035-01-22T14:45:00.000Z', pinned: true });
         assert.deepEqual(save.p_assignments['match-tm-2'], original['match-tm-2']);
         assert.deepEqual(await page.evaluate(() => window.readPublishedCourtSchedule()), original);
-        page.once('dialog', dialog => dialog.accept());
         await clickText(page, 'Publish schedule');
+        await clickText(page, 'Publish timetable', 'dialog button');
         await waitText('Schedule published to the public court calendar');
         assert.deepEqual((await writes()).at(-1), ['tm_publish_schedule', { p_event: 11, p_expected: 3 }]);
     } finally { await page.close(); }
@@ -2704,8 +2720,8 @@ test('staff can plan private courts before the draw goes public, then publish th
         assert.match(await page.$eval('.tm-match-card', card => card.getAttribute('aria-label')), /17:00/);
         assert.deepEqual(await rpc(['tm_publish_schedule']), []);
 
-        page.once('dialog', dialog => dialog.accept());
         await clickText(page, 'Publish schedule');
+        await clickText(page, 'Publish timetable', 'dialog button');
         await page.waitForFunction(() => document.body.textContent.includes('Schedule published to the public court calendar'));
         assert.equal((await rpc(['tm_save_schedule'])).length, 1);
         assert.deepEqual(await rpc(['tm_publish_schedule']), [['tm_publish_schedule', { p_event:11, p_expected:1 }]]);
@@ -4009,8 +4025,8 @@ test('an organisation host sets court hours, keeps the timetable private and pub
         assert.deepEqual(beforeSchedulePublish.map(([name, args]) => [name,args.p_action]), [
             ['tm_host_schedule','save_availability'], ['tm_host_schedule','save_schedule'], ['tm_host_draw_preparation','publish_draw'],
         ]);
-        page.once('dialog', dialog => dialog.accept());
         await clickText(page, 'Publish schedule');
+        await clickText(page, 'Publish timetable', 'dialog button');
         await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Schedule published'));
         const finalWrites = await writes();
         assert.ok(finalWrites.every(([, args]) => args.p_organisation === 'org-a' && String(args.p_event) === '505'));
@@ -4393,7 +4409,7 @@ test('an organisation host reviews a bulk booking shift and publishes the saved 
         ]);
         assert.deepEqual(await hostTimetableWrites(page), []);
         await clickText(page, 'Save shift as draft', 'dialog button');
-        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Booking shift saved'));
+        await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Booking shift saved'), { polling: 50 });
         const [[method, save]] = await hostTimetableWrites(page);
         assert.equal(method, 'tm_host_schedule');
         assert.deepEqual([save.p_organisation, save.p_event, save.p_action, save.p_payload.p_expected, save.p_payload.p_source],
@@ -4404,8 +4420,8 @@ test('an organisation host reviews a bulk booking shift and publishes the saved 
             'shift-b': { court_name: 'Court 1', scheduled_start: '2035-01-21T13:30:00.000Z', scheduled_end: '2035-01-21T14:30:00.000Z', pinned: true },
         });
         assert.deepEqual(await page.evaluate(() => window.readHostTimetable().published_assignments), original.published_assignments);
-        page.once('dialog', dialog => dialog.accept());
         await clickText(page, 'Publish schedule');
+        await clickText(page, 'Publish timetable', 'dialog button');
         await page.waitForFunction(() => document.querySelector('.tm-body [role=status]')?.textContent.includes('Schedule published'));
         assert.equal((await hostTimetableWrites(page)).at(-1)[1].p_payload.p_expected, 5);
         assert.deepEqual(await page.evaluate(() => window.readHostTimetable().published_assignments), save.p_payload.p_assignments);
