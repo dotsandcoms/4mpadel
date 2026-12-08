@@ -1,4 +1,5 @@
 import { supabase } from '../supabaseClient';
+import { exactCalendarId } from './myCalendar';
 
 export const SCHEDULE_CHANGED_EVENT = '4m:schedule-changed';
 
@@ -12,16 +13,16 @@ export function dispatchScheduleChanged() {
 
 /**
  * @param {string} email
- * @returns {Promise<number[]>} calendar event ids on the user's schedule
+ * @returns {Promise<(number|string)[]>} exact calendar event ids on the user's schedule
  */
 export async function fetchScheduledEventIds(email) {
     if (!email) return [];
     const { data, error } = await supabase
         .from('player_schedule_events')
-        .select('event_id')
+        .select('event_id,event_id_text:event_id::text')
         .ilike('user_email', email);
     if (error) throw error;
-    return (data || []).map((row) => row.event_id).filter(Boolean);
+    return (data || []).map(row => Number.isSafeInteger(row.event_id) ? row.event_id : exactCalendarId(row.event_id_text)).filter(Boolean);
 }
 
 /**
@@ -45,14 +46,14 @@ export async function fetchScheduledEventsWithCalendar(email) {
  * @param {number|string} eventId
  */
 export async function addEventToSchedule(email, eventId) {
-    if (!email || eventId == null) throw new Error('Email and event are required');
-    const numericId = Number(eventId);
+    const id = exactCalendarId(eventId);
+    if (!email || !id) throw new Error('Email and event are required');
 
     const { data: existing, error: lookupErr } = await supabase
         .from('player_schedule_events')
         .select('id')
         .ilike('user_email', email)
-        .eq('event_id', numericId)
+        .eq('event_id', id)
         .maybeSingle();
     if (lookupErr) throw lookupErr;
     if (existing) {
@@ -62,7 +63,7 @@ export async function addEventToSchedule(email, eventId) {
 
     const { error } = await supabase
         .from('player_schedule_events')
-        .insert({ user_email: email, event_id: numericId });
+        .insert({ user_email: email, event_id: id });
     if (error && error.code !== '23505') throw error;
     dispatchScheduleChanged();
 }
@@ -73,12 +74,13 @@ export async function addEventToSchedule(email, eventId) {
  * @param {number|string} eventId
  */
 export async function removeEventFromSchedule(email, eventId) {
-    if (!email || eventId == null) throw new Error('Email and event are required');
+    const id = exactCalendarId(eventId);
+    if (!email || !id) throw new Error('Email and event are required');
     const { error } = await supabase
         .from('player_schedule_events')
         .delete()
         .ilike('user_email', email)
-        .eq('event_id', Number(eventId));
+        .eq('event_id', id);
     if (error) throw error;
     dispatchScheduleChanged();
 }
