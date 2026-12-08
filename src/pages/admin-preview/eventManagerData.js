@@ -32,11 +32,16 @@ export function activeEventEntries(registrations) {
   return [...selected.values(), ...withoutEmail];
 }
 
-export function registrationWindow(event, now = Date.now()) {
-  const closes = Date.parse(event.registration_closes_at);
-  const opens = Date.parse(event.registration_opens_at);
-  if (Number.isFinite(closes) && now > closes) return { label: 'Closed', tone: 'danger' };
-  if (Number.isFinite(opens) && now < opens) return { label: 'Not yet open', tone: 'warning' };
-  // A date alone does not prove that registrations are enabled.
-  return { label: 'Check event settings', tone: 'neutral' };
+export async function loadRegistrationShortcuts(client, events, signal) {
+  const limit = 8;
+  const ids = events.map(event => event.id);
+  const rows = [];
+  for (let offset = 0; offset < ids.length && rows.length < limit; offset += 50) {
+    signal.throwIfAborted();
+    const { data, error } = await client.from('event_registrations').select('id,event_id,full_name,email')
+      .in('event_id', ids.slice(offset, offset + 50)).order('id').limit(limit - rows.length).abortSignal(signal);
+    if (error) throw error;
+    rows.push(...(data || []));
+  }
+  return rows;
 }

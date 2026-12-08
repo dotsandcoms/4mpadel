@@ -88,7 +88,7 @@ import CoachesWorkspace from './admin-preview/CoachesWorkspace';
 import { tierTone } from './admin-preview/calendarData';
 import EventManagerDashboard from './admin-preview/EventManagerDashboard';
 import { readAll } from './admin-preview/playersData';
-import { activeEventEntries } from './admin-preview/eventManagerData';
+import { activeEventEntries, loadRegistrationShortcuts } from './admin-preview/eventManagerData';
 import AdminLogin from '../components/admin/AdminLogin';
 import FinanceOverview from './admin-preview/FinanceOverview.jsx';
 import PaymentsWorkspace from './admin-preview/PaymentsWorkspace.jsx';
@@ -439,21 +439,33 @@ function ScopeSwitcher({ scopes, scope, setScope }) {
   </div>;
 }
 
-function CommandPalette({ open, onClose, events, registrations, workspaces, go }) {
+function CommandPalette({ open, onClose, events, registrations, workspaces, go, loadEventShortcuts = false }) {
   const [query, setQuery] = useState('');
+  const [shortcuts, setShortcuts] = useState(null);
   const inputRef = useRef(null);
   useEffect(() => { if (open) requestAnimationFrame(() => inputRef.current?.focus()); }, [open]);
   useEffect(() => {
     const key = (event) => { if (event.key === 'Escape') onClose(); };
     document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key);
   }, [onClose]);
+  useEffect(() => {
+    if (!open || !loadEventShortcuts || !events.length) return;
+    const controller = new AbortController();
+    loadRegistrationShortcuts(supabase, events, controller.signal).then(rows => {
+      if (!controller.signal.aborted) setShortcuts({ events, rows });
+    }).catch(() => {
+      if (!controller.signal.aborted) setShortcuts(null);
+    });
+    return () => controller.abort();
+  }, [open, loadEventShortcuts, events]);
+  const registrationRows = loadEventShortcuts && shortcuts?.events === events ? shortcuts.rows : registrations;
   const commands = useMemo(() => [
     ...workspaces.flatMap(workspace => workspace.items.map(item => ({
       id: item.page, label: item.label, type: workspace.label, icon: item.icon, run: () => go(item.page),
     }))),
     ...events.slice(0, 8).map((item) => ({ id: `event-${item.id}`, label: item.event_name || item.title || 'Untitled event', type: 'Event', icon: CalendarDays, run: () => go('event', { event: item }) })),
-    ...registrations.slice(0, 8).map((item) => ({ id: `reg-${item.id}`, label: `${personName(item)}, ${item.id}`, type: 'Registration', icon: Users, run: () => go('registrations', { registration: item }) })),
-  ], [events, registrations, workspaces, go]);
+    ...registrationRows.slice(0, 8).map((item) => ({ id: `reg-${item.id}`, label: `${personName(item)}, ${item.id}`, type: 'Registration', icon: Users, run: () => go('registrations', { registration: item }) })),
+  ], [events, registrationRows, workspaces, go]);
   const results = commands.filter((item) => `${item.label} ${item.type}`.toLowerCase().includes(query.toLowerCase())).slice(0, 10);
   return <AnimatePresence>{open && <Motion.div className="ap-command-layer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
     <button className="ap-command-dismiss" aria-label="Close command palette" onClick={onClose} />
@@ -1051,7 +1063,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   };
   const mayLoadEvents = ['home', 'events', 'event', 'registrations', 'payment'].includes(page)
     && canOpen(page) && canReadPreviewEvents(fixturePermissions, scope);
-  const data = usePreviewData(!mayLoadEvents || permissionsLoading ? null : effectiveSession, fixturePermissions, localFixture, page === 'registrations' ? null : focusEventId, false, scope, page !== 'registrations');
+  const data = usePreviewData(!mayLoadEvents || permissionsLoading ? null : effectiveSession, fixturePermissions, localFixture, page === 'registrations' ? null : focusEventId, false, scope, !['events', 'registrations'].includes(page));
   const activeWorkspace = workspaces.find(workspace => workspace.items.some(item => (item.activePages || [item.page]).includes(page)))?.id || 'operate';
   const setActiveWorkspace = (id) => { const first = workspaces.find(workspace => workspace.id === id)?.items[0]; if (first) go(first.page); };
   const go = useCallback((target, payload = {}) => {
@@ -1228,6 +1240,6 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     </div>
     {shellDialog === 'notifications' && permissions?.role === 'super_admin' && <ReviewNotifications canOpen={canOpen} go={go} onClose={() => setShellDialog(null)} />}
     {shellDialog === 'create' && canCreateEvents && <CreateEventMenu onClose={() => setShellDialog(null)} onSelect={create => { setShellDialog(null); go('calendar', { create }); }} />}
-    <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} events={data.events} registrations={data.registrations} workspaces={workspaces} go={go} />
+    <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} events={data.events} registrations={data.registrations} workspaces={workspaces} go={go} loadEventShortcuts={page === 'events' && !localFixture} />
   </div>;
 }

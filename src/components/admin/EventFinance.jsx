@@ -15,6 +15,7 @@ import logo4m from '../../assets/logo_4m_lowercase.png';
 import { buildPlayersByEmailMap, fetchPlayersByEmails } from '../../utils/playerLookup';
 import { fetchAllRows } from '../../utils/fetchAllRows';
 import { loadFinanceOverviewEvents, loadFinanceOverviewSummaries } from '../../utils/eventFinanceOverviewData';
+import { registrationCloseState } from '../../utils/eventRegistrationClose';
 import { loadManagedEventCompletions, managedEventStage, partitionManagedEvents, setManagedEventCompleted } from '../../utils/eventManagementCompletion';
 import {
     findPaymentForRegistration,
@@ -35,19 +36,7 @@ const EventBuilder = React.lazy(() => import('./EventBuilder'));
 const fmtR = (n) => `R ${Number(n || 0).toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const EMPTY_ALLOWED_EVENTS = Object.freeze([]);
 
-const registrationCloseState = (value) => {
-    if (!value) return { value: '—', label: 'Not set', tone: 'text-gray-600' };
-    const closesAt = new Date(value);
-    if (Number.isNaN(closesAt.getTime())) return { value: '—', label: 'Not set', tone: 'text-gray-600' };
-
-    const millisecondsLeft = closesAt.getTime() - Date.now();
-    if (millisecondsLeft <= 0) return { value: 'Closed', label: '', tone: 'text-red-400' };
-
-    const days = Math.floor(millisecondsLeft / 86400000);
-    if (days === 0) return { value: 'Today', label: '', tone: 'text-amber-300' };
-    if (days === 1) return { value: '1', label: 'Day', tone: 'text-padel-green' };
-    return { value: String(days), label: 'Days', tone: 'text-padel-green' };
-};
+const closeTone = { neutral: 'text-gray-600', danger: 'text-red-400', warning: 'text-amber-300', positive: 'text-padel-green' };
 
 const getParticipantEntryFee = (p, event) => {
     if (p?._divisionFee != null && p._divisionFee !== '') {
@@ -1429,7 +1418,7 @@ const EventFinance = ({ allowedEvents = EMPTY_ALLOWED_EVENTS, isEventManagementM
                 </td>
                 <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
                     <div className="flex flex-col items-center">
-                        <span className={`text-lg font-black leading-none ${closeState.tone}`}>{closeState.value}</span>
+                        <span className={`text-lg font-black leading-none ${closeTone[closeState.tone]}`}>{closeState.value}</span>
                         {closeState.label && (
                             <span className="mt-1 text-[8px] font-black uppercase tracking-widest text-gray-500">{closeState.label}</span>
                         )}

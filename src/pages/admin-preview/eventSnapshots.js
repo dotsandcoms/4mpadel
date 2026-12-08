@@ -1,7 +1,7 @@
 import { readAll } from './playersData.js';
 import { resolveRegistrationLicenseCategory } from '../../utils/registrationLicense.js';
 import { registrationCountsAsPaid, registrationIsCompedEntry } from '../../utils/paymentRegistrationMatch.js';
-import { hydrateEventLicenses, eventLicenseCategory } from './eventLicenseData.js';
+import { eventLicenseCategory } from './eventLicenseData.js';
 
 export async function readEventProfiles(client, emails, signal) {
   const rows = [];
@@ -13,7 +13,7 @@ export async function readEventProfiles(client, emails, signal) {
   return rows;
 }
 
-// Same at-a-glance fee basis as EventFinance, not the net settlement ledger.
+// At-a-glance fee snapshot for the imported participant workspace.
 export function eventSnapshot(event, registrations, participants, players, payments) {
   const result = { entries: 0, paid: 0, comped: 0, billed: 0, collected: 0, outstanding: 0, full: 0, temp: 0, none: 0 };
   const counted = new Set();
@@ -46,32 +46,4 @@ export function eventSnapshot(event, registrations, participants, players, payme
   }
   result.outstanding = result.billed - result.collected;
   return result;
-}
-
-export async function loadEventSnapshots(client, events, signal) {
-  if (!events.length) return {};
-  const manualIds = events.filter(event => event.is_manual).map(event => event.id);
-  const otherIds = events.filter(event => !event.is_manual).map(event => event.id);
-  const [regs, parts, payments] = await Promise.all([
-    manualIds.length ? readAll(() => client.from('event_registrations').select('id,event_id,email,division,payment_status,status,partner_email,partner_payment_status,division_id,tournament_divisions(entry_fee)').in('event_id', manualIds).order('id'), signal) : [],
-    otherIds.length ? readAll(() => client.from('tournament_participants').select('id,event_id,class_name,is_paid,profile_id,full_name').in('event_id', otherIds).order('id'), signal) : [],
-    manualIds.length ? readAll(() => client.from('payments').select('id,event_id,status,metadata').in('event_id', manualIds).eq('status', 'success').order('id'), signal) : [],
-  ]);
-  const players = await readEventProfiles(client, regs.map(row => row.email), signal);
-  const ids = [...new Set(parts.map(row => row.profile_id).filter(Boolean))];
-  for (let i = 0; i < ids.length; i += 100) {
-    players.push(...await readAll(() => client.from('players').select('id,license_type,temporary_licenses(event_id,revoked_at)').in('id', ids.slice(i, i + 100)).order('id'), signal));
-  }
-  // Eligibility is per event/year; a 2027 licence must not rewrite 2026 history.
-  const snapshots = [];
-  for (const event of events) {
-    const eventRegs = regs.filter(row => String(row.event_id) === String(event.id));
-    const eventParts = parts.filter(row => String(row.event_id) === String(event.id));
-    const emails = new Set(eventRegs.map(row => String(row.email || '').trim().toLowerCase()));
-    const profileIds = new Set(eventParts.map(row => String(row.profile_id)));
-    const eventPlayers = players.filter(player => event.is_manual ? emails.has(String(player.email || '').trim().toLowerCase()) : profileIds.has(String(player.id)));
-    const eligiblePlayers = await hydrateEventLicenses(client, eventPlayers, event.id, signal);
-    snapshots.push([String(event.id), eventSnapshot(event, eventRegs, eventParts, eligiblePlayers, payments.filter(payment => String(payment.event_id) === String(event.id)))]);
-  }
-  return Object.fromEntries(snapshots);
 }

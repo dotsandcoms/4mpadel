@@ -19,10 +19,11 @@
 .em-table {min-width:1450px;}
 .em-table td:first-child {min-width:210px;}
 .em-money {color:var(--ap-positive);white-space:nowrap;}
+.em-deadline-days,.em-entries-total {display:block;font-size:20px;font-weight:700;line-height:1.15;}
+.em-deadline-days,.em-table small.em-paid,.em-full {color:var(--ap-positive);}
+.em-table small.em-comped {color:var(--ap-violet);}
 .em-table small.em-outstanding,.em-none {color:var(--ap-danger);}
-.em-paid,.em-full {color:var(--ap-positive);}
 .em-temp {color:var(--ap-info);}
-.em-comped {color:var(--ap-violet);}
 .em-licences {display:flex;gap:14px;}
 .em-licences>span {min-width:28px;text-align:center;border-bottom:2px solid currentColor;padding-bottom:5px;}
 .em-licences b {font-size:15px;}

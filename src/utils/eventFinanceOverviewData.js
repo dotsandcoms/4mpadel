@@ -19,10 +19,16 @@ export function loadFinanceOverviewEvents(client, { isEventManagementModule, sho
 
 // Summaries are the only financial payload downloaded by the list. The worker
 // batches one database snapshot and runs the shared report rules server-side.
-export async function loadFinanceOverviewSummaries(client, eventIds, onBatch) {
+export async function loadFinanceOverviewSummaries(client, eventIds, onBatch, { signal, accessToken } = {}) {
     for (let offset = 0; offset < eventIds.length; offset += 5) {
+        signal?.throwIfAborted();
         const ids = eventIds.slice(offset, offset + 5);
-        const { data, error } = await client.functions.invoke('event-finance-summary', { body: { event_ids: ids } });
+        const { data, error } = await client.functions.invoke('event-finance-summary', {
+            body: { event_ids: ids },
+            ...(signal ? { signal } : {}),
+            ...(accessToken ? { headers: { Authorization: `Bearer ${accessToken}` } } : {}),
+        });
+        signal?.throwIfAborted();
         if (error || data?.error) {
             let detail = data?.error;
             if (!detail && error?.context?.json) {
