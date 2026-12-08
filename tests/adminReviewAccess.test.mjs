@@ -150,6 +150,20 @@ test('ordinary accounts, inactive actors, mismatched identities and false elevat
   await assert.rejects(verifyHostedReviewAccess(client, actor), /no Admin workspaces/);
 });
 
+test('server and browser access interruptions keep their retryable classification', async () => {
+  const cancelled = new DOMException('The operation was aborted.', 'AbortError');
+  for (const interruptedCall of [1, 2]) {
+    const { client } = clientFixture({ superAdmin: true });
+    const readUser = client.auth.getUser;
+    let calls = 0;
+    client.auth.getUser = async () => ++calls === interruptedCall ? { data: { user: null }, error: cancelled } : readUser();
+    await assert.rejects(verifyHostedReviewAccess(client, actor), error => error === cancelled);
+  }
+  const { client } = clientFixture({ superAdmin: true });
+  client.rpc = async () => ({ data: null, error: { message: 'upstream timeout' }, status: 503 });
+  await assert.rejects(verifyHostedReviewAccess(client, actor), { status: 503 });
+});
+
 test('an exact Messaging organiser directory admits a signed-in actor to Messaging only', async () => {
   const { client, calls } = clientFixture({ openMessagingEvents: [{ id: 42 }] });
   await assert.rejects(verifyHostedReviewAccess(client, actor), { code: 'NO_ADMIN_WORKSPACES' });

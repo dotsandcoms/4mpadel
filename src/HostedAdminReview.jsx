@@ -4,6 +4,7 @@ import { Toaster } from 'sonner';
 import AdminLogin from './components/admin/AdminLogin.jsx';
 import { FOURM_PUBLIC_ORIGIN } from './constants/site.js';
 import { supabase, isSupabaseConfigured } from './supabaseClient.js';
+import { authErrorMessage, isRetryableAuthError } from './utils/authErrors.js';
 import { verifyHostedReviewAccess } from './pages/admin-preview/hostedReviewAccess.js';
 import './HostedAdminReview.css';
 
@@ -75,16 +76,28 @@ export default function HostedAdminReview() {
     // Fetch the workspace code while the account's permissions are checked.
     loadAdminPreview().catch(() => {});
     const controller = new AbortController();
-    verifyHostedReviewAccess(supabase, candidate.user, controller.signal, { discoverMessagingAccess }).then(verified => {
-      if (!controller.signal.aborted) setAccess(previous => {
-        const sameActor = previous.state === 'ready' && previous.user.id === verified.user.id && previous.user.email === verified.user.email;
-        if (sameActor && JSON.stringify(previous.permissions) === JSON.stringify(verified.permissions)) return previous;
-        return { state: 'ready', ...verified, version: (previous.version || 0) + 1 };
-      });
-    }).catch(error => {
-      if (!controller.signal.aborted) setAccess({ state: 'denied', message: error.message, code: error.code });
-    });
-    return () => controller.abort();
+    let retryTimer;
+    const verify = async (canRetry = true) => {
+      try {
+        const verified = await verifyHostedReviewAccess(supabase, candidate.user, controller.signal, { discoverMessagingAccess });
+        if (!controller.signal.aborted) setAccess(previous => {
+          const sameActor = previous.state === 'ready' && previous.user.id === verified.user.id && previous.user.email === verified.user.email;
+          if (sameActor && JSON.stringify(previous.permissions) === JSON.stringify(verified.permissions)) return previous;
+          return { state: 'ready', ...verified, version: (previous.version || 0) + 1 };
+        });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (!isRetryableAuthError(error)) {
+          setAccess({ state: 'denied', message: error.message, code: error.code });
+        } else if (canRetry) {
+          retryTimer = setTimeout(() => void verify(false), 300);
+        } else {
+          setAccess({ state: 'retry', message: 'We couldn’t finish checking your Admin access. Try again with the same account.' });
+        }
+      }
+    };
+    void verify();
+    return () => { controller.abort(); clearTimeout(retryTimer); };
   }, [candidate, authRevision, discoverMessagingAccess]);
 
   useEffect(() => {
@@ -105,9 +118,9 @@ export default function HostedAdminReview() {
     setBusy(true); setLoginError('');
     try {
       const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (error) setLoginError(error.message);
+      if (error) setLoginError(authErrorMessage(error));
       else setPassword('');
-    } catch { setLoginError('The sign-in service could not be reached. Check your connection and try again.'); }
+    } catch (error) { setLoginError(authErrorMessage(error)); }
     finally { setBusy(false); }
   };
 
@@ -123,6 +136,9 @@ export default function HostedAdminReview() {
   };
 
   if (access.state === 'signed-out') return <><ReviewNotice /><AdminLogin preview rehearsal={rehearsal} siteUrl={rehearsal ? '/admin-preview' : FOURM_PUBLIC_ORIGIN} email={email} password={password} onEmail={event => setEmail(event.target.value)} onPassword={event => setPassword(event.target.value)} onSubmit={signIn} busy={busy} error={loginError} /></>;
+  if (access.state === 'retry') return <><ReviewNotice /><main className="ap-denied hosted-review-gate"><h1>Admin access check interrupted</h1><p role="alert">{access.message}</p>
+    <button className="ap-primary" disabled={busy} onClick={() => { setAccess({ state: 'checking' }); setAuthRevision(value => value + 1); }}>Retry access check</button>
+    <button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out'}</button>{!rehearsal && <a href={CURRENT_ADMIN}>Return to the current admin</a>}</main></>;
   if (access.state === 'denied') return <><ReviewNotice /><main className="ap-denied hosted-review-gate"><h1>Review access is required</h1><p role="alert">{access.message}</p>
     {!rehearsal && !messagingRoute && access.code === 'NO_ADMIN_WORKSPACES'
       && <Link className="ap-primary" to="/admin-preview/messaging">Open Messaging</Link>}

@@ -20,7 +20,7 @@ const result = data => ({ data, error: null });
 const calls = () => window.fixtureCalls;
 const tenant = () => window.fixtureAccount === 'tenant';
 const paymentFixture = () => window.fixtureAccount === 'platform-payment';
-const platform = () => ['platform', 'platform-no-birth-date'].includes(window.fixtureAccount) || paymentFixture();
+const platform = () => ['platform', 'platform-no-birth-date', 'platform-abort-once', 'platform-abort-twice'].includes(window.fixtureAccount) || paymentFixture();
 const dashboardOnly = () => window.fixtureAccount === 'dashboard-only';
 const emailOnly = () => window.fixtureAccount === 'email-only';
 const tenantEmailGrant = () => window.fixtureAccount === 'tenant-email-grant';
@@ -141,7 +141,14 @@ export const supabase = {
       return { data: { subscription: { unsubscribe() { listeners.delete(listener); } } } };
     },
     getSession: async () => result({ session: session() }),
-    getUser: async () => result({ user: signedIn ? user : null }),
+    getUser: async () => {
+      const abortLimit = window.fixtureAccount === 'platform-abort-once' ? 1 : window.fixtureAccount === 'platform-abort-twice' ? 2 : 0;
+      if ((window.fixtureAccessAborts || 0) < abortLimit) {
+        window.fixtureAccessAborts = (window.fixtureAccessAborts || 0) + 1;
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      }
+      return result({ user: signedIn ? user : null });
+    },
     signInWithOtp: async options => { calls().push(['invite', options]); return result(null); },
     resetPasswordForEmail: async (email, options) => { calls().push(['recovery', email, options]); return result(null); },
     signOut: async options => {
@@ -308,6 +315,25 @@ async function open(t, initial = '/admin-preview/home', account = 'platform', mo
 async function heading(page, title) {
   await page.waitForFunction(title => Array.from(document.querySelectorAll('h1')).some(node => node.textContent.trim() === title), {}, title);
 }
+
+test('a browser-aborted preview access check retries for the same signed-in account', async t => {
+  const page = await open(t, '/admin-preview/push', 'platform-abort-once');
+  await heading(page, 'Push broadcasts');
+  assert.equal(await page.evaluate(() => window.fixtureAccessAborts), 1);
+  assert.doesNotMatch(await page.$eval('body', body => body.textContent), /Review access is required|The operation was aborted/);
+  assert.equal(await page.evaluate(() => window.fixtureCalls.some(([action]) => action === 'sign-out')), false);
+});
+
+test('repeated preview access interruptions show a retry that preserves the requested route', async t => {
+  const page = await open(t, '/admin-preview/push', 'platform-abort-twice');
+  await heading(page, 'Admin access check interrupted');
+  assert.equal(await page.evaluate(() => window.fixtureAccessAborts), 2);
+  assert.doesNotMatch(await page.$eval('body', body => body.textContent), /Review access is required|The operation was aborted/);
+  await clickText(page, 'button', 'Retry access check');
+  await heading(page, 'Push broadcasts');
+  await route(page, '/admin-preview/push');
+  assert.equal(await page.evaluate(() => window.fixtureCalls.some(([action]) => action === 'sign-out')), false);
+});
 
 async function route(page, expected) {
   await page.waitForFunction(expected => document.querySelector('[data-fixture-route]')?.textContent === expected, { polling: 50 }, expected);

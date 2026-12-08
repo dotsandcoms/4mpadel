@@ -1,5 +1,6 @@
 import { readTournamentAssignments } from '../../utils/tournamentAccess.js';
 import { REHEARSAL_TESTER_EMAIL } from '../../utils/privateDrawRehearsal.js';
+import { isRetryableAuthError } from '../../utils/authErrors.js';
 import { canOpenReviewPage, reviewPages } from './access.js';
 import { isClubDirectoryStatus, canManageClubRole } from './clubsData.js';
 import { readAll } from './playersData.js';
@@ -11,6 +12,8 @@ function matchUser(actual, expected) {
 }
 
 function read(result) {
+  if (isRetryableAuthError(result.error)) throw result.error;
+  if (result.error && isRetryableAuthError(result)) throw Object.assign(new Error('The access check could not reach 4M.'), { status: result.status });
   if (result.error) throw new Error('Could not verify your Admin permissions. Try signing in again.');
   return result.data;
 }
@@ -52,6 +55,7 @@ export async function verifyHostedReviewAccess(client, expectedUser, signal, { d
   check();
   const { data: first, error: firstError } = await client.auth.getUser();
   check();
+  if (isRetryableAuthError(firstError)) throw firstError;
   const user = first?.user;
   if (firstError || !matchUser(user, expectedUser)) throw new Error('Your signed-in account changed or expired. Sign in again.');
   const active = read(await client.rpc('account_is_active'));
@@ -137,6 +141,7 @@ export async function verifyHostedReviewAccess(client, expectedUser, signal, { d
   check();
   const { data: final, error: finalError } = await client.auth.getUser();
   check();
+  if (isRetryableAuthError(finalError)) throw finalError;
   if (finalError || !matchUser(final?.user, user)) throw new Error('Your signed-in account changed during verification. Sign in again.');
   return { user: { id: user.id, email: user.email }, permissions };
 }
