@@ -1,3 +1,4 @@
+import { rankedinEventReference, readRankedinEventArchive } from './rankedin-event-archive';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 type DrawEvent = { id: number; is_manual?: boolean | null; rankedin_id?: string | null; rankedin_url?: string | null };
@@ -8,9 +9,7 @@ export type EventDrawStatus = {
 
 /** Registration in 4M does not determine where the tournament's draw lives. */
 export function rankedinEventId(event: DrawEvent): string | null {
-  const id = event.rankedin_id?.trim();
-  if (id && /^[1-9]\d*$/.test(id)) return id;
-  return event.rankedin_url?.match(/^https?:\/\/(?:www\.)?rankedin\.com\/(?:[a-z-]+\/)?tournament\/([1-9]\d*)(?:[/?#]|$)/i)?.[1] ?? null;
+  return rankedinEventReference(event);
 }
 
 export function eventDrawSource(event: DrawEvent, preferNative = false): EventDrawStatus['source'] {
@@ -25,7 +24,7 @@ export function hasPublishedRankedinDraw(classes: unknown): boolean {
 }
 
 /** Both clients consume the shared cache; no per-device provider requests. */
-export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'>, event: DrawEvent, preferNative = false): Promise<EventDrawStatus> {
+export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'> & Partial<Pick<SupabaseClient, 'rpc'>>, event: DrawEvent, preferNative = false): Promise<EventDrawStatus> {
   const source = eventDrawSource(event, preferNative);
   const empty = { source, hasDraw: false, hasResults: false, isFinished: false, isLive: false };
   if (source === 'none') return empty;
@@ -37,6 +36,9 @@ export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'>, 
     return { source, hasDraw: data.length > 0, hasResults: data.some(row => row.status === 'completed'), isFinished: data.length > 0 && data.every(row => row.status === 'completed'), isLive: (started.count ?? 0) > 0 };
   }
   const id = rankedinEventId(event)!;
+  const archive = await readRankedinEventArchive(client, event, id, 'summary');
+  if (archive) return { ...empty, hasDraw: hasPublishedRankedinDraw(archive.payload.classes),
+    hasResults: archive.payload.hasResults, isFinished: true };
   const [summary, classes] = await Promise.all([
     client.from('rankedin_results_cache').select('has_draw, has_results, classes, last_synced_at').eq('event_id', event.id).maybeSingle(),
     client.from('rankedin_cache').select('payload, updated_at').eq('url', `https://api.rankedin.com/v1/tournament/GetClassesAndDrawNamesAsync/?tournamentId=${id}`).maybeSingle(),
