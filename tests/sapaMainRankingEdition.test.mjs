@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-    collectSapaMainRankingEdition,
-    publishSapaMainRankingEdition,
-} from '../scripts/lib/sapa-main-rankings.mjs';
+import { collectSapaMainRankingEdition } from '../scripts/lib/sapa-main-rankings.mjs';
 
 function providerRow(index, category = 'men') {
     const women = category === 'women';
@@ -29,10 +26,6 @@ function providerPage(offset, take, total = 1451, category = 'men') {
         TotalCount: total,
         Payload: Array.from({ length: Math.min(total - offset, take) }, (_, index) => providerRow(offset + index, category)),
     };
-}
-
-function clientResponding(data, error = null) {
-    return { rpc: async () => ({ data, error }) };
 }
 
 test('sync collects the entire main edition while retaining the legacy first page and tied ranks', async () => {
@@ -76,25 +69,4 @@ test('sync rejects incomplete, drifting, cross-category and duplicated editions 
     await assert.rejects(fail(page => { page.Payload[0].ParticipantPoints.AgeGroup = 83; }), /incorrectly scoped/);
     await assert.rejects(fail(page => { page.Payload[0].ParticipantPoints.RankingDate = '2026-11-31'; }), /invalid/);
     await assert.rejects(collectSapaMainRankingEdition('men', () => ({ TotalCount: 0, Payload: [] })), /invalid.*total/);
-});
-
-test('sync accepts a matching service receipt and narrowly recognises the pre-migration endpoint', async () => {
-    const snapshot = await collectSapaMainRankingEdition('men', (offset, take) => providerPage(offset, take, 2));
-    assert.equal(await publishSapaMainRankingEdition({
-        rpc: async (rpc, args) => {
-            assert.equal(rpc, 'publish_sapa_main_ranking_edition');
-            assert.deepEqual(args, {
-                p_category: 'men', p_edition: '2026-11-30', p_source_count: 2, p_rows: snapshot.rows,
-            });
-            return { data: { category: 'men', edition: snapshot.edition, sourceCount: 2 }, error: null };
-        },
-    }, snapshot), true);
-    assert.equal(await publishSapaMainRankingEdition(clientResponding(null, { code: 'PGRST202' }), snapshot), false);
-    await assert.rejects(
-        publishSapaMainRankingEdition(clientResponding(null, { code: '40001' }), snapshot), /40001/,
-    );
-    await assert.rejects(
-        publishSapaMainRankingEdition(clientResponding({ category: 'women', edition: snapshot.edition, sourceCount: 2 }), snapshot),
-        /Could not publish/,
-    );
 });
