@@ -4,6 +4,9 @@ body { margin: 0; background: #f4f5f2; }
 .hosted-review-notice p { margin: 0; display: grid; gap: 2px; }
 .hosted-review-notice a { flex-shrink: 0; padding: 8px 0; color: var(--ap-info, #126b88); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .hosted-review-notice a:focus-visible { outline: 2px solid var(--ap-info, #126b88); outline-offset: 4px; }
-.hosted-review-gate { display: grid; justify-items: center; align-content: center; gap: 16px; padding: 32px; text-align: center; }
+.hosted-review-loading, .hosted-review-gate { min-height: 100dvh; display: grid; place-items: center; align-content: center; gap: 16px; padding: 32px; background: var(--ap-rail, #20261f); color: #eef2ec; text-align: center; font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; }
+.hosted-review-loading p, .hosted-review-gate p { color: #aeb6ae; }
+.hosted-review-gate h1 { margin: 0; font-size: 28px; }
 .hosted-review-gate p { max-width: 60ch; }
+.hosted-review-gate a:not(.ap-primary) { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 640px) { .hosted-review-notice { align-items: flex-start; flex-direction: column; gap: 4px; padding: 12px 16px; } }

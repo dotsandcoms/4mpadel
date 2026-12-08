@@ -127,8 +127,8 @@ export default function HostedAdminReview() {
     {!rehearsal && !messagingRoute && access.code === 'NO_ADMIN_WORKSPACES'
       && <Link className="ap-primary" to="/admin-preview/messaging">Open Messaging</Link>}
     <button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out and use another account'}</button>{!rehearsal && <a href={CURRENT_ADMIN}>Return to the current admin</a>}</main></>;
-  if (access.state !== 'ready' || access.user?.id !== candidate?.user?.id || access.user?.email !== candidate?.user?.email) return <><ReviewNotice /><main className="ap-loading"><p role="status">{rehearsal ? 'Checking your rehearsal access…' : 'Checking your live admin access…'}</p></main></>;
-  return <><Suspense fallback={<main className="ap-loading"><p role="status">Loading your Admin workspace…</p></main>}><Routes>
+  if (access.state !== 'ready' || access.user?.id !== candidate?.user?.id || access.user?.email !== candidate?.user?.email) return <><ReviewNotice /><main className="ap-loading hosted-review-loading"><p role="status">{rehearsal ? 'Checking your rehearsal access…' : 'Checking your live admin access…'}</p></main></>;
+  return <><Suspense fallback={<main className="ap-loading hosted-review-loading"><p role="status">Loading your Admin workspace…</p></main>}><Routes>
     <Route path="/admin-preview/*" element={<AdminPreview key={`${access.user.id}:${access.user.email}:${access.version}`} session={candidate} permissions={access.permissions} onRefreshPermissions={() => setAuthRevision(value => value + 1)} reviewNotice={<ReviewNotice />} currentAdminUrl={rehearsal ? '/admin-preview' : CURRENT_ADMIN} />} />
     <Route path="*" element={<StartReview />} />
   </Routes></Suspense><Toaster position="top-right" /></>;
