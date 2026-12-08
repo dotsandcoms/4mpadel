@@ -792,5 +792,9 @@ reset role;
 \if :{?saved_opening_fixture}
 \i :saved_opening_fixture
 \endif
+\if :{?native_sapa_seed_fixture}
+\i :native_sapa_seed_fixture
+\endif
+
 rollback;
 \echo 'PASS: scoped scheduling integration, private and public publications, future fixtures, and legacy calendar workflow'
