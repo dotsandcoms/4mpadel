@@ -290,7 +290,7 @@ begin
     if not exists (
         select from public.tournament_divisions v
         where v.id = p_division and v.event_id = p_event and v.is_active is true
-            and to_jsonb(v)->>'cancelled_at' is null
+            and v.cancelled_at is null
     ) or exists (
         select from public.tournament_finalisations f
         where f.division_id = p_division and f.event_id <> p_event
@@ -308,9 +308,9 @@ begin
 
     if not exists (
         select from public.draws d
-        where d.division_id = p_division and d.event_id = p_event and d.draw_kind = 'main'
+        where d.division_id = p_division and d.event_id = p_event and d.status <> 'archived' and d.draw_kind = 'main'
     ) or exists (
-        select from public.draws d where d.division_id = p_division and d.event_id = p_event and (
+        select from public.draws d where d.division_id = p_division and d.event_id = p_event and d.status <> 'archived' and (
             d.status not in ('published', 'in_progress', 'completed')
             or (d.format = 'group_knockout' and not exists (
                 select from public.draw_matches m where m.draw_id = d.id and m.stage = 'knockout'
@@ -327,7 +327,7 @@ begin
         )
     ) or exists (
         select from public.draw_matches m join public.draws d on d.id = m.draw_id
-        where d.division_id = p_division and d.event_id = p_event
+        where d.division_id = p_division and d.event_id = p_event and d.status <> 'archived'
             and m.status not in ('completed', 'walkover', 'retired', 'cancelled')
     ) then
         raise exception 'Resolve every match, including placement and elimination rounds, first';
@@ -335,16 +335,19 @@ begin
 
     if exists (
         select from public.draw_standings s join public.draws d on d.id = s.draw_id
-        where d.division_id = p_division and d.event_id = p_event and s.requires_manual_resolution
+        where d.division_id = p_division and d.event_id = p_event and d.status <> 'archived'
+            and s.requires_manual_resolution
     ) then
         raise exception 'Resolve tied group standings before finalising';
     end if;
 
     for reviewed_draw_id in
-        select d.id from public.draws d where d.division_id = p_division and d.event_id = p_event
+        select d.id from public.draws d
+        where d.division_id = p_division and d.event_id = p_event and d.status <> 'archived'
     loop
         if exists (
             select from public.draw_matches m
+            join public.draws source on source.id = m.draw_id and source.status <> 'archived'
             left join public.draw_matches winner on winner.id = m.winner_to_match_id
             left join public.draw_matches loser on loser.id = m.loser_to_match_id
             where (m.draw_id = reviewed_draw_id and (
@@ -380,7 +383,8 @@ begin
     -- Exclude fields written by finalisation so a successful request can be
     -- safely retried within the same session.
     with division_draws as materialized (
-        select d.* from public.draws d where d.division_id = p_division and d.event_id = p_event
+        select d.* from public.draws d
+        where d.division_id = p_division and d.event_id = p_event and d.status <> 'archived'
     )
     select left(encode(sha256(convert_to(jsonb_build_array(
         p_event, p_division, p_organisation, auth.uid(), auth.jwt()->>'session_id', current_result_fingerprint,
@@ -403,11 +407,12 @@ begin
                 and f.event_id = p_event and f.fingerprint = current_result_fingerprint
         ) or exists (
             select from public.draws d where d.division_id = p_division and d.event_id = p_event
-                and (d.status <> 'completed' or d.completed_at is null)
+                and d.status <> 'archived' and (d.status <> 'completed' or d.completed_at is null)
         ) then
             update public.draws d
             set status = 'completed', completed_at = coalesce(d.completed_at, clock_timestamp()), updated_at = clock_timestamp()
-            where d.division_id = p_division and d.event_id = p_event and (d.status <> 'completed' or d.completed_at is null);
+            where d.division_id = p_division and d.event_id = p_event
+                and d.status <> 'archived' and (d.status <> 'completed' or d.completed_at is null);
             insert into public.tournament_finalisations(division_id, event_id, fingerprint, finalised_by)
             values (p_division, p_event, current_result_fingerprint, auth.uid())
             on conflict (division_id) do update

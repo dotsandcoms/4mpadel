@@ -255,6 +255,11 @@ reset role;
 -- Force review of a current division, leaving the historical fixture untouched.
 update public.draws set status='in_progress',completed_at=null where id=test_fixture.draw_object(301);
 delete from public.tournament_finalisations where division_id=test_fixture.draw_object(201);
+-- A withdrawn side draw must not block the active main or become completed.
+insert into public.draws(id,event_id,division_id,draw_kind,format,status)
+values(test_fixture.draw_object(303),940031,test_fixture.draw_object(201),'silver','knockout','archived');
+insert into public.draw_matches(id,draw_id,round_code,round_label,round_number,bracket_position,stage,status)
+values(test_fixture.draw_object(502),test_fixture.draw_object(303),'F','Final',1,1,'knockout','pending');
 set role authenticated;
 select test_fixture.claims(1,1) as claims \gset
 do $$ begin
@@ -302,6 +307,8 @@ reset role;
 
 do $$ begin
   assert (select count(*)=1 from private.tournament_finishes);
+  assert (select status='archived' and completed_at is null from public.draws where id=test_fixture.draw_object(303));
+  assert (select status='pending' from public.draw_matches where id=test_fixture.draw_object(502));
   assert (select count(*)=1 from public.tournament_audit where event_id=940031 and action='tournament.finished');
   assert (select count(*)=2 from public.player_ranking_points);
   assert (select sheet = public.get_event_points_sheet(940032) from baseline_points);
