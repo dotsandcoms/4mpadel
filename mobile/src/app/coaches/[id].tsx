@@ -14,6 +14,8 @@ import { lightBrand as brand, loadingBlue } from '@/theme/tokens';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
+const photoGap = 10;
+
 function openPublishedLink(url: string) {
   void Linking.openURL(url).catch(() => Alert.alert('Couldn’t open this link', 'Please try again.'));
 }
@@ -166,12 +168,13 @@ export default function CoachProfileScreen() {
           <Text accessibilityRole="header" style={styles.sectionTitle}>Photos</Text>
           <View style={styles.photoGrid}>
             {photos.map((url, index) => (
-              <Pressable key={url} accessibilityRole="button"
-                accessibilityLabel={`Open photo ${index + 1} of ${photos.length}`}
-                onPress={() => openPhoto(url)}
-                style={[styles.photoCard, photos.length > 1 ? styles.photoTile : styles.photoFeatured]}>
-                <Image source={{ uri: url }} contentFit="cover" cachePolicy="memory-disk" style={styles.photoImage} />
-              </Pressable>
+              <View key={url} style={styles.photoCell}>
+                <Pressable accessibilityRole="button"
+                  accessibilityLabel={`Open photo ${index + 1} of ${photos.length}`}
+                  onPress={() => openPhoto(url)} style={styles.photoCard}>
+                  <Image source={{ uri: url }} contentFit="cover" cachePolicy="memory-disk" style={styles.photoImage} />
+                </Pressable>
+              </View>
             ))}
           </View>
         </View>}
@@ -226,9 +229,8 @@ const styles = StyleSheet.create({
   link: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingVertical: 8 },
   linkLabel: { flex: 1, color: brand.premium, fontSize: 15, fontWeight: '600' },
   retry: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44 },
-  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  photoTile: { width: '47%' },
-  photoFeatured: { width: '100%', maxHeight: 400 },
+  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: photoGap, marginHorizontal: -photoGap / 2 },
+  photoCell: { width: '33.33%', paddingHorizontal: photoGap / 2 },
   photoCard: { aspectRatio: 1, borderRadius: 12, overflow: 'hidden', backgroundColor: brand.panel },
   photoImage: { width: '100%', height: '100%' },
   viewer: { flex: 1, backgroundColor: '#101B17' },
