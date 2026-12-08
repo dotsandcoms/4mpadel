@@ -392,3 +392,6 @@ set role authenticated;
 select pg_temp.award_review(6)->>'reviewToken' refreshed_plate_token \gset
 select pg_temp.award_confirm(6,:'refreshed_plate_token')->'awardCount' as awarded_after_plate_unlock;
 reset role;
+\if :{?native_sapa_edition_fixture}
+\i :native_sapa_edition_fixture
+\endif
