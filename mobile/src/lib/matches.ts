@@ -1,5 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { LIVE_AFTER_MS } from '@/lib/when';
+import { playerCompletedMatchRow, readPlayerCompletedMatches, type LeagueResultKind } from './player-completed-matches';
+import { readArchivedPlayerHistory, type ArchivedPlayerHistory } from './player-match-archive';
 
 const RANKEDIN_PROFILE =
   'https://api.rankedin.com/v1/player/playerprofileinfoasync';
@@ -29,6 +31,13 @@ export type PlayerMatch = {
     Location?: string | null;
     Venue?: string | null;
     IsWinner?: boolean;
+    NativeEventId?: string;
+    NativeResultId?: string;
+    NativeDivisionName?: string;
+    NativeRoundLabel?: string;
+    NativeRetired?: boolean;
+    NativeResultKind?: LeagueResultKind;
+    NativeResultFixtureId?: string;
   };
   Score?: {
     Score?: { Score1: number; Score2: number }[];
@@ -71,6 +80,49 @@ export async function fetchPlayerMatches(rankedinId?: string | null, options?: {
     throw new Error('The published match schedule could not be loaded.');
   }
   return result.matches;
+}
+
+export async function fetchPublicPlayerMatchLists(
+  localPlayerId: string, rankedinId?: string | null,
+  options?: { signal?: AbortSignal; onSavedMatches?: (matches: MatchLists) => void },
+): Promise<MatchLists> {
+  const signal = options?.signal;
+  if (signal?.aborted) return EMPTY;
+
+  const saved: { nativeMatches: PlayerMatch[]; archive: ArchivedPlayerHistory | null } = { nativeMatches: [], archive: null };
+  const showSavedMatches = () => {
+    const { nativeMatches, archive } = saved;
+    if (!signal?.aborted && (nativeMatches.length || archive?.matches.length)) {
+      options?.onSavedMatches?.({
+        upcoming: [], past: mergePast([...nativeMatches, ...(archive?.matches ?? [])], []), career: archive?.career,
+      });
+    }
+  };
+
+  const native = readPlayerCompletedMatches(supabase, localPlayerId, signal).then(receipt => {
+    saved.nativeMatches = receipt?.matches.map(playerCompletedMatchRow) ?? [];
+    showSavedMatches();
+  });
+  const provider = async () => {
+    if (rankedinId) {
+      saved.archive = await readArchivedPlayerHistory(supabase, localPlayerId, rankedinId, signal);
+      showSavedMatches();
+    }
+    if (signal?.aborted) return EMPTY;
+    return fetchPlayerMatches(rankedinId, saved.archive ? { includeHistory: false } : undefined);
+  };
+
+  const [localResult, providerResult] = await Promise.allSettled([native, provider()]);
+  if (signal?.aborted) return EMPTY;
+
+  const legacy = providerResult.status === 'fulfilled' ? providerResult.value : EMPTY;
+  const { nativeMatches, archive } = saved;
+  const past = mergePast([...nativeMatches, ...(archive?.matches ?? legacy.past)], []);
+  if (!past.length && !legacy.upcoming.length && !archive) {
+    if (localResult.status === 'rejected') throw localResult.reason;
+    if (providerResult.status === 'rejected') throw providerResult.reason;
+  }
+  return { upcoming: legacy.upcoming, past, career: archive?.career ?? legacy.career };
 }
 
 async function loadPlayerMatches(rankedinId: string, includeHistory: boolean): Promise<LoadedMatches> {

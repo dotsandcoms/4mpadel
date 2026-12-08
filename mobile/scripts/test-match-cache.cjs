@@ -3,17 +3,33 @@ const assert = require('node:assert/strict');
 const ts = require('typescript');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const source = ts.transpileModule(fs.readFileSync('src/lib/matches.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const compile = file => ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const source = compile('src/lib/matches.ts');
+function decoder(file) {
+ const module = { exports: {} };
+ vm.runInNewContext(compile(file), { module, exports: module.exports });
+ return module.exports;
+}
+const decoders = {
+ './player-match-archive': decoder('src/lib/player-match-archive.ts'),
+ './player-completed-matches': decoder('src/lib/player-completed-matches.ts'),
+};
 const old = { Info: { EventName: 'Pretoria Major', Date: '14/08/2026', Challenger: { Name: 'A' }, Challenged: { Name: 'B' } }, Score: { Score: [{ Score1: 2, Score2: 1 }], IsSummary: true } };
 function setup(row, live = {}) {
- const module = { exports: {} }; const calls = [];
+ const module = { exports: {} }; const calls = [], rpcCalls = [];
  const query = { select(){return this}, eq(){return this}, async maybeSingle(){return {data:row}} };
- vm.runInNewContext(source, { module, exports: module.exports, require: name => name.includes('supabase') ? {supabase:{from:()=>query}} : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
+ const supabase = { from: () => query, rpc: (name, args) => {
+  rpcCalls.push([name, args]);
+  return Promise.resolve(live.rpc?.(name, args) ?? { error: { code: 'PGRST202' } });
+ } };
+ vm.runInNewContext(source, { module, exports: module.exports,
+ require: name => decoders[name] || (name.includes('supabase') ? { supabase } : { LIVE_AFTER_MS: 0 }),
+ Date, URL, AbortController, setTimeout, clearTimeout,
  fetch: async (url, options) => { calls.push(url); if(live.fail)throw Error('offline');
  let data = url.includes('playerprofileinfo') ? (live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
  if(url.includes('GetPlayerMatches'))assert.equal(options.headers['x-anonymous-token'], 'test-token');
  return {ok:true,json:async()=>data}; } });
- return {api:module.exports,calls};
+ return {api:module.exports,calls,rpcCalls};
 }
 function cache(age, overrides={}) {const stamp=new Date(Date.now()-age).toISOString();return {past_matches:[old], upcoming_matches:[], past_matches_updated_at:stamp,upcoming_matches_updated_at:stamp,...overrides};}
 test('fresh complete cache verifies career totals without requesting matches',async()=>{const h=setup(cache(0));const result=await h.api.fetchPlayerMatches('R1');assert.equal(result.past.length,1);assert.equal(result.career.played,1);assert.equal(h.calls.length,1);});
@@ -86,6 +102,84 @@ test('participated event pagination follows TotalCount even when RankedIn return
  }});
  assert.equal((await h.api.fetchPlayerMatches('R1')).past.length,2);
  assert.deepEqual(h.calls.filter(url=>url.includes('ParticipatedEvents')).map(url=>new URL(url).searchParams.get('skip')),['0','1']);
+});
+
+const legacyId = 'R000123456';
+const exactPlayerId = '9007199254740993';
+const localMatch = {
+ id: '80000000-0000-4000-8000-000000000042', eventId: '42', eventName: '4M Open',
+ divisionName: 'Open', roundLabel: 'Final', playedAt: '2026-11-01T15:00:00+02:00',
+ teamOne: ['A', 'B'], teamTwo: ['C', 'D'], playerTeam: 2, winnerTeam: 1, retired: false,
+ sets: [[6, 3], [6, 4]], resultSummary: [2, 0],
+};
+const archiveReceipt = {
+ source: 'archive', coverage: 'complete-provider-feed', playerId: exactPlayerId, rankedinId: legacyId,
+ snapshotId: '90000000-0000-4000-8000-000000000042', updatedAt: '2026-11-02T10:30:00+02:00',
+ total: 1, matches: [{ ...old, ChallengeId: '170', Info: { ...old.Info, EventName: 'Saved Pretoria final' } }],
+ career: {played: 1, wins: 0, losses: 1},
+};
+
+test('public match lists use a string 4M ID and read local results without a provider profile', async () => {
+ const h = setup(null, { rpc: (name, args) => {
+  assert.equal(name, 'get_public_player_competition_results');
+  assert.equal(args.p_player_id, exactPlayerId);
+  return { data: { playerId: exactPlayerId, matches: [localMatch] } };
+ } });
+ const previews = [];
+ const result = await h.api.fetchPublicPlayerMatchLists(exactPlayerId, undefined, { onSavedMatches: rows => previews.push(rows) });
+ assert.equal(h.calls.length, 0);
+ assert.equal(result.career, undefined);
+ assert.equal(result.past[0].Info.NativeResultId, localMatch.id);
+ assert.equal(h.api.isMatchWinner(result.past[0]), false);
+ assert.equal(previews[0].past[0].Info.NativeResultId, localMatch.id);
+});
+
+test('verified historical archive takes precedence over provider history and retains career totals', async () => {
+ const cached = cache(360000, {upcoming_matches: []});
+ const h = setup(cached, {
+  profile: {Id: 123, Statistics: {CareerWinLossDoubles: '8-2'}},
+  upcoming: {Payload: [{ ...old, Info: {...old.Info, Date: '01/01/2099'} }]},
+  rpc: (name, args) => {
+   if (name === 'get_public_player_rankedin_match_history') {
+    assert.equal(args.p_player_id, exactPlayerId);
+    assert.equal(args.p_rankedin_id, legacyId);
+    return { data: archiveReceipt };
+   }
+   return {data: { playerId: exactPlayerId, matches: [localMatch] }};
+  },
+ });
+ const result = await h.api.fetchPublicPlayerMatchLists(exactPlayerId, legacyId);
+ assert.deepEqual(Array.from(result.past, row => row.Info.EventName), ['4M Open', 'Saved Pretoria final']);
+ assert.equal(result.upcoming.length, 1);
+ assert.deepEqual(result.career, archiveReceipt.career);
+ assert(h.calls.some(url => url.includes('takehistory=false')));
+ assert(!h.calls.some(url => url.includes('takehistory=true') || url.includes('ParticipatedEvents')));
+});
+
+test('incomplete archive falls back to existing provider history and career totals', async () => {
+ const h = setup(cache(360000), {
+  upcoming: {Payload: []}, past: {Payload: [old]},
+  rpc: (name) => name === 'get_public_player_rankedin_match_history'
+    ? { data: {...archiveReceipt, coverage: 'partial'} } : { error: { code: 'PGRST202' } },
+ });
+ const result = await h.api.fetchPublicPlayerMatchLists(exactPlayerId, legacyId);
+ assert.equal(result.past[0].Info.EventName, old.Info.EventName);
+ assert.equal(result.career.played, 1);
+ assert(h.calls.some(url => url.includes('takehistory=true')));
+ assert(h.rpcCalls.some(([name]) => name === 'get_public_player_completed_matches'));
+});
+
+test('aborted public profile requests discard late verified history', async () => {
+ const controller = new AbortController();
+ let respond;
+ const pending = new Promise(resolve => { respond = resolve; });
+ const h = setup(null, { rpc: () => pending });
+ const request = h.api.fetchPublicPlayerMatchLists(exactPlayerId, null, {
+  signal: controller.signal, onSavedMatches: () => assert.fail('An old profile received a late result.'),
+ });
+ controller.abort();
+ respond({ data: { playerId: exactPlayerId, matches: [localMatch] } });
+ assert.equal((await request).past.length, 0);
 });
 
 test('profile career totals use published records and exclude upcoming fixtures', async () => {
