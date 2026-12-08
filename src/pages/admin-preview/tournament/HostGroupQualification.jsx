@@ -14,7 +14,9 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
     const matches = data.matches.filter(match => match.draw_id === draw.id && match.stage === 'group');
     const entries = new Map(data.entries.filter(entry => entry.draw_id === draw.id).map(entry => [entry.id, entry]));
     const standings = data.standings.filter(standing => standing.draw_id === draw.id);
-    const groupIds = [...new Set([...entries.values()].map(entry => entry.group_id).filter(Boolean))].sort();
+    const groupSizes = new Map();
+    for (const entry of entries.values()) groupSizes.set(entry.group_id, (groupSizes.get(entry.group_id) || 0) + 1);
+    const groupIds = [...groupSizes.keys()].filter(Boolean).sort();
     const groupMatchIds = new Set(matches.map(match => match.id));
     const matchSets = data.sets.filter(set => groupMatchIds.has(set.match_id));
     const rules = draw.scoring_rules || {};
@@ -26,15 +28,21 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
     const hasPlacement = (Array.isArray(rules.plate_mode) ? rules.plate_mode.length > 0 : Boolean(rules.plate_mode && rules.plate_mode !== 'none'))
         || Boolean(rules.playoff_mode && rules.playoff_mode !== 'none');
     const bookingReview = data.groupPlacementReservations?.[draw.id];
-    const resolved = (matches.length > 0 || mode === 'all') && matches.every(match => RESOLVED_GROUP.includes(match.status)
-        && entries.get(match.entry_one_id)?.group_id === match.group_id && entries.get(match.entry_two_id)?.group_id === match.group_id
+    const expectedPairings = [...groupSizes.values()].reduce((total, size) => total + size * (size - 1) / 2, 0);
+    const distinctPairings = new Set(matches.map(match => JSON.stringify([match.entry_one_id, match.entry_two_id].sort())));
+    const completeGroups = groupIds.length > 0 && groupIds.length === Number(draw.group_count) && groupIds.length === groupSizes.size
+        && [...groupSizes.values()].every(size => size >= (mode === 'all' ? 1 : 2))
+        && matches.length === expectedPairings && distinctPairings.size === matches.length && groupMatchIds.size === matches.length
+        && matches.every(match => Boolean(match.group_id) && match.entry_one_id !== match.entry_two_id
+            && entries.get(match.entry_one_id)?.group_id === match.group_id && entries.get(match.entry_two_id)?.group_id === match.group_id);
+    const resolved = completeGroups && matches.every(match => RESOLVED_GROUP.includes(match.status)
         && [match.entry_one_id, match.entry_two_id].includes(match.winner_entry_id));
     const latestReview = JSON.stringify([
         draw.id, draw.updated_at,
         rules.qualification, rules.plate_mode, rules.playoff_mode, places, bookingReview?.token,
         matches.map(match => [match.id, match.updated_at, match.group_id, match.entry_one_id, match.entry_two_id, match.winner_entry_id, match.status, match.result_summary]),
         matchSets.map(set => [set.id, set.set_number, set.entry_one_games, set.entry_two_games, set.is_match_tiebreak]),
-        [...entries.values()].map(entry => [entry.id, entry.group_id, entry.seed_number]),
+        [...entries.values()].map(entry => [entry.id, entry.group_id, entry.seed_number, entry.team_name]),
         standings.map(standing => [standing.group_id, standing.entry_id, standing.position, standing.requires_manual_resolution]),
     ]);
     const planned = preview?.revision === latestReview ? preview : null;
@@ -56,9 +64,10 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
     const validRanking = automatic && automatic.advancing.length >= 2
         && (mode === 'all' || (Number.isInteger(places) && places > 0 && Number.isInteger(extras) && extras > 0
             && automatic.autoIds.length === extras));
-    const validFixed = !standings.some(standing => standing.requires_manual_resolution)
+    const validFixed = Number.isInteger(places) && places > 0 && groupIds.length * places >= 2
+        && !standings.some(standing => standing.requires_manual_resolution)
         && qualifiers.every(group => group.length === places);
-    const ready = resolved && groupIds.length === Number(draw.group_count) && (rankedMode ? validRanking : validFixed);
+    const ready = resolved && (rankedMode ? validRanking : validFixed);
     const changeOverride = next => {
         setOverride(next);
         setPreview(null);
@@ -71,7 +80,7 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
             setPreview({ revision: latestReview,
                 matches: rankedMode ? generateRankedElimination(ranked.advancing, draw) : generateElimination(data, draw),
                 rankedQualifiers: rankedMode ? ranked.advancing.map(entry => entry.id) : undefined,
-                bookingToken: hasPlacement ? bookingReview.token : undefined,
+                bookingToken: bookingReview?.token,
                 rankedOverride: changed ? {
                     candidate_ids: automatic.comparison.map(row => row.entry_id),
                     entry_ids: ranked.comparison.filter(row => row.qualified).map(row => row.entry_id),
@@ -86,7 +95,8 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
     return <section className="tm-panel tm-stack" aria-label="Elimination phase">
         <h3>{divisionName ? `${divisionName} · Elimination phase` : 'Elimination phase'}</h3>
         {unsupportedQualification ? <p className="muted">Check the saved qualification method before creating elimination.</p>
-            : !resolved ? <p className="muted">Finish all group matches to review their qualifiers.</p>
+            : !completeGroups ? <p className="tm-notice">Every pair in a group needs a saved match. Review the group fixtures before qualifying.</p>
+                : !resolved ? <p className="muted">Finish all group matches to review their qualifiers.</p>
                 : !ready ? <p className="muted">{rankedMode ? 'Check the saved qualification settings and refresh the group results.' : 'Resolve ties and refresh the final group standings to continue.'}</p>
                     : <>
                         <p className="muted">Review the qualifying teams and their bracket. Compatible reserved court times carry over.</p>

@@ -3,7 +3,7 @@ import { saveOrganisationDrawOperation } from '../nativeOrganisationDraw.js';
 import { canCompleteNativeDraw, nativeCompletionReview } from '../nativeDrawLifecycle.js';
 import { canEnableSilverPlate, prepareLinkedPlate } from '../nativeLinkedPlate.js';
 import { isSapaRankingDate, nativeSapaSeedCategory } from '../../../../mobile/src/lib/sapa-main-ranking-edition.ts';
-import { needsReviewedGroupQualification } from './utils/tournament/draws.js';
+import { canOpenGroupQualification, needsReviewedGroupQualification } from './utils/tournament/draws.js';
 import { tournamentWorkflow } from './utils/tournament/workflow.js';
 
 // Exact current MAIN tm_* contracts, isolated from the legacy admin.
@@ -343,25 +343,29 @@ return {
     saveDivision: (data, division, name, active) => tournamentRpc('save_division', { p_event: data.event.id, p_division: division, p_name: name, p_active: active }),
     qualify: async (data, draw, matches, rankedQualifiers, rankedOverride, groupBookingToken) => {
         const payload = { p_event: data.event.id, p_draw: draw.id, p_expected: draw.updated_at, p_matches: matches };
-        const reviewed = !hostEvent && needsReviewedGroupQualification(draw);
+        const currentToken = data.groupPlacementReservations?.[draw.id]?.token || undefined;
+        if ((groupBookingToken || undefined) !== currentToken) throw new Error('The reserved court times changed. Refresh the draw and review them again.');
+        const reviewed = !hostEvent && (needsReviewedGroupQualification(draw) || Boolean(groupBookingToken));
+        if ((hostEvent || reviewed) && (!canOpenGroupQualification(data, draw, Boolean(hostEvent))
+            || !data.draws.some(candidate => candidate.id === draw.id && candidate.division_id === draw.division_id
+                && String(candidate.event_id) === String(data.event.id) && candidate.updated_at === draw.updated_at)
+            || (hostEvent && (data.hostDrawPreparation !== true || data.organisationId !== hostEvent.organisationId)))) {
+            throw new Error('Open this draw in its authorised tournament workspace.');
+        }
         if (hostEvent || reviewed) {
             const groupMatches = new Map(data.matches.filter(m => m.draw_id === draw.id && m.stage === 'group').map(m => [m.id, m.updated_at]));
             payload.p_group_versions = Object.fromEntries(groupMatches);
             if (groupBookingToken) payload.p_group_booking_token = groupBookingToken;
             payload.p_group_sets = Object.fromEntries(data.sets.filter(set => groupMatches.has(set.match_id))
                 .map(set => [set.match_id + ':' + set.set_number, [set.entry_one_games, set.entry_two_games, set.is_match_tiebreak]]));
+            payload.p_group_results = Object.fromEntries(data.matches.filter(m => groupMatches.has(m.id)).map(m => [m.id,
+                [m.group_id, m.entry_one_id, m.entry_two_id, m.winner_entry_id, m.status, m.result_summary ?? null]]));
             if (rankedQualifiers) {
                 payload.p_ranked_qualifiers = rankedQualifiers;
                 if (rankedOverride) payload.p_ranked_override = rankedOverride;
-                payload.p_group_results = Object.fromEntries(data.matches.filter(m => groupMatches.has(m.id)).map(m => [m.id,
-                    [m.group_id, m.entry_one_id, m.entry_two_id, m.winner_entry_id, m.status, m.result_summary ?? null]]));
             }
         }
         if (reviewed) {
-            if (!data.capabilities.includes('draws') || !data.draws.some(candidate => candidate.id === draw.id
-                && candidate.division_id === draw.division_id && String(candidate.event_id) === String(data.event.id))) {
-                throw new Error('Open this draw in its authorised tournament workspace.');
-            }
             const { p_event, ...p_payload } = payload;
             const receipt = await tournamentRpc('qualify_reviewed', { p_event, p_payload });
             if (!isCurrent() || receipt?.organisationId !== null || String(receipt?.eventId) !== String(p_event)
@@ -370,7 +374,11 @@ return {
             }
             return receipt;
         }
-        return tournamentRpc('qualify', payload);
+        const receipt = await tournamentRpc('qualify', payload);
+        if (hostEvent && receipt?.divisionId !== draw.division_id) {
+            throw new Error('The host tournament response did not match the reviewed division.');
+        }
+        return receipt;
     },
     list: () => tournamentRpc('list_events'),
     load: eventId => tournamentRpc('snapshot', { p_event: eventId }),

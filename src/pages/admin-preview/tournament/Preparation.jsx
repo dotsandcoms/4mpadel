@@ -15,7 +15,7 @@ import { qualificationRuleLabels, qualificationRules, qualificationSize } from '
 import { placementRangeOptions, backDrawExplanation } from '../../../utils/drawBackplates.js';
 import { downloadDivisionList } from './utils/tournament/exports';
 import { FORMATS, PUBLISHED, tournamentWorkflow } from './utils/tournament/workflow';
-import { divisionEntries, generateDivisionDraw, moveDivisionPreviewMatch, swapDivisionPreviewPositions } from './utils/tournament/draws';
+import { canOpenGroupQualification, divisionEntries, generateDivisionDraw, moveDivisionPreviewMatch, swapDivisionPreviewPositions } from './utils/tournament/draws';
 import { listRankingCategories } from './utils/playerRankingSelection';
 import { registrationIssues } from './utils/drawPlayerReview';
 import { tournamentDivisionColors as divisionColorMap } from './utils/tournament/colors';
@@ -339,8 +339,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
         {workspace === 'draws' && (privateRotation || (hostRotation && data.event.is_visible && draw.status !== 'completed'))
             && <HostRotationSchedule {...{ data, draw, client, act, busy }} />}
         {workspace === 'draws' && hostRotation && <HostRotationResults {...{ data, draw, client, act, busy, saving, error }} />}
-        {workspace === 'draws' && canOpenDraws && draw?.format === 'group_knockout' && ['published', 'in_progress'].includes(draw.status)
-            && !matchRows.some(match => match.stage === 'knockout') && <HostGroupQualification {...{ data, draw, client, act, busy }} />}
+        {workspace === 'draws' && canOpenGroupQualification(data, draw) && <HostGroupQualification {...{ data, draw, client, act, busy }} />}
         {profile && <AdminPlayerProfileModal registration={profile} initialProfile={profiles.get(profile.email?.trim().toLowerCase())} eventId={data.event.id} eventRegistrations={data.registrations} onClose={() => setProfile(null)} />}
         {editing && <RegistrationDialog registration={editing} busy={busy} saving={saving} error={error} onClose={() => setEditing(null)} onSave={async payload => { const ok = await act(() => client.saveRegistration(data, division.id, editing, payload), 'Registration saved; player list needs reconfirmation'); if (ok) setEditing(null); return ok; }} />}
     </div>;

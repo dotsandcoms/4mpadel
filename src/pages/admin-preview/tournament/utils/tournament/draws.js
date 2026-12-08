@@ -154,6 +154,21 @@ export function needsReviewedGroupQualification(draw) {
         || Boolean(rules?.playoff_mode && rules.playoff_mode !== 'none');
 }
 
+export function canOpenGroupQualification(data, draw, host = data.hostDrawPreparation === true) {
+    if (!data.capabilities.includes('draws') || draw?.draw_kind !== 'main' || draw.format !== 'group_knockout'
+        || !['published', 'in_progress'].includes(draw.status) || String(draw.event_id) !== String(data.event.id)) return false;
+    const division = data.divisions.find(item => item.id === draw.division_id);
+    const event = data.event;
+    const status = String(event.event_status || '').toLowerCase();
+    if (!division || division.is_active === false || division.cancelled_at
+        || (division.event_id != null && String(division.event_id) !== String(event.id))
+        || event.is_manual === false || event.cancelled_at || ['cancelled', 'canceled', 'withdrawn', 'archived'].includes(status)) return false;
+    if (host && (event.is_visible !== true || ['draft', 'pending', 'private'].includes(status)
+        || (event.registration_access && event.registration_access !== 'public')
+        || (event.sanction_status && event.sanction_status !== 'approved'))) return false;
+    return !data.matches.some(match => match.draw_id === draw.id && match.stage === 'knockout');
+}
+
 export function generateRankedElimination(qualifiers, draw) {
     const draft = generateKnockoutDraft(qualifiers.map((e, i) => ({ ...e, seed_number: i + 1 })), { seedingMethod: 'manual', separateGroups: true, plateMode: draw.scoring_rules?.plate_mode || 'none', placementPlayoff: draw.scoring_rules?.playoff_mode || 'none' });
     const ids = new Map(draft.matches.map(m => [m.key, crypto.randomUUID()]));
