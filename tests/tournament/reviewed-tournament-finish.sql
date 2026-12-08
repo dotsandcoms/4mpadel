@@ -344,5 +344,9 @@ do $$ begin
 end $$;
 \ir reviewed-organiser-scoring.sql
 
+\if :{?direct_organiser_scoring_fixture}
+\i :direct_organiser_scoring_fixture
+\endif
+
 rollback;
 \echo Production-compatible scorer, finalisation, finish, and public points integration passed.
