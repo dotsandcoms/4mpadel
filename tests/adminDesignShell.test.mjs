@@ -714,6 +714,33 @@ test('the Bronze switch stays on when returning from an event in the same scope'
   assert.equal(await page.$eval(bronzeSwitch, input => input.checked), false);
 });
 
+test('Event Manager replaces the previous event on the first committed render of the return route', async t => {
+  const page = await open(t, '/admin-preview/events');
+  const bronzeSwitch = '.em-bronze-filter input';
+  await page.waitForSelector(bronzeSwitch);
+  await page.$eval(bronzeSwitch, input => input.click());
+  await clickText(page, '.em-table button', 'North open');
+  await route(page, '/admin-preview/event?event=101');
+  await heading(page, 'North open');
+
+  await page.evaluate(() => {
+    const marker = document.querySelector('[data-fixture-route]');
+    const observer = new MutationObserver(() => {
+      if (marker.textContent !== '/admin-preview/events') return;
+      observer.disconnect();
+      const screen = document.querySelector('.ap-screen');
+      window.fixtureFirstEventsRender = { heading: screen?.querySelector('h1, h2')?.textContent, content: screen?.textContent };
+    });
+    observer.observe(marker, { childList: true, characterData: true, subtree: true });
+    [...document.querySelectorAll('.ap-nav-destination')].find(button => button.textContent.trim() === 'Event manager').click();
+  });
+  await route(page, '/admin-preview/events');
+  const firstRender = await page.evaluate(() => window.fixtureFirstEventsRender);
+  assert.doesNotMatch(firstRender.heading || '', /North open/);
+  assert.match(firstRender.content || '', /Event manager|Loading Event Manager records/);
+  await page.waitForFunction(selector => document.querySelector(selector)?.checked === true, { polling: 50 }, bronzeSwitch);
+});
+
 function contrastRatio(text, background) {
   const luminance = color => {
     const channels = color.match(/[\d.]+/g).slice(0, 3).map(channel => Number(channel) / 255);

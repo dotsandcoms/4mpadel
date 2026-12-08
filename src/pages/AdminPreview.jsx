@@ -1219,7 +1219,12 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
       else data.reload();
     }} onNotifications={permissions?.role === 'super_admin' ? () => setShellDialog('notifications') : canOpen('help') ? () => go('help') : null}
       onCreate={canCreateEvents ? () => setShellDialog('create') : null} />
-      <main id="admin-preview-content" className="ap-main" tabIndex="-1"><ScreenReaderStatus>{RECORD_WORKSPACE_PAGES.includes(page) ? `${page === 'email' ? 'Email broadcast' : page} workspace` : data.loading ? 'Loading records' : `${data.events.length} events and ${data.registrations.length} registrations loaded`}</ScreenReaderStatus>{!RECORD_WORKSPACE_PAGES.includes(page) && data.error && !focusEventId && <div className="ap-data-notice"><AlertCircle size={16} /><span><b>Live data unavailable.</b> Live data could not be loaded: {data.error}</span></div>}<AnimatePresence mode="wait" initial={false}><Motion.div key={`${activeWorkspace}-${page}-${focusEventId || 'all'}`} className="ap-screen" initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }} transition={{ duration: reduceMotion ? .1 : .18 }}>{content}</Motion.div></AnimatePresence></main>
+      <main id="admin-preview-content" className="ap-main" tabIndex="-1">
+        <ScreenReaderStatus>{RECORD_WORKSPACE_PAGES.includes(page) ? `${page === 'email' ? 'Email broadcast' : page} workspace` : data.loading ? 'Loading records' : `${data.events.length} events and ${data.registrations.length} registrations loaded`}</ScreenReaderStatus>
+        {!RECORD_WORKSPACE_PAGES.includes(page) && data.error && !focusEventId && <div className="ap-data-notice"><AlertCircle size={16} /><span><b>Live data unavailable.</b> Live data could not be loaded: {data.error}</span></div>}
+        <Motion.div key={`${activeWorkspace}-${page}-${focusEventId || 'all'}`} className="ap-screen"
+          initial={reduceMotion ? false : { y: 8 }} animate={{ y: 0 }} transition={{ duration: .18 }}>{content}</Motion.div>
+      </main>
     </div>
     {shellDialog === 'notifications' && permissions?.role === 'super_admin' && <ReviewNotifications canOpen={canOpen} go={go} onClose={() => setShellDialog(null)} />}
     {shellDialog === 'create' && canCreateEvents && <CreateEventMenu onClose={() => setShellDialog(null)} onSelect={create => { setShellDialog(null); go('calendar', { create }); }} />}
