@@ -10,6 +10,8 @@ const sharedFrontendFiles = new Set([
   'mobile/src/lib/player-completed-matches.ts',
   'mobile/src/lib/player-match-archive.ts',
   'mobile/src/lib/player-participation-archive.ts',
+  'mobile/src/lib/native-player-ranking-results.ts',
+  'mobile/src/lib/sapa-main-ranking-edition.ts',
 ]);
 
 export function isWorkflowPath(path) {

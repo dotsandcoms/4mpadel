@@ -6,6 +6,11 @@ import { publicRankedinClasses, publicRankedinMatches, requiresRankedinPublicati
 import { SAPA_FALLBACK_RANKEDIN, fetchDefaultFederationRankedinConfig } from '../utils/federation';
 import { excludeProviderTournaments, keepCurrentProviderFixtures, providerParticipationTournamentId, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
 
+import {
+    nativeCircuitRankingCategory, readNativeCircuitRankingEdition, readPreferredSapaMainRankingEdition,
+    sapaMainRankingCategory, toSapaMainRankedinRows,
+} from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+
 // Rankedin API Base URL
 const API_BASE = 'https://api.rankedin.com/v1';
 
@@ -420,6 +425,40 @@ export const useRankedin = () => {
      * @param {number} take Number of players to fetch
      * @returns {Promise<Array>} Array of ranked players
      */
+    const getOrganisationRankingSnapshot = useCallback(async (rankingType, ageGroup, take = 10, rankingId = null, { signal } = {}) => {
+        const resolvedId = rankingId
+            ?? (await resolveRankedinOrgIds()).rankingsOrgId
+            ?? SAPA_FALLBACK_RANKEDIN.rankingsOrgId;
+        signal?.throwIfAborted();
+        const category = sapaMainRankingCategory(resolvedId, rankingType, ageGroup);
+        const circuit = nativeCircuitRankingCategory(resolvedId, rankingType, ageGroup);
+        const preferred = category ? await readPreferredSapaMainRankingEdition(supabase, category, take, signal) : null;
+        const authored = circuit ? await readNativeCircuitRankingEdition(supabase, circuit, take, signal)
+            : preferred?.source === 'native' ? preferred.edition : null;
+        signal?.throwIfAborted();
+        if (authored) return {
+            source: 'native',
+            edition: authored.edition,
+            ...(authored.revision === undefined ? {} : { category: authored.category, revision: authored.revision }),
+            rows: authored.rows.map(({ playerId, name, rank, points, change }) => ({
+                FourMPlayerId: playerId, Name: name, Standing: rank, StandingDiff: change,
+                ParticipantPoints: { Points: points },
+            })),
+        };
+        if (preferred?.source === 'saved') {
+            return { source: 'saved', edition: preferred.edition.edition, rows: toSapaMainRankedinRows(preferred.edition) };
+        }
+
+        signal?.throwIfAborted();
+        const providerTake = category || circuit ? Math.min(take, 1000) : take;
+        const data = await fetchWithCache(
+            `${API_BASE}/Ranking/GetRankingsAsync?rankingId=${resolvedId}&rankingType=${rankingType}&ageGroup=${ageGroup}&weekFromNow=0&language=en&skip=0&take=${providerTake}`,
+            { signal },
+        );
+        signal?.throwIfAborted();
+        return { source: 'provider', edition: null, rows: data.Payload || [] };
+    }, []);
+
     const getOrganisationRankings = useCallback(async (rankingType, ageGroup, take = 10, rankingId = null) => {
         setLoading(true);
         setError(null);
@@ -957,6 +996,7 @@ export const useRankedin = () => {
         getTournamentInfo,
         getTournamentStandings,
         getOrganisationRankings,
+        getOrganisationRankingSnapshot,
         getPlayerProfile,
         getPlayerEventsAsync,
         getTournamentWinners,

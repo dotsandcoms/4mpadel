@@ -35,6 +35,8 @@ mobile/src/lib/*
 !mobile/src/lib/player-completed-matches.ts
 !mobile/src/lib/player-match-archive.ts
 !mobile/src/lib/player-participation-archive.ts
+!mobile/src/lib/native-player-ranking-results.ts
+!mobile/src/lib/sapa-main-ranking-edition.ts
 !mobile/supabase/
 mobile/supabase/*
 !mobile/supabase/functions/
