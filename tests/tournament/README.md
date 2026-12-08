@@ -27,3 +27,14 @@ Assertions exercise:
 - full group results, SQL standings, qualifier creation and preserved elimination bookings.
 
 Generated synthetic SQL is ignored by Git and can be regenerated. No user data or secrets are included. Hosted RLS, triggers and broader legacy access must also be tested in a development Supabase environment before release.
+
+## Reviewed tournament completion
+
+Use an empty `fourm_prod_finish_fixture` database on a disposable local PostgreSQL instance over its Unix socket. The test reconstructs the current staff snapshot and public points reader from tracked migrations, uses fictional actors and draws, and rolls back the entire fixture.
+
+```sh
+createdb -h /private/tmp -p 55439 -U postgres fourm_prod_finish_fixture
+psql -X -q -h /private/tmp -p 55439 -U postgres -d fourm_prod_finish_fixture -f tests/tournament/reviewed-tournament-finish.sql
+```
+
+The fixture covers organiser scorer grants, exact organisation and session access, stale score reviews, retries, historical points compatibility and same-day public points after a reviewed finish.
