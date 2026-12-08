@@ -170,6 +170,10 @@ export const supabase = {
         }
         if(name==='license_sales_overview') return {data:{series:[],total_sold:1,new_full:1,license_years:[{license_year:2026,total_sold:1,new_full:1,ends_on:'2026-12-31',purchase_years:[]}]}};
         if(name==='manage_license'){
+            if (args.p_action==='list' && fb.mode==='licences-register-summary') {
+                if (!args.p_input.year) return {data:{rows:[],total:0,counts:{active:0,expired:0,revoked:0},reviews:[]}};
+                return {data:{rows:[licence],total:1317,counts:{active:513,upcoming:0,expired:698,revoked:106},reviews:[]}};
+            }
             if (args.p_action==='list' && fb.mode==='licences-register-pages') {
                 const {page,page_size,search} = args.p_input;
                 const offset=page*page_size;
@@ -1314,6 +1318,41 @@ test('a platform organisation-picker refresh preserves the selected event and pa
         await page.waitForSelector(payoutAmountInput);
         assert.equal(await page.$eval(payoutAmountInput,input=>input.value),'105.75');
         assert.equal(await page.$eval(payoutConfirmation,input=>input.checked),false);
+    });
+});
+
+test('licence register summary keeps all five figures readable at desktop and phone widths', async () => {
+    const summary = '[aria-label="Licence register summary"]';
+    await withPage('licences-register-summary', platform, 'all', async page => {
+        await page.addStyleTag({ path:'src/pages/AdminPreview.css' });
+        await page.addStyleTag({ path:'src/pages/admin-preview/LicensesWorkspace.css' });
+        await page.setViewport({ width:1280, height:900 });
+        await page.waitForFunction(selector => document.querySelector(selector+' dd')?.textContent === '1317', {}, summary);
+        const layout = () => page.$$eval(summary+' dl > div', cards => cards.map(card => {
+            const { width, top, left, right } = card.getBoundingClientRect();
+            return { width, top, left, right, label:card.querySelector('dt').textContent,
+                value:card.querySelector('dd').textContent, surface:getComputedStyle(card).backgroundColor,
+                fits:card.scrollWidth === card.clientWidth, interactive:Boolean(card.querySelector('button,a')) };
+        }));
+        const desktop = await layout();
+        assert.deepEqual(desktop.map(({label}) => label), [desktop[0].label,'Active','Upcoming','Expired','Revoked']);
+        assert.match(desktop[0].label, /^\d{4} licences$/);
+        assert.deepEqual(desktop.map(({value}) => value), ['1317','513','0','698','106']);
+        assert.equal(new Set(desktop.map(({top}) => top)).size, 1);
+        assert.equal(new Set(desktop.map(({surface}) => surface)).size, 5);
+        assert.ok(desktop[0].width > desktop[1].width && desktop.every(card => card.fits && !card.interactive));
+
+        await page.setViewport({ width:390, height:844 });
+        const phone = await layout();
+        assert.ok(phone[0].width > 2 * phone[1].width);
+        assert.equal(new Set(phone.map(({top}) => top)).size, 3);
+        assert.ok(phone.every(card => card.fits && card.left >= 0 && card.right <= 390));
+
+        await gatewayDropdown(page, 'Year', 'All years');
+        await page.waitForFunction(selector => document.querySelector(selector+' dd')?.textContent === '0', {}, summary);
+        const filtered = await layout();
+        assert.equal(filtered[0].label, 'All years licences');
+        assert.deepEqual(filtered.map(({value}) => value), ['0','0','—','0','0']);
     });
 });
 

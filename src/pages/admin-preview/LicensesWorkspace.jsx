@@ -13,6 +13,20 @@ import './LicensesWorkspace.css';
 function Field({label,children}){return <label className="lw-field"><span>{label}</span>{children}</label>;}
 function Select({label,value,onChange,options}){return <Field label={label}><SearchableDropdown value={value} onChange={e=>onChange(e.target.value)}>{options.map(([id,title])=><option key={id} value={id}>{title}</option>)}</SearchableDropdown></Field>;}
 function Table({headers,children,label}){return <div className="lw-scroll"><table aria-label={label}><thead><tr>{headers.map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;}
+
+function LicenceRegisterSummary({ year, result }) {
+  return <section className="lw-register-summary" aria-label="Licence register summary">
+    <dl className="lw-register-counts">
+      <div className="lw-count-total"><dt>{year || 'All years'} licences</dt><dd>{result?.total ?? '—'}</dd></div>
+      {[
+        ['active', 'Active'], ['upcoming', 'Upcoming'], ['expired', 'Expired'], ['revoked', 'Revoked'],
+      ].map(([status, label]) => <div className={`lw-count-${status}`} key={status}>
+        <dt>{label}</dt><dd>{result?.counts?.[status] ?? '—'}</dd>
+      </div>)}
+    </dl>
+  </section>;
+}
+
 function RegisterPageButtons({ page, pageSize, total, loading, onPage }) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const visible = [...new Set([0, page - 1, page, page + 1, pages - 1])]
@@ -246,7 +260,8 @@ function LicenseWorkspaceContent({session,permissions,scopeId='all',client=supab
       : playerId ? <PlayerLicenceDetails key={`${playerId}:${refreshRevision}:${retry}`} playerId={playerId} read={read} options={options} onBack={closePlayer} onConfirm={saveReview}/>
       : <>
     <nav className="lw-tabs" aria-label="Licence management">{[['overview','Overview'],['register','Register'],['sapa','SAPA reconciliation'],['sales','Temporary sales history'],['settings','Sales and prices']].map(([id,label])=><button key={id} aria-current={tab===id?'page':undefined} onClick={()=>setTab(id)}>{label}</button>)}</nav>
-    {tab==='sapa'?<div className="license-workspace lw-sapa"><SapaLicenseReconciliation rpc={sapaRpc}/></div>:tab==='overview'?<LicenceSalesOverview key={retry} read={read} years={salesYears} year={salesYear} onYearChange={setSalesYear} onRegister={applyCohort} onTemporary={()=>setTab('sales')} download={download}/>:tab==='settings'?<Settings key={`${context}-${refreshRevision}-${retry}`} options={options} onConfirm={saveReview}/>:tab==='sales'?<Sales read={read}/>:<><div className="lw-counts"><div><small>{filters.year||'All years'} licences</small><strong>{result?.total??'—'}</strong></div>{['active','upcoming','expired','revoked'].map(s=><div key={s}><small>{s}</small><strong>{result?.counts?.[s]??'—'}</strong></div>)}</div>
+    {tab==='sapa'?<div className="license-workspace lw-sapa"><SapaLicenseReconciliation rpc={sapaRpc}/></div>:tab==='overview'?<LicenceSalesOverview key={retry} read={read} years={salesYears} year={salesYear} onYearChange={setSalesYear} onRegister={applyCohort} onTemporary={()=>setTab('sales')} download={download}/>:tab==='settings'?<Settings key={`${context}-${refreshRevision}-${retry}`} options={options} onConfirm={saveReview}/>:tab==='sales'?<Sales read={read}/>:<>
+    <LicenceRegisterSummary year={filters.year} result={result}/>
     <div className="lw-sales-cards" aria-label="Current licence breakdown">{[
       ['total','Current licences',''],['full','Full licences','full'],['temporary','Temporary licences','temporary'],['renewals','Renewed Full','renewal'],
     ].map(([key,label,type])=><button type="button" key={key} className="ap-secondary" onClick={()=>applyCohort({ type, status:'current' })}><span>{label}</span><strong>{result?.current_counts?.[key]??'—'}</strong></button>)}</div>
