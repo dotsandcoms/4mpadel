@@ -263,6 +263,13 @@ export function createRehearsalClient(snapshot, onSave = () => {}) {
     }
 
     const rpc = async (name, args = {}) => {
+        if (name === 'native_draw_manager_entries') {
+            const draw = rows('draws').find(row => row.id === args.p_draw && row.event_id === args.p_event);
+            if (!draw || args.p_event !== initial.event.id) return { data: null, error: { code: '42501', message: 'Invalid rehearsal draw.' } };
+            const entries = rows('draw_entries').filter(row => row.draw_id === draw.id)
+                .sort((a, b) => (a.seed_number ?? Infinity) - (b.seed_number ?? Infinity) || a.id.localeCompare(b.id));
+            return { data: copy(entries), error: null };
+        }
         const before = copy(tables);
         try {
             let data = null;

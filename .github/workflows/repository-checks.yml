@@ -231,6 +231,8 @@ jobs:
           PGHOST=127.0.0.1 PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -d fourm_rehearsal_event_group_qualification_test -f tests/tournament/rehearsal-event-group-qualification.sql
           createdb fourm_rehearsal_event_awards_test
           PGHOST=127.0.0.1 PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -d fourm_rehearsal_event_awards_test -f tests/tournament/rehearsal-event-awards.sql
+          createdb fourm_rehearsal_event_public_readback_test
+          PGHOST=127.0.0.1 PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -d fourm_rehearsal_event_public_readback_test -f tests/tournament/rehearsal-event-public-readback.sql
           createdb fourm_reviewed_match_schedule_test
           psql -X -q -d fourm_reviewed_match_schedule_test -f tests/tournament/reviewed-match-schedule.sql
           createdb fourm_native_ranking_award_planner_test

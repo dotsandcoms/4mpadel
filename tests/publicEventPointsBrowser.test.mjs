@@ -25,11 +25,16 @@ test('public Results show exact-event published awards alongside recorded result
                 bracket_position: 1, status: 'completed', entry_one_id: 'first', entry_two_id: 'second',
                 winner_entry_id: 'first', loser_entry_id: 'second', result_summary: [2, 0] }];
             window.awardCalls = [];
+            window.entryColumns = [];
             window.publicFixtureClient = {
                 from(table) {
                     const rows = { draws: [draw], draw_entries: entries, draw_matches: matches }[table] ?? [];
                     const query = {
-                        select: () => query, eq: () => query, in: () => query, order: () => query, range: () => query,
+                        select(columns) {
+                            if (table === 'draw_entries') window.entryColumns.push(columns);
+                            return query;
+                        },
+                        eq: () => query, in: () => query, order: () => query, range: () => query,
                         then: (resolve, reject) => Promise.resolve({ data: rows }).then(resolve, reject),
                     };
                     return query;
@@ -85,6 +90,9 @@ test('public Results show exact-event published awards alongside recorded result
         ] },
     }, async page => {
         assert.deepEqual(await calls(page), []);
+        assert.deepEqual(await page.evaluate(() => window.entryColumns), [
+            'id,draw_id,player_one_id,player_two_id,player_one_name,player_two_name,team_name,seed_number',
+        ]);
         assert.match(await page.$eval('.pt-final-table', node => node.textContent), /configured scale per player.*650/);
         assert.equal(await page.$eval('.pt-standings a', link => link.href), 'https://example.invalid/historical');
         await expand(page);

@@ -4,6 +4,7 @@ import { loadCalendar } from '../src/pages/admin-preview/calendarData.js';
 import { eventManagerListed } from '../src/pages/admin-preview/eventManagerData.js';
 import { saveEventReplacement } from '../src/pages/admin-preview/saveEventReplacement.js';
 import { currentGroupQualification, latestUndoableGroupEdit, prepareGroupElimination, previewNativeGroupEdit } from '../src/pages/admin-preview/nativeGroupDraw.js';
+import { readNativeDrawManagerEntries } from '../src/pages/admin-preview/nativeDrawManagerEntries.js';
 import { registrationCsv } from '../src/pages/admin-preview/registrationExports.js';
 import { divisionEntries, generateDivisionDraw } from '../src/pages/admin-preview/tournament/utils/tournament/draws.js';
 import { buildDivisionListPdf } from '../src/pages/admin-preview/tournament/utils/tournament/exports.js';
@@ -107,6 +108,34 @@ function groupSnapshot(status = 'pending') {
         groups, matches, entries: groups.flatMap(group => group.entries), audit: [], matchSets: [],
     };
 }
+
+test('staff draw-entry reads retain frozen details only through the selected draw RPC', async () => {
+    const entries = [{ id: 'entry-a', draw_id: 'draw-1', snapshot: { clubs: ['Fixture club'] } }];
+    const queries = [];
+    const client = { rpc(name, args) {
+        return { async range(start, end) {
+            queries.push({ name, args, start });
+            return { data: entries.slice(start, end + 1) };
+        } };
+    } };
+    assert.deepEqual(await readNativeDrawManagerEntries(client, 11, 'draw-1'), entries);
+    assert.deepEqual(queries, [0, 1].map(start => ({
+        name: 'native_draw_manager_entries', args: { p_event: 11, p_draw: 'draw-1' }, start,
+    })));
+    entries[0].draw_id = 'draw-2';
+    await assert.rejects(readNativeDrawManagerEntries(client, 11, 'draw-1'), /did not match this draw/);
+});
+
+test('staff draw-entry reads use legacy data only when the scoped RPC is absent', async () => {
+    const entry = { id: 'entry-a', draw_id: 'draw-1', snapshot: { registration_email: 'fixture@example.test' } };
+    const { client, queries } = readFixture({ draw_entries: [entry, { ...entry, draw_id: 'other-draw' }] });
+    client.rpc = async () => ({ error: { code: '42501' } });
+    await assert.rejects(readNativeDrawManagerEntries(client, 11, 'draw-1'), { code: '42501' });
+    assert.deepEqual(queries, []);
+    client.rpc = async () => ({ error: { code: 'PGRST202' } });
+    assert.deepEqual(await readNativeDrawManagerEntries(client, 11, 'draw-1'), [entry]);
+    assert.deepEqual(queries[0], { table: 'draw_entries', filters: [['draw_id', 'draw-1']] });
+});
 
 test('group edits carry expected draw and fixture revisions and lock after scores have been entered', () => {
     const data = groupSnapshot();

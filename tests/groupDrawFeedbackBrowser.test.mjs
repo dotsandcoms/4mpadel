@@ -55,6 +55,7 @@ const opening = generateKnockoutDraft(teams('ko')).matches;
 const mockDb = `
 const tables = ${JSON.stringify(tables)};
 window.calls = [];
+window.entryReads = [];
 export const supabase = {
     auth: { getUser: async () => ({ data: { user: { id: 'director', email: 'director@example.test' } } }) },
     from(name) {
@@ -76,6 +77,12 @@ export const supabase = {
         return query;
     },
     async rpc(name, args) {
+        if (name === 'native_draw_manager_entries') {
+            window.entryReads.push(args);
+            const draw = tables.draws.find(row => row.id === args.p_draw && row.event_id === args.p_event);
+            if (!draw) return { error: { code: '42501', message: 'Draw outside manager scope' } };
+            return { data: tables.draw_entries.filter(entry => entry.draw_id === draw.id) };
+        }
         window.calls.push({ name, args });
         if (name === 'native_apply_group_edit') {
             const { p_draw, p_source, p_target, p_two_groups, p_fixtures, p_undo } = args;
@@ -163,6 +170,7 @@ test('admin Draw workspace handles reciprocal teams, accessible swaps, saved und
         await clickButton(page, 'Draw', 'nav[aria-label="Draw workflow"] button');
         const source = '[aria-label="Swap Player 1 / Partner 1 in Group A"]';
         await page.waitForSelector(source);
+        assert.deepEqual(await page.evaluate(() => window.entryReads), [{ p_event: 101, p_draw: 'groups' }]);
         await page.click(source);
         const search = 'dialog[open] input[role="combobox"]';
         await page.waitForSelector(search);

@@ -15,11 +15,11 @@ import { planningSlotLabel } from '../utils/drawPlanning';
 import '../components/tournament/public-tournament.css';
 
 const emptyData = { ids: '', entries: [], matches: [], sets: [], groups: [], standings: [], profiles: [] };
-async function publicRows(table, column, ids) {
+async function publicRows(table, column, ids, select = '*') {
     const rows = [];
     if (!ids.length) return rows;
     for (let offset = 0; ; offset += 1000) {
-        const { data, error } = await supabase.from(table).select('*').in(column, ids).order('id').range(offset, offset + 999);
+        const { data, error } = await supabase.from(table).select(select).in(column, ids).order('id').range(offset, offset + 999);
         if (error) throw error;
         rows.push(...(data || []));
         if (!data || data.length < 1000) return rows;
@@ -87,7 +87,8 @@ export default function NativeTournamentDraw({ event, preview = false, defaultTa
                 // Read only the draw IDs approved for this public/preview page.
                 const ids = drawIds.split(',');
                 const [entries, matches, groups, standings] = await Promise.all([
-                    publicRows('draw_entries', 'draw_id', ids), publicRows('draw_matches', 'draw_id', ids),
+                    publicRows('draw_entries', 'draw_id', ids, 'id,draw_id,player_one_id,player_two_id,player_one_name,player_two_name,team_name,seed_number'),
+                    publicRows('draw_matches', 'draw_id', ids),
                     publicRows('draw_groups', 'draw_id', ids), publicRows('draw_standings', 'draw_id', ids),
                 ]);
                 const playerIds = [...new Set(entries.flatMap(entry => [entry.player_one_id, entry.player_two_id]).filter(Boolean))];

@@ -59,6 +59,14 @@ The disposable test verifies all 21 Court bookings and results readiness checks.
 
 The fictional Nationals rehearsal verifies all 10 Seeding and awards readiness checks. It reviews native seeding for all four divisions, records 113 scores against their published court bookings, and finalises each division. The award review requires an explicit decision for the 15 early exits. After a score correction it rejects a stale review, then confirms 94 exact awards and publishes 94 ranked players and their breakdowns. The fixture also checks the 94-row points sheet by installing its separate readback definition in the disposable database. Hosted points-sheet and fixture visibility have their own release steps. [Disposable seeding and awards fixture](../tests/tournament/rehearsal-event-awards.sql)
 
+## Staging public tournament readback
+
+[Public tournament readback](../scripts/tournament-rehearsal/10-public-tournament-readback.sql) follows native seeding and awards. It applies exact Calendar and division visibility to native draws, fixtures, standings and notices. Both completed-match APIs keep their installed client signatures. The upcoming reader shows a managed match's published court and start time while a newer timetable is still private. The public points sheet uses the current results fingerprint and preserves the award label recorded when points were confirmed.
+
+Public draw-entry queries can read the display columns. The registration snapshot is available through a separate event-scoped reader for authorised draw staff. Release the compatible web queries before changing those database grants. The tournament-only package stops if a league-aware upcoming reader is already installed, protecting its existing response.
+
+The public draw still carries the Americano rotation object for website and installed-app compatibility. Some saved rotations include frozen contact fields in that object. The hosted rollout also needs to move those fields behind the staff boundary and preserve the existing timetable, draw-review and finalisation fingerprints during that change. The isolated Nationals fixture checks all 113 bookings and results, historic visibility, exact player sides, the 94-row points sheet, and stamped cancellation. It passes 16 of 19 Player readback checks. Team League pools, the Team League reader and combined competition results are the three remaining contracts. [Disposable public tournament fixture](../tests/tournament/rehearsal-event-public-readback.sql)
+
 ## 5. Ranking, seeding and awards
 
 Start after the scoped active-account helpers, Tournament Manager finalisation and result-fingerprint contracts are in place. Verify the canonical player public view and the ranking ledger, including award reversals and frozen configuration snapshots. Keep the installed [division seeding-source column](../supabase/migrations/20260903105500_division_seeding_ranking_source.sql) when it matches this contract.

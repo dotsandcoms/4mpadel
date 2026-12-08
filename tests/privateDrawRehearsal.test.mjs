@@ -39,6 +39,8 @@ test('full knockout scoring, progression and points remain local and survive reo
     assert.equal((await client.from('player_ranking_points').insert({ event_id: 523, player_id: 5, points: 100 })).error, null);
     assert.deepEqual(source, original, 'live source object must not be mutated');
     const reopened = createRehearsalClient(saved);
+    assert.equal((await reopened.rpc('native_draw_manager_entries', { p_event: 523, p_draw: draw.id })).data.length, entries.length);
+    assert.equal((await reopened.rpc('native_draw_manager_entries', { p_event: 999, p_draw: draw.id })).error.code, '42501');
     assert.equal((await reopened.from('draw_matches').select().eq('id', final.id).single()).data.winner_entry_id, entries[2].id);
     assert.equal((await reopened.from('player_ranking_points').select()).data.length, 1);
     assert.equal((await reopened.from('players').select().eq('id', 5).single()).data.points, original.players[4].points);

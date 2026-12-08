@@ -1,4 +1,5 @@
 import { readAll } from './playersData.js';
+import { readNativeDrawManagerEntries } from './nativeDrawManagerEntries.js';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
 import { drawTeamKey, editGroupTeams, groupSwapWarnings, hasGroupPlayStarted } from '../../utils/drawGroupEditing.js';
 import { qualificationRules, rankGroupQualifiers } from '../../utils/drawQualification.js';
@@ -22,7 +23,7 @@ export async function loadNativeGroupDraw({ client, event, division, drawId, exp
   if (error || !draw || !groupFormats.has(draw.format)) throw new Error('This group draw is no longer available.');
   const from = (table, columns, order) => readAll(() => client.from(table).select(columns).eq('draw_id', draw.id).order(order).order('id'), signal);
   const [entries, matchRows, groupRows, audit] = await Promise.all([
-    from('draw_entries', '*', 'seed_number'),
+    readNativeDrawManagerEntries(client, event.id, draw.id, signal),
     from('draw_matches', '*', 'round_number'),
     from('draw_groups', '*', 'display_order'),
     from('native_draw_edit_audit', 'id,action,undo_of,details,created_at,generation', 'created_at'),

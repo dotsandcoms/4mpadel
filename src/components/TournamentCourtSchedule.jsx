@@ -11,10 +11,10 @@ export default function TournamentCourtSchedule({draws, refreshTick, drawUrl}) {
     const ids=draws.map(d=>d.id).sort().join(',');
     useEffect(()=>{
         let active=true;
-        async function readAll(table) {
+        async function readAll(table, columns = '*') {
             const rows=[];
             for(let start=0;;start+=1000){
-                const {data,error}=await supabase.from(table).select('*').in('draw_id',ids.split(',')).order('id').range(start,start+999);
+                const {data,error}=await supabase.from(table).select(columns).in('draw_id',ids.split(',')).order('id').range(start,start+999);
                 if(error) throw error;
                 rows.push(...(data||[]));
                 if(!data||data.length<1000) return rows;
@@ -22,7 +22,7 @@ export default function TournamentCourtSchedule({draws, refreshTick, drawUrl}) {
         }
         setLoading(true);setError('');
         if(!ids){setData({matches:[],entries:[]});setLoading(false);return;}
-        Promise.all([readAll('draw_matches'),readAll('draw_entries')]).then(([matches,entries])=>{if(active)setData({matches,entries});}).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});
+        Promise.all([readAll('draw_matches'),readAll('draw_entries', 'id,team_name')]).then(([matches,entries])=>{if(active)setData({matches,entries});}).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});
         return ()=>{active=false;};
     },[ids,refreshTick]);
     const divisions=[...new Map(draws.map(d=>[d.division_id,{id:d.division_id,name:d.tournament_divisions?.name||'Division'}])).values()];

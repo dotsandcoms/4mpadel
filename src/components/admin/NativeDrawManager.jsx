@@ -30,6 +30,7 @@ import { matchScoreText, pricePlacement, buildRankingAwardRows } from '../../uti
 import DrawSchedulingBoard from './DrawSchedulingBoard';
 import AmericanoDraw from './AmericanoDraw';
 import DrawWorkspaceHeader from './DrawWorkspaceHeader';
+import { readNativeDrawManagerEntries } from '../../pages/admin-preview/nativeDrawManagerEntries.js';
 
 const isEligible = (registration) => (
     String(registration?.status || '').toLowerCase() !== 'withdrawn'
@@ -476,6 +477,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                 const { data: divisionDraws, error: drawError } = await supabase
                     .from('draws')
                     .select('id, draw_kind, status, format, group_count, advancers_per_group, generated_at, updated_at, scoring_rules, public_announcement, announcement_updated_at')
+                    .eq('event_id', event.id)
                     .eq('division_id', divisionId)
                     .order('created_at');
                 if (drawError) throw drawError;
@@ -490,14 +492,13 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                     if (active) { setShowFormatChoices(false); setSavedDraw(draw); setDrawFormat(draw.scoring_rules?.americano?.variant==='team'?'team_americano':'americano'); setDraft(null); }
                     return;
                 }
-                const [{ data: savedEntries, error: entriesError }, { data: savedMatches, error: matchesError }, { data: groups, error: groupsError }, { data: savedStandings, error: standingsError }, audit] = await Promise.all([
-                    supabase.from('draw_entries').select('*').eq('draw_id', draw.id).order('seed_number'),
+                const [savedEntries, { data: savedMatches, error: matchesError }, { data: groups, error: groupsError }, { data: savedStandings, error: standingsError }, audit] = await Promise.all([
+                    readNativeDrawManagerEntries(supabase, event.id, draw.id),
                     supabase.from('draw_matches').select('*').eq('draw_id', draw.id).order('round_number').order('bracket_position'),
                     supabase.from('draw_groups').select('*').eq('draw_id', draw.id).order('display_order'),
                     supabase.from('draw_standings').select('*').eq('draw_id', draw.id).order('group_id').order('position'),
                     isGroupDraw ? supabase.from('native_draw_edit_audit').select('*').eq('draw_id', draw.id).order('created_at', { ascending: false }).order('id', { ascending: false }) : { data: [] },
                 ]);
-                if (entriesError) throw entriesError;
                 if (matchesError) throw matchesError;
                 if (groupsError || standingsError) throw groupsError || standingsError;
                 if (audit.error && audit.error.code !== 'PGRST205') throw audit.error;
@@ -557,7 +558,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
         };
         loadSavedDraft();
         return () => { active = false; };
-    }, [divisionId, activeDrawKind, drawReloadKey]);
+    }, [event.id, divisionId, activeDrawKind, drawReloadKey]);
 
     const previewDraft = () => {
         if (!reviewValid) { toast.error('Confirm players and seedings in step 1 first.'); setWorkspace('players'); return; }

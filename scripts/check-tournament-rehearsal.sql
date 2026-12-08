@@ -77,7 +77,7 @@ with phases(step, phase) as (
     (4, 'function', 'public.confirm_admin_native_sapa_ranking_edition(text,date,uuid,boolean)', 'staff'),
     (5, 'public_read', 'public.draws', null),
     (5, 'public_read', 'public.draw_groups', null),
-    (5, 'public_read', 'public.draw_entries', null),
+    (5, 'public_draw_entry_read', 'public.draw_entries', null),
     (5, 'public_read', 'public.draw_matches', null),
     (5, 'public_read', 'public.draw_match_sets', null),
     (5, 'public_read', 'public.draw_standings', null),
@@ -139,6 +139,22 @@ with phases(step, phase) as (
           or has_table_privilege(anon_role, relation, 'SELECT') is distinct from true
           or has_table_privilege(authenticated_role, relation, 'SELECT') is distinct from true
         ) then 'unexpected_public_read_access'
+      when kind = 'public_draw_entry_read' and (
+          c.relrowsecurity is distinct from true
+          or exists (
+            select from unnest(array['id','draw_id','source_registration_id','player_one_id','player_two_id','team_name',
+              'player_one_name','player_two_name','seed_number','seeding_value','group_id','status','created_at','snapshot']) field(name)
+            left join pg_attribute entry_column on entry_column.attrelid=o.relation and entry_column.attname=field.name
+              and entry_column.attnum>0 and not entry_column.attisdropped
+            cross join (values (o.anon_role),(o.authenticated_role)) reader(role_id)
+            where entry_column.attnum is null
+              or has_column_privilege(reader.role_id,o.relation,entry_column.attnum,'SELECT') is distinct from (field.name<>'snapshot')
+          )
+          or has_function_privilege(authenticated_role,to_regprocedure('public.native_draw_manager_entries(bigint,uuid)'),'EXECUTE')
+            is distinct from true
+          or has_function_privilege(anon_role,to_regprocedure('public.native_draw_manager_entries(bigint,uuid)'),'EXECUTE')
+            is distinct from false
+        ) then 'unexpected_draw_entry_projection'
       when kind in ('draw_visibility', 'announcement_visibility') and not exists (
           select from pg_policy p where p.polrelid = o.relation and p.polname = o.expected and p.polcmd = 'r'
             and p.polroles @> array[o.anon_role, o.authenticated_role]
@@ -155,7 +171,7 @@ with phases(step, phase) as (
       else 'present'
     end as status
   from objects o
-  left join pg_class c on c.oid = o.relation and o.kind = 'public_read'
+  left join pg_class c on c.oid = o.relation and o.kind in ('public_read','public_draw_entry_read')
   left join pg_attribute a on o.kind = 'column' and a.attrelid = o.relation
     and a.attname = split_part(o.interface, '.', 3) and a.attnum > 0 and not a.attisdropped
 )
