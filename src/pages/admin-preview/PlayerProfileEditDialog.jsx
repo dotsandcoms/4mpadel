@@ -1,5 +1,6 @@
 import SearchableDropdown from "../../components/SearchableDropdown";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { MAX_PLAYER_GALLERY_PHOTOS } from '../../utils/playerGallery.js';
 import { Dialog } from './PlayersWorkspace';
 import { galleryImageUrl } from './galleryData.js';
@@ -38,7 +39,7 @@ function PlayerGalleryReview({ photos, removed, files }) {
   </section>;
 }
 
-export default function PlayerProfileEditDialog({ player, client, onClose, onSaved, creating = false, userId, scopeId }) {
+export default function PlayerProfileEditDialog({ player, client, onClose, onSaved, creating = false, userId, scopeId, canManageLicences }) {
   const [original, setOriginal] = useState(null), [draft, setDraft] = useState(null), [error, setError] = useState(''), [review, setReview] = useState(false), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false);
   const [clubs, setClubs] = useState([]), [clubError, setClubError] = useState(''), [uploading, setUploading] = useState(false), [photoNotice, setPhotoNotice] = useState('');
   const [removedGallery, setRemovedGallery] = useState([]);
@@ -147,7 +148,7 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
         </li>)}</ul>}
         {galleryCount < MAX_PLAYER_GALLERY_PHOTOS && <label>Add gallery photos<input name="gallery_photos" type="file" multiple accept={playerGalleryAccept} onChange={stageGallery} /></label>}
       </section>}
-      <section><h3>Account approval</h3><label className="pp-profile-checkbox"><input type="checkbox" name="approved" checked={draft.approved} onChange={e => change('approved', e.target.checked)}/>Approved</label><p>Licence coverage is managed separately in the licence register, not by changing player profile flags.</p>{!creating && <a href={`/admin-preview/licenses?license_player=${encodeURIComponent(player.id)}`}>Open player licences</a>}</section>
+      <section><h3>Account approval</h3><label className="pp-profile-checkbox"><input type="checkbox" name="approved" checked={draft.approved} onChange={e => change('approved', e.target.checked)}/>Approved</label><p>Manage licence coverage in the licence register.</p>{!creating && canManageLicences && <Link className="pp-profile-licence-link" to={`/admin-preview/licenses?license_player=${encodeURIComponent(player.id)}`}>Open player licences</Link>}</section>
     </fieldset>)}
     <footer className="pp-actions"><button type="button" className="ap-secondary" disabled={busy || uploading} onClick={close}>Close</button>{review && !blocked && <button type="button" className="ap-secondary" disabled={busy} onClick={() => setReview(false)}>Back to editing</button>}<button className="ap-primary" disabled={!draft || busy || uploading || blocked}>{busy ? 'Saving…' : review ? (creating ? 'Create player profile' : 'Confirm profile changes') : 'Review changes'}</button></footer>
   </form></Dialog>;

@@ -714,6 +714,16 @@ test('the Bronze switch stays on when returning from an event in the same scope'
   assert.equal(await page.$eval(bronzeSwitch, input => input.checked), false);
 });
 
+function contrastRatio(text, background) {
+  const luminance = color => {
+    const channels = color.match(/[\d.]+/g).slice(0, 3).map(channel => Number(channel) / 255);
+    const linear = channels.map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+    return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+  };
+  const first = luminance(text), second = luminance(background);
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
 test('Players navigation keeps the Licences link readable and within the desktop and phone layouts', async t => {
   const page = await open(t, '/admin-preview/players');
   const nav = 'nav[aria-label="Players module sections"]';
@@ -724,14 +734,8 @@ test('Players navigation keeps the Licences link readable and within the desktop
     await page.waitForFunction(expected => window.innerWidth === expected, {}, width);
     if (available) await page.$eval(nav, (node, pixels) => { node.style.maxInlineSize = `${pixels}px`; }, available);
     const layout = await page.$eval(nav, node => {
-      const luminance = color => {
-        const channels = color.match(/[\d.]+/g).slice(0, 3).map(channel => Number(channel) / 255);
-        const linear = channels.map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
-        return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
-      };
       const linkColor = getComputedStyle(node.querySelector('a')).color;
-      const foreground = luminance(linkColor);
-      const background = luminance(getComputedStyle(node.closest('.ap-root')).backgroundColor);
+      const background = getComputedStyle(node.closest('.ap-root')).backgroundColor;
       const bounds = node.getBoundingClientRect();
       const items = Array.from(node.children, item => {
         const box = item.getBoundingClientRect();
@@ -739,12 +743,13 @@ test('Players navigation keeps the Licences link readable and within the desktop
           scrollWidth: item.scrollWidth, clientWidth: item.clientWidth, scrollHeight: item.scrollHeight, clientHeight: item.clientHeight,
           textFits: item.scrollWidth <= item.clientWidth + 1 && item.scrollHeight <= item.clientHeight + 1 };
       });
-      return { contrast: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
+      return { linkColor, background,
         matchesDirectory: linkColor === getComputedStyle(node.querySelector('button:last-of-type')).color,
         fits: bounds.left >= 0 && bounds.right <= window.innerWidth + 1 && node.scrollWidth <= node.clientWidth + 1
           && items.every(item => item.left >= bounds.left && item.right <= bounds.right + 1), items };
     });
-    assert.ok(layout.contrast >= 4.5, `Licence link contrast at ${width}px: ${layout.contrast}`);
+    const contrast = contrastRatio(layout.linkColor, layout.background);
+    assert.ok(contrast >= 4.5, `Licence link contrast at ${width}px: ${contrast}`);
     assert.equal(layout.matchesDirectory, true, `Licence link matches the other unselected link at ${width}px`);
     assert.equal(layout.fits, true, `Navigation fits at ${width}px`);
     assert.deepEqual(layout.items.map(item => item.label), ['Dashboard', 'Player directory', 'Licences & membership']);
@@ -756,6 +761,36 @@ test('Players navigation keeps the Licences link readable and within the desktop
   await page.focus(`${nav} a`);
   await page.keyboard.press('Enter');
   await route(page, '/admin-preview/licenses');
+});
+
+test('Edit profile has a readable link to the selected player’s licence record', async t => {
+  const page = await open(t, '/admin-preview/players?player=12');
+  await clickText(page, 'dialog[open] nav button', 'Manage');
+  await clickText(page, '.pp-manage-grid button', 'Edit profile');
+  const selector = 'dialog[open] .pp-full-profile a[href*="license_player"]';
+  await page.waitForSelector(selector);
+  for (const width of [1280, 320]) {
+    await page.setViewport({ width, height: 850 });
+    const link = await page.$eval(selector, node => {
+      const style = getComputedStyle(node);
+      const dialog = node.closest('dialog');
+      const box = node.getBoundingClientRect();
+      const bounds = dialog.getBoundingClientRect();
+      return { color: style.color, decoration: style.textDecorationLine, background: getComputedStyle(dialog).backgroundColor,
+        fits: box.left >= bounds.left && box.right <= bounds.right && box.height >= 44,
+        label: node.textContent, path: node.pathname + node.search };
+    });
+    const contrast = contrastRatio(link.color, link.background);
+    assert.ok(contrast >= 4.5, `Edit profile licence link contrast at ${width}px: ${contrast}`);
+    assert.equal(link.decoration, 'underline');
+    assert.equal(link.fits, true);
+    assert.equal(link.label, 'Open player licences');
+    assert.equal(link.path, '/admin-preview/licenses?license_player=12');
+  }
+  await page.focus(selector);
+  await page.keyboard.press('Enter');
+  await route(page, '/admin-preview/licenses?license_player=12');
+  assert.equal(await page.evaluate(() => window.fixtureCalls.some(([action]) => action === 'update')), false);
 });
 
 test('verified platform permission reaches the Players page and its account controls', async t => {
@@ -820,7 +855,8 @@ test('a standalone Players editor sees profile editing only and a tenant grant o
   assert.deepEqual(await staff.$$eval('.pp-manage-grid button', nodes => nodes.map(node => node.textContent)), ['Edit profile']);
   assert.equal(await staff.$('dialog[open] a[href*="/licenses"]'), null);
   await clickText(staff, '.pp-manage-grid button', 'Edit profile');
-  await staff.waitForSelector('dialog[open][aria-label="Edit Fixture Player profile"]');
+  await staff.waitForSelector('dialog[open][aria-label="Edit Fixture Player profile"] input[name="name"]');
+  assert.equal(await staff.$('dialog[open] a[href*="/licenses"]'), null);
 
   const tenantPage = await open(t, '/admin-preview/players?player=12', 'tenant');
   await heading(tenantPage, 'Workspace unavailable');
