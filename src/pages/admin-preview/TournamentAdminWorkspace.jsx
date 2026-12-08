@@ -4,7 +4,7 @@ import AdvancedEventDetailsDialog from './AdvancedEventDetailsDialog.jsx';
 import CreateEventDialog from './CreateEventDialog.jsx';
 
 // Calendar owns event setup; Tournament Manager owns its deployed tm_* workflow.
-export default function TournamentAdminWorkspace({ client, session, scopeId, refreshRevision, canBuildEvents, hostEvent, returnHref, verifiedEventList }) {
+export default function TournamentAdminWorkspace({ client, session, scopeId, refreshRevision, canBuildEvents, hostEvent, returnHref, verifiedEventList, onOpenEventMessages }) {
   const [editor, setEditor] = useState(null);
   const [revision, setRevision] = useState(0);
   const close = result => {
@@ -14,7 +14,7 @@ export default function TournamentAdminWorkspace({ client, session, scopeId, ref
   return <>
     <TournamentWorkspace client={client} session={session} scopeId={scopeId} refreshRevision={`${refreshRevision}:${revision}`}
       canBuildEvents={canBuildEvents} canAwardRankingPoints={canBuildEvents} hostEvent={hostEvent} returnHref={returnHref}
-      verifiedEventList={verifiedEventList}
+      verifiedEventList={verifiedEventList} onOpenEventMessages={onOpenEventMessages}
       onCreateEvent={canBuildEvents ? () => setEditor({ mode: 'create' }) : undefined}
       onEditEvent={canBuildEvents ? event => setEditor({ mode: 'edit', event }) : undefined}/>
     {canBuildEvents && editor?.mode === 'create' && <CreateEventDialog client={client} session={session} scopeId={scopeId} onClose={close}/>}

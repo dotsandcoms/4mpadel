@@ -1,7 +1,7 @@
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarDays, LockKeyhole, Send } from 'lucide-react';
+import { CalendarDays, LockKeyhole, MessageSquare, Send } from 'lucide-react';
 import { canMoveBooking, canShiftPublishedBookings, generateTournamentSchedule, reviewBookingShift, tournamentFixtures, tournamentRestMinutes, scheduleIssues, localDay, localTime, localStamp } from './utils/tournament/scheduling';
 import { defaultSettings, tournamentWorkflow } from './utils/tournament/workflow';
 import { tournamentDivisionColors as divisionColorMap, divisionTextColor } from './utils/tournament/colors';
@@ -205,7 +205,7 @@ function ShiftBookingsDialog({ data, fixtures, day, divisionId, busy, onClose, o
     </dialog>;
 }
 
-export default function Schedule({ data, client, act, busy, go, href, selectedDivision, hostResults }) {
+export default function Schedule({ data, client, act, busy, go, href, selectedDivision, hostResults, onOpenEventMessages }) {
     const [assignments, setAssignments] = useState(data.schedule?.assignments || {});
     const [settings, setSettings] = useState(() => savedScheduleSettings(data));
     const [date, setDate] = useState(data.playDays.find(d => d.is_active)?.play_date || '');
@@ -232,6 +232,9 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const pinsForReview = stale ? Object.entries(data.schedule.assignments || {}).filter(([, booking]) => booking.pinned) : [];
     const hasPublicEvent = eventAllowsPublication(data);
     const canPublish = !dirty && !issues.length && canReviewPublication(data);
+    const canMessagePlayers = onOpenEventMessages && data.capabilities.includes('schedule') && workflow.ready
+        && data.schedule?.status === 'published' && !dirty && !stale && !issues.length
+        && data.event.is_visible === true && data.event.event_status !== 'cancelled';
     const canEditAvailability = canEditCourtAvailability(data.capabilities);
     const canMove = match => !busy && (!stale || canShift && !dirty) && data.capabilities.includes('schedule')
         && canMoveBooking(match) && Boolean(assignments[match.id]);
@@ -381,6 +384,8 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
                 {canShift && <button type="button" className="tm-button" disabled={busy || dirty}
                     onClick={() => setShiftScope({ playDate: day.play_date, divisionId: selectedDivision })}>Shift bookings</button>}
                 {data.schedule?.status === 'published' && !dirty && (hostResults || data.capabilities.some(c => ['results', 'corrections'].includes(c))) && <button className="tm-button primary" onClick={() => go('results')}>Open results</button>}
+                {canMessagePlayers && <button type="button" className="tm-button" disabled={busy}
+                    onClick={() => onOpenEventMessages(data.event)}><MessageSquare size={14} />Message players</button>}
                 {dirty && <button className="tm-button" disabled={busy || stale || issues.length > 0} onClick={() => act(() => client.saveSchedule(data, { assignments, fixtures, settings }), 'Private changes saved')}>Save draft</button>}
                 {data.schedule?.status === 'draft' && <button className="tm-button primary" disabled={busy || !canPublish} onClick={reviewPublication}><Send size={14} />Publish schedule</button>}
             </div>
