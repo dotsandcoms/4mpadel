@@ -80,16 +80,24 @@ async function withPage(role, route, run) {
           case '/auth/v1/user': data = user; break;
           case '/rest/v1/rpc/account_is_active': data = true; break;
           case '/rest/v1/rpc/is_super_admin': data = role === 'platform'; break;
+          case '/rest/v1/admin_sidebar_permissions':
+            data = role === 'platform' ? [{ email:user.email, role:'super_admin', allowed_tabs:[], module_permissions:{} }] : [];
+            break;
           case '/rest/v1/organisation_members': data = role === 'owner'
             ? [{ role:'owner', user_email:user.email, organisations:{ id:organisationId, status:'approved', name:'Fictional Organisation' } }]
             : []; break;
           case '/rest/v1/rpc/tm_list_events': data = role === 'scorer' ? [{ ...event, capabilities:['results'] }] : []; break;
           case '/rest/v1/calendar':
+            if (role === 'platform') { data = [event]; break; }
             assert.equal(role,'owner');
             assert.equal(searchParams.get('organisation_id'), 'eq.' + organisationId);
             data = searchParams.get('id') === 'eq.999' ? [] : [event]; break;
           case '/rest/v1/tournament_divisions': data = divisions; break;
           case '/rest/v1/draws': data = [draw]; break;
+          case '/rest/v1/blogs':
+            assert.equal(role, 'platform');
+            data = [{ id:88, title:'Fictional club news', slug:'fictional-club-news', status:'Draft', date:'2034-10-03' }];
+            break;
           case '/functions/v1/event-finance-summary':
             assert.deepEqual(args, { event_ids:[77] });
             data = { summaries:[{ id:77, stats:{ entries:5, billed:750, collected:600, outstanding:150,
@@ -190,9 +198,21 @@ test('isolated owner Admin preserves scoped event operations in the compiled bui
     assert(!await page.$$eval('button', buttons => buttons.some(button => button.textContent.trim()==='Finish tournament')));
   });
   console.log('An assigned scorer opens the exact Results workspace with no finish authority.');
-  await withPage('platform','/admin-preview/gallery',async page => {
-    await contains(page,'Workspace unavailable');
-    assert(!(await page.evaluate(() => [...document.querySelectorAll('.ap-nav-item')].some(item=>item.textContent.trim()==='Gallery'))));
+  await t.test('platform settings, publishing and access mount through the signed-in shell', async () => {
+    for (const [route, title] of [
+      ['settings', 'Checkout fees'], ['blog', 'Fictional club news'], ['gallery', 'Gallery albums'],
+      ['team-access', 'Give the right people the right access.'], ['integrations', 'Integrations'], ['audit-log', 'Audit log'],
+    ]) {
+      await withPage('platform', '/admin-preview/' + route, async page => contains(page, title));
+    }
   });
-  console.log('The owner build leaves deferred workspace links out of the shell and refuses their routes.');
+  await t.test('organisers cannot deep-link into platform publishing or direct access management', async () => {
+    for (const route of ['gallery', 'team-access']) {
+      await withPage('owner', '/admin-preview/' + route, async (page, calls) => {
+        await contains(page, 'Workspace unavailable');
+        assert(!calls.some(call => ['/rest/v1/gallery_albums', '/rest/v1/gallery_photos', '/rest/v1/blogs'].includes(call.pathname)));
+        assert(!calls.some(call => call.pathname === '/rest/v1/admin_sidebar_permissions' && !call.query.email));
+      });
+    }
+  });
 });

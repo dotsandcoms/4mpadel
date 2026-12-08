@@ -100,6 +100,12 @@ const OrganisationHostEventEditor = lazy(() => import('./admin-preview/Organisat
 const PlayersWorkspace = lazy(() => import('./admin-preview/PlayersWorkspace'));
 const PushBroadcastWorkspace = lazy(() => import('./admin-preview/PushBroadcastWorkspace.jsx'));
 const RegistrationsWorkspace = lazy(() => import('./admin-preview/RegistrationsWorkspace.jsx'));
+const ReviewAuditWorkspace = lazy(() => import('./admin-preview/ReviewAuditWorkspace.jsx'));
+const ReviewIntegrationsWorkspace = lazy(() => import('./admin-preview/ReviewIntegrationsWorkspace.jsx'));
+const ReviewSettingsWorkspace = lazy(() => import('./admin-preview/ReviewSettingsWorkspace.jsx'));
+const ReviewBlogWorkspace = lazy(() => import('./admin-preview/ReviewBlogWorkspace.jsx'));
+const GalleryWorkspace = lazy(() => import('./admin-preview/GalleryWorkspace.jsx'));
+const AccessWorkspace = lazy(() => import('./admin-preview/AccessWorkspace'));
 const TournamentAdminWorkspace = lazy(() => import('./admin-preview/TournamentAdminWorkspace.jsx'));
 
 const PREVIEW_EVENT = {
@@ -130,6 +136,7 @@ const REFRESH_WORKSPACE_PAGES = RECORD_WORKSPACE_PAGES;
 const OWNER_WORKSPACES = new Set([
   'home', 'events', 'event', 'tournaments', 'registrations', 'payment', 'calendar',
   'organisations', 'players', 'player', 'licenses', 'messaging', 'help', 'security', 'email', 'push',
+  'audit-log', 'integrations', 'settings', 'blog', 'gallery', 'team-access',
 ]);
 
 
@@ -1270,6 +1277,12 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     canPreviewOrganiserAccess={!localFixture && permissions?.role === 'super_admin' && scope.id === 'all'} />;
   else if (page === 'help') content = <HelpRequestsWorkspace session={session} />;
   else if (page === 'security') content = <AccountSecurityWorkspace session={session} permissions={permissions} client={supabase} targetEmail={session?.user?.email} />;
+  else if (page === 'audit-log') content = <ReviewAuditWorkspace key={scope.id} client={supabase} permissions={permissions} scope={scope} refreshRevision={playerRefresh} />;
+  else if (page === 'integrations') content = <ReviewIntegrationsWorkspace canOpen={canOpen} />;
+  else if (page === 'settings') content = <ReviewSettingsWorkspace client={supabase} session={session} refreshRevision={playerRefresh} mayOpenLicences={canOpen('licenses')} />;
+  else if (page === 'blog') content = <ReviewBlogWorkspace client={supabase} session={session} refreshRevision={playerRefresh} />;
+  else if (page === 'gallery') content = <GalleryWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
+  else if (page === 'team-access') content = scope.id !== 'all' ? <section className="ap-section ax-block"><ShieldCheck size={28} /><h2>Account access management</h2><p>Return to your account workspace to review permissions. Delegated organisation and club access management is still being connected.</p><button className="ap-secondary" onClick={() => { setScopeSelection(null); setContext({ event: null, registration: null }); }}>Return to account workspace</button></section> : <AccessWorkspace key={`${session?.user?.id || 'signed-out'}-${playerRefresh}`} session={session} permissions={permissions} onRefreshPermissions={onRefreshPermissions} />;
   else if (page === 'players' && session && (permissionsLoading || !permissions)) content = <section className="ap-section ap-live-loading" role="status">Checking Players access…</section>;
   else if (page === 'players' && session && permissions?.role !== 'super_admin' && !permissions?.allowed_tabs?.includes('players')) content = <section className="ap-section ap-live-loading"><ShieldCheck size={28} /><h2>Players access is required</h2><p>This account does not have access to the existing Players admin module.</p></section>;
   else if (page === 'players') content = <PlayersWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} scopeId={scope.id} permissions={permissions} canManageLicences={canOpen('licenses')} />;
