@@ -818,6 +818,52 @@ begin
 end;
 $definition$;
 
+-- Keep the published reservation visible when an unpublished draft has moved
+-- the same fixture. The review token still covers both stored bookings and
+-- the shared court availability that made those bookings possible.
+create function private.tm_group_booking_review(p_event bigint,p_draw uuid)
+returns jsonb language sql stable set search_path = '' as $$
+    with timetable as materialized (
+        select s.revision,s.published_revision,s.status,s.source_fingerprint,s.settings,
+            s.assignments,s.published_assignments
+        from public.tournament_schedules s where s.event_id=p_event
+    ), bookings as materialized (
+        select substring(a.key from length(p_draw::text||':future:')+1) fixture,a.value,a.published
+        from timetable s
+        cross join lateral (
+            select key,value,false published from jsonb_each(
+                case when jsonb_typeof(s.assignments)='object' then s.assignments else '{}' end)
+            union all
+            select key,value,true published from jsonb_each(
+                case when jsonb_typeof(s.published_assignments)='object' then s.published_assignments else '{}' end)
+        ) a
+        where starts_with(a.key,p_draw::text||':future:')
+    ), announced as (
+        select distinct on (fixture) fixture,value,published from bookings
+        where fixture ~ '^(r[0-9]+-m[0-9]+|placement-3-4|places_[0-9]+_[0-9]+_r[0-9]+_m[0-9]+)$'
+            and jsonb_typeof(value->'court_name')='string'
+            and jsonb_typeof(value->'scheduled_start')='string'
+            and jsonb_typeof(value->'scheduled_end')='string'
+        order by fixture,published desc
+    )
+    select jsonb_build_object(
+        'token',md5(jsonb_build_array(
+            p_event,p_draw,
+            (select jsonb_build_array(s.revision,s.published_revision,s.status,s.source_fingerprint,s.settings) from timetable s),
+            (select jsonb_build_array(c.start_date,c.end_date) from public.calendar c where c.id=p_event),
+            (select jsonb_build_array(w.revision,w.settings) from public.tournament_workspace w where w.event_id=p_event),
+            (select jsonb_agg(to_jsonb(p) order by p.play_date) from public.event_play_days p where p.event_id=p_event),
+            (select jsonb_agg(to_jsonb(b) order by b.fixture,b.published) from bookings b)
+        )::text),
+        'fixtures',coalesce(jsonb_object_agg(fixture,jsonb_build_object(
+            'court_name',value->>'court_name','scheduled_start',value->>'scheduled_start',
+            'scheduled_end',value->>'scheduled_end','published',published)),'{}'::jsonb)
+    )
+    from announced;
+$$;
+
+revoke all on function private.tm_group_booking_review(bigint,uuid) from public,anon,authenticated,service_role;
+
 create function public.tm_host_schedule(p_organisation uuid, p_event bigint, p_action text, p_payload jsonb default '{}')
 returns jsonb language plpgsql security definer set search_path = '' as $definition$
 declare
@@ -850,6 +896,16 @@ begin
             'privateSchedulePlanning',true,
             'privateScheduleBlockers',private.tm_fixed_schedule_blockers(p_event),
             'automaticPlacementRoutes',private.tm_fixed_schedule_automatic_routes(p_event),
+            'groupPlacementReservations',case
+                when to_regprocedure('public.tm_host_group_qualification(uuid,bigint,text,jsonb)') is null then '{}'::jsonb
+                else coalesce((
+                    select jsonb_object_agg(d.id,private.tm_group_booking_review(p_event,d.id))
+                    from public.draws d
+                    join public.tournament_divisions v on v.id=d.division_id and v.event_id=d.event_id
+                    where d.event_id=p_event and v.is_active is distinct from false and v.cancelled_at is null
+                        and d.draw_kind='main' and d.format='group_knockout' and d.status in ('published','in_progress')
+                        and not exists (select from public.draw_matches m where m.draw_id=d.id and m.stage<>'group')
+                ),'{}'::jsonb) end,
             'sourceFingerprint',public.tm_source_fingerprint(p_event),
             'settings',private.tm_fixed_schedule_settings(p_event,workspace.settings) || (reviewed->'settings'),
             'settingsRevision',coalesce(workspace.revision,0),

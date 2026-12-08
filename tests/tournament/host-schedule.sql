@@ -749,6 +749,31 @@ do $$ begin
 end $$;
 reset role;
 
+-- The organiser sees the announced booking first, while an unpublished move
+-- changes the review token. Clients cannot execute the private projection.
+savepoint group_booking_readback;
+do $$
+declare
+    group_draw uuid := (select id from public.draws where event_id=940042 and draw_kind='main');
+    announced jsonb := private.tm_group_booking_review(940042,group_draw);
+    moved jsonb;
+begin
+    assert not has_function_privilege('anon','private.tm_group_booking_review(bigint,uuid)','execute');
+    assert not has_function_privilege('authenticated','private.tm_group_booking_review(bigint,uuid)','execute');
+    assert announced#>'{fixtures,r1-m1}' = (
+        test_fixture.booking(2,'10:05','10:50') - 'pinned'
+    ) || '{"published":true}'::jsonb;
+    update public.tournament_schedules
+    set assignments = jsonb_set(assignments,array[group_draw||':future:r1-m1'],
+        test_fixture.booking(3,'11:00','11:45'))
+    where event_id=940042;
+    moved := private.tm_group_booking_review(940042,group_draw);
+    assert moved->'fixtures'=announced->'fixtures';
+    assert moved->>'token' is distinct from announced->>'token';
+end $$;
+rollback to savepoint group_booking_readback;
+release savepoint group_booking_readback;
+
 -- Older platform RPCs still save availability, validate a whole plan and publish it.
 set local role authenticated;
 select test_fixture.claims(6,6) as claims \gset
@@ -761,5 +786,8 @@ do $$ begin
     assert public.tm_snapshot(940031)=(select payload from receipts where label='historic-platform');
 end $$;
 reset role;
+\if :{?group_qualification_fixture}
+\i :group_qualification_fixture
+\endif
 rollback;
 \echo 'PASS: scoped scheduling integration, private and public publications, future fixtures, and legacy calendar workflow'
