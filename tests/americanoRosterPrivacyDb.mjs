@@ -24,13 +24,14 @@ const installed = Object.entries(predecessors).flatMap(([file, names]) => {
   });
 }).join('\n');
 
-for (const host of [process.env.PGHOST, process.env.PGHOSTADDR]) {
-  assert(!host || host.startsWith('/') || ['localhost', '127.0.0.1', '::1'].includes(host),
-    'Use the disposable local PostgreSQL database for this fixture.');
-}
+const host = process.env.PGHOST || '127.0.0.1';
+const localAddresses = ['localhost', '127.0.0.1', '::1'];
+assert(((host.startsWith('/') && !host.includes(',')) || localAddresses.includes(host))
+    && (!process.env.PGHOSTADDR || localAddresses.includes(process.env.PGHOSTADDR))
+    && !process.env.PGSERVICE, 'Use the disposable local PostgreSQL database for this fixture.');
 const fixture = readFileSync(new URL('tests/fixtures/americano-roster-privacy.sql', root), 'utf8');
 assert.equal(fixture.split('-- Install the reviewed Live function definitions here.').length, 2);
-const result = spawnSync('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', 'fourm_americano_privacy_test'], {
+const result = spawnSync('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-h', host, '-d', 'fourm_americano_privacy_test'], {
   cwd: fileURLToPath(root), stdio: ['pipe', 'inherit', 'inherit'],
   input: fixture.replace('-- Install the reviewed Live function definitions here.', () => installed),
 });
