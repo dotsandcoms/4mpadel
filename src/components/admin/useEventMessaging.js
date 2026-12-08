@@ -16,7 +16,8 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
     const [page, setPage] = useState(null), [body, setBody] = useState(''), [review, setReview] = useState(false), [status, setStatus] = useState(null);
     const [error, setError] = useState(''), [busy, setBusy] = useState(false), [feedback, setFeedback] = useState('');
     const [support, setSupport] = useState([]), [reply, setReply] = useState(null);
-    const [analytics, setAnalytics] = useState(null), [eventQuery, setEventQuery] = useState(''), [directoryLoading, setDirectoryLoading] = useState(false);
+    const [analytics, setAnalytics] = useState(null), [eventQuery, setEventQuery] = useState('');
+    const [directoryLoading, setDirectoryLoading] = useState(true), [directoryError, setDirectoryError] = useState('');
     const directoryEpoch = useRef(0), audienceEpoch = useRef(0), authEpoch = useRef(0);
     const [targetDivisions, setTargetDivisions] = useState(null), [audience, setAudience] = useState(null), [audienceLoading, setAudienceLoading] = useState(false);
     const [reports, setReports] = useState([]), [entrants, setEntrants] = useState([]), [approval, setApproval] = useState('');
@@ -27,7 +28,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
     // Event selection clears the previous conversation, while account changes
     // and backgrounding also clear private support evidence.
     const clearEvent = useCallback(() => { version.current++; audienceEpoch.current++; setAudience(null); setTargetDivisions(null); setAnalytics(null); setPage(null); setBody(''); setReply(null); setReports([]); setEntrants([]); setChannels([]); setReview(false); setError(''); setFeedback(''); retry.current = null; }, []);
-    const clear = useCallback(() => { authEpoch.current++; directoryEpoch.current++; clearEvent(); setSupport([]); setStatus(null); setBusy(false); }, [clearEvent]);
+    const clear = useCallback(() => { authEpoch.current++; directoryEpoch.current++; clearEvent(); setSupport([]); setStatus(null); setBusy(false); setDirectoryLoading(true); setDirectoryError(''); }, [clearEvent]);
     const load = useCallback(async () => {
         if (document.hidden) return;
         const epoch = ++authEpoch.current;
@@ -77,10 +78,11 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         if (!eventReady) return;
         const epoch = ++directoryEpoch.current;
         setDirectoryLoading(true);
+        setDirectoryError('');
         const timer = setTimeout(() => {
             void rpc('event_directory', { query: eventQuery }).then(rows => {
-                if (alive.current && epoch === directoryEpoch.current) { setEvents(rows); setError(''); }
-            }).catch(e => { if (alive.current && epoch === directoryEpoch.current) { setEvents([]); setError(e.message); } })
+                if (alive.current && epoch === directoryEpoch.current) setEvents(rows);
+            }).catch(e => { if (alive.current && epoch === directoryEpoch.current) { setEvents([]); setDirectoryError(e.message); } })
                 .finally(() => { if (alive.current && epoch === directoryEpoch.current) setDirectoryLoading(false); });
         }, 250);
         return () => { clearTimeout(timer); if (directoryEpoch.current === epoch) directoryEpoch.current = epoch + 1; };
@@ -156,8 +158,15 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
     const loadEntrants = async () => { if (!conversation) return; const epoch = version.current; try { const rows = await rpc('entrants', { conversationId: conversation.id }); if (alive.current && epoch === version.current) setEntrants(rows); } catch (e) { if (alive.current && epoch === version.current) setError(e.message); } };
     const eventPanel = {
         events, selected: analytics?.event || events.find(event => String(event.id) === eventId),
-        directoryLoading, analytics, page, channels, kind, audience, targetDivisions, audienceLoading,
-        onSearch: setEventQuery, onSelect: id => { clearEvent(); setEventId(String(id)); },
+        eventQuery, directoryLoading, directoryError, analytics, page, channels, kind, audience, targetDivisions, audienceLoading,
+        onSearch: query => {
+            if (query === eventQuery) return;
+            directoryEpoch.current++;
+            setDirectoryLoading(true);
+            setDirectoryError('');
+            setEventQuery(query);
+        },
+        onSelect: id => { clearEvent(); setEventId(String(id)); },
         onTargetDivisions: value => { audienceEpoch.current++; setTargetDivisions(value); setReview(false); setAudienceLoading(true); retry.current = null; },
         onKind: setKind, reply,
         onReply: message => { setReply(message); setReview(false); },
@@ -183,7 +192,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         } catch (e) { if (alive.current && epoch === version.current) setError(e.message); }
     };
     return {
-        workspace: canUsePlayerMessages ? workspace : 'events', setWorkspace, canUsePlayerMessages, status, error, feedback, busy,
+        workspace: canUsePlayerMessages ? workspace : 'events', setWorkspace, canUsePlayerMessages, status, error: error || directoryError, feedback, busy,
         owner, rpc, eventId, open, load, act, support, eventPanel, loadSupport
     };
 }

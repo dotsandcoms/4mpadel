@@ -36,7 +36,8 @@ const fixture = `
       <button onClick={() => navigate('/admin-preview/security?view=other')}>Open delegated view</button>
       <output aria-label="Router location">{location.search}{location.hash} {location.state?.from}</output>
       {path === 'help' && <CurrentHelp session={session} />}
-      {path === 'messaging' && <CurrentMessaging session={session} canPreviewOrganiserAccess={window.previewPlatform === true} />}
+      {path === 'messaging' && <CurrentMessaging session={session} canPreviewOrganiserAccess={window.previewPlatform === true}
+        canOpenPushBroadcasts={window.previewPlatform === true} canOpenEmailBroadcast={window.previewPlatform === true} />}
       {path === 'security' && <CurrentSecurity session={session} permissions={{ role: 'super_admin' }} targetEmail={location.search ? 'other@example.test' : session.user.email} />}
     </>;
   }
@@ -93,7 +94,7 @@ const mockClient = `
       };
       return this.standardRpc(name, params);
     },
-    async standardRpc(name, { p_action: action, p_data: data, p_event: eventId }) {
+    async standardRpc(name, { p_action: action, p_data: data, p_event: eventId, p_query: query }) {
       if (name === 'help_api') {
         window.helpCalls.push({ action, data });
         if (action === 'inbox') return result({ unread: 2, topics: [] });
@@ -115,13 +116,16 @@ const mockClient = `
         return result({});
       }
       window.messagingCalls.push({ name, action, data, eventId });
-      const event = { id: 101, title: 'North Court event', organisation: 'North Court', postingOpen: true };
-      if (name === 'messaging_event_directory') return result([event]);
+      const event = { id: 101, title: 'North Court event', organisation: 'North Court', postingOpen: !window.eventClosed };
+      if (name === 'messaging_event_directory') {
+        if (query === 'offline') return { error: { message: 'Could not reach the fixture.' } };
+        return result(event.postingOpen && (!query || event.title.toLowerCase().includes(query.toLowerCase())) ? [event] : []);
+      }
       if (name === 'messaging_event_analytics') return eventId === 101
         ? result({ event, summary: { audience: 4, announcements: window.deliveryRows?.length || 1, pushIssues: window.deliveryIssues || 0 },
           announcements: window.deliveryRows || [] })
         : { error: { code: '42501', message: 'Event messaging access denied.' } };
-      if (action === 'open_event') return result([{ id: 'fixture-announcements', kind: 'event_announcements', manager: true, canSend: true }]);
+      if (action === 'open_event') return result([{ id: 'fixture-announcements', kind: 'event_announcements', manager: true, canSend: event.postingOpen }]);
       if (action === 'audience') return result({ allCount: 4, selectedCount: 2, divisions: [{ id: 'division-1', name: 'Open mixed', count: 2 }] });
       if (action === 'read') return result({ messages: [], next: null });
       if (action === 'send') return result({});
@@ -264,6 +268,59 @@ test('event shortcuts open managed messaging and scope Help to the originating e
     await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Event messaging access denied.'), { polling: 50 });
     assert.equal(await page.evaluate(() => window.messagingCalls.some(call => call.action === 'open_event' && call.data.eventId === 202)), false);
     assert.doesNotMatch(await page.$eval('body', body => body.textContent), /Fictional fixture announcement/);
+  } finally {
+    await page.close();
+  }
+});
+
+test('an empty event search explains the announcement cutoff and links to the allowed broadcast workspaces', async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.setContent('<div id="root"></div>');
+    await page.evaluate(() => { window.previewPlatform = true; });
+    await page.addScriptTag({ path: bundle });
+    await click(page, 'Open messages');
+    const search = '[aria-label="Event selection"] input[type="search"]';
+    await page.waitForSelector(search);
+    await page.type(search, 'sa grand');
+    await page.waitForFunction(() => document.querySelector('[aria-label="Event selection"] .ap-comms-notice [role="status"]')?.textContent.includes('“sa grand”'));
+    assert.equal(await page.$eval('[aria-label="Event selection"] select', node => node.disabled), true);
+    const links = await page.$$eval('[aria-label="Event selection"] .ap-comms-notice a', rows => rows.map(row => [row.textContent, row.getAttribute('href')]));
+    assert.deepEqual(links, [['Open Push broadcasts', '/admin-preview/push'], ['Open Email broadcast', '/admin-preview/email']]);
+    assert.match(await page.$eval('[aria-label="Event selection"] .ap-comms-notice', node => node.textContent), /through the final event day, South Africa time/);
+
+    const setSearch = value => page.$eval(search, (input, text) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, value);
+    await setSearch('offline');
+    await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Messaging could not complete'));
+    assert.equal(await page.$('[aria-label="Event selection"] .ap-comms-notice'), null);
+    await setSearch('North');
+    await page.waitForFunction(() => document.querySelector('select option[value="101"]'));
+    assert.equal(await page.$eval('[aria-label="Event selection"] select', node => node.disabled), false);
+    assert.equal(await page.$('[role="alert"]'), null);
+    assert.equal(await page.evaluate(() => window.messagingCalls.some(call => call.action === 'send')), false);
+  } finally {
+    await page.close();
+  }
+});
+
+test('a closed event remains read-only and staff without broadcast authority see no broadcast links', async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.setContent('<div id="root"></div>');
+    await page.evaluate(() => { window.eventClosed = true; });
+    await page.addScriptTag({ path: bundle });
+    await click(page, 'Open authorised event');
+    await page.waitForFunction(() => document.querySelector('[aria-label="Event selection"] .ap-status')?.textContent === 'Read only');
+    assert.match(await page.$eval('[aria-label="Event selection"] .ap-comms-notice', node => node.textContent), /through the final event day/);
+    assert.equal(await page.$('[aria-label="Event selection"] .ap-comms-notice a'), null);
+    await page.type('#em-message', 'Fictional draft only');
+    assert.equal(await page.$eval('.ap-comms-panel[aria-label="Compose event message"] .ap-primary', button => button.disabled), true);
+    assert.equal(await page.evaluate(() => window.messagingCalls.some(call => call.action === 'send')), false);
   } finally {
     await page.close();
   }
