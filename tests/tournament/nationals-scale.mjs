@@ -41,8 +41,8 @@ function rehearseResults(draft) {
     return { expected, scores };
 }
 
-function nationalsScaleScenario() {
-    const fixture = tournamentRehearsalFixture('local-sql', date);
+function nationalsScaleScenario(fixtureStart = date) {
+    const fixture = tournamentRehearsalFixture('local-sql', fixtureStart);
     const event = { id: eventId, ...fixture.event, event_status: 'active' };
     const rosterInputs = rehearsalRoster(index => {
         const id = 98000 + index;
@@ -113,8 +113,38 @@ function nationalsScaleScenario() {
     return { fixture, event, data, fixtures, automaticMatches, legacySchedule, schedule };
 }
 
-export function nationalsSchedulingFixture() {
-    const { event, data, fixtures, automaticMatches, schedule } = nationalsScaleScenario();
+function nationalsPointsReference(event, ranked) {
+    const tier = { id: null, code: 'major', name: 'Major' };
+    const rules = majorPoints.map(([round_code, points]) => ({ round_code, round_label: round_code, points }));
+    const proposals = deriveKnockoutPlacementProposals({ entries: ranked.draft.entries, matches: ranked.expected, tierCode: tier.code })
+        .map(proposal => pricePlacement(proposal, rules));
+    const completedDraw = { ...ranked.draw, status: 'completed' };
+    assert.equal(canReviewNativeRanking(ranked.draw), false);
+    assert.equal(canReviewNativeRanking(completedDraw), true);
+    const snapshot = { event, draw: completedDraw, division: { ...ranked.division, ranking_category: 1 }, tier, rules, proposals, entries: ranked.draft.entries, existing: [] };
+    const unreviewed = planNativeRankingAwards(snapshot, {}, awardedAt);
+    assert.match(unreviewed.issue, /points rule for every placement/);
+    assert.equal(unreviewed.rows.length, 0);
+    const manual = proposals.filter(proposal => proposal.requiresManualPlacement);
+    // The synthetic director explicitly selects the fixture's "17th+" rule for
+    // the first-round exits. The live event's treatment of R64 is not assumed.
+    assert.equal(manual.length, 15);
+    const overrides = Object.fromEntries(manual.map(proposal => [proposal.entry_id, 'r32_17']));
+    const award = planNativeRankingAwards(snapshot, overrides, awardedAt);
+    assert.equal(award.issue, undefined);
+    assert.equal(award.rows.length, 94);
+    assert.equal(award.rows.filter(row => row.points === 2600).length, 2);
+    assert.deepEqual(new Set(award.rows.map(row => row.round_code)), new Set(majorPoints.map(([code]) => code)));
+    assert.equal(planNativeRankingAwards({ ...snapshot, existing: award.rows }, overrides, awardedAt).rows.length, 0);
+    const expectedStandings = award.rows.map(row => ({
+        playerId: String(row.player_id),
+        rank: 1 + award.rows.filter(other => other.points > row.points).length,
+        points: row.points,
+    }));
+    return { overrides, award, expectedStandings };
+}
+
+function schedulingFixture({ event, data, fixtures, automaticMatches, schedule }) {
     return {
         event,
         divisions: fixtures.map(({ division, configuration, review, draft, expected, scores }) => ({
@@ -133,6 +163,20 @@ export function nationalsSchedulingFixture() {
         settings: schedule.settings,
         automatic: [...automaticMatches],
     };
+}
+
+export function nationalsSchedulingFixture() {
+    return schedulingFixture(nationalsScaleScenario());
+}
+
+export function nationalsAwardsFixture(fixtureStart) {
+    const scenario = nationalsScaleScenario(fixtureStart);
+    const { event, fixtures } = scenario;
+    const ranked = fixtures.find(row => row.count === 94);
+    const { overrides, award, expectedStandings } = nationalsPointsReference(event, ranked);
+    const seedReviews = Object.fromEntries(fixtures.map(({ division, nativeReview }) => [division.id, nativeReview.native_seeding]));
+    return { ...schedulingFixture(scenario), seedReviews,
+        awardReference: { divisionId: ranked.division.id, overrides, rows: award.rows, standings: expectedStandings } };
 }
 
 export function nationalsScaleSql() {
@@ -367,7 +411,6 @@ DO $$ BEGIN
 END $$;
 SET LOCAL ROLE authenticated;`);
 
-    let rankedMatches;
     let matchesScored = 0;
     for (const { draw, draft, division, expected, scores } of fixtures) {
         for (const [id, result] of Object.entries(scores)) {
@@ -394,40 +437,13 @@ SET LOCAL ROLE authenticated;`);
   END IF;
 END $$;
 SELECT tm_finalise(${eventId}, '${division.id}');`);
-        if (draw.id === ranked.draw.id) rankedMatches = expected;
         if (draft.entries.length === 19) {
             assert.equal(draft.matches.filter(match => match.stage === 'knockout').length, 31);
             assert.equal(expected.filter(match => match.round_code.startsWith('places_17_32_') && match.status === 'completed').length, 2);
         }
     }
 
-    const tier = { id: null, code: 'major', name: 'Major' };
-    const rules = majorPoints.map(([round_code, points]) => ({ round_code, round_label: round_code, points }));
-    const proposals = deriveKnockoutPlacementProposals({ entries: ranked.draft.entries, matches: rankedMatches, tierCode: tier.code })
-        .map(proposal => pricePlacement(proposal, rules));
-    const completedDraw = { ...ranked.draw, status: 'completed' };
-    assert.equal(canReviewNativeRanking(ranked.draw), false);
-    assert.equal(canReviewNativeRanking(completedDraw), true);
-    const snapshot = { event, draw: completedDraw, division: { ...ranked.division, ranking_category: 1 }, tier, rules, proposals, entries: ranked.draft.entries, existing: [] };
-    const unreviewed = planNativeRankingAwards(snapshot, {}, awardedAt);
-    assert.match(unreviewed.issue, /points rule for every placement/);
-    assert.equal(unreviewed.rows.length, 0);
-    const manual = proposals.filter(proposal => proposal.requiresManualPlacement);
-    // The synthetic director explicitly selects the fixture's "17th+" rule for
-    // the first-round exits. The live event's treatment of R64 is not assumed.
-    assert.equal(manual.length, 15);
-    const overrides = Object.fromEntries(manual.map(proposal => [proposal.entry_id, 'r32_17']));
-    const award = planNativeRankingAwards(snapshot, overrides, awardedAt);
-    assert.equal(award.issue, undefined);
-    assert.equal(award.rows.length, 94);
-    assert.equal(award.rows.filter(row => row.points === 2600).length, 2);
-    assert.deepEqual(new Set(award.rows.map(row => row.round_code)), new Set(majorPoints.map(([code]) => code)));
-    assert.equal(planNativeRankingAwards({ ...snapshot, existing: award.rows }, overrides, awardedAt).rows.length, 0);
-    const expectedStandings = award.rows.map(row => ({
-        playerId: String(row.player_id),
-        rank: 1 + award.rows.filter(other => other.points > row.points).length,
-        points: row.points,
-    }));
+    const { overrides, award, expectedStandings } = nationalsPointsReference(event, ranked);
     sql.push(`SELECT set_config('request.jwt.claim.sub', '${resultsOnly}', false);
 DO $$ BEGIN
   IF tm_snapshot(${eventId}) ? 'automaticPlacementRoutes' THEN
