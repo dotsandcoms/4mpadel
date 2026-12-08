@@ -140,6 +140,16 @@ const PREVIEW_REGISTRATIONS = [
 const EMPTY_RELATED = { payments: [], divisions: [], activity: [], draws: [], refunds: [] };
 const RECORD_WORKSPACE_PAGES = ['messaging', 'help', 'security', 'settings', 'blog', 'audit-log', 'integrations', 'players', 'calendar', 'coaches', 'clubs', 'organisations', 'federations', 'reports', 'payments', 'payouts', 'team-access', 'gallery', 'email', 'push', 'licenses', 'tournaments'];
 const REFRESH_WORKSPACE_PAGES = RECORD_WORKSPACE_PAGES;
+const workspacePreferenceKey = userId => '4m-admin-preview-workspace:' + userId;
+
+function readWorkspacePreference(userId) {
+  if (!userId) return null;
+  try {
+    return sessionStorage.getItem(workspacePreferenceKey(userId));
+  } catch {
+    return null;
+  }
+}
 
 const WORKSPACES = [
   { id: 'operate', label: 'Operate', icon: Zap, caption: 'Run events', items: [
@@ -1169,8 +1179,11 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   })).filter(group => group.items.length), [canOpen]);
   const [scopeSelection, setScopeSelection] = useState(null);
   const scopes = useMemo(() => previewScopes(fixturePermissions, page), [fixturePermissions, page]);
-  const scope = scopes.find(item => scopeSelection?.identity === session?.user?.id && item.id === scopeSelection?.id) || scopes[0];
   const userId = session?.user?.id;
+  const storedScopeId = useMemo(() => readWorkspacePreference(userId), [userId]);
+  const selectedScopeId = scopeSelection?.identity === userId ? scopeSelection?.id : storedScopeId;
+  // A stored preference must still match a currently permitted workspace for this page.
+  const scope = scopes.find(item => item.id === selectedScopeId) || scopes[0];
   const tournamentAssignmentReceipt = useMemo(() => {
     if (!userId || scope?.id !== 'all' || !verifiedPermissions || verifiedPermissions.role === 'super_admin'
       || !Array.isArray(verifiedPermissions.tournamentAssignments)) return undefined;
@@ -1179,7 +1192,10 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const setScope = item => {
     setContext({ event: null, registration: null });
     setCommandOpen(false);
-    setScopeSelection({ id: item.id, identity: session?.user?.id });
+    setScopeSelection({ id: item.id, identity: userId });
+    try {
+      if (userId) sessionStorage.setItem(workspacePreferenceKey(userId), item.id);
+    } catch { /* Switching still works when the browser blocks storage. */ }
     const query = new URLSearchParams(location.search);
     for (const key of ['event', 'calendarEvent', 'create', 'action', 'registration', 'detail', 'player', 'ticket', 'division', 'organisation']) query.delete(key);
     navigate({ pathname: location.pathname, search: query.toString() }, { replace: true });
@@ -1287,7 +1303,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'settings') content = <ReviewSettingsWorkspace client={supabase} session={session} refreshRevision={playerRefresh} mayOpenLicences={canOpen('licenses')} />;
   else if (page === 'blog') content = <ReviewBlogWorkspace client={supabase} session={session} refreshRevision={playerRefresh} />;
   else if (page === 'gallery') content = <GalleryWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
-  else if (page === 'team-access') content = scope.id !== 'all' ? <section className="ap-section ax-block"><ShieldCheck size={28} /><h2>Account access management</h2><p>Return to your account workspace to review permissions. Delegated organisation and club access management is still being connected.</p><button className="ap-secondary" onClick={() => { setScopeSelection(null); setContext({ event: null, registration: null }); }}>Return to account workspace</button></section> : <AccessWorkspace key={`${session?.user?.id || 'signed-out'}-${playerRefresh}`} session={session} permissions={permissions} onRefreshPermissions={onRefreshPermissions} />;
+  else if (page === 'team-access') content = scope.id !== 'all' ? <section className="ap-section ax-block"><ShieldCheck size={28} /><h2>Account access management</h2><p>Return to your account workspace to review permissions. Delegated organisation and club access management is still being connected.</p><button className="ap-secondary" onClick={() => setScope(scopes[0])}>Return to account workspace</button></section> : <AccessWorkspace key={`${session?.user?.id || 'signed-out'}-${playerRefresh}`} session={session} permissions={permissions} onRefreshPermissions={onRefreshPermissions} />;
   else if (page === 'players' && session && (permissionsLoading || !permissions)) content = <section className="ap-section ap-live-loading" role="status">Checking Players access…</section>;
   else if (page === 'players' && session && permissions?.role !== 'super_admin' && !permissions?.allowed_tabs?.includes('players')) content = <section className="ap-section ap-live-loading"><ShieldCheck size={28} /><h2>Players access is required</h2><p>This account does not have access to the existing Players admin module.</p></section>;
   else if (page === 'players') content = <PlayersWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} scopeId={scope.id} permissions={permissions} canManageLicences={canOpen('licenses')} />;

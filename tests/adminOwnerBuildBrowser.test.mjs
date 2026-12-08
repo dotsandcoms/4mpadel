@@ -65,8 +65,11 @@ const user = { id:userId, email:'operator@fixture.invalid', aud:'authenticated',
   role:'authenticated', app_metadata:{provider:'email',providers:['email']}, user_metadata:{}, created_at:'2034-10-01T00:00:00Z' };
 const future = Math.floor(Date.now()/1000)+3_600;
 const to64 = data => Buffer.from(JSON.stringify(data)).toString('base64url');
-const token = to64({ alg:'HS256', typ:'JWT' }) + '.' + to64({ sub:userId, session_id:sessionId, role:'authenticated', exp:future }) + '.c2lnbmF0dXJl';
-const localSession = { user, access_token:token, refresh_token:'fictional-refresh-token', token_type:'bearer', expires_at:future, expires_in:3600 };
+function sessionFor(actor) {
+  const token = to64({ alg:'HS256', typ:'JWT' }) + '.' + to64({ sub:actor.id, session_id:sessionId, role:'authenticated', exp:future }) + '.c2lnbmF0dXJl';
+  return { user:actor, access_token:token, refresh_token:'fictional-refresh-token', token_type:'bearer', expires_at:future, expires_in:3600 };
+}
+const localSession = sessionFor(user);
 
 const cors = { 'access-control-allow-origin':'*',
   'access-control-allow-methods':'GET,HEAD,POST,OPTIONS',
@@ -86,6 +89,10 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
   const isPlatform = role === 'platform';
   const isOwner = ['owner', 'owner-with-transactions', 'owner-revoked'].includes(role);
   const imported = eventList?.imported;
+  const workspaceFixture = eventList?.workspace;
+  const hostEvent = workspaceFixture?.event ?? event;
+  const organisations = () => workspaceFixture?.organisations ?? [{ id:organisationId,status:'approved',name:'Fictional Organisation' }];
+  const allowedOrganisation = id => organisations().some(organisation => organisation.id === id);
   const eventMessages = imported ? { ...messageEvent, id:imported.id, title:imported.event_name } : messageEvent;
   const audienceCount = imported ? 2 : 4;
   const canReadTestMessages = () => (isOwner && timetable?.status === 'published')
@@ -96,8 +103,10 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
     await page.setViewport({ width:390, height:844 });
     page.setDefaultTimeout(8_000);
     page.on('pageerror', error => issues.push(error.message));
-    if (role !== 'signed-out') await page.evaluateOnNewDocument((key, value) => localStorage.setItem(key, JSON.stringify(value)),
-      'sb-abcdefghijklmnopqrst-auth-token', localSession);
+    if (role !== 'signed-out') await page.evaluateOnNewDocument((key, value, allowActorChange) => {
+      const override = allowActorChange ? sessionStorage.getItem('owner-admin-test-session') : null;
+      localStorage.setItem(key, override ?? JSON.stringify(value));
+    }, 'sb-abcdefghijklmnopqrst-auth-token', localSession, Boolean(workspaceFixture));
     await page.setRequestInterception(true);
     if (timetable || imported) {
       const connection = await page.createCDPSession();
@@ -124,7 +133,7 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
         calls.push({ method:request.method(), pathname, query:Object.fromEntries(searchParams), args });
         let data;
         switch (pathname) {
-          case '/auth/v1/user': data = user; break;
+          case '/auth/v1/user': data = workspaceFixture?.session?.user ?? user; break;
           case '/rest/v1/rpc/account_is_active': data = true; break;
           case '/rest/v1/rpc/is_super_admin': data = isPlatform; break;
           case '/rest/v1/admin_sidebar_permissions':
@@ -161,26 +170,31 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             if (request.method() === 'HEAD') return request.respond({ status:200, headers:{...cors, 'content-range':'0-0/1'} });
             break;
           }
-          case '/rest/v1/organisation_members': data = isOwner
-            ? [{ role:'owner', user_email:user.email, organisations:{ id:organisationId, status:'approved', name:'Fictional Organisation' } }]
-            : []; break;
+          case '/rest/v1/organisation_members':
+            data = isOwner || (isPlatform && workspaceFixture)
+              ? organisations().map(organisation => ({ role:'owner',user_email:workspaceFixture?.session?.user.email ?? user.email,organisations:organisation }))
+              : [];
+            break;
           case '/rest/v1/rpc/tm_list_events':
             data = role === 'scorer' ? [{ ...event, capabilities:['results'] }]
               : role === 'scheduler' ? [{ ...event, capabilities:['schedule'] }] : [];
             break;
-          case '/rest/v1/calendar':
+          case '/rest/v1/calendar': {
+            const requestedOrg = searchParams.get('organisation_id')?.slice(3);
             if (!isPlatform) {
               if (role === 'assigned-finance') assert.equal(searchParams.get('id'), 'in.(77)');
               else {
                 assert.equal(isOwner,true);
-                assert.equal(searchParams.get('organisation_id'), 'eq.' + organisationId);
+                assert(allowedOrganisation(requestedOrg));
+                assert.equal(searchParams.get('organisation_id'),'eq.' + requestedOrg);
               }
             }
             data = eventList ? eventList.events.filter(row =>
-              (isPlatform || row.organisation_id === organisationId)
+              (!requestedOrg || row.organisation_id === requestedOrg)
               && (!searchParams.has('id') || searchParams.get('id') === 'eq.' + row.id))
               : searchParams.get('id') === 'eq.999' ? [] : [finances ? paidEvent : event];
             break;
+          }
           case '/rest/v1/rpc/can_manage_event':
             if (!imported) { data = []; break; }
             assert(isOwner || isPlatform);
@@ -250,7 +264,7 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             break;
           case '/functions/v1/event-finance-summary':
             if (eventList) assert(args.event_ids.every(id => eventList.events.some(row =>
-              row.id === id && (isPlatform || row.organisation_id === organisationId))));
+              row.id === id && (isPlatform || allowedOrganisation(row.organisation_id)))));
             else assert.deepEqual(args, { event_ids:[77] });
             data = { summaries:args.event_ids.map(id => ({ id, stats:{ entries:5, billed:750, collected:600, outstanding:150,
               paidCount:4, compedCount:0, uniquePlayersCount:10, licenses:{ full:8,temp:2,none:0 } },
@@ -259,8 +273,9 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
                 organiserRetained:0, entryFeesRefunded:0, dueToOrg:580, issues:[] } })) }; break;
           case '/rest/v1/rpc/tm_host_schedule':
             assert.equal(role,'owner');
-            assert.equal(args.p_organisation,organisationId);
-            assert.equal(String(args.p_event),'77');
+            assert(allowedOrganisation(args.p_organisation));
+            assert.equal(args.p_organisation,hostEvent.organisation_id);
+            assert.equal(String(args.p_event),String(hostEvent.id));
             if (args.p_action === 'publish_schedule') {
               assert.equal(timetable?.status,'draft');
               assert.deepEqual(args.p_payload,{ p_expected:savedSchedule.revision,p_source:sourceFingerprint });
@@ -272,7 +287,7 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
               data = { organisationId,eventId:event.id,action:'publish_schedule',status:'published',revision:timetable.revision };
             } else {
               assert.equal(args.p_action,'snapshot');
-              data = { ...tournamentSnapshot(), organisationId, hostDrawPreparation:true, hostSchedule:true,
+              data = { ...tournamentSnapshot(), event:hostEvent, organisationId:hostEvent.organisation_id, hostDrawPreparation:true, hostSchedule:true,
                 capabilities:['host_players_review','draws','seeds','schedule','host_schedule_settings'] };
             }
             break;
@@ -493,6 +508,75 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     assert(!calls.some(call => call.pathname.endsWith('/tm_snapshot')));
   });
   console.log('Organiser membership admits the exact event and preserves division scope across Draws, Schedule and Results.');
+  await t.test('refresh restores the selected tournament workspace only while the account can use it', async () => {
+    const firstOrg = { id:organisationId,name:'First fixture organisation',status:'approved' };
+    const nextOrg = { id:'f9876543-1111-4111-8111-111111111111',name:'Second fixture organisation',status:'approved' };
+    const firstEvent = { ...event,id:78,event_name:'First organisation tournament' };
+    const nextEvent = { ...event,organisation_id:nextOrg.id,event_name:'Second organisation tournament' };
+    const currentScope = page => page.$eval('.ap-scope-trigger b', name => name.textContent);
+    const selectNextOrg = async page => {
+      await clickSelector(page,'.ap-scope-trigger');
+      await page.waitForSelector('.ap-scope-menu [role="option"]');
+      await page.$$eval('.ap-scope-menu [role="option"]', (options, name) =>
+        options.find(option => option.querySelector('b')?.textContent === name).click(),nextOrg.name);
+    };
+    const workspace = { organisations:[firstOrg,nextOrg],event:nextEvent,session:localSession };
+    const listing = { events:[firstEvent,nextEvent],completions:[],workspace };
+    await withPage('owner','/admin-preview/events',async (page,calls) => {
+      await contains(page,firstEvent.event_name);
+      await selectNextOrg(page);
+      await click(page,nextEvent.event_name);
+      await page.waitForSelector('.ap-event-title h1');
+      await click(page,'Draws','[role="tab"]');
+      await click(page,'Draw generator');
+      await page.waitForSelector('.tm-tabs [aria-current="page"][href*="workspace=draws"]');
+      const beforeRefresh = calls.length;
+      await page.reload();
+      await page.waitForFunction(() => document.querySelector('.tm-tabs') || document.body.innerText.includes('This event is not available in your admin scope.'));
+      assert.equal(await currentScope(page),nextOrg.name);
+      await page.waitForSelector('.tm-tabs [aria-current="page"][href*="workspace=draws"]');
+      const calendarReads = calls.slice(beforeRefresh).filter(call => call.pathname.endsWith('/calendar'));
+      assert(calendarReads.length > 0);
+      assert(calendarReads.every(call => call.query.organisation_id === 'eq.' + nextOrg.id
+        && call.query.id === 'eq.' + nextEvent.id));
+      assert(calls.slice(beforeRefresh).some(call => call.pathname.endsWith('/tm_host_schedule')
+        && call.args.p_organisation === nextOrg.id && String(call.args.p_event) === String(nextEvent.id)));
+
+      const changeActor = async value => {
+        workspace.session = value;
+        await page.evaluate(session => sessionStorage.setItem('owner-admin-test-session', JSON.stringify(session)),value);
+      };
+      const expectDenial = async () => {
+        const before = calls.length;
+        await page.reload();
+        await contains(page,'This event is not available in your admin scope.');
+        assert.equal(await currentScope(page),firstOrg.name);
+        assert(calls.slice(before).every(call => !call.pathname.endsWith('/tm_host_schedule')
+          && call.query.organisation_id !== 'eq.' + nextOrg.id));
+      };
+      const otherSession = sessionFor({ ...user,id:'f1234567-1111-4111-8111-111111111111',email:'second-actor@fixture.invalid' });
+      await changeActor(otherSession);
+      await expectDenial();
+
+      await changeActor(localSession);
+      workspace.organisations = [firstOrg];
+      await expectDenial();
+    },null,listing);
+
+    workspace.organisations = [firstOrg,nextOrg];
+    await withPage('platform','/admin-preview/events',async page => {
+      await contains(page,firstEvent.event_name);
+      assert.equal(await currentScope(page),'All 4M Padel');
+      await selectNextOrg(page);
+      await page.waitForFunction(name => document.querySelector('.ap-scope-trigger b')?.textContent === name,{},nextOrg.name);
+      await page.goto(fixture + '/admin-preview/tournaments');
+      await contains(page,'Tournament Manager');
+      assert.equal(await currentScope(page),'All 4M Padel');
+      await page.goto(fixture + '/admin-preview/events');
+      await contains(page,nextEvent.event_name);
+      assert.equal(await currentScope(page),nextOrg.name);
+    },null,listing);
+  });
   await t.test('an organiser can open the published event’s announcement with its eligible audience', async () => {
     const scheduleRoute = '/admin-preview/event?event=77&action=host-draw&workspace=schedule&division=one';
     await withPage('owner',scheduleRoute,async (page,calls) => {
