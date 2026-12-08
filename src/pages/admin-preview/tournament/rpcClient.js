@@ -4,6 +4,7 @@ import { canCompleteNativeDraw, nativeCompletionReview } from '../nativeDrawLife
 import { canEnableSilverPlate, prepareLinkedPlate } from '../nativeLinkedPlate.js';
 import { isSapaRankingDate, nativeSapaSeedCategory } from '../../../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import { needsReviewedGroupQualification } from './utils/tournament/draws.js';
+import { tournamentWorkflow } from './utils/tournament/workflow.js';
 
 // Exact current MAIN tm_* contracts, isolated from the legacy admin.
 const HOST_ROTATION_RESULTS = ['record_rotation_score', 'complete_rotation'];
@@ -22,6 +23,32 @@ const reviewedResultStatuses = new Map([
 const seedPoints = value => Number.isFinite(value) && value >= 0;
 const exactPlayerId = value => typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value)
     && (value.length < 19 || value <= '9223372036854775807');
+const FINALISATION_CHANGED = 'Division results changed. Refresh and review the saved results again.';
+
+function divisionResultEvidence(data, divisionId) {
+    if (!data?.event?.id || !data.capabilities?.includes('corrections')) throw new Error(FINALISATION_CHANGED);
+    const row = tournamentWorkflow(data).rows.find(item => String(item.division.id) === String(divisionId));
+    if (!row?.published || !row.complete || row.finalised) throw new Error(FINALISATION_CHANGED);
+    const draws = data.draws.filter(draw => String(draw.division_id) === String(divisionId) && draw.status !== 'archived');
+    const drawIds = new Set(draws.map(draw => draw.id));
+    const matchIds = new Set(row.games.map(match => match.id));
+    if (draws.some(draw => String(draw.event_id) !== String(data.event.id))) throw new Error(FINALISATION_CHANGED);
+    return JSON.stringify([
+        draws.map(draw => JSON.stringify([draw.id, draw.status, draw.format, draw.updated_at,
+            draw.scoring_rules?.americano?.fixtures?.map(fixture => [fixture.id, fixture.score])])).sort(),
+        row.games.map(match => JSON.stringify([match.id, match.status, match.entry_one_id, match.entry_two_id,
+            match.winner_entry_id, match.loser_entry_id, match.result_type, match.result_summary, match.updated_at])).sort(),
+        (data.sets || []).filter(set => matchIds.has(set.match_id)).map(set => JSON.stringify([set.match_id, set.set_number,
+            set.entry_one_games, set.entry_two_games, set.entry_one_tiebreak, set.entry_two_tiebreak, set.is_match_tiebreak])).sort(),
+        (data.standings || []).filter(standing => drawIds.has(standing.draw_id)).map(standing => JSON.stringify([standing.group_id,
+            standing.entry_id, standing.position, standing.requires_manual_resolution])).sort(),
+    ]);
+}
+
+function finalisationReceiptMatches(receipt, eventId, divisionId) {
+    return typeof receipt?.eventId === 'string' && receipt.eventId === String(eventId) && receipt.divisionId === divisionId
+        && typeof receipt.fingerprint === 'string' && /^[a-f0-9]{32}$/.test(receipt.fingerprint);
+}
 
 function reviewedSapaSeeds(review, category, eligible) {
     const entries = review?.entries;
@@ -52,6 +79,42 @@ async function verifyActor() {
     const { data: auth, error: authError } = await supabase.auth.getUser();
     if (authError || auth?.user?.id !== userId) throw new Error('Your signed-in account changed. Reload Tournament Manager before saving.');
     if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+}
+
+async function reviewFinalisation(data, divisionId) {
+    if (hostEvent || scopeId !== 'all' || !userId) throw new Error(FINALISATION_CHANGED);
+    const evidence = divisionResultEvidence(data, divisionId);
+    const eventId = data.event.id;
+    await verifyActor();
+    const { data: receipt, error } = await supabase.rpc('tm_review_division_finalisation', { p_event: eventId, p_division: divisionId });
+    if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+    if (error && error.code !== 'PGRST202') throw new Error(error.message);
+    if (!error && !finalisationReceiptMatches(receipt, eventId, divisionId)) throw new Error(FINALISATION_CHANGED);
+    const fresh = await tournamentRpc('snapshot', { p_event: String(eventId) });
+    if (!isCurrent() || String(fresh?.event?.id) !== String(eventId) || divisionResultEvidence(fresh, divisionId) !== evidence) {
+        throw new Error(FINALISATION_CHANGED);
+    }
+    return { eventId: String(eventId), divisionId, evidence, fingerprint: error ? null : receipt.fingerprint };
+}
+
+async function finaliseDivision(data, divisionId, review) {
+    const eventId = data.event.id;
+    if (hostEvent || scopeId !== 'all' || !userId || review?.eventId !== String(eventId) || review.divisionId !== divisionId
+        || divisionResultEvidence(data, divisionId) !== review.evidence) throw new Error(FINALISATION_CHANGED);
+    const request = { p_event: eventId, p_division: divisionId };
+    if (review.fingerprint === null) {
+        // Older backends only support the legacy write. Recheck the exact visible scores first.
+        const fresh = await tournamentRpc('snapshot', { p_event: String(eventId) });
+        if (String(fresh?.event?.id) !== review.eventId || divisionResultEvidence(fresh, divisionId) !== review.evidence) {
+            throw new Error(FINALISATION_CHANGED);
+        }
+        return tournamentRpc('finalise', request);
+    }
+    const receipt = await tournamentRpc('finalise_reviewed_division', { ...request, p_expected: review.fingerprint });
+    if (!isCurrent() || !finalisationReceiptMatches(receipt, eventId, divisionId) || receipt.fingerprint !== review.fingerprint) {
+        throw new Error('Could not verify the division finalisation.');
+    }
+    return receipt;
 }
 
 async function nativeSeeding(snapshot, divisionId, source, expected, confirmation = null) {
@@ -246,12 +309,16 @@ function rotationSchedule(name, data, draw, minutes, rest, review) {
 
 async function reviewedFixedPairScore(data, draw, match, score, liveOnly) {
     const recorded = hasNativeMatchResult(match);
+    const completedCorrection = !liveOnly && recorded && data.canCorrectCompletedResults === true
+        && draw.status === 'completed' && ['played', 'retirement'].includes(match.result_type)
+        && score?.kind === match.result_type && score.winner === match.winner_entry_id;
     const expectedStatus = liveOnly ? 'in_progress' : reviewedResultStatuses.get(score?.kind);
     const validOutcome = liveOnly
         ? score?.kind === 'live' && score.winner === null && match.status === 'in_progress' && data.event.is_visible === true
         : expectedStatus && [match.entry_one_id, match.entry_two_id].includes(score.winner);
     if (!validOutcome || !data.capabilities.includes(recorded ? 'corrections' : 'results')
-        || String(draw.event_id) !== String(data.event.id) || !canUpdateNativeMatches(draw) || !canScoreNativeMatch(draw, match)
+        || String(draw.event_id) !== String(data.event.id) || (!canUpdateNativeMatches(draw) && !completedCorrection)
+        || !canScoreNativeMatch(draw, match)
         || !data.draws.some(current => current.id === draw.id && current.updated_at === draw.updated_at && current.status === draw.status)
         || !data.matches.some(current => current.id === match.id && current.draw_id === draw.id
             && current.updated_at === match.updated_at && current.status === match.status
@@ -385,7 +452,8 @@ return {
     result: (data, match, result) => tournamentRpc('record_result', { p_event: data.event.id, p_match: match.id, p_expected: match.updated_at, p_result: result }),
     liveScore: (data, draw, match, score) => reviewedFixedPairScore(data, draw, match, score, true),
     reviewedScore: (data, draw, match, score) => reviewedFixedPairScore(data, draw, match, score, false),
-    finalise: (data, division) => tournamentRpc('finalise', { p_event: data.event.id, p_division: division }),
+    reviewFinalisation,
+    finalise: finaliseDivision,
     access: (data, email, capabilities) => tournamentRpc('set_access', { p_event: data.event.id, p_email: email, p_capabilities: capabilities }),
 };
 

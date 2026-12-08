@@ -14,6 +14,7 @@ const awardReviewRpc = 'review_admin_native_ranking_awards';
 const awardConfirmRpc = 'confirm_admin_native_ranking_awards';
 const awardScope = { p_event:'11', p_division:'51', p_draw:'draw-a' };
 const firstAwardToken = '90000000-aaaa-4aaa-8aaa-000000000001';
+const divisionFinalisationFingerprint = '1234567890abcdeffedcba0987654321';
 const matchTimingRpc = 'native_save_reviewed_match_schedule';
 const moveFixtureId = '00000000-0000-4000-8000-000000000073';
 const scoreReportsRpc = 'get_native_team_league_score_submissions';
@@ -704,15 +705,26 @@ before(async () => {
                         tournament.sets=score.sets.map((set,index)=>({match_id:tournamentMatch.id,set_number:index+1,
                             entry_one_games:set.games[0],entry_two_games:set.games[1],entry_one_tiebreak:set.tiebreak?.[0],
                             entry_two_tiebreak:set.tiebreak?.[1],duration_minutes:set.duration}));
+                        if (window.kind==='tournament-reviewed-correction-closed') tournament.finalisations=[{division_id:51,valid:false}];
                         return {data:{eventId:'11',drawId:tournamentDraw.id,matchId:tournamentMatch.id,status,updatedAt,winnerEntryId:score.winner}};
                     }
                     if (name==='tm_record_result') return { data:true };
-                    if (name==='tm_finalise' && window.kind==='tournament-ranking') {
+                    if (name==='tm_review_division_finalisation') {
+                        if (!['tournament-ranking-reviewed','tournament-ranking-wrong-review'].includes(window.kind)) {
+                            return {error:{code:'PGRST202',message:'This connection uses the legacy finaliser'}};
+                        }
+                        return {data:{eventId:'11',divisionId:window.kind==='tournament-ranking-wrong-review' ? 52 : 51,
+                            fingerprint:window.finalisationFingerprint}};
+                    }
+                    if (['tm_finalise','tm_finalise_reviewed_division'].includes(name) && window.kind.startsWith('tournament-ranking')) {
                         if (args.p_event!==event.id || args.p_division!==division.id) return {error:{message:'Wrong division'}};
+                        if (name==='tm_finalise_reviewed_division' && args.p_expected!==window.finalisationFingerprint) {
+                            return {error:{code:'40001',message:'Division results changed before finalisation'}};
+                        }
                         Object.assign(nativeDraw,{status:'completed',updated_at:'draw-finalised'});
                         tournament.draws=[{...nativeDraw}];
                         tournament.finalisations=[{division_id:division.id,valid:true}];
-                        return {data:true};
+                        return {data:name==='tm_finalise' ? true : {eventId:'11',divisionId:51,fingerprint:args.p_expected}};
                     }
                     if (name==='replace_registration_player') return { data:{ registration_id:'reg-1',new_email:'new@example.invalid',new_name:'New Player' } };
                     if (name==='private_draw_rehearsal_snapshot') return { data:{ version:1, owner_id:session.user.id, event } };
@@ -971,13 +983,19 @@ before(async () => {
                     return <MemoryRouter initialEntries={[route]}><AdminPreview session={session} permissions={permissions}/></MemoryRouter>;
                 }
                 const [added,setAdded]=useState(null);
-                if (kind === 'tournament-ranking' || kind === 'tournament-ranking-delegated') {
+                if (kind.startsWith('tournament-ranking')) {
                     const delegated = kind === 'tournament-ranking-delegated';
+                    tournament.draws = [{ ...nativeDraw }];
                     if (delegated) {
                         tournament.draws = [{ ...nativeDraw, status: 'completed' }];
                         tournament.finalisations = [{ division_id: division.id, valid: true }];
                     }
                     tournament.matches = [completedMatch];
+                    window.finalisationFingerprint=${JSON.stringify(divisionFinalisationFingerprint)};
+                    window.correctCompletedScore = () => {
+                        window.finalisationFingerprint='e'.repeat(32);
+                        tournament.matches= [ { ...completedMatch, result_summary:[2,1] } ];
+                    };
                     tournament.capabilities = ['results', 'corrections'];
                     return <MemoryRouter initialEntries={['/admin-preview/tournaments?event=11&workspace=results']}>
                         <TournamentAdminWorkspace client={client} session={session} scopeId="all" canBuildEvents={!delegated} />
@@ -1023,18 +1041,25 @@ before(async () => {
                     }
                     if (kind.startsWith('tournament-reviewed-')) {
                         const correction=kind.startsWith('tournament-reviewed-correction');
+                        const closed=kind.startsWith('tournament-reviewed-correction-closed');
                         const rotation=kind==='tournament-reviewed-rotation';
                         const {id,event_name,start_date,end_date,venue,slug}=event;
                         tournament.event={id,event_name,start_date,end_date,venue,slug,is_visible:!correction};
                         Object.assign(tournamentDraw,{event_id:id,scoring_rules:{sets_to_win:2}});
                         Object.assign(tournamentMatch,{status:correction?'completed':rotation?'scheduled':'in_progress',result_summary:[correction?2:1,0]});
                         if (correction) Object.assign(tournamentMatch,{result_type:'played',winner_entry_id:'tm-1',loser_entry_id:'tm-2'});
-                        tournament.capabilities=kind==='tournament-reviewed-correction'?['corrections']:['results'];
+                        tournament.capabilities=kind==='tournament-reviewed-correction'||closed?['corrections']:['results'];
                         tournament.sets=[
                             {match_id:tournamentMatch.id,set_number:1,entry_one_games:7,entry_two_games:6,
                                 entry_one_tiebreak:7,entry_two_tiebreak:4,duration_minutes:49},
                             {match_id:tournamentMatch.id,set_number:2,entry_one_games:correction?6:2,entry_two_games:correction?4:1},
                         ];
+                        if (closed) {
+                            tournamentDraw.status='completed';
+                            tournament.canCorrectCompletedResults=kind==='tournament-reviewed-correction-closed';
+                            tournament.finalisations=[{division_id:51,valid:true}];
+                            tournament.sets=[];
+                        }
                         if (rotation) {
                             const players=[1,2,3,4].map(n=>({id:'rot-'+n,name:'Player '+n}));
                             const fixtures=[{id:'r1-m1',round:1,wave:0,court:1,one:['rot-1','rot-2'],two:['rot-3','rot-4']}];
@@ -2576,8 +2601,8 @@ test('Tournament Results finalises a division and lets a platform admin review a
     try {
         await clickText(page, 'Results & standings');
         assert.equal(await page.evaluate(() => document.body.textContent.includes('Review ranking points')), false);
-        page.once('dialog', dialog => dialog.accept());
         await clickText(page, 'Finalise division');
+        await clickText(page, 'Confirm finalisation', 'dialog button');
         await clickText(page, 'Review ranking points');
         assert.match(await page.$eval('dialog header', node => node.textContent), /Silver Open · Open/);
         await page.waitForFunction(() => document.querySelector('dialog [aria-label="Final placements and points"]')
@@ -2606,6 +2631,51 @@ test('Tournament Results finalises a division and lets a platform admin review a
         assert.match(await delegated.$eval('.tm-panel', node => node.textContent), /Finalised/);
         assert.equal(await delegated.evaluate(() => document.body.textContent.includes('Review ranking points')), false);
     } finally { await delegated.close(); }
+});
+
+test('division finalisation verifies the reviewed revision and preserves the results when review is stale', async () => {
+    const writes = page => page.evaluate(() => window.calls.filter(([name]) => ['tm_finalise','tm_finalise_reviewed_division'].includes(name)));
+    const openReview = async page => {
+        await clickText(page, 'Results & standings');
+        await clickText(page, 'Finalise division');
+        await page.waitForSelector('dialog[open]');
+    };
+    const page = await open('tournament-ranking-reviewed');
+    try {
+        await openReview(page);
+        assert.match(await page.$eval('dialog[open]', node => node.textContent), /Open · 1 match resolved/);
+        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
+        assert.deepEqual(await writes(page), []);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('dialog[open]', { hidden: true });
+        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Finalise division');
+        await clickText(page, 'Finalise division');
+        await clickText(page, 'Confirm finalisation', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body > [role=status]')?.textContent === 'Division finalised', { polling: 50 });
+        assert.deepEqual(await writes(page), [['tm_finalise_reviewed_division', { p_event:11, p_division:51,
+            p_expected:divisionFinalisationFingerprint }]]);
+    } finally { await page.close(); }
+
+    for (const kind of ['tournament-ranking-reviewed', 'tournament-ranking-legacy-stale']) {
+        const stale = await open(kind);
+        try {
+            await openReview(stale);
+            await stale.waitForSelector('dialog[open] button:not(:disabled)[type=submit]');
+            await stale.evaluate(() => window.correctCompletedScore());
+            await clickText(stale, 'Confirm finalisation', 'dialog button');
+            await stale.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('Division results changed'), { polling: 50 });
+            assert.deepEqual((await writes(stale)).map(([name]) => name), kind.endsWith('legacy-stale') ? [] : ['tm_finalise_reviewed_division']);
+            assert.equal(await stale.evaluate(() => document.body.textContent.includes('Review ranking points')), false);
+        } finally { await stale.close(); }
+    }
+
+    const wrong = await open('tournament-ranking-wrong-review');
+    try {
+        await openReview(wrong);
+        await wrong.waitForSelector('dialog [role=alert]');
+        assert.equal(await wrong.$eval('dialog button[type=submit]', button => button.disabled), true);
+        assert.deepEqual(await writes(wrong), []);
+    } finally { await wrong.close(); }
 });
 
 test('Tournament schedule publication leaves a cancelled review private and rechecks its exact revision', async () => {
@@ -2887,6 +2957,42 @@ test('Tournament Manager corrections require a reason and a corrections grant', 
         assert.doesNotMatch(await denied.$eval('.tm-live-card', card => card.textContent), /Correct result/);
         assert.deepEqual(await tournamentScoreWrites(denied), []);
     } finally { await denied.close(); }
+});
+
+test('a score-only correction on a completed draw keeps the winner and reopens finalisation review', async () => {
+    const page = await open('tournament-reviewed-correction-closed');
+    try {
+        await clickText(page, 'Results & standings');
+        await clickText(page, 'Correct result');
+        await page.waitForSelector('dialog[open] input[type=number]');
+        const setSummary = (one, two) => page.$$eval('dialog[open] input[type=number]', (fields, values) => {
+            fields.forEach((field, index) => {
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, values[index]);
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        }, [one, two]);
+        await page.type('dialog textarea', 'Checked the court scorecard');
+        await setSummary('0', '2');
+        await clickText(page, 'Review correction', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('dialog [role=alert]')?.textContent.includes('Keep the original winner'), { polling: 50 });
+        assert.deepEqual(await tournamentScoreWrites(page), []);
+        await setSummary('2', '1');
+        await clickText(page, 'Review correction', 'dialog button');
+        await clickText(page, 'Save reviewed score', 'dialog button');
+        await page.waitForFunction(() => document.querySelector('.tm-body')?.textContent.includes('Results changed after finalisation'), { polling: 50 });
+        const [[name, payload]] = await tournamentScoreWrites(page);
+        assert.equal(name, 'tm_record_reviewed_result');
+        assert.deepEqual(payload.p_result, { kind:'played', winner:'tm-1', summary:[2,1], sets:[], reason:'Checked the court scorecard' });
+        assert.equal(await page.$$eval('.tm-panel button', buttons => buttons.some(button => button.textContent === 'Finalise division' && !button.disabled)), true);
+    } finally { await page.close(); }
+
+    const legacy = await open('tournament-reviewed-correction-closed-legacy');
+    try {
+        await clickText(legacy, 'Results & standings');
+        await legacy.waitForSelector('.tm-live-card');
+        assert.doesNotMatch(await legacy.$eval('.tm-live-card', card => card.textContent), /Correct result/);
+        assert.deepEqual(await tournamentScoreWrites(legacy), []);
+    } finally { await legacy.close(); }
 });
 
 test('Tournament Manager preserves the match start and Americano rally score contracts', async () => {

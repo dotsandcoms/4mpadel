@@ -1,5 +1,5 @@
 import SearchableDropdown from '../../../components/SearchableDropdown';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Play, Plus, SlidersHorizontal, Trophy } from 'lucide-react';
 import { tournamentFixtures, localDay, localTime } from './utils/tournament/scheduling';
 import { PUBLISHED, RESOLVED, tournamentWorkflow } from './utils/tournament/workflow';
@@ -34,6 +34,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     const [selected, setSelected] = useState(null);
     const [matchControls, setMatchControls] = useState(null);
     const [ranking, setRanking] = useState(null);
+    const [finalisation, setFinalisation] = useState(null);
     const activeDivisions = new Set(workflow.rows.map(({ division }) => division.id));
     const eventDraws = host ? data.draws.filter(draw =>
         String(draw.event_id) === String(data.event.id) && activeDivisions.has(draw.division_id)) : data.draws;
@@ -60,7 +61,9 @@ export default function Results({ data, client, act, busy, saving, error, rankin
         const hostCanScore = hostEditable && nativeMatch && !lockedGroup;
         const ready = ['pending', 'scheduled'].includes(f.status);
         const reviewedFixedPair = nativeMatch && typeof client.reviewedScore === 'function';
-        const canScoreTournament = draw && canUpdateNativeMatches(draw) && hasPlayers(f) && !lockedGroup
+        const completedCorrection = data.canCorrectCompletedResults === true && draw?.status === 'completed' && reviewedFixedPair
+            && recorded && ['played', 'retirement'].includes(f.result_type);
+        const canScoreTournament = draw && (canUpdateNativeMatches(draw) || completedCorrection) && hasPlayers(f) && !lockedGroup
             && (!canScoreNativeDraw(draw) || nativeMatch)
             && (recorded ? corrections : canEnter && (ready || f.status === 'in_progress'));
         const canScore = host ? hostCanScore : canScoreTournament;
@@ -86,7 +89,9 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                     ? client.startHostMatch(data, draw, f) : client.result(data, f, { kind: 'live' }), 'Match started')}><Play size={12} />Start</button>}
                 {canRecordLiveScore && <button type="button" className="tm-button quiet" disabled={busy}
                     onClick={() => setSelected({ draw, match: f, liveOnly: true })}>Update live score</button>}
-                {canScore && <button className="tm-button" disabled={busy} onClick={() => setSelected({ draw, match: f, reviewedFixedPair })}><Plus size={13} />{correct ? 'Correct result' : 'Enter result'}</button>}
+                {canScore && <button className="tm-button" disabled={busy}
+                    onClick={() => setSelected({ draw, match: f, reviewedFixedPair, lockOutcome: !host && completedCorrection })}>
+                    <Plus size={13} />{correct ? 'Correct result' : 'Enter result'}</button>}
                 {canOpenControls && <button type="button" className="tm-button quiet" disabled={busy}
                     onClick={() => setMatchControls({ draw, match: f })}><SlidersHorizontal size={13} />Match controls</button>}
                 {hostEditable && f.americano_fixture_key && <button className="tm-button quiet" onClick={() => go('draws', f.division_id)}>Open rotation scores</button>}
@@ -121,14 +126,14 @@ export default function Results({ data, client, act, busy, saving, error, rankin
             {workflow.rows.filter(row => row.published && includesDivision(row.division.id)).map(row => {
                 const { division, main, games, resolved, complete, finalised } = row;
                 const canAward = rankingAccess && finalised && main && canReviewNativeRanking(main);
+                const corrected = !finalised && data.finalisations?.some(item => item.division_id === division.id && item.valid === false);
                 return <div className="tm-list-item" key={division.id}>
-                    <div><strong>{division.name}</strong><p className="muted">{resolved} / {games.length} matches resolved</p></div>
+                    <div><strong>{division.name}</strong><p className="muted">{resolved} / {games.length} matches resolved</p>
+                        {corrected && <p className="muted">Results changed after finalisation. Review the division again before awarding points.</p>}</div>
                     <div className="tm-actions">
-                        {finalised ? <span className="tm-status done">Finalised</span> : <button className="tm-button" disabled={busy || !complete} onClick={() => {
-                            if (window.confirm('Confirm you have reviewed all results and placements for ' + division.name + '? Finalising locks this division.')) {
-                                act(() => client.finalise(data, division.id), 'Division finalised');
-                            }
-                        }}><Trophy size={13} />Finalise division</button>}
+                        {finalised ? <span className="tm-status done">Finalised</span> : <button type="button" className="tm-button" disabled={busy || !complete}
+                            onClick={event => setFinalisation({ division, resolved, snapshot: data, trigger: event.currentTarget })}>
+                            <Trophy size={13} />Finalise division</button>}
                         {canAward && <button type="button" className="tm-button primary" disabled={busy}
                             aria-label={'Review ranking points for ' + division.name}
                             onClick={() => setRanking({ event: data.event, draw: main, division })}>Review ranking points</button>}
@@ -161,6 +166,12 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 </section>;
             })}
         </>}
+        {finalisation && <DivisionFinalisationDialog selection={finalisation} client={client} busy={busy} saving={saving} error={error}
+            onClose={() => setFinalisation(null)} onConfirm={async proof => {
+                const saved = await act(() => client.finalise(data, finalisation.division.id, proof), 'Division finalised');
+                if (saved) setFinalisation(null);
+                return saved;
+            }} />}
         {rankingAccess && ranking && <NativeDrawRankingDialog {...rankingAccess} {...ranking} onClose={() => setRanking(null)} />}
         {host && matchControls && <HostMatchControls {...matchControls}
             division={data.divisions.find(division => division.id === matchControls.draw.division_id)?.name}
@@ -183,6 +194,55 @@ export default function Results({ data, client, act, busy, saving, error, rankin
             : <ResultDialog error={error} data={data} match={selected.match} busy={busy} saving={saving} onClose={() => setSelected(null)}
                 onSubmit={async result => { if (await act(() => client.result(data, selected.match, result), 'Result saved')) setSelected(null); }} />)}
     </div>;
+}
+
+function DivisionFinalisationDialog({ selection, client, busy, saving, error, onClose, onConfirm }) {
+    const dialog = useRef(null);
+    const title = useId();
+    const description = useId();
+    const [review, setReview] = useState({ loading: true });
+    const [failed, setFailed] = useState(false);
+    const { division, resolved, snapshot, trigger } = selection;
+    useEffect(() => {
+        const node = dialog.current;
+        node.showModal();
+        return () => { node.close(); if (trigger?.isConnected) trigger.focus(); };
+    }, [trigger]);
+    useEffect(() => {
+        let current = true;
+        const load = async () => {
+            try {
+                const proof = await client.reviewFinalisation?.(snapshot, division.id);
+                if (current) setReview({ proof });
+            } catch (issue) {
+                if (current) setReview({ error: issue.message });
+            }
+        };
+        load();
+        return () => { current = false; };
+    }, [client, snapshot, division.id]);
+    const canConfirm = !busy && !review.loading && !review.error && !failed;
+    return <dialog className="tm-dialog" ref={dialog} aria-labelledby={title} aria-describedby={description} onCancel={event => {
+        event.preventDefault();
+        if (!saving) onClose();
+    }}>
+        <form className="tm-stack" onSubmit={async event => {
+            event.preventDefault();
+            if (canConfirm) setFailed(!await onConfirm(review.proof));
+        }}>
+            <h3 id={title}>Review division finalisation</h3>
+            <div id={description}>
+                <p><strong>{division.name}</strong> · {resolved} {resolved === 1 ? 'match' : 'matches'} resolved</p>
+                <p>Finalise the saved results and placements before reviewing ranking points. A later correction requires a fresh review.</p>
+            </div>
+            {review.loading && <p role="status">Checking the saved division results…</p>}
+            {(review.error || failed) && <p role="alert" className="tm-notice">{review.error || error}</p>}
+            <div className="tm-actions">
+                <button type="button" className="tm-button" autoFocus disabled={saving} onClick={onClose}>Cancel</button>
+                <button type="submit" className="tm-button primary" disabled={!canConfirm}>{saving ? 'Finalising…' : 'Confirm finalisation'}</button>
+            </div>
+        </form>
+    </dialog>;
 }
 
 function HostMatchControls({ draw, match, division, featuredCount, busy, saving, error, onClose, onConfirm }) {
@@ -356,7 +416,7 @@ function HostDrawCompletion({ data, draws, editable, busy, onComplete }) {
     </section>;
 }
 
-function ReviewedResultDialog({ data, draw, match, busy, saving, error, onClose, onConfirm, liveOnly, allowLiveReview }) {
+function ReviewedResultDialog({ data, draw, match, busy, saving, error, onClose, onConfirm, liveOnly, allowLiveReview, lockOutcome }) {
     const dialog = useRef(null);
     const heading = useRef(null);
     const [review, setReview] = useState(null);
@@ -387,7 +447,8 @@ function ReviewedResultDialog({ data, draw, match, busy, saving, error, onClose,
                     }}>Edit score</button>
                     <button className="tm-button primary" type="submit" disabled={busy}>{saving ? 'Saving…' : 'Save reviewed score'}</button>
                 </footer>
-            </> : <NativeMatchResult draw={draw} match={{ ...match, score_sets: savedSets }} entries={data.entries} previous={draft} liveOnly={liveOnly} allowLiveReview={allowLiveReview}
+            </> : <NativeMatchResult draw={draw} match={{ ...match, score_sets: savedSets }} entries={data.entries} previous={draft} liveOnly={liveOnly}
+                allowLiveReview={allowLiveReview} lockOutcome={lockOutcome}
                 onCancel={onClose} onReview={setReview} />}
         </form>
     </dialog>;

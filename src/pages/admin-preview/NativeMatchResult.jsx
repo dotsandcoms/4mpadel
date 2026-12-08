@@ -17,7 +17,7 @@ const defaults = match => ({
   reason: '',
 });
 
-export default function NativeMatchResult({ draw, match, entries, previous, onReview, onCancel, liveOnly = false, allowLiveReview = true }) {
+export default function NativeMatchResult({ draw, match, entries, previous, onReview, onCancel, liveOnly = false, allowLiveReview = true, lockOutcome = false }) {
   const [draft, setDraft] = useState(() => previous || defaults(match));
   const [error, setError] = useState('');
   const correcting = hasNativeMatchResult(match);
@@ -51,10 +51,11 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
 
   return <section className="ap-native-match-score" aria-label={liveOnly ? 'Enter live score' : (correcting ? 'Correct ' : 'Enter ') + resultLabel}>
     <h3>{liveOnly ? 'Enter live score' : correcting ? 'Correct result' : 'Enter result'}</h3>
-    {!liveOnly && <label>Match outcome<select value={draft.kind} onChange={event => update('kind', event.target.value)}>
+    {lockOutcome && <p>The winner and match outcome stay the same. Update the score and record the reason for the correction.</p>}
+    {!liveOnly && !lockOutcome && <label>Match outcome<select value={draft.kind} onChange={event => update('kind', event.target.value)}>
       {Object.entries(outcomes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select></label>}
-    {!liveOnly && draft.kind !== 'played' && <label>Winning team<select value={draft.winner} onChange={event => update('winner', event.target.value)}>
+    {!liveOnly && !lockOutcome && draft.kind !== 'played' && <label>Winning team<select value={draft.winner} onChange={event => update('winner', event.target.value)}>
       <option value="">Choose a team</option>
       {teams.map((team, index) => <option key={team.id} value={index + 1}>{team.team_name}</option>)}
     </select></label>}
