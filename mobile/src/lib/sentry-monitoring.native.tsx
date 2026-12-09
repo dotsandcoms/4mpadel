@@ -1,10 +1,14 @@
 import { type ComponentType, type ReactElement, type ReactNode } from 'react';
 import * as Sentry from '@sentry/react-native';
 import { isRunningInExpoGo } from 'expo';
+import { Platform } from 'react-native';
 import { scrubSentryEvent, scrubSentryTransaction } from './telemetry-privacy';
 
 let enabled = false;
-const navigation = Sentry.reactNavigationIntegration({ enableTimeToInitialDisplay: !isRunningInExpoGo() });
+const navigation = Sentry.reactNavigationIntegration({
+  // Sentry 7.11.0 can crash on iOS while measuring the first frame of a navigation (getsentry/sentry-react-native#6148).
+  enableTimeToInitialDisplay: Platform.OS !== 'ios' && !isRunningInExpoGo(),
+});
 
 export function initializeSentry() {
   const dsn = process.env.EXPO_PUBLIC_SENTRY_DSN?.trim();

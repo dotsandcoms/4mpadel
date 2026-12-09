@@ -8,7 +8,7 @@ export type DrawMatch = { id: string; round: number; order: number; one: DrawTea
 export type DrawRound = { id: string; name: string; matches: DrawMatch[] };
 export type DrawStanding = { id: string; position: number; team: DrawTeam; played: number; won: number; lost: number; points: number };
 export type DrawSection = { id: string; name: string; kind: 'knockout' | 'group'; rounds: DrawRound[]; standings: DrawStanding[] };
-export type DrawChoice = { id: string; classId: string; name: string; stage: number; strength: number };
+export type DrawChoice = { id: string; classId: string; name: string; divisionName?: string; stage: number; strength: number };
 
 /** Results run from the final backwards. Draw/bracket source order is untouched. */
 export function orderedResultRounds(rounds: DrawRound[]): DrawRound[] {
@@ -20,11 +20,17 @@ const rows = (value: unknown): Row[] => Array.isArray(value) ? value.filter(row 
 const key = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
 const country = (value: unknown) => typeof value === 'string' && /^[a-z]{2}$/i.test(value.trim()) ? value.trim().toUpperCase() : null;
 function photo(value: unknown) { try { const url = new URL(String(value || '')); return url.protocol === 'https:' ? url.href : null; } catch { return null; } }
+const rankedinKey = (value: unknown) => typeof value === 'string' || typeof value === 'number' ? String(value).trim().toLowerCase() : '';
 function person(value: Row, directory: RankedPlayer[]): DrawPerson | null {
   const name = String(value.Name || value.name || '').trim();
   if (!name || /^(pending|bye|tbd)$/i.test(name)) return null;
-  const rankedinId = value.RankedinId || value.PlayerUrl?.match(/\/player\/([^/]+)/)?.[1];
-  const matches = directory.filter(p => value.profileId ? String(p.id) === String(value.profileId) : rankedinId ? p.rankedin_id === rankedinId : key(p.name) === key(name));
+  const rankedinId = rankedinKey(value.RankedinId) || rankedinKey(typeof value.PlayerUrl === 'string'
+    ? value.PlayerUrl.match(/\/player\/([^/?#]+)/i)?.[1] : null);
+  const matches = directory.filter(profile => {
+    if (value.profileId) return String(profile.id) === String(value.profileId);
+    if (rankedinId) return rankedinKey(profile.rankedin_id) === rankedinId;
+    return key(profile.name) === key(name);
+  });
   const profile = matches.length === 1 ? matches[0] : null;
   return { name, id: profile?.id ? String(profile.id) : null, photo: photo(profile?.image_url), country: country(value.CountryShort) || (typeof profile?.nationality === 'string' ? profile.nationality.trim() || null : null) };
 }
@@ -36,7 +42,7 @@ function team(value: Row | null | undefined, directory: RankedPlayer[]): DrawTea
 }
 export function publishedDrawChoices(payload: unknown): DrawChoice[] {
   return rows(payload).filter(c => c.IsPublished || c.ShowDraws).flatMap(c => rows(c.TournamentDraws).map(d => ({
-    id: `${c.Id}:${d.Id}`, classId: String(c.Id), name: `${c.Name}${c.TournamentDraws.length > 1 ? ` · ${d.Name}` : ''}`,
+    id: `${c.Id}:${d.Id}`, classId: String(c.Id), name: `${c.Name}${c.TournamentDraws.length > 1 ? ` · ${d.Name}` : ''}`, divisionName: c.Name,
     stage: Number(d.Stage || 0), strength: Number(d.Strength || 0),
   })));
 }

@@ -10,7 +10,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorBanner } from '@/components/error-banner';
 import { HomeAction } from '@/components/home-action';
 import { HomeHeader } from '@/components/home-header';
-import { HomeSky } from '@/components/home-sky';
+import { HomeSky, useHomeSkyAnimation } from '@/components/home-sky';
+import { HomeUpdateBanner } from '@/components/home-update-banner';
 import { PremierNewsRail } from '@/components/home-premier-news';
 import { TourTarget, ContextualTip, useGuidedTour } from '@/components/guided-tour';
 import { HomeSourcePicker, type HomeFeedTab } from '@/components/home-source-picker';
@@ -51,6 +52,7 @@ export default function HomeScreen() {
   const playerId = feed.profile.data?.id;
   const list = useRef<FlatList<Section>>(null), mounted = useRef(true);
   const scrollY = useMemo(() => new Animated.Value(0), []);
+  const skyAnimation = useHomeSkyAnimation(hour < 6 || hour >= 18, scrollY);
   const onHomeScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: Platform.OS !== 'web' }), [scrollY]);
   const local = source === '4m';
   const followedPlayers = (feed.following.data?.followedPlayers ?? []).filter(player => player.source === (local ? 'local' : 'pro'));
@@ -111,11 +113,15 @@ export default function HomeScreen() {
       navigation.navigate('rankings', { view: params.get('view') || 'Discover', source: params.get('source') || 'all', query: '', gender: 'all' });
     } else router.push(path as Href);
   };
-  const openEvent = (event: CalendarEvent, results = false) => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id), ...(results ? { tab: 'Results' } : {}) } });
+  const openEvent = (event: CalendarEvent, targetTab?: 'Matches' | 'Results') => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id), ...(targetTab ? { tab: targetTab } : {}) } });
   const openAction = (event: CalendarEvent, schedule = false) => {
+    const cta = schedule ? resolveScheduleEntryCta(event) : resolveFeaturedCta(event);
+    if (cta.action === 'matches' || cta.action === 'results') {
+      openEvent(event, cta.action === 'matches' ? 'Matches' : 'Results');
+      return;
+    }
     const balance = feed.payments.data?.find(action => action.eventId === event.id && (action.balanceDue ?? 0) > 0);
     if (event.hasEntryBalance && balance) { void openSitePath(balance.path); return; }
-    const cta = schedule ? resolveScheduleEntryCta(event) : resolveFeaturedCta(event);
     if (event.is_manual && (cta.action === 'register' || cta.action === 'pay')) {
       router.push({ pathname: '/events/register', params: { id: String(event.id), ...(cta.action === 'pay' ? { mode: 'pay' } : {}) } });
     } else openEvent(event);
@@ -135,7 +141,7 @@ export default function HomeScreen() {
     switch (section) {
       case 'spotlight':
         if (local) return <View style={{ marginBottom: 24 }}>
-          {spotlight.length ? <SpotlightRail events={spotlight} onOpen={openEvent} onAction={event => openAction(event)} /> : state(feed.spotlight, 'New spotlight events will appear here.')}
+          {spotlight.length ? <SpotlightRail events={spotlight} now={now.getTime()} active={feed.screenActive} onOpen={openEvent} onAction={event => openAction(event)} /> : state(feed.spotlight, 'New spotlight events will appear here.')}
         </View>;
         if (!comingUpEvents.length) return null;
         return <FeedSection title="Coming up" onMore={() => open('/calendar?circuit=pro')}>
@@ -166,7 +172,7 @@ export default function HomeScreen() {
         </FeedSection>;
       case 'results':
         return local ? <FeedSection title="Latest results" onMore={() => open('/calendar')}>
-          {feed.results.data?.length ? <LocalResults events={feed.results.data} onOpen={event => openEvent(event, true)} onWinners={event => router.push({ pathname: '/event-winners', params: { id: String(event.id) } })} /> : state(feed.results, 'Results will appear after events finish.')}
+          {feed.results.data?.length ? <LocalResults events={feed.results.data} onOpen={event => openEvent(event, 'Results')} onWinners={event => router.push({ pathname: '/event-winners', params: { id: String(event.id) } })} /> : state(feed.results, 'Results will appear after events finish.')}
         </FeedSection> : <FeedSection title="Latest results" onMore={() => open('/calendar?circuit=pro&timing=past')}>
           {internationalResults.length ? <TourResults matches={internationalResults} onOpen={match => open(`/pro/match/${match.id}`)} /> : state(feed.tour, 'Published tour results will appear here.')}
         </FeedSection>;
@@ -193,8 +199,9 @@ export default function HomeScreen() {
       </View>;
 
   return <View style={s.page}>
+    <HomeUpdateBanner visible={!showProfilePrompt} top={insets.top + 8} />
     {showProfilePrompt && <ProfileCompletionPrompt onEdit={openProfileCompletion} />}
-    <HomeSky night={hour < 6 || hour >= 18} top={insets.top - 12} scrollY={scrollY} />
+    <HomeSky top={insets.top - 12} animation={skyAnimation} />
     <ObserveReady ready={following ? !feed.profile.loading : local ? !feed.spotlight.loading : !feed.tour.loading} />
     <View style={{ paddingTop: insets.top }}><HomeHeader transparent onSearch={() => open(local ? '/search' : '/search?source=international')} onNotifications={() => open('/notifications')} followers={playerId != null ? { playerId: String(playerId), onPress: () => router.push({ pathname: '/followers', params: { playerId: String(playerId) } }) } : undefined} /></View>
     {following ? <FollowingFeedList onTourScrollReady={reveal => { revealFollowing.current = reveal; }} header={listHeader} horizontalPadding={20} bottomPadding={tabPadding} onScroll={onHomeScroll} /> : <Animated.FlatList ref={list} data={sections} extraData={feed} keyExtractor={section => `${source}:${section}`} renderItem={({ item }) => renderSection(item)}

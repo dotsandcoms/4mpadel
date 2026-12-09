@@ -16,6 +16,7 @@ import { tourMatchesToday } from '@/lib/home-tour-presentation';
 import { tourLevelLabel, tourSource } from '@/lib/home-feed';
 import { playerCountryFlag } from '@/lib/player-hub';
 import { useHomeResultPortraits } from '@/hooks/use-home-result-portraits';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import type { MediaAlbum } from '@/lib/media';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
 
@@ -113,8 +114,9 @@ function ScoreTeam({ players, scores, winner, final = false, overlap = false }: 
   </View>;
 }
 
-export function SpotlightRail({ events, onOpen, onAction }: { events: CalendarEvent[]; onOpen: (event: CalendarEvent) => void; onAction: (event: CalendarEvent) => void }) {
-  return <SwipeCards items={events} itemKey={event => String(event.id)} renderCard={event => <View style={[s.spotlight, { padding: 12 }]}>
+export function SpotlightRail({ events, onOpen, onAction, active, now }: { events: CalendarEvent[]; now?: number; onOpen: (event: CalendarEvent) => void; onAction: (event: CalendarEvent) => void; active: boolean }) {
+  const reducedMotion = useReducedMotion();
+  return <SwipeCards items={events} peek={{ animate: active && !reducedMotion }} itemKey={event => String(event.id)} renderCard={event => <View style={[s.spotlight, { padding: 12 }]}>
     <View style={[s.tagRow, { gap: 6 }]}><SourceTag label="4M" />{event.sapa_status && <Text style={s.meta}>{event.sapa_status} · SAPA</Text>}<View style={s.spotlightBadge}><SymbolView name={{ ios: 'star.fill', android: 'star', web: 'star' }} size={12} tintColor="#775316" /><Text style={{ fontSize: 11, fontWeight: '600', color: '#775316' }}>Spotlight</Text></View><EventNotificationBell eventId={event.id} eventName={event.event_name || 'Tournament'} /></View>
     <Pressable accessibilityRole="button" accessibilityLabel={`View ${event.event_name}`} onPress={() => onOpen(event)} style={[s.spotlightBody, { paddingTop: 4, paddingBottom: 12, gap: 12 }]}>
       <EventArtwork uri={artwork(event)} event={event} style={{ width: 64, height: 96, borderRadius: 8 }} />
@@ -127,7 +129,7 @@ export function SpotlightRail({ events, onOpen, onAction }: { events: CalendarEv
     </Pressable>
     <View style={[s.spotlightFooter, { paddingTop: 8, paddingBottom: 0, flexWrap: 'wrap' }]}>
       <SpotlightCountdown event={event} compact />
-      <HomeAction kind="primary" compact label={resolveFeaturedCta(event).label} onPress={() => onAction(event)} />
+      <HomeAction kind="primary" compact label={resolveFeaturedCta(event, now).label} onPress={() => onAction(event)} />
     </View>
   </View>} />;
 }

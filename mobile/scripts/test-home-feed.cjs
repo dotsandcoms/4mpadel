@@ -40,6 +40,23 @@ const { resultHighlight, resultHighlights, resultPortraits, resultHighlightKey }
 const { createHomePortraitCache } = load('src/lib/home-pro-portraits.ts');
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 
+test('On now excludes cancelled events and keeps events with no recorded status', async () => {
+  const { createClient } = require('@supabase/supabase-js');
+  const mod = { exports: {} }, requests = [];
+  const supabase = createClient('https://example.test', 'test-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: async url => { requests.push(new URL(url)); return Response.json([]); } },
+  });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/home.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { module: mod, exports: mod.exports, require: id => id === '@/lib/supabase' ? { supabase } : {} });
+
+  await mod.exports.fetchHappeningNow(true);
+
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].pathname, '/rest/v1/calendar');
+  assert.ok(requests[0].searchParams.getAll('or').includes('(event_status.is.null,event_status.not.in.(cancelled,canceled))'));
+});
+
 test('Premier Padel news uses official photos and renders published story blocks as native text', () => {
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/premier-news.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
@@ -76,11 +93,12 @@ test('Home card controls follow arrow presses and swipes and hide when all cards
   let page = 0;
   const modules = {
     react: {
-      useState: initial => initial === 0 ? [page, next => { page = next; }] : [initial, () => {}],
+      useState: initial => initial === 0 ? [page, next => { page = next; }] : [typeof initial === 'function' ? initial() : initial, () => {}],
       useRef: () => ({ current: { scrollToOffset: ({ offset }) => offsets.push(offset) } }),
+      useEffect: () => {},
     },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    'react-native': { FlatList: 'FlatList', Text: 'Text', View: 'View', useWindowDimensions: () => ({ width: 400, fontScale: 1 }) },
+    'react-native': { Animated: { Value: class {} }, FlatList: 'FlatList', Text: 'Text', View: 'View', useWindowDimensions: () => ({ width: 400, fontScale: 1 }) },
     './home-action': { HomeAction: 'HomeAction' },
     '@/theme/tokens': { lightBrand: {} },
   };
@@ -100,6 +118,60 @@ test('Home card controls follow arrow presses and swipes and hide when all cards
   assert.equal(rail([1, 2], true)[1], false);
 });
 
+test('Spotlight exposes the next card and nudges once without advancing the page', () => {
+  const mod = { exports: {} };
+  const offsets = [];
+  let page = 0, dismissed = false, effect, steps, finishHint;
+  const modules = {
+    react: {
+      useState: initial => {
+        if (initial === 0) return [page, next => { page = next; }];
+        if (initial === false) return [dismissed, next => { dismissed = next; }];
+        return [typeof initial === 'function' ? initial() : initial, () => {}];
+      },
+      useRef: () => ({ current: { scrollToOffset: ({ offset }) => offsets.push(offset) } }),
+      useEffect: next => { effect = next; },
+    },
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+    'react-native': {
+      Animated: {
+        View: 'AnimatedView', Value: class { setValue() {} }, delay: duration => duration,
+        timing: (_offset, config) => config.toValue,
+        sequence: values => ({ start(callback) { steps = values; finishHint = callback; }, stop() {} }),
+      },
+      Easing: { inOut: () => {} }, I18nManager: { isRTL: false }, Platform: { OS: 'ios' },
+      FlatList: 'FlatList', Text: 'Text', View: 'View', useWindowDimensions: () => ({ width: 400, fontScale: 1 }),
+    },
+    './home-action': { HomeAction: 'HomeAction' },
+    '@/theme/tokens': { lightBrand: {} },
+  };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/swipe-cards.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
+    { module: mod, exports: mod.exports, require: name => modules[name] });
+  const rail = (items, animate) => mod.exports.SwipeCards({ items, peek: { animate }, itemKey: String, renderCard: () => null }).props.children;
+
+  assert.equal(rail([1], true)[0].props.renderItem({ item: 1, index: 0 }).props.style.width, 360);
+  assert.equal(effect(), undefined);
+  const [list, controls] = rail([1, 2, 3], true);
+  assert.equal(controls, false);
+  assert.equal(list.props.scrollEnabled, true);
+  assert.equal(list.props.snapToInterval, 340);
+  assert.equal(360 - list.props.snapToInterval, 20);
+  const cleanup = effect();
+  assert.deepEqual(Array.from(steps), [600, -10, 2, 0]);
+  assert.deepEqual(offsets, []);
+  finishHint({ finished: true });
+  cleanup();
+  rail([1, 2, 3], true);
+  assert.equal(effect(), undefined);
+  list.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 340 } } });
+  assert.equal(rail([1, 2, 3], false)[0].props.extraData, 1);
+  assert.equal(effect(), undefined);
+  page = 0;
+  dismissed = false;
+  rail([1, 2], false);
+  assert.equal(effect(), undefined);
+});
+
 test('Home offers Following in the native picker while the event calendar keeps its two circuits', () => {
   const mod = { exports: {} }, selected = [];
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-source-picker.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
@@ -116,15 +188,32 @@ test('Home offers Following in the native picker while the event calendar keeps 
   assert.equal(selected.length, 3);
 });
 
+const shortcutModules = {
+  'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: styles => styles }, Pressable: 'Pressable', View: 'View', Text: 'Text' },
+  './home-action.types': { homeIcons: {} },
+  'expo-symbols': { SymbolView: 'SymbolView' },
+  './sapa/emblem': { SapaEmblem: 'SapaEmblem' },
+  '@/theme/tokens': { lightBrand: {} },
+};
+
 for (const [source, expected] of [
-  ['4m', ['/search?category=events', '/coaches', '/rankings?view=Rankings&source=4m', '/license', '/clubs']],
+  ['4m', ['/search?category=events', '/coaches', '/rankings?view=Rankings&source=4m', '/federations/sapa', '/clubs']],
   ['international', ['/calendar?circuit=pro', '/pro/live', '/rankings?view=Rankings&source=pro', '/rankings?view=Discover&source=pro', '/rankings?view=Following&source=pro']],
 ]) test(`${source} Home shortcut presses open the appropriate source and screen`, () => {
   const mod = { exports: {} }, opened = [];
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-shortcuts.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
-    { module: mod, exports: mod.exports, require: id => id === 'react/jsx-runtime' ? { jsx: (type, props) => ({ type, props }), Fragment: 'Fragment' } : { HomeAction: 'HomeAction' } });
+    { module: mod, exports: mod.exports, require: id => id === 'react/jsx-runtime' ? { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' } : shortcutModules[id] });
   const tree = mod.exports.HomeShortcuts({ source, onOpen: path => opened.push(path) });
   assert.equal(tree.props.children.length, 5);
+  const slot = tree.props.children[0].props.style;
+  assert.equal(slot.flexBasis, 0);
+  assert.equal(slot.flexGrow, 1);
+  assert.ok(tree.props.children.every(action => action.props.style === slot));
+  if (source === '4m') {
+    const sapa = tree.props.children[3];
+    assert.equal(sapa.props.accessibilityLabel, 'SAPA');
+    assert.equal(sapa.props.children[0].props.children.props.children[0].type, 'SapaEmblem');
+  }
   for (const action of tree.props.children) action.props.onPress();
   assert.deepEqual(opened, expected);
 });
@@ -148,6 +237,7 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } 
     '@/hooks/use-home-conditions': { useHomeConditions: () => ({ location: null, weather: null }) },
     '@/hooks/use-foreground-clock': { useForegroundClock: () => Date.now() },
     '@/hooks/use-home-banner-dismissal': { useHomeBannerDismissal: () => ({ ready: true, hidden, dismiss() {} }) },
+    '@/components/home-sky': { HomeSky: 'HomeSky', HomeSun: 'HomeSun', useHomeSkyAnimation: () => ({}) },
     '@/components/guided-tour': { useGuidedTour: () => null, TourTarget: 'TourTarget', ContextualTip: 'ContextualTip' },
     '@/lib/profile-completion': load('src/lib/profile-completion.ts'),
     '@/lib/home': { profileGaps: () => [] },
@@ -194,7 +284,7 @@ test('FIP Home shortcuts and news open their destinations inside the app', () =>
   const { screen, runtime, navigated, pushed } = homeScreenFixture('international', { id: 73 });
   const shortcuts = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-shortcuts.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
-    { module: shortcuts, exports: shortcuts.exports, require: id => id === 'react/jsx-runtime' ? runtime : { HomeAction: 'HomeAction' } });
+    { module: shortcuts, exports: shortcuts.exports, require: id => id === 'react/jsx-runtime' ? runtime : shortcutModules[id] });
   const list = screen.props.children.find(child => child?.type === 'FlatList');
   const shortcutProps = list.props.renderItem({ item: 'shortcuts' }).props.children.props;
   assert.equal(shortcutProps.source, 'international');
@@ -588,7 +678,7 @@ function homeHarness() {
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/hooks/use-home-feed.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, require: name => modules[name], Date, Promise,
-      setInterval(fn) { const timer = { fn }; timers.add(timer); return timer; }, clearInterval(timer) { timers.delete(timer); } });
+      setInterval(fn, period) { const timer = { fn, period }; timers.add(timer); return timer; }, clearInterval(timer) { timers.delete(timer); } });
   const render = () => { cursor = 0; return mod.exports.useHomeFeed(source, enabled); };
   const flush = async () => { for (let i = 0; i < 16; i++) { render(); while (effects.length) effects.shift()(); await Promise.resolve(); } return render(); };
   return { calls, timers, payments, render, flush, setSource: value => { source = value; }, setActive: value => { active = value; }, setEnabled: value => { enabled = value; }, account: id => auth('SIGNED_IN', { user: { id, email: `${id}@example.com` } }) };
@@ -600,7 +690,10 @@ test('Home mounts safely before auth is ready and displays spotlight before a sl
   assert.equal(state.spotlight.data[0].id, 1);
   assert.equal(state.payments.loading, true);
   assert.equal(app.calls.some(([name]) => name === 'snapshot' || name === 'live' || name === 'news'), false);
-  assert.equal(app.timers.size, 0);
+  assert.deepEqual([...app.timers].map(timer => timer.period), [90000]);
+  const calls = app.calls.filter(([name]) => name === 'spotlight').length;
+  [...app.timers][0].fn(); await app.flush();
+  assert.equal(app.calls.filter(([name]) => name === 'spotlight').length, calls + 1);
   app.payments.resolve([]); await app.flush();
 });
 test('switching source loads international news and scores once and stops its live timer when blurred', async () => {
@@ -613,7 +706,7 @@ test('switching source loads international news and scores once and stops its li
   const count = app.calls.length;
   app.setActive(true); await app.flush();
   assert.equal(app.calls.length, count); // Fresh resources are reused on focus.
-  app.setSource('4m'); await app.flush(); assert.equal(app.timers.size, 0);
+  app.setSource('4m'); await app.flush(); assert.deepEqual([...app.timers].map(timer => timer.period), [90000]);
   app.payments.resolve([]); await app.flush();
 });
 test('the first render after an auth change masks all old-account resource state', async () => {

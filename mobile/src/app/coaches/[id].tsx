@@ -8,11 +8,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CoachPortrait } from '@/components/coach-portrait';
 import { useMessagingInbox } from '@/components/messaging/messaging-provider';
-import { coachEmailUrl, coachPhoneUrl, coachPublicUrl, coachVenues, fetchCoachMessageTarget, fetchCoachProfile, type CoachMessageTarget, type CoachProfile } from '@/lib/coaches';
+import { coachEmailUrl, coachGalleryPhotoUrl, coachInstagramUrl, coachPhoneUrl, coachPublicUrl, coachVenues, coachWebsiteUrl, fetchCoachMessageTarget, fetchCoachProfile, type CoachMessageTarget, type CoachProfile } from '@/lib/coaches';
 import { siteUrl } from '@/lib/site';
 import { lightBrand as brand, loadingBlue } from '@/theme/tokens';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
+
+const photoGap = 10;
 
 function openPublishedLink(url: string) {
   void Linking.openURL(url).catch(() => Alert.alert('Couldn’t open this link', 'Please try again.'));
@@ -31,12 +33,12 @@ export default function CoachProfileScreen() {
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [tab, setTab] = useState<'Overview' | 'Photos'>('Overview');
-  const [showPhoto, setShowPhoto] = useState(false);
+  const [viewedPhoto, setViewedPhoto] = useState<string | null>(null);
   const [photoFailed, setPhotoFailed] = useState(false);
   const [lookup, setLookup] = useState<{ owner: string; coachId: string; target: CoachMessageTarget } | null>(null);
   const refresh = () => setRevision(value => value + 1);
 
-  useEffect(() => { setTab('Overview'); setShowPhoto(false); }, [id]);
+  useEffect(() => { setTab('Overview'); setViewedPhoto(null); }, [id]);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -64,16 +66,17 @@ export default function CoachProfileScreen() {
   }, [coachId, owner, messagingEnabled, revision]));
   const target = messagingEnabled && lookup && lookup.owner === owner && lookup.coachId === coachId ? lookup.target : null;
   const photo = coachPublicUrl(coach?.profile_pic_url ?? null);
-  const overview = tab === 'Overview' || !photo;
+  const photos = [...new Set([photo, ...(coach?.gallery_photo_paths ?? []).map(coachGalleryPhotoUrl)]
+    .filter((url): url is string => Boolean(url)))];
+  const overview = tab === 'Overview' || photos.length === 0;
   const email = coachEmailUrl(coach?.email ?? null);
   const phone = coachPhoneUrl(coach?.contact_number ?? null);
   const venues = coachVenues(coach?.coaching_location);
   const city = coach?.city?.trim();
   const bio = coach?.bio?.trim();
   const links: { label: string; icon: IconName; url?: string }[] = [
-    { label: 'Website', icon: 'globe-outline', url: coachPublicUrl(coach?.website_link ?? null) },
-    { label: 'Instagram', icon: 'logo-instagram', url: coachPublicUrl(coach?.instagram_link ?? null) },
-    { label: 'YouTube', icon: 'logo-youtube', url: coachPublicUrl(coach?.youtube_link ?? null) },
+    { label: 'Website', icon: 'globe-outline', url: coachWebsiteUrl(coach?.website_link) },
+    { label: 'Instagram', icon: 'logo-instagram', url: coachInstagramUrl(coach?.instagram_link) },
   ];
 
   const share = () => {
@@ -82,8 +85,12 @@ export default function CoachProfileScreen() {
     const url = siteUrl(`/academy/coaches?id=${encodeURIComponent(coach.id)}`);
     void Share.share({ title, message: `${title}\n${url}` }).catch(() => Alert.alert('Couldn’t open sharing', 'Please try again.'));
   };
-  const closePhoto = () => setShowPhoto(false);
-  const openPhoto = () => { setPhotoFailed(false); setShowPhoto(true); };
+  const closePhoto = () => setViewedPhoto(null);
+  const openPhoto = (url?: string) => {
+    if (!url) return;
+    setPhotoFailed(false);
+    setViewedPhoto(url);
+  };
   const contactActions: { label: string; icon: IconName; onPress: () => void; primary?: boolean }[] = [];
   if (target && !('unavailable' in target)) contactActions.push({ label: 'Message', icon: 'chatbubble-outline', primary: true, onPress: () => {
     if (target.conversationId) router.push({ pathname: '/messages/[id]', params: { id: target.conversationId } });
@@ -111,7 +118,7 @@ export default function CoachProfileScreen() {
       </View>}
       {coach && <>
         <View style={styles.hero}>
-          <Pressable accessibilityRole="button" accessibilityLabel={`View ${coach.full_name}’s photo`} disabled={!photo} onPress={openPhoto}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`View ${coach.full_name}’s photo`} disabled={!photo} onPress={() => openPhoto(photo)}>
             <CoachPortrait coach={coach} size={width < 370 ? 85 : 100} />
           </Pressable>
           <View style={styles.identity}>
@@ -130,7 +137,7 @@ export default function CoachProfileScreen() {
             <Text style={[styles.actionText, primary && styles.accentText]}>{label}</Text>
           </Pressable>)}
         </View>}
-        {photo && <View accessibilityRole="tablist" accessibilityLabel="Coach profile sections" style={styles.tabs}>
+        {photos.length > 0 && <View accessibilityRole="tablist" accessibilityLabel="Coach profile sections" style={styles.tabs}>
           {(['Overview', 'Photos'] as const).map(label => <Pressable key={label} accessibilityRole="tab"
             accessibilityState={{ selected: tab === label }} style={[styles.tab, tab === label && styles.tabActive]} onPress={() => setTab(label)}>
             <Text style={[styles.tabText, tab === label && styles.tabTextActive]}>{label}</Text>
@@ -158,14 +165,22 @@ export default function CoachProfileScreen() {
             </Pressable>)}
           </View>}
         </> : <View style={styles.card}>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>Profile photo</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open ${coach.full_name}’s photo full screen`} onPress={openPhoto} style={styles.photoCard}>
-            <Image source={photo} contentFit="cover" cachePolicy="memory-disk" style={StyleSheet.absoluteFill} />
-          </Pressable>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Photos</Text>
+          <View style={styles.photoGrid}>
+            {photos.map((url, index) => (
+              <View key={url} style={styles.photoCell}>
+                <Pressable accessibilityRole="button"
+                  accessibilityLabel={`Open photo ${index + 1} of ${photos.length}`}
+                  onPress={() => openPhoto(url)} style={styles.photoCard}>
+                  <Image source={{ uri: url }} contentFit="cover" cachePolicy="memory-disk" style={styles.photoImage} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
         </View>}
       </>}
     </ScrollView>
-    {coach && photo && showPhoto && <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={closePhoto}>
+    {coach && viewedPhoto && <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={closePhoto}>
       <View accessibilityViewIsModal onAccessibilityEscape={closePhoto} style={[styles.viewer, { paddingTop: safe.top, paddingBottom: safe.bottom }]}>
         <View style={styles.viewerHeader}>
           <Text numberOfLines={1} style={styles.viewerTitle}>{coach.full_name}</Text>
@@ -174,7 +189,7 @@ export default function CoachProfileScreen() {
           </Pressable>
         </View>
         {photoFailed ? <Text accessibilityRole="alert" style={styles.viewerError}>This photo couldn’t load.</Text>
-          : <Image source={photo} accessibilityLabel={`${coach.full_name}’s profile photo`} contentFit="contain" style={styles.viewerImage} onError={() => setPhotoFailed(true)} />}
+          : <Image source={viewedPhoto} accessibilityLabel={`${coach.full_name}’s photo`} contentFit="contain" style={styles.viewerImage} onError={() => setPhotoFailed(true)} />}
       </View>
     </Modal>}
   </View>;
@@ -214,7 +229,10 @@ const styles = StyleSheet.create({
   link: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingVertical: 8 },
   linkLabel: { flex: 1, color: brand.premium, fontSize: 15, fontWeight: '600' },
   retry: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44 },
-  photoCard: { width: '100%', aspectRatio: 1, maxHeight: 400, borderRadius: 12, overflow: 'hidden', backgroundColor: brand.panel },
+  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: photoGap, marginHorizontal: -photoGap / 2 },
+  photoCell: { width: '33.33%', paddingHorizontal: photoGap / 2 },
+  photoCard: { aspectRatio: 1, borderRadius: 12, overflow: 'hidden', backgroundColor: brand.panel },
+  photoImage: { width: '100%', height: '100%' },
   viewer: { flex: 1, backgroundColor: '#101B17' },
   viewerHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, minHeight: 52 },
   viewerTitle: { flex: 1, color: brand.elevated, fontWeight: '700', fontSize: 17 },
