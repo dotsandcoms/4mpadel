@@ -214,7 +214,7 @@ test('draw and results tabs render in-app rather than routing through a browser'
   const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
   assert.match(screen, /<TournamentDraw event=/); assert.doesNotMatch(screen, /View published draws|openSitePath\(eventDrawPath/);
 });
-function drawLinks({ receipt, event } = {}) {
+function drawLinks({ receipt, event, rankedInPublicEventsEnabled = true } = {}) {
   const routes = [], browsers = [], requests = [];
   const load = (name, modules = {}) => {
     const module = { exports: {} };
@@ -230,6 +230,8 @@ function drawLinks({ receipt, event } = {}) {
     'expo-web-browser': { openBrowserAsync: url => browsers.push(url), WebBrowserPresentationStyle: { AUTOMATIC: 'automatic' } },
     './shared-links': sharedLinks,
     './tournament-handovers': load('tournament-handovers'),
+    './public-event-source': { rankedInPublicEventsEnabled },
+    './event-draws': load('event-draws'),
     './supabase': { supabase: {
       async rpc(name, args) {
         requests.push([name, JSON.parse(JSON.stringify(args))]);
@@ -331,6 +333,21 @@ test('still-linked numeric draw links and unparseable links retain the web fallb
   assert.equal(requests.length, 2);
   assert.deepEqual(browsers, ['https://4mpadel.co.za/draws/75153', 'https://4mpadel.co.za/results/75153',
     'https://4mpadel.co.za/draws/%ZZ', 'https://4mpadel.co.za/draws/%ZZ', 'https://4mpadel.co.za/draws/75153']);
+});
+
+test('saved-only historical bookmarks open an exact native Calendar event or the Calendar availability notice', async () => {
+  const verified = { ...movedEvent, is_manual: false, rankedin_id: '75153', event_status: 'completed' };
+  const linked = drawLinks({ event: verified, rankedInPublicEventsEnabled: false });
+  await linked.openSitePath('/results/75153');
+  assert.deepEqual(linked.routes, [{ pathname: '/events/[id]', params: { id: '470', tab: 'Results' } }]);
+  assert.deepEqual(linked.requests.at(-1), ['calendar', 'rankedin_id', '75153']);
+  assert.deepEqual(linked.browsers, []);
+  for (const event of [null, { ...verified, rankedin_id: '75154' }, { ...verified, is_visible: false }, { ...verified, registration_access: 'code' }]) {
+    const missing = drawLinks({ event, rankedInPublicEventsEnabled: false });
+    await missing.openSitePath('/draws/75153');
+    assert.deepEqual(missing.routes, [{ pathname: '/calendar', params: { historical: 'unavailable' } }]);
+    assert.deepEqual(missing.browsers, []);
+  }
 });
 
 test('unavailable, failed and stale handover evidence never selects a Calendar event in the app', async () => {

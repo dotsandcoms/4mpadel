@@ -15,6 +15,7 @@ function setup({ row = event, profiles = [], divisions = [], entries = [], nativ
   const draws = load('src/lib/event-draws.ts', { './rankedin-event-archive': archive });
   const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {} });
   const rankings = load('src/lib/rankings.ts', {}, { process: { env } });
+  const publicEvents = load('src/lib/public-event-source.ts', {}, { process: { env } });
   const api = load('src/lib/event-documents.ts', {
     './supabase': { supabase: { from(table) {
       assert.equal(table, 'draws');
@@ -38,6 +39,7 @@ function setup({ row = event, profiles = [], divisions = [], entries = [], nativ
       } : null }; } } },
     './events': { fetchEvent: async () => row, fetchEventPlayerRankings: async () => { calls.push('profiles'); return profiles; }, fetchDivisions: async () => divisions, fetchPublicEntries: async () => entries },
     './event-teams': teams, './event-draws': draws, './rankedin-event-archive': archive, './sapa-main-ranking': sapa, './rankings': rankings,
+    './public-event-source': publicEvents,
   }, { fetch: async url => { calls.push(url); const match = Object.entries(provider).find(([key]) => url.includes(key)); if (!match) throw Error('Unexpected URL: ' + url); return { ok: true, json: async () => match[1] }; } });
   return { ...api, calls };
 }
@@ -131,6 +133,20 @@ test('with live rankings disabled, event points retain native awards and verifie
   const native = setup({ env, nativeDraws: [{ id: 'current', status: 'completed' }], rpcData: { updatedAt: now.toISOString(), divisions } });
   assert.equal((await native.fetchEventPointsSheet({ ...linked, is_manual: true })).divisions[0].rows[0].points, 2000);
   assert.deepEqual(native.calls.map(call => call[0]), ['draws', 'get_event_points_sheet']);
+});
+
+test('with live events disabled, the archived player list and points are available only from verified records', async () => {
+  const env = { EXPO_PUBLIC_RANKEDIN_EVENTS: 'false' };
+  const row = { ...event, is_manual: false, rankedin_id: '76235', event_status: 'completed' };
+  const missing = setup({ row, env });
+  assert.equal(await missing.readSavedEventRoster(row), null);
+  await assert.rejects(missing.fetchEventEntrySheet(row.id, now), /No verified player list/);
+  assert.equal(await missing.fetchEventPointsSheet(row), null);
+  assert.ok(missing.calls.every(call => call === 'profiles' || call[0].startsWith('get_rankedin_event_')));
+  const roster = [{ classId: '8', name: 'Saved Open', teams: [{ entryId: '20', position: 1, players: [{ name: 'Saved Player' }] }] }];
+  const saved = setup({ row, env, archivePayloads: { roster } });
+  assert.equal((await saved.readSavedEventRoster(row)).payload[0].teams[0].players[0].name, 'Saved Player');
+  assert.equal((await saved.fetchEventEntrySheet(row.id, now)).divisions[0].teams[0].players[0].name, 'Saved Player');
 });
 
 test('Player-list PDF escapes names and uses repeated table headers', () => {

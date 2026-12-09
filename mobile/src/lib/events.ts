@@ -2,6 +2,7 @@ import { trackEvent } from './analytics';
 import { supabase } from './supabase';
 import { featuredBackgroundSource, type CalendarEvent } from './home';
 import { loadEventDrawStatus } from './event-draws';
+import { publicEventAsset } from './public-event-source';
 
 export type EventDetail = CalendarEvent & {
   rankedin_id?: string | null;
@@ -211,7 +212,7 @@ export async function fetchDrawStatus(event: EventDetail, preferNative = false) 
 
 /** Same precedence as website imageUtils.getEventImage. */
 export function eventImage(event: EventDetail) {
-  const uri = event.image || event.custom_image_url || event.poster_image_url || event.image_url;
+  const uri = publicEventAsset(event.image, event.custom_image_url, event.poster_image_url, event.image_url);
   return uri ? { uri } : featuredBackgroundSource(event);
 }
 

@@ -3,6 +3,7 @@ import { isPublicDrawEvent } from './event-draws';
 import type { CalendarEvent } from './home';
 import { resultHighlights, type ResultHighlight } from './home-results';
 import { readRankedinEventArchive } from './rankedin-event-archive';
+import { rankedInPublicEventsEnabled } from './public-event-source';
 import { excludeProviderTournaments, rankedinTournamentReference, readTournamentHandovers } from './tournament-handovers';
 
 export type HomeResultSource = 'native' | 'archive' | 'legacy';
@@ -136,7 +137,7 @@ export async function readHomeCompetitionResults(client: SupabaseClient, events:
     results.set(event.id, { source: 'archive', divisions: archive.payload.hasResults ? resultHighlights(archive.payload.winners) : [] });
     return null;
   }))).filter((id): id is number => id !== null);
-  if (remaining.length) {
+  if (remaining.length && rankedInPublicEventsEnabled !== false) {
     try {
       const cached = await rows<{ event_id: number; winners: unknown }>(client.from('rankedin_results_cache')
         .select('event_id,winners').eq('has_results', true).in('event_id', remaining));

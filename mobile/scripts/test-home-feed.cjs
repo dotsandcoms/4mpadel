@@ -310,12 +310,15 @@ test('every division receives exact public portraits and keeps ambiguous identit
 
 const eventArchive = load('src/lib/rankedin-event-archive.ts');
 const eventDraws = load('src/lib/event-draws.ts', { './rankedin-event-archive': eventArchive });
-const homeCompetitionResults = load('src/lib/home-competition-results.ts', {
+const loadHomeCompetitionResults = (rankedInPublicEventsEnabled = true) => load('src/lib/home-competition-results.ts', {
   './event-draws': eventDraws, './rankedin-event-archive': eventArchive,
   './home-results': { resultHighlights }, './tournament-handovers': load('src/lib/tournament-handovers.ts'),
+  './public-event-source': { rankedInPublicEventsEnabled },
 });
-const homeResultsModule = api => load('src/lib/home.ts', {
-  '@/lib/supabase': { supabase: api }, './home-competition-results': homeCompetitionResults,
+const homeCompetitionResults = loadHomeCompetitionResults();
+const homeResultsModule = (api, rankedInPublicEventsEnabled = true) => load('src/lib/home.ts', {
+  '@/lib/supabase': { supabase: api },
+  './home-competition-results': rankedInPublicEventsEnabled ? homeCompetitionResults : loadHomeCompetitionResults(false),
   './home-results': { resultPortraits },
 });
 
@@ -459,6 +462,12 @@ test('Home and reopened winners choose native and exact archived publications be
   assert.deepEqual(calls.find(([table, field]) => table === 'draws' && field === 'event_id')[2], [1, 2, 3, 5]);
   assert.deepEqual(calls.filter(([name]) => name === 'get_rankedin_event_publication').map(([, args]) => args.p_event), [4, 7]);
   assert.deepEqual(calls.find(([table, field]) => table === 'rankedin_results_cache' && field === 'event_id')[2], [7]);
+  calls.length = 0;
+  const savedOnly = await homeResultsModule(api, false).fetchRecentResults(true);
+  assert.equal(savedOnly.find(item => item.id === 1).winnerName, 'Ava & Mina');
+  assert.equal(savedOnly.find(item => item.id === 4).winnerName, 'Saved Champions');
+  assert.equal(savedOnly.find(item => item.id === 7).winnerName, null);
+  assert.ok(!calls.some(([table]) => table === 'rankedin_results_cache'));
   assert.equal((await home.fetchEventWinners(1)).winnerName, 'Ava & Mina');
   assert.equal(await home.fetchEventWinners(8), null);
   assert.equal(await home.fetchEventWinners(10), null);

@@ -37,7 +37,9 @@ import { EventActivity } from '@/components/events/event-activity';
 import { EventMedia } from '@/components/events/event-media';
 import { RegistrationEntries } from '@/components/events/registration-entries';
 import { lightSapaTone as sapaTone } from '@/theme/sapa';
-import { fetchEventEntrySheet } from '@/lib/event-documents';
+import { fetchEventEntrySheet, readSavedEventRoster } from '@/lib/event-documents';
+import { publicEventAsset, rankedInPublicEventsEnabled } from '@/lib/public-event-source';
+import type { ArchivedRosterDivision } from '@/lib/rankedin-event-archive';
 import { entrySheetHtml } from '@/lib/event-pdf-html';
 
 export default function EventScreen() { return <EventContent />; }
@@ -57,6 +59,7 @@ function EventContent() {
   const [divisions, setDivisions] = useState<Division[]>([]);
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
   const [entries, setEntries] = useState<PublicEntry[]>([]);
+  const [savedRoster, setSavedRoster] = useState<{ eventId: number; divisions: ArchivedRosterDivision[] } | null>(null);
   const [profiles, setProfiles] = useState<RankedPlayer[]>([]);
   const [organisation, setOrganisation] = useState<EventOrganisation | null>(null);
   const [eventFederation, setEventFederation] = useState<{ eventId: EventDetail['id']; branding: FederationBranding | null } | null>(null);
@@ -91,13 +94,19 @@ function EventContent() {
       void fetchEventFederationBranding(supabase, row).catch(() => null).then(branding => {
         if (current === request.current) setEventFederation({ eventId: row.id, branding });
       });
-      const publicResults = await Promise.allSettled([row.is_manual ? fetchPublicEntries(row.id) : Promise.resolve([]), fetchEventOrganisation(row.organisation_id), fetchDrawStatus(row, preferNativeDraw), fetchEventPlayerRankings()]);
+      const publicResults = await Promise.allSettled([
+        row.is_manual ? fetchPublicEntries(row.id) : Promise.resolve([]),
+        fetchEventOrganisation(row.organisation_id), fetchDrawStatus(row, preferNativeDraw), fetchEventPlayerRankings(),
+        rankedInPublicEventsEnabled ? Promise.resolve(null) : readSavedEventRoster(row),
+      ]);
       if (current !== request.current) return;
       if (publicResults[0].status === 'fulfilled') setEntries(publicResults[0].value);
       if (publicResults[1].status === 'fulfilled') setOrganisation(publicResults[1].value);
       if (publicResults[2].status === 'fulfilled') setDrawStatus(publicResults[2].value);
       else setDrawError('Published draws could not load. Pull down to retry.');
       if (publicResults[3].status === 'fulfilled') setProfiles(publicResults[3].value);
+      setSavedRoster(publicResults[4].status === 'fulfilled' && publicResults[4].value
+        ? { eventId: row.id, divisions: publicResults[4].value.payload } : null);
       if (publicResults.some(result => result.status === 'rejected')) setPublicError('Some event information could not load. Pull down to retry.');
       try {
         const email = await currentEmail();
@@ -131,6 +140,7 @@ function EventContent() {
   const back = () => router.canGoBack() ? router.back() : router.replace('/calendar');
   const register = (mode?: 'pay') => {
     if (!event) return;
+    if (!rankedInPublicEventsEnabled && !event.is_manual) return;
     if (mode !== 'pay' && registrationState(event) !== 'open') { setActionError('Registration is not open for this event. An access code cannot override the registration dates.'); return; }
     router.push({ pathname: '/events/register', params: { id: String(event.id), ...(mode ? { mode } : {}) } });
   };
@@ -158,12 +168,16 @@ function EventContent() {
   const tone = sapaTone(event?.sapa_status);
   const accent = tone.fill;
   const teams = useMemo(() => buildEventTeams(divisions, entries, profiles), [divisions, entries, profiles]);
+  const archivedTeams = savedRoster?.eventId === event?.id ? savedRoster?.divisions ?? [] : [];
+  const hasLocalPlayers = !!event?.is_manual && (!archivedTeams.length || teams.some(group => group.teams.length));
+  const canRegister = !!event?.is_manual || rankedInPublicEventsEnabled;
+  const registerLabel = canRegister ? registrations.length ? 'Manage Entry' : state === 'open' ? 'Register' : null : null;
   const pendingPayment = registrations.some(r => r.payment_status !== 'paid' && Number(divisions.find(d => d.id === r.division_id)?.entry_fee || 0) > 0);
-  const posterUrl = event?.poster_image_url || event?.custom_image_url;
+  const posterUrl = publicEventAsset(event?.poster_image_url, event?.custom_image_url);
   const hasSapa = !!event?.sapa_status && event.sapa_status !== 'None';
   const federation = eventFederation?.eventId === event?.id ? eventFederation?.branding : null;
   const badgeStyle: TextStyle = { color: tone.text, fontSize: 9, fontWeight: '700', letterSpacing: 1, borderWidth: 1, borderColor: tone.border, borderRadius: 16, paddingHorizontal: 9, paddingVertical: 4 };
-  const sponsors = event?.sponsor_logos?.filter(url => url && url !== organisation?.logo_url && url !== event.poster_image_url && url !== event.custom_image_url) || [];
+  const sponsors = event?.sponsor_logos?.filter(url => publicEventAsset(url) && url !== organisation?.logo_url && url !== event.poster_image_url && url !== event.custom_image_url) || [];
   return <EventAccent value={accent}><View style={{ flex: 1, backgroundColor: '#F5F6F3', paddingTop: insets.top }}>
     <WebsiteHeader />
     {event && <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><TourTarget id="event.messages"><EventMessagesButton eventId={event.id} /></TourTarget></View>}
@@ -216,7 +230,7 @@ function EventContent() {
             {organisation?.logo_url && <Pressable accessibilityRole="button" accessibilityLabel={organisation.name} onPress={() => organisation.slug && void runAction(() => openSitePath(`/organisations/${organisation.slug}`))} style={{ width: 92, paddingHorizontal: 8, paddingVertical: 12, alignItems: 'center', borderRightWidth: sponsors.length ? 1 : 0, borderColor: '#16251f1a', gap: 8 }}><Text numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 9, color: "#386018" }}>ORGANISATION</Text><Image source={{ uri: organisation.logo_url }} style={{ width: 55, height: 32 }} contentFit="contain" /></Pressable>}
             {sponsors.length > 0 && <View style={{ flex: 1, padding: 12, gap: 8, alignItems: 'center' }}><Text style={{ fontSize: 9, color: "#386018" }}>SPONSORS</Text><ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} style={{ alignSelf: 'stretch' }} contentContainerStyle={{ alignItems: 'center', justifyContent: sponsors.length <= 3 ? 'space-evenly' : 'flex-start', flexGrow: 1, gap: 8 }}>{sponsors.map(url => <Image key={url} source={{ uri: url }} style={{ width: 40, height: 32 }} contentFit="contain" />)}</ScrollView></View>}
           </View>}
-          <TourTarget id="event.registration"><RegistrationCountdown event={event} onRegister={() => { if (registrations.length) { setTab('Overview'); setManageRequested(true); } else register(); }} label={registrations.length ? 'Manage Entry' : state === 'open' ? 'Register' : null} onDownloadPlayers={() => void downloadPlayers()} downloadingPlayers={downloadingPlayers} /></TourTarget>
+          <TourTarget id="event.registration"><RegistrationCountdown event={event} onRegister={() => { if (registrations.length) { setTab('Overview'); setManageRequested(true); } else register(); }} label={registerLabel} onDownloadPlayers={canRegister || archivedTeams.length ? () => void downloadPlayers() : undefined} downloadingPlayers={downloadingPlayers} /></TourTarget>
           <TourTarget id="event.progress"><EventTimeline event={event} hasDraw={drawStatus.hasDraw} /></TourTarget>
           {!!(actionError || accountError || publicError) && <View style={{ marginTop: 12 }}><Notice title="Please try again" onRetry={load}>{actionError || accountError || publicError}</Notice></View>}
           {state === 'cancelled' && <View style={{ marginTop: 12 }}><Notice title="Event cancelled">This event is no longer taking place.</Notice></View>}
@@ -227,7 +241,7 @@ function EventContent() {
       </View></TourTarget>}
       {event && <View style={{ paddingHorizontal: 16, paddingTop: 24, gap: 24, backgroundColor: '#f9fafb', minHeight: 300 }}>
         {tab === 'Overview' && <>
-          {event.registration_access === 'code' && state === 'open' && !registrations.length && <View style={{ padding: 16, borderRadius: 16, backgroundColor: '#fff7ed', borderColor: '#fed7aa', borderWidth: 1, gap: 18 }}>
+          {canRegister && event.registration_access === 'code' && state === 'open' && !registrations.length && <View style={{ padding: 16, borderRadius: 16, backgroundColor: '#fff7ed', borderColor: '#fed7aa', borderWidth: 1, gap: 18 }}>
             <View style={{ flexDirection: 'row', gap: 12 }}><View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#ffedd5', alignItems: 'center', justifyContent: 'center' }}><EventIcon name="lock" size={20} color="#c2410c" /></View><View style={{ flex: 1, gap: 6 }}><Text style={{ fontSize: 16, fontWeight: '400', color: '#020617' }}>Access code required</Text><Text style={{ fontSize: 14, lineHeight: 20, color: '#475569' }}>This is a private event. Enter the code supplied by the organiser to register.</Text></View></View>
             <Pressable accessibilityRole="button" onPress={() => register()} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ff5900', borderRadius: 12 }}><Text style={{ fontSize: 14, fontWeight: '400' }}>Unlock registration</Text></Pressable>
           </View>}
@@ -249,10 +263,21 @@ function EventContent() {
           {!!event.withdrawal_substitution && <Accordion title="Withdrawal & Substitution" icon="exclamationmark.circle"><EventRichText html={event.withdrawal_substitution} /></Accordion>}
 
         </>}
-        {tab === 'Players' && <>{publicError ? <LightEmpty title="Players could not load" text={publicError} /> : !event.is_manual ? <LightButton label="View entry list on website" onPress={() => void runAction(() => openSitePath(`/calendar/${event.slug || event.id}?tab=players`, { forceBrowser: true }))} /> : teams.length ? teams.map(group => <TeamDivisionCard key={group.division.id} group={group} />) : <LightEmpty title="No players yet" text="Registered players will appear here." />}</>}
+        {tab === 'Players' && <>
+          {publicError ? <LightEmpty title="Players could not load" text={publicError} />
+            : hasLocalPlayers ? (teams.length ? teams.map(group => <TeamDivisionCard key={group.division.id} group={group} />)
+              : <LightEmpty title="No players yet" text="Registered players will appear here." />)
+            : archivedTeams.length ? archivedTeams.map(group => <Accordion key={group.classId} title={group.name} icon="person.2">
+              {group.teams.map(team => <Text key={team.entryId}>{team.position}. {team.players.map(player => player.name).join(' / ')}</Text>)}
+            </Accordion>)
+            : rankedInPublicEventsEnabled ? <LightButton label="View entry list on website" onPress={() => void runAction(() => openSitePath(`/calendar/${event.slug || event.id}?tab=players`, { forceBrowser: true }))} />
+            : <LightEmpty title="Player list unavailable" text="4M has no verified player list for this event." />}
+        </>}
         {(tab === 'Draws' || tab === 'Results') && <>
           {loading ? <ActivityIndicator accessibilityLabel="Loading published draws" color={loadingBlue} /> : drawError ? <LightEmpty title="Tournament draws unavailable" text={drawError} /> : <>
-            {drawStatus.source !== 'none' ? <TournamentDraw event={event} source={drawStatus.source} directory={profiles} {...drawTarget} results={tab === 'Results'} refreshKey={request.current} /> : <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'} text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />}
+            {drawStatus.source !== 'none' ? <TournamentDraw event={event} source={drawStatus.source} directory={profiles} {...drawTarget} results={tab === 'Results'} refreshKey={request.current} />
+              : drawStatus.legacyUnavailable ? <LightEmpty title={`${tab} unavailable`} text={`4M has no verified ${tab.toLowerCase()} for this event.`} />
+              : <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'} text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />}
           </>}
         </>}
         {tab === 'Media' && <EventMedia key={event.id} event={event} onAction={runAction} />}

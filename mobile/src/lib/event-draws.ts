@@ -1,4 +1,5 @@
 import { rankedinEventReference, readRankedinEventArchive } from './rankedin-event-archive';
+import { rankedInPublicEventsEnabled } from './public-event-source';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const PUBLIC_NATIVE_DRAW_STATUSES = ['published', 'in_progress', 'completed'];
@@ -17,6 +18,7 @@ type DrawEvent = {
 export type EventDrawStatus = {
   source: 'native' | 'rankedin' | 'none';
   hasDraw: boolean; hasResults: boolean; isFinished: boolean; isLive: boolean;
+  legacyUnavailable?: true;
 };
 
 /** Registration in 4M does not determine where the tournament's draw lives. */
@@ -64,6 +66,7 @@ export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'> &
   const archive = await readRankedinEventArchive(client, event, id, 'summary');
   if (archive) return { ...empty, hasDraw: hasPublishedRankedinDraw(archive.payload.classes),
     hasResults: archive.payload.hasResults, isFinished: true };
+  if (rankedInPublicEventsEnabled === false) return { ...empty, source: 'none', legacyUnavailable: true };
   const [summary, classes] = await Promise.all([
     client.from('rankedin_results_cache').select('has_draw, has_results, classes, last_synced_at').eq('event_id', event.id).maybeSingle(),
     client.from('rankedin_cache').select('payload, updated_at').eq('url', `https://api.rankedin.com/v1/tournament/GetClassesAndDrawNamesAsync/?tournamentId=${id}`).maybeSingle(),

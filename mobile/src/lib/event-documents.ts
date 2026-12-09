@@ -2,7 +2,8 @@ import { supabase } from './supabase';
 import { fetchDivisions, fetchEvent, fetchEventPlayerRankings, fetchPublicEntries, type EventDetail } from './events';
 import { buildEventTeams, type RankedPlayer } from './event-teams';
 import { readRankedinEventArchive } from './rankedin-event-archive';
-import { loadPublishedNativeDraws, rankedinEventId } from './event-draws';
+import { isPublicDrawEvent, loadPublishedNativeDraws, rankedinEventId } from './event-draws';
+import { rankedInPublicEventsEnabled } from './public-event-source';
 import { rankedInPublicRankingsEnabled } from './rankings';
 import { resolveSapaMainRanking } from './sapa-main-ranking';
 
@@ -22,6 +23,19 @@ export function canDownloadPlayerList(event: EventDetail, now = new Date()) {
 export function canCheckEventPoints(event: EventDetail, now = new Date()) {
   return isSapaEvent(event) && (!!event.start_date && event.start_date.slice(0, 10) <= day(now)
     || !!event.rankings_updated_at && Date.parse(event.rankings_updated_at) <= now.getTime());
+}
+
+export async function readSavedEventRoster(event: EventDetail) {
+  const id = rankedinEventId(event);
+  return id && isPublicDrawEvent(event) ? readRankedinEventArchive(supabase, event, id, 'roster') : null;
+}
+
+async function readArchivedEntryDivisions(event: EventDetail, profiles: RankedPlayer[]) {
+  const archive = await readSavedEventRoster(event);
+  return archive?.payload.map(division => ({ name: division.name, teams: division.teams.map(team => {
+    const players = team.players.map(player => sheetPlayer(player.name, player.rankedinId ? profiles : [], player));
+    return { position: team.position, players, total: total(players) };
+  }) })) ?? null;
 }
 
 /** A provider ID takes precedence; ambiguous names never borrow another player's ranking. */
@@ -70,15 +84,17 @@ export async function fetchEventEntrySheet(eventId: number, now = new Date()): P
     const [classes, entries] = await Promise.all([fetchDivisions(event.id), fetchPublicEntries(event.id)]);
     divisions = buildEventTeams(classes, entries, profiles).map(group => ({ name: group.division.name,
       teams: group.teams.map((team, index) => { const players = team.players.map(player => sheetPlayer(player.name, profiles, player.id ? { localId: player.id } : undefined)); return { position: index + 1, players, total: total(players) }; }) }));
+    if (rankedInPublicEventsEnabled === false && !divisions.some(division => division.teams.length)) {
+      divisions = await readArchivedEntryDivisions(event, profiles) ?? [];
+    }
   } else {
     const id = rankedinEventId(event);
     if (!id) throw new Error('The player list has not been published for this event.');
-    const archive = await readRankedinEventArchive(supabase, event, id, 'roster');
-    if (archive) {
-      divisions = archive.payload.map(division => ({ name: division.name, teams: division.teams.map(team => {
-        const players = team.players.map(player => sheetPlayer(player.name, player.rankedinId ? profiles : [], player));
-        return { position: team.position, players, total: total(players) };
-      }) }));
+    const saved = await readArchivedEntryDivisions(event, profiles);
+    if (saved) {
+      divisions = saved;
+    } else if (rankedInPublicEventsEnabled === false) {
+      throw new Error('No verified player list is available in 4M for this event.');
     } else {
       const classes = await publishedRankedin(`GetPlayersTabAsync?id=${id}&language=en`);
       if (!Array.isArray(classes)) throw new Error('The published divisions could not load.');
@@ -121,7 +137,7 @@ export async function fetchEventPointsSheet(event: EventDetail, fresh = false): 
       if (archive) return archive.payload?.divisions.length
         ? { eventName: event.event_name || 'SAPA event', updatedAt: archive.updatedAt, divisions: archive.payload.divisions }
         : null;
-      if (!rankedInPublicRankingsEnabled) return null;
+      if (rankedInPublicEventsEnabled === false || !rankedInPublicRankingsEnabled) return null;
       const publication = record(await publishedRankedin(`GetStandingsAsync?id=${id}`));
       if (publication.IsFinished !== true || !Array.isArray(publication.Classes) || !Array.isArray(publication.Rankings)
         || !publication.Rankings.some((ranking: Record<string, any>) => Number(ranking.Id) === 15809)) return null;

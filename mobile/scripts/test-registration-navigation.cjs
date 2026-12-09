@@ -40,6 +40,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
   const native = Object.fromEntries(['ActivityIndicator', 'Pressable', 'ScrollView', 'Switch', 'Text', 'TextInput', 'View'].map(k => [k, k]));
   const modules = {
     '@/lib/entry-balance-contract': balanceContract,
+    '@/lib/public-event-source': { rankedInPublicEventsEnabled: eventOptions.rankedInPublicEventsEnabled !== false },
     '@/lib/sapa-main-ranking': mainRankings,
     '@/lib/analytics': { trackEvent: (name, properties) => analytics.push([name, { ...properties }]), recordAnalyticsCheckout() {}, trackConfirmedPurchase() {} },
     '@/components/events/entry-saved-banner': { EntrySavedBanner: 'EntrySavedBanner' },
@@ -90,6 +91,15 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
   }
   return { find, navigation, requests, cancelled, removed, analytics, browserVisits, flushEffects, updateProfile: patch => { Object.assign(player, patch); if ('playtomic_level' in patch) savedLevel = patch.playtomic_level; }, focus: async () => { render(); focusEffects.forEach(fn => fn()); await flush(); }, flush };
 }
+test('saved-only builds never offer the external registration action on a legacy event', async () => {
+  const external = await screen(undefined, { is_manual: false, rankedin_url: 'https://www.rankedin.com/en/tournament/524',
+    rankedInPublicEventsEnabled: false });
+  await external.flushEffects();
+  assert.ok(external.find('Notice', props => props.title === 'Registration unavailable in 4M'));
+  assert.equal(external.find('ActionButton', props => props.label === 'Continue to RankedIn ↗'), undefined);
+  assert.deepEqual(external.browserVisits, []);
+});
+
 test('only 4M registration activity enters the registration funnel', async () => {
   const rankedinUrl = 'https://www.rankedin.com/en/tournament/524';
   const external = await screen(undefined, { is_manual: false, rankedin_url: rankedinUrl });

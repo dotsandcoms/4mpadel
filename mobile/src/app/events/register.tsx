@@ -26,6 +26,7 @@ import { openSitePath } from '@/lib/site';
 import { supabase } from '@/lib/supabase';
 import { parsePaymentReturn } from '@/lib/payment-return';
 import { loadingBlue, lightBrand as brand } from '@/theme/tokens';
+import { rankedInPublicEventsEnabled } from '@/lib/public-event-source';
 import { requestPushPermission } from '@/lib/notifications';
 import { fetchProfileDetails } from '@/lib/profile-details';
 
@@ -400,6 +401,9 @@ function RegistrationFlow() {
         <Notice title={availability === 'not-open' ? 'Registration has not opened yet' : availability === 'cancelled' ? 'Event cancelled' : availability === 'finished' ? 'Event finished' : 'Registration closed'}>
           Entries are not available for this event. An access code does not override the registration dates.
         </Notice>
+        <ActionButton label="Return to event" onPress={() => router.replace({ pathname: '/events/[id]', params: { id } })} />
+      </> : event && !loading && !event.is_manual && rankedInPublicEventsEnabled === false ? <>
+        <Notice title="Registration unavailable in 4M">Contact the organiser for details about entering this event.</Notice>
         <ActionButton label="Return to event" onPress={() => router.replace({ pathname: '/events/[id]', params: { id } })} />
       </> : event && !loading && !event.is_manual ? <>
         <View style={{ borderRadius: 22, overflow: 'hidden', backgroundColor: brand.elevated, borderWidth: 1, borderColor: brand.edge }}>

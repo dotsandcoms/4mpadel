@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { readRankedinEventArchive } from './rankedin-event-archive';
 import { rankedinEventId, type EventDrawStatus } from './event-draws';
+import { rankedInPublicEventsEnabled } from './public-event-source';
 import { nativeDrawSections, publishedDrawChoices, rankedinDrawSections, type DrawChoice } from './tournament-draw';
 import type { EventDetail } from './events';
 import type { RankedPlayer } from './event-teams';
@@ -19,15 +20,23 @@ async function sharedRankedin(eventId: number, url: string, choice?: DrawChoice)
   if (Array.isArray(row?.payload)) return { payload: row.payload, updatedAt: row.updated_at, stale: true };
   throw new Error('Published draws could not load. Please try again.');
 }
+export async function fetchArchivedDrawChoices(event: EventDetail): Promise<DrawChoice[] | null> {
+  const id = rankedinEventId(event);
+  if (!id) return null;
+  const archive = await readRankedinEventArchive(supabase, event, id, 'classes');
+  return archive ? publishedDrawChoices(archive.payload).map(choice => ({ ...choice, archived: true })) : null;
+}
+
 export async function fetchTournamentDrawChoices(
   event: EventDetail, source: EventDrawStatus['source'], matchId?: string, options?: { archiveOnly?: boolean },
 ): Promise<DrawChoice[]> {
   if (source === 'rankedin') {
     const id = rankedinEventId(event);
     if (!id) return [];
-    const archive = await readRankedinEventArchive(supabase, event, id, 'classes');
-    if (archive) return publishedDrawChoices(archive.payload).map(choice => ({ ...choice, archived: true }));
+    const saved = await fetchArchivedDrawChoices(event);
+    if (saved) return saved;
     if (options?.archiveOnly) throw new Error('The archived draw list is unavailable.');
+    if (rankedInPublicEventsEnabled === false) return [];
     return publishedDrawChoices((await sharedRankedin(event.id, `${API}/GetClassesAndDrawNamesAsync/?tournamentId=${id}`)).payload);
   }
   if (source !== 'native') return [];
@@ -61,6 +70,7 @@ export async function fetchTournamentDraw(event: EventDetail, source: EventDrawS
       if (archive?.payload) return { sections: rankedinDrawSections(archive.payload, directory), updatedAt: archive.updatedAt, stale: false };
       if (archive || choice.archived) throw new Error('This archived division draw is unavailable.');
     }
+    if (rankedInPublicEventsEnabled === false) return { sections: [], updatedAt: null, stale: false };
     const snapshot = await sharedRankedin(event.id, `${API}/GetDrawsForStageAndStrengthAsync?tournamentClassId=${choice.classId}&drawStrength=${choice.strength}&drawStage=${choice.stage}&isReadonly=true&language=en`, choice);
     return { sections: rankedinDrawSections(snapshot.payload, directory), updatedAt: snapshot.updatedAt, stale: snapshot.stale };
   }

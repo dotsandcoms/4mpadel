@@ -3,12 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
-function load(name, modules = {}) {
+function load(name, modules = {}, globals = {}) {
   const mod = { exports: {} };
   const code = ts.transpileModule(fs.readFileSync(`src/lib/${name}.ts`, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: name => modules[name] || {}, Date, Promise, Intl });
+  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: name => modules[name] || {}, Date, Promise, Intl, ...globals });
   return mod.exports;
 }
 const archive = load('rankedin-event-archive');
@@ -186,4 +186,43 @@ test('verified mobile draws use exact archive receipts without cache or gateway 
     ...Array.from({ length: 3 }, () => ['get_rankedin_event_publication', 'draw', 501, '75153', '177841', 0, 1]),
     ['get_rankedin_event_publication', 'classes', 501, '75153', undefined, undefined, undefined],
   ]);
+});
+
+test('the native event switch does not use a legacy draw gateway or cache, even if an archive is unavailable', async () => {
+  const flag = load('public-event-source', {}, { process: { env: { EXPO_PUBLIC_RANKEDIN_EVENTS: 'false' } } });
+  const currentDraws = load('event-draws', { './rankedin-event-archive': archive, './public-event-source': flag });
+  const event = { id: 501, rankedin_id: '75153', is_manual: false, event_status: 'completed' };
+  const calls = [];
+  const client = {
+    rpc(name, args) {
+      assert.equal(name, 'get_rankedin_event_publication');
+      assert.equal(args.p_event, event.id);
+      calls.push(args.p_section);
+      return { data: null };
+    },
+    from() { assert.fail('The event tried to read an unverified legacy cache.'); },
+    functions: { invoke() { assert.fail('The event tried to refresh RankedIn.'); } },
+  };
+  const data = load('tournament-draw-data', {
+    './supabase': { supabase: client }, './rankedin-event-archive': archive,
+    './event-draws': currentDraws, './public-event-source': flag,
+  });
+  const status = await currentDraws.loadEventDrawStatus(client, event);
+  assert.equal(status.source, 'none');
+  assert.equal(status.legacyUnavailable, true);
+  assert.equal((await data.fetchTournamentDrawChoices(event, 'rankedin')).length, 0);
+  assert.equal((await data.fetchTournamentDraw(event, 'rankedin', { classId: '177841', stage: 0, strength: 0 }, [])).sections.length, 0);
+  assert.deepEqual(calls, ['summary', 'classes', 'draw']);
+});
+
+test('saved-only events skip RankedIn poster and CDN URLs and keep 4M artwork', () => {
+  const flag = load('public-event-source', {}, { URL, process: { env: { EXPO_PUBLIC_RANKEDIN_EVENTS: 'false' } } });
+  const provider = 'https://www.rankedin.com/tournament/poster.jpg';
+  const cdn = '//rankedin-prod-cdn-assets.z01.azurefd.net/images/poster.png';
+  const preserved = 'https://4mpadel.co.za/media/poster.jpg';
+  assert.equal(flag.publicEventAsset(provider, cdn, preserved), preserved);
+  assert.equal(flag.publicEventAsset(provider, cdn), null);
+  const sharedWeb = load('public-event-source');
+  assert.equal(sharedWeb.rankedInPublicEventsEnabled, true);
+  assert.equal(sharedWeb.publicEventAsset(provider, preserved), provider);
 });

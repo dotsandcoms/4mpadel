@@ -3,6 +3,8 @@ import * as WebBrowser from 'expo-web-browser';
 import { sharedCalendarCompetitionParams, sharedCompetitionTab } from './shared-links';
 import { supabase } from './supabase';
 import { isPublicMovedTournament, readTournamentHandover } from './tournament-handovers';
+import { isPublicDrawEvent } from './event-draws';
+import { rankedInPublicEventsEnabled } from './public-event-source';
 
 /** Website is the share destination; event navigation stays native. */
 export const SITE_ORIGIN = 'https://4mpadel.co.za';
@@ -22,6 +24,19 @@ async function readMovedTournamentId(providerId: string, signal: AbortSignal) {
       .select('id, is_manual, is_visible, is_league, is_quick_event, event_status, cancelled_at, registration_access, sanction_status, rankedin_id, rankedin_url')
       .eq('id', receipt.eventId).abortSignal(signal).maybeSingle();
     return !signal.aborted && !error && isPublicMovedTournament(event, receipt.eventId) ? receipt.eventId : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readLinkedPublicTournamentId(providerId: string, signal: AbortSignal) {
+  try {
+    const { data: event, error } = await supabase.from('calendar')
+      .select('id, is_visible, is_league, event_status, cancelled_at, registration_access, sanction_status, rankedin_id')
+      .eq('rankedin_id', providerId).abortSignal(signal).maybeSingle();
+    if (signal.aborted || error || !event || event.is_league || !isPublicDrawEvent(event)
+        || String(event.rankedin_id) !== providerId || !Number.isSafeInteger(Number(event.id)) || Number(event.id) <= 0) return null;
+    return String(event.id);
   } catch {
     return null;
   }
@@ -67,12 +82,22 @@ export async function openSitePath(path: string, options?: { forceBrowser?: bool
       const controller = new AbortController();
       activeHandover = controller;
       const timeout = setTimeout(() => controller.abort(), 8000);
-      const id = await readMovedTournamentId(reference, controller.signal);
+      const movedId = await readMovedTournamentId(reference, controller.signal);
+      const linkedId = !movedId && rankedInPublicEventsEnabled === false
+        ? await readLinkedPublicTournamentId(reference, controller.signal) : null;
       clearTimeout(timeout);
       if (activeHandover !== controller) return;
       activeHandover = undefined;
-      if (id) {
-        router.push({ pathname: '/events/[id]', params: { id, tab, drawSource: 'native' } });
+      if (movedId) {
+        router.push({ pathname: '/events/[id]', params: { id: movedId, tab, drawSource: 'native' } });
+        return;
+      }
+      if (linkedId) {
+        router.push({ pathname: '/events/[id]', params: { id: linkedId, tab } });
+        return;
+      }
+      if (rankedInPublicEventsEnabled === false) {
+        router.push({ pathname: '/calendar', params: { historical: 'unavailable' } });
         return;
       }
     }
