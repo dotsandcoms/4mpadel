@@ -11,17 +11,14 @@
  *   node scripts/repairAllPlayerRankings.js --rankedin-id R000357228
  *   node scripts/repairAllPlayerRankings.js --rankedin-id R000357228 --dry-run
  */
-import { createClient } from '@supabase/supabase-js';
-import WebSocket from 'ws';
-import * as dotenv from 'dotenv';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import { fetchCountedResults, findResultRanking, pointsDetailsUrl } from './lib/rankedin-results.mjs';
 import { loadUniqueRankedinPlayers, normalizeRankedinPlayerId, rankedinLeaderboardPlayerId, updateLinkedRankedinPlayer } from './lib/rankedin-player-links.mjs';
 import { findPreferredRanking, rankedInAgeGroupLabel, rankingRowKey } from '../src/utils/playerRankingSelection.js';
+import { prepareLegacyRankedinFeed } from './lib/legacy-rankedin-feed.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
+await prepareLegacyRankedinFeed();
+const { createClient } = await import('@supabase/supabase-js');
+const { default: WebSocket } = await import('ws');
 
 // Node 20 has no native WebSocket global that @supabase/realtime-js accepts,
 // so it must be handed the `ws` package explicitly or client init throws.
