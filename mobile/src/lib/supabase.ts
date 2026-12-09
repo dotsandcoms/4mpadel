@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import './polyfill-webcrypto';
 import { isPaidStagingCheckoutBinding } from './paid-staging-checkout-config';
 import { protectDataApi } from './protected-data-api';
+import { installedStagingDevicePushScope, stagingDevicePushBuild } from './staging-device-push-scope';
 
 /**
  * Supabase client for the native app.
@@ -33,6 +34,9 @@ import { protectDataApi } from './protected-data-api';
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 const supabaseKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
 const paidStagingEventId = process.env.EXPO_PUBLIC_PAID_STAGING_EVENT_ID;
+if (stagingDevicePushBuild && !installedStagingDevicePushScope()) {
+  throw new Error('Staging push needs a valid isolated iPhone build before opening a backend connection.');
+}
 if (paidStagingEventId && !isPaidStagingCheckoutBinding(supabaseUrl, paidStagingEventId)) {
   throw new Error('Paid checkout rehearsal requires the exact 4M Staging URL and a fictional tournament ID.');
 }

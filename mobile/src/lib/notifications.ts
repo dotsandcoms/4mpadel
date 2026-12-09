@@ -8,6 +8,10 @@ import { NOTIFICATION_PATHS, type NotificationType } from './notification-events
 import { supabase } from './supabase';
 import { markNotificationFromPush } from './notification-read-state';
 import { isCompiledPaidStagingCheckout } from './paid-staging-checkout-config';
+import {
+  exactStagingPushUser, installedStagingDevicePushScope, stagingDevicePushBuild, stagingDevicePushPath,
+} from './staging-device-push-scope';
+import { recordStagingPushEvidence } from './staging-device-push';
 
 export type { NotificationType } from './notification-events';
 export { NOTIFICATION_PATHS, NOTIFICATION_TYPES, pushCopy } from './notification-events';
@@ -23,11 +27,37 @@ export { NOTIFICATION_PATHS, NOTIFICATION_TYPES, pushCopy } from './notification
 
 const PROMPT_KEY = 'push_prompt_native_v1';
 const paidStagingCheckout = isCompiledPaidStagingCheckout();
+const stagingPush = stagingDevicePushBuild ? installedStagingDevicePushScope() : null;
+let openedStagingPush = false;
+
+function recordStagingDelivery(data: unknown, user: { id: string; email?: string } | null | undefined, opened: boolean) {
+  if (!stagingPush || !exactStagingPushUser(stagingPush, user) || (opened && openedStagingPush)) return null;
+  const path = stagingDevicePushPath(stagingPush, data);
+  if (!path) return null;
+  if (opened) openedStagingPush = true;
+  recordStagingPushEvidence(stagingPush, opened);
+  return path;
+}
+
+async function receiveStagingPush(data: unknown, opened: boolean) {
+  if (!stagingPush) return null;
+  const path = stagingDevicePushPath(stagingPush, data);
+  if (!path) return null;
+  const { data: { session }, error } = await supabase.auth.getSession();
+  return error ? null : recordStagingDelivery(data, session?.user, opened);
+}
 
 let lastToken: string | null = null;
 let registrationInFlight: Promise<boolean> | null = null;
 
-if (canRegisterPush()) {
+if (stagingPush) {
+  Notifications.setNotificationHandler({
+    handleNotification: async notification => {
+      const show = Boolean(await receiveStagingPush(notification.request.content.data, false).catch(() => null));
+      return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
+    },
+  });
+} else if (canRegisterPush()) {
   Notifications.setNotificationHandler({
     handleNotification: async notification => ({
       // Realtime + the receive listener render the immediate in-app chat banner.
@@ -43,7 +73,7 @@ if (canRegisterPush()) {
 }
 
 export function easProjectId(): string | undefined {
-  if (paidStagingCheckout) return undefined;
+  if (paidStagingCheckout || stagingDevicePushBuild) return undefined;
   return (
     process.env.EXPO_PUBLIC_EAS_PROJECT_ID ??
     Constants.easConfig?.projectId ??
@@ -62,7 +92,7 @@ import { pathFromNotificationData } from './notification-routing';
 // SDK 57 supports iOS simulators and Android emulators with Google Play services.
 // Unsupported simulator configurations still fail safely while acquiring a token.
 function canRegisterPush(): boolean {
-  return Platform.OS !== 'web' && !paidStagingCheckout;
+  return Platform.OS !== 'web' && !paidStagingCheckout && !stagingDevicePushBuild;
 }
 
 export async function getPushPermissionStatus(): Promise<Notifications.PermissionStatus | 'unavailable'> {
@@ -210,6 +240,10 @@ export function addNotificationResponseListener(
   if (Platform.OS === 'web') return { remove() {} };
   const sub = Notifications.addNotificationResponseReceivedListener((response) => {
     const data = response.notification.request.content.data as Record<string, unknown> | undefined;
+    if (stagingDevicePushBuild) {
+      void receiveStagingPush(data, true).then(path => { if (path) onPath(path); }).catch(() => {});
+      return;
+    }
     const path = pathFromNotificationData(data);
     if (path) { void markNotificationFromPush(data).catch(() => {}); void trackEvent('notification_open'); onPath(path); }
   });
@@ -217,10 +251,14 @@ export function addNotificationResponseListener(
 }
 
 /** Consume the launch response only after authentication and navigation are ready. */
-export function consumeInitialNotificationPath(): string | null {
+export function consumeInitialNotificationPath(user?: { id: string; email?: string } | null): string | null {
   const response = Notifications.getLastNotificationResponse();
   if (!response) return null;
   const data = response.notification.request.content.data;
+  if (stagingDevicePushBuild) {
+    Notifications.clearLastNotificationResponse();
+    return recordStagingDelivery(data, user, true);
+  }
   const path = pathFromNotificationData(data);
   if (path) void markNotificationFromPush(data).catch(() => {});
   if (path) void trackEvent('notification_open');

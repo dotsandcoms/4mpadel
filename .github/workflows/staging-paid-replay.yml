@@ -9,6 +9,14 @@ on:
       - 'scripts/tournament-rehearsal/**'
       - 'scripts/prepare-paid-staging-*.mjs'
       - 'tests/paidStaging*.test.mjs'
+      - 'scripts/staging-device-push.mjs'
+      - 'tests/stagingDevicePush*.test.mjs'
+      - 'tests/tournament/staging-device-push-schema.sql'
+      - 'mobile/supabase/functions/staging-device-push/**'
+      - 'mobile/app.config.js'
+      - 'mobile/staging-device-push-config.*'
+      - 'mobile/scripts/test-staging-device-push.cjs'
+      - 'mobile/src/**/staging-device-push*'
       - 'tests/tournament/paid-staging-bootstrap-schema.sql'
       - 'supabase/migrations/**'
       - 'mobile/supabase/migrations/**'
@@ -39,3 +47,9 @@ jobs:
           node --test tests/paidStagingInstall.test.mjs tests/paidStagingAuth.test.mjs tests/paidStagingBootstrapDb.test.mjs
           sh scripts/tournament-rehearsal/staging-forward/replay.sh
           sh tests/tournament/staging-paid-full/replay.sh
+
+      - name: Rehearse one device push on disposable PostgreSQL
+        run: |
+          export POSTGRES_BIN="$(pg_config --bindir)"
+          export PATH="$POSTGRES_BIN:$PATH"
+          node --test tests/stagingDevicePush*.test.mjs

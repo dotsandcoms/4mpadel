@@ -110,7 +110,7 @@ Compile the client with `EXPO_PUBLIC_SUPABASE_URL` set to the exact Staging
 HTTPS URL, its public key, and `EXPO_PUBLIC_PAID_STAGING_EVENT_ID` set to the
 same enrolled event ID. Use a dedicated test device because the public app
 and this build share the `fourmpadel://` payment return scheme. Real-device
-push delivery needs a separate isolated rehearsal.
+push delivery uses the [separate one-device rehearsal](staging-device-push-rehearsal.md).
 
 ## Verify the isolated tournament
 

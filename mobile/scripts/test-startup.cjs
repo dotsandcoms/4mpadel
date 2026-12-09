@@ -148,7 +148,7 @@ const stagingUrl = 'https://cefmzkwabdqqoagxhekc.supabase.co';
 const liveUrl = 'https://production.example.test';
 const fictionalEventId = '912345678';
 
-function nativeStartup(url, eventId) {
+function nativeStartup(url, eventId, push = { stagingDevicePushBuild: false }) {
   const clients = [], exports = {};
   const modules = {
     '@supabase/supabase-js': { createClient: (clientUrl, key, options) => {
@@ -160,6 +160,7 @@ function nativeStartup(url, eventId) {
     'react-native': { Platform: { OS: 'ios' } },
     './polyfill-webcrypto': {},
     './paid-staging-checkout-config': paidStagingBinding,
+    './staging-device-push-scope': push,
     './protected-data-api': { protectDataApi: client => client },
   };
   return { clients, exports, load: () => vm.runInNewContext(nativeSupabaseModule, {
@@ -203,4 +204,13 @@ test('an absent or empty paid rehearsal binding preserves ordinary native startu
     assert.equal(app.clients[0].url, url);
     assert.equal(app.clients[0].options.auth.persistSession, true);
   }
+});
+
+test('a marked Staging push binary with an invalid native binding cannot open any backend connection', () => {
+  const app = nativeStartup(liveUrl, undefined, {
+    stagingDevicePushBuild: true,
+    installedStagingDevicePushScope: () => null,
+  });
+  assert.throws(app.load, /isolated iPhone build before opening a backend connection/);
+  assert.deepEqual(app.clients, []);
 });

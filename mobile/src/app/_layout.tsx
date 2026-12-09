@@ -33,6 +33,9 @@ import { watchAuthRefresh } from '@/lib/foreground-task';
 import { migrateLegacyDrafts } from '@/lib/profile-draft-storage';
 import { withStartupDeadline } from '@/lib/startup';
 import { consumeSharedLink } from '@/lib/shared-links';
+import {
+  exactStagingPushUser, installedStagingDevicePushScope, stagingDevicePushBuild,
+} from '@/lib/staging-device-push-scope';
 import { initializeAnalytics, setAnalyticsUser } from '@/lib/analytics';
 import { useScreenAnalytics } from '@/hooks/use-screen-analytics';
 import { initializeSentry, registerSentryNavigation, reportNativeError, SentryBoundary, wrapSentryRoot } from '@/lib/sentry-monitoring';
@@ -208,15 +211,23 @@ function RootLayout() {
       const shared = consumeSharedLink();
       if (shared) { router.replace(shared); return; }
     }
-    const path = pendingPushPath ?? consumeInitialNotificationPath();
+    const user = sessionRef.current.user;
+    const stagingPush = installedStagingDevicePushScope();
+    if (stagingDevicePushBuild && (!stagingPush || !exactStagingPushUser(stagingPush, user))) {
+      setPendingPushPath(null);
+      consumeInitialNotificationPath(user);
+      return;
+    }
+    const path = pendingPushPath ?? consumeInitialNotificationPath(user);
     if (path) {
-      consumeInitialNotificationPath();
+      if (pendingPushPath) consumeInitialNotificationPath(user);
       setPendingPushPath(null);
       router.push(path as never);
     }
   }, [revealed, isAuth, pathname, pendingPushPath, router]);
 
   const showSplash = !revealed;
+  const stagingPush = installedStagingDevicePushScope();
 
   return (
     <StartupRevealedContext.Provider value={revealed}>
@@ -239,6 +250,9 @@ function RootLayout() {
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="events/register" />
         <Stack.Screen name="notification-settings" options={{ headerShown: false }} />
+        <Stack.Protected guard={Boolean(stagingPush)}>
+          <Stack.Screen name="staging-device-push" />
+        </Stack.Protected>
         <Stack.Screen
           name="search"
           options={{
