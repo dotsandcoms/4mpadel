@@ -1,11 +1,11 @@
 # Private draw rehearsal
 
-Gregg (`greggogoski@gmail.com`) and super admins can start a rehearsal from Event Manager. Gregg receives a dedicated event list and rehearsal entry point; this does not add an `admin_sidebar_permissions` row. The legacy `is_4m_admin()` helper treats any row in that table as live draw-management access.
+Gregg (`greggogoski@gmail.com`) and super admins can start a rehearsal from Event Manager. The dashboard loads Gregg’s saved organisation membership and live event assignments independently of his rehearsal access. Users with rehearsal-only access see the rehearsal event list in Event Manager.
 
 ## Workflow
 
 1. Sign in with the existing account and open `/admin?tab=event-mgmt` (also linked from Gregg’s account menu).
-2. Choose **Start private rehearsal** beside a native event.
+2. Open **Private rehearsal** and choose **Start private rehearsal** beside a native event. Live Event Manager also offers the action on its native event cards.
 3. Review entrants, configure and generate draws, schedule, publish privately, and record results or simulated points.
 4. **Leave rehearsal** preserves the copy for the same account, event and browser. **Start fresh copy** discards that rehearsal and reads the latest entrants and settings. Copies are not shared across devices or testers and cannot be promoted into live records.
 
