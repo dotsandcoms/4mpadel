@@ -1,26 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runInNewContext } from 'node:vm';
-import { build } from 'esbuild';
-
-const modules = {
-    'npm:@supabase/supabase-js@2': 'export const createClient = () => fixture.client;',
-    './messaging.ts': 'export const deliverMessagingPush = async () => {};',
-    '../_shared/app-badge.ts': 'export const cachedAppBadge = async () => 2; export const appBadgeForToken = async () => 2;',
-    './pro-match-alerts.ts': 'export const getLiveMatchIds = async () => []; export const refreshProMatchAlerts = async () => {};',
-    './pro-live-score-auto.ts': 'export const refreshAutoScorePins = async () => {};',
-    './pro-live-scores.ts': 'export const refreshPinnedScores = async () => {};',
-    './following-activity.ts': 'export const refreshFollowingActivity = async () => {};',
-    '../_shared/padel-api.ts': 'export const createPadelFetch = () => () => { throw new Error("Unexpected provider call"); };',
-};
-
-const { outputFiles } = await build({
-    entryPoints: ['mobile/supabase/functions/deliver-push/index.ts'], bundle: true, write: false, format: 'iife',
-    plugins: [{ name: 'push-worker-fixtures', setup(builder) {
-        builder.onResolve({ filter: /.*/ }, args => Object.hasOwn(modules, args.path) ? { path: args.path, namespace: 'fixture' } : null);
-        builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: modules[args.path] }));
-    } }],
-});
+import { pushWorkerHandler } from './fixtures/push-worker.mjs';
 
 function deliveryFixture() {
     const outbox = { id: 'notice-1', email: 'player@example.test', type: 'admin_broadcast', title: 'Play starts at 8',
@@ -61,11 +41,9 @@ function deliveryFixture() {
             return query;
         },
     };
-    let handler;
-    runInNewContext(outputFiles[0].text, {
-        fixture: { client }, Response, AbortSignal,
-        Deno: { env: { get: name => name === 'PUSH_WORKER_SECRET' ? 'fixture-secret' : undefined }, serve: callback => { handler = callback; } },
-        console: { warn: message => warnings.push(message) },
+    const run = pushWorkerHandler({
+        client,
+        warn: message => warnings.push(message),
         fetch: async (url, request) => {
             assert.equal(request.method, 'POST');
             provider.push([url, JSON.parse(request.body)]);
@@ -74,7 +52,6 @@ function deliveryFixture() {
             return Response.json({ data: { 'fixture-ticket': { status: 'ok' } } });
         },
     });
-    const run = (authorization = 'Bearer fixture-secret') => handler(new Request('http://fixture.invalid/', { method: 'POST', headers: { Authorization: authorization } }));
     return { run, outbox, provider, updates, warnings };
 }
 
