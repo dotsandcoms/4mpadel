@@ -571,12 +571,14 @@ const resizeImage = (file, maxWidth = 1200, quality = 0.8, preserveAlpha = false
         reader.onerror = reject;
     });
 
+const eventMediaFileName = (prefix, extension) =>
+    `${prefix}_${Math.random().toString(36).slice(2)}_${Date.now()}.${extension}`;
+
 const uploadResizedImage = async (file, prefix, { bucket = 'gallery', folder = prefix } = {}) => {
     const preserveAlpha = prefix === 'sponsors' || prefix === 'org-logos';
     const resized = await resizeImage(file, 1200, 0.8, preserveAlpha);
     const ext = preserveAlpha ? 'png' : 'jpg';
-    const fileName = `${prefix}_${Math.random().toString(36).slice(2)}_${Date.now()}.${ext}`;
-    const filePath = `${folder}/${fileName}`;
+    const filePath = `${folder}/${eventMediaFileName(prefix, ext)}`;
     const storage = supabase.storage.from(bucket);
     const { error } = await storage.upload(filePath, resized, { upsert: false });
     if (error) throw error;
@@ -584,20 +586,20 @@ const uploadResizedImage = async (file, prefix, { bucket = 'gallery', folder = p
     return publicUrl;
 };
 
-const uploadEventAsset = async (file, prefix, maxBytes = 10 * 1024 * 1024) => {
+const uploadEventAsset = async (file, { bucket = 'gallery', folder, fileName, contentType = file?.type || undefined }) => {
+    const maxBytes = 10 * 1024 * 1024;
     if (!file) throw new Error('Choose a file to upload');
     if (file.size > maxBytes) throw new Error(`File must be smaller than ${Math.round(maxBytes / (1024 * 1024))} MB`);
     const safeName = String(file.name || 'asset')
         .toLowerCase()
         .replace(/[^a-z0-9._-]+/g, '-')
         .replace(/^-+|-+$/g, '');
-    const filePath = `${prefix}/${Date.now()}_${Math.random().toString(36).slice(2)}_${safeName}`;
-    const { error } = await supabase.storage.from('gallery').upload(filePath, file, {
-        contentType: file.type || undefined,
-        upsert: false,
-    });
+    const objectName = fileName || `${Date.now()}_${Math.random().toString(36).slice(2)}_${safeName}`;
+    const filePath = `${folder}/${objectName}`;
+    const storage = supabase.storage.from(bucket);
+    const { error } = await storage.upload(filePath, file, { contentType, upsert: false });
     if (error) throw error;
-    const { data: { publicUrl } } = supabase.storage.from('gallery').getPublicUrl(filePath);
+    const { data: { publicUrl } } = storage.getPublicUrl(filePath);
     return publicUrl;
 };
 
@@ -885,9 +887,11 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
     const [uploadingCover, setUploadingCover] = useState(false);
     const coverUploadRef = useRef(null);
     const [uploadingPoster, setUploadingPoster] = useState(false);
+    const posterUploadRef = useRef(null);
     const [uploadingOrgLogo, setUploadingOrgLogo] = useState(false);
     const [uploadingSponsor, setUploadingSponsor] = useState(false);
     const sponsorUploadRef = useRef(null);
+    const uploadingEventMedia = uploadingCover || uploadingSponsor || uploadingPoster;
     const [uploadingKit, setUploadingKit] = useState(false);
     const [uploadingGallery, setUploadingGallery] = useState(false);
     const [expandedDivisionKey, setExpandedDivisionKey] = useState(null);
@@ -1131,6 +1135,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         setAccessCodeError('');
         setSavedAccessCode(null);
         setUploadingCover(false);
+        setUploadingPoster(false);
         setUploadingSponsor(false);
         if (!isOpen) {
             setWorkingEvent(null);
@@ -1200,6 +1205,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         }
         return () => {
             coverUploadRef.current = null;
+            posterUploadRef.current = null;
             sponsorUploadRef.current = null;
         };
         // Only re-init when the modal opens or a different event is loaded — not after in-session saves.
@@ -1774,23 +1780,45 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
     };
 
     const handlePosterUpload = async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
+        const input = e.currentTarget;
+        const file = input.files?.[0];
+        input.value = '';
+        if (!file || saving || posterUploadRef.current) return;
+
+        const request = Symbol();
+        posterUploadRef.current = request;
+        setUploadingPoster(true);
         try {
-            setUploadingPoster(true);
-            if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
-                const url = await uploadEventAsset(file, 'event-posters');
-                setForm((prev) => ({ ...prev, poster_document_url: url, poster_image_url: '' }));
-            } else {
-                const url = await uploadResizedImage(file, 'posters');
-                setForm((prev) => ({ ...prev, poster_image_url: url, poster_document_url: '' }));
-            }
+            const storage = { bucket: 'event-posters', folder: eventMediaFolder };
+            const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+            const url = isPdf
+                ? await uploadEventAsset(file, {
+                    ...storage,
+                    fileName: eventMediaFileName('posters', 'pdf'),
+                    contentType: 'application/pdf',
+                })
+                : await uploadResizedImage(file, 'posters', storage);
+            if (posterUploadRef.current !== request) return;
+
+            setForm((prev) => ({
+                ...prev,
+                poster_document_url: isPdf ? url : '',
+                poster_image_url: isPdf ? '' : url,
+            }));
             toast.success('Event poster uploaded');
         } catch (err) {
-            toast.error(err.message || 'Failed to upload event poster');
+            if (posterUploadRef.current !== request) return;
+            console.error('Error uploading event poster:', err);
+            const permissionDenied = Number(err?.statusCode ?? err?.status) === 403
+                || err?.message?.includes('row-level security');
+            toast.error(permissionDenied
+                ? 'You don’t have permission to upload a poster for this event.'
+                : (err?.message || 'Failed to upload event poster. Try again.'));
         } finally {
-            setUploadingPoster(false);
-            e.target.value = '';
+            if (posterUploadRef.current === request) {
+                posterUploadRef.current = null;
+                setUploadingPoster(false);
+            }
         }
     };
 
@@ -1799,7 +1827,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         if (!file) return;
         try {
             setUploadingKit(true);
-            const url = await uploadEventAsset(file, 'event-kits');
+            const url = await uploadEventAsset(file, { folder: 'event-kits' });
             setField('organiser_kit_url', url);
             toast.success('Event organiser document uploaded');
         } catch (err) {
@@ -2576,7 +2604,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
      * @param {{ stayOpen?: boolean }} options - stayOpen (default true) keeps the builder open after save
      */
     const handleSave = async (mode = 'publish', { stayOpen = true } = {}) => {
-        if (coverUploadRef.current || sponsorUploadRef.current) return;
+        if (coverUploadRef.current || posterUploadRef.current || sponsorUploadRef.current) return;
         if (mode === 'draft') {
             if (!validateDraft()) return;
         } else {
@@ -4791,10 +4819,10 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                             {uploadingPoster ? <Loader2 className="animate-spin" size={18} /> : <UploadCloud size={18} />}
                                                             <span className="text-xs font-bold">{uploadingPoster ? 'Uploading...' : ((form.poster_image_url || form.poster_document_url) ? 'Replace Poster' : 'Upload Poster')}</span>
                                                             <span className="text-center text-[10px] text-gray-500">JPG, PNG or PDF · recommended 1080 × 1350</span>
-                                                            <input type="file" accept="image/jpeg,image/png,application/pdf" className="hidden" onChange={handlePosterUpload} disabled={uploadingPoster} />
+                                                            <input type="file" accept="image/jpeg,image/png,application/pdf" className="hidden" onChange={handlePosterUpload} disabled={uploadingPoster || saving} />
                                                         </label>
                                                         {(form.poster_image_url || form.poster_document_url) && (
-                                                            <button type="button" onClick={() => setForm((prev) => ({ ...prev, poster_image_url: '', poster_document_url: '' }))} className="text-left text-[11px] font-bold uppercase tracking-wider text-red-400 hover:text-red-300">
+                                                            <button type="button" onClick={() => setForm((prev) => ({ ...prev, poster_image_url: '', poster_document_url: '' }))} disabled={uploadingPoster || saving} className="text-left text-[11px] font-bold uppercase tracking-wider text-red-400 hover:text-red-300">
                                                                 Remove poster
                                                             </button>
                                                         )}
@@ -5240,7 +5268,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                     <button
                                         type="button"
                                         onClick={() => handleSave('draft', { stayOpen: true })}
-                                        disabled={saving || uploadingCover || uploadingSponsor}
+                                        disabled={saving || uploadingEventMedia}
                                         title="Save progress and keep editing"
                                         className="px-4 py-2 rounded-xl font-bold text-gray-200 border border-white/15 hover:bg-white/5 flex items-center gap-2 transition-colors disabled:opacity-50"
                                     >
@@ -5257,7 +5285,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                     <button
                                         type="button"
                                         onClick={() => handleSave('draft', { stayOpen: true })}
-                                        disabled={saving || uploadingCover || uploadingSponsor}
+                                        disabled={saving || uploadingEventMedia}
                                         title="Save progress and keep editing"
                                         className="px-4 py-2 rounded-xl font-bold text-gray-200 border border-white/15 hover:bg-white/5 flex items-center gap-2 transition-colors disabled:opacity-50"
                                     >
@@ -5274,7 +5302,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                     <button
                                         type="button"
                                         onClick={() => handleSave('publish', { stayOpen: true })}
-                                        disabled={saving || uploadingCover || uploadingSponsor || reviewIssues.errors.length > 0}
+                                        disabled={saving || uploadingEventMedia || reviewIssues.errors.length > 0}
                                         title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : (form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
                                         className="bg-padel-green text-black px-5 py-2 rounded-xl font-bold flex items-center gap-2 hover:bg-white transition-colors disabled:opacity-50"
                                     >
