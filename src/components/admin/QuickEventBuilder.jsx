@@ -533,7 +533,7 @@ const QuickEventBuilder = ({ isOpen, onClose, onSaved, organisation = null, edit
         try {
             const isOrgEvent = !!organisation?.id;
             const fee = form.payment_method === 'free' ? 0 : Number(form.entry_fee || 0);
-            const slug = editingEvent?.slug || await findAvailableSlug(`${slugify(form.event_name)}-${form.start_date}`, editingEvent?.id);
+            let slug = editingEvent?.slug || await findAvailableSlug(`${slugify(form.event_name)}-${form.start_date}`, editingEvent?.id);
             const payload = {
                 event_name: form.event_name.trim(),
                 organiser_name: form.organiser_name.trim(),
@@ -571,12 +571,14 @@ const QuickEventBuilder = ({ isOpen, onClose, onSaved, organisation = null, edit
             };
 
             if (isEditing) {
-                const { error } = await supabase.from('calendar').update(payload).eq('id', eventId);
+                const { data, error } = await supabase.from('calendar').update(payload).eq('id', eventId).select('slug').single();
                 if (error) throw error;
+                slug = data.slug;
             } else {
-                const { data, error } = await supabase.from('calendar').insert([payload]).select('id').single();
+                const { data, error } = await supabase.from('calendar').insert([payload]).select('id,slug').single();
                 if (error) throw error;
                 eventId = data.id;
+                slug = data.slug;
             }
 
             const division = {

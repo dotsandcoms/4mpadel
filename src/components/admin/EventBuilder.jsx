@@ -2673,8 +2673,10 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                     return;
                 }
                 await persistAccessCode(eventId);
-                const { error } = await supabase.from('calendar').update(payload).eq('id', activeEvent.id);
+                const { data, error } = await supabase.from('calendar').update(payload).eq('id', activeEvent.id).select('slug').single();
                 if (error) throw error;
+                payload.slug = data.slug;
+                setForm(current => ({ ...current, slug: data.slug }));
                 await persistDivisions(eventId);
             } else if (form.is_weekly && mode === 'publish') {
                 const weeklyDates = buildWeeklyDates(form.start_date, form.weekly_count);

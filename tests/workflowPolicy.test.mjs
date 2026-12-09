@@ -31,6 +31,12 @@ test('shared frontend helpers are included and trigger web and app checks', () =
     'mobile/src/lib/tournament-handovers.ts',
     'mobile/src/lib/native-player-ranking-results.ts',
     'mobile/src/lib/sapa-main-ranking-edition.ts',
+    'mobile/src/lib/event-publication.ts',
+    'mobile/src/lib/rankedin-event-archive.ts',
+    'mobile/src/lib/event-draws.ts',
+    'mobile/src/lib/player-completed-matches.ts',
+    'mobile/src/lib/player-match-archive.ts',
+    'mobile/src/lib/player-participation-archive.ts',
   ];
   for (const file of sharedFiles) {
     assert.deepEqual(classifyPaths([file]), { web: true, mobile: true, backend: false, workflow: true });

@@ -66,7 +66,8 @@ const Admin = () => {
     const impersonatedEmail = sessionStorage.getItem('admin_test_login_email');
     const targetEmail = impersonatedEmail || session?.user?.email;
     const { permissions, loading: permissionsLoading, hasPermission } = useAdminPermissions(targetEmail);
-    const { notifications } = useAdminFeedNotifications();
+    const adminAccountId = permissions?.role === 'super_admin' && !impersonatedEmail ? session?.user?.id : null;
+    const { notifications, pendingEventCount } = useAdminFeedNotifications(adminAccountId);
 
     // Pending organisation applications (events are managed directly by their organisations)
     const [orgBadgeCount, setOrgBadgeCount] = useState(0);
@@ -305,10 +306,12 @@ const Admin = () => {
                 </div>
                 <div className="flex items-center gap-2">
                     {/* Mobile Notifications Bell */}
-                    {session && permissions?.role === 'super_admin' && (
+                    {adminAccountId && (
                         <div className="relative">
                             <button
                                 onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+                                aria-label={pendingEventCount ? 'Admin activity, ' + pendingEventCount + ' events pending approval' : 'Admin activity'}
+                                aria-expanded={isNotificationsOpen}
                                 className="p-2 text-gray-400 hover:text-white rounded-full transition-colors relative"
                             >
                                 <motion.div
@@ -317,7 +320,9 @@ const Admin = () => {
                                 >
                                     <Bell size={20} />
                                 </motion.div>
-                                {notifications.length > 0 && (
+                                {pendingEventCount > 0 ? (
+                                    <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-5 rounded-full bg-amber-400 px-1 text-center text-xs font-bold leading-5 text-black">{pendingEventCount}</span>
+                                ) : notifications.length > 0 && (
                                     <span className="absolute top-1 right-1 flex h-2 w-2">
                                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-padel-green opacity-75"></span>
                                         <span className="relative inline-flex rounded-full h-2 w-2 bg-padel-green"></span>
@@ -337,7 +342,7 @@ const Admin = () => {
                                             <h3 className="font-bold text-sm text-white">Admin Activity</h3>
                                             {notifications.length > 0 && (
                                                 <span className="bg-padel-green/20 text-padel-green text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full">
-                                                    {notifications.length} Recent
+                                                    {pendingEventCount ? pendingEventCount + ' pending approval' : notifications.length + ' recent'}
                                                 </span>
                                             )}
                                         </div>
@@ -351,6 +356,7 @@ const Admin = () => {
                                                     <div className="mt-1 bg-white/5 p-2 rounded-lg shrink-0">
                                                         {item.type === 'payment' && <span className="w-4 h-4 flex items-center justify-center font-bold text-[14px] text-padel-green">R</span>}
                                                         {item.type === 'player' && <UserPlus className="w-4 h-4 text-blue-400" />}
+                                                        {item.type === 'event_approval' && <ShieldAlert className="w-4 h-4 text-amber-400" />}
                                                         {item.type === 'event' && <CalendarPlus className="w-4 h-4 text-purple-400" />}
                                                     </div>
                                                     <div>
@@ -399,7 +405,7 @@ const Admin = () => {
                 permissions={permissions}
                 player={player}
                 session={session}
-                badgeCounts={{ organisations: orgBadgeCount, clubs: clubBadgeCount, coaches: coachBadgeCount }}
+                badgeCounts={{ organisations: orgBadgeCount + pendingEventCount, clubs: clubBadgeCount, coaches: coachBadgeCount }}
             />
 
             <main className={`flex-1 transition-all duration-300 ${isDesktopCollapsed ? 'lg:ml-20' : 'lg:ml-64'} p-4 md:p-8 lg:p-12 overflow-y-auto min-h-screen lg:h-screen bg-gradient-to-br from-black to-[#0a0a0a]`}>
@@ -407,10 +413,12 @@ const Admin = () => {
                     {/* Desktop Header Actions */}
                     <div className="hidden lg:flex justify-end mb-8 gap-4 items-center">
                         {/* Desktop Notifications Bell */}
-                        {session && permissions?.role === 'super_admin' && (
+                        {adminAccountId && (
                             <div className="relative">
                                 <button
                                     onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+                                    aria-label={pendingEventCount ? 'Admin activity, ' + pendingEventCount + ' events pending approval' : 'Admin activity'}
+                                    aria-expanded={isNotificationsOpen}
                                     className="p-3 bg-white/5 border border-white/10 hover:bg-white/10 text-white rounded-full transition-all relative group"
                                 >
                                     <motion.div
@@ -419,7 +427,9 @@ const Admin = () => {
                                     >
                                         <Bell className="w-5 h-5 group-hover:scale-110 transition-transform" />
                                     </motion.div>
-                                    {notifications.length > 0 && (
+                                    {pendingEventCount > 0 ? (
+                                        <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-5 rounded-full bg-amber-400 px-1 text-center text-xs font-bold leading-5 text-black">{pendingEventCount}</span>
+                                    ) : notifications.length > 0 && (
                                         <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
                                             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-padel-green opacity-75"></span>
                                             <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-padel-green"></span>
@@ -439,7 +449,7 @@ const Admin = () => {
                                                 <h3 className="font-bold text-sm text-white">Admin Activity</h3>
                                                 {notifications.length > 0 && (
                                                     <span className="bg-padel-green/20 text-padel-green text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full">
-                                                        {notifications.length} Recent
+                                                        {pendingEventCount ? pendingEventCount + ' pending approval' : notifications.length + ' recent'}
                                                     </span>
                                                 )}
                                             </div>
@@ -453,6 +463,7 @@ const Admin = () => {
                                                         <div className="mt-1 bg-white/5 p-2 rounded-lg shrink-0">
                                                             {item.type === 'payment' && <span className="w-4 h-4 flex items-center justify-center font-bold text-[14px] text-padel-green">R</span>}
                                                             {item.type === 'player' && <UserPlus className="w-4 h-4 text-blue-400" />}
+                                                            {item.type === 'event_approval' && <ShieldAlert className="w-4 h-4 text-amber-400" />}
                                                             {item.type === 'event' && <CalendarPlus className="w-4 h-4 text-purple-400" />}
                                                         </div>
                                                         <div>
@@ -509,13 +520,16 @@ const Admin = () => {
                                     {activeTab === 'organisations' && (
                                         <OrganisationManager
                                             permissions={permissions}
+                                            canReviewEvents={Boolean(adminAccountId)}
                                             initialView={orgPortalView}
                                             onViewChange={setOrgPortalView}
                                         />
                                     )}
                                     {activeTab === 'players' && <PlayerManager canManageLicenses={hasPermission('licenses')} />}
                                     {activeTab === 'blog' && <BlogManager />}
-                                    {activeTab === 'calendar' && <CalendarManager />}
+                                    {activeTab === 'calendar' && (
+                                        <CalendarManager canReviewEvents={Boolean(adminAccountId)} pendingEventCount={pendingEventCount} />
+                                    )}
                                     {activeTab === 'event-mgmt' && <EventManagement allowedEvents={permissions?.module_permissions?.['event-mgmt']?.allowedEvents || []} permissions={permissions} userEmail={targetEmail} impersonatedEmail={impersonatedEmail} />}
                                     {activeTab === 'gallery' && (
                                         <GalleryManager permissions={permissions} />
