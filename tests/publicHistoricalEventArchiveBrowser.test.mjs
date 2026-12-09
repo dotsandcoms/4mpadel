@@ -9,7 +9,9 @@ const classes = [{
   TournamentDraws: [{ Id: 22, Stage: 0, Strength: 2, Name: 'Unstored choice' }, { Id: 21, Stage: 0, Strength: 0, Name: 'Knockout' }],
 }];
 const events = [
-  { id: 510, rankedin_id: '75136', slug: 'saved', event_name: 'Saved Nationals', event_status: 'completed', is_visible: true },
+  { id: 510, rankedin_id: '75136', slug: 'saved', event_name: 'Saved Nationals', event_status: 'completed', is_visible: true,
+    start_date: '2024-11-01', end_date: '2024-11-02', sapa_status: 'Gold',
+    image_url: 'https://rankedin-prod-cdn-adavg8d3dwfegkbd.z01.azurefd.net/images/upload/tournament/75136.png' },
   { id: 511, rankedin_url: 'https://www.rankedin.com/en/tournament/751367/other', slug: 'other', event_status: 'completed' },
   { id: 512, rankedin_id: '76100', slug: 'legacy', event_status: 'completed', is_visible: true },
   { id: 513, rankedin_url: 'https://www.rankedin.com/en/tournament/75137/archived-url', slug: 'saved-url', event_name: 'URL archive', event_status: 'completed' },
@@ -28,12 +30,22 @@ const events = [
   { id: 521, slug: 'same-number-league', event_name: 'Independent League', is_league: true, is_visible: true,
     rankedin_id: '78360', rankedin_url: 'https://www.rankedin.com/en/teamleague/78360/same-number-league',
     event_status: 'active', start_date: '2099-11-01', end_date: '2099-11-02' },
+  { id: 522, rankedin_id: '76205', slug: 'mixed-archive', event_name: '4M Registered Archived Cup',
+    event_status: 'completed', is_manual: true, is_visible: true, start_date: '2024-11-01', end_date: '2024-11-02' },
 ];
+const archiveWinner = { CategoryName: 'Men Open', Winner: { Name: 'Verified Archived Champions' } };
+const archivePoints = { rankingId: 15809, divisions: [{ name: 'Men Open', rows: [
+  { players: ['Verified Archived Champions'], position: '1', points: 650 },
+] }] };
+const archiveRoster = [{ classId: '18', name: 'Men Open', teams: [
+  { entryId: '88', position: 1, players: [{ name: 'Archived Entry One', rankedinId: 'R000000088' }, { name: 'Archived Entry Two' }] },
+] }];
 const nativeDraws = [
   { id: 'native-final', event_id: 515, status: 'completed' },
   { id: 'native-open-draw', event_id: 516, status: 'published' },
   { id: 'native-private-draw', event_id: 517, status: 'completed' },
   { id: 'unpublished-draw', event_id: 518, status: 'draft' },
+  { id: 'mixed-unpublished-draw', event_id: 522, status: 'draft' },
 ];
 const draw = [
   { BaseType: 'RoundRobin', RoundRobin: { Name: 'Verified pool', Standings: [{ Standing: 1, ParticipantName: 'Archive pair' }] } },
@@ -52,6 +64,8 @@ test('public bookmarks and Event Details use confirmed 4M draws and points and p
     stdin: { contents: `import React from 'react'; import { createRoot } from 'react-dom/client';
       import { BrowserRouter, Routes, Route } from 'react-router-dom'; import TournamentDraw from './src/pages/TournamentDraw.jsx';
       import EventDetails from './src/pages/EventDetails.jsx'; import { HelmetProvider } from 'react-helmet-async';
+      import { MotionGlobalConfig } from 'framer-motion';
+      MotionGlobalConfig.skipAnimations = true;
       createRoot(document.getElementById('root')).render(<HelmetProvider><BrowserRouter><Routes>
         <Route path="/draws/:id" element={<TournamentDraw />} />
         <Route path="/results/:id" element={<TournamentDraw />} />
@@ -83,7 +97,21 @@ test('public bookmarks and Event Details use confirmed 4M draws and points and p
         return { contents: `
           const events = ${JSON.stringify(events)};
           const nativeDraws = ${JSON.stringify(nativeDraws)};
-          const sections = { classes: ${JSON.stringify(classes)}, draw: ${JSON.stringify(draw)}, matches: ${JSON.stringify(matches)} };
+          const archiveProviderIds = { 510:'75136', 513:'75137', 522:'76205' };
+          const tables = {
+            calendar: events, draws: nativeDraws,
+            players_public: [
+              { name: 'Archived Entry One', rankedin_id: 'R000000088', image_url: 'https://www.rankedin.com/remote-avatar.png' },
+              { name: 'Archived Entry Two', image_url: '/images/local-player.gif' },
+            ],
+            tournament_divisions: [{ id: 'mixed-local-men-open', event_id: 522, name: 'Men Open', is_active: true }],
+            event_registrations_public: [
+              { id: 'paid-archive-entry', event_id: 522, division_id: 'mixed-local-men-open', full_name: 'Archived Entry One', payment_status: 'paid' },
+              { id: 'paid-local-entry', event_id: 522, division_id: 'mixed-local-men-open', full_name: 'Native Paid Player', payment_status: 'paid' },
+            ],
+          };
+          const sections = { classes: ${JSON.stringify(classes)}, draw: ${JSON.stringify(draw)}, matches: ${JSON.stringify(matches)},
+            summary: ${JSON.stringify({ classes, winners: [archiveWinner], hasResults: true })}, points: ${JSON.stringify(archivePoints)} };
           window.archiveCalls = [];
           window.handoverReads = [];
           window.pointsCalls = [];
@@ -97,12 +125,12 @@ test('public bookmarks and Event Details use confirmed 4M draws and points and p
             },
             from(table) {
               if (table === 'draws') window.nativeDrawCalls.push(table);
-              let rows = table === 'calendar' ? events : table === 'draws' ? nativeDraws : [];
+              let rows = tables[table] || [];
               const query = { select: () => query,
                 eq(key, value) { rows = rows.filter(row => String(row[key]) === String(value)); return query; },
                 in(key, values) { rows = rows.filter(row => values.includes(row[key])); return query; },
                 ilike(key, pattern) { rows = rows.filter(row => row[key]?.includes(pattern.replaceAll('%', ''))); return query; },
-                neq: () => query, or: () => query, is: () => query, gte: () => query, lt: () => query,
+                neq: () => query, not: () => query, or: () => query, is: () => query, gte: () => query, lt: () => query,
                 order: () => query, range: () => query,
                 update(values) {
                   if (table !== 'payments' || values.status !== 'abandoned') throw new Error('Unexpected fixture update');
@@ -129,11 +157,19 @@ test('public bookmarks and Event Details use confirmed 4M draws and points and p
                   { name: 'Open', rows: [{ players: ['Fictional Winner'], position: 'Winner', points: 900 }] },
                 ] } : null };
               }
+              if (name === 'get_rankedin_event_roster') {
+                window.archiveCalls.push([name, args]);
+                return { data: args.p_event !== 513 && archiveProviderIds[args.p_event] === args.p_rankedin_id ? {
+                  source: 'archive', section: 'roster', eventId: args.p_event, providerId: args.p_rankedin_id,
+                  updatedAt: '2026-11-01T08:00:00Z', payload: ${JSON.stringify(archiveRoster)},
+                } : null };
+              }
               if (name !== 'get_rankedin_event_publication') return { data: null };
               window.archiveCalls.push([name, args]);
               if ([512, 518].includes(args.p_event)) return { error: { code: 'PGRST202' } };
-              const providerId = { 510:'75136', 513:'75137' }[args.p_event];
+              const providerId = archiveProviderIds[args.p_event];
               if (providerId !== args.p_rankedin_id) throw new Error('Incorrect archive identity');
+              if (args.p_event === 513 && args.p_section === 'points') return { data: null };
               const payload = args.p_strength === 2 ? null : sections[args.p_section];
               return { data: { source:'archive', eventId:args.p_event, providerId, section:args.p_section,
                 updatedAt:'2026-11-01T08:00:00Z', payload } };
@@ -167,6 +203,7 @@ test('public bookmarks and Event Details use confirmed 4M draws and points and p
     await page.setRequestInterception(true);
     page.on('request', request => {
       if (request.url().startsWith(origin)) return request.continue();
+      if (new URL(request.url()).hostname === 'flagcdn.com') return request.respond({ status: 200 });
       unexpected.push(request.url());
       return request.abort();
     });
@@ -190,6 +227,64 @@ test('public bookmarks and Event Details use confirmed 4M draws and points and p
     await page.goto(origin + '/draws/75137');
     await contains('URL archive');
     assert.deepEqual(await page.evaluate(() => window.providerCalls), []);
+
+    const clickTab = async label => {
+      await page.evaluate(text => {
+        [...document.querySelectorAll('button[aria-pressed]')].find(button => button.textContent.trim() === text).click();
+      }, label);
+      await page.waitForFunction(text => [...document.querySelectorAll('button[aria-pressed="true"]')]
+        .some(button => button.textContent.trim() === text), {}, label);
+    };
+    const expandMenOpen = async () => {
+      await page.waitForFunction(() => [...document.querySelectorAll('h3')].some(heading => heading.textContent.trim() === 'Men Open'));
+      await page.evaluate(() => [...document.querySelectorAll('h3')].find(heading => heading.textContent.trim() === 'Men Open').click());
+    };
+    await page.goto(origin + '/calendar/saved');
+    await contains('Saved Nationals');
+    await page.waitForFunction(() => window.archiveCalls.some(([, args]) => args.p_section === 'points'));
+    await clickTab('Draws');
+    await contains('Tournament Draws');
+    assert.ok(await page.$('a[href="/draws/saved"]'));
+    await clickTab('Players');
+    await expandMenOpen();
+    await page.waitForSelector('button[title="View Archived Entry One profile"]');
+    await page.waitForSelector('button[title="View Archived Entry Two profile"] img[src="/images/local-player.gif"]');
+    assert.equal(await page.$('button[title="View Archived Entry One profile"] img'), null);
+    await clickTab('Results');
+    await contains('Champions');
+    await contains('Verified Archived Champions');
+    assert.ok(await page.$('a[href="/results/saved"]'));
+    assert.deepEqual(await page.$$eval('[aria-labelledby="published-points-heading"] tbody tr',
+      rows => rows.map(row => Array.from(row.cells, cell => cell.textContent))), [['Verified Archived Champions', '1', '650']]);
+    assert.deepEqual(await page.evaluate(() => window.providerCalls), []);
+    assert.deepEqual(await page.evaluate(() => window.archiveCalls.map(([name, args]) => args.p_section ?? name)),
+      ['summary', 'get_rankedin_event_roster', 'points']);
+    assert.deepEqual(unexpected.filter(url => /rankedin/i.test(new URL(url).hostname)), []);
+
+    await page.goto(origin + '/calendar/saved-url');
+    await contains('URL archive');
+    await page.waitForFunction(() => window.archiveCalls.some(([, args]) => args.p_section === 'points'));
+    await clickTab('Draws');
+    await contains('Tournament Draws');
+    await clickTab('Results');
+    await contains('Champions');
+    assert.deepEqual(await page.evaluate(() => window.providerCalls), []);
+    assert.equal(await page.$('[aria-labelledby="published-points-heading"]'), null);
+
+    await page.goto(origin + '/calendar/mixed-archive');
+    await contains('4M Registered Archived Cup');
+    await page.waitForFunction(() => window.archiveCalls.some(([, args]) => args.p_section === 'points'));
+    await clickTab('Players');
+    await expandMenOpen();
+    for (const name of ['Archived Entry One', 'Native Paid Player']) {
+      const selector = `button[title="View ${name} profile"]`;
+      await page.waitForSelector(selector);
+      assert.match(await page.$eval(selector, button => button.textContent), /Paid & Confirmed/);
+    }
+    assert.deepEqual(await page.evaluate(() => window.providerCalls), []);
+
+    await page.goto(origin + '/calendar/legacy');
+    await page.waitForFunction(() => window.providerCalls.includes('standings') && window.providerCalls.includes('player tabs'));
 
     await page.goto(origin + '/native-draws/510');
     await contains('Native 4M event 510');

@@ -28,11 +28,15 @@ export function PublishedPoints({ eventId }) {
         return () => { active = false; };
     }, [eventId]);
 
+    return <PublishedPointsTable {...state} />;
+}
+
+export function PublishedPointsTable({ divisions, status = '' }) {
     return (
         <section aria-labelledby="published-points-heading" className="rounded-2xl border border-gray-100 bg-white shadow-sm">
             <h2 id="published-points-heading" className="px-6 py-4 text-sm font-semibold text-slate-900">SAPA ranking points</h2>
-            <p role="status" className={state.status ? 'px-6 pb-4 text-sm text-slate-600' : 'sr-only'}>{state.status}</p>
-            {state.divisions.map((division, index) => (
+            <p role="status" className={status ? 'px-6 pb-4 text-sm text-slate-600' : 'sr-only'}>{status}</p>
+            {divisions.map((division, index) => (
                 <div key={index} className="overflow-x-auto border-t border-gray-100 px-6 py-4">
                     <table className="w-full text-left text-sm text-slate-700">
                         <caption className="mb-3 text-left font-semibold text-slate-900">{division.name}</caption>

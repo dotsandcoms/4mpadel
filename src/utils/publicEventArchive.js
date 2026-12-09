@@ -1,7 +1,8 @@
 import { isPublicDrawEvent, loadPublishedNativeDraws } from '../../mobile/src/lib/event-draws.ts';
-import { rankedinEventReference, readRankedinEventArchive } from '../../mobile/src/lib/rankedin-event-archive.ts';
+import { mayReadHistoricalEventArchive, rankedinEventReference, readRankedinEventArchive } from '../../mobile/src/lib/rankedin-event-archive.ts';
 import { isPublicMovedTournament, rankedinTournamentReference } from '../../mobile/src/lib/tournament-handovers.ts';
 import { readRankedinCompetitionHandover } from './rankedinLink.js';
+import { getDefaultEventBackground, getEventImage } from './imageUtils.js';
 
 const calendarIdentity = '*,event_id_text:id::text';
 
@@ -40,6 +41,62 @@ export async function loadPublicCompetitionSource(client, event, providerId = ev
         }
     }
     return providerId ? { source: 'rankedin', providerId } : { source: 'unavailable' };
+}
+
+function landingRoster(divisions) {
+    return (divisions ?? []).flatMap(division => {
+        if (typeof division?.classId !== 'string' || typeof division.name !== 'string' || !Array.isArray(division.teams)) return [];
+        const teams = division.teams.flatMap(team => {
+            if (typeof team?.entryId !== 'string' || !Array.isArray(team.players)
+                || !team.players.length || team.players.some(player => typeof player?.name !== 'string')) return [];
+            const players = team.players.map(player => ({
+                Name: player.name, RankedinId: player.rankedinId, CountryShort: player.country,
+            }));
+            return [{ Participant: { Id: team.entryId, Name: players.map(player => player.Name).join(' / '), Players: players } }];
+        });
+        return [{ Id: division.classId, Name: division.name, teams }];
+    });
+}
+
+export async function loadPublicEventLandingSource(client, event, legacyProviderId) {
+    const source = await loadPublicCompetitionSource(client, event, legacyProviderId);
+    if (source.source !== 'rankedin' || rankedinEventReference(event) !== String(source.providerId)) return source;
+
+    const record = withExactEventId(event);
+    const providerId = String(source.providerId);
+    const summary = await readRankedinEventArchive(client, record, providerId, 'summary');
+    if (!summary) return source;
+
+    const [roster, points] = await Promise.all([
+        readRankedinEventArchive(client, record, providerId, 'roster'),
+        readRankedinEventArchive(client, record, providerId, 'points'),
+    ]);
+    const { classes, winners, hasResults } = summary.payload;
+    const hasDraw = classes.some(division => division?.IsPublished === true
+        && Array.isArray(division.TournamentDraws) && division.TournamentDraws.length > 0);
+    return { source: 'archive', providerId, classes, winners, hasResults, hasDraw,
+        roster: landingRoster(roster?.payload), points: points?.payload?.divisions ?? [] };
+}
+
+export function hidesRankedinEventImages(event, competition) {
+    return competition?.source === 'archive'
+        || (!competition && !!event && mayReadHistoricalEventArchive(withExactEventId(event), rankedinEventReference(event)));
+}
+
+export function isRankedinHostedImage(image) {
+    try {
+        const host = new URL(image, 'https://4mpadel.co.za').hostname;
+        return /(?:^|\.)rankedin\.com$|^rankedin[^.]*\..+\.azurefd\.net$/i.test(host);
+    } catch {
+        return false;
+    }
+}
+
+export function publicEventLandingImage(event, hideRankedinImages) {
+    const image = getEventImage(event);
+    if (!hideRankedinImages || !isRankedinHostedImage(image)) return image;
+    return [event.custom_image_url, event.poster_image_url, event.image_url]
+        .find(candidate => candidate && !isRankedinHostedImage(candidate)) ?? getDefaultEventBackground(event);
 }
 
 export function nativeCompetitionPath(event, tab = 'draws') {
