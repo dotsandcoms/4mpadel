@@ -5,7 +5,7 @@ do $$ begin
   if current_database() <> 'fourm_staging_paid_checkout_test'
     or inet_server_addr() is not null
     or current_setting('fourm.disposable_fixture',true) is distinct from 'on'
-    or to_regclass('private.staging_fixed_pair_forward_events') is null
+    or to_regclass('private.staging_fixed_pair_forward_events') is not null
     or to_regclass('public.annual_licenses') is null
     or to_regclass('public.commerce_config') is not null then
     raise exception 'Use the loaded socket-only native rehearsal database.' using errcode='55000';
@@ -15,6 +15,10 @@ end $$;
 begin;
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
+
+-- Present on Staging before bridge install and absent on the pinned fixture.
+alter table public.event_play_days add column updated_at timestamptz not null default now();
+alter table auth.users add column email_confirmed_at timestamptz;
 
 alter table public.organisations add column slug text unique, add column name text, add column contact_email text;
 alter table public.admin_sidebar_permissions add column module_permissions jsonb;

@@ -7,6 +7,9 @@ on:
       - '.github/workflows/staging-paid-replay.yml'
       - 'tests/tournament/staging-paid-full/**'
       - 'scripts/tournament-rehearsal/**'
+      - 'scripts/prepare-paid-staging-*.mjs'
+      - 'tests/paidStaging*.test.mjs'
+      - 'tests/tournament/paid-staging-bootstrap-schema.sql'
       - 'supabase/migrations/**'
       - 'mobile/supabase/migrations/**'
   workflow_dispatch:
@@ -32,4 +35,7 @@ jobs:
       - name: Rehearse the paid tournament on disposable PostgreSQL
         run: |
           export POSTGRES_BIN="$(pg_config --bindir)"
+          export PATH="$POSTGRES_BIN:$PATH"
+          node --test tests/paidStagingInstall.test.mjs tests/paidStagingAuth.test.mjs tests/paidStagingBootstrapDb.test.mjs
+          sh scripts/tournament-rehearsal/staging-forward/replay.sh
           sh tests/tournament/staging-paid-full/replay.sh

@@ -12,23 +12,105 @@ node scripts/prepare-paid-staging-tournament.mjs RUN YYYY-MM-DD
 
 The fixture has one Gold doubles division with four team places, two courts, eight fictional players with complimentary event-year licence coverage, and an empty registration and payment ledger. The first fictional player is the designated payer. The other named Auth account owns the fixture organisation. The seed uses the existing organiser access-code setter and refuses to reuse an event, player, organisation or account with existing grants. The fixture is visible on the isolated Staging backend with access-code-only registration. The new profiles also mirror their complimentary licence in the legacy fields read by Staging's partner lookup.
 
-## Staging prerequisites
+## Prepare the Staging release
 
-Use the [scoped checkout database package](../scripts/tournament-rehearsal/staging-paid-checkout/README.md) to reproduce the reviewed Staging definitions in a disposable database before any hosted approval.
+The exact hosted project is `cefmzkwabdqqoagxhekc`. Check the selected run and
+day before creating any test accounts or setup rows.
 
-The 8 December read-only catalog review of project `cefmzkwabdqqoagxhekc` confirmed the standard Calendar payment-method column, code unlock and licence eligibility routines. The project still needs the following before the paid fixture can be prepared.
+~~~sh
+node scripts/prepare-paid-staging-prerequisites.mjs RUN YYYY-MM-DD --check --project cefmzkwabdqqoagxhekc
+~~~
 
-- The `calendar.paystack_subaccount_checkout` column, the reviewed checkout routines and private holds, and the isolated tournament enrolment table with its draw and schedule bridge.
-- The chosen year's licence season, active Gold ranking rules, and the fixture's two dedicated, confirmed Auth accounts from the plan.
-- The staged native checkout, payment confirmation, webhook and notification-isolation revisions. A test device needs a native development client configured for the exact Staging project and a Paystack test account.
+The command reads the catalogue over the verified connection in
+`FOURM_REHEARSAL_DATABASE_URL`. Set `FOURM_REHEARSAL_CA_FILE` if the connection
+needs a custom certificate chain. Use PostgreSQL 16 or newer. A false check
+returns exit code 2. The catalogue check covers the draw, scorer, and checkout
+adapters, the selected licence season, the six Gold category 1 rules and the
+exact fictional payer and organiser accounts.
 
-Once those prerequisites and the separate hosted setup are approved, use the existing Staging connection in `FOURM_REHEARSAL_DATABASE_URL`. Set `FOURM_REHEARSAL_CA_FILE` for a custom certificate chain. Provide a randomly generated fictional access code of 20–64 letters, digits, underscores or hyphens through `FOURM_PAID_STAGING_ACCESS_CODE`. The code is passed as a bound SQL parameter and omitted from printed output. Use a PostgreSQL 16 or newer client.
+Prepare the checked database package from the unchanged branch checkout.
+The command writes a private file and reports its SHA-256. The draw and
+court, scorer, and checkout adapters share one transaction. If any installed
+predecessor differs, the package rolls back as a unit. The install verifies
+existing Calendar, player, payment, and registration records against their
+pre-install contents.
+
+~~~sh
+git fetch --no-tags origin cbd4114a6f4ebff9a42d4ef747ab541e655b1da7
+node scripts/prepare-paid-staging-database.mjs /tmp/4m-paid-staging-install.sql
+~~~
+
+Record the reviewed source commit and package digest with the release
+approval. After the separately approved Staging install, the read-only
+check reports whether the database adapters are present.
+
+~~~sh
+node scripts/prepare-paid-staging-database.mjs /tmp/4m-paid-staging-install.sql --apply --project cefmzkwabdqqoagxhekc --sha256 REVIEWED_DIGEST
+~~~
+
+## Prepare the fictional event
+
+Once the adapters are installed and the Staging fixture setup is approved,
+prepare the selected year and Gold category 1 rules. The helper adds missing
+rows using fictional prices with licence sales closed. Existing conflicting
+settings stop the transaction so they can be reviewed in place.
+
+~~~sh
+node scripts/prepare-paid-staging-prerequisites.mjs RUN YYYY-MM-DD --apply --project cefmzkwabdqqoagxhekc
+~~~
+
+Preview the exact accounts by running the next command without `--apply` and
+`--project`. For approved setup, provide generated, distinct passwords via
+`FOURM_PAID_STAGING_PAYER_PASSWORD` and
+`FOURM_PAID_STAGING_ORGANISER_PASSWORD`. Include
+`FOURM_PAID_STAGING_SCORER_PASSWORD` with `--with-scorer`. Set
+`FOURM_PAID_STAGING_AUTH_SERVICE_ROLE_KEY` to the Staging service-role JWT and
+`FOURM_PAID_STAGING_AUTH_JOURNAL` to a private local file path. Reuse the same
+journal and passwords if a response is lost. Finish creating the test
+accounts before assigning the organiser or scorer any event access.
+
+~~~sh
+node scripts/prepare-paid-staging-auth.mjs RUN YYYY-MM-DD --apply --project cefmzkwabdqqoagxhekc --with-scorer
+~~~
+
+The accounts use Supabase Auth's server-side account creation. Keep the
+passwords and journal outside source control. The account operation creates
+confirmed sign-ins without an invitation email. Provide a separate random
+fictional event access code of 20–64 letters, digits, underscores or hyphens
+via `FOURM_PAID_STAGING_ACCESS_CODE`, then create the scoped tournament.
 
 ~~~sh
 node scripts/prepare-paid-staging-tournament.mjs RUN YYYY-MM-DD --apply --project cefmzkwabdqqoagxhekc
 ~~~
 
-The transaction verifies access-code protection, exact tournament enrolment, and zero registrations and payments before committing. It returns the event ID and the payer's Auth UUID for the scoped test checkout configuration.
+The event receipt records the exact event ID and payer Auth UUID for the
+test payment handlers. The new roster has zero registrations and payments.
+
+## Deploy the Staging test payment handlers
+
+Run the separately reviewed Edge release against the exact Staging project.
+Use the app and web source from the same checked revision and record the
+deployed function versions. The relevant function settings are in their
+committed project configs.
+
+| Function | Supabase directory | Gateway JWT verification |
+| --- | --- | --- |
+| `native-event-checkout` | `mobile/supabase` | Off. Checkout POST authenticates the user inside the function. |
+| `confirm-manual-payment` | `supabase` | On. Only the configured fictional payer can verify the receipt. |
+| `paystack-webhook` | `supabase` | Off. The handler verifies the raw-body signature and test receipt. |
+
+Set `FOURM_PAID_STAGING_EVENT_ID` and `FOURM_PAID_STAGING_PAYER_ID` from the
+fixture receipt. Use the test credential in `PAYSTACK_SECRET_KEY_TEST` and
+configure the Paystack test webhook for the exact Staging function. Keep the
+general delivery worker unscheduled during the payment rehearsal. The
+checked worker disables delivery on Staging, and the paid native build
+suppresses notification prompts and push token registration.
+
+Compile the client with `EXPO_PUBLIC_SUPABASE_URL` set to the exact Staging
+HTTPS URL, its public key, and `EXPO_PUBLIC_PAID_STAGING_EVENT_ID` set to the
+same enrolled event ID. Use a dedicated test device because the public app
+and this build share the `fourmpadel://` payment return scheme. Real-device
+push delivery needs a separate isolated rehearsal.
 
 ## Verify the isolated tournament
 
@@ -56,6 +138,7 @@ The organiser can then review licences and the four teams, publish the draw and 
 
 ~~~sh
 node --test tests/paidStaging*.test.mjs tests/stagingPaidCheckoutDb.test.mjs
+sh tests/tournament/staging-paid-full/replay.sh
 ~~~
 
 With PostgreSQL server tools on PATH, the test starts a disposable socket-only instance. It verifies the access code and roster, rejection without the isolated setup prerequisites, rejection of unconfirmed payers and fixture replay, and preservation of existing event, player, entry and payment rows.

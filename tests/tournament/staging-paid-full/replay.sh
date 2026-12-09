@@ -39,8 +39,7 @@ trap 'exit 143' TERM
   cd "$forward"
   shasum -a 256 -c SHA256SUMS >/dev/null
 )
-python3 "$forward/assemble.py" "$workspace/reviewed"
-python3 "$repository/scripts/tournament-rehearsal/staging-paid-checkout/assemble.py" "$workspace/paid-checkout.sql"
+node "$repository/scripts/prepare-paid-staging-database.mjs" "$workspace/paid-install.sql" >"$workspace/package-receipt.json"
 mkdir "$workspace/source" "$workspace/socket"
 git -C "$repository" archive "$baseline" | tar -xf - -C "$workspace/source"
 cp -R "$forward/fixtures" "$workspace/fixtures"
@@ -60,17 +59,17 @@ assert driver.count("fourm_rehearsal_finish_tournament_test") == 2
 driver = driver.replace("fourm_rehearsal_finish_tournament_test", database)
 end = "rollback;\n\\echo 'Staging organiser finalisation and same-day public points fixture passed'"
 assert driver.count(end) == 1
-driver = driver.replace(end, "commit;\n\\echo 'Staging organiser finalisation and same-day public points fixture passed'")
+first_bridge = "\\set forward_fixed_draw_migration ../reviewed/staging-fixed-draw-forward.sql"
+assert driver.count(first_bridge) == 1
+driver = driver.split(first_bridge)[0] + "commit;\n"
 (scratch / "source/tests/tournament/staging-full-baseline.sql").write_text(driver)
-for name in ("same-day-draw-bridge-fixture.sql", "staging-scorer-finish-fixture.sql"):
-    path = scratch / "fixtures" / name
-    case = path.read_text()
-    assert case.count("fourm_rehearsal_finish_tournament_test") == 1
-    path.write_text(case.replace("fourm_rehearsal_finish_tournament_test", database))
 
-seed = (repository / "scripts/tournament-rehearsal/prepare-paid-staging-tournament.sql").read_text()
-assert seed.count("fourm_paid_staging_fixture_test") == 1
-(scratch / "fixture-seed.sql").write_text(seed.replace("fourm_paid_staging_fixture_test", database))
+# The rehearsal runs the exact authored package. Give the two fixture readers
+# the local database name used by this disposable cluster.
+for name in ("prepare-paid-staging-tournament", "bootstrap-paid-staging-prerequisites", "paid-staging-prerequisites-check"):
+    seed = (repository / f"scripts/tournament-rehearsal/{name}.sql").read_text()
+    assert seed.count("fourm_paid_staging_fixture_test") == 1
+    (scratch / f"{name}.sql").write_text(seed.replace("fourm_paid_staging_fixture_test", database))
 PY
 
 unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGSERVICE PGSERVICEFILE PGOPTIONS PGPASSWORD PGPASSFILE
@@ -97,10 +96,30 @@ cd "$workspace/source"
 capture native -f tests/tournament/staging-full-baseline.sql
 sed -n "/PASS:/p; /Staging organiser finalisation/p" "$workspace/native.log"
 capture checkout-schema -f "$fixture/checkout-schema.sql"
-capture adapter -f "$workspace/paid-checkout.sql"
-seed_day=$(db -c "select ((now() at time zone 'Africa/Johannesburg')::date+1)::text")
+# Force the last adapter guard to fail and verify the earlier two roll back.
+db -c "alter table public.calendar add column paystack_subaccount_checkout boolean"
+if db -f "$workspace/paid-install.sql" >"$workspace/failed-install.log" 2>&1; then
+  printf '%s\n' 'The install unexpectedly accepted a mismatched checkout predecessor.' >&2
+  exit 1
+fi
+grep -q 'isolated paid checkout predecessor needs review' "$workspace/failed-install.log"
+test "$(db -c "select to_regclass('private.staging_fixed_pair_forward_events') is null and to_regprocedure('private.tm_staging_opt_in_scorer(bigint)') is null")" = t
+db -c "alter table public.calendar drop column paystack_subaccount_checkout"
+capture adapter -f "$workspace/paid-install.sql"
+grep -q '"checkoutAdapter": true' "$workspace/adapter.log"
+# The pinned Nationals fixture already has its own current-year pricing. Use
+# the next unoccupied season so the live-style bootstrap leaves it untouched.
+seed_day=$(db -c "with candidate as (select (now() at time zone 'Africa/Johannesburg')::date+1 as tomorrow)
+  select greatest(tomorrow,make_date(years.candidate_year,1,2))::text from candidate
+  cross join generate_series(extract(year from tomorrow)::integer,2200) as years(candidate_year)
+  where not exists (select from public.license_seasons where license_seasons.year=years.candidate_year)
+  order by years.candidate_year limit 1")
+test -n "$seed_day"
+capture prereq -v paid_run=full-replay -v paid_day="$seed_day" -f "$workspace/bootstrap-paid-staging-prerequisites.sql"
 capture actors -v paid_day="$seed_day" -f "$fixture/seed-actors.sql"
-capture seed -v paid_run=full-replay -v paid_day="$seed_day" -f "$workspace/fixture-seed.sql"
+capture preflight -v paid_run=full-replay -v paid_day="$seed_day" -f "$workspace/paid-staging-prerequisites-check.sql"
+node -e 'const evidence=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(Object.values(evidence).some(value=>value!==true))throw Error(JSON.stringify(evidence))' "$workspace/preflight.log"
+capture seed -v paid_run=full-replay -v paid_day="$seed_day" -f "$workspace/prepare-paid-staging-tournament.sql"
 fixture_event_id=$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!r.eventId || r.registrations!==0) process.exit(1); process.stdout.write(r.eventId)' "$workspace/seed.log")
 fixture_slug="paid-rehearsal-full-replay-$seed_day"
 fixture_owner_id='f0100000-0000-4000-8000-000000000001'
