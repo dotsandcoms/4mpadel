@@ -13,6 +13,8 @@ const token = 'c'.repeat(64);
 const availabilityAction = 'host_division_moves_available';
 const reviewAction = 'review_host_division_move', confirmAction = 'confirm_host_division_move';
 const reviewPayment = 'review_host_manual_payment', confirmPayment = 'record_host_manual_payment';
+const reviewPaymentChange = 'review_host_manual_payment_change', confirmPaymentChange = 'confirm_host_manual_payment_change';
+const paymentChangeToken = 'e'.repeat(64);
 const paymentDialog = 'dialog[open].ap-payment-dialog';
 const invitationDialog = 'dialog[open].ap-pair-dialog';
 const invitationToken = 'd'.repeat(64);
@@ -55,6 +57,14 @@ const fixture = `
     return Object.assign(promise, { abortSignal: () => promise });
   };
   let reviewed, moved = false, paymentSaved = null, invitationSaved = null, invitationEmailState = 'pending';
+  const paymentChangeMode = mode.startsWith('payment-change') || mode.startsWith('payment-remove');
+  const originalPaymentMethod = mode.startsWith('payment-remove') ? 'comp' : 'eft';
+  let paymentChanged = false;
+  if (paymentChangeMode) {
+    registrations.find(row => row.id === '${solo}').payment_status = 'paid';
+    paymentSaved = { registrationId: '${solo}', method: originalPaymentMethod };
+  }
+
   if (mode === 'invite-saved-and-closed') {
     Object.assign(registrations.find(row => row.id === '${solo}'), { partner_name: 'Amina Tester', partner_email: 'amina@fixture.invalid' });
     registrations.push(entry('${invitationId}', 'Amina Tester', 'amina@fixture.invalid', 'Solo Entrant', 's@fixture.invalid', 'pending'));
@@ -115,6 +125,29 @@ const fixture = `
       }
       if (name === 'host_recorded_manual_entry_payment_statuses') {
         return read({ data: paymentSaved ? [paymentSaved] : [] });
+      }
+      if (name === 'host_manual_payment_changes_available') {
+        return read({ data: paymentChangeMode && !mode.endsWith('disabled') });
+      }
+      if (name === '${reviewPaymentChange}' || name === '${confirmPaymentChange}') {
+        if (args.p_event !== '742' || args.p_organisation !== org || args.p_registration !== '${solo}'
+          || args.p_method !== (originalPaymentMethod === 'comp' ? 'remove_comp' : 'cash')) throw Error('Wrong payment change');
+        const response = { eventId: '742', organisationId: org, registrationId: '${solo}', playerName: 'Solo Entrant',
+          divisionId: '${source}', division: 'Open', method: args.p_method, previousMethod: originalPaymentMethod,
+          amountCents: originalPaymentMethod === 'comp' ? 0 : 40000, reviewToken: '${paymentChangeToken}' };
+        if (name === '${reviewPaymentChange}') {
+          return read({ data: window.wrongPreviousMethod ? { ...response, previousMethod: 'cash' } : response });
+        }
+        if (args.p_review_token !== '${paymentChangeToken}' || args.p_note !== 'Correct the desk record') {
+          throw Error('Payment change was not reviewed');
+        }
+        if (!paymentChanged) {
+          paymentChanged = true;
+          paymentSaved = args.p_method === 'remove_comp' ? null : { registrationId: '${solo}', method: args.p_method };
+          window.commits++;
+          if (window.ambiguous) return read({ error: { message: 'Connection lost', code: '' }, status: 0 });
+        }
+        return read({ data: { ...response, recorded: true } });
       }
       if (name === 'host_manual_payments_available') {
         if (args.p_event !== '742' || args.p_organisation !== org || Object.keys(args).length !== 2) throw Error('Wrong payment capability scope');
@@ -188,8 +221,8 @@ const fixture = `
     const [currentEntries, setCurrentEntries] = useState(registrations);
     function refresh() {
       window.refreshed++;
-      if (paymentSaved) setCurrentEntries(registrations.map(entry => entry.id === paymentSaved.registrationId
-        ? { ...entry, payment_status: 'paid' } : entry));
+      if (paymentSaved || paymentChanged) setCurrentEntries(registrations.map(entry => entry.id === '${solo}'
+        ? { ...entry, payment_status: paymentSaved ? 'paid' : 'pending' } : entry));
       if (invitationSaved) setCurrentEntries([
         ...registrations.map(row => row.id === '${solo}' ? { ...row, partner_name: 'Amina Tester', partner_email: 'amina@fixture.invalid' } : row),
         entry('${invitationId}', 'Amina Tester', 'amina@fixture.invalid', 'Solo Entrant', 's@fixture.invalid', 'pending'),
@@ -246,7 +279,7 @@ test('reviewed host division moves use exact entries without Finance access', as
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => errors.push(error.message));
     try {
-      await page.setViewport({ width: ['host', 'payment-published', 'invite-paid'].includes(mode) ? 390 : 1080, height: 830 });
+      await page.setViewport({ width: ['host', 'payment-published', 'payment-change', 'payment-remove', 'invite-paid'].includes(mode) ? 390 : 1080, height: 830 });
       await page.setRequestInterception(true);
       page.on('request', request => request.url() === url
         ? request.respond({ contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div>' })
@@ -357,6 +390,55 @@ test('reviewed host division moves use exact entries without Finance access', as
     await click(page, '.ap-team-modal button', label);
     await page.type(paymentDialog + ' textarea', note);
   };
+  await t.test('an organiser corrects an EFT receipt to cash and checks the same saved change after connection loss', () => withPage('payment-change', async page => {
+    await openPayment(page, 'Edit payment method', 'Correct the desk record');
+    await click(page, paymentDialog + ' button', 'Review');
+    await waitText(page, paymentDialog, 'EFT → Cash');
+    await waitText(page, paymentDialog, '400,00');
+    assert.deepEqual(await calls(page, confirmPaymentChange), []);
+    await page.evaluate(() => { window.ambiguous = true; });
+    await click(page, paymentDialog + ' button', 'Confirm method change');
+    await waitText(page, paymentDialog + ' [role=alert]', 'could not verify whether');
+    await click(page, paymentDialog + ' button', 'Check and retry');
+    await waitText(page, paymentDialog, 'Payment change saved');
+    const args = { p_event: '742', p_organisation: organisation, p_registration: solo, p_method: 'cash' };
+    assert.deepEqual(await calls(page, reviewPaymentChange), [args]);
+    assert.deepEqual(await calls(page, confirmPaymentChange), Array(2).fill({ ...args,
+      p_review_token: paymentChangeToken, p_note: 'Correct the desk record' }));
+    assert.equal(await page.evaluate(() => window.commits), 1);
+    await click(page, paymentDialog + ' button', 'Done');
+    await waitText(page, '.ap-registration-demo-row', 'Cash to organiser');
+  }));
+
+  await t.test('an organiser removes an exact comp and the roster returns to pending', () => withPage('payment-remove', async page => {
+    await openPayment(page, 'Remove complimentary entry', 'Correct the desk record');
+    await click(page, paymentDialog + ' button', 'Review');
+    await waitText(page, paymentDialog, 'Complimentary ·');
+    await waitText(page, paymentDialog, 'returns the player’s payment status to pending');
+    await click(page, paymentDialog + ' button', 'Confirm removal');
+    await waitText(page, paymentDialog, 'The player’s payment status is pending.');
+    await click(page, paymentDialog + ' button', 'Done');
+    const row = await page.waitForFunction(() => [...document.querySelectorAll('button.ap-registration-demo-row')]
+      .find(row => row.querySelector('.ap-registration-person b')?.textContent === 'Solo Entrant'
+        && row.querySelector('.ap-payment-cell')?.textContent.includes('Pending')), { polling: 50 });
+    assert.ok(row.asElement());
+    assert.equal(await page.evaluate(() => window.refreshed), 1);
+  }));
+
+  await t.test('payment changes need both exact receipt readback and host capability', async () => {
+    await withPage('payment-change-disabled', async page => {
+      await waitText(page, '.ap-team-modal', 'EFT to organiser');
+      assert.ok(!(await page.$eval('.ap-team-modal', content => content.textContent.includes('Edit payment method'))));
+    });
+    await withPage('payment-change', async page => {
+      await openPayment(page, 'Edit payment method', 'Correct the desk record');
+      await page.evaluate(() => { window.wrongPreviousMethod = true; });
+      await click(page, paymentDialog + ' button', 'Review');
+      await waitText(page, paymentDialog + ' [role=alert]', 'could not verify');
+      assert.deepEqual(await calls(page, confirmPaymentChange), []);
+    });
+  });
+
   await t.test('an organiser records cash from Tournament Players after the draw is published', () => withPage('payment-published', async page => {
     await waitText(page, '.ap-team-modal', 'Solo Entrant');
     assert.equal(await page.$$eval('.ap-team-modal button', buttons => buttons.some(button => button.textContent.includes('Withdraw'))), false);

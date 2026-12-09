@@ -24,6 +24,15 @@ export function canRecordHostEntryPayment(registration) {
   return eligiblePaymentStatuses.has(key(registration?.payment_status));
 }
 
+export function hostPaymentChangeFor(event, registration, divisions, draws, method) {
+  const division = hostEntryDivision(event, registration, divisions);
+  if (!division || key(registration.payment_status) !== 'paid' || !methods.has(method)) return null;
+  if (method === 'comp' && draws.some(draw => sameId(draw.division_id, division.id)
+    && (!draw.event_id || sameId(draw.event_id, event.id))
+    && (draw.status !== 'archived' || draw.published_at || draw.completed_at))) return null;
+  return { division, method, type: method === 'comp' ? 'remove-comp' : 'correct' };
+}
+
 export function hostWithdrawalDivision(event, team, divisions, draws) {
   if (team?.length !== 1 && team?.length !== 2) return null;
   const [first, second] = team;
@@ -44,12 +53,12 @@ export class HostEntryPaymentUnconfirmed extends Error {
   }
 }
 
-function checkedReceipt(data, args, division, review) {
+function checkedReceipt(data, args, division, review, previousMethod) {
   if (!data || !sameId(data.eventId, args.p_event) || data.organisationId !== args.p_organisation
     || data.registrationId !== args.p_registration || data.divisionId !== division.id
-    || data.method !== args.p_method || typeof data.playerName !== 'string' || !data.playerName.trim()
+    || data.method !== args.p_method || (previousMethod != null && data.previousMethod !== previousMethod) || typeof data.playerName !== 'string' || !data.playerName.trim()
     || typeof data.division !== 'string' || !data.division.trim()
-    || !Number.isSafeInteger(data.amountCents) || (data.method === 'comp' ? data.amountCents !== 0 : data.amountCents <= 0)
+    || !Number.isSafeInteger(data.amountCents) || (['comp', 'remove_comp'].includes(data.method) ? data.amountCents !== 0 : data.amountCents <= 0)
     || typeof data.reviewToken !== 'string' || !/^[a-f0-9]{64}$/.test(data.reviewToken)
     || (review ? data.recorded !== true || data.reviewToken !== review.reviewToken
       || data.amountCents !== review.amountCents || data.playerName !== review.playerName || data.division !== review.division
@@ -60,7 +69,7 @@ function checkedReceipt(data, args, division, review) {
   return data;
 }
 
-export async function sendHostEntryPayment({ client, event, session, scopeId, registration, division, method, note,
+export async function sendHostEntryPayment({ client, event, session, scopeId, registration, division, method, previousMethod, note,
   isCurrent = () => true, signal, onAttempt }, review) {
   const checkCurrent = () => {
     if (signal?.aborted || !isCurrent()) throw new Error('The workspace changed. Reopen the payment.');
@@ -70,11 +79,15 @@ export async function sendHostEntryPayment({ client, event, session, scopeId, re
   const organisation = event?.organisation_id;
   const userId = session?.user?.id;
   const cleanNote = note?.trim();
+  const isChange = previousMethod != null;
+  const eligible = isChange ? key(registration?.payment_status) === 'paid'
+    && (previousMethod === 'comp' ? method === 'remove_comp'
+      : ['eft', 'cash'].includes(previousMethod) && ['eft', 'cash'].includes(method) && previousMethod !== method)
+    : methods.has(method) && canRecordHostEntryPayment(registration);
   if (!/^[1-9]\d{0,18}$/.test(eventId) || !uuid(organisation) || scopeId !== 'org:' + organisation || !userId
-    || !methods.has(method) || !cleanNote || cleanNote.length > 2000
-    || !hostEntryDivision(event, registration, [division])
-    || !canRecordHostEntryPayment(registration)) {
-    throw new Error('Choose a pending entry in the hosting organisation and enter a payment note.');
+    || !eligible || !cleanNote || cleanNote.length > 2000
+    || !hostEntryDivision(event, registration, [division])) {
+    throw new Error('Choose the eligible entry in the hosting organisation and enter a payment note.');
   }
   const { data: auth, error: authError } = await client.auth.getUser();
   checkCurrent();
@@ -87,7 +100,10 @@ export async function sendHostEntryPayment({ client, event, session, scopeId, re
   }
   let response;
   try {
-    let request = client.rpc(review ? 'record_host_manual_payment' : 'review_host_manual_payment', args);
+    const rpc = isChange
+      ? review ? 'confirm_host_manual_payment_change' : 'review_host_manual_payment_change'
+      : review ? 'record_host_manual_payment' : 'review_host_manual_payment';
+    let request = client.rpc(rpc, args);
     if (signal) request = request.abortSignal(signal);
     response = await request;
   } catch (error) {
@@ -98,8 +114,8 @@ export async function sendHostEntryPayment({ client, event, session, scopeId, re
   if (response.error) {
     if (review && (!response.error.code || response.status === 0 || response.status >= 500)) throw new HostEntryPaymentUnconfirmed();
     if (review && response.error.code === '55P03') throw new HostEntryPaymentUnconfirmed();
-    if (review && response.error.code === '40001') throw new Error('The entry or fee changed. Review the payment again.');
+    if (!isChange && review && response.error.code === '40001') throw new Error('The entry or fee changed. Review the payment again.');
     throw new Error(response.error.message || '4M could not verify this payment.');
   }
-  return checkedReceipt(response.data, args, division, review);
+  return checkedReceipt(response.data, args, division, review, previousMethod);
 }

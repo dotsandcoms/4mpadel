@@ -8,11 +8,14 @@ const methodLabels = { eft: 'EFT', cash: 'Cash', comp: 'Complimentary' };
 const currency = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
 
 export default function HostEntryPaymentDialog({ action, event, division, client, session, scopeId, onClose }) {
-  const { registration, type } = action;
+  const { registration, type, previousMethod } = action;
+  const correcting = type === 'correct';
+  const removing = type === 'remove-comp';
+  const recording = !correcting && !removing;
   const titleId = useId();
   const reviewHeading = useRef(null);
   const reviewing = useRef(null);
-  const [method, setMethod] = useState(type === 'comp' ? 'comp' : 'eft');
+  const [method, setMethod] = useState(removing ? 'remove_comp' : type === 'comp' ? 'comp' : previousMethod === 'eft' ? 'cash' : 'eft');
   const [note, setNote] = useState('');
   const [review, setReview] = useState(null);
   const [checking, setChecking] = useState(false);
@@ -23,9 +26,16 @@ export default function HostEntryPaymentDialog({ action, event, division, client
   useEffect(() => () => reviewing.current?.abort(), []);
   useEffect(() => { if (review) reviewHeading.current?.focus(); }, [review]);
   const isComp = method === 'comp';
-  const args = { client, event, registration, division, session, scopeId, method, note };
+  const args = { client, event, registration, division, session, scopeId, method, previousMethod, note };
   const display = result || review;
-  const title = type === 'comp' ? 'Complimentary entry' : 'Record payment';
+  const title = correcting ? 'Edit payment method' : removing ? 'Remove complimentary entry'
+    : isComp ? 'Complimentary entry' : 'Record payment';
+  const confirmLabel = correcting ? 'Confirm method change' : removing ? 'Confirm removal'
+    : isComp ? 'Confirm complimentary entry' : 'Confirm payment';
+  const reviewLabel = recording ? 'Review payment record' : 'Review payment change';
+  const successLabel = recording ? 'Payment record saved' : 'Payment change saved';
+  const noteLabel = removing ? 'Reason for removal' : isComp ? 'Reason for complimentary entry'
+    : correcting ? 'Correction note' : 'Payment note';
   async function submit(e) {
     e.preventDefault();
     if (reviewing.current || busy || result || error || !note.trim()) return;
@@ -74,19 +84,22 @@ export default function HostEntryPaymentDialog({ action, event, division, client
       </div>
       {display ? <>
         <div className="ap-payment-person">
-          <h3 ref={reviewHeading} tabIndex={-1}>{result ? 'Payment record saved' : 'Review payment record'}</h3>
-          <div className="ap-payment-amount">{methodLabels[display.method]} · {currency.format(display.amountCents / 100)}</div>
-          <p>{result ? (isComp ? 'The entry is now complimentary.' : 'The entry is marked as paid to the organiser.')
-            : (isComp ? 'The entry will be recorded as complimentary.' : 'This records a payment already received by the organiser.')}</p>
+          <h3 ref={reviewHeading} tabIndex={-1}>{result ? successLabel : reviewLabel}</h3>
+          <div className="ap-payment-amount">{correcting && methodLabels[display.previousMethod] + ' → '}{methodLabels[removing ? 'comp' : display.method]} · {currency.format(display.amountCents / 100)}</div>
+          {correcting ? <p>The paid status and amount stay the same.</p> : removing
+            ? <p>{result ? 'The player’s payment status is pending.' : 'This returns the player’s payment status to pending.'}</p>
+            : <p>{result ? (isComp ? 'The entry is now complimentary.' : 'The entry is marked as paid to the organiser.')
+              : (isComp ? 'The entry will be recorded as complimentary.' : 'This records a payment already received by the organiser.')}</p>}
         </div>
-        {!result && <p><strong>{isComp ? 'Reason' : 'Payment note'}</strong><br />{note.trim()}</p>}
+        {!result && <p><strong>{noteLabel}</strong><br />{note.trim()}</p>}
       </> : <>
-        {!isComp && <label>Payment method<select value={method} disabled={checking} onChange={e => setMethod(e.target.value)}>
-          <option value="eft">EFT</option><option value="cash">Cash</option>
-        </select></label>}
-        <label>{isComp ? 'Reason for complimentary entry' : 'Payment note'}
+        {correcting ? <p>Change the recorded method from <strong>{methodLabels[previousMethod]}</strong> to <strong>{methodLabels[method]}</strong>.</p>
+          : !isComp && !removing && <label>Payment method<select value={method} disabled={checking} onChange={e => setMethod(e.target.value)}>
+            <option value="eft">EFT</option><option value="cash">Cash</option>
+          </select></label>}
+        <label>{noteLabel}
           <textarea required maxLength={2000} value={note} disabled={checking}
-            onChange={e => setNote(e.target.value)} placeholder={isComp ? 'e.g. Sponsor guest' : 'e.g. EFT reference or cash receipt'} />
+            onChange={e => setNote(e.target.value)} />
         </label>
       </>}
       {result && <p role="status">Done. The registration will refresh when you close this window.</p>}
@@ -96,7 +109,7 @@ export default function HostEntryPaymentDialog({ action, event, division, client
         {review && !result && !error && <button type="button" className="ap-secondary" disabled={busy} onClick={back}>Back</button>}
         {retry ? <button type="button" className="ap-primary" disabled={busy} onClick={retry}>Check and retry</button>
           : !result && !error && <button type="submit" className="ap-primary" disabled={busy || checking || !note.trim()}>
-            {busy ? 'Saving…' : checking ? 'Checking entry…' : review ? (isComp ? 'Confirm complimentary entry' : 'Confirm payment') : 'Review'}
+            {busy ? 'Saving…' : checking ? 'Checking entry…' : review ? confirmLabel : 'Review'}
           </button>}
       </footer>
     </form>

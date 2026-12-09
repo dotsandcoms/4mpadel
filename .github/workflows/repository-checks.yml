@@ -150,6 +150,7 @@ jobs:
       - name: Verify reviewed organiser entry payments and withdrawals
         run: |
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_host_division_move_test -f tests/adminReviewedHostManualPayments.sql
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_host_division_move_test -f tests/reviewedHostManualPaymentChanges.sql
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_host_division_move_test -f tests/reviewedHostRegistrationWithdrawal.sql
       - name: Verify reviewed organiser directory partner invitations
         run: psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_host_division_move_test -f tests/reviewedHostDirectoryInvite.sql
@@ -184,6 +185,10 @@ jobs:
           createdb fourm_paystack_routing_test
           psql -X -q -d fourm_paystack_routing_test -f tests/paystackSubaccounts.sql
 
+      - name: Verify the published Kit Kat season reader
+        run: |
+          createdb fourm_kit_kat_archive_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_kit_kat_archive_test -f tests/kitKatLeagueArchiveRead.sql
       - name: Verify native and archived player history readers
         env:
           HISTORY_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
