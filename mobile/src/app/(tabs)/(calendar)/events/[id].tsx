@@ -61,6 +61,8 @@ function EventContent() {
   const [organisation, setOrganisation] = useState<EventOrganisation | null>(null);
   const [eventFederation, setEventFederation] = useState<{ eventId: EventDetail['id']; branding: FederationBranding | null } | null>(null);
   const [drawStatus, setDrawStatus] = useState<EventDrawStatus>({ source: 'none', hasDraw: false, hasResults: false, isFinished: false, isLive: false });
+  const drawTarget = drawStatus.source === 'native' && drawSource === 'rankedin'
+    ? {} : { divisionId, choiceId: drawChoiceId, matchId };
   const [drawError, setDrawError] = useState('');
   const [publicError, setPublicError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -251,7 +253,7 @@ function EventContent() {
         {tab === 'Players' && <>{publicError ? <LightEmpty title="Players could not load" text={publicError} /> : !event.is_manual ? <LightButton label="View entry list on website" onPress={() => void runAction(() => openSitePath(`/calendar/${event.slug || event.id}?tab=players`, { forceBrowser: true }))} /> : teams.length ? teams.map(group => <TeamDivisionCard key={group.division.id} group={group} />) : <LightEmpty title="No players yet" text="Registered players will appear here." />}</>}
         {(tab === 'Draws' || tab === 'Results') && <>
           {loading ? <ActivityIndicator accessibilityLabel="Loading published draws" color={loadingBlue} /> : drawError ? <LightEmpty title="Tournament draws unavailable" text={drawError} /> : <>
-            {drawStatus.source !== 'none' ? <TournamentDraw event={event} source={drawStatus.source} directory={profiles} divisionId={divisionId} choiceId={drawChoiceId} matchId={matchId} results={tab === 'Results'} refreshKey={request.current} /> : <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'} text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />}
+            {drawStatus.source !== 'none' ? <TournamentDraw event={event} source={drawStatus.source} directory={profiles} {...drawTarget} results={tab === 'Results'} refreshKey={request.current} /> : <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'} text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />}
           </>}
         </>}
         {tab === 'Media' && <EventMedia key={event.id} event={event} onAction={runAction} />}

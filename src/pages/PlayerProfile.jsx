@@ -17,6 +17,8 @@ import heroBg from '../assets/hero_bg.png';
 import { useRankedin } from '../hooks/useRankedin';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { resultRankingKey } from '../utils/rankedinResults';
+import { readPublicProfileHistory } from '../utils/publicProfileHistory';
+import { archivedTournamentDateLabel, publishedTournamentMatchId } from '../../mobile/src/lib/player-match-archive.ts';
 import { usePendingPayments } from '../hooks/usePendingPayments';
 import { useClubs } from '../hooks/useClubs';
 import SearchableSelect from '../components/SearchableSelect';
@@ -86,6 +88,8 @@ const isFutureProfileMatch = (match) => {
 };
 
 const getProfileMatchDedupeKey = (match) => {
+    const matchId = publishedTournamentMatchId(match);
+    if (matchId) return 'match:' + matchId;
     const info = match.Info || {};
     return `${info.EventName || ''}|${info.Date || ''}|${info.Challenger?.Name || ''}|${info.Challenged?.Name || ''}`;
 };
@@ -210,7 +214,6 @@ const PlayerProfile = () => {
     const [matchViewTab, setMatchViewTab] = useState('upcoming'); // 'upcoming' | 'past'
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
-    const [hasFetchedMatches, setHasFetchedMatches] = useState(false);
     const { getPlayerEventsAsync, getPlayerMatches, loading: loadingEvents } = useRankedin();
     const { pendingPayments } = usePendingPayments(player?.email);
     const { clubs } = useClubs();
@@ -315,7 +318,7 @@ const PlayerProfile = () => {
 
             const { data: playerData, error } = await supabase
                 .from('players')
-                .select('*')
+                .select('*,player_id_text:id::text')
                 .ilike('email', emailToFetch)
                 .maybeSingle();
 
@@ -1103,64 +1106,80 @@ const PlayerProfile = () => {
     }, [player, player?.rankedin_id, player?.email, getPlayerEventsAsync]);
 
     useEffect(() => {
-        if (player?.rankedin_id && !hasFetchedMatches && !loadingMatches) {
-            const fetchMatches = async () => {
-                setLoadingMatches(true);
-                try {
-                    const [upcoming, history, events] = await Promise.all([
-                        getPlayerMatches(player.rankedin_id, false),
-                        getPlayerMatches(player.rankedin_id, true),
-                        getPlayerEventsAsync(player.rankedin_id),
-                    ]);
-
-                    const filterValid = (matches) => {
-                        return (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
-                    };
-
-                    const eventDateByName = new Map(
-                        (events || [])
-                            .filter((e) => e.event_name && e.start_date)
-                            .map((e) => [e.event_name.toLowerCase().trim(), e.start_date]),
-                    );
-
-                    const enrichWithEventDate = (match) => {
-                        const info = match.Info || {};
-                        if (parseProfileMatchDate(info.Date) || info.EventStartDate) return match;
-                        const eventStart = eventDateByName.get(info.EventName?.toLowerCase().trim());
-                        if (!eventStart) return match;
-                        return { ...match, Info: { ...info, EventStartDate: eventStart } };
-                    };
-
-                    const enrichedUpcoming = filterValid(upcoming).map(enrichWithEventDate);
-                    const enrichedHistory = filterValid(history).map(enrichWithEventDate);
-
-                    const futureUpcoming = enrichedUpcoming.filter(isFutureProfileMatch);
-                    const passedFromUpcoming = enrichedUpcoming.filter((match) => !isFutureProfileMatch(match));
-
-                    const historyKeys = new Set(enrichedHistory.map(getProfileMatchDedupeKey));
-                    const mergedHistory = [...enrichedHistory];
-                    passedFromUpcoming.forEach((match) => {
-                        const key = getProfileMatchDedupeKey(match);
-                        if (!historyKeys.has(key)) {
-                            historyKeys.add(key);
-                            mergedHistory.push(match);
-                        }
-                    });
-
-                    futureUpcoming.sort((a, b) => getProfileMatchSortTime(a) - getProfileMatchSortTime(b));
-                    mergedHistory.sort((a, b) => getProfileMatchSortTime(b) - getProfileMatchSortTime(a));
-
-                    setMatchHistory({ upcoming: futureUpcoming, history: mergedHistory });
-                } catch (err) {
-                    console.error("Match fetch error:", err);
-                } finally {
-                    setLoadingMatches(false);
-                    setHasFetchedMatches(true);
-                }
-            };
-            fetchMatches();
+        const playerId = player?.player_id_text ?? player?.id;
+        const rankedinId = player?.rankedin_id;
+        setMatchHistory({ upcoming: [], history: [] });
+        setCurrentMatchPage(1);
+        if (playerId && !rankedinId) setMatchViewTab('past');
+        if (!playerId && !rankedinId) {
+            setLoadingMatches(false);
+            return;
         }
-    }, [player?.rankedin_id, getPlayerMatches, getPlayerEventsAsync, hasFetchedMatches, loadingMatches]);
+        const controller = new AbortController();
+        const { signal } = controller;
+        const fetchMatches = async () => {
+            setLoadingMatches(true);
+            try {
+                const [upcoming, history, events] = await Promise.all([
+                    rankedinId ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
+                    readPublicProfileHistory({ client: supabase, playerId, rankedinId, signal,
+                        loadLegacy: () => getPlayerMatches(rankedinId, true, 20, signal),
+                        onSavedMatches: history => {
+                            setMatchHistory(current => ({ ...current, history }));
+                            setLoadingMatches(false);
+                        },
+                    }),
+                    rankedinId ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
+                ]);
+                if (signal.aborted) return;
+
+                const filterValid = (matches) => {
+                    return (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
+                };
+
+                const eventDateByName = new Map(
+                    (events || [])
+                        .filter((e) => e.event_name && e.start_date)
+                        .map((e) => [e.event_name.toLowerCase().trim(), e.start_date]),
+                );
+
+                const enrichWithEventDate = (match) => {
+                    const info = match.Info || {};
+                    if (info.NativeResultId || parseProfileMatchDate(info.Date) || info.EventStartDate) return match;
+                    const eventStart = eventDateByName.get(info.EventName?.toLowerCase().trim());
+                    if (!eventStart) return match;
+                    return { ...match, Info: { ...info, EventStartDate: eventStart } };
+                };
+
+                const enrichedUpcoming = filterValid(upcoming).map(enrichWithEventDate);
+                const enrichedHistory = filterValid(history).map(enrichWithEventDate);
+
+                const futureUpcoming = enrichedUpcoming.filter(isFutureProfileMatch);
+                const passedFromUpcoming = enrichedUpcoming.filter((match) => !isFutureProfileMatch(match));
+
+                const historyKeys = new Set(enrichedHistory.map(getProfileMatchDedupeKey));
+                const mergedHistory = [...enrichedHistory];
+                passedFromUpcoming.forEach((match) => {
+                    const key = getProfileMatchDedupeKey(match);
+                    if (!historyKeys.has(key)) {
+                        historyKeys.add(key);
+                        mergedHistory.push(match);
+                    }
+                });
+
+                futureUpcoming.sort((a, b) => getProfileMatchSortTime(a) - getProfileMatchSortTime(b));
+                mergedHistory.sort((a, b) => getProfileMatchSortTime(b) - getProfileMatchSortTime(a));
+
+                setMatchHistory({ upcoming: futureUpcoming, history: mergedHistory });
+            } catch (err) {
+                if (!signal.aborted) console.error('Match fetch error:', err);
+            } finally {
+                if (!signal.aborted) setLoadingMatches(false);
+            }
+        };
+        fetchMatches();
+        return () => controller.abort();
+    }, [player?.id, player?.player_id_text, player?.rankedin_id, getPlayerMatches, getPlayerEventsAsync]);
 
     const handleInitiatePasswordReset = async () => {
         if (!player?.email) return;
@@ -1184,7 +1203,7 @@ const PlayerProfile = () => {
         const emailToFetch = testEmail || session?.user?.email;
 
         if (!emailToFetch) return;
-        const { data } = await supabase.from('players').select('*').ilike('email', emailToFetch).maybeSingle();
+        const { data } = await supabase.from('players').select('*,player_id_text:id::text').ilike('email', emailToFetch).maybeSingle();
         if (data) setPlayer(data);
     };
 
@@ -1715,8 +1734,9 @@ const PlayerProfile = () => {
         return null;
     }
 
-    // Dynamic Performance Statistics Calculations from RankedIn matches history
-    const completedMatches = matchHistory.history || [];
+    // Supplementary tournament records expand the match log without changing career totals.
+    const completedMatches = matchHistory.history.filter(match => !player?.rankedin_id
+        || !match.Info?.NativeResultId && !match.Info?.ArchivedTournamentResult);
     const totalPlayedMatches = completedMatches.length;
     let winsCount = 0;
     completedMatches.forEach((match) => {
@@ -2321,8 +2341,9 @@ const PlayerProfile = () => {
                                         <div className="space-y-3">
                                             {(matchViewTab === 'upcoming' ? currentMatchesUpcomingList : currentMatchesHistoryList).map((match, idx) => {
                                                 const info = match.Info || {};
-                                                const date = info.Date;
+                                                const date = archivedTournamentDateLabel(info);
                                                 const isWinner = info.IsWinner !== undefined ? info.IsWinner : info.Challenger?.IsWinner;
+                                                const hasKnownOutcome = !info.ArchivedTournamentResult || typeof info.IsWinner === 'boolean';
                                                 const hasResult = match.Score?.Score && match.Score.Score.length > 0;
                                                 
                                                 const team1Won = info.Challenger?.IsWinner !== undefined ? info.Challenger?.IsWinner : (hasResult && (match.Score.Score.filter(s => s.Score1 > s.Score2).length > match.Score.Score.filter(s => s.Score2 > s.Score1).length));
@@ -2408,12 +2429,12 @@ const PlayerProfile = () => {
                                                                         </div>
 
                                                                         {/* Status Badge */}
-                                                                        <span className={`px-2.5 py-0.5 rounded-full text-[7.5px] font-black uppercase tracking-widest shadow-md ${isWinner
+                                                                        {hasKnownOutcome && <span className={`px-2.5 py-0.5 rounded-full text-[7.5px] font-black uppercase tracking-widest shadow-md ${isWinner
                                                                             ? 'bg-padel-green text-black'
                                                                             : 'bg-red-500/10 text-red-500 border border-red-500/20'
                                                                             }`}>
                                                                             {isWinner ? 'Victory' : 'Defeat'}
-                                                                        </span>
+                                                                        </span>}
                                                                     </>
                                                                 ) : (
                                                                     <span className="px-2.5 py-1 rounded-full text-[8px] font-black uppercase tracking-widest bg-orange-500/10 text-orange-500 border border-orange-500/25">
@@ -5085,10 +5106,10 @@ const PlayerProfile = () => {
                                                                                     const isOnTeam1 = info.Challenger?.Name?.toLowerCase().trim() === playerName || info.Challenger1?.Name?.toLowerCase().trim() === playerName;
                                                                                     const isOnTeam2 = info.Challenged?.Name?.toLowerCase().trim() === playerName || info.Challenged1?.Name?.toLowerCase().trim() === playerName;
                                                                                     // Fallback: if somehow we can't map the user, we just check if Team 1 won (old behavior)
-                                                                                    const isProfileOwnerWinner = (isOnTeam1 || isOnTeam2) 
-                                                                                        ? ((isOnTeam1 && team1Won) || (isOnTeam2 && team2Won))
-                                                                                        : team1Won;
-                                                                                    const date = info.Date;
+                                                                                    const isProfileOwnerWinner = info.ArchivedTournamentResult
+                                                                                        ? info.IsWinner
+                                                                                        : (isOnTeam1 || isOnTeam2) ? ((isOnTeam1 && team1Won) || (isOnTeam2 && team2Won)) : team1Won;
+                                                                                    const date = archivedTournamentDateLabel(info);
                                                                                     const hasResult = match.Score?.Score && match.Score.Score.length > 0;
 
                                                                                     return (
@@ -5157,12 +5178,12 @@ const PlayerProfile = () => {
                                                                                                                     </div>
                                                                                                                 ))}
                                                                                                             </div>
-                                                                                                            <div className={`px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.15em] shadow-lg ${isProfileOwnerWinner
+                                                                                                            {typeof isProfileOwnerWinner === 'boolean' && <div className={`px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.15em] shadow-lg ${isProfileOwnerWinner
                                                                                                                 ? 'bg-padel-green text-black ring-1 ring-white/20'
                                                                                                                 : 'bg-red-500/10 text-red-500 border border-red-500/20'
                                                                                                                 }`}>
                                                                                                                 {isProfileOwnerWinner ? 'Victory' : 'Defeat'}
-                                                                                                            </div>
+                                                                                                            </div>}
                                                                                                         </div>
                                                                                                     ) : (
                                                                                                         <div className="flex items-center gap-2 text-gray-500 bg-white/[0.03] backdrop-blur-md px-4 py-2 rounded-full border border-white/10">
