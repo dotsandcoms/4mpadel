@@ -132,6 +132,11 @@ jobs:
           createdb fourm_paystack_routing_test
           psql -X -q -d fourm_paystack_routing_test -f tests/paystackSubaccounts.sql
 
+      - name: Verify archived event visibility and public projections
+        run: |
+          createdb fourm_historical_event_archive_test
+          psql -X -q -d fourm_historical_event_archive_test -f tests/historicalEventArchiveRead.sql
+
       - name: Verify annual licence confirmations
         run: |
           createdb fourm_license_dashboard_test
