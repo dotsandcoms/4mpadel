@@ -1,3 +1,4 @@
+import { assertStagingCheckoutBinding, assertStagingCheckoutPayment, stagingCheckoutConfiguration } from '../_shared/staging-checkout-callback.ts';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
@@ -96,6 +97,8 @@ async function finalizeManualEventPayment(
     // entry in the User Ledger and reconciles per type. Idempotent.
     await recordLicensePaymentSplit(supabaseAdmin, payment, meta);
     if (!persisted) return { processed: false, alreadyProcessed: true };
+    // The stored receipt determines mode even when a test covers an older entry.
+    if (payment.is_test === true) return { processed: true };
 
     const lineItems = Array.isArray(meta.line_items)
         ? (meta.line_items as Array<{ label: string; amount: number }>)
@@ -219,6 +222,7 @@ serve(traceEdgeRequest('confirm-manual-payment', async (req: Request) => {
     const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
 
     try {
+        const staging = stagingCheckoutConfiguration(supabaseUrl);
         const authHeader = req.headers.get('Authorization');
         if (!authHeader) {
             return new Response(JSON.stringify({ error: 'Unauthorized' }), {
@@ -239,7 +243,7 @@ serve(traceEdgeRequest('confirm-manual-payment', async (req: Request) => {
             global: { headers: { Authorization: authHeader } },
         });
         const { data: { user }, error: userError } = await supabaseUser.auth.getUser();
-        if (userError || !user?.email) {
+        if (userError || !user?.email || (staging && user.id !== staging.payerId)) {
             return new Response(JSON.stringify({ error: 'Unauthorized' }), {
                 status: 401,
                 headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -248,9 +252,14 @@ serve(traceEdgeRequest('confirm-manual-payment', async (req: Request) => {
 
         const supabaseAdmin = createClient(supabaseUrl, serviceKey);
         let reference = requestedReference;
+        let nativeMapping: Record<string, unknown> | undefined;
         if (/^MOBILE-[a-f0-9]{8}-[a-f0-9-]{36}$/i.test(reference)) {
             const { data: mapping, error } = await supabaseAdmin.rpc('resolve_native_checkout_reference', { p_reference: reference });
             if (error) throw new Error('Could not resolve your checkout. Please try again.');
+            if (staging && mapping?.app_reference !== requestedReference) {
+                return new Response(JSON.stringify({ error: 'Checkout reference not found' }), { status: 404, headers: corsHeaders });
+            }
+            nativeMapping = mapping;
             reference = mapping?.gateway_reference || reference;
         }
         const { data: payment, error: payError } = await supabaseAdmin
@@ -266,6 +275,7 @@ serve(traceEdgeRequest('confirm-manual-payment', async (req: Request) => {
             });
         }
 
+        if (staging) await assertStagingCheckoutPayment(supabaseAdmin, staging, payment, reference, nativeMapping);
         const paymentMeta = parseMetadata(payment.metadata);
         if (!await canConfirmEventCheckout(supabaseUser, reference)) {
             return new Response(JSON.stringify({ error: 'Forbidden' }), {
@@ -275,12 +285,14 @@ serve(traceEdgeRequest('confirm-manual-payment', async (req: Request) => {
         }
 
         if (paymentMeta.registration_review_required) return new Response(JSON.stringify({ processed: false, needsReview: true, message: 'Payment received. Contact support to confirm the entry before paying again.' }), { status: 200, headers: corsHeaders });
-        if (payment.status === 'success') {
+        if (!staging && payment.status === 'success') {
             const result = await finalizeManualEventPayment(supabaseAdmin, payment);
             return new Response(JSON.stringify(result), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
         }
 
-        const { secrets: paystackSecrets, mode: paystackMode, configError } = resolvePaystackVerifySecrets(payment);
+        const { secrets: paystackSecrets, mode: paystackMode, configError } = staging
+            ? { secrets: [staging.secret], mode: 'test', configError: undefined }
+            : resolvePaystackVerifySecrets(payment);
         if (paystackSecrets.length === 0) {
             return new Response(JSON.stringify({ error: configError || 'Payment verification not configured' }), {
                 status: 500,
@@ -305,8 +317,9 @@ serve(traceEdgeRequest('confirm-manual-payment', async (req: Request) => {
 
         const { data: binding, error: bindingError } = await supabaseAdmin.rpc('payment_verification_context', { p_reference: payment.reference });
         if (bindingError || !binding) throw new Error('The saved checkout could not be verified. Please try again.');
+        if (staging) assertStagingCheckoutBinding(binding, payment);
         assertPaystackPayment(binding, verification.data);
-        if (requiresOrganisationPaystack(payment.metadata) && !await verifyOrganisationPayment(supabaseAdmin, reference, verification.data)) {
+        if (!staging && requiresOrganisationPaystack(payment.metadata) && !await verifyOrganisationPayment(supabaseAdmin, reference, verification.data)) {
             return new Response(JSON.stringify({ needsReview: true, message: 'Payment received. 4M must verify the settlement before you pay again.' }), {
                 status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
             });

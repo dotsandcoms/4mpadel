@@ -1261,11 +1261,7 @@ serve(async (req: Request) => {
   let supabaseAdmin: ReturnType<typeof createClient> | null = null;
 
   try {
-    const resendApiKey = Deno.env.get('RESEND_API_KEY');
-    if (!resendApiKey) {
-      throw new Error('RESEND_API_KEY is not configured in Edge Function secrets');
-    }
-
+    const projectUrl = Deno.env.get('SUPABASE_URL') ?? '';
     let { to, template, variables, bcc } = await req.json();
 
     if (!to && !bcc) {
@@ -1276,10 +1272,7 @@ serve(async (req: Request) => {
     }
 
     // Initialize Supabase Admin Client
-    supabaseAdmin = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    );
+    supabaseAdmin = createClient(projectUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
 
     // --- Authorization -------------------------------------------------
     // Trusted server-to-server callers (service-role key) skip straight
@@ -1330,6 +1323,19 @@ serve(async (req: Request) => {
       variables = request;
       to = 'markstillerman@gmail.com';
       bcc = undefined;
+    }
+
+    // This project is shared by fictional tournament rehearsals. The hosted
+    // deployment ID also identifies it when the gateway uses a custom domain.
+    const stagingProject = 'cefmzkwabdqqoagxhekc';
+    if (projectUrl.replace(/\/+$/, '') === `https://${stagingProject}.supabase.co`
+      || Deno.env.get('DENO_DEPLOYMENT_ID')?.startsWith(stagingProject + '_')) {
+      return new Response(JSON.stringify({ success: true, skipped: true, reason: 'staging_delivery_disabled' }), { headers: corsHeaders });
+    }
+
+    const resendApiKey = Deno.env.get('RESEND_API_KEY');
+    if (!resendApiKey) {
+      throw new Error('RESEND_API_KEY is not configured in Edge Function secrets');
     }
 
     // Make the primary recipient available to template logic (e.g. resolving the

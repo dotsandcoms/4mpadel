@@ -4,6 +4,7 @@ import { normalizeRankedinMatchScore } from '../utils/rankedinMatchScore';
 import { areRankedinResultsPublished, rankedinWinnersFromStandings } from '../utils/rankedinTournamentResults';
 import { publicRankedinClasses, publicRankedinMatches, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { SAPA_FALLBACK_RANKEDIN, fetchDefaultFederationRankedinConfig } from '../utils/federation';
+import { excludeProviderTournaments, keepCurrentProviderFixtures, providerParticipationTournamentId, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
 
 // Rankedin API Base URL
 const API_BASE = 'https://api.rankedin.com/v1';
@@ -485,7 +486,12 @@ export const useRankedin = () => {
 
             const rawEvents = data.Payload || data.payload || [];
 
-            return rawEvents.map(e => {
+            const tournamentId = event => providerParticipationTournamentId({
+                id: event.Id, providerUrl: event.Link, providerType: event.Type,
+            });
+            const handovers = await readTournamentHandovers(supabase, rawEvents.flatMap(event => tournamentId(event) ?? []), signal);
+            if (signal?.aborted) return [];
+            return excludeProviderTournaments(rawEvents, handovers, tournamentId).map(e => {
                 const n = (e.Name || '').toLowerCase();
                 let status = 'None';
                 if (n.includes('fip')) status = 'FIP event';
@@ -625,7 +631,8 @@ export const useRankedin = () => {
                             // transient API blanks) poisoned upcoming_matches to [] and hid live draws.
                             const isEmptyCache = Array.isArray(cachedPayload) && cachedPayload.length === 0;
                             if (cachedPayload !== null && cachedPayload !== undefined && !isEmptyCache) {
-                                return finalizeMatchesPayload(cachedPayload, takeHistory);
+                                const payload = finalizeMatchesPayload(cachedPayload, takeHistory);
+                                return takeHistory ? payload : keepCurrentProviderFixtures(supabase, payload, signal);
                             }
                         }
                     }
@@ -764,7 +771,7 @@ export const useRankedin = () => {
             // The trusted syncPlayerMatches worker owns shared cache writes.
             // Browser-fetched match data is returned only to this caller.
 
-            return payload;
+            return takeHistory ? payload : keepCurrentProviderFixtures(supabase, payload, signal);
         } catch (err) {
             console.error('Error fetching player matches:', err);
             setError(err.message);
