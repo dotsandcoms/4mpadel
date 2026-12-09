@@ -23,7 +23,7 @@ test('app-only changes skip web; shared API clients always validate all consumer
 
 test('shared frontend helpers are included and trigger web and app checks', () => {
   const included = readFileSync(path.join(root, '.vercelignore'), 'utf8').split(/\r?\n/);
-  for (const file of ['mobile/src/lib/telemetry-privacy.js', 'mobile/src/lib/entry-analytics.js', 'mobile/src/lib/federation-branding.ts']) {
+  for (const file of ['mobile/src/lib/telemetry-privacy.js', 'mobile/src/lib/entry-analytics.js', 'mobile/src/lib/federation-branding.ts', 'mobile/src/lib/event-publication.ts']) {
     assert.deepEqual(classifyPaths([file]), { web: true, mobile: true, backend: false, workflow: true });
     assert.equal(skipWebBuild([file]), false);
     assert.ok(included.includes(`!${file}`));

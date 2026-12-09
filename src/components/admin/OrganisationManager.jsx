@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
 import { sendEmail } from '../../utils/emails';
@@ -20,6 +20,7 @@ import CreateOrganisationModal from './CreateOrganisationModal';
 import OrgAuditLog from './OrgAuditLog';
 import ManualEventRegistrations from './ManualEventRegistrations';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
+import { findOrganisationPortalEditorEvent, organisationPortalEventStatus, pendingOrganisationEvents, readOrganisationPortalTarget, resolveOrganisationPortalMembership } from '../../utils/organisationPortal';
 
 /**
  * Collect positive fee amounts from calendar + tournament_divisions.
@@ -153,10 +154,25 @@ const CollapsibleSection = ({
     </div>
 );
 
-const OrganisationManager = ({ permissions, initialView = 'platform', onViewChange }) => {
+const publicationStyles = {
+    'Published': 'bg-padel-green/10 text-padel-green border-padel-green/20',
+    'Published · Code required': 'bg-padel-green/10 text-padel-green border-padel-green/20',
+    'Pending approval': 'bg-amber-500/10 text-amber-500 border-amber-500/20',
+    'Declined': 'bg-red-500/10 text-red-400 border-red-500/20',
+};
+
+function OrganisationEventBadge({ event }) {
+    const label = organisationPortalEventStatus(event);
+    const tone = publicationStyles[label] || 'bg-white/5 text-gray-300 border-white/10';
+    return <span className={`shrink-0 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider border ${tone}`}>{label}</span>;
+}
+
+const OrganisationManager = ({ permissions, canReviewEvents = false, initialView = 'platform', onViewChange }) => {
     const navigate = useNavigate();
     const [loading, setLoading] = useState(true);
-    const [activeSection, setActiveSection] = useState('overview'); // overview, create-event, my-events
+    const [hostTarget] = useState(() => readOrganisationPortalTarget(typeof window === 'undefined' ? '' : window.location.search));
+    const handledEventLink = useRef(false);
+    const [activeSection, setActiveSection] = useState(hostTarget?.showEvents ? 'my-events' : 'overview');
     const [orgEvents, setOrgEvents] = useState([]);
     const [membersOrg, setMembersOrg] = useState(null); // org whose members are being managed
 
@@ -168,6 +184,7 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
     // Super Admin oversight states
     const [allOrgs, setAllOrgs] = useState([]);
     const [pendingEvents, setPendingEvents] = useState([]);
+    const [pendingEventsFailed, setPendingEventsFailed] = useState(false);
     const [pendingAmendments, setPendingAmendments] = useState([]);
     const [amendmentDiff, setAmendmentDiff] = useState(null); // event whose amendment is being reviewed
     const [stats, setStats] = useState({
@@ -285,7 +302,8 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
         || hasExplicitPlatformOversight
         || isStandalonePlatformAdmin;
     // Linked membership org (host membership), including for super admins
-    const membershipOrg = permissions?.org;
+    const linkedMembership = resolveOrganisationPortalMembership(permissions, hostTarget?.organisation);
+    const membershipOrg = linkedMembership || permissions?.org;
     // Platform admins can temporarily open any approved org's host dashboard
     const [impersonatedOrg, setImpersonatedOrg] = useState(null);
     const currentOrg = impersonatedOrg || membershipOrg;
@@ -605,8 +623,17 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
             if (orgsError) throw orgsError;
             setAllOrgs(orgs || []);
 
-            // Organisation events are self-managed and no longer enter a platform queue.
-            setPendingEvents([]);
+            if (canReviewEvents) {
+                const { data: reviews, error: reviewError } = await pendingOrganisationEvents(
+                    supabase, 'id,event_name,event_dates,venue,city,sapa_status,entry_fee,is_quick_event,federation_sanction_status,organisations(name,contact_email,federation_id,federations(name,short_name))'
+                );
+                if (reviewError) console.error('Failed to load the event approval queue:', reviewError);
+                setPendingEventsFailed(Boolean(reviewError));
+                setPendingEvents(reviews || []);
+            } else {
+                setPendingEvents([]);
+                setPendingEventsFailed(false);
+            }
 
             // 2.5 Fetch all approved events
             const { data: approvedEvs, error: approvedEvsError } = await supabase
@@ -662,7 +689,15 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
             fetchHostData();
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [permissions, portalMode, currentOrg?.id]);
+    }, [permissions, portalMode, currentOrg?.id, canReviewEvents]);
+
+    useEffect(() => {
+        if (!isSuperAdmin || !canReviewEvents || !pendingEvents.length) return;
+        const review = new URLSearchParams(window.location.search).get('reviewEvent');
+        if (review && pendingEvents.some(event => String(event.id) === review)) {
+            document.getElementById('pending-event-' + review)?.scrollIntoView({ block: 'center' });
+        }
+    }, [isSuperAdmin, pendingEvents, canReviewEvents]);
 
     // Fetch Tournament Entries Telemetry when selectedEventEntries becomes active
     useEffect(() => {
@@ -960,15 +995,23 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
     // Super Admin - Approve Tournament Sanction
     const handleApproveEvent = async (event) => {
         try {
-            const { error } = await supabase
+            const { data, error } = await supabase
                 .from('calendar')
                 .update({
                     sanction_status: 'approved',
                     is_visible: true // Make live instantly
                 })
-                .eq('id', event.id);
+                .eq('id', event.id).eq('sanction_status', 'pending')
+                .or('federation_sanction_status.is.null,federation_sanction_status.in.(not_requested,approved)')
+                .select('id').maybeSingle();
 
             if (error) throw error;
+            if (!data) {
+                toast.error('This event has already been reviewed or is awaiting federation approval.');
+                fetchSuperAdminData();
+                return;
+            }
+            window.dispatchEvent(new Event('organisation-event-reviewed'));
 
             toast.success(`Sanctioned tournament: ${event.event_name}! 🏆`);
             fetchSuperAdminData();
@@ -981,6 +1024,7 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
             }
         } catch (err) {
             console.error('Approve tournament error:', err);
+            toast.error('The event could not be approved. Try again.');
         }
     };
 
@@ -1093,11 +1137,19 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
     };
 
     // Host Organiser - open the new EventBuilder (replaces legacy wizard)
-    const handleStartEditEvent = (ev) => {
+    const handleStartEditEvent = useCallback((ev) => {
         setBuilderEvent(ev);
         if (ev?.is_quick_event) setQuickBuilderOpen(true);
         else setBuilderOpen(true);
-    };
+    }, []);
+
+    useEffect(() => {
+        if (!isHostView || loading || handledEventLink.current || linkedMembership?.id !== currentOrg?.id) return;
+        const event = findOrganisationPortalEditorEvent(hostTarget, linkedMembership, orgEvents, permissions);
+        if (!event) return;
+        handledEventLink.current = true;
+        handleStartEditEvent(event);
+    }, [currentOrg?.id, handleStartEditEvent, hostTarget, isHostView, linkedMembership, loading, orgEvents, permissions]);
 
     // Fired when the EventBuilder saves an org event
     const handleBuilderSaved = async ({ eventId, isNew, isAmendment, eventName, stayOpen } = {}) => {
@@ -1174,16 +1226,22 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                 });
 
             } else if (type === 'event') {
-                const { error } = await supabase
+                const { data, error } = await supabase
                     .from('calendar')
                     .update({
                         sanction_status: 'rejected',
                         rejection_notes: notes.trim(),
                         is_visible: false
                     })
-                    .eq('id', targetId);
+                    .eq('id', targetId).eq('sanction_status', 'pending').select('id').maybeSingle();
 
                 if (error) throw error;
+                window.dispatchEvent(new Event('organisation-event-reviewed'));
+                if (!data) {
+                    toast.error('This event has already been reviewed.');
+                    fetchSuperAdminData();
+                    return;
+                }
 
                 toast.error(`Declined sanction request: ${targetName}`);
                 sendEmail(targetEmail, 'event_rejected', {
@@ -1402,7 +1460,7 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                             </div>
                             <span className="text-[10px] uppercase font-black text-purple-400 tracking-wider block">Approved Events</span>
                             <div className="text-2xl font-black text-purple-400 mt-1">{stats.totalEvents}</div>
-                            <span className="text-[9px] text-purple-400/60 font-bold block mt-1">Live Tournaments</span>
+                            <span className="text-[9px] text-purple-400/60 font-bold block mt-1">Platform approved</span>
                         </div>
                         <div className="bg-white/[0.02] border border-white/10 backdrop-blur-md p-5 rounded-2xl hover:border-white/20 transition-all shadow-xl relative overflow-hidden group text-left">
                             <div className="absolute top-0 right-0 w-20 h-20 bg-emerald-500/5 blur-xl rounded-full pointer-events-none group-hover:bg-emerald-500/10 transition-colors" />
@@ -1415,7 +1473,108 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                         </div>
                     </div>
 
-                    {/* All organisations — listed first for quick access */}
+                    {/* Only explicitly pending events require a platform review. */}
+                    {canReviewEvents && <CollapsibleSection
+                        open={sectionOpen.pendingEvents}
+                        onToggle={() => toggleSection('pendingEvents')}
+                        title="Events pending approval"
+                        icon={Trophy}
+                        iconClassName="text-purple-400"
+                        count={pendingEvents.length}
+                    >
+                        {pendingEventsFailed ? (
+                            <div className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm">
+                                <p role="alert" className="text-gray-300">Event approvals couldn’t load.</p>
+                                <button type="button" onClick={fetchSuperAdminData} className="rounded-lg bg-white/5 px-4 py-2 font-bold text-white hover:bg-white/10">Try again</button>
+                            </div>
+                        ) : pendingEvents.length === 0 ? (
+                            <div className="text-center py-8 text-gray-500 text-sm">
+                                No events are waiting for platform approval.
+                            </div>
+                        ) : (
+                            <>
+                            <p className="text-[10px] text-gray-500 mb-3 uppercase tracking-wider font-bold">
+                                Approving an event publishes it to the calendar. Federation approval is managed separately.
+                            </p>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left border-collapse text-sm">
+                                    <thead>
+                                        <tr className="border-b border-white/5 text-gray-500 text-xs font-black uppercase">
+                                            <th className="py-3 px-4">Event & Dates</th>
+                                            <th className="py-3 px-4">Venue & City</th>
+                                            <th className="py-3 px-4">Requesting Host</th>
+                                            <th className="py-3 px-4">Tier Request</th>
+                                            <th className="py-3 px-4">Entry Fee</th>
+                                            <th className="py-3 px-4 text-right">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {pendingEvents.map((ev) => (
+                                            <tr key={ev.id} id={'pending-event-' + ev.id} className="border-b border-white/5 hover:bg-white/5 transition-colors">
+                                                <td className="py-4 px-4">
+                                                    <span className="font-bold text-white block">{ev.event_name}</span>
+                                                    <span className="text-xs text-padel-green mt-0.5 block">{ev.event_dates}</span>
+                                                </td>
+                                                <td className="py-4 px-4 text-gray-300">
+                                                    <span className="font-semibold block">{ev.venue}</span>
+                                                    <span className="text-xs text-gray-500 block mt-0.5">{ev.city}</span>
+                                                </td>
+                                                <td className="py-4 px-4">
+                                                    <span className="font-medium text-white block">{ev.organisations?.name || 'Unknown Club'}</span>
+                                                    <span className="text-xs text-gray-500 block mt-0.5">{ev.organisations?.contact_email}</span>
+                                                    <span className={`inline-block mt-1 text-[9px] font-black uppercase tracking-wide px-1.5 py-0.5 rounded border ${
+                                                        ev.organisations?.federation_id
+                                                            ? 'bg-padel-green/10 text-padel-green border-padel-green/20'
+                                                            : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                                                    }`}>
+                                                        {ev.organisations?.federation_id
+                                                            ? (ev.organisations?.federations?.short_name || ev.organisations?.federations?.name || 'Federation')
+                                                            : 'Platform'}
+                                                    </span>
+                                                </td>
+                                                <td className="py-4 px-4 align-middle">
+                                                    <span className={`px-2.5 py-0.5 rounded text-[10px] font-bold uppercase border ${getTierBadgeClass(ev.sapa_status)}`}>
+                                                        {ev.sapa_status || 'None'}
+                                                    </span>
+                                                </td>
+                                                <td className="py-4 px-4 font-black text-padel-green">
+                                                    R {ev.entry_fee || 0}
+                                                </td>
+                                                <td className="py-4 px-4 align-middle text-right">
+                                                    <div className="flex justify-end gap-2">
+                                                        <button
+                                                            onClick={() => setSelectedEventDetails(ev)}
+                                                            className="bg-white/5 border border-white/10 hover:bg-white/10 text-gray-300 font-black uppercase tracking-wider text-[10px] px-3.5 py-2 rounded-lg transition-all cursor-pointer flex items-center gap-1.5"
+                                                        >
+                                                            <Eye size={12} /> Details
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleApproveEvent(ev)}
+                                                            disabled={['pending', 'rejected'].includes(ev.federation_sanction_status)}
+                                                            className="bg-padel-green text-black font-black uppercase tracking-wider text-[10px] px-3.5 py-2 rounded-lg enabled:hover:bg-white transition-colors enabled:cursor-pointer disabled:opacity-50 flex items-center gap-1"
+                                                        >
+                                                            {ev.federation_sanction_status === 'pending' ? 'Federation review pending'
+                                                                : ev.federation_sanction_status === 'rejected' ? 'Federation declined'
+                                                                    : <><Check size={12} /> Approve &amp; publish</>}
+                                                        </button>
+                                                        <button
+                                                            onClick={() => openRejectionModal('event', ev.id, ev.organisations?.contact_email || '', ev.event_name)}
+                                                            className="bg-red-500/10 hover:bg-red-500 hover:text-black border border-red-500/20 text-red-400 font-black uppercase tracking-wider text-[10px] px-3 py-2 rounded-lg transition-all cursor-pointer"
+                                                        >
+                                                            Decline
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                            </>
+                        )}
+                    </CollapsibleSection>}
+
+                    {/* All organisations */}
                     <CollapsibleSection
                         open={sectionOpen.approvedHosts}
                         onToggle={() => toggleSection('approvedHosts')}
@@ -1549,99 +1708,6 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                         )}
                     </CollapsibleSection>
 
-                    {/* Legacy queues stay hidden; organisation events now save directly. */}
-                    {pendingEvents.length > 0 && <CollapsibleSection
-                        open={sectionOpen.pendingEvents}
-                        onToggle={() => toggleSection('pendingEvents')}
-                        title="Pending Tournament Requests"
-                        icon={Trophy}
-                        iconClassName="text-purple-400"
-                        count={pendingEvents.length}
-                    >
-                        {pendingEvents.length === 0 ? (
-                            <div className="text-center py-8 text-gray-500 text-sm">
-                                No tournament sanction requests pending review.
-                            </div>
-                        ) : (
-                            <>
-                            <p className="text-[10px] text-gray-500 mb-3 uppercase tracking-wider font-bold">
-                                Events from federation-linked hosts are primarily reviewed under Federations. Unassigned hosts stay platform-only; super-admin override always available.
-                            </p>
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-left border-collapse text-sm">
-                                    <thead>
-                                        <tr className="border-b border-white/5 text-gray-500 text-xs font-black uppercase">
-                                            <th className="py-3 px-4">Event & Dates</th>
-                                            <th className="py-3 px-4">Venue & City</th>
-                                            <th className="py-3 px-4">Requesting Host</th>
-                                            <th className="py-3 px-4">Tier Request</th>
-                                            <th className="py-3 px-4">Entry Fee</th>
-                                            <th className="py-3 px-4 text-right">Actions</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {pendingEvents.map((ev) => (
-                                            <tr key={ev.id} className="border-b border-white/5 hover:bg-white/5 transition-colors">
-                                                <td className="py-4 px-4">
-                                                    <span className="font-bold text-white block">{ev.event_name}</span>
-                                                    <span className="text-xs text-padel-green mt-0.5 block">{ev.event_dates}</span>
-                                                </td>
-                                                <td className="py-4 px-4 text-gray-300">
-                                                    <span className="font-semibold block">{ev.venue}</span>
-                                                    <span className="text-xs text-gray-500 block mt-0.5">{ev.city}</span>
-                                                </td>
-                                                <td className="py-4 px-4">
-                                                    <span className="font-medium text-white block">{ev.organisations?.name || 'Unknown Club'}</span>
-                                                    <span className="text-xs text-gray-500 block mt-0.5">{ev.organisations?.contact_email}</span>
-                                                    <span className={`inline-block mt-1 text-[9px] font-black uppercase tracking-wide px-1.5 py-0.5 rounded border ${
-                                                        ev.organisations?.federation_id
-                                                            ? 'bg-padel-green/10 text-padel-green border-padel-green/20'
-                                                            : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                                                    }`}>
-                                                        {ev.organisations?.federation_id
-                                                            ? (ev.organisations?.federations?.short_name || ev.organisations?.federations?.name || 'Federation')
-                                                            : 'Platform'}
-                                                    </span>
-                                                </td>
-                                                <td className="py-4 px-4 align-middle">
-                                                    <span className={`px-2.5 py-0.5 rounded text-[10px] font-bold uppercase border ${getTierBadgeClass(ev.sapa_status)}`}>
-                                                        {ev.sapa_status || 'Silver'}
-                                                    </span>
-                                                </td>
-                                                <td className="py-4 px-4 font-black text-padel-green">
-                                                    R {ev.entry_fee || 0}
-                                                </td>
-                                                <td className="py-4 px-4 align-middle text-right">
-                                                    <div className="flex justify-end gap-2">
-                                                        <button
-                                                            onClick={() => setSelectedEventDetails(ev)}
-                                                            className="bg-white/5 border border-white/10 hover:bg-white/10 text-gray-300 font-black uppercase tracking-wider text-[10px] px-3.5 py-2 rounded-lg transition-all cursor-pointer flex items-center gap-1.5"
-                                                        >
-                                                            <Eye size={12} /> Details
-                                                        </button>
-                                                        <button
-                                                            onClick={() => handleApproveEvent(ev)}
-                                                            className="bg-padel-green text-black font-black uppercase tracking-wider text-[10px] px-3.5 py-2 rounded-lg hover:bg-white transition-all cursor-pointer flex items-center gap-1"
-                                                        >
-                                                            <Check size={12} /> Sanction
-                                                        </button>
-                                                        <button
-                                                            onClick={() => openRejectionModal('event', ev.id, ev.organisations?.contact_email || '', ev.event_name)}
-                                                            className="bg-red-500/10 hover:bg-red-500 hover:text-black border border-red-500/20 text-red-400 font-black uppercase tracking-wider text-[10px] px-3 py-2 rounded-lg transition-all cursor-pointer"
-                                                        >
-                                                            Decline
-                                                        </button>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                            </>
-                        )}
-                    </CollapsibleSection>}
-
                     {/* Pending Amendment Requests on approved events */}
                     {pendingAmendments.length > 0 && (
                         <CollapsibleSection
@@ -1694,7 +1760,7 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                     <CollapsibleSection
                         open={sectionOpen.approvedEvents}
                         onToggle={() => toggleSection('approvedEvents')}
-                        title="Approved Live Tournaments"
+                        title="Approved tournaments"
                         icon={Trophy}
                         count={filteredApprovedEvents.length}
                     >
@@ -1840,7 +1906,7 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                                 className={`pb-4 text-sm font-extrabold uppercase tracking-wider relative transition-colors cursor-pointer ${activeSection === 'my-events' ? 'text-padel-green' : 'text-gray-400 hover:text-white'
                                     }`}
                             >
-                                Approved Tournaments ({orgEvents.length})
+                                My Events ({orgEvents.length})
                                 {activeSection === 'my-events' && (
                                     <motion.div layoutId="hostTabUnderline" className="absolute bottom-0 left-0 right-0 h-0.5 bg-padel-green" />
                                 )}
@@ -1972,16 +2038,7 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                                                         </div>
 
                                                         <div className="flex items-center gap-3 shrink-0">
-                                                            <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider border
-                                                                ${ev.sanction_status === 'approved'
-                                                                    ? 'bg-padel-green/10 text-padel-green border-padel-green/20'
-                                                                    : ev.sanction_status === 'pending'
-                                                                        ? 'bg-amber-500/10 text-amber-500 border-amber-500/20'
-                                                                        : 'bg-red-500/10 text-red-400 border-red-500/20'
-                                                                }`}
-                                                            >
-                                                                {ev.sanction_status === 'approved' ? 'Approved' : ev.sanction_status}
-                                                            </span>
+                                                            <OrganisationEventBadge event={ev} />
                                                             <ChevronRight size={14} className="text-gray-600" />
                                                         </div>
                                                     </button>
@@ -2023,7 +2080,7 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                     {/* 2. My Scoped Tournaments List Grid */}
                     {activeSection === 'my-events' && (
                         <div className="bg-white/[0.02] border border-white/10 backdrop-blur-md rounded-2xl p-6 shadow-xl">
-                            <h3 className="text-lg font-bold text-white mb-6">Manage Your Tournaments</h3>
+                            <h3 className="text-lg font-bold text-white mb-6">Manage your events</h3>
 
                             {orgEvents.length === 0 ? (
                                 <div className="text-center py-12 text-gray-500 text-sm">
@@ -2033,18 +2090,7 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                                 <div className="grid grid-cols-1 gap-3">
                                     {orgEvents.map((ev) => {
                                         const isExpanded = expandedOrgEventIds.has(ev.id);
-                                        const statusBadge = (
-                                            <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider border shrink-0
-                                                ${ev.sanction_status === 'approved'
-                                                    ? 'bg-padel-green/10 text-padel-green border-padel-green/20'
-                                                    : ev.sanction_status === 'pending'
-                                                        ? 'bg-amber-500/10 text-amber-500 border-amber-500/20'
-                                                        : 'bg-red-500/10 text-red-400 border-red-500/20'
-                                                }`}
-                                            >
-                                                {ev.sanction_status === 'approved' ? 'Approved' : ev.sanction_status}
-                                            </span>
-                                        );
+
 
                                         return (
                                             <div
@@ -2067,7 +2113,7 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                                                             <span className="text-xs text-padel-green font-bold block mt-1.5">{ev.event_dates}</span>
                                                         </div>
                                                         <div className="flex items-center gap-2 shrink-0">
-                                                            {statusBadge}
+                                                            <OrganisationEventBadge event={ev} />
                                                             <ChevronDown
                                                                 size={16}
                                                                 className={`text-gray-500 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
@@ -2547,24 +2593,27 @@ const OrganisationManager = ({ permissions, initialView = 'platform', onViewChan
                                 >
                                     Close Preview
                                 </button>
-                                <button
-                                    onClick={() => {
-                                        openRejectionModal('event', selectedEventDetails.id, selectedEventDetails.organisations?.contact_email || selectedEventDetails.organiser_email || '', selectedEventDetails.event_name);
-                                        setSelectedEventDetails(null);
-                                    }}
-                                    className="px-6 py-3.5 bg-red-500/10 hover:bg-red-500 hover:text-black border border-red-500/20 text-red-400 font-bold uppercase tracking-wider text-xs rounded-xl transition-all cursor-pointer"
-                                >
-                                    Decline Request
-                                </button>
-                                <button
-                                    onClick={() => {
-                                        handleApproveEvent(selectedEventDetails);
-                                        setSelectedEventDetails(null);
-                                    }}
-                                    className="px-8 py-3.5 bg-padel-green text-black font-black uppercase tracking-widest text-xs rounded-xl hover:shadow-[0_0_20px_rgba(154,233,0,0.3)] hover:scale-105 transition-all cursor-pointer"
-                                >
-                                    ✓ Sanction & Publish Live
-                                </button>
+                                {canReviewEvents && selectedEventDetails.sanction_status === 'pending' && <>
+                                    <button
+                                        onClick={() => {
+                                            openRejectionModal('event', selectedEventDetails.id, selectedEventDetails.organisations?.contact_email || selectedEventDetails.organiser_email || '', selectedEventDetails.event_name);
+                                            setSelectedEventDetails(null);
+                                        }}
+                                        className="px-6 py-3.5 bg-red-500/10 hover:bg-red-500 hover:text-black border border-red-500/20 text-red-400 font-bold uppercase tracking-wider text-xs rounded-xl transition-all cursor-pointer"
+                                    >
+                                        Decline Request
+                                    </button>
+                                    <button
+                                        onClick={() => {
+                                            handleApproveEvent(selectedEventDetails);
+                                            setSelectedEventDetails(null);
+                                        }}
+                                        disabled={['pending', 'rejected'].includes(selectedEventDetails.federation_sanction_status)}
+                                        className="disabled:opacity-50 px-8 py-3.5 bg-padel-green text-black font-black uppercase tracking-widest text-xs rounded-xl hover:shadow-[0_0_20px_rgba(154,233,0,0.3)] hover:scale-105 transition-all cursor-pointer"
+                                    >
+                                        Approve &amp; publish
+                                    </button>
+                                </>}
                             </div>
                         </motion.div>
                     </div>

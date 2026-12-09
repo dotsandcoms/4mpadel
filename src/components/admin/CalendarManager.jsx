@@ -8,6 +8,7 @@ import EventBuilder from './EventBuilder';
 import QuickEventBuilder from './QuickEventBuilder';
 import { getDefaultBackgroundForStatus } from '../../utils/imageUtils';
 import { promoteFinishedTiersToRecentResults } from '../../utils/recentResults';
+import { organisationReviewPath } from '../../utils/organisationPortal';
 import {
     PieChart,
     Pie,
@@ -81,7 +82,7 @@ const formatEventDates = (start, end) => {
     }
 };
 
-const CalendarManager = () => {
+const CalendarManager = ({ canReviewEvents = false, pendingEventCount = 0 }) => {
     const { getTournamentClasses, getTournamentWinners, getTournamentMatches } = useRankedin();
     const [events, setEvents] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -91,7 +92,7 @@ const CalendarManager = () => {
     const [searchTerm, setSearchTerm] = useState('');
     const [statusFilter, setStatusFilter] = useState('All');
     const [timeFilter, setTimeFilter] = useState('Upcoming');
-    const [visibilityFilter, setVisibilityFilter] = useState('Visible');
+    const [visibilityFilter, setVisibilityFilter] = useState('All');
     const [editingEvent, setEditingEvent] = useState(null);
     const [isSyncing, setIsSyncing] = useState(false);
     const [isBuilderOpen, setIsBuilderOpen] = useState(false);
@@ -245,25 +246,31 @@ const CalendarManager = () => {
         try {
             setLoading(true);
             await promoteFinishedTiersToRecentResults(supabase);
-            const { data, error } = await supabase
-                .from('calendar')
-                .select('*, organisations:organisation_id(id, name, logo_url)')
-                .order('start_date', { ascending: true }) // Order by start_date 
-                .order('id', { ascending: true }); // Fallback
+            const calendarEvents = [];
+            const pageSize = 500;
+            for (let offset = 0; ; offset += pageSize) {
+                const { data, error } = await supabase
+                    .from('calendar')
+                    .select('*, organisations:organisation_id(id, name, logo_url)')
+                    .order('start_date', { ascending: true })
+                    .order('id', { ascending: true })
+                    .range(offset, offset + pageSize - 1);
 
-            if (error) throw error;
-            const calendarEvents = data || [];
-            let creatorByEventId = new Map();
-            if (calendarEvents.length > 0) {
+                if (error) throw error;
+                calendarEvents.push(...(data || []));
+                if ((data?.length || 0) < pageSize) break;
+            }
+            const creatorByEventId = new Map();
+            for (let offset = 0; offset < calendarEvents.length; offset += pageSize) {
                 const { data: creatorRows, error: creatorError } = await supabase
                     .from('event_creation_audit')
                     .select('event_id, creator_name, creator_email, created_at')
-                    .in('event_id', calendarEvents.map((event) => event.id));
+                    .in('event_id', calendarEvents.slice(offset, offset + pageSize).map(event => event.id));
                 if (creatorError) {
                     console.warn('Event creator attribution unavailable:', creatorError.message);
-                } else {
-                    creatorByEventId = new Map((creatorRows || []).map((row) => [String(row.event_id), row]));
+                    break;
                 }
+                for (const row of creatorRows || []) creatorByEventId.set(String(row.event_id), row);
             }
             setEvents(calendarEvents.map((event) => ({
                 ...event,
@@ -510,7 +517,7 @@ const CalendarManager = () => {
 
     const toggleVisibility = async (event) => {
         try {
-            const newVisibility = !event.is_visible;
+            const newVisibility = event.is_visible === false;
             if (event.is_weekly && event.series_id) {
                 const { error } = await supabase
                     .from('calendar')
@@ -531,15 +538,21 @@ const CalendarManager = () => {
                 return;
             }
 
-            const { error } = await supabase
+            const { data, error } = await supabase
                 .from('calendar')
                 .update({ is_visible: newVisibility })
-                .eq('id', event.id);
+                .eq('id', event.id)
+                .select('id')
+                .maybeSingle();
 
             if (error) throw error;
+            if (!data) {
+                toast.error('Event visibility could not be changed. Your calendar access may have changed.');
+                return;
+            }
 
             setEvents((prev) => prev.map((e) => (e.id === event.id ? { ...e, is_visible: newVisibility } : e)));
-            toast.success(`Event is now ${newVisibility ? 'visible' : 'hidden'}`);
+            toast.success(newVisibility ? 'Event published to the calendar' : 'Event hidden from the calendar');
         } catch (error) {
             console.error('Error toggling visibility:', error);
             toast.error('Failed to update visibility');
@@ -1084,14 +1097,15 @@ const CalendarManager = () => {
     }, [events]);
 
     const filteredEvents = useMemo(() => {
+        const search = searchTerm.trim().toLowerCase();
         return events.filter(event => {
-            const matchesSearch = event.event_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                event.city.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                event.venue.toLowerCase().includes(searchTerm.toLowerCase());
+            const matchesSearch = !search || [event.event_name, event.city, event.venue, event.slug]
+                .some(value => value?.toLowerCase().includes(search));
 
             const matchesStatus = statusFilter === 'All' || event.sapa_status === statusFilter;
 
-            const isUpcoming = !event.start_date || event.start_date >= today;
+            const lastDay = event.end_date || event.start_date;
+            const isUpcoming = !lastDay || lastDay >= today;
             const matchesTime = timeFilter === 'All' ||
                 (timeFilter === 'Upcoming' && isUpcoming) ||
                 (timeFilter === 'Past' && !isUpcoming);
@@ -1124,6 +1138,12 @@ const CalendarManager = () => {
                     <p className="text-gray-400 text-sm">Manage upcoming tournaments, leagues, and SAPA events</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
+                    {canReviewEvents && (
+                        <a href={organisationReviewPath()}
+                            className="inline-flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 font-bold text-amber-300 hover:bg-amber-500/20">
+                            <Flag size={17} aria-hidden="true" /> Event approvals{pendingEventCount > 0 ? ` (${pendingEventCount})` : ''}
+                        </a>
+                    )}
                     <button
                         onClick={handleSyncAllPastEvents}
                         disabled={isSyncing}
@@ -1422,7 +1442,15 @@ const CalendarManager = () => {
                                             )}
                                         </td>
                                         <td className="py-3 px-1 align-middle text-center">
-                                            <button
+                                            {event.organisation_id && event.sanction_status === 'pending' && event.event_status !== 'cancelled' ? (
+                                                canReviewEvents ? (
+                                                    <a href={organisationReviewPath(event.id)} className="whitespace-nowrap rounded-md bg-amber-500/10 px-2 py-1 text-xs font-bold text-amber-300 hover:bg-amber-500/20"
+                                                        aria-label={`Review approval for ${event.event_name}`}>Review</a>
+                                                ) : <span className="text-xs text-amber-300">Pending</span>
+                                            ) : event.is_visible === false && event.organisation_id && event.sanction_status === 'approved' && event.event_status !== 'cancelled' ? (
+                                                <button type="button" className="rounded-md bg-padel-green/10 px-2 py-1 text-xs font-bold text-padel-green hover:bg-padel-green/20"
+                                                    aria-label={`Publish ${event.event_name} to the calendar`} onClick={() => toggleVisibility(event)}>Publish</button>
+                                            ) : <button
                                                 onClick={() => toggleVisibility(event)}
                                                 className={`p-1 rounded-md transition-colors ${event.is_visible !== false ? 'text-padel-green bg-padel-green/10' : 'text-gray-600 hover:text-gray-400'}`}
                                                 title={
@@ -1438,7 +1466,7 @@ const CalendarManager = () => {
                                                 ) : (
                                                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.046m4.596-4.596A9.964 9.964 0 0112 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 3l18 18" /></svg>
                                                 )}
-                                            </button>
+                                            </button>}
                                         </td>
                                         <td className="py-3 px-2 align-middle text-right">
                                             <div className="flex justify-end gap-1 opacity-100">

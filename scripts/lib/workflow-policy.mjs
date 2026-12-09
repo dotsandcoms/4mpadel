@@ -4,6 +4,7 @@ const sharedFrontendFiles = new Set([
   'mobile/src/lib/telemetry-privacy.js',
   'mobile/src/lib/entry-analytics.js',
   'mobile/src/lib/federation-branding.ts',
+  'mobile/src/lib/event-publication.ts',
 ]);
 
 export function isWorkflowPath(path) {

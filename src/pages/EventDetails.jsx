@@ -2081,11 +2081,12 @@ const EventDetails = () => {
     }, [event?.youtube_playlist_url]);
 
     useEffect(() => {
+        let disposed = false;
         const fetchEventDetails = async () => {
             try {
-                let query = supabase
-                    .from('calendar')
-                    .select('*');
+                const eventQuery = () => supabase.from('calendar').select('*')
+                    .or('sanction_status.eq.approved,sanction_status.is.null');
+                let query = eventQuery();
 
                 const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-5][0-9a-f]{3}-[089ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(slug);
                 const isNumeric = /^\d+$/.test(slug);
@@ -2098,11 +2099,21 @@ const EventDetails = () => {
                     query = query.eq('slug', slug);
                 }
 
-                // Hide unsanctioned org events from the public event page
-                query = query.or('sanction_status.eq.approved,sanction_status.is.null');
-
-                const { data, error } = await query.maybeSingle();
-                if (error) throw error;
+                const result = await query.maybeSingle();
+                if (result.error) throw result.error;
+                let data = result.data;
+                let redirected = false;
+                if (!data && !isNumeric && !isUuid) {
+                    const { data: eventId, error: aliasError } = await supabase.rpc('resolve_calendar_slug_alias', { p_slug: slug });
+                    if (aliasError && aliasError.code !== 'PGRST202') throw aliasError;
+                    if (eventId != null) {
+                        const current = await eventQuery().eq('id', eventId).maybeSingle();
+                        if (current.error) throw current.error;
+                        data = current.data;
+                        redirected = Boolean(data?.slug && data.slug !== slug);
+                    }
+                }
+                if (disposed) return;
                 if (!data) {
                     setEvent(null);
                     return;
@@ -2121,18 +2132,24 @@ const EventDetails = () => {
                     }
                 }
 
+                if (disposed) return;
                 setEvent(data);
+                if (redirected) {
+                    navigate('/calendar/' + encodeURIComponent(data.slug) + location.search + location.hash, { replace: true });
+                }
             } catch (error) {
+                if (disposed) return;
                 console.error('Error fetching event details:', error);
                 setEvent(null);
             } finally {
-                setLoading(false);
+                if (!disposed) setLoading(false);
             }
         };
 
         setLoading(true);
         fetchEventDetails();
-    }, [slug, manualUserEmail]);
+        return () => { disposed = true; };
+    }, [slug, manualUserEmail, location.search, location.hash, navigate]);
 
     useEffect(() => {
         const classHasPublishedDraw = (c) =>
