@@ -145,5 +145,7 @@ capture competition -v fixture_event_id="$fixture_event_id" -v fixture_division_
   -v fixture_org_id="$fixture_org_id" -v fixture_owner_id="$fixture_owner_id" -v fixture_scorer_id="$fixture_scorer_id" \
   -v fixture_platform_id="$fixture_platform_id" -f "$fixture/competition.sql"
 cat "$workspace/competition.log"
+capture nationals-remaining-awards -f "$fixture/nationals-remaining-awards.sql"
+cat "$workspace/nationals-remaining-awards.log"
 capture preserved -v fixture_event_id="$fixture_event_id" -f "$fixture/preservation.sql"
 cat "$workspace/preserved.log"
