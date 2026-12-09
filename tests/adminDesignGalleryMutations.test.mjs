@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { saveGalleryAlbum, removeGalleryAlbum, removeGalleryPhotos, setGalleryCover, setGalleryVisibility, uploadGalleryPhotos, isGalleryWriteEnabled } from '../src/pages/admin-preview/galleryMutations.js';
-import { galleryAlbumDraft, GALLERY_FIELDS } from '../src/pages/admin-preview/galleryData.js';
+import { canReadGallery, galleryAlbumDraft, GALLERY_FIELDS, loadGallery, loadGalleryPhotos, requiresGalleryAssignment } from '../src/pages/admin-preview/galleryData.js';
+import { canOpenReviewPage, previewScopes } from '../src/pages/admin-preview/access.js';
 
 const fakeProject = 'https://gallery.example.test';
 const album = { id: '30000000-0000-4000-8000-000000000001', ...galleryAlbumDraft({ title: 'Dream Padel', slug: 'dream-padel' }), event_id: null, organisation_id: null, parent_album_id: null, album_date: null, updated_at: '2026-10-02T09:00:00Z' };
@@ -75,6 +76,57 @@ test('album assignments permit assigned photo actions but not album management',
   assert.equal(mutations(f).length, 0);
   assert.equal((await setGalleryCover({ ...f.options, album, photo: photo('photo-1') })).cover_image_url, photo('photo-1').image_url);
 });
+test('mixed-role staff can enter Gallery in account scope through an exact album assignment', async () => {
+  const grant = { email: 'gallery-operator@example.test', role: 'custom', allowed_tabs: ['gallery'],
+    module_permissions: { gallery: { allowedAlbums: [album.id] } } };
+  const memberships = { clubs: [{ id: 'fixture-club', member_role: 'admin' }], hasDirectClubMembership: true };
+  const permissions = { ...grant, ...memberships };
+  assert.equal(canOpenReviewPage(permissions, 'gallery'), true);
+  const [scope] = previewScopes(permissions, 'gallery');
+  assert.equal(scope.id, 'all');
+  assert.deepEqual(previewScopes(permissions, 'events').map(item => item.id), ['club:fixture-club']);
+  assert.equal(canOpenReviewPage(permissions, 'payments'), false);
+  for (const denied of [memberships, { ...permissions, module_permissions: {} },
+    { ...permissions, module_permissions: { gallery: { allowedAlbums: [album.id, 'invalid-album'] } } }]) {
+    assert.equal(canOpenReviewPage(denied, 'gallery'), false);
+  }
+  const linked = { ...album, event_id: 77, calendar: { event_name: 'Assigned event' }, organisation_id: 'assigned-org',
+    organisations: { name: 'Assigned organisation', slug: 'assigned-organisation' } };
+  const foreignId = '30000000-0000-4000-8000-000000000002';
+  const f = fixture({ grant, changedAlbum: linked });
+  f.rows.albums.push({ ...album, id: foreignId, title: 'Unrelated album' });
+  const { client, session } = f.options;
+  const assignedOnly = requiresGalleryAssignment(permissions);
+  assert.equal(assignedOnly, true);
+  assert.equal(canReadGallery(session, permissions, scope.id), true);
+  assert.equal(canReadGallery(session, permissions, 'club:fixture-club'), false);
+  const current = await loadGallery(client, session, scope.id, undefined, assignedOnly);
+  assert.deepEqual(current.albums, [linked]);
+  assert.deepEqual(current.events, [{ event_name: 'Assigned event', id: 77 }]);
+  assert.deepEqual(current.organisations, [{ name: 'Assigned organisation', slug: 'assigned-organisation', id: 'assigned-org' }]);
+  assert.deepEqual((await loadGalleryPhotos(client, session, scope.id, album.id, undefined, assignedOnly)).map(row => row.id), ['photo-1', 'photo-2']);
+  const photoCalls = f.calls.filter(call => call.table === 'gallery_images').length;
+  await assert.rejects(loadGalleryPhotos(client, session, scope.id, foreignId, undefined, assignedOnly), /do not have access to this album/);
+  assert.equal(f.calls.filter(call => call.table === 'gallery_images').length, photoCalls);
+  assert.equal(f.calls.some(call => ['calendar', 'organisations'].includes(call.table)), false);
+  await assert.rejects(saveGalleryAlbum({ ...f.options, assignedOnly, original: linked, draft: linked }), /assignment/);
+  await assert.rejects(setGalleryCover({ ...f.options, assignedOnly, album: { ...album, id: foreignId }, photo: photo('photo-1') }), /assignment/);
+  assert.equal(mutations(f).length, 0);
+  assert.equal((await setGalleryCover({ ...f.options, assignedOnly, album: linked, photo: photo('photo-1') })).cover_image_url, photo('photo-1').image_url);
+});
+
+test('a mixed-role Gallery session never falls back to global access after its album assignment is removed', async () => {
+  const grant = { email: 'gallery-operator@example.test', role: 'custom', allowed_tabs: ['gallery'],
+    module_permissions: { gallery: { allowedAlbums: [album.id] } } };
+  const f = fixture({ grant });
+  const { client, session, scopeId } = f.options;
+  f.rows.admin_sidebar_permissions[0] = { ...grant, module_permissions: {} };
+  await assert.rejects(loadGallery(client, session, scopeId, undefined, true), /current Gallery album assignment/);
+  await assert.rejects(loadGalleryPhotos(client, session, scopeId, album.id, undefined, true), /current Gallery album assignment/);
+  await assert.rejects(setGalleryCover({ ...f.options, assignedOnly: true, album, photo: photo('photo-1') }), /current Gallery album assignment/);
+  assert.ok(f.calls.every(call => call.table === 'admin_sidebar_permissions'));
+});
+
 test('album updates match all live editable fields and guard their original snapshot', async () => {
   const f = fixture(), draft = { ...galleryAlbumDraft(album), title: 'Updated title' };
   assert.equal((await saveGalleryAlbum({ ...f.options, original: album, draft })).title, draft.title);

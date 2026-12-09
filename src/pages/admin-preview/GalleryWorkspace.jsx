@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import RecordLoading from './RecordLoading';
-import { canReadGallery, loadGallery, loadGalleryPhotos, galleryAlbumDraft, galleryAlbumPayload, gallerySlug, galleryImageUrl, filterGallery, prepareGalleryFiles, permittedAlbumIds } from './galleryData';
+import { canReadGallery, loadGallery, loadGalleryPhotos, galleryAlbumDraft, galleryAlbumPayload, gallerySlug, galleryImageUrl, filterGallery, prepareGalleryFiles, permittedAlbumIds, requiresGalleryAssignment } from './galleryData';
 import './GalleryWorkspace.css';
 import { galleryMutationApi } from './galleryMutations.js';
 
@@ -94,6 +94,7 @@ export default function GalleryWorkspace({
   refreshRevision = 0,
   mutationApi = galleryMutationApi
 }) {
+  const assignedOnly = requiresGalleryAssignment(permissions);
   const allowed = canReadGallery(session, permissions, scopeId),
     context = JSON.stringify([session?.user?.id, permissions, scopeId]);
   const [state, setState] = useState({
@@ -136,7 +137,7 @@ export default function GalleryWorkspace({
     const snapshot=context;
     const albumSnapshot=selected?.id;
     const isCurrent=()=>mounted.current&&currentContext.current===snapshot&&currentClient.current===client&&currentAlbum.current===albumSnapshot;
-    try{await work({client,session,scopeId,isCurrent});}
+    try{await work({client,session,scopeId,isCurrent,assignedOnly});}
     catch(error){if(isCurrent()){setBlocked(true);setSaveError(`${error.message} Reload the gallery to check the outcome before retrying.`);}}
     finally{busyRef.current=false;if(mounted.current)setBusy(false);}
   };
@@ -179,7 +180,7 @@ export default function GalleryWorkspace({
       loading: true,
       context
     });
-    if (allowed) loadGallery(client, session, scopeId, controller.signal).then(data => {
+    if (allowed) loadGallery(client, session, scopeId, controller.signal, assignedOnly).then(data => {
       if (!controller.signal.aborted) setState({
         ...data,
         context
@@ -191,7 +192,7 @@ export default function GalleryWorkspace({
       });
     });
     return () => controller.abort();
-  }, [context, client, reload, allowed]);
+  }, [context, client, reload, allowed, assignedOnly]);
   useEffect(() => () => urls.current.forEach(url => URL.revokeObjectURL(url)), []);
   useEffect(() => {
     if (!changed) return;
@@ -227,7 +228,7 @@ export default function GalleryWorkspace({
       loading: true,
       rows: []
     });
-    loadGalleryPhotos(client, session, scopeId, selected.id, controller.signal).then(rows => {
+    loadGalleryPhotos(client, session, scopeId, selected.id, controller.signal, assignedOnly).then(rows => {
       if (!controller.signal.aborted) setPhotos({
         id: selected.id,
         rows
@@ -240,7 +241,7 @@ export default function GalleryWorkspace({
       });
     });
     return () => controller.abort();
-  }, [selected?.id, context, client]);
+  }, [selected?.id, context, client, assignedOnly]);
   const withAlbumLinks = row => ({
     ...row,
     calendar: state.events.find(event => String(event.id) === String(row.event_id)),

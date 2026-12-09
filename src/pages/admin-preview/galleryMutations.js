@@ -15,7 +15,7 @@ function gate({ client, isCurrent = () => true }) {
 async function access(options, albumId, albumManagement = false) {
   gate(options);
   const { client, session } = options;
-  const grant = await verifyGalleryAccess(client, session, options.scopeId ?? 'all');
+  const grant = await verifyGalleryAccess(client, session, options.scopeId ?? 'all', undefined, options.assignedOnly);
   const { data: active, error: activeError } = await client.rpc('account_is_active');
   const { data: actor, error: actorError } = await client.auth.getUser();
   gate(options);

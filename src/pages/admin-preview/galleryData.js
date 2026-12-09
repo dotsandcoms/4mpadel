@@ -1,36 +1,63 @@
 import { readAll } from './playersData.js';
 import { verifyPublishingAccess } from './publishingAccess.js';
 import { SUPER_ADMIN_EMAILS } from '../../utils/adminIdentity.js';
+import { hasTenantMembership } from '../../../supabase/functions/_shared/admin-finance-access.mjs';
 export const GALLERY_FIELDS = ['title', 'description', 'is_active', 'cover_image_url', 'event_id', 'organisation_id', 'youtube_playlist_url', 'slug', 'photographer_name', 'photographer_instagram', 'album_date', 'is_featured', 'parent_album_id'];
 export function canReadGallery(session, permissions, scopeId) {
-  return !!session?.user?.id && scopeId === 'all' && (SUPER_ADMIN_EMAILS.includes(String(session.user.email || '').trim().toLowerCase()) || permissions?.role === 'super_admin' || permissions?.allowed_tabs?.includes('gallery') || !!permissions?.module_permissions?.gallery?.allowedAlbums?.length);
+  if (!session?.user?.id || scopeId !== 'all') return false;
+  if (requiresGalleryAssignment(permissions)) return verifiedGalleryAlbumIds(permissions).length > 0;
+  return SUPER_ADMIN_EMAILS.includes(String(session.user.email || '').trim().toLowerCase()) || permissions?.role === 'super_admin'
+    || permissions?.allowed_tabs?.includes('gallery') || !!permissions?.module_permissions?.gallery?.allowedAlbums?.length;
+}
+export const requiresGalleryAssignment = permissions => permissions?.role !== 'super_admin' && hasTenantMembership(permissions);
+export function verifiedGalleryAlbumIds(permissions) {
+  const ids = permittedAlbumIds(permissions);
+  return ids?.every(id => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) ? ids : [];
 }
 export function permittedAlbumIds(permissions) {
   const ids = permissions?.module_permissions?.gallery?.allowedAlbums;
   return permissions?.role !== 'super_admin' && Array.isArray(ids) && ids.length ? ids : null;
 }
-export const verifyGalleryAccess = (client, session, scopeId, signal) => verifyPublishingAccess(client, scopeId, session?.user?.id, 'gallery', signal);
-export async function loadGallery(client, session, scopeId, signal) {
-  const grant = await verifyGalleryAccess(client, session, scopeId, signal),
+export async function verifyGalleryAccess(client, session, scopeId, signal, assignedOnly = false) {
+  const grant = await verifyPublishingAccess(client, scopeId, session?.user?.id, 'gallery', signal);
+  if (assignedOnly && !verifiedGalleryAlbumIds(grant).length) throw new Error('A current Gallery album assignment is required.');
+  return grant;
+}
+function linkedAlbumRecords(albums, idField, relationship) {
+  const records = new Map();
+  for (const album of albums) {
+    if (album[idField] != null && album[relationship]) records.set(album[idField], { ...album[relationship], id: album[idField] });
+  }
+  return [...records.values()];
+}
+export async function loadGallery(client, session, scopeId, signal, assignedOnly = false) {
+  const grant = await verifyGalleryAccess(client, session, scopeId, signal, assignedOnly),
     ids = permittedAlbumIds(grant);
-  const albums = await readAll(() => {
+  const rows = await readAll(() => {
     let q = client.from('albums').select('*,calendar(event_name),organisations(name,slug)').order('created_at', {
       ascending: false
     }).order('id');
     return ids ? q.in('id', ids) : q;
   }, signal);
+  const albums = rows.filter(album => !ids || ids.some(id => String(id) === String(album.id)));
+  if (assignedOnly) return {
+    albums,
+    events: linkedAlbumRecords(albums, 'event_id', 'calendar'),
+    organisations: linkedAlbumRecords(albums, 'organisation_id', 'organisations'),
+    grant,
+  };
   const [events, organisations] = await Promise.all([readAll(() => client.from('calendar').select('id,event_name,start_date').order('start_date', {
     ascending: false
   }).order('id'), signal), readAll(() => client.from('organisations').select('id,name,slug,status').eq('status', 'approved').order('name').order('id'), signal)]);
   return {
-    albums: albums.filter(album => !ids || ids.some(id => String(id) === String(album.id))),
+    albums,
     events,
     organisations,
     grant
   };
 }
-export async function loadGalleryPhotos(client, session, scopeId, albumId, signal) {
-  const grant = await verifyGalleryAccess(client, session, scopeId, signal),
+export async function loadGalleryPhotos(client, session, scopeId, albumId, signal, assignedOnly = false) {
+  const grant = await verifyGalleryAccess(client, session, scopeId, signal, assignedOnly),
     ids = permittedAlbumIds(grant);
   if (ids && !ids.some(id => String(id) === String(albumId))) throw new Error('You do not have access to this album.');
   return readAll(() => client.from('gallery_images').select('*').eq('album_id', albumId).order('sort_order', {

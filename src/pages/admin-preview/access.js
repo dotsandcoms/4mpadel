@@ -2,6 +2,7 @@ import { hasExplicitPlatformPaystackGrant, hasTenantMembership } from '../../../
 
 import { resolveEventWorkspace, scopeCalendarQuery } from '../../utils/adminCalendarScope.js';
 import { standaloneFinanceEventGrant } from './financeGrantScope.js';
+import { verifiedGalleryAlbumIds } from './galleryData.js';
 
 export const reviewPages = [
   'home', 'events', 'registrations', 'calendar', 'messaging', 'help', 'federations', 'organisations',
@@ -59,7 +60,10 @@ export function canOpenReviewPage(permissions, page) {
     return organisationAdmin || tabs.includes('event-mgmt') || assigned
       || (page === 'messaging' && permissions.messagingEventAccess === true);
   }
-  if (page === 'gallery') return !tenant && (tabs.includes('gallery') || permissions.module_permissions?.gallery?.allowedAlbums?.length > 0);
+  if (page === 'gallery') {
+    return tenant ? verifiedGalleryAlbumIds(permissions).length > 0
+      : tabs.includes('gallery') || permissions.module_permissions?.gallery?.allowedAlbums?.length > 0;
+  }
   return !tenant && tabs.includes(moduleTabs[page] || page);
 }
 
