@@ -1,0 +1,45 @@
+import { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { BrowserRouter, useLocation } from 'react-router-dom';
+import { Toaster } from 'sonner';
+import { supabase } from './supabaseClient';
+import NativeTournamentDraw from './pages/NativeTournamentDraw';
+import { isExactPublicRehearsalEvent, paidRehearsalPaths, publicRehearsalEventFields } from './utils/publicRehearsalEvent.js';
+import './tournament-rehearsal.css';
+
+const fixture = typeof __TOURNAMENT_REHEARSAL__ === 'undefined' ? null : __TOURNAMENT_REHEARSAL__;
+const fixturePaths = fixture ? paidRehearsalPaths(fixture) : [];
+
+function RehearsalStatus({ loading = false }) {
+    return <main className="pt-page"><div className="pt-shell">
+        <p className="pt-eyebrow">Fictional staging rehearsal</p>
+        {loading ? <p role="status">Checking the tournament…</p> : <h1>Tournament rehearsal unavailable</h1>}
+    </div></main>;
+}
+
+function PublicRehearsalDraw() {
+    const [record, setRecord] = useState({ loading: true });
+    useEffect(() => {
+        const controller = new AbortController();
+        async function load() {
+            try {
+                const { data, error } = await supabase.from('calendar').select(publicRehearsalEventFields)
+                    .eq('id', fixture.eventId).eq('slug', fixture.slug).abortSignal(controller.signal).maybeSingle();
+                if (!controller.signal.aborted) setRecord({ event: !error && isExactPublicRehearsalEvent(data, fixture) ? data : null });
+            } catch {
+                if (!controller.signal.aborted) setRecord({ event: null });
+            }
+        }
+        load();
+        return () => controller.abort();
+    }, []);
+    return record.event ? <NativeTournamentDraw event={{ ...record.event, venue_name: record.event.venue }} rehearsal />
+        : <RehearsalStatus loading={record.loading} />;
+}
+
+function TournamentRehearsal() {
+    const { pathname } = useLocation();
+    return fixturePaths.includes(pathname) ? <PublicRehearsalDraw /> : <RehearsalStatus />;
+}
+
+createRoot(document.getElementById('root')).render(<BrowserRouter><TournamentRehearsal /><Toaster /></BrowserRouter>);
