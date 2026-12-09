@@ -1,6 +1,6 @@
 # Compiled paid Staging checkout
 
-The internal rehearsal compilation uses the exact Supabase URL, its public client key, and the fictional event ID returned by the paid fixture setup. The native app derives test checkout mode from these compiled inputs. An authenticated Staging payer still uses the event access code. The Staging-only Edge handlers independently verify the project, player, checkout receipt, and Paystack test key.
+The internal rehearsal compilation uses the exact Supabase URL, its public client key, and the fictional event ID returned by the paid fixture setup. The native app derives test checkout mode from these compiled inputs. A configured rehearsal stops at startup if the URL or event ID is invalid. An authenticated Staging payer still uses the event access code. The Staging-only Edge handlers independently verify the project, player, checkout receipt, and Paystack test key.
 
 Use an isolated local build environment. Keep these values out of the existing EAS preview and production environments.
 

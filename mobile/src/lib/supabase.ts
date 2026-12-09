@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 import './polyfill-webcrypto';
+import { isPaidStagingCheckoutBinding } from './paid-staging-checkout-config';
 import { protectDataApi } from './protected-data-api';
 
 /**
@@ -31,6 +32,10 @@ import { protectDataApi } from './protected-data-api';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 const supabaseKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
+const paidStagingEventId = process.env.EXPO_PUBLIC_PAID_STAGING_EVENT_ID;
+if (paidStagingEventId && !isPaidStagingCheckoutBinding(supabaseUrl, paidStagingEventId)) {
+  throw new Error('Paid checkout rehearsal requires the exact 4M Staging URL and a fictional tournament ID.');
+}
 
 if (!supabaseUrl || !supabaseKey) {
   console.error(

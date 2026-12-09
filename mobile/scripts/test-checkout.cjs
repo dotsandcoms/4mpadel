@@ -496,6 +496,10 @@ test('linking two already-paid entries uses the team RPC without starting checko
 });
 
 // Run the app's actual checkout transport with compiled-like public values.
+const checkoutBinding = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/paid-staging-checkout-config.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: checkoutBinding });
 const checkoutTransport = ts.transpileModule(fs.readFileSync('src/lib/event-checkout.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -515,7 +519,11 @@ function nativeCheckout({ backend = liveCheckoutUrl, boundEvent, dev = false } =
     },
   };
   vm.runInNewContext(checkoutTransport, {
-    exports, require: name => { assert.equal(name, './supabase'); return { supabase: client }; },
+    exports, require: name => {
+      if (name === './paid-staging-checkout-config') return checkoutBinding;
+      assert.equal(name, './supabase');
+      return { supabase: client };
+    },
     __DEV__: dev, AbortController, setTimeout, clearTimeout,
     process: { env: { EXPO_PUBLIC_SUPABASE_URL: backend, EXPO_PUBLIC_PAID_STAGING_EVENT_ID: boundEvent } },
   });

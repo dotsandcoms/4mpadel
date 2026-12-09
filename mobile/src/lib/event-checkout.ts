@@ -1,12 +1,11 @@
 import { supabase } from './supabase';
+import { isPaidStagingCheckoutBinding } from './paid-staging-checkout-config';
 
-const stagingUrl = 'https://cefmzkwabdqqoagxhekc.supabase.co';
 const checkoutUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const rehearsalEventId = process.env.EXPO_PUBLIC_PAID_STAGING_EVENT_ID;
 
 export function isPaidStagingCheckoutEvent(eventId: number): boolean {
-  return checkoutUrl === stagingUrl && Number.isSafeInteger(eventId)
-    && eventId >= 800_000_000 && eventId < 1_100_000_000 && rehearsalEventId === String(eventId);
+  return rehearsalEventId === String(eventId) && isPaidStagingCheckoutBinding(checkoutUrl, rehearsalEventId);
 }
 
 function checkoutUsesTestMode(eventId: number): boolean {
