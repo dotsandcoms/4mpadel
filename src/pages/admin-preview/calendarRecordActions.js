@@ -3,6 +3,10 @@ import { eventPhase } from './calendarData.js';
 
 export const calendarRankedinId = event => extractRankedinId(event.rankedin_id) || extractRankedinId(event.rankedin_url);
 
+export function canShowCalendarEvent(event) {
+  return event.event_status !== 'cancelled' && (event.sanction_status == null || event.sanction_status === 'approved');
+}
+
 export async function verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent }) {
   if (scopeId !== 'all' || !expectedUserId || !isCurrent()) {
     throw new Error('This action requires a verified all-workspaces administrator.');
@@ -19,7 +23,7 @@ async function verifyCalendarRecord({ client, event, expectedUserId, scopeId, is
   if (!Number.isSafeInteger(Number(event.id)) || Number(event.id) <= 0) throw new Error('Choose a saved calendar event.');
   await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
   const { data: fresh, error: readError } = await client.from('calendar')
-    .select('id,event_name,slug,is_visible,finance_managed,is_weekly,series_id,rankedin_id,rankedin_url,start_date,end_date,event_status')
+    .select('id,event_name,slug,is_visible,finance_managed,is_weekly,series_id,rankedin_id,rankedin_url,start_date,end_date,event_status,sanction_status')
     .eq('id', event.id).single();
   if (readError || !fresh || fresh.slug !== event.slug || fresh.event_name !== event.event_name || !isCurrent()) {
     throw new Error('This event changed. Reopen it before continuing.');
@@ -68,8 +72,16 @@ export async function saveCalendarRecordAction({ client, event, action, gateway,
   }
   const value = column === 'is_visible' ? fresh.is_visible === false : fresh.finance_managed !== true;
   if (action === 'visibility' && fresh.is_weekly && fresh.series_id) throw new Error('Review the weekly series before changing its visibility.');
+  if (action === 'visibility' && value && !canShowCalendarEvent(fresh)) {
+    throw new Error('Review the event’s approval status before showing it on the website.');
+  }
   query = tab.update({ [column]: value }).eq('id', event.id);
   query = fresh[column] == null ? query.is(column, null) : query.eq(column, fresh[column]);
+  if (action === 'visibility' && value) {
+    for (const field of ['sanction_status', 'event_status']) {
+      query = fresh[field] == null ? query.is(field, null) : query.eq(field, fresh[field]);
+    }
+  }
   onAttempt();
   const { data, error } = await query.select('id');
   if (error || !data?.some(row => String(row.id) === String(event.id))) throw error || new Error('Could not verify the event change.');

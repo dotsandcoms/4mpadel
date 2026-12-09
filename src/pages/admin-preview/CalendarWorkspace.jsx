@@ -21,7 +21,8 @@ import { isLinkedWeeklyEvent } from '../../utils/calendarWeeklySeries.js';
 import { canDuplicateCalendarEvent } from './calendarDuplicate.js';
 import CalendarRecordAction from './CalendarRecordAction';
 import CalendarRankedinBulkDialog from './CalendarRankedinBulkDialog';
-import { calendarRankedinId } from './calendarRecordActions.js';
+import { calendarRankedinId, canShowCalendarEvent } from './calendarRecordActions.js';
+import { organisationReviewPath } from '../../utils/organisationPortal.js';
 import { calendarEditMode } from './calendarEditing';
 import { canOpenPreviewEventRecord } from './access.js';
 import CalendarImportedDetailsDialog from './CalendarImportedDetailsDialog.jsx';
@@ -124,6 +125,12 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
   }, [client, event.id, retry]);
   const url = publicEventUrl(event);
   const phase = eventPhase(event);
+  const pendingApproval = event.sanction_status === 'pending' && event.event_status !== 'cancelled';
+  const canReviewApproval = canManageRecords && pendingApproval && Boolean(event.organisation_id);
+  const canShowEvent = canShowCalendarEvent(event);
+  const websiteVisible = canShowEvent && event.is_visible !== false;
+  const websiteStatus = pendingApproval ? 'Pending approval'
+    : event.sanction_status === 'rejected' ? 'Declined' : websiteVisible ? 'Visible' : 'Hidden';
   const activeRankedinId = calendarRankedinId(event);
   const canReviewHandover = canManageRecords && canReviewCompetitionHandover(event);
   const canCompareRoster = canManageRecords && canReviewRankedinRoster(event);
@@ -141,7 +148,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
     <div className="cw-record-heading"><EventImage event={event} large /><div><h3>{event.event_name || 'Unnamed event'}</h3><p>{dateLabel(event.start_date)}{event.end_date && event.end_date !== event.start_date ? ` – ${dateLabel(event.end_date)}` : ''}</p><dl className="cw-record-statuses">
       <div><dt>Event tier</dt><dd><Tag tone={tierTone(event.sapa_status)}>{event.sapa_status || 'Untiered'}</Tag></dd></div>
       <div><dt>Event status</dt><dd><Tag tone={phaseTone(phase)}>{phase}</Tag></dd></div>
-      <div><dt>Website visibility</dt><dd><Tag tone={event.is_visible === false ? 'neutral' : 'positive'}>{event.is_visible === false ? 'Hidden' : 'Visible'}</Tag></dd></div>
+      <div><dt>Website visibility</dt><dd><Tag tone={pendingApproval ? 'warning' : websiteVisible ? 'positive' : 'neutral'}>{websiteStatus}</Tag></dd></div>
       {event._demo && <div><dt>Preview</dt><dd><Tag tone="warning">Demo changes</Tag></dd></div>}
     </dl></div></div>
     <nav className="pp-tabs cw-record-tabs" aria-label="Calendar event sections">{['Overview', 'Registration', 'Divisions', 'Publishing', 'Source'].map(t => <button key={t} aria-current={t === tab ? 'page' : undefined} onClick={() => setTab(t)}>{t}</button>)}</nav>
@@ -149,7 +156,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
       {tab === 'Overview' && <><Facts entries={['city', 'venue', 'address', 'start_time', 'end_time', 'event_dates', 'organiser_name', 'organiser_email', 'organiser_phone', 'organiser_website'].map(k => [label(k), event[k]])} /><h3>Event description</h3><div className="cw-description" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(textValue(event.description), { ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'ul', 'ol', 'li', 'h3', 'h4'], ALLOWED_ATTR: [] }) }} /><h3>Setup checks</h3><p>Checks highlight missing fields, not a guarantee of readiness.</p>{setupGaps(event).length ? <ul>{setupGaps(event).map(g => <li key={g}>{g}</li>)}</ul> : <p>No missing fields found in these checks.</p>}</>}
       {tab === 'Registration' && <><p>Times shown in South African time. A missing setting is not assumed to mean registrations are open.</p><Facts entries={['registration_opens_at', 'registration_closes_at', 'early_bird_ends_at'].map(k => [label(k), timestamp(event[k])])} /><Facts entries={['entry_fee', 'early_bird_fee'].map(k => [label(k), moneyLabel(event[k])])} /><Facts entries={['category_fees', 'entry_fee_notes', 'allow_payments', 'finance_managed', 'payment_method', 'allow_temporary_license', 'license_required_default', 'partner_requirement', 'max_teams_capacity', 'registered_players'].map(k => [label(k), event[k]])} /><p>Registered players is the calendar’s stored value, not a reconciled Event Manager entry count.</p></>}
       {tab === 'Divisions' && <>{error ? <p role="alert">{error} <button className="ap-text-button" onClick={() => { setError(''); setRetry(v => v + 1); }}>Retry</button></p> : divisions === null ? <p role="status">Loading divisions…</p> : divisions.length ? divisions.map(d => <details className="cw-division cw-division--priced" key={d.id}><summary><strong>{d.name || d.division_name || d.category || 'Division'}</strong><span className="cw-division-fee"><small>Entry fee</small><b>{moneyLabel(d.entry_fee)}</b></span><ChevronRight size={16} aria-hidden="true" /></summary><Facts entries={Object.entries(d).filter(([k]) => !['id', 'event_id'].includes(k)).map(([k, v]) => [label(k), v])} /></details>) : <p>No division records returned. Legacy category fees may still be recorded under Registration.</p>}</>}
-      {tab === 'Publishing' && <><Facts entries={flags.map(([k, name]) => [name, k === 'is_visible' ? event[k] !== false : event[k]])} /><Facts entries={['slug', 'tournament_tag', 'points', 'federation_id', 'federation_sanction_status', 'live_youtube_url', 'youtube_playlist_url', 'live_players', 'next_match', 'poster_document_url', 'organiser_kit_url', 'media_gallery_urls'].map(k => [label(k), event[k]])} /><EventPoster key={event.poster_image_url || 'no-poster'} src={event.poster_image_url} /><SponsorLogos logos={event.sponsor_logos} />{canReviewWeekly ? <button className="ap-secondary" onClick={() => onAction('weekly-series', event)}>Review weekly series</button> : editMode && <button className="ap-secondary" onClick={() => onAction('edit', event, 'Publishing')}>{editMode?.startsWith('live') ? 'Edit publishing settings' : 'Preview publishing changes'}</button>}</>}
+      {tab === 'Publishing' && <><Facts entries={flags.map(([k, name]) => [k === 'is_visible' ? 'Website status' : name, k === 'is_visible' ? websiteStatus : event[k]])} /><Facts entries={['slug', 'tournament_tag', 'points', 'federation_id', 'federation_sanction_status', 'live_youtube_url', 'youtube_playlist_url', 'live_players', 'next_match', 'poster_document_url', 'organiser_kit_url', 'media_gallery_urls'].map(k => [label(k), event[k]])} /><EventPoster key={event.poster_image_url || 'no-poster'} src={event.poster_image_url} /><SponsorLogos logos={event.sponsor_logos} />{canReviewWeekly ? <button className="ap-secondary" onClick={() => onAction('weekly-series', event)}>Review weekly series</button> : editMode && <button className="ap-secondary" onClick={() => onAction('edit', event, 'Publishing')}>{editMode?.startsWith('live') ? 'Edit publishing settings' : 'Preview publishing changes'}</button>}</>}
       {tab === 'Source' && <>
         <Facts entries={[["Source", activeRankedinId ? 'RankedIn linked' : event.is_manual ? '4M' : 'Manual'], ['Calendar ID', event.id], ['RankedIn ID', event.rankedin_id], ['RankedIn URL', event.rankedin_url], ['Organisation', event._organisation?.name || event.organisation_id], ['Created by', event._audit?.creator_name || event._audit?.creator_email], ['Created at', event._audit?.created_at], ['Quick event', event.is_quick_event], ['Weekly series', event.series_id]]} />
         {canReadHandoverHistory && <CalendarCompetitionHistory client={client} event={event} session={session} scopeId={scopeId}
@@ -172,7 +179,9 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
       {notice && <p role="status" className="pp-notice">{notice}</p>}
     </div>
     <footer className="cw-record-footer"><div className="cw-record-action-row">{eventManagerHref && <Link className="ap-primary" to={eventManagerHref}>Event Manager <ArrowRight size={15} /></Link>}{url && <a href={url} className="ap-secondary" target="_blank" rel="noreferrer">Public event <ExternalLink size={15} /></a>}<div className="cw-more-actions" ref={actionsRef}><button className="ap-secondary" aria-expanded={actionsOpen} aria-controls="cw-event-actions" onClick={() => setActionsOpen(v => !v)}>More actions <ChevronRight size={15} style={{ transform: actionsOpen ? 'rotate(-90deg)' : 'rotate(90deg)' }} /></button>{actionsOpen && <div className="cw-action-menu" id="cw-event-actions">{url && <button onClick={() => { setActionsOpen(false); copy(); }}>Copy public link</button>}{canReviewWeekly ? <button onClick={() => onAction('weekly-series', event)}>Review weekly series</button> : editMode && <button onClick={() => onAction('edit', event)}>{editLabel}</button>}{canDuplicateCalendarEvent(event, canManageRecords) && <button onClick={() => onAction('duplicate', event)}>Duplicate event</button>}{canManageRecords && <>
-    {!weekly && <button onClick={() => onAction('visibility', event)}>{event.is_visible === false ? 'Show on website' : 'Hide from website'}</button>}
+    {canReviewApproval && <a className="ap-secondary" href={organisationReviewPath(event.id)}>Review event approval</a>}
+    {!weekly && (event.is_visible !== false || canShowEvent) &&
+      <button onClick={() => onAction('visibility', event)}>{event.is_visible === false ? 'Show on website' : 'Hide from website'}</button>}
     <button onClick={() => onAction('finance', event)}>{event.finance_managed ? 'Remove from Event Manager' : 'Add to Event Manager'}</button>
     <button className="cw-action-delete" onClick={() => onAction('delete', event)}>Delete event</button>
   </>}</div>}</div></div></footer>

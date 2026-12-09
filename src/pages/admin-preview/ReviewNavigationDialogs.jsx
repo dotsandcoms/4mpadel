@@ -34,19 +34,29 @@ export function CreateEventMenu({ onClose, onSelect }) {
   </ReviewDialog>;
 }
 
-export function ReviewNotifications({ onClose, canOpen, go }) {
-  const { notifications, loading } = useAdminFeedNotifications();
-  const destinations = { payment: 'payments', player: 'players', event: 'calendar' };
+const notificationDestinations = { payment: 'payments', player: 'players', event: 'calendar', event_approval: 'organisations' };
+
+export function ReviewNotifications({ adminAccountId, onClose, canOpen, go }) {
+  const { notifications, loading } = useAdminFeedNotifications(adminAccountId);
+  const visible = notifications.filter(item => {
+    const destination = notificationDestinations[item.type];
+    return typeof destination === 'string' && canOpen(destination);
+  });
   return <ReviewDialog title="Notifications" onClose={onClose}>
-    {loading ? <p role="status">Loading notifications…</p> : !notifications.length ? <p>No recent notifications.</p> :
+    {loading ? <p role="status">Loading notifications…</p> : !visible.length ? <p>No recent notifications.</p> :
       <div className="ap-export-options">
-        {notifications.map(item => <div key={item.id}>
-          <p><strong>{item.title}</strong><br />{item.subtitle} · {item.timeAgo}</p>
-          {canOpen(destinations[item.type]) && <button className="ap-secondary" type="button" onClick={() => {
-            go(destinations[item.type]);
-            onClose();
-          }}>Open {item.type === 'payment' ? 'payments' : item.type === 'player' ? 'players' : 'calendar'}</button>}
-        </div>)}
+        {visible.map(item => {
+          const destination = notificationDestinations[item.type];
+          return <div key={item.id}>
+            <p><strong>{item.title}</strong><br />{item.subtitle} · {item.timeAgo}</p>
+            {item.type === 'event_approval'
+              ? <a className="ap-secondary" href={item.link}>Review event approval</a>
+              : <button className="ap-secondary" type="button" onClick={() => {
+                go(destination);
+                onClose();
+              }}>Open {destination}</button>}
+          </div>;
+        })}
       </div>}
   </ReviewDialog>;
 }

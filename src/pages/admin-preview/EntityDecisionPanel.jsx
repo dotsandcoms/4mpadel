@@ -98,7 +98,9 @@ export default function EntityDecisionPanel({ kind, client, session, scopeId, en
     {status.busy && !review && <p role="status">Checking review access…</p>}
     {review ? <section className="of-notice" aria-label="Decision review"><h3>{review.name}</h3>
       {review.action === 'application' && <p>Approve the organisation for public listing and grant the applicant owner access.</p>}
-      {review.action === 'sanction' && <p>Approval publishes the sanctioned event.</p>}
+      {review.action === 'sanction' && <p role={review.approvalBlock ? 'status' : undefined}>
+        {review.approvalBlock || 'Approval publishes the sanctioned event.'}
+      </p>}
       {review.action === 'amendment' && <><p>Review the proposed field changes. The current event stays live during review.</p>
         {review.approvalBlock && <p role="status">{review.approvalBlock}</p>}
         <AmendmentChanges fields={review.plan?.fields ?? Object.fromEntries(Object.entries(review.patch || {})

@@ -1576,7 +1576,8 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
         </Motion.div>
       </main>
     </div>
-    {shellDialog === 'notifications' && permissions?.role === 'super_admin' && <ReviewNotifications canOpen={canOpen} go={go} onClose={() => setShellDialog(null)} />}
+    {shellDialog === 'notifications' && permissions?.role === 'super_admin' && session?.user?.id && <ReviewNotifications
+      key={session.user.id} adminAccountId={session.user.id} canOpen={canOpen} go={go} onClose={() => setShellDialog(null)} />}
     {shellDialog === 'create' && canCreateEvents && <CreateEventMenu onClose={() => setShellDialog(null)} onSelect={create => { setShellDialog(null); go('calendar', { create }); }} />}
     <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} events={data.events} registrations={data.registrations} workspaces={workspaces} go={go} loadEventShortcuts={page === 'events' && !localFixture} />
   </div>;

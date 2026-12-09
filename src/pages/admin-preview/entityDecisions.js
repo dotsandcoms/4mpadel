@@ -3,6 +3,7 @@ import { entityEqual, verifyEntityAccess } from './organisationFederationData.js
 
 const organisationFields = 'id,name,status,contact_email,created_by,federation_id';
 const eventFields = 'id,event_name,organisation_id,federation_id,sanction_status,federation_sanction_status,pending_changes_status,pending_changes_submitted_at,pending_changes_notes,is_visible';
+const sanctionFields = `${eventFields},event_status,cancelled_at`;
 const amendmentFields = [
   'event_name','slug','organiser_name','organiser_logo_url','organiser_badge_text','city','venue','venues','address',
   'start_date','end_date','start_time','end_time','sapa_status','tournament_tag','description','points','points_breakdown',
@@ -24,6 +25,14 @@ const reserved = [
 const reservedProjection = reserved.filter(key => key !== 'is_featured');
 const normal = value => String(value??'').trim().toLowerCase();
 const same = (a,b) => String(a??'') === String(b??'');
+const sanctionCancelled = event => event.event_status === 'cancelled' || event.cancelled_at != null;
+
+function platformSanctionBlock(federationStatus) {
+  if (federationStatus == null || ['not_requested', 'approved'].includes(federationStatus)) return undefined;
+  return federationStatus === 'rejected'
+    ? 'The federation declined this sanction request.'
+    : 'The federation must approve this sanction request before it can be published.';
+}
 const ensureCurrent = context => {
   if (context.signal?.aborted || context.isCurrent?.() === false) throw new Error('The workspace changed. Reopen this review.');
 };
@@ -54,7 +63,9 @@ export async function loadEntityDecisionTargets(client, kind, entity, context) {
   const ownerField = federation ? 'federation_id' : 'organisation_id';
   const sanctionField = federation ? 'federation_sanction_status' : 'sanction_status';
   const [sanctions, direct, hosted] = await Promise.all([
-    readAll(() => client.from('calendar').select(eventFields).eq(ownerField,entity.id).eq(sanctionField,'pending').order('id'),context.signal),
+    readAll(() => client.from('calendar').select(sanctionFields)
+      .eq(ownerField,entity.id).eq(sanctionField,'pending').is('cancelled_at',null)
+      .or('event_status.is.null,event_status.neq.cancelled').order('id'),context.signal),
     readAll(() => client.from('calendar').select(eventFields).eq(ownerField,entity.id).eq('pending_changes_status','pending').order('id'),context.signal),
     federation && linkedIds.length ? readAll(() => client.from('calendar').select(eventFields).in('organisation_id',linkedIds).is('federation_id',null)
       .eq('pending_changes_status','pending').order('id'),context.signal) : [],
@@ -102,13 +113,17 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
     : { field:federation?'federation_id':'organisation_id', value:entity.id };
   const decisionField = action === 'amendment' ? 'pending_changes_status'
     : federation ? 'federation_sanction_status' : 'sanction_status';
-  const fields = action === 'amendment' ? [...new Set([ ...eventFields.split(','), 'pending_changes', ...amendmentFields, ...reservedProjection])].join(',') : eventFields;
+  const fields = action === 'amendment' ? [...new Set([ ...eventFields.split(','), 'pending_changes', ...amendmentFields, ...reservedProjection])].join(',') : sanctionFields;
   let query = applyScope(client.from('calendar').select(fields).eq('id',target.id),scope);
   if (viaHost) query = query.is('federation_id',null);
   const {data,error} = await query.maybeSingle();
   ensureCurrent(context);
   if (error || !data || data[decisionField] !== 'pending') throw new Error('This event review is no longer pending.');
-  if (action !== 'amendment') return {action,name:data.event_name,row:data,scope,viaHost,decisionField};
+  if (action === 'sanction') {
+    if (sanctionCancelled(data)) throw new Error('This event was cancelled.');
+    return {action,name:data.event_name,row:data,scope,viaHost,decisionField,
+      approvalBlock: federation ? undefined : platformSanctionBlock(data.federation_sanction_status)};
+  }
 
   const draft = data.pending_changes;
   const payload = draft && typeof draft === 'object' && !Array.isArray(draft) ? draft.payload ?? draft : null;
@@ -170,7 +185,8 @@ export async function saveEntityDecision(client,kind,entity,review,outcome,notes
   } else if (action === 'sanction') {
     patch = {sanction_status:status,...(federation ? {federation_sanction_status:status} : {}),
       ...(approved ? {is_visible:true} : {rejection_notes:normalizedNotes,...(!federation?{is_visible:false}:{})})};
-    predicates = [...new Set([...predicates,'sanction_status','is_visible'])];
+    predicates = [...new Set([...predicates, 'sanction_status', 'federation_id', 'federation_sanction_status',
+      'event_status', 'cancelled_at', 'is_visible'])];
   } else {
     patch = approved ? {...fresh.patch,pending_changes:null,pending_changes_status:null,pending_changes_notes:null,pending_changes_submitted_at:null}
       : {pending_changes_status:'rejected',pending_changes_notes:normalizedNotes};
