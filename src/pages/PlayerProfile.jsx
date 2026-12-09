@@ -29,6 +29,7 @@ import {
     SCHEDULE_CHANGED_EVENT,
 } from '../utils/playerSchedule';
 import { resolveScheduleEntryCta, navigateToEntryCta } from '../utils/eventCta';
+import { buildProfileTournaments, showPlayerTournaments } from '../utils/profileTournamentSources';
 import { getEventStatusColors, getContrastTextForAccent } from '../utils/eventStatus';
 
 const REFUND_REASON_LABELS = {
@@ -214,7 +215,8 @@ const PlayerProfile = () => {
     const [matchViewTab, setMatchViewTab] = useState('upcoming'); // 'upcoming' | 'past'
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
-    const { getPlayerEventsAsync, getPlayerMatches, loading: loadingEvents } = useRankedin();
+    const [loadingEvents, setLoadingEvents] = useState(true);
+    const { getPlayerEventsAsync, getPlayerMatches } = useRankedin();
     const { pendingPayments } = usePendingPayments(player?.email);
     const { clubs } = useClubs();
     const pendingPaymentEvents = upcomingEvents.filter(event => pendingPayments?.some(p => p.id === event.db_id));
@@ -847,263 +849,51 @@ const PlayerProfile = () => {
 
 
     useEffect(() => {
-        if (player) {
-            const fetchEvents = async () => {
-                const events = (player.rankedin_id ? await getPlayerEventsAsync(player.rankedin_id) : []) || [];
-
-                // Fetch local registrations (exclude withdrawn)
-                const { data: localRegs } = await supabase
-                    .from('event_registrations')
-                    .select('*, calendar(*)')
-                    .or(`email.ilike.${player.email},partner_email.ilike.${player.email}`)
-                    .neq('status', 'withdrawn');
-
-                const activeManualEventIds = new Set(
-                    (localRegs || []).map((r) => r.event_id || r.calendar?.id).filter(Boolean),
-                );
-
-                let scheduleRows = [];
-                try {
-                    scheduleRows = await fetchScheduledEventsWithCalendar(player.email);
-                } catch (err) {
-                    console.warn('Profile schedule fetch failed:', err);
-                }
-                const scheduledEventIds = new Set(
-                    (scheduleRows || []).map((row) => row.event_id || row.calendar?.id).filter(Boolean),
-                );
-
-                if (localRegs) {
-                    localRegs.forEach(reg => {
-                        const cal = reg.calendar;
-                        if (!cal) return;
-                        // Avoid duplicates if already fetched from Rankedin
-                        const rankedinMatch = cal.rankedin_url ? cal.rankedin_url.match(/\/tournament\/(\d+)/) : null;
-                        const rId = rankedinMatch ? rankedinMatch[1] : null;
-                        const isDuplicate = events.some(e => e.id?.toString() === rId);
-                        
-                        if (!isDuplicate && !events.some(e => e.db_id === cal.id || e.id === `local_${cal.id}`)) {
-                            const isRegistrant = reg.email?.toLowerCase() === player.email?.toLowerCase();
-                            const userPaymentStatus = isRegistrant ? reg.payment_status : reg.partner_payment_status;
-                            events.push({
-                                id: `local_${cal.id}`,
-                                db_id: cal.id,
-                                start_date: cal.start_date,
-                                end_date: cal.end_date,
-                                name: cal.event_name,
-                                state: 1, // Default to upcoming
-                                payment_status: userPaymentStatus,
-                                isRegistered: true,
-                            });
-                        }
-                    });
-                }
-
-                // Curated My Schedule events (Calendar +)
-                (scheduleRows || []).forEach((row) => {
-                    const cal = row.calendar;
-                    if (!cal) return;
-                    const rankedinMatch = cal.rankedin_url ? cal.rankedin_url.match(/\/tournament\/(\d+)/) : null;
-                    const rId = rankedinMatch ? rankedinMatch[1] : null;
-                    const alreadyListed = events.some((e) => (
-                        e.id?.toString() === rId
-                        || e.db_id === cal.id
-                        || e.id === `local_${cal.id}`
-                        || e.id === `schedule_${cal.id}`
-                    ));
-                    if (alreadyListed) {
-                        events.forEach((e) => {
-                            if (e.db_id === cal.id || e.id === `local_${cal.id}` || e.id?.toString() === rId) {
-                                e.fromSchedule = true;
-                            }
-                        });
-                        return;
-                    }
-                    events.push({
-                        id: `schedule_${cal.id}`,
-                        db_id: cal.id,
-                        start_date: cal.start_date,
-                        end_date: cal.end_date,
-                        name: cal.event_name,
-                        state: 1,
-                        fromSchedule: true,
-                        isRegistered: false,
-                    });
-                });
-
-                const startOfToday = new Date();
-                startOfToday.setHours(0, 0, 0, 0);
-
-                const uniqueEventsMap = new Map();
-                events.forEach(e => {
-                    const isLocalOrSchedule = e.id?.toString().startsWith('local_') || e.id?.toString().startsWith('schedule_');
-                    if (isLocalOrSchedule) {
-                        const calId = e.db_id;
-                        const keep = activeManualEventIds.has(calId) || scheduledEventIds.has(calId) || e.fromSchedule;
-                        if (!keep) return;
-                    }
-                    const key = isLocalOrSchedule ? `local_${e.db_id}` : `rankedin_${e.id}`;
-                    if (!uniqueEventsMap.has(key)) {
-                        uniqueEventsMap.set(key, e);
-                    } else {
-                        const existing = uniqueEventsMap.get(key);
-                        uniqueEventsMap.set(key, {
-                            ...existing,
-                            ...e,
-                            isRegistered: existing.isRegistered || e.isRegistered,
-                            fromSchedule: existing.fromSchedule || e.fromSchedule,
-                            isPaid: existing.isPaid || e.isPaid,
-                        });
-                    }
-                });
-                const uniqueEvents = Array.from(uniqueEventsMap.values());
-
-                const upcoming = uniqueEvents
-                    .filter(e => {
-                        const eventEnd = e.end_date ? new Date(e.end_date) : new Date(e.start_date);
-                        eventEnd.setHours(23, 59, 59, 999);
-                        return eventEnd >= startOfToday && e.state !== 2;
-                    })
-                    .sort((a, b) => new Date(a.start_date) - new Date(b.start_date));
-
-                // Filter for past events (state === 4 or date is in past, excluding state 2)
-                const past = uniqueEvents
-                    .filter(e => {
-                        const eventEnd = e.end_date ? new Date(e.end_date) : new Date(e.start_date);
-                        eventEnd.setHours(23, 59, 59, 999);
-                        return e.state === 4 || (eventEnd < startOfToday && e.state !== 2);
-                    })
-                    .sort((a, b) => new Date(b.start_date) - new Date(a.start_date));
-
-                const allFiltered = [...upcoming, ...past];
-
-                if (allFiltered.length > 0) {
-                    const { data: dbEvents } = await supabase
-                        .from('calendar')
-                        .select('id, slug, rankedin_url, city, venue, registered_players, organiser_name, sapa_status, image_url, entry_fee, category_fees, event_name, is_manual, allow_payments');
-
-                    // Fetch user's registrations (paid and unpaid) — event_registrations is the
-                    // authoritative payment record for any event where the user has a registration row.
-                    let paidRegs = [];
-                    let registeredEventIds = new Set();
-                    if (player?.email) {
-                        const { data } = await supabase
-                            .from('event_registrations')
-                            .select('event_id, email, partner_email, payment_status, partner_payment_status')
-                            .or(`email.ilike.${player.email},partner_email.ilike.${player.email}`)
-                            .neq('status', 'withdrawn');
-
-                        registeredEventIds = new Set((data || []).map((r) => r.event_id));
-
-                        paidRegs = (data || []).filter(r => {
-                            const isRegistrant = r.email?.toLowerCase() === player.email.toLowerCase();
-                            const isPartner = r.partner_email?.toLowerCase() === player.email.toLowerCase();
-                            if (isRegistrant && r.payment_status === 'paid') return true;
-                            if (isPartner && r.partner_payment_status === 'paid') return true;
-                            return false;
-                        });
-                    }
-
-                    let paidParticipants = [];
-                    const participantQuery = supabase
-                        .from('tournament_participants')
-                        .select('event_id, class_name, is_paid')
-                        .or(`email.ilike.${player.email},profile_id.eq.${player.id}`);
-                        
-                    const { data: pData } = await participantQuery;
-                    paidParticipants = (pData || []).filter((p) => p.is_paid === true);
-
-                    const eventIdsForPayments = Array.from(new Set(allFiltered.map((e) => e.db_id).filter(Boolean)));
-                    let directPayments = [];
-                    if (eventIdsForPayments.length > 0) {
-                        let paymentsQuery = supabase
-                            .from('payments')
-                            .select('event_id, metadata, player_id')
-                            .eq('status', 'success')
-                            .eq('payment_type', 'event_entry_fee')
-                            .in('event_id', eventIdsForPayments);
-
-                        if (player.id) {
-                            paymentsQuery = paymentsQuery.or(`player_id.eq.${player.id},metadata->>email.ilike.${player.email}`);
-                        } else {
-                            paymentsQuery = paymentsQuery.filter('metadata->>email', 'ilike', player.email);
-                        }
-
-                        const { data: paymentRows } = await paymentsQuery;
-                        const profileName = player.name?.toLowerCase().trim();
-                        const normalizedEmail = player.email?.toLowerCase().trim();
-
-                        directPayments = (paymentRows || []).filter((pay) => {
-                            if (player.id && pay.player_id === player.id) return true;
-                            const meta = pay.metadata || {};
-                            if (normalizedEmail && meta.email?.toLowerCase().trim() === normalizedEmail) return true;
-                            if (profileName && Array.isArray(meta.line_items)) {
-                                return meta.line_items.some(
-                                    (item) =>
-                                        (item.type === 'entry_fee' || item.type === 'entry') &&
-                                        item.player?.toLowerCase().trim() === profileName,
-                                );
-                            }
-                            return false;
-                        });
-                    }
-
-                    // For events where the user has an event_registrations row, that row's
-                    // payment_status is authoritative (matches the event page's registration widget).
-                    // tournament_participants/payments are only used as a fallback signal for events
-                    // with no registration row at all (e.g. manually-added participants), so a stale
-                    // is_paid flag or a loosely-matched payment can't override a genuinely pending registration.
-                    const paidEventIds = new Set([
-                        ...(paidRegs || []).map((r) => r.event_id),
-                        ...(paidParticipants || []).filter((p) => !registeredEventIds.has(p.event_id)).map((p) => p.event_id),
-                        ...(directPayments || []).filter((p) => !registeredEventIds.has(p.event_id)).map((p) => p.event_id),
+        if (!player?.email) return;
+        let request;
+        const fetchEvents = () => {
+            request?.abort();
+            request = new AbortController();
+            const { signal } = request;
+            showPlayerTournaments({
+                signal,
+                read4M: async () => {
+                    const [regs, scheduleRows, participantRows] = await Promise.all([
+                        supabase.from('event_registrations').select('*, calendar(*)')
+                            .or(`email.ilike.${player.email},partner_email.ilike.${player.email}`).neq('status', 'withdrawn').abortSignal(signal),
+                        fetchScheduledEventsWithCalendar(player.email).catch(() => []),
+                        supabase.from('tournament_participants').select('event_id, is_paid')
+                            .or(`email.ilike.${player.email},profile_id.eq.${player.id}`).abortSignal(signal),
                     ]);
+                    if (regs.error) throw regs.error;
+                    return { localRegs: regs.data || [], scheduleRows, participants: participantRows.data || [] };
+                },
+                readLegacy: player.rankedin_id ? () => getPlayerEventsAsync(player.rankedin_id, signal) : undefined,
+                build: (local, legacy) => buildProfileTournaments(supabase, player, local, legacy, signal),
+                show: ({ upcoming, past }) => {
+                    setUpcomingEvents(upcoming);
+                    setPastEvents(past);
+                    setLoadingEvents(false);
+                },
+            }).catch(error => {
+                if (signal.aborted) return;
+                console.error('Profile tournaments could not be loaded:', error);
+                setLoadingEvents(false);
+            });
+        };
 
-                    if (dbEvents) {
-                        allFiltered.forEach(e => {
-                            const match = e.id?.toString().startsWith('local_') || e.id?.toString().startsWith('schedule_')
-                                ? dbEvents.find(dbE => dbE.id === e.db_id)
-                                : dbEvents.find(dbE => dbE.rankedin_url && dbE.rankedin_url.includes(`/tournament/${e.id}/`));
-                                
-                            if (match) {
-                                e.db_id = match.id;
-                                e.slug = match.slug;
-                                e.city = match.city;
-                                e.venue = match.venue;
-                                e.registered_players = match.registered_players;
-                                e.organiser_name = match.organiser_name;
-                                e.sapa_status = match.sapa_status;
-                                e.entry_fee = match.entry_fee;
-                                e.category_fees = match.category_fees;
-                                e.event_name = match.event_name || e.event_name;
-                                e.name = match.event_name || e.name;
-                                e.is_manual = match.is_manual;
-                                e.allow_payments = match.allow_payments;
-                                e.isPaid = paidEventIds.has(match.id);
-                                if (e.isPaid && e.payment_status === 'pending') {
-                                    e.payment_status = 'paid';
-                                }
-                                if (paidEventIds.has(match.id) || activeManualEventIds.has(match.id)) {
-                                    e.isRegistered = true;
-                                }
-                            }
-                        });
-                    }
-                }
-
-                setUpcomingEvents(upcoming);
-                setPastEvents(past);
-            };
-            fetchEvents();
-
-            const handleRegistrationsChanged = () => { fetchEvents(); };
-            window.addEventListener('4m:registrations-changed', handleRegistrationsChanged);
-            window.addEventListener(SCHEDULE_CHANGED_EVENT, handleRegistrationsChanged);
-            return () => {
-                window.removeEventListener('4m:registrations-changed', handleRegistrationsChanged);
-                window.removeEventListener(SCHEDULE_CHANGED_EVENT, handleRegistrationsChanged);
-            };
-        }
-    }, [player, player?.rankedin_id, player?.email, getPlayerEventsAsync]);
+        setLoadingEvents(true);
+        setUpcomingEvents([]);
+        setPastEvents([]);
+        fetchEvents();
+        window.addEventListener('4m:registrations-changed', fetchEvents);
+        window.addEventListener(SCHEDULE_CHANGED_EVENT, fetchEvents);
+        return () => {
+            request?.abort();
+            window.removeEventListener('4m:registrations-changed', fetchEvents);
+            window.removeEventListener(SCHEDULE_CHANGED_EVENT, fetchEvents);
+        };
+    }, [player?.id, player?.email, player?.name, player?.rankedin_id, getPlayerEventsAsync]);
 
     useEffect(() => {
         const playerId = player?.player_id_text ?? player?.id;

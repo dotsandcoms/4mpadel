@@ -548,6 +548,7 @@ export const useRankedin = () => {
                     end_date: e.EndDate || e.StartDate,
                     slug: e.Link ? e.Link.split('/').pop() : null,
                     eventId: e.Id, // For EventCard external link logic
+                    providerTournamentId: tournamentId(e),
                     state: e.State
                 };
             });
