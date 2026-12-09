@@ -100,13 +100,9 @@ returns boolean language sql stable set search_path = '' as $$
         and coalesce(lower(p_event.event_status),'') not in ('cancelled','canceled','withdrawn','finished','completed','archived')
 $$;
 
-create function public.admin_reviewed_division_moves_available(p_event_id bigint)
-returns boolean language sql stable security definer set search_path = '' as $$
-    select private.reviewed_platform_move_actor()
-        and exists (
-            select from public.calendar c where c.id = p_event_id and private.reviewed_platform_move_event(c)
-        )
-        and to_regprocedure('private.move_registration_division(uuid[],uuid,boolean)') is not null
+create function private.reviewed_division_move_dependencies()
+returns boolean language sql stable set search_path = '' as $$
+    select to_regprocedure('private.move_registration_division(uuid[],uuid,boolean)') is not null
         and to_regprocedure('private.checkout_cart(public.payments)') is not null
         and to_regprocedure('private.current_entry_fee(bigint,uuid,text)') is not null
         and to_regprocedure('private.host_division_move_checkout_contacts(bigint,jsonb)') is not null
@@ -118,6 +114,15 @@ returns boolean language sql stable security definer set search_path = '' as $$
             select from pg_trigger t where t.tgrelid = 'public.payments'::regclass
               and t.tgname = 'guard_reviewed_division_transfer_projection' and t.tgenabled in ('O','A')
         )
+$$;
+
+create function public.admin_reviewed_division_moves_available(p_event_id bigint)
+returns boolean language sql stable security definer set search_path = '' as $$
+    select private.reviewed_platform_move_actor()
+        and exists (
+            select from public.calendar c where c.id = p_event_id and private.reviewed_platform_move_event(c)
+        )
+        and private.reviewed_division_move_dependencies()
 $$;
 
 create function private.reviewed_platform_move_entry(p_entry public.event_registrations)
@@ -174,9 +179,9 @@ end
 $$;
 
 create function private.reviewed_platform_move_payment(
-    p_entry public.event_registrations, p_source public.tournament_divisions, p_target public.tournament_divisions
+    p_entry public.event_registrations, p_source public.tournament_divisions, p_target public.tournament_divisions, p_apply boolean
 )
-returns uuid language plpgsql set search_path = '' as $$
+returns jsonb language plpgsql set search_path = '' as $$
 declare
     receipt public.payments;
     allocation private.verified_payment_entry_transfers;
@@ -187,6 +192,7 @@ declare
     paid_receipt uuid;
     component numeric;
     has_previous boolean;
+    payment_digest text;
 begin
     if exists (
         select from public.payment_refunds f where f.event_registration_id = p_entry.id
@@ -209,14 +215,24 @@ begin
                 where c.event_key = p.event_id::text and c.email = entry_email
                   and (c.division_key = p_source.id::text
                     or (c.division_key is null and (c.division_name is null
-                       or c.division_name in (lower(btrim(p_entry.division)),lower(btrim(p_source.name))))))
+                       or c.division_name in (lower(btrim(p_entry.division)),lower(btrim(p_source.name)))))
+                    or ((p.status in ('pending','processing') or (
+                        p.metadata->>'source' = 'manual_event' and p.metadata->>'registrations_persisted' is distinct from 'true'
+                    )) and (c.division_key = p_target.id::text or c.division_name in (
+                        lower(btrim(p_target.name)),lower(btrim(p_source.name)),lower(btrim(p_entry.division))
+                    ))))
             )
             or exists (
                 select from private.host_division_move_checkout_contacts(p.event_id,p.metadata#>'{original_trx,metadata}') c
                 where c.event_key = p.event_id::text and c.email = entry_email
                   and (c.division_key = p_source.id::text
                     or (c.division_key is null and (c.division_name is null
-                       or c.division_name in (lower(btrim(p_entry.division)),lower(btrim(p_source.name))))))
+                       or c.division_name in (lower(btrim(p_entry.division)),lower(btrim(p_source.name)))))
+                    or ((p.status in ('pending','processing') or (
+                        p.metadata->>'source' = 'manual_event' and p.metadata->>'registrations_persisted' is distinct from 'true'
+                    )) and (c.division_key = p_target.id::text or c.division_name in (
+                        lower(btrim(p_target.name)),lower(btrim(p_source.name)),lower(btrim(p_entry.division))
+                    ))))
             )
             or (
                 not exists (select from private.reviewed_division_move_entry_cover(p.metadata))
@@ -286,15 +302,16 @@ begin
         end if;
 
         if has_previous then
-            if not exists (
-                select from private.reviewed_division_move_amounts a
-                where a.payment_id = receipt.id and a.registration_id = p_entry.id
-            ) then
+            select a.original_entry_fee into component from private.reviewed_division_move_amounts a
+              where a.payment_id = receipt.id and a.registration_id = p_entry.id;
+            if not found then
                 raise exception 'The existing allocation requires a separate payment review.' using errcode = '22023';
             end if;
-            update private.verified_payment_entry_transfers
-            set division_id = p_target.id, division = p_target.name
-            where payment_id = receipt.id and registration_id = p_entry.id;
+            if p_apply then
+                update private.verified_payment_entry_transfers
+                set division_id = p_target.id, division = p_target.name
+                where payment_id = receipt.id and registration_id = p_entry.id;
+            end if;
         else
             select c.cover into entry_cover from private.reviewed_division_move_entry_cover(receipt.metadata) c where c.cover_position = slot;
             if (entry_cover->>'registration_id') is distinct from p_entry.id::text
@@ -310,13 +327,17 @@ begin
                 raise exception 'A prior entry makes this payment allocation ambiguous. Review the receipt before moving.' using errcode = '22023';
             end if;
             component := private.original_reviewed_division_entry_fee(receipt,entry_cover,p_source);
-            insert into private.verified_payment_entry_transfers (
-                payment_id,registration_id,cover_position,event_id,division_id,division,email
-            ) values (receipt.id,p_entry.id,slot,p_entry.event_id,p_target.id,p_target.name,entry_email);
-            insert into private.reviewed_division_move_amounts(payment_id,registration_id,original_entry_fee)
-              values (receipt.id,p_entry.id,component);
+            if p_apply then
+                insert into private.verified_payment_entry_transfers (
+                    payment_id,registration_id,cover_position,event_id,division_id,division,email
+                ) values (receipt.id,p_entry.id,slot,p_entry.event_id,p_target.id,p_target.name,entry_email);
+                insert into private.reviewed_division_move_amounts(payment_id,registration_id,original_entry_fee)
+                  values (receipt.id,p_entry.id,component);
+            end if;
         end if;
         paid_receipt := receipt.id;
+        payment_digest := encode(sha256(convert_to(jsonb_build_array(
+            receipt.id,slot,component,private.checkout_cart(receipt))::text,'UTF8')),'hex');
     end loop;
 
     if paid_receipt is null and p_entry.payment_status = 'paid'
@@ -328,15 +349,17 @@ begin
     ) then
         raise exception 'The existing verified allocation needs a payment review before moving.' using errcode = '22023';
     end if;
-    return paid_receipt;
+    return jsonb_build_object('payment_id',paid_receipt,'original_entry_fee',component,'payment_digest',payment_digest);
 end
 $$;
 
-create function public.admin_reviewed_move_registration_division(
+-- Only separately authorised wrappers may reach this core. The dry run takes
+-- the same roster/payment locks and checks the same quoted amounts without writes.
+create function private.reviewed_registration_division_move(
     p_event_id bigint, p_target_division_id uuid, p_entries jsonb, p_source_fee numeric, p_target_fee numeric,
-    p_staying_entry jsonb default null
+    p_staying_entry jsonb, p_apply boolean, p_actor_role text
 )
-returns jsonb language plpgsql security definer set search_path = '' set lock_timeout = '3s' as $$
+returns jsonb language plpgsql set search_path = '' set lock_timeout = '3s' as $$
 declare
     move_event public.calendar;
     source_division public.tournament_divisions;
@@ -354,14 +377,13 @@ declare
     payment_id uuid;
     projected jsonb;
     committed_entries jsonb;
+    planned_entries jsonb := '[]'::jsonb;
+    payment_review jsonb;
+    paid_amount numeric;
 begin
-    if not private.reviewed_platform_move_actor() then
-        raise exception 'A verified platform super-admin is required to move entries.' using errcode = '42501';
+    if p_actor_role is null or p_actor_role not in ('ADMIN','ORGANISER') then
+        raise exception 'The move requires an approved actor scope.' using errcode = '42501';
     end if;
-    perform 1 from public.admin_sidebar_permissions p
-    where lower(btrim(p.email)) = lower(btrim(auth.email())) and p.role = 'super_admin' for share;
-    if not found then raise exception 'Your platform permissions changed.' using errcode = '42501'; end if;
-
     p_staying_entry := nullif(p_staying_entry,'null'::jsonb);
     if jsonb_typeof(p_entries) is distinct from 'array' or octet_length(p_entries::text) > 8192
       or octet_length(p_staying_entry::text) > 4096 then
@@ -384,7 +406,7 @@ begin
     if not private.reviewed_platform_move_event(move_event) then
         raise exception 'The reviewed event is unavailable or finished.' using errcode = '40001';
     end if;
-    if not public.admin_reviewed_division_moves_available(p_event_id) then
+    if not private.reviewed_division_move_dependencies() then
         raise exception 'The reviewed division move service is unavailable.' using errcode = '55000';
     end if;
 
@@ -466,10 +488,22 @@ begin
     end if;
 
     perform 1 from public.payments p where p.event_id = p_event_id order by p.id for update;
-    for moving_entry in select r.* from public.event_registrations r where r.id = any(entry_ids) order by r.id loop
-        payment_id := private.reviewed_platform_move_payment(moving_entry,source_division,target_division);
+    for moving_entry in select r.* from unnest(entry_ids) with ordinality selected(id,ordinal)
+      join public.event_registrations r on r.id=selected.id order by selected.ordinal loop
+        payment_review := private.reviewed_platform_move_payment(moving_entry,source_division,target_division,p_apply);
+        payment_id := (payment_review->>'payment_id')::uuid;
+        paid_amount := (payment_review->>'original_entry_fee')::numeric;
         if payment_id is not null then receipts := array_append(receipts,payment_id); end if;
+        if not p_apply then
+            planned_entries := planned_entries || jsonb_build_array(jsonb_build_object(
+                'id',moving_entry.id, 'paymentDigest',payment_review->>'payment_digest',
+                'payment_status',case
+                    when paid_amount is not null then case when paid_amount >= p_target_fee then 'paid' else 'pending' end
+                    when p_target_fee > p_source_fee and moving_entry.payment_status = 'paid' then 'pending'
+                    else moving_entry.payment_status end));
+        end if;
     end loop;
+    if not p_apply then return jsonb_build_object('entries',planned_entries); end if;
     perform private.move_registration_division(entry_ids,p_target_division_id,true);
 
     -- A second move can bring a pending entry back within the original
@@ -505,7 +539,7 @@ begin
     end loop;
 
     insert into public.event_activity_log (event_id,actor_email,actor_role,action,category,summary,details)
-    values (p_event_id,auth.email(),'ADMIN','admin.moved_entries','ADMIN',
+    values (p_event_id,auth.email(),p_actor_role,'admin.moved_entries','ADMIN',
         format('Moved %s from %s to %s',case when cardinality(entry_ids) = 1 then 'a player' else 'a team' end,
             source_division.name,target_division.name),
         jsonb_build_object('registration_ids',entry_ids,'staying_registration_id',staying_id,
@@ -528,13 +562,34 @@ exception
 end
 $$;
 
+create function public.admin_reviewed_move_registration_division(
+    p_event_id bigint, p_target_division_id uuid, p_entries jsonb, p_source_fee numeric, p_target_fee numeric,
+    p_staying_entry jsonb default null
+)
+returns jsonb language plpgsql security definer set search_path = '' set lock_timeout = '3s' as $$
+begin
+    if not private.reviewed_platform_move_actor() then
+        raise exception 'A verified platform super-admin is required to move entries.' using errcode = '42501';
+    end if;
+    perform 1 from public.admin_sidebar_permissions p
+    where lower(btrim(p.email)) = lower(btrim(auth.email())) and p.role = 'super_admin' for share;
+    if not found then raise exception 'Your platform permissions changed.' using errcode = '42501'; end if;
+
+    return private.reviewed_registration_division_move(
+        p_event_id,p_target_division_id,p_entries,p_source_fee,p_target_fee,p_staying_entry,true,'ADMIN'
+    );
+end
+$$;
+
 revoke all on function private.reviewed_division_move_entry_cover(jsonb),
     private.reviewed_division_move_projection(public.payments),
     private.guard_reviewed_division_transfer_projection(),
     private.reviewed_platform_move_actor(), private.reviewed_platform_move_event(public.calendar),
+    private.reviewed_division_move_dependencies(),
+    private.reviewed_registration_division_move(bigint,uuid,jsonb,numeric,numeric,jsonb,boolean,text),
     private.reviewed_platform_move_entry(public.event_registrations),
     private.original_reviewed_division_entry_fee(public.payments,jsonb,public.tournament_divisions),
-    private.reviewed_platform_move_payment(public.event_registrations,public.tournament_divisions,public.tournament_divisions),
+    private.reviewed_platform_move_payment(public.event_registrations,public.tournament_divisions,public.tournament_divisions,boolean),
     public.admin_reviewed_division_moves_available(bigint),
     public.admin_reviewed_move_registration_division(bigint,uuid,jsonb,numeric,numeric,jsonb)
     from public,anon,authenticated,service_role;

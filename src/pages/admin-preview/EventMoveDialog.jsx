@@ -1,8 +1,8 @@
 import SearchableDropdown from "../../components/SearchableDropdown";
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { saveEventMove } from './saveEventMove';
 import { resolveRegistrationDivision } from '../../utils/registrationDivision.js';
-import { confirmHostDivisionMove, reviewHostDivisionMove } from './hostDivisionMove.js';
+import { confirmHostDivisionMove, HostDivisionMoveUnconfirmed, reviewHostDivisionMove } from './hostDivisionMove.js';
 import { sendHostDivisionMoveNotices } from './hostDivisionMoveNotices.js';
 import { useEventOperation } from './useEventOperation.js';
 import './EventPaymentDialog.css';
@@ -52,19 +52,36 @@ export default function EventMoveDialog({ event, team, stayingPlayer, divisions,
 
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
 const displayPayment = value => value ? value.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase()) : 'Not recorded';
+const canRetryHostMove = error => error instanceof HostDivisionMoveUnconfirmed;
 
 export function HostDivisionMoveDialog({ client, event, session, scopeId, team, source, targets, onClose }) {
-  const title = useId(), reviewHeading = useRef(null), resultHeading = useRef(null), targetSelect = useRef(null), read = useRef(null);
+  const title = useId(), phaseHeading = useRef(null), targetSelect = useRef(null), read = useRef(null);
   const [targetId, setTargetId] = useState('');
   const [review, setReview] = useState(null), [reviewError, setReviewError] = useState(''), [reviewing, setReviewing] = useState(false);
-  const { bindDialog, busy, error, result, close, run } = useEventOperation({ client, event, session, scopeId, onClose });
+  const { bindDialog, busy, error, result, close, run, retry } = useEventOperation({
+    client, event, session, scopeId, onClose, canRetryError: canRetryHostMove,
+  });
   const target = targets.find(item => String(item.id) === targetId);
-  useEffect(() => () => read.current?.abort(), []);
-  useEffect(() => { if (review) reviewHeading.current?.focus(); }, [review]);
-  useEffect(() => { if (result) resultHeading.current?.focus(); }, [result]);
+  const names = team.map(row => row.full_name?.trim() || 'Player').join(' / ');
+  const isPair = team.length > 1;
+  const lowerFee = review && review.target.feeCents < review.source.feeCents;
+  const balanceDue = review?.entries.some(entry => entry.paymentStatus === 'paid' && entry.nextPaymentStatus === 'pending');
+  useLayoutEffect(() => {
+    setReview(null);
+    setReviewError('');
+    setReviewing(false);
+    return () => {
+      read.current?.abort();
+      read.current = null;
+    };
+  }, [client, event.id, event.organisation_id, scopeId, session?.user?.id]);
+  useEffect(() => {
+    if (review || result) phaseHeading.current?.focus();
+    else targetSelect.current?.focus();
+  }, [review, result]);
   const submit = async submitEvent => {
     submitEvent.preventDefault();
-    if (!target || read.current || result) return;
+    if (!target || read.current || result || busy || error) return;
     const access = { client, event, session, scopeId, source, team, target };
     if (review) {
       run(checks => confirmHostDivisionMove({ ...access, review, ...checks }));
@@ -99,43 +116,46 @@ export function HostDivisionMoveDialog({ client, event, session, scopeId, team, 
 
   return <dialog ref={bindDialog} className="ap-payment-dialog ap-host-division-move" aria-labelledby={title}
     onCancel={e => { e.preventDefault(); dismiss(); }}>
-    <header><div><p>{event.event_name}</p><h2 id={title}>{team.length > 1 ? 'Move whole team' : 'Move player'}</h2></div>
+    <header><div><p>{event.event_name}</p><h2 id={title}>{isPair ? 'Move whole team' : 'Move player'}</h2></div>
       <button type="button" className="ap-icon-button" disabled={busy} onClick={dismiss} aria-label="Close move dialog">×</button>
     </header>
     <form onSubmit={submit}>
-      <div className="ap-payment-person"><strong>{team.map(row => row.full_name || row.email).join(' / ')}</strong><span>From {source.name}</span></div>
+      <div className="ap-payment-person"><strong>{names}</strong>{!review && <span>Current division · {source.name}</span>}</div>
       {result ? <>
-        <p role="status" ref={resultHeading} tabIndex={-1}>Entries moved to {result.target.name}.</p>
+        <p className="ap-payment-amount" role="status" ref={phaseHeading} tabIndex={-1}>{isPair ? 'Team' : 'Player'} moved to {result.target.name}.</p>
         <HostMoveNotices client={client} receipt={result} />
       </> : review ? <>
-        <section aria-label="Reviewed division move">
-          <h3 ref={reviewHeading} tabIndex={-1}>Review division and fees</h3>
+        <section>
+          <h3 ref={phaseHeading} tabIndex={-1}>Review division and fees</h3>
           <dl className="ap-details-list">
-            <div><dt>{review.source.name}</dt><dd>{money.format(review.source.feeCents / 100)} per player</dd></div>
-            <div><dt>{review.target.name}</dt><dd>{money.format(review.target.feeCents / 100)} per player</dd></div>
+            <div><dt>Current division</dt><dd>{review.source.name}<span>{money.format(review.source.feeCents / 100)} per player</span></dd></div>
+            <div><dt>New division</dt><dd>{review.target.name}<span>{money.format(review.target.feeCents / 100)} per player</span></dd></div>
           </dl>
-          <dl className="ap-details-list" aria-label="Reviewed payment status">
+        </section>
+        <section>
+          <h3>Payment after move</h3>
+          <dl className="ap-details-list">
             {review.entries.map(entry => <div key={entry.id}><dt>{entry.name}</dt><dd>{displayPayment(entry.paymentStatus)}
               {entry.paymentStatus !== entry.nextPaymentStatus && ` → ${displayPayment(entry.nextPaymentStatus)}`}</dd></div>)}
           </dl>
-          {review.entries.some(entry => entry.paymentStatus === 'paid' && entry.nextPaymentStatus === 'pending') &&
-            <p className="ap-payment-live-note">Players can pay a verified balance from the event page. Finance reviews balances without a verified payment.</p>}
         </section>
-        <p className="ap-payment-live-note">{team.length > 1 && 'Both entries move together. '}
-          Confirming moves the reviewed entries and queues a division-change notice. The organiser handles any refund separately.</p>
-        <p className="ap-payment-live-note">If either division has a private draw, regenerate it before publishing.</p>
-      </> : <label>New division<SearchableDropdown ref={targetSelect} required disabled={reviewing} value={targetId} onChange={e => {
+        {review.entries.some(entry => entry.paymentStatus === 'paid') && <p>Verified payments carry over as entry credit.
+          {balanceDue && ' A remaining balance may be due at the new fee.'}
+          {lowerFee && ' Any refund is handled separately through Finance.'}
+        </p>}
+        <p className="ap-payment-live-note">{isPair && 'Both players stay paired. '}Confirming queues a division-change email.
+          Regenerate any affected draft before publishing.</p>
+      </> : <label>New division<SearchableDropdown searchable={targets.length > 8} ref={targetSelect} required disabled={reviewing} value={targetId} onChange={e => {
         setTargetId(e.target.value); setReviewError('');
       }}><option value="">Select a division</option>{targets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</SearchableDropdown></label>}
       {reviewing && <p role="status">Checking the entries, division and fees…</p>}
       {(reviewError || error) && <p role="alert">{reviewError || error}</p>}
       <footer>
-        <button type="button" className="ap-secondary" disabled={busy} onClick={dismiss}>{result || error ? 'Done' : 'Cancel'}</button>
-        {review && !result && !error && <button type="button" className="ap-secondary" disabled={busy} onClick={() => {
-          setReview(null);
-          requestAnimationFrame(() => targetSelect.current?.focus());
-        }}>Change division</button>}
-        {!result && !error && <button type="submit" className="ap-primary" disabled={!target || reviewing || busy}>
+        <button type="button" className="ap-secondary" disabled={busy} onClick={dismiss}>{result ? 'Done' : error ? 'Close' : 'Cancel'}</button>
+        {review && !result && !error && <button type="button" className="ap-secondary" disabled={busy}
+          onClick={() => setReview(null)}>Change division</button>}
+        {retry && <button type="button" className="ap-primary" disabled={busy} onClick={retry}>Retry same move</button>}
+        {!result && !error && <button type="submit" className="ap-primary" disabled={reviewing || busy}>
           {review ? (busy ? 'Moving…' : 'Confirm move') : 'Review move'}
         </button>}
       </footer>
@@ -167,10 +187,12 @@ function HostMoveNotices({ client, receipt }) {
   }, [send]);
 
   if (progress.loading) return <p role="status">Sending division-change email…</p>;
+  if (progress.deliveryDisabled) return <p role="status">Division-change email is queued. Email delivery is disabled in this preview.</p>;
   if (progress.failed || progress.pending > 0) return <div>
     <p role="alert">The move was saved. {progress.pending > 0 ? `${progress.pending} ${progress.pending === 1 ? 'email is' : 'emails are'} pending.`
       : 'Email delivery could not be confirmed.'}</p>
     <button type="button" className="ap-secondary" onClick={send}>Retry email</button>
   </div>;
-  return progress.accepted > 0 ? <p role="status">Division-change email accepted by the provider.</p> : null;
+  return progress.accepted > 0 ? <p role="status">{progress.accepted === 1 ? 'Division-change email accepted by the provider.'
+    : `${progress.accepted} division-change emails accepted by the provider.`}</p> : null;
 }

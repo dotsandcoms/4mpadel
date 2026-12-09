@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP on
 do $fixture$
 begin
-    if current_database() <> 'fourm_admin_platform_division_move_test' or to_regclass('public.payments') is not null then
+    if current_database() not in ('fourm_admin_platform_division_move_test','fourm_admin_host_division_move_test') or to_regclass('public.payments') is not null then
         raise exception 'Use an empty disposable fourm_admin_platform_division_move_test database.';
     end if;
     if not exists(select from pg_roles where rolname = 'anon') then create role anon; end if;

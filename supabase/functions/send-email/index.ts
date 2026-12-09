@@ -1,4 +1,5 @@
 import { registrationEmailAllowed } from './registration-payment.ts';
+import { hostDivisionMoveNoticeScope, sendReviewedHostDivisionMoveNotices } from './host-division-move-notices.mjs';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -1251,6 +1252,13 @@ async function isAdminCaller(supabaseAdmin: ReturnType<typeof createClient>, ema
   return !!data;
 }
 
+function stagingEmailDeliveryDisabled(projectUrl: string): boolean {
+  // The deployment ID also identifies fictional tournament Staging through a custom gateway domain.
+  const stagingProject = 'cefmzkwabdqqoagxhekc';
+  return projectUrl.replace(/\/+$/, '') === `https://${stagingProject}.supabase.co`
+    || Deno.env.get('DENO_DEPLOYMENT_ID')?.startsWith(stagingProject + '_') === true;
+}
+
 serve(async (req: Request) => {
   // Handle CORS Preflight
   if (req.method === 'OPTIONS') {
@@ -1262,7 +1270,29 @@ serve(async (req: Request) => {
 
   try {
     const projectUrl = Deno.env.get('SUPABASE_URL') ?? '';
-    let { to, template, variables, bcc } = await req.json();
+    const input = await req.json();
+    const authHeader = req.headers.get('Authorization');
+    if (input?.action === 'host_division_move_notices') {
+      const headers = { ...corsHeaders, 'Cache-Control': 'no-store' };
+      if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405, headers });
+      const user = authHeader && !isTrustedServiceCaller(authHeader) ? await getAuthenticatedUser(authHeader) : null;
+      if (!user) return Response.json({ error: 'Sign in to check the division-change emails.' }, { status: 401, headers });
+      const scope = hostDivisionMoveNoticeScope(input, user.id);
+      if (!scope) return Response.json({ error: 'Choose the saved division move.' }, { status: 400, headers });
+
+      const deliveryDisabled = stagingEmailDeliveryDisabled(projectUrl);
+      const service = createClient(projectUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+      const verifiedSender = deliveryDisabled ? '' : Deno.env.get('RESEND_VERIFIED_SENDER') || 'notifications.4mpadel.co.za';
+      const from = verifiedSender && verifiedSender !== 'onboarding@resend.dev'
+        ? `4M Padel SA <${verifiedSender.includes('@') ? verifiedSender : `noreply@${verifiedSender}`}>`
+        : '';
+      const result = await sendReviewedHostDivisionMoveNotices({
+        scope, service, from, deliveryDisabled, apiKey: deliveryDisabled ? undefined : Deno.env.get('RESEND_API_KEY'),
+      });
+      return Response.json(result.body ?? { error: 'The saved division-change emails could not be checked.' },
+        { status: result.status, headers });
+    }
+    let { to, template, variables, bcc } = input;
 
     if (!to && !bcc) {
       throw new Error('Missing recipient email (to or bcc)');
@@ -1280,7 +1310,6 @@ serve(async (req: Request) => {
     // notify) may be sent by guests with the anon key. Everything else
     // requires a logged-in user; admin-only templates additionally need
     // an admin caller.
-    const authHeader = req.headers.get('Authorization');
     if (!isTrustedServiceCaller(authHeader)) {
       const user = authHeader ? await getAuthenticatedUser(authHeader) : null;
       const isPublicApplication = PUBLIC_APPLICATION_TEMPLATES.has(template);
@@ -1325,11 +1354,7 @@ serve(async (req: Request) => {
       bcc = undefined;
     }
 
-    // This project is shared by fictional tournament rehearsals. The hosted
-    // deployment ID also identifies it when the gateway uses a custom domain.
-    const stagingProject = 'cefmzkwabdqqoagxhekc';
-    if (projectUrl.replace(/\/+$/, '') === `https://${stagingProject}.supabase.co`
-      || Deno.env.get('DENO_DEPLOYMENT_ID')?.startsWith(stagingProject + '_')) {
+    if (stagingEmailDeliveryDisabled(projectUrl)) {
       return new Response(JSON.stringify({ success: true, skipped: true, reason: 'staging_delivery_disabled' }), { headers: corsHeaders });
     }
 

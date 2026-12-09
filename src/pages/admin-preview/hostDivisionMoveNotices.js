@@ -8,5 +8,5 @@ export async function sendHostDivisionMoveNotices({ client, eventId, organisatio
       || data.accepted + data.pending < 1 || data.accepted + data.pending > 2) {
     throw new Error('Division-change email status is unavailable.');
   }
-  return { accepted: data.accepted, pending: data.pending };
+  return { accepted: data.accepted, pending: data.pending, ...(data.deliveryDisabled === true && { deliveryDisabled: true }) };
 }
