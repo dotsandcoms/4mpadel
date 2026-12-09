@@ -3,7 +3,7 @@ export const REHEARSAL_TESTER_EMAIL = 'greggogoski@gmail.com';
 export function canSeePrivateRehearsal(email, permissions) {
     return permissions?.role === 'super_admin'
         || (String(email || '').trim().toLowerCase() === REHEARSAL_TESTER_EMAIL
-            && permissions?.role === 'private_rehearsal');
+            && permissions?.canRehearse === true);
 }
 
 export function rehearsalStorageKey(userId, eventId) {
