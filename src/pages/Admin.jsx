@@ -71,7 +71,7 @@ const Admin = () => {
     // Pending organisation applications (events are managed directly by their organisations)
     const [orgBadgeCount, setOrgBadgeCount] = useState(0);
     const [clubBadgeCount, setClubBadgeCount] = useState(0);
-    const [coachBadgeCount, setCoachBadgeCount] = useState(0);
+    const [coachBadgeCount, setCoachBadgeCount] = useState(null);
 
     useEffect(() => {
         const canSeeCoaches = permissions?.role === 'super_admin'
@@ -499,7 +499,12 @@ const Admin = () => {
                             ) : (
                                 <React.Suspense fallback={<p role="status" className="py-8 text-gray-400">Loading module…</p>}>
                                     {activeTab === 'security' && <AccountSecurity key={session.user.id} userId={session.user.id} canRecover={permissions?.role === 'super_admin'} />}
-                                    {activeTab === 'dashboard' && <DashboardHome onTabChange={setActiveTab} />}
+                                    {activeTab === 'dashboard' && (
+                                        <DashboardHome
+                                            onTabChange={setActiveTab}
+                                            pendingCoachCount={hasPermission('coaches') ? coachBadgeCount : null}
+                                        />
+                                    )}
                                     {activeTab === 'federations' && (
                                         <FederationManager permissions={permissions} />
                                     )}
