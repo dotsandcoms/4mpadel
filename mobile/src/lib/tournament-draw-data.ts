@@ -30,7 +30,8 @@ export async function fetchTournamentDrawChoices(event: EventDetail, source: Eve
   if (error) throw error;
   const choices = (data || []).map(d => {
     const division = Array.isArray(d.tournament_divisions) ? d.tournament_divisions[0] : d.tournament_divisions;
-    return { id: d.id, classId: d.division_id, name: `${division?.name || 'Tournament draw'}${d.draw_kind === 'consolation' ? ' · Consolation' : ''}`, stage: 0, strength: 0 };
+    const divisionName = division?.name || 'Tournament draw';
+    return { id: d.id, classId: d.division_id, name: `${divisionName}${d.draw_kind === 'consolation' ? ' · Consolation' : ''}`, divisionName, stage: 0, strength: 0 };
   });
   if (matchId) {
     const { data: match } = await supabase.from('draw_matches').select('draw_id').eq('id', matchId).maybeSingle();

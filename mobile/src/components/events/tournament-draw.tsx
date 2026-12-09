@@ -87,17 +87,26 @@ export function TournamentDrawBoard({ sections, results = false, matchId }: { se
     </>}
   </View>;
 }
-export function TournamentDraw({ event, source, directory, results = false, divisionId, choiceId, matchId, refreshKey }: { event: EventDetail; source: EventDrawStatus['source']; directory: RankedPlayer[]; results?: boolean; divisionId?: string; choiceId?: string; matchId?: string; refreshKey: number }) {
-  const [choices, setChoices] = useState<DrawChoice[]>([]), [selected, setSelected] = useState(''), [sections, setSections] = useState<DrawSection[]>([]);
-  const [loading, setLoading] = useState(true), [error, setError] = useState(''), [retry, setRetry] = useState(0), [stale, setStale] = useState(false);
-  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+export function TournamentResultPoints({ eventId, divisionId, refreshKey }: { eventId: number; divisionId?: string; refreshKey: number }) {
   const [points, setPoints] = useState<{ division: string; points: number; round: string }[]>([]);
   useEffect(() => {
     let active = true;
     setPoints([]);
-    if (source === 'native' && results) void supabase.rpc('get_tournament_notification_points', { p_event: event.id, p_division: divisionId ?? null }).then(({ data, error }) => { if (active && !error) setPoints(data || []); });
+    void (async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_tournament_notification_points', { p_event: eventId, p_division: divisionId ?? null });
+        if (active && !error) setPoints(data || []);
+      } catch { /* The match results remain available when personal points cannot load. */ }
+    })();
     return () => { active = false; };
-  }, [event.id, source, results, divisionId, refreshKey]);
+  }, [eventId, divisionId, refreshKey]);
+  return <>{points.map(award => <View key={award.division} style={s.points}><Text style={s.sectionTitle}>Your points · {award.division}</Text><Text style={s.retryText}>{award.points} points · {award.round.replaceAll('_', ' ')}</Text></View>)}</>;
+}
+
+export function TournamentDraw({ event, source, directory, results = false, divisionId, choiceId, matchId, refreshKey }: { event: EventDetail; source: EventDrawStatus['source']; directory: RankedPlayer[]; results?: boolean; divisionId?: string; choiceId?: string; matchId?: string; refreshKey: number }) {
+  const [choices, setChoices] = useState<DrawChoice[]>([]), [selected, setSelected] = useState(''), [sections, setSections] = useState<DrawSection[]>([]);
+  const [loading, setLoading] = useState(true), [error, setError] = useState(''), [retry, setRetry] = useState(0), [stale, setStale] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   useEffect(() => {
     setChoices([]); setSections([]); setSelected(''); setUpdatedAt(null);
   }, [event.id, source]);
@@ -122,7 +131,7 @@ export function TournamentDraw({ event, source, directory, results = false, divi
     return () => { listener.remove(); clearInterval(timer); };
   }, []);
   return <View style={{ gap: 16 }}>
-    {points.map(award => <View key={award.division} style={s.points}><Text style={s.sectionTitle}>Your points · {award.division}</Text><Text style={s.retryText}>{award.points} points · {award.round.replaceAll('_', ' ')}</Text></View>)}
+    {source === 'native' && results && <TournamentResultPoints eventId={event.id} divisionId={divisionId} refreshKey={refreshKey} />}
     <View style={s.heading}><Ionicons name={results ? 'trophy-outline' : 'git-branch-outline'} size={22} color={b.accent} /><Text accessibilityRole="header" style={s.headingText}>{results ? 'Tournament results' : 'Tournament draws'}</Text><Pressable disabled={loading} accessibilityRole="button" accessibilityLabel="Refresh tournament draws" onPress={() => setRetry(n => n + 1)} style={s.arrow}>{loading ? <ActivityIndicator color={loadingBlue} /> : <Ionicons name="refresh-outline" size={20} color={b.accent} />}</Pressable></View>
     {!!choices.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>{choices.map(c => <Pressable key={c.id} accessibilityRole="button" accessibilityState={{ selected: c.id === selected }} onPress={() => { setSelected(c.id); setSections([]); }} style={[s.divisionChip, c.id === selected && s.activeDivision]}><Text style={[s.divisionText, c.id === selected && { color: '#FFF' }]}>{c.name}</Text></Pressable>)}</ScrollView>}
     {!!error && <View style={s.error}><Text accessibilityRole="alert" style={s.emptyCopy}>{error}</Text><Pressable accessibilityRole="button" onPress={() => setRetry(n => n + 1)} style={s.retry}><Text style={s.retryText}>Retry</Text></Pressable></View>}

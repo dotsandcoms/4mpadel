@@ -61,7 +61,7 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
   const modules = {
     react,
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    'react-native': { Platform: { OS: os }, useWindowDimensions: () => ({ width: 400, fontScale: 1 }) },
+    'react-native': { KeyboardAvoidingView: 'KeyboardAvoidingView', ScrollView: 'ScrollView', Platform: { OS: os }, useWindowDimensions: () => ({ width: 400, fontScale: 1 }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     'expo-router': {
       useRouter: () => ({ push: path => paths.push(path), replace: path => paths.push(path), canGoBack: () => true, back: () => paths.push('back') }),
@@ -95,7 +95,7 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
   function render() { cursor = 0; return component(); }
   function find(tree, predicate) {
     if (!tree || typeof tree !== 'object') return null;
-    if (predicate(tree.props ?? {})) return tree;
+    if (predicate(tree.props ?? {}, tree.type)) return tree;
     for (const child of [tree.props?.children].flat(Infinity)) {
       const match = find(child, predicate);
       if (match) return match;
@@ -127,6 +127,18 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
 }
 
 for (const os of ['ios', 'android']) {
+  test(`${os}: consent shares the keyboard-aware footer with Continue`, async () => {
+    const h = await screen({ os });
+    const avoidance = h.find(h.render(), (_props, type) => type === 'KeyboardAvoidingView');
+    assert.equal(avoidance.props.behavior, os === 'ios' ? 'padding' : 'height');
+    const fields = h.find(avoidance, (_props, type) => type === 'ScrollView');
+    const hasCheckbox = props => props.accessibilityRole === 'checkbox';
+    assert.ok(h.find(avoidance, hasCheckbox));
+    assert.equal(h.find(fields, hasCheckbox), null);
+    assert.equal(h.find(fields, props => props.accessibilityLabel === 'Continue'), null);
+    assert.ok(h.find(avoidance, props => props.accessibilityLabel === 'Continue'));
+  });
+
   test(`${os}: signup saves only the basic details and opens Home in one step`, async () => {
     const h = await screen({ os });
     for (const label of ['ID / passport', 'Gender', 'Nationality', 'Region', 'Category', 'Home club', 'Playtomic Level (required)']) {

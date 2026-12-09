@@ -14,7 +14,13 @@ create function auth.uid() returns uuid language sql stable as $$select nullif(a
 create function auth.email() returns text language sql stable as $$select auth.jwt()->>'email'$$;
 create table public.players(id bigint primary key,email text,name text,image_url text,region text,racket_brand text,notification_prefs jsonb default '{}');
 create view public.players_public as select id from public.players;
-create table public.coach_applications(id uuid primary key,email text,status text);
+create table public.coach_applications(
+  id uuid primary key, email text, status text, full_name text, bio text, city text,
+  coaching_location text, contact_number text, website_link text, instagram_link text,
+  youtube_link text, profile_pic_url text
+);
+create schema storage;
+create table storage.objects(bucket_id text, name text, owner_id text);
 create table public.player_profile_details(player_id bigint primary key references public.players,date_of_birth date);
 create table public.calendar(id bigint primary key,event_name text,start_date date,end_date date,event_status text,is_visible boolean default true,sanction_status text,organisation_id uuid,organiser_email text,event_co_admins text[],venue text,city text,poster_image_url text,custom_image_url text,image_url text,sapa_status text,entry_fee numeric,early_bird_fee numeric,early_bird_ends_at timestamptz);
 alter table public.calendar add column organiser_name text,add column address text;
@@ -93,6 +99,8 @@ create table public.pro_player_follows(user_id uuid, player_id bigint, category 
 \ir ../../supabase/migrations/20261204120000_event_messaging_without_authenticator.sql
 \ir ../../supabase/migrations/20261204133000_player_messaging_and_event_preview_scope.sql
 \ir ../../supabase/migrations/20261204144500_messaging_and_help_without_authenticator.sql
+\ir ../../supabase/migrations/20261207083000_linked_coach_profiles.sql
+\ir ../../supabase/migrations/20261208083000_coach_profile_gallery.sql
 
 create function pg_temp.expect(ok boolean,label text) returns void language plpgsql as $$begin if ok is distinct from true then raise exception 'FAIL: %',label; end if; end$$;
 create function pg_temp.reject(query text,pattern text) returns void language plpgsql as $$begin
@@ -109,11 +117,16 @@ insert into auth.users(id,email) select ('00000000-0000-0000-0000-'||lpad(n::tex
   (array['alice','bob','charlie','staff','junior','guardian','late','partner'])[n]||'@test.test' from generate_series(1,8)n;
 insert into auth.sessions(id,user_id) select ('10000000-0000-0000-0000-'||lpad(n::text,12,'0'))::uuid,
   ('00000000-0000-0000-0000-'||lpad(n::text,12,'0'))::uuid from generate_series(1,8)n;
-insert into public.coach_applications values
+insert into public.coach_applications(id,email,status) values
   ('70000000-0000-0000-0000-000000000001',' Bob@test.test ','approved'),
   ('70000000-0000-0000-0000-000000000002','charlie@test.test','pending'),
   ('70000000-0000-0000-0000-000000000003','missing@test.test','approved'),
   ('70000000-0000-0000-0000-000000000004','late@test.test','approved');
+insert into storage.objects values
+  ('profile-pics', '2/coach_bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb.jpg', '00000000-0000-0000-0000-000000000002'),
+  ('profile-pics', '2/coach_cccccccc-cccc-4ccc-cccc-cccccccccccc.jpg', '00000000-0000-0000-0000-000000000003'),
+  ('profile-pics', '2/coach_gallery_bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb.jpg', '00000000-0000-0000-0000-000000000002'),
+  ('profile-pics', '2/coach_gallery_cccccccc-cccc-4ccc-cccc-cccccccccccc.jpg', '00000000-0000-0000-0000-000000000003');
 insert into public.players(id,email,name,image_url,notification_prefs) select n,email,split_part(email,'@',1),null,'{}' from auth.users cross join lateral (select right(id::text,1)::int n) p;
 insert into public.player_profile_details select id,case when id=5 then current_date-interval '15 years' else date '1990-01-01' end from public.players;
 insert into public.calendar(id,event_name,start_date,end_date) values(100,'4M Open',current_date,current_date),(200,'Other club',current_date,current_date);
@@ -143,6 +156,70 @@ select pg_temp.expect(public.coach_message_target('70000000-0000-0000-0000-00000
 select pg_temp.expect(public.coach_message_target('70000000-0000-0000-0000-000000000003') is null,'unlinked coaches cannot resolve');
 select pg_temp.login(2);
 select pg_temp.expect(public.coach_message_target('70000000-0000-0000-0000-000000000001') is null,'coaches cannot message themselves');
+select pg_temp.expect(public.get_my_coach_profile() @> '{"id":"70000000-0000-0000-0000-000000000001","player_id":"2"}','verified coach resolves their own approved listing');
+select pg_temp.expect(not (public.get_my_coach_profile() ? 'email'),'coach editor omits the ownership email');
+select pg_temp.expect(public.update_my_coach_profile('70000000-0000-0000-0000-000000000001',
+  '{"bio":"Junior clinics","city":"Pretoria","contact_number":"+27 82 123 4567","website_link":"https://example.test"}') @>
+  '{"bio":"Junior clinics","city":"Pretoria","contact_number":"+27 82 123 4567"}','allowed coaching details save together');
+select pg_temp.expect(public.update_my_coach_profile('70000000-0000-0000-0000-000000000001',
+  '{"city":null,"profile_pic_url":"https://example.test/storage/v1/object/public/profile-pics/2/coach_bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb.jpg"}') @>
+  '{"bio":"Junior clinics","city":null,"profile_pic_url":"https://example.test/storage/v1/object/public/profile-pics/2/coach_bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb.jpg"}','owned photo saves without overwriting other details');
+select pg_temp.reject($q$select public.update_my_coach_profile('70000000-0000-0000-0000-000000000004',
+  '{"bio":"Other profile"}')$q$,'Coach profile unavailable');
+select pg_temp.reject($q$select public.update_my_coach_profile('70000000-0000-0000-0000-000000000001',
+  '{"status":"pending","bio":"Rejected changes"}')$q$,'Invalid coaching field');
+select pg_temp.reject($q$select public.update_my_coach_profile('70000000-0000-0000-0000-000000000001',
+  '{"profile_pic_url":"https://example.test/storage/v1/object/public/profile-pics/2/coach_cccccccc-cccc-4ccc-cccc-cccccccccccc.jpg"}')$q$,'Coach photo unavailable');
+select '2/coach_gallery_bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb.jpg' as gallery_photo \gset
+select pg_temp.expect(
+  public.update_my_coach_profile_with_photos('70000000-0000-0000-0000-000000000001',
+    '{"instagram_link":"https://www.instagram.com/coach/","website_link":"https://coach.example.test/"}',
+    array[:'gallery_photo'], '{}') @> jsonb_build_object(
+      'gallery_photo_paths', array[:'gallery_photo'], 'instagram_link', 'https://www.instagram.com/coach/',
+      'website_link', 'https://coach.example.test/'),
+  'owned coach gallery photos publish together with profile links');
+select pg_temp.expect(
+  jsonb_array_length(public.update_my_coach_profile_with_photos('70000000-0000-0000-0000-000000000001',
+    '{}', array[:'gallery_photo'], '{}')->'gallery_photo_paths') = 1,
+  'retrying the gallery save does not duplicate the photo');
+select pg_temp.reject($q$select public.update_my_coach_profile_with_photos(
+  '70000000-0000-0000-0000-000000000001', '{"bio":"Rejected photo update"}',
+  array['2/coach_gallery_cccccccc-cccc-4ccc-cccc-cccccccccccc.jpg'],
+  '{}')$q$, 'Coach gallery photo unavailable');
+select pg_temp.reject($q$select public.update_my_coach_profile_with_photos(
+  '70000000-0000-0000-0000-000000000004', '{}', '{}', '{}')$q$, 'Coach profile unavailable');
+select pg_temp.expect(public.get_my_coach_profile()->'gallery_photo_paths' = to_jsonb(array[:'gallery_photo']),
+  'a failed gallery save preserves the saved photos');
+select pg_temp.expect(
+  public.update_my_coach_profile_with_photos('70000000-0000-0000-0000-000000000001', '{}', '{}', array[:'gallery_photo'])
+  ->'gallery_photo_paths' = '[]'::jsonb, 'coaches can remove a public gallery photo');
+select pg_temp.reject('select * from private.linked_coach_profile()','permission denied');
+reset role;
+select pg_temp.expect((select status = 'approved' and bio = 'Junior clinics' from public.coach_applications
+  where id='70000000-0000-0000-0000-000000000001'),'a failed edit keeps the previous public listing');
+set local role authenticated;
+select pg_temp.login(1);
+select pg_temp.expect(public.get_my_coach_profile() is null,'an account without a coach listing has no editable coach profile');
+select pg_temp.login(3);
+select pg_temp.expect(public.get_my_coach_profile() is null,'a pending coach has no editable coach profile');
+reset role;
+update auth.sessions set not_after = now() - interval '1 second' where id = '10000000-0000-0000-0000-000000000002';
+set local role authenticated;
+select pg_temp.login(2);
+select pg_temp.expect(public.get_my_coach_profile() is null,'an expired linked coach session cannot load the editor');
+select pg_temp.reject($q$select public.update_my_coach_profile('70000000-0000-0000-0000-000000000001',
+  '{"bio":"Expired session"}')$q$,'Coach profile unavailable');
+reset role;
+update auth.sessions set not_after = null where id = '10000000-0000-0000-0000-000000000002';
+insert into public.coach_applications(id,email,status)
+  values ('70000000-0000-0000-0000-000000000099','bob@test.test','approved');
+set local role authenticated;
+select pg_temp.login(2);
+select pg_temp.expect(public.get_my_coach_profile() is null,'duplicate approved coach listings cannot be edited');
+reset role;
+delete from public.coach_applications where id = '70000000-0000-0000-0000-000000000099';
+set local role authenticated;
+select pg_temp.login(2);
 select public.messaging_api('preferences','{"allowRequests":false}');
 select pg_temp.login(1);
 select pg_temp.reject($q$select public.messaging_api('request','{"playerId":2,"body":"Hi Bob","clientId":"20000000-0000-0000-0000-000000000001"}')$q$,'unavailable');
@@ -154,6 +231,9 @@ insert into public.players(id,email,name) values(90,'bob@test.test','Ambiguous m
 set local role authenticated;
 select pg_temp.login(1);
 select pg_temp.expect(public.coach_message_target('70000000-0000-0000-0000-000000000001') is null,'duplicate player emails cannot resolve');
+select pg_temp.login(2);
+select pg_temp.expect(public.get_my_coach_profile() is null,'an ambiguous player link cannot edit a listing');
+select pg_temp.login(1);
 reset role;
 delete from public.players where id=90;
 set local role authenticated;
@@ -323,6 +403,7 @@ select pg_temp.expect(not has_sequence_privilege('authenticated','messaging.mess
 set local role anon;
 select pg_temp.reject($q$select public.messaging_api('status')$q$,'permission denied');
 select pg_temp.reject($q$select public.coach_message_target('70000000-0000-0000-0000-000000000001')$q$,'permission denied');
+select pg_temp.reject('select public.get_my_coach_profile()','permission denied');
 reset role;
 -- Worker claim/context returns generic copy and rechecks access after enqueue.
 update messaging.deliveries set available_at=now()-interval '1 second';
@@ -446,7 +527,7 @@ insert into public.players(id,email,name) values (26,' INCOMING-25@test.test ','
 insert into public.player_profile_details(player_id,date_of_birth) values
   (20,date '1990-01-01'),(21,date '1990-01-01'),(23,(current_date-interval '15 years')::date),
   (24,date '1990-01-01'),(25,date '1990-01-01');
-insert into public.coach_applications values ('70000000-0000-0000-0000-000000000020','incoming-20@test.test','approved');
+insert into public.coach_applications(id,email,status) values ('70000000-0000-0000-0000-000000000020','incoming-20@test.test','approved');
 
 set local role authenticated;
 select pg_temp.login(4);

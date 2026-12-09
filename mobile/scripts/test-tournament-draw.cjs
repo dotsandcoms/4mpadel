@@ -210,9 +210,11 @@ test('Draws and Results show only the selected final or playoff and title each m
     }
   }
 });
-test('draw and results tabs render in-app rather than routing through a browser', () => {
+test('local event results open in Matches while the Draws tab stays in-app', () => {
   const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
-  assert.match(screen, /<TournamentDraw event=/); assert.doesNotMatch(screen, /View published draws|openSitePath\(eventDrawPath/);
+  assert.match(screen, /<TournamentDraw event=/);
+  assert.match(screen, /routeTab === 'results' \? 'Matches'/);
+  assert.doesNotMatch(screen, /const eventTabs = \[[^\]]*'Results'|View published draws|openSitePath\(eventDrawPath/);
 });
 test('website draw links route to the native tab and retain explicit native source and notification targets', async () => {
   const routes = [], browsers = [], module = { exports: {} };

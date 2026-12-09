@@ -8,7 +8,7 @@ export type DrawMatch = { id: string; round: number; order: number; one: DrawTea
 export type DrawRound = { id: string; name: string; matches: DrawMatch[] };
 export type DrawStanding = { id: string; position: number; team: DrawTeam; played: number; won: number; lost: number; points: number };
 export type DrawSection = { id: string; name: string; kind: 'knockout' | 'group'; rounds: DrawRound[]; standings: DrawStanding[] };
-export type DrawChoice = { id: string; classId: string; name: string; stage: number; strength: number };
+export type DrawChoice = { id: string; classId: string; name: string; divisionName?: string; stage: number; strength: number };
 
 /** Results run from the final backwards. Draw/bracket source order is untouched. */
 export function orderedResultRounds(rounds: DrawRound[]): DrawRound[] {
@@ -36,7 +36,7 @@ function team(value: Row | null | undefined, directory: RankedPlayer[]): DrawTea
 }
 export function publishedDrawChoices(payload: unknown): DrawChoice[] {
   return rows(payload).filter(c => c.IsPublished || c.ShowDraws).flatMap(c => rows(c.TournamentDraws).map(d => ({
-    id: `${c.Id}:${d.Id}`, classId: String(c.Id), name: `${c.Name}${c.TournamentDraws.length > 1 ? ` · ${d.Name}` : ''}`,
+    id: `${c.Id}:${d.Id}`, classId: String(c.Id), name: `${c.Name}${c.TournamentDraws.length > 1 ? ` · ${d.Name}` : ''}`, divisionName: c.Name,
     stage: Number(d.Stage || 0), strength: Number(d.Strength || 0),
   })));
 }
