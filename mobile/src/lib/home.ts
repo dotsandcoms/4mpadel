@@ -7,10 +7,13 @@ import { siteUrl } from '@/lib/site';
 import { fetchEntryBalances } from '@/lib/entry-balances';
 import type { EntryBalance } from '@/lib/events';
 import { formatMoney } from '@/lib/event-rules';
-import { resultHighlights, resultPortraits, type ResultHighlight } from './home-results';
+import { resultPortraits, type ResultHighlight } from './home-results';
+import { eligibleHomeResult, readHomeCompetitionResults, type HomeResultSource } from './home-competition-results';
 
 const CALENDAR_FIELDS =
   'id, event_name, start_date, end_date, city, venue, sapa_status, slug, registered_players, featured_event, is_spotlight, is_manual, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
+
+const RECENT_RESULT_FIELDS = `${CALENDAR_FIELDS}, rankedin_id, is_visible, is_league, event_status, cancelled_at, registration_access, sanction_status`;
 
 const RANKEDIN_PROFILE =
   'https://api.rankedin.com/v1/player/playerprofileinfoasync';
@@ -33,6 +36,13 @@ export type CalendarEvent = {
   registration_opens_at: string | null;
   registration_closes_at: string | null;
   rankedin_url: string | null;
+  rankedin_id?: string | null;
+  is_visible?: boolean | null;
+  is_league?: boolean | null;
+  event_status?: string | null;
+  cancelled_at?: string | null;
+  registration_access?: string | null;
+  sanction_status?: string | null;
   organiser_name: string | null;
   organiser_badge_text: string | null;
   points: number | string | null;
@@ -48,6 +58,7 @@ export type CalendarEvent = {
   winnerName?: string | null;
   resultHighlight?: ResultHighlight | null;
   resultDivisions?: ResultHighlight[];
+  resultSource?: HomeResultSource;
   custom_image_url?: string | null;
   poster_image_url?: string | null;
   image_url?: string | null;
@@ -504,7 +515,7 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
     const responses = await Promise.all([
       supabase
         .from('calendar')
-        .select(CALENDAR_FIELDS)
+        .select(RECENT_RESULT_FIELDS)
         .or('featured_result.eq.true,show_in_recent_results.eq.true')
         .or('sanction_status.eq.approved,sanction_status.is.null')
         .neq('is_visible', false)
@@ -512,7 +523,7 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
         .limit(10),
       supabase
         .from('calendar')
-        .select(CALENDAR_FIELDS)
+        .select(RECENT_RESULT_FIELDS)
         .in('sapa_status', ['Gold', 'Super Gold', 'S Gold', 'Major'])
         .or('sanction_status.eq.approved,sanction_status.is.null')
         .neq('is_visible', false)
@@ -537,12 +548,13 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
       });
 
     const merged = [...byId.values()]
+      .filter(eligibleHomeResult)
       .sort((a, b) => (b.start_date || '').localeCompare(a.start_date || ''))
       .slice(0, 10);
 
     if (!merged.length) return [];
 
-    return await withPublishedResults(merged);
+    return await withPublishedResults(merged, strict);
   } catch (error) {
     if (strict) throw error;
     return [];
@@ -551,30 +563,10 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
 
 /** One read path for Home previews and the native all-winners sheet. */
 async function withPublishedResults(events: CalendarEvent[], strict = false): Promise<CalendarEvent[]> {
-  let winnersByEvent = new Map<number, unknown>();
-  try {
-    const { data: cache, error } = await supabase
-      .from('rankedin_results_cache')
-      .select('event_id, winners')
-      .eq('has_results', true)
-      .in(
-        'event_id',
-        events.map((event) => event.id)
-      );
-    if (error && strict) throw error;
-    for (const row of cache ?? []) {
-      const id = (row as { event_id?: number }).event_id;
-      if (typeof id === 'number') {
-        winnersByEvent.set(id, (row as { winners?: unknown }).winners);
-      }
-    }
-  } catch (error) {
-    if (strict) throw error;
-    winnersByEvent = new Map();
-  }
-
-  const highlights = new Map(events.map(event => [event.id, resultHighlights(winnersByEvent.get(event.id))]));
-  const names = [...new Set([...highlights.values()].flatMap(results => results.flatMap(result => result.winners.map(player => player.name))))];
+  const results = await readHomeCompetitionResults(supabase, events, strict);
+  const names = [...new Set([...results.values()].flatMap(result =>
+    result.divisions.flatMap(division => division.winners.map(player => player.name))
+  ))];
   let portraits: { id: number; name: string | null; image_url: string | null }[] = [];
   if (names.length) {
     // Batch only the public portraits needed by these published results.
@@ -586,20 +578,21 @@ async function withPublishedResults(events: CalendarEvent[], strict = false): Pr
     }
   }
   return events.map((event) => {
-    const divisions = (highlights.get(event.id) ?? []).map(result => resultPortraits(result, portraits));
+    const result = results.get(event.id);
+    const divisions = (result?.divisions ?? []).map(division => resultPortraits(division, portraits));
     return { ...event, winnerName: divisions[0]?.winners.map(player => player.name).join(' & ') ?? null,
-      resultHighlight: divisions[0] ?? null, resultDivisions: divisions };
+      resultHighlight: divisions[0] ?? null, resultDivisions: divisions, resultSource: result?.source };
   });
 }
 
 /** Fallback for a reopened sheet; ordinary Home taps reuse its account-scoped cache. */
 export async function fetchEventWinners(eventId: number): Promise<CalendarEvent | null> {
   if (!Number.isSafeInteger(eventId) || eventId <= 0) return null;
-  const { data, error } = await supabase.from('calendar').select(CALENDAR_FIELDS)
+  const { data, error } = await supabase.from('calendar').select(RECENT_RESULT_FIELDS)
     .eq('id', eventId).or('sanction_status.eq.approved,sanction_status.is.null')
     .neq('is_visible', false).maybeSingle();
   if (error) throw error;
-  if (!data) return null;
+  if (!data || data.id !== eventId || !eligibleHomeResult(data as CalendarEvent)) return null;
   return (await withPublishedResults([data as CalendarEvent], true))[0] ?? null;
 }
 

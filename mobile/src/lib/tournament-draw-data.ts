@@ -19,12 +19,15 @@ async function sharedRankedin(eventId: number, url: string, choice?: DrawChoice)
   if (Array.isArray(row?.payload)) return { payload: row.payload, updatedAt: row.updated_at, stale: true };
   throw new Error('Published draws could not load. Please try again.');
 }
-export async function fetchTournamentDrawChoices(event: EventDetail, source: EventDrawStatus['source'], matchId?: string): Promise<DrawChoice[]> {
+export async function fetchTournamentDrawChoices(
+  event: EventDetail, source: EventDrawStatus['source'], matchId?: string, options?: { archiveOnly?: boolean },
+): Promise<DrawChoice[]> {
   if (source === 'rankedin') {
     const id = rankedinEventId(event);
     if (!id) return [];
     const archive = await readRankedinEventArchive(supabase, event, id, 'classes');
     if (archive) return publishedDrawChoices(archive.payload).map(choice => ({ ...choice, archived: true }));
+    if (options?.archiveOnly) throw new Error('The archived draw list is unavailable.');
     return publishedDrawChoices((await sharedRankedin(event.id, `${API}/GetClassesAndDrawNamesAsync/?tournamentId=${id}`)).payload);
   }
   if (source !== 'native') return [];
@@ -33,7 +36,7 @@ export async function fetchTournamentDrawChoices(event: EventDetail, source: Eve
   if (error) throw error;
   const choices = (data || []).map(d => {
     const division = Array.isArray(d.tournament_divisions) ? d.tournament_divisions[0] : d.tournament_divisions;
-    return { id: d.id, classId: d.division_id, name: `${division?.name || 'Tournament draw'}${d.draw_kind === 'consolation' ? ' · Consolation' : ''}`, stage: 0, strength: 0 };
+    return { id: d.id, classId: d.division_id, name: `${division?.name || 'Tournament draw'}${d.draw_kind === 'consolation' ? ' · Consolation' : ''}`, stage: 0, strength: 0, drawKind: d.draw_kind };
   });
   if (matchId) {
     const { data: match } = await supabase.from('draw_matches').select('draw_id').eq('id', matchId).maybeSingle();

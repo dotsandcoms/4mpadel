@@ -179,9 +179,11 @@ test('verified mobile draws use exact archive receipts without cache or gateway 
   await assert.rejects(data.fetchTournamentDraw(event, 'rankedin', choice, []), /archived division draw is unavailable/);
   responseError = { code: 'PGRST202' };
   await assert.rejects(data.fetchTournamentDraw(event, 'rankedin', choice, []), /archived division draw is unavailable/);
+  await assert.rejects(data.fetchTournamentDrawChoices(event, 'rankedin', undefined, { archiveOnly: true }), /archived draw list is unavailable/);
   assert.deepEqual(calls, [
     ['get_rankedin_event_publication', 'summary', 501, '75153', undefined, undefined, undefined],
     ['get_rankedin_event_publication', 'classes', 501, '75153', undefined, undefined, undefined],
     ...Array.from({ length: 3 }, () => ['get_rankedin_event_publication', 'draw', 501, '75153', '177841', 0, 1]),
+    ['get_rankedin_event_publication', 'classes', 501, '75153', undefined, undefined, undefined],
   ]);
 });
