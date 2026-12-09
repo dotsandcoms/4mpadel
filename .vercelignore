@@ -27,6 +27,7 @@ mobile/src/*
 mobile/src/lib/*
 !mobile/src/lib/protected-data-api.ts
 !mobile/src/lib/rankedin-event-archive.ts
+!mobile/src/lib/tournament-handovers.ts
 !mobile/src/lib/event-draws.ts
 !mobile/src/lib/telemetry-privacy.js
 !mobile/src/lib/entry-analytics.js
