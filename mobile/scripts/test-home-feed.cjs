@@ -681,7 +681,7 @@ test('the official rail includes current Bronze and Promises events without dupl
 
 // Exercise the hook's lifecycle without a device or a second React renderer.
 // Deferred API responses make ownership and independent loading races deterministic.
-function homeHarness() {
+function homeHarness({ rankedInPublicEventsEnabled = true } = {}) {
   const slots = [], effects = [], calls = [], timers = new Set();
   let cursor = 0, source = '4m', active = true, enabled = true, auth;
   const payments = deferred(), cache = createHomeFeedCache();
@@ -704,8 +704,9 @@ function homeHarness() {
       getSession: async () => ({ data: { session: { user: { id: 'a', email: 'a@example.com' } } } }),
     } } },
     './use-screen-active': { useScreenActive: () => active },
+    '@/lib/public-event-source': { rankedInPublicEventsEnabled },
     '@/lib/home': {
-      fetchPlayer: response('profile', { name: 'Alice', rankedin_id: null }),
+      fetchPlayer: response('profile', { name: 'Alice', rankedin_id: null, player_id_text: '9007199254740995' }),
       fetchSchedule: response('schedule', { upcoming: [], registrationByEvent: new Map() }),
       fetchPendingPayments: response('payments', payments.promise),
       fetchFeatured: response('spotlight', [{ id: 1 }]), fetchHappeningNow: response('happening', []), fetchRecentResults: response('results', []),
@@ -715,7 +716,8 @@ function homeHarness() {
     '@/lib/premier-news': { fetchPremierNews: response('news', { articles: [{ title: 'Tour headlines' }] }) },
     '@/lib/pro-padel': { fetchProSnapshot: response('snapshot', { matches: [], tournaments: [], tournament: null }) },
     '@/lib/pro-padel-live': { fetchLiveTournaments: response('live', []) },
-    '@/lib/matches': { fetchPlayerMatches: response('matches', { upcoming: [] }) },
+    '@/lib/matches': { fetchPlayerMatches: response('matches', { upcoming: [] }),
+      fetchUpcomingNativePlayerMatches: response('native-matches', [{ MatchId: '4m:published', Info: { NativeEventId: '531' } }]) },
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/hooks/use-home-feed.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, require: name => modules[name], Date, Promise,
@@ -733,6 +735,32 @@ test('Home mounts safely before auth is ready and displays spotlight before a sl
   assert.equal(app.calls.some(([name]) => name === 'snapshot' || name === 'live' || name === 'news'), false);
   assert.equal(app.timers.size, 0);
   app.payments.resolve([]); await app.flush();
+});
+test('saved-only signed-in Home reads exact published 4M fixtures without a RankedIn account link', async () => {
+  const app = homeHarness({ rankedInPublicEventsEnabled: false });
+  await app.flush();
+  const view = await app.flush();
+  assert.equal(view.matches.data?.upcoming[0].Info.NativeEventId, '531');
+  assert.deepEqual(app.calls.filter(([name]) => name === 'native-matches'), [['native-matches', '9007199254740995']]);
+  assert.equal(app.calls.some(([name]) => name === 'matches'), false);
+  app.payments.resolve([]); await app.flush();
+});
+test('saved-only personal Home extras reuse 4M history and fixtures without requesting RankedIn win/loss', async () => {
+  const player = { id: 52, player_id_text: '9007199254740995', rankedin_id: 'R900000001', name: 'Test Player' };
+  const fixture = { MatchId: '4m:published' };
+  const calls = [];
+  const home = load('src/lib/home.ts', {
+    './public-event-source': { rankedInPublicEventsEnabled: false },
+    '@/lib/matches': {
+      fetchPlayerMatches: () => assert.fail('Home requested provider matches with live events disabled.'),
+      fetchPublicPlayerMatchLists: async (...args) => { calls.push(args); return { upcoming: [fixture], past: [] }; },
+    },
+    '@/lib/rankings': { fetchHomeRankingChange: async () => null },
+  });
+  const result = await home.fetchHomePlayerExtras(player);
+  assert.deepEqual(calls, [['9007199254740995', 'R900000001']]);
+  assert.equal(result.upcomingMatches[0], fixture);
+  assert.equal(result.winLoss, null);
 });
 test('switching source loads international news and scores once and stops its live timer when blurred', async () => {
   const app = homeHarness(); await app.flush();

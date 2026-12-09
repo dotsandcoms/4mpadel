@@ -8,7 +8,8 @@ import { fetchPublicClubArea } from '@/lib/clubs';
 import { fetchMediaAlbums } from '@/lib/media';
 import { fetchPremierNews } from '@/lib/premier-news';
 import { fetchProSnapshot } from '@/lib/pro-padel';
-import { fetchPlayerMatches } from '@/lib/matches';
+import { fetchPlayerMatches, fetchUpcomingNativePlayerMatches } from '@/lib/matches';
+import { rankedInPublicEventsEnabled } from '@/lib/public-event-source';
 import { fetchLiveTournaments } from '@/lib/pro-padel-live';
 import { fetchHomeTourPresentation } from '@/lib/home-tour-presentation';
 import { homeTourEvents } from '@/lib/home-feed';
@@ -88,8 +89,13 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
   const schedule = useHomeResource(owner, active, 'schedule', 60000, () => fetchSchedule(email, true), signedIn);
   const payments = useHomeResource(owner, active, 'payments', 60000, () => fetchPendingPayments(email, true), signedIn);
   const following = useHomeResource(owner, active, 'following', 45000, () => fetchFollowingFeed('all', 12), signedIn);
-  const matches = useHomeResource(owner, active, `matches:${profile.data?.rankedin_id ?? ''}`, 300000,
-    () => fetchPlayerMatches(profile.data?.rankedin_id, { includeHistory: false, requireUpcoming: true }), !!profile.data?.rankedin_id);
+  const useSavedFixtures = rankedInPublicEventsEnabled === false;
+  const fixturePlayerId = profile.data?.player_id_text ?? profile.data?.id;
+  const matches = useHomeResource(owner, active, useSavedFixtures ? `native-matches:${fixturePlayerId ?? ''}` : `matches:${profile.data?.rankedin_id ?? ''}`, 300000,
+    async () => useSavedFixtures && fixturePlayerId
+      ? { upcoming: await fetchUpcomingNativePlayerMatches(fixturePlayerId), past: [] }
+      : fetchPlayerMatches(profile.data?.rankedin_id, { includeHistory: false, requireUpcoming: true }),
+    useSavedFixtures ? signedIn && !!fixturePlayerId : !!profile.data?.rankedin_id);
   const local = source === '4m';
   const spotlight = useHomeResource(owner, active, 'spotlight', 90000, () => fetchFeatured(true), local);
   const happening = useHomeResource(owner, active, 'happening', 60000, () => fetchHappeningNow(true), local);

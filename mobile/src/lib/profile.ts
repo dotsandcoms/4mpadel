@@ -4,8 +4,9 @@ import { parseSponsors } from '@/lib/sponsors';
 import { clearDraftText, loadDraftText, saveDraftText } from './profile-draft-storage';
 import type { Session, User } from '@supabase/supabase-js';
 
-import { fetchPlayerMatches, isMatchWinner, parseMatchDate, type PlayerMatch } from './matches';
+import { fetchPlayerMatches, fetchPublicPlayerMatchLists, isMatchWinner, parseMatchDate, type PlayerMatch } from './matches';
 import { readArchivedPlayerHistory } from './player-match-archive';
+import { rankedInPublicEventsEnabled } from './public-event-source';
 import { collectSignupDevice, resolveSignupSource } from './signup-source';
 import { supabase } from './supabase';
 import { birthDateError, type PlaytomicExtraction } from './profile-details';
@@ -240,6 +241,7 @@ export type ProfileStats = {
   losses: number;
   lastFive: Array<'W' | 'L'>;
   winRatio: number;
+  savedCoverage?: true;
 };
 
 export type ProfileTransaction = {
@@ -395,16 +397,18 @@ async function fetchPlayerRow(email: string): Promise<PlayerRow | null> {
 
 async function fetchProfileStats(player: PlayerRow): Promise<ProfileStats> {
   const rankedinId = player.rankedin_id ? String(player.rankedin_id) : null;
+  const useSavedHistory = rankedInPublicEventsEnabled === false;
+  const playerId = player.player_id_text ?? (Number.isSafeInteger(player.id) ? String(player.id) : '');
   // When form is already stored, the first archive page is enough for the career totals.
-  const archive = await readArchivedPlayerHistory(
+  const archive = useSavedHistory ? null : await readArchivedPlayerHistory(
     supabase, player.player_id_text ?? player.id, rankedinId, undefined, player.match_form ? 1 : undefined,
   );
-  const matches = archive?.career ? {
+  const matches = useSavedHistory ? await fetchPublicPlayerMatchLists(playerId, rankedinId, { includeNativeUpcoming: false }) : archive?.career ? {
     career: archive.career,
     past: archive.matches.filter(match => typeof isMatchWinner(match) === 'boolean')
       .sort((left, right) => parseMatchDate(right.Info?.Date).getTime() - parseMatchDate(left.Info?.Date).getTime()),
   } : await fetchPlayerMatches(rankedinId);
-  const past = matches.past;
+  const past = useSavedHistory ? matches.past.filter(match => typeof isMatchWinner(match) === 'boolean') : matches.past;
   const wins = matches.career?.wins ?? past.filter((match) => isMatchWinner(match)).length;
   const played = matches.career?.played ?? past.length;
 
@@ -415,6 +419,7 @@ async function fetchProfileStats(player: PlayerRow): Promise<ProfileStats> {
     losses: matches.career?.losses ?? Math.max(0, played - wins),
     lastFive: lastFiveOf(player.match_form, past),
     winRatio: played > 0 ? Math.round((wins / played) * 1000) / 10 : 0,
+    ...(useSavedHistory && { savedCoverage: true }),
   };
 }
 

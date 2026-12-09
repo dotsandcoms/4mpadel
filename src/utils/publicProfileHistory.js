@@ -30,7 +30,7 @@ export async function readPublicProfileHistory({ client, playerId, rankedinId, l
                 if (matches.length) showSavedMatches();
                 return matches;
             });
-        const legacyRead = Promise.resolve().then(loadLegacy).catch(() => []);
+        const legacyRead = loadLegacy ? Promise.resolve().then(loadLegacy).catch(() => []) : [];
         const [saved, legacy] = await Promise.all([savedRead, legacyRead]);
         historical = mergePublishedTournamentResults(Array.isArray(legacy) ? legacy : [], saved);
     };

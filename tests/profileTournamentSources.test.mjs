@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
-import { buildProfileTournaments, showPlayerTournaments } from '../src/utils/profileTournamentSources.js';
+import { buildProfileTournaments, profileEventDestination, readProfileSavedParticipation, showPlayerTournaments } from '../src/utils/profileTournamentSources.js';
 
 const player = { id: 100, email: 'fictional@example.test', name: 'Fictional Player' };
 const ownedEvent = {
@@ -95,4 +95,65 @@ test('a failed legacy request or a changed player context cannot clear the 4M ev
         show: rows => { updates.push(rows); controller.abort(); },
     });
     assert.deepEqual(updates, [['4M event'], ['4M event']]);
+});
+
+test('verified participation appears with 4M events and cannot launch RankedIn when disabled', async () => {
+    const signal = new AbortController().signal;
+    const player = { id: '54', name: 'Saved Player', email: 'saved@example.invalid', rankedin_id: 'R000000054' };
+    const eventId = '9007199254740993';
+    const reads = [];
+    const archive = {
+        source: 'archive', coverage: 'complete-provider-feed', playerId: player.id, rankedinId: player.rankedin_id,
+        providerPlayerId: '154', snapshotId: '00000000-0000-4000-8000-000000000054',
+        projectionId: 'a'.repeat(32), updatedAt: '2026-12-08T11:00:00Z', total: 3,
+        events: [
+            { providerId: '671', kind: 'tournament', name: 'Saved open', startDate: '2023-11-12', endDate: null, calendarId: eventId },
+            { providerId: '672', kind: 'tournament', name: 'Archive without calendar', startDate: '2023-11-11', endDate: null },
+            { providerId: '673', kind: 'clubleague', name: 'Hidden fixture', startDate: '2023-11-10', endDate: null, calendarId: '50' },
+        ],
+    };
+    const client = {
+        rpc(name, args) {
+            reads.push([name, args]);
+            return Promise.resolve({ data: archive });
+        },
+        from(table) {
+            const operation = {
+                select: () => operation, eq: () => operation, or: () => operation,
+                in(column, ids) {
+                    reads.push([table, column, ids]);
+                    return operation;
+                },
+                abortSignal() {
+                    return Promise.resolve({ data: table === 'calendar' ? [
+                        { id: Number(eventId), event_id_text: eventId, slug: 'verified-open', is_visible: true, sanction_status: 'approved' },
+                        { id: 50, slug: 'unpublished', is_visible: false },
+                    ] : [] });
+                },
+            };
+            return operation;
+        },
+    };
+    const saved = await readProfileSavedParticipation(client, player, signal);
+    assert.deepEqual(saved.map(row => profileEventDestination(row, false)), [
+        { path: '/calendar/verified-open', external: false }, null, null,
+    ]);
+    assert.equal(saved[0].db_id, eventId);
+    assert.deepEqual(reads[1], ['calendar', 'id', [eventId, '50']]);
+    assert.deepEqual(profileEventDestination({ id: 975 }, true),
+        { path: 'https://www.rankedin.com/en/tournament/975', external: true });
+    assert.equal(profileEventDestination({ id: 975 }, false), null);
+
+    const views = [];
+    await showPlayerTournaments({
+        signal,
+        read4M: async () => ({ localRegs: [], scheduleRows: [], participants: [] }),
+        readSaved: async () => saved,
+        build: (snapshot, legacy, signal, archive) => buildProfileTournaments(client, player, snapshot, legacy, signal, archive),
+        show: rows => views.push(rows),
+    });
+    assert.deepEqual(views.map(view => view.past.map(row => row.name)), [
+        [], ['Saved open', 'Archive without calendar', 'Hidden fixture'],
+    ]);
+    assert.ok(reads.every(read => !JSON.stringify(read).includes('rankedin.com')));
 });

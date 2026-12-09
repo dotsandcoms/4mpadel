@@ -19,6 +19,9 @@ import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { resultRankingKey } from '../utils/rankedinResults';
 import { readPublicProfileHistory } from '../utils/publicProfileHistory';
 import { archivedTournamentDateLabel, publishedTournamentMatchId } from '../../mobile/src/lib/player-match-archive.ts';
+import { mergePlayerUpcomingFixtures, readPlayerUpcomingFixtures } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
+import { isRankedinHostedImage, rankedInPublicEventsEnabled } from '../utils/publicEventArchive.js';
+import { rankedInPublicRankingsEnabled } from '../utils/publicRankingSource.js';
 import { usePendingPayments } from '../hooks/usePendingPayments';
 import { useClubs } from '../hooks/useClubs';
 import SearchableSelect from '../components/SearchableSelect';
@@ -29,8 +32,10 @@ import {
     SCHEDULE_CHANGED_EVENT,
 } from '../utils/playerSchedule';
 import { resolveScheduleEntryCta, navigateToEntryCta } from '../utils/eventCta';
-import { buildProfileTournaments, showPlayerTournaments } from '../utils/profileTournamentSources';
+import { buildProfileTournaments, profileEventDestination, readProfileSavedParticipation, showPlayerTournaments } from '../utils/profileTournamentSources';
 import { getEventStatusColors, getContrastTextForAccent } from '../utils/eventStatus';
+
+const profilePhotoAvailable = url => url && ((rankedInPublicEventsEnabled && rankedInPublicRankingsEnabled) || !isRankedinHostedImage(url));
 
 const REFUND_REASON_LABELS = {
     owner_withdraw: 'Withdrawal',
@@ -212,7 +217,7 @@ const PlayerProfile = () => {
     const [upcomingEvents, setUpcomingEvents] = useState([]);
     const [pastEvents, setPastEvents] = useState([]);
     const [eventViewTab, setEventViewTab] = useState('upcoming'); // 'upcoming' | 'past' | 'pending'
-    const [matchViewTab, setMatchViewTab] = useState('upcoming'); // 'upcoming' | 'past'
+    const [matchViewTab, setMatchViewTab] = useState(rankedInPublicEventsEnabled ? 'upcoming' : 'past'); // 'upcoming' | 'past'
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
     const [loadingEvents, setLoadingEvents] = useState(true);
@@ -846,10 +851,13 @@ const PlayerProfile = () => {
     const totalMatchPages = Math.ceil((matchHistory.history || []).length / matchesPerPage);
     const currentMatchesUpcomingList = (matchHistory.upcoming || []).slice(indexOfFirstMatch, indexOfLastMatch);
     const totalUpcomingMatchPages = Math.ceil((matchHistory.upcoming || []).length / matchesPerPage);
+    const profileId = player?.id, exactProfileId = player?.player_id_text;
+    const profileEmail = player?.email, profileName = player?.name, linkedRankedinId = player?.rankedin_id;
 
 
     useEffect(() => {
-        if (!player?.email) return;
+        if (!profileEmail) return;
+        const tournamentPlayer = { id: profileId, player_id_text: exactProfileId, email: profileEmail, name: profileName, rankedin_id: linkedRankedinId };
         let request;
         const fetchEvents = () => {
             request?.abort();
@@ -860,16 +868,18 @@ const PlayerProfile = () => {
                 read4M: async () => {
                     const [regs, scheduleRows, participantRows] = await Promise.all([
                         supabase.from('event_registrations').select('*, calendar(*)')
-                            .or(`email.ilike.${player.email},partner_email.ilike.${player.email}`).neq('status', 'withdrawn').abortSignal(signal),
-                        fetchScheduledEventsWithCalendar(player.email).catch(() => []),
+                            .or(`email.ilike.${profileEmail},partner_email.ilike.${profileEmail}`).neq('status', 'withdrawn').abortSignal(signal),
+                        fetchScheduledEventsWithCalendar(profileEmail).catch(() => []),
                         supabase.from('tournament_participants').select('event_id, is_paid')
-                            .or(`email.ilike.${player.email},profile_id.eq.${player.id}`).abortSignal(signal),
+                            .or(`email.ilike.${profileEmail},profile_id.eq.${profileId}`).abortSignal(signal),
                     ]);
                     if (regs.error) throw regs.error;
                     return { localRegs: regs.data || [], scheduleRows, participants: participantRows.data || [] };
                 },
-                readLegacy: player.rankedin_id ? () => getPlayerEventsAsync(player.rankedin_id, signal) : undefined,
-                build: (local, legacy) => buildProfileTournaments(supabase, player, local, legacy, signal),
+                readSaved: () => readProfileSavedParticipation(supabase, tournamentPlayer, signal),
+                readLegacy: rankedInPublicEventsEnabled && linkedRankedinId
+                    ? () => getPlayerEventsAsync(linkedRankedinId, signal) : undefined,
+                build: (local, legacy, signal, archived) => buildProfileTournaments(supabase, tournamentPlayer, local, legacy, signal, archived),
                 show: ({ upcoming, past }) => {
                     setUpcomingEvents(upcoming);
                     setPastEvents(past);
@@ -893,14 +903,14 @@ const PlayerProfile = () => {
             window.removeEventListener('4m:registrations-changed', fetchEvents);
             window.removeEventListener(SCHEDULE_CHANGED_EVENT, fetchEvents);
         };
-    }, [player?.id, player?.email, player?.name, player?.rankedin_id, getPlayerEventsAsync]);
+    }, [profileId, exactProfileId, profileEmail, profileName, linkedRankedinId, getPlayerEventsAsync]);
 
     useEffect(() => {
         const playerId = player?.player_id_text ?? player?.id;
         const rankedinId = player?.rankedin_id;
         setMatchHistory({ upcoming: [], history: [] });
         setCurrentMatchPage(1);
-        if (playerId && !rankedinId) setMatchViewTab('past');
+        if (playerId && (!rankedInPublicEventsEnabled || !rankedinId)) setMatchViewTab('past');
         if (!playerId && !rankedinId) {
             setLoadingMatches(false);
             return;
@@ -910,16 +920,18 @@ const PlayerProfile = () => {
         const fetchMatches = async () => {
             setLoadingMatches(true);
             try {
-                const [upcoming, history, events] = await Promise.all([
-                    rankedinId ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
+                const legacyEvents = rankedInPublicEventsEnabled && Boolean(rankedinId);
+                const [upcoming, history, events, fixtures] = await Promise.all([
+                    legacyEvents ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
                     readPublicProfileHistory({ client: supabase, playerId, rankedinId, signal,
-                        loadLegacy: () => getPlayerMatches(rankedinId, true, 20, signal),
+                        loadLegacy: legacyEvents ? () => getPlayerMatches(rankedinId, true, 20, signal) : undefined,
                         onSavedMatches: history => {
                             setMatchHistory(current => ({ ...current, history }));
                             setLoadingMatches(false);
                         },
                     }),
-                    rankedinId ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
+                    legacyEvents ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
+                    readPlayerUpcomingFixtures(supabase, playerId, signal).catch(() => null),
                 ]);
                 if (signal.aborted) return;
 
@@ -944,7 +956,7 @@ const PlayerProfile = () => {
                 const enrichedUpcoming = filterValid(upcoming).map(enrichWithEventDate);
                 const enrichedHistory = filterValid(history).map(enrichWithEventDate);
 
-                const futureUpcoming = enrichedUpcoming.filter(isFutureProfileMatch);
+                const futureUpcoming = mergePlayerUpcomingFixtures(fixtures, enrichedUpcoming.filter(isFutureProfileMatch));
                 const passedFromUpcoming = enrichedUpcoming.filter((match) => !isFutureProfileMatch(match));
 
                 const historyKeys = new Set(enrichedHistory.map(getProfileMatchDedupeKey));
@@ -1525,8 +1537,10 @@ const PlayerProfile = () => {
     }
 
     // Supplementary tournament records expand the match log without changing career totals.
-    const completedMatches = matchHistory.history.filter(match => !player?.rankedin_id
-        || !match.Info?.NativeResultId && !match.Info?.ArchivedTournamentResult);
+    const completedMatches = matchHistory.history.filter(({ Info }) => {
+        if (!rankedInPublicEventsEnabled && Info?.ArchivedTournamentResult) return typeof Info.IsWinner === 'boolean';
+        return !rankedInPublicEventsEnabled || !player?.rankedin_id || !Info?.NativeResultId && !Info?.ArchivedTournamentResult;
+    });
     const totalPlayedMatches = completedMatches.length;
     let winsCount = 0;
     completedMatches.forEach((match) => {
@@ -1676,7 +1690,7 @@ const PlayerProfile = () => {
                                     onClick={() => document.getElementById('imageUploadMobile').click()}
                                     className="w-22 h-22 sm:w-28 sm:h-28 rounded-full bg-slate-900 border-4 border-slate-950 shadow-xl overflow-hidden cursor-pointer relative transition-transform duration-300 hover:scale-105"
                                 >
-                                    {formData.image_url ? (
+                                    {profilePhotoAvailable(formData.image_url) ? (
                                         <img src={formData.image_url} alt="Profile" className="w-full h-full object-cover" />
                                     ) : (
                                         <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-neutral-800 to-neutral-950 text-white/20 text-xl font-bold">
@@ -2856,7 +2870,7 @@ const PlayerProfile = () => {
                                                     <span className="text-xl font-black">{player.skill_rating}</span>
                                                 </div>
                                                 <div className="flex-1">
-                                                    <p className="text-[10px] font-black text-padel-green uppercase tracking-widest">Rankedin Rating</p>
+                                                    <p className="text-[10px] font-black text-padel-green uppercase tracking-widest">{rankedInPublicRankingsEnabled ? 'RankedIn Rating' : 'Saved Skill Rating'}</p>
                                                     <div className="h-1.5 w-full bg-white/5 rounded-full mt-1 overflow-hidden">
                                                         <div
                                                             className="h-full bg-padel-green transition-all duration-1000"
@@ -2984,10 +2998,10 @@ const PlayerProfile = () => {
                                 {(formData.additional_images || []).map((imgUrl, index) => (
                                     <div
                                         key={index}
-                                        onClick={() => setActiveLightboxImg(imgUrl)}
+                                        onClick={() => { if (profilePhotoAvailable(imgUrl)) setActiveLightboxImg(imgUrl); }}
                                         className="w-18 h-18 shrink-0 rounded-2xl border border-white/10 overflow-hidden relative group cursor-pointer bg-[#0a0a0a] transition-all hover:border-padel-green/50"
                                     >
-                                        <img src={imgUrl} alt={`Gallery ${index + 1}`} className="w-full h-full object-cover" />
+                                        {profilePhotoAvailable(imgUrl) && <img src={imgUrl} alt={`Gallery ${index + 1}`} className="w-full h-full object-cover" />}
                                         <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                                             <span className="text-[7.5px] font-black uppercase tracking-wider text-white bg-black/60 px-1.5 py-0.5 rounded">View</span>
                                         </div>
@@ -3060,7 +3074,7 @@ const PlayerProfile = () => {
                                     className="w-32 h-32 md:w-40 md:h-40 rounded-full bg-neutral-900 border border-white/10 p-1 shadow-xl overflow-hidden cursor-pointer relative transition-transform duration-300 hover:scale-105"
                                 >
                                     <div className="w-full h-full rounded-full overflow-hidden border border-white/20 relative">
-                                        {formData.image_url ? (
+                                        {profilePhotoAvailable(formData.image_url) ? (
                                             <img src={formData.image_url} alt="Profile" className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" />
                                         ) : (
                                             <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-neutral-800 to-neutral-950">
@@ -3300,7 +3314,7 @@ const PlayerProfile = () => {
                                                             <span className="text-xl font-black">{player.skill_rating}</span>
                                                         </div>
                                                         <div className="flex-1">
-                                                            <p className="text-[10px] font-black text-padel-green uppercase tracking-widest">Rankedin Rating</p>
+                                                            <p className="text-[10px] font-black text-padel-green uppercase tracking-widest">{rankedInPublicRankingsEnabled ? 'RankedIn Rating' : 'Saved Skill Rating'}</p>
                                                             <div className="h-1.5 w-full bg-white/5 rounded-full mt-1 overflow-hidden">
                                                                 <div
                                                                     className="h-full bg-padel-green transition-all duration-1000"
@@ -3510,10 +3524,10 @@ const PlayerProfile = () => {
                                     {(formData.additional_images || []).map((imgUrl, index) => (
                                         <div
                                             key={index}
-                                            onClick={() => setActiveLightboxImg(imgUrl)}
+                                            onClick={() => { if (profilePhotoAvailable(imgUrl)) setActiveLightboxImg(imgUrl); }}
                                             className="w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-2xl border border-white/10 overflow-hidden relative group cursor-pointer bg-[#0a0a0a] transition-all hover:border-[#beff00]/50 hover:shadow-lg hover:shadow-[#beff00]/5"
                                         >
-                                            <img src={imgUrl} alt={`Gallery ${index + 1}`} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" />
+                                            {profilePhotoAvailable(imgUrl) && <img src={imgUrl} alt={`Gallery ${index + 1}`} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" />}
                                             <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                                                 <span className="text-[9px] font-black uppercase tracking-wider text-white bg-black/60 px-2 py-1 rounded-md">View</span>
                                             </div>
@@ -4641,7 +4655,9 @@ const PlayerProfile = () => {
 
                                                                         const hasPending = pendingPayments?.some(p => p.id === event.db_id);
                                                                         const showPendingRibbon = currentTab !== 'past' && event.isPaid && hasPending;
-                                                                        const cta = currentTab !== 'past' ? resolveScheduleEntryCta(event) : null;
+                                                                        const destination = profileEventDestination(event, rankedInPublicEventsEnabled);
+                                                                        const cta = currentTab !== 'past' && destination && !destination.external
+                                                                            ? resolveScheduleEntryCta(event) : null;
                                                                         const accent = getEventStatusColors(event.sapa_status).fill;
 
                                                                         return (
@@ -4679,18 +4695,15 @@ const PlayerProfile = () => {
                                                                                                 {new Date(event.start_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                                                                                             </span>
                                                                                         </div>
-                                                                                        <button
-                                                                                            onClick={() => {
-                                                                                                if (event.slug || event.db_id) {
-                                                                                                    navigate(`/calendar/${event.slug || event.db_id}`);
-                                                                                                } else {
-                                                                                                    window.open(`https://www.rankedin.com/en/tournament/${event.id}`, '_blank');
-                                                                                                }
-                                                                                            }}
+                                                                                        {destination && <button
+                                                                                            aria-label={`Open ${event.name || event.event_name}`}
+                                                                                            onClick={() => destination.external
+                                                                                                ? window.open(destination.path, '_blank', 'noopener,noreferrer')
+                                                                                                : navigate(destination.path)}
                                                                                             className="w-8 h-8 rounded-lg bg-white/[0.05] border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all hover:bg-padel-green/20 hover:border-padel-green/30 group/btn"
                                                                                         >
                                                                                             <ExternalLink size={14} className="group-hover/btn:scale-110 transition-transform" />
-                                                                                        </button>
+                                                                                        </button>}
                                                                                     </div>
 
                                                                                     <h4 className={`text-lg font-black text-white mb-4 line-clamp-2 uppercase tracking-tight ${textColor} transition-colors`}>
@@ -4723,7 +4736,7 @@ const PlayerProfile = () => {
                                                                     <p className="text-gray-500 font-black uppercase tracking-[0.2em] text-[10px]">
                                                                         {currentTab === 'upcoming' ? 'No upcoming events listed' : currentTab === 'pending' ? 'No pending payments listed' : 'No past events listed'}
                                                                     </p>
-                                                                    <p className="text-gray-600 text-[9px] mt-2 font-bold uppercase tracking-widest">Connect your Rankedin profile to see your schedule</p>
+                                                                    {rankedInPublicEventsEnabled && !player?.rankedin_id && <p className="text-gray-600 text-[9px] mt-2 font-bold uppercase tracking-widest">Link your RankedIn profile to include its schedule</p>}
                                                                 </div>
                                                             </div>
                                                         )}
@@ -4879,7 +4892,7 @@ const PlayerProfile = () => {
 
                                                                                             <div className="flex flex-col items-center lg:items-end justify-center min-w-[140px] pt-4 lg:pt-0 border-t lg:border-t-0 border-white/10">
                                                                                                 <div className="px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.15em] bg-orange-500/[0.08] text-orange-500 border border-orange-500/30 shadow-lg backdrop-blur-sm">
-                                                                                                    Upcoming
+                                                                                                    {info.NativeFixtureStatus === 'live' ? 'Live' : 'Upcoming'}
                                                                                                 </div>
                                                                                             </div>
                                                                                         </div>

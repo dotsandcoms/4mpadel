@@ -13,6 +13,7 @@ function decoder(file) {
 const decoders = {
  './player-match-archive': decoder('src/lib/player-match-archive.ts'),
  './player-completed-matches': decoder('src/lib/player-completed-matches.ts'),
+ './player-upcoming-fixtures': decoder('src/lib/player-upcoming-fixtures.ts'),
  './tournament-handovers': decoder('src/lib/tournament-handovers.ts'),
 };
 const old = { Info: { EventName: 'Pretoria Major', Date: '14/08/2026', Challenger: { Name: 'A' }, Challenged: { Name: 'B' } }, Score: { Score: [{ Score1: 2, Score2: 1 }], IsSummary: true } };
@@ -24,7 +25,8 @@ function setup(row, live = {}) {
   return Promise.resolve(live.rpc?.(name, args) ?? { error: { code: 'PGRST202' } });
  } };
  vm.runInNewContext(source, { module, exports: module.exports,
- require: name => decoders[name] || (name.includes('supabase') ? { supabase } : { LIVE_AFTER_MS: 0 }),
+ require: name => decoders[name] || (name === './public-event-source' ? { rankedInPublicEventsEnabled: live.rankedInPublicEventsEnabled !== false }
+  : name.includes('supabase') ? { supabase } : { LIVE_AFTER_MS: 0 }),
  Date, URL, AbortController, setTimeout, clearTimeout,
  fetch: async (url, options) => { calls.push(url); if (url.includes('playerprofileinfo')) await live.releaseProfile;
  if(live.fail)throw Error('offline');
@@ -201,6 +203,29 @@ test('verified historical archive takes precedence over provider history and ret
  assert(!h.calls.some(url => url.includes('takehistory=true') || url.includes('ParticipatedEvents')));
 });
 
+test('saved-only profiles and Home matches use exact 4M fixtures and verified results without contacting RankedIn', async () => {
+ const fixture = {
+  id: '32000000-0000-4000-8000-000000000001', eventId: '520', eventName: '4M Upcoming', kind: 'tournament',
+  startsAt: '2099-04-09T09:00:00+02:00', status: 'scheduled',
+  teamOne: ['Opponent A', 'Opponent B'], teamTwo: ['Fixture Player', 'Partner'], playerTeam: 2,
+ };
+ const h = setup(null, { rankedInPublicEventsEnabled: false, rpc: (name, args) => {
+  assert.equal(args.p_player_id, exactPlayerId);
+  if (name === 'get_public_player_upcoming_fixtures') return { data: { playerId: exactPlayerId, fixtures: [fixture] } };
+  if (name === 'get_public_player_rankedin_match_history') return { data: archiveReceipt };
+  assert.equal(name, 'get_public_player_competition_results');
+  return { data: { playerId: exactPlayerId, matches: [localMatch] } };
+ } });
+ assert.equal((await h.api.fetchPlayerMatches(legacyId)).past.length, 0);
+ const result = await h.api.fetchPublicPlayerMatchLists(exactPlayerId, legacyId);
+ assert.deepEqual(Array.from(result.past, row => row.Info.EventName), ['4M Open', 'Saved Pretoria final']);
+ assert.equal(result.upcoming[0].Info.Challenger.Name, 'Fixture Player');
+ assert.equal(result.upcoming[0].Info.NativeEventId, fixture.eventId);
+ assert.equal(result.upcoming[0].Info.NativeFixtureId, fixture.id);
+ assert.equal((await h.api.fetchUpcomingNativePlayerMatches(exactPlayerId))[0].Info.EventName, '4M Upcoming');
+ assert.equal(h.calls.length, 0);
+});
+
 test('incomplete archive falls back to existing provider history and career totals', async () => {
  const h = setup(cache(360000), {
   upcoming: {Payload: []}, past: {Payload: [old]},
@@ -227,7 +252,7 @@ test('aborted public profile requests discard late verified history', async () =
  assert.equal((await request).past.length, 0);
 });
 
-function loadSignedInProfile(h, player = {}) {
+function loadSignedInProfile(h, player = {}, rankedInPublicEventsEnabled = true) {
  const code = ts.transpileModule(fs.readFileSync('src/lib/profile.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
  }).outputText;
@@ -248,6 +273,7 @@ function loadSignedInProfile(h, player = {}) {
  const dependencies = {
   './sapa-main-ranking': decoder('src/lib/sapa-main-ranking.ts'),
   './matches': h.api,
+  './public-event-source': { rankedInPublicEventsEnabled },
   './player-match-archive': decoders['./player-match-archive'],
   './supabase': { supabase: { from: () => query, rpc: h.rpc } },
  };
@@ -289,6 +315,19 @@ test('signed-in profile preserves stored form and a confirmed zero-match archive
  assert.equal(stats.winRatio, 0);
  assert.deepEqual([...stats.lastFive], ['W', 'L']);
  assert.equal(h.calls.length, 0);
+});
+
+test('signed-in saved-only stats describe available results when full career data is unavailable', async () => {
+ const h = setup(null, { rankedInPublicEventsEnabled: false, rpc: (name, args) => {
+  assert.equal(args.p_player_id, exactPlayerId);
+  return { data: name === 'get_public_player_competition_results' ? { playerId: exactPlayerId, matches: [localMatch] } : null };
+ } });
+ const { stats } = await loadSignedInProfile(h, {}, false);
+ assert.equal(stats.savedCoverage, true);
+ assert.equal(stats.played, 1);
+ assert.equal(stats.losses, 1);
+ assert.equal(h.calls.length, 0);
+ assert.ok(!h.rpcCalls.some(([name]) => name === 'get_public_player_upcoming_fixtures'));
 });
 
 test('signed-in profile preserves existing career results when an exact archive is unavailable', async () => {

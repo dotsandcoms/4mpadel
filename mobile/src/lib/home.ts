@@ -1,7 +1,8 @@
 import { withSapaMainRanking } from './sapa-main-ranking';
 import { fetchHomeRankingChange } from '@/lib/rankings';
 import { joinedOne } from './query-result';
-import { fetchPlayerMatches, type PlayerMatch } from '@/lib/matches';
+import { fetchPlayerMatches, fetchPublicPlayerMatchLists, type PlayerMatch } from '@/lib/matches';
+import { publicEventAsset, rankedInPublicEventsEnabled } from './public-event-source';
 import { supabase } from '@/lib/supabase';
 import { siteUrl } from '@/lib/site';
 import { fetchEntryBalances } from '@/lib/entry-balances';
@@ -73,6 +74,7 @@ export type ScheduleEntryCta = {
 
 export type HomePlayer = {
   id: number;
+  player_id_text?: string;
   name: string | null;
   rank_label: string | null;
   points: number | null;
@@ -166,7 +168,7 @@ export async function fetchHomeBundle(email?: string | null, options?: HomeBundl
   let rankingChange: number | null = null;
   let upcomingMatches: PlayerMatch[] = [];
   let pastMatches: PlayerMatch[] = [];
-  if (player?.rankedin_id && !options?.deferPlayerExtras) {
+  if (player && (rankedInPublicEventsEnabled === false || player.rankedin_id) && !options?.deferPlayerExtras) {
     const extras = await fetchHomePlayerExtras({ ...player, winLoss: null });
     winLoss = extras.winLoss;
     rankingChange = extras.rankingChange;
@@ -192,6 +194,13 @@ export async function fetchHomeBundle(email?: string | null, options?: HomeBundl
 }
 
 export async function fetchHomePlayerExtras(player: HomePlayer) {
+  if (rankedInPublicEventsEnabled === false) {
+    const playerId = player.player_id_text ?? (Number.isSafeInteger(player.id) ? String(player.id) : '');
+    const [matches, rankingChange] = await Promise.all([
+      fetchPublicPlayerMatchLists(playerId, player.rankedin_id), fetchHomeRankingChange(player),
+    ]);
+    return { winLoss: null, rankingChange, upcomingMatches: matches.upcoming, pastMatches: matches.past };
+  }
   if (!player.rankedin_id) return {
     winLoss: null, rankingChange: null,
     upcomingMatches: [] as PlayerMatch[], pastMatches: [] as PlayerMatch[],
@@ -426,13 +435,14 @@ export async function fetchPlayer(email: string, strict = false): Promise<Omit<H
     const { data, error } = await supabase
       .from('players')
       .select(
-        'id, name, rank_label, points, region, racket_brand, rankedin_id, category, gender, rankings, image_url, license_type, paid_registration, contact_number, nationality, home_club, club_id, bio, court_side, playing_hand'
+        'id, player_id_text:id::text, name, rank_label, points, region, racket_brand, rankedin_id, category, gender, rankings, image_url, license_type, paid_registration, contact_number, nationality, home_club, club_id, bio, court_side, playing_hand'
       )
       .ilike('email', email.trim().replace(/[\\%_]/g, '\\$&'))
       .maybeSingle();
     if (error && strict) throw error;
     if (error || !data) return null;
-    return withSapaMainRanking(data) as Omit<HomePlayer, 'winLoss'>;
+    const player = rankedInPublicEventsEnabled === false ? { ...data, image_url: publicEventAsset(data.image_url) } : data;
+    return withSapaMainRanking(player) as Omit<HomePlayer, 'winLoss'>;
   } catch (error) {
     if (strict) throw error;
     return null;

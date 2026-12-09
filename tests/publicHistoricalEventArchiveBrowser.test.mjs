@@ -440,7 +440,7 @@ test('public bookmarks and Event Details use confirmed 4M draws and points and p
         button.textContent.trim() === label && button.classList.contains('bg-padel-green')), {}, label);
     };
     await profileTab('Matches');
-    await contains('No saved matches found in 4M.');
+    await contains('No saved past matches found in 4M.');
     await profileTab('Rankings');
     await contains('SAPA Saved Circuit Fixture');
     await noProvider();

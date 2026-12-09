@@ -10,6 +10,7 @@ import { fetchPublicPlayer, publicRank, playerPoints, pointsGain, instagramUrl, 
 import { fetchPlayerRankingSnapshot, trophySeason } from '@/lib/player-results';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { fetchPublicPlayerMatchLists, matchKey, type MatchLists, type PlayerMatch } from '@/lib/matches';
+import { publicEventAsset, rankedInPublicEventsEnabled } from '@/lib/public-event-source';
 import { siteUrl } from '@/lib/site';
 import { LocalFollowButton } from '@/components/players/local-follow-button';
 import { PlayerFollowerCount } from '@/components/players/player-follower-count';
@@ -88,7 +89,8 @@ export default function PlayerProfile() {
     finally { if (current === request.current) setLoading(false); }
   }, [id]);
   useEffect(() => { setTab('Overview'); setRanking(null); void load(); return () => { request.current++; matchRequest.current?.abort(); }; }, [load]);
-  const gallery = [...new Set([player?.image_url, ...(player?.additional_images || [])].filter((url): url is string => !!url))];
+  const profilePhoto = publicEventAsset(player?.image_url);
+  const gallery = [...new Set([profilePhoto, ...(player?.additional_images || []).map(url => publicEventAsset(url))].filter((url): url is string => !!url))];
   const savedSapaRanking = player ? sapaMainRanking(player) : null;
   useEffect(() => {
     let active = true;
@@ -110,8 +112,8 @@ export default function PlayerProfile() {
       {player && <>
         <View style={{ ...card, gap: 12 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`View ${player.name}'s photo`} disabled={!player.image_url} onPress={() => setPhoto(player.image_url)} style={{ width: 72, height: 72, borderRadius: 36, overflow: 'hidden', backgroundColor: b.surface, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#0000001A' }}>
-              {player.image_url ? <Image source={{ uri: player.image_url }} style={{ width: 72, height: 72 }} contentFit="cover" /> : <Text style={{ fontSize: 28, fontWeight: '600', color: b.accent }}>{player.name.split(/\s+/).map(part => part[0]).slice(0, 2).join('')}</Text>}
+            <Pressable accessibilityRole="button" accessibilityLabel={`View ${player.name}'s photo`} disabled={!profilePhoto} onPress={() => setPhoto(profilePhoto)} style={{ width: 72, height: 72, borderRadius: 36, overflow: 'hidden', backgroundColor: b.surface, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#0000001A' }}>
+              {profilePhoto ? <Image source={{ uri: profilePhoto }} style={{ width: 72, height: 72 }} contentFit="cover" /> : <Text style={{ fontSize: 28, fontWeight: '600', color: b.accent }}>{player.name.split(/\s+/).map(part => part[0]).slice(0, 2).join('')}</Text>}
             </Pressable>
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
               <Text accessibilityRole="header" style={{ fontSize: 22, lineHeight: 26, fontWeight: '600', color: b.premium }}>{player.name}</Text>
@@ -155,7 +157,12 @@ export default function PlayerProfile() {
               <Heading>{label}</Heading>
               {rows.length ? rows.map((match, index) => (
                 <PlayerMatchCard key={matchKey(match, index)} match={displayMatch(match)} upcoming={label === 'Upcoming'} />
-              )) : matchesLoading ? <ActivityIndicator color={loadingBlue} /> : <Text style={{ color: b.muted }}>No published matches.</Text>}
+              )) : matchesLoading ? <ActivityIndicator color={loadingBlue} /> : <Text style={{ color: b.muted }}>{
+                label === 'Upcoming' && matches.upcomingUnavailable ? 'The 4M match schedule could not be loaded. Pull down to retry.'
+                  : rankedInPublicEventsEnabled === false
+                    ? label === 'Upcoming' ? 'No upcoming 4M matches have been published for this player.' : 'No saved match results are available in 4M.'
+                    : 'No published matches.'
+              }</Text>}
             </View>
           )))}
         {tab === 'Gallery' && <>{!gallery.length ? <Empty>No photos added yet.</Empty> : <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>{gallery.map((uri, index) => <Pressable key={uri} accessibilityRole="button" accessibilityLabel={`Open photo ${index + 1}`} onPress={() => setPhoto(uri)} style={{ width: '47%', aspectRatio: 1, borderRadius: 16, overflow: 'hidden', backgroundColor: b.surface }}><Image source={{ uri }} style={{ width: '100%', height: '100%' }} contentFit="cover" /></Pressable>)}</View>}</>}

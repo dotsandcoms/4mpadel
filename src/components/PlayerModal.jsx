@@ -3,31 +3,39 @@ import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import { readPublicProfileHistory } from '../utils/publicProfileHistory';
 import { archivedTournamentDateLabel } from '../../mobile/src/lib/player-match-archive.ts';
+import { mergePlayerUpcomingFixtures, readPlayerUpcomingFixtures } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trophy, MapPin, Instagram, Download, Share2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import * as htmlToImage from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { PlayerPreferenceDetails } from './PlayerPreferences';
-import { isRankedinHostedImage } from '../utils/publicEventArchive.js';
+import { isRankedinHostedImage, rankedInPublicEventsEnabled } from '../utils/publicEventArchive.js';
+import { rankedInPublicRankingsEnabled } from '../utils/publicRankingSource.js';
 
-const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false, allowRankedin = true }) => {
+const PlayerModal = ({
+    player, onClose, userEmail, hideSapaRankings = false, allowRankedin = true,
+    allowRankedinEvents = rankedInPublicEventsEnabled, allowRankedinRankings = rankedInPublicRankingsEnabled,
+}) => {
+    const legacyEvents = allowRankedin && allowRankedinEvents && rankedInPublicEventsEnabled;
+    const legacyRankings = allowRankedin && allowRankedinRankings && rankedInPublicRankingsEnabled;
+    const allowProviderImages = legacyEvents && legacyRankings;
+    const playerId = player?.player_id_text ?? player?.id;
     const cardRef = useRef(null);
     const printRef = useRef(null);
     const [expandedRankingIdx, setExpandedRankingIdx] = useState(null);
     const [isLightboxOpen, setIsLightboxOpen] = useState(false);
     const [lightboxImageIdx, setLightboxImageIdx] = useState(0);
     const [activeTab, setActiveTab] = useState('info');
-    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings(player, allowRankedin && activeTab === 'rankings');
+    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings(player, legacyRankings && activeTab === 'rankings');
 
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
-    const [matchViewTab, setMatchViewTab] = useState(() => allowRankedin && player?.rankedin_id ? 'upcoming' : 'past');
+    const [matchViewTab, setMatchViewTab] = useState(() => legacyEvents && player?.rankedin_id ? 'upcoming' : 'past');
     const { getPlayerMatches, getPlayerEventsAsync } = useRankedin();
 
     useEffect(() => {
         if (activeTab !== 'matches') return;
-        const playerId = player?.player_id_text ?? player?.id;
         const rankedinId = player?.rankedin_id;
         setMatchHistory({ upcoming: [], history: [] });
         if (!playerId && !rankedinId) {
@@ -47,16 +55,17 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false, all
                     return new Date(`${year}-${month}-${day}T${timePart || '00:00'}:00`);
                 };
 
-                const [upcoming, history, events] = await Promise.all([
-                    allowRankedin && rankedinId ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
+                const [upcoming, history, events, fixtures] = await Promise.all([
+                    legacyEvents && rankedinId ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
                     readPublicProfileHistory({ client: supabase, playerId, rankedinId, signal,
-                        loadLegacy: () => allowRankedin ? getPlayerMatches(rankedinId, true, 20, signal) : [],
+                        loadLegacy: legacyEvents ? () => getPlayerMatches(rankedinId, true, 20, signal) : undefined,
                         onSavedMatches: history => {
                             setMatchHistory(current => ({ ...current, history }));
                             setLoadingMatches(false);
                         },
                     }),
-                    allowRankedin && rankedinId && getPlayerEventsAsync ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
+                    legacyEvents && rankedinId && getPlayerEventsAsync ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
+                    readPlayerUpcomingFixtures(supabase, playerId, signal).catch(() => null),
                 ]);
                 if (signal.aborted) return;
 
@@ -71,7 +80,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false, all
                     return eventEnd >= startOfToday && e.state !== 2;
                 });
 
-                const actualUpcomingMatches = filterValid(upcoming);
+                const actualUpcomingMatches = mergePlayerUpcomingFixtures(fixtures, filterValid(upcoming));
                 const matchEventNames = new Set(actualUpcomingMatches.map(m => m.Info?.EventName?.trim().toLowerCase()).filter(Boolean));
 
                 const formattedEvents = upcomingEvents
@@ -111,7 +120,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false, all
         };
         fetchMatches();
         return () => controller.abort();
-    }, [player?.id, player?.player_id_text, player?.rankedin_id, activeTab, allowRankedin, getPlayerMatches, getPlayerEventsAsync]);
+    }, [playerId, player?.rankedin_id, activeTab, legacyEvents, getPlayerMatches, getPlayerEventsAsync]);
 
     const tabs = [
         { id: 'info', label: 'Info' },
@@ -139,9 +148,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false, all
     }
 
     // Combined unique gallery URLs (main photo + up to 5 additional gallery photos)
-    const imageUrl = player.image_url && (allowRankedin || !isRankedinHostedImage(player.image_url)) ? player.image_url : null;
+    const imageUrl = player.image_url && (allowProviderImages || !isRankedinHostedImage(player.image_url)) ? player.image_url : null;
     const gallery = [...new Set([imageUrl, ...safeAdditionalImages].filter(image =>
-        image && (allowRankedin || !isRankedinHostedImage(image))))];
+        image && (allowProviderImages || !isRankedinHostedImage(image))))];
 
     // Safe data parsing
     let safeSponsors = [];
@@ -415,9 +424,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false, all
                                                     </div>
                                                 </div>
                                                 <div className="flex-1">
-                                                    <h4 className="text-xs font-black text-white uppercase tracking-wider mb-0.5">Rankedin Skill Rating</h4>
+                                                    <h4 className="text-xs font-black text-white uppercase tracking-wider mb-0.5">{legacyRankings ? 'RankedIn Skill Rating' : 'Saved Skill Rating'}</h4>
                                                     <p className="text-[10px] text-gray-400 font-semibold leading-relaxed uppercase opacity-75">
-                                                        Live index based on match intensity and performance.
+                                                        {legacyRankings ? 'Rating based on match intensity and performance.' : 'Last recorded rating.'}
                                                     </p>
                                                 </div>
                                             </div>
@@ -558,14 +567,14 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false, all
                                 </div>
 
                                 <div className={`${activeTab === 'matches' ? 'block animate-in fade-in duration-300' : 'hidden'} space-y-6 md:space-y-8`}>
-                                    {allowRankedin && !player.rankedin_id ? (
+                                    {!playerId && (!legacyEvents || !player.rankedin_id) ? (
                                         <div className="text-center py-8 text-gray-500 text-sm font-bold bg-white/5 border border-white/10 rounded-2xl">
-                                            No Rankedin profile linked to view matches.
+                                            No matches are available for this profile.
                                         </div>
                                     ) : (
                                         <>
                                             <div className="flex gap-2 sm:gap-3 md:gap-4 mb-4 border-b border-white/10 pb-4">
-                                                {allowRankedin && <button
+                                                {(legacyEvents || matchHistory.upcoming.length > 0) && <button
                                                     onClick={() => setMatchViewTab('upcoming')}
                                                     className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${matchViewTab === 'upcoming' ? 'bg-padel-green text-black' : 'bg-white/5 text-gray-400 hover:text-white'}`}
                                                 >
@@ -627,7 +636,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false, all
                                                         })
                                                     ) : (
                                                         <div className="text-center py-8 text-gray-500 text-sm font-bold bg-white/5 border border-white/10 rounded-2xl">
-                                                            {allowRankedin ? `No ${matchViewTab} matches found.` : 'No saved matches found in 4M.'}
+                                                            {legacyEvents ? `No ${matchViewTab} matches found.` : `No saved ${matchViewTab} matches found in 4M.`}
                                                         </div>
                                                     )}
                                                 </div>

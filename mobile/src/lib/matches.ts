@@ -3,6 +3,8 @@ import { LIVE_AFTER_MS } from '@/lib/when';
 import { playerCompletedMatchRow, readPlayerCompletedMatches, type LeagueResultKind } from './player-completed-matches';
 import { mergePublishedTournamentResults, readArchivedPlayerHistory, readArchivedPlayerTournamentResults,
   type ArchivedPlayerHistory } from './player-match-archive';
+import { mergePlayerUpcomingFixtures, readPlayerUpcomingFixtures, type NativeFixtureFields } from './player-upcoming-fixtures';
+import { rankedInPublicEventsEnabled } from './public-event-source';
 import { excludeProviderTournaments, keepCurrentProviderFixtures, providerParticipationTournamentId, readTournamentHandovers } from './tournament-handovers';
 
 const RANKEDIN_PROFILE =
@@ -22,7 +24,7 @@ export type PlayerMatch = {
   ChallengeId?: number | string;
   MatchId?: number | string;
   EventUrl?: string;
-  Info?: {
+  Info?: NativeFixtureFields & {
     EventUrl?: string;
     TournamentId?: number | string;
     TeamLeagueId?: number | string;
@@ -39,10 +41,7 @@ export type PlayerMatch = {
     IsWinner?: boolean;
     ArchivedTournamentResult?: true;
     ArchivedCalendarEventId?: string;
-    NativeEventId?: string;
     NativeResultId?: string;
-    NativeDivisionName?: string;
-    NativeRoundLabel?: string;
     NativeRetired?: boolean;
     NativeResultKind?: LeagueResultKind;
     NativeResultFixtureId?: string;
@@ -57,6 +56,7 @@ export type MatchLists = {
   upcoming: PlayerMatch[];
   past: PlayerMatch[];
   career?: { played: number; wins: number; losses: number };
+  upcomingUnavailable?: boolean;
 };
 
 const EMPTY: MatchLists = { upcoming: [], past: [] };
@@ -65,7 +65,7 @@ const requests = new Map<string, Promise<LoadedMatches>>();
 const results = new Map<string, { value: LoadedMatches; fetchedAt: number }>();
 
 export async function fetchPlayerMatches(rankedinId?: string | null, options?: { requireUpcoming?: boolean; includeHistory?: boolean; signal?: AbortSignal }): Promise<MatchLists> {
-  if (!rankedinId) return EMPTY;
+  if (!rankedinId || rankedInPublicEventsEnabled === false) return EMPTY;
   const includeHistory = options?.includeHistory !== false;
   const requestKey = `${rankedinId}:${includeHistory ? 'all' : 'upcoming'}`;
   const saved = results.get(requestKey);
@@ -97,9 +97,17 @@ export async function fetchPlayerMatches(rankedinId?: string | null, options?: {
   };
 }
 
+/** Read only scheduled or live 4M fixtures explicitly linked to this player. */
+export async function fetchUpcomingNativePlayerMatches(
+  localPlayerId: string | number, signal?: AbortSignal,
+): Promise<PlayerMatch[]> {
+  const receipt = await readPlayerUpcomingFixtures(supabase, localPlayerId, signal);
+  return signal?.aborted ? [] : mergePlayerUpcomingFixtures(receipt, []) as PlayerMatch[];
+}
+
 export async function fetchPublicPlayerMatchLists(
   localPlayerId: string, rankedinId?: string | null,
-  options?: { signal?: AbortSignal; onSavedMatches?: (matches: MatchLists) => void },
+  options?: { signal?: AbortSignal; includeNativeUpcoming?: boolean; onSavedMatches?: (matches: MatchLists) => void },
 ): Promise<MatchLists> {
   const signal = options?.signal;
   if (signal?.aborted) return EMPTY;
@@ -126,7 +134,8 @@ export async function fetchPublicPlayerMatchLists(
       showSavedMatches();
     }
     if (signal?.aborted) return EMPTY;
-    const live = fetchPlayerMatches(rankedinId, { includeHistory: !saved.archive, signal });
+    const live = rankedInPublicEventsEnabled === false ? Promise.resolve(EMPTY)
+      : fetchPlayerMatches(rankedinId, { includeHistory: !saved.archive, signal });
     if (!rankedinId || saved.archive) return live;
     const archivedTournamentResults = readArchivedPlayerTournamentResults(supabase, localPlayerId, rankedinId, signal)
       .then(matches => {
@@ -138,18 +147,23 @@ export async function fetchPublicPlayerMatchLists(
     return result.value;
   };
 
-  const [localResult, providerResult] = await Promise.allSettled([native, provider()]);
+  const useNativeUpcoming = rankedInPublicEventsEnabled === false && options?.includeNativeUpcoming !== false;
+  const [localResult, providerResult, upcomingResult] = await Promise.allSettled([
+    native, provider(), useNativeUpcoming ? fetchUpcomingNativePlayerMatches(localPlayerId, signal) : Promise.resolve([]),
+  ]);
   if (signal?.aborted) return EMPTY;
 
   const legacy = providerResult.status === 'fulfilled' ? providerResult.value : EMPTY;
   const { nativeMatches, archive, tournamentResults } = saved;
   const historical = archive?.matches ?? mergePublishedTournamentResults(legacy.past, tournamentResults);
   const past = mergePast([...nativeMatches, ...historical], []);
-  if (!past.length && !legacy.upcoming.length && !archive) {
+  const upcoming = useNativeUpcoming && upcomingResult.status === 'fulfilled' ? upcomingResult.value : legacy.upcoming;
+  if (!past.length && !upcoming.length && !archive) {
     if (localResult.status === 'rejected') throw localResult.reason;
     if (providerResult.status === 'rejected') throw providerResult.reason;
   }
-  return { upcoming: legacy.upcoming, past, career: archive?.career ?? legacy.career };
+  return { upcoming, past, career: archive?.career ?? legacy.career,
+    ...(upcomingResult.status === 'rejected' && { upcomingUnavailable: true }) };
 }
 
 async function loadPlayerMatches(rankedinId: string, includeHistory: boolean): Promise<LoadedMatches> {
@@ -229,6 +243,7 @@ export function parseMatchDate(dateStr?: string | null) {
 
 export function matchKey(match: PlayerMatch, index: number) {
   const info = match.Info || {};
+  if (info.NativeFixtureId) return `${info.NativeFixtureKind}:${info.NativeEventId}:${info.NativeFixtureId}`;
   return `${info.EventName || 'match'}|${info.Date || ''}|${info.Challenger?.Name || ''}|${info.Challenged?.Name || ''}|${info.Challenger1?.Name || ''}|${info.Challenged1?.Name || ''}|${index}`;
 }
 
