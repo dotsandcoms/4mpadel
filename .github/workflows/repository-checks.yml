@@ -144,6 +144,7 @@ jobs:
         run: |
           createdb fourm_admin_host_division_move_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_host_division_move_test -f tests/adminReviewedHostDivisionMoves.sql
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_host_division_move_test -f tests/reviewedDivisionMoveBalance.sql
       - name: Verify Calendar competition handover, roster and receipts
         run: |
           createdb fourm_admin_event_competition_handover_test

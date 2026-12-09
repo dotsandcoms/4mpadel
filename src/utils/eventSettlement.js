@@ -1,5 +1,6 @@
 import {
-    getRegistrationEntryFeePaid, isCompedEntryPayment,
+    getRegistrationEntryFeePaid, isCompedEntryPayment, guardedEntryReceiptMatches, hasReviewedEntryTransferForRegistration,
+    isHostMoveBalancePayment, verifiedHostMoveBalanceAmount,
     isExplicitAdminMarkedPayment, isLicensePaymentRow, isLicenseRefund,
     normalizePaymentMetadata, paymentMatchesRegistration, paymentHasEntryCoverForRegistration, registrationIsCompedEntry, findExpectedEntryPayment,
 } from './paymentRegistrationMatch.js';
@@ -75,8 +76,14 @@ export function calculateEventSettlement({ event = {}, registrations = [], divis
     });
     const verified = new Map([...(verification?.receipts || []), ...(verification?.reversals || [])].map(r => [r.reference, r]));
     const denied = new Set((verification?.non_receipts || []).map(r => r.reference));
-    const success = eligible.filter(p => (['success', 'refunded'].includes(norm(p.status)) || verified.has(p.reference))
-        && !denied.has(p.reference)).map(p => ({ ...p, status: 'success' }));
+    const success = eligible.filter(p => {
+        const posted = ['success', 'refunded'].includes(norm(p.status));
+        if (isHostMoveBalancePayment(p)) {
+            return posted && (p.metadata.verified_balance === true || p.metadata.host_move_balance_review_required === true)
+                && !denied.has(p.reference);
+        }
+        return (posted || verified.has(p.reference)) && !denied.has(p.reference);
+    }).map(p => ({ ...p, status: 'success' }));
     const groups = new Map();
     for (const payment of success) {
         const aliases = [...refsFor(payment)].filter(ref => ref !== payment.reference);
@@ -166,24 +173,41 @@ export function calculateEventSettlement({ event = {}, registrations = [], divis
         if (!usedRefunds.has(key)) issues.push(`Entry refund has no collected receipt: ${refund.id}`);
     }
     const active = activeSettlementRegistrations(registrations, divisions);
+    const balanceReceipts = receiptRows.filter(isHostMoveBalancePayment);
     const invoices = active.map(reg => {
         const comped = registrationIsCompedEntry(reg, payments);
         const payment = findFinancePayment(success, reg, refunds, active);
         const fallback = entryFeeForRegistration ? entryFeeForRegistration(reg) : resolveRegistrationDivision(reg, divisions)?.entry_fee ?? reg.tournament_divisions?.entry_fee ?? event.category_fees?.[reg.division] ?? event.entry_fee ?? 0;
-        return { registration: reg, amount: comped ? 0 : positive(getRegistrationEntryFeePaid(payment, reg, fallback)), comped };
+        const originalAmount = positive(getRegistrationEntryFeePaid(payment, reg, fallback));
+        const reviewed = payment && hasReviewedEntryTransferForRegistration(payment, reg);
+        const balances = new Map();
+        if (reviewed) {
+            for (const receipt of balanceReceipts) {
+                const amount = verifiedHostMoveBalanceAmount(receipt, reg);
+                if (amount > 0) balances.set(receipt.reference, amount);
+            }
+        }
+        const posted = money(originalAmount + [...balances.values()].reduce((total, value) => total + value, 0));
+        const unsettledMove = reviewed && ['pending', 'unpaid', 'failed'].includes(norm(reg.payment_status));
+        return { registration: reg, amount: comped ? 0 : unsettledMove ? Math.max(posted, positive(fallback)) : posted, comped,
+            reviewedPaymentId: reviewed ? payment.id : null, originalAmount, balances };
     });
     let paid4M = 0, paidClub = 0, pendingCount = 0, pendingAmount = 0;
     const available = new Map(receiptRows.map(r => [r.reference, positive(r.net - r.unallocatedCredit)]));
     const priority = invoice => receiptRows.some(r => norm(r.gateway?.payer_email || r.metadata?.email) === norm(invoice.registration.email)) ? 1 : 0;
-    const allocations = [...invoices].sort((a, b) => priority(b) - priority(a)).map(invoice => {
+    const allocations = [...invoices].sort((a, b) => priority(b) - priority(a)).map(({ reviewedPaymentId, originalAmount, balances, ...invoice }) => {
         const reg = invoice.registration;
         if (invoice.comped) return { ...invoice, holder: 'comped' };
         const onlyEntryForEmail = invoices.filter(i => norm(i.registration.email) === norm(reg.email)).length === 1;
-        const matches = receiptRows.filter(r => r.claims.some(p => {
-            const registrationId = normalizePaymentMetadata(p.metadata).registration_id;
-            if (registrationId && registrationId !== reg.id) return false;
-            return paymentMatchesRegistration(p, reg) || (onlyEntryForEmail && paymentHasEntryCoverForRegistration(p, reg, { requireDivision: false }));
-        })).sort((a, b) => {
+        const matches = receiptRows.filter(r => {
+            if (isHostMoveBalancePayment(r)) return balances.has(r.reference);
+            if (reviewedPaymentId) return r.paymentIds.includes(reviewedPaymentId);
+            return r.claims.some(p => {
+                const registrationId = normalizePaymentMetadata(p.metadata).registration_id;
+                if (registrationId && registrationId !== reg.id) return guardedEntryReceiptMatches(p, reg);
+                return paymentMatchesRegistration(p, reg) || (onlyEntryForEmail && paymentHasEntryCoverForRegistration(p, reg, { requireDivision: false }));
+            });
+        }).sort((a, b) => {
             // A receipt explicitly recorded for this entry takes priority over
             // an older team checkout that also covered a refunded division.
             const direct = receipt => Number(receipt.claims.some(p => normalizePaymentMetadata(p.metadata).registration_id === reg.id));
@@ -192,14 +216,18 @@ export function calculateEventSettlement({ event = {}, registrations = [], divis
         let remaining = invoice.amount;
         const shares = [];
         for (const receipt of matches) {
-            const amount = Math.min(remaining, available.get(receipt.reference));
+            const receiptLimit = balances.get(receipt.reference) ?? (reviewedPaymentId ? originalAmount : remaining);
+            const amount = Math.min(remaining, receiptLimit, available.get(receipt.reference));
             if (amount <= 0) continue;
             available.set(receipt.reference, money(available.get(receipt.reference) - amount));
             remaining = money(remaining - amount); shares.push({ receipt, amount });
         }
         // A refund of this exact entry reduces income, not an unpaid invoice.
-        const refundsForEntry = rows => rows.filter(r => r.event_registration_id === reg.id
-            || (!r.event_registration_id && matches.includes(r.receipt) && invoices.filter(i => r.receipt.claims.some(p => paymentMatchesRegistration(p, i.registration))).length === 1));
+        const refundsForEntry = rows => rows.filter(r => {
+            if (isHostMoveBalancePayment(r.receipt) && !balances.has(r.receipt.reference)) return false;
+            return r.event_registration_id === reg.id || (!r.event_registration_id && matches.includes(r.receipt)
+                && invoices.filter(i => r.receipt.claims.some(p => paymentMatchesRegistration(p, i.registration))).length === 1);
+        });
         const returned = sum(refundsForEntry(processedRefundRows));
         const reserved = sum(refundsForEntry(reservedRefundRows));
         remaining = positive(remaining - returned - reserved);
@@ -255,6 +283,11 @@ export function calculateEventSettlement({ event = {}, registrations = [], divis
         }
         return true;
     });
+    for (const receipt of balanceReceipts) {
+        if (receipt.metadata.host_move_balance_review_required === true) {
+            currentIssues.push(`Review captured division-move balance ${receipt.reference}`);
+        }
+    }
     const tiers = new Map();
     for (const invoice of invoices.filter(i => !i.comped)) {
         const rate = invoice.amount;

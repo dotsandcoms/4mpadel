@@ -19,7 +19,8 @@ import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Switch, Te
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionButton, Notice } from '@/components/events/event-ui';
 import { cancelEventCheckout, eventCheckoutState, confirmCheckout, invokeCheckout, isPaidStagingCheckoutEvent, type CheckoutInput, type Quote } from '@/lib/event-checkout';
-import { currentEmail, fetchDivisions, fetchEvent, fetchMyEventRegistrations, setEventScheduled, type Division, type EventDetail } from '@/lib/events';
+import { currentEmail, fetchDivisions, fetchEntryBalances, fetchEvent, fetchMyEventRegistrations, setEventScheduled, type Division, type EventDetail } from '@/lib/events';
+import { canPayReviewedDivisionBalance } from '@/lib/entry-balance-contract';
 import { entryFee, formatMoney, registrationState, registrationPaymentClosed } from '@/lib/event-rules';
 import { openSitePath } from '@/lib/site';
 import { supabase } from '@/lib/supabase';
@@ -153,6 +154,19 @@ function RegistrationFlow() {
       setEvent(row);
       setDivisions(row.is_manual && !row.is_weekly ? await fetchDivisions(row.id) : []);
       const email = await currentEmail();
+      const reviewExisting = payOnly && row.is_manual && payment_return !== '1';
+      if (reviewExisting && !email) throw new Error('Sign in to pay your existing entry.');
+      const reviewed = reviewExisting && !row.is_league
+        ? (await fetchEntryBalances(row.id)).filter(balance => balance.reviewedDivisionMove) : [];
+      const movedEntry = reviewed.find(balance => balance.registrationId === entry);
+      if (movedEntry && (canPayReviewedDivisionBalance(movedEntry) || movedEntry.paymentReference)) {
+        router.replace({ pathname: '/events/pay-balance', params: {
+          registrationId: movedEntry.registrationId,
+          ...(!canPayReviewedDivisionBalance(movedEntry) && { reference: movedEntry.paymentReference }),
+        } });
+        return;
+      }
+      if (movedEntry || (!entry && reviewed.length)) throw new Error('Open Manage entry on the event page to review your division move balance.');
       let restoredPartnerPayment = payForPartner;
       if (email) {
         const { player, level, levelUnavailable } = await registrationProfile(email);
@@ -203,13 +217,13 @@ function RegistrationFlow() {
           catch (failure) { if (stored.trim().startsWith('{')) throw failure; setReference(stored); }
         }
       }
-      if (payOnly && row.is_manual && payment_return !== '1') {
-        if (!email) throw new Error('Sign in to pay your existing entry.');
+      if (reviewExisting) {
         const result = await invokeCheckout({ ...input, eventId: row.id, mode: 'pay', payForPartner: restoredPartnerPayment });
+        const eligibleEntries = (result.quote.entries || []).filter(item => !reviewed.some(marked => marked.registrationId === item.id));
         setQuote(result.quote);
-        setPaymentOptions(result.quote.entries || []);
+        setPaymentOptions(eligibleEntries);
         const restored: Record<string, PartnerChoice> = {};
-        for (const entry of result.quote.entries || []) {
+        for (const entry of eligibleEntries) {
           if (!entry.divisionId) continue;
           const { data: found } = entry.partnerEmail ? await supabase.rpc('find_registration_partner', { p_email: entry.partnerEmail, p_event_id: row.id }) : { data: [] };
           const p = found?.find((p: any) => p.email?.toLowerCase() === entry.partnerEmail?.toLowerCase());
@@ -218,10 +232,10 @@ function RegistrationFlow() {
           restored[entry.divisionId] = { fullLicensePrice: partnerEligibility?.full_price == null ? undefined : Number(partnerEligibility.full_price), partnerEmail: entry.partnerEmail, partnerName: entry.partnerName || undefined, tshirtLogoUrl: entry.partnerTshirtLogoUrl, tshirtSponsorName: entry.partnerTshirtSponsorName, partnerId: p?.id, image_url: p?.image_url, activeLicence: !!(partnerEligibility?.full || partnerEligibility?.temporary), payForPartner: entry.partnerEmail && entry.partnerPaymentStatus !== 'paid' ? restoredPartnerPayment ?? true : false };
         }
         setPartners(restored);
-        if (entry && !(result.quote.entries || []).some(item => item.id === entry)) throw new Error('This entry is no longer available for payment. Return to the event and refresh.');
-        const targetIds = entry ? (result.quote.entries || []).filter(item => item.id === entry && item.divisionId).map(item => item.divisionId!) : Object.keys(restored);
+        if (entry && !eligibleEntries.some(item => item.id === entry)) throw new Error('This entry is no longer available for payment. Return to the event and refresh.');
+        const targetIds = entry ? eligibleEntries.filter(item => item.id === entry && item.divisionId).map(item => item.divisionId!) : Object.keys(restored);
         setSelected(targetIds);
-        setPaymentChoices(Object.fromEntries((result.quote.entries || []).map(item => {
+        setPaymentChoices(Object.fromEntries(eligibleEntries.map(item => {
           const included = !entry || item.id === entry;
           return [item.divisionId || 'weekly', { self: included && item.paymentStatus !== 'paid', partner: included && item.paymentStatus === 'paid' && !!item.partnerEmail && item.partnerPaymentStatus !== 'paid' }];
         })));

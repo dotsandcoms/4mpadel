@@ -46,12 +46,13 @@ async function compileHandler(file) {
   };
 }
 
-const [nativeHandler, confirmHandler, refundHandler, organisationHandler, webhookHandler] = await Promise.all([
+const [nativeHandler, confirmHandler, refundHandler, organisationHandler, webhookHandler, balanceHandler] = await Promise.all([
   compileHandler('../mobile/supabase/functions/native-event-checkout/index.ts'),
   compileHandler('../supabase/functions/confirm-manual-payment/index.ts'),
   compileHandler('../supabase/functions/paystack-refund/index.ts'),
   compileHandler('../supabase/functions/paystack-organisation-settlement/index.ts'),
   compileHandler('../supabase/functions/paystack-webhook/index.ts'),
+  compileHandler('../mobile/supabase/functions/native-entry-balance/index.ts'),
 ]);
 const appSource = await readFile(new URL('../mobile/src/lib/payment-return.ts', import.meta.url), 'utf8');
 const parser = await transform(appSource, { loader: 'ts', format: 'esm' });
@@ -753,4 +754,250 @@ test('the staged checkout receipt and app return pass both verification handlers
   assert.deepEqual(finalizations(calls).map(([, , args]) => args), [{ p_payment_id: payment.id }, { p_payment_id: payment.id }]);
   assert.equal(checkout.calls.filter(call => call === 'provider').length, 1);
   assert.equal(fetches(calls).length, 1);
+});
+
+function reviewedMoveBalanceFixture({ verification = 'paid', funding = 'confirmed', isTest = false, missingSplit = false,
+  platformHeld = false, initializeFailure = false, verificationEventId,
+  staging = false, webOrigin = 'https://fictional-staging.vercel.app', authenticatedUser } = {}) {
+  const actor = staging ? stagingPayer : user;
+  const fixtureEvent = staging ? { ...callbackEvent, event_name: 'Fictional paid rehearsal' } : event;
+  verificationEventId ??= fixtureEvent.id;
+  const reference = 'MBAL-' + 'b'.repeat(48);
+  const nonce = 'b6000000-0000-4000-8000-000000000008';
+  const registration = { id: 'b6000000-0000-4000-8000-000000000007', event_id: fixtureEvent.id, email: actor.email, is_test: isTest };
+  const base = { eventId: String(fixtureEvent.id), registrationId: registration.id, divisionId: 'd2', division: 'Open', eventName: fixtureEvent.event_name,
+    priceCents: 47500, paidCents: 30000, dueCents: 17500, amountCents: null, state: 'due', reference: null, authorizationUrl: null,
+    initialize: false, canPayBalance: true, isTest, payerEmail: actor.email, platform: null, verified: false,
+    requiresSplit: !platformHeld, split: null };
+  const split = { code: 'ACCT_fixture', retainedCents: 0, providerId: 41 };
+  const gatewayAllocation = platformHeld ? { subaccount: null, split: {}, fees_split: null } : {
+    subaccount: { subaccount_code: split.code }, fees_split: { integration: 0, paystack: 300, subaccount: 17200 },
+  };
+  const gatewayCalls = [], rpcCalls = [];
+  let row, initialized, verificationCalls = 0;
+  const authorised = { p_actor: actor.id, p_email: actor.email };
+  const service = {
+    auth: { admin: { async getUserById(id) {
+      assert.equal(id, actor.id);
+      return ok({ user: actor });
+    } } },
+    async rpc(name, args) {
+      rpcCalls.push(name);
+      if (name === 'review_host_division_move_balance') {
+        assert.deepEqual(args, { ...authorised, p_registration: registration.id, p_is_test: isTest });
+        return ok(row || base);
+      }
+      if (name === 'prepare_host_division_move_balance') {
+        assert.deepEqual(args, { ...authorised, p_registration: registration.id, p_is_test: isTest, p_accepted_cents: 17500,
+          p_platform: args.p_platform, p_funding_confirmed: funding === 'confirmed' });
+        assert.ok(['native', 'web'].includes(args.p_platform));
+        row ??= { ...base, state: 'pending', reference, platform: args.p_platform, amountCents: 17500, initialize: true,
+          split: missingSplit || platformHeld ? null : split };
+        return ok(row);
+      }
+      if (name === 'begin_host_division_move_balance') {
+        assert.deepEqual(args, { ...authorised, p_reference: reference, p_funding_confirmed: funding === 'confirmed' });
+        if (!row.initialize) return ok(null);
+        row = { ...row, nonce, initialize: false, canPayBalance: false };
+        return ok({ nonce });
+      }
+      if (name === 'save_host_division_move_balance_url') {
+        assert.deepEqual(args, { p_reference: reference, p_nonce: nonce, p_url: checkoutUrl });
+        row = { ...row, authorizationUrl: checkoutUrl, canPayBalance: true };
+        return ok(row);
+      }
+      if (name === 'get_host_division_move_balance_checkout_by_reference') return ok(args.p_reference === reference ? row || null : null);
+      if (name === 'get_host_division_move_balance_checkout') {
+        assert.deepEqual(args, { ...authorised, p_reference: reference });
+        return ok(row || null);
+      }
+      assert.equal(name, 'confirm_host_division_move_balance');
+      assert.deepEqual(args, { p_reference: reference, p_gateway: {
+        id: 99, reference, status: 'success', amount: 17500, domain: isTest ? 'test' : 'live', currency: 'ZAR',
+        customer: { email: actor.email }, ...gatewayAllocation, metadata: { source: 'native_entry_balance', host_move_balance: true,
+          registration_id: registration.id, user_id: actor.id, event_id: fixtureEvent.id, nonce },
+      } });
+      row = { ...row, state: verification, canPayBalance: false, authorizationUrl: null, verified: true,
+        dueCents: verification === 'paid' ? 0 : null, paidCents: verification === 'paid' ? 47500 : row.paidCents };
+      return ok(row);
+    },
+    from(table) {
+      return query(filters => {
+        const rows = { calendar: fixtureEvent, event_registrations: filters.id ? registration : [registration] };
+        assert.ok(table in rows, `A claimed move unexpectedly opened ${table}.`);
+        return rows[table];
+      });
+    },
+  };
+  const secret = isTest ? 'sk_test_fixture' : 'sk_live_fixture';
+  const domain = isTest ? 'test' : 'live';
+  const fetchGateway = async (url, request) => {
+    gatewayCalls.push(url);
+    assert.equal(request.headers.Authorization, `Bearer ${secret}`);
+    if (url.endsWith(`/subaccount/${split.code}`)) return Response.json({ status: true, data: {
+      id: split.providerId, subaccount_code: split.code, domain, active: true, currency: 'ZAR',
+      account_name: 'Fixture organiser', percentage_charge: 0, is_verified: true,
+    } });
+    if (url.endsWith('/transaction/initialize')) {
+      initialized = JSON.parse(request.body);
+      if (initializeFailure) throw new Error('Mock timeout after submission.');
+      return Response.json({ status: true, data: { reference, authorization_url: checkoutUrl } });
+    }
+    assert.equal(url, `https://api.paystack.co/transaction/verify/${reference}`);
+    verificationCalls += 1;
+    return Response.json({ status: true, data: { id: 99, reference, status: 'success', amount: 17500, domain, currency: 'ZAR',
+      customer: { email: actor.email }, metadata: JSON.stringify({ ...initialized.metadata, event_id: verificationEventId }), ...gatewayAllocation,
+    } });
+  };
+  const env = { PAYSTACK_ORGANISATION_SETTLEMENT_MODE: domain, PAYSTACK_ORGANISATION_REFUND_FUNDING: funding,
+    ...(staging && { ...stagingScope, FOURM_PAID_STAGING_WEB_ORIGIN: webOrigin }),
+    [isTest ? 'PAYSTACK_SECRET_KEY_TEST' : 'PAYSTACK_SECRET_KEY']: secret };
+  const edge = balanceHandler((_url, key) => key === 'service' ? service : { auth: { getUser: async () => ok({ user: authenticatedUser || actor }) } }, fetchGateway, env);
+  const webhook = webhookHandler(() => ({ ...service, from() { throw new Error('Claimed MBAL fell through to legacy event settlement.'); } }), fetchGateway, env);
+  return { edge, gatewayCalls, rpcCalls, reference, registration,
+    get initialized() { return initialized; }, get verificationCalls() { return verificationCalls; },
+    async action(action, extra = {}) { return edge(post('native-entry-balance', { action, registrationId: registration.id, ...extra })); },
+    notify(signed = true) {
+      const body = JSON.stringify({ event: 'charge.success', data: { reference, metadata: { source: 'web_license_modal' }, amount: 9999, domain } });
+      const signature = signed ? createHmac('sha512', secret).update(body).digest('hex') : 'invalid';
+      return webhook(new Request(`${endpoint}/paystack-webhook`, { method: 'POST', headers: { 'x-paystack-signature': signature }, body }));
+    },
+  };
+}
+
+test('reviewed moved-entry balance charges only the held organiser difference and uses the exact browser return', async () => {
+  const fixture = reviewedMoveBalanceFixture();
+  const { reference } = fixture;
+  const { quote } = await (await fixture.action('quote', { platform: 'web' })).json();
+  assert.deepEqual(quote, { registrationId: fixture.registration.id, division: 'Open', reviewedDivisionMove: true, canPayBalance: true,
+    known: true, paid: 300, price: 475, due: 175, total: 175, eventId: event.id, eventName: event.event_name });
+  const summary = await (await fixture.action('summary', { eventId: event.id, platform: 'web' })).json();
+  assert.deepEqual(summary.balances[0], { registrationId: fixture.registration.id, division: 'Open', reviewedDivisionMove: true,
+    canPayBalance: true, known: true, paid: 300, price: 475, due: 175 });
+  assert.equal((await fixture.action('checkout', { platform: 'web', acceptedTotal: 475 })).status, 400);
+  assert.equal((await fixture.action('checkout', { platform: 'web', acceptedTotal: 175, eventId: 999 })).status, 400);
+  assert.equal(fixture.gatewayCalls.length, 0);
+  const started = await (await fixture.action('checkout', { platform: 'web', acceptedTotal: 175, callback_url: 'https://wrong.test/' })).json();
+  assert.equal(started.reference, reference);
+  assert.equal(started.authorizationUrl, checkoutUrl);
+  assert.equal(fixture.initialized.amount, 17500);
+  assert.equal(fixture.initialized.subaccount, 'ACCT_fixture');
+  assert.equal(fixture.initialized.bearer, 'subaccount');
+  assert.equal('transaction_charge' in fixture.initialized, false);
+  assert.equal(fixture.initialized.callback_url, `${endpoint}/native-entry-balance/return?platform=web`);
+  const resume = await (await fixture.action('checkout', { platform: 'web', acceptedTotal: 175, reference })).json();
+  assert.equal(resume.authorizationUrl, checkoutUrl);
+  assert.equal(fixture.gatewayCalls.filter(url => url.endsWith('/initialize')).length, 1);
+  assert.equal(fixture.rpcCalls.filter(name => name === 'save_host_division_move_balance_url').length, 2);
+  const native = await (await fixture.action('quote', { reference })).json();
+  assert.equal(native.quote.canPayBalance, false);
+  assert.equal(native.authorizationUrl, null);
+  const callback = `${fixture.initialized.callback_url}&reference=${reference}`;
+  const redirect = await fixture.edge(new Request(`${callback}&eventId=999&redirect=https://wrong.test/`));
+  assert.equal(redirect.headers.get('location'), `https://4mpadel.co.za/calendar/${event.id}?balanceReference=${reference}`);
+  assert.equal((await fixture.edge(new Request(`${callback}&trxref=wrong`))).status, 400);
+  assert.equal((await fixture.edge(new Request(callback.replace(reference, 'MBAL-' + 'd'.repeat(48))))).status, 400);
+  assert.equal((await fixture.action('confirm', { registrationId: 'different-entry', reference })).status, 400);
+  assert.equal((await fixture.action('confirm', { eventId: 999, reference })).status, 400);
+  assert.equal(fixture.verificationCalls, 0);
+  assert.equal((await fixture.notify(false)).status, 401);
+  assert.equal(fixture.verificationCalls, 0);
+  assert.deepEqual(await (await fixture.notify()).json(), { received: true, settled: true });
+  const settled = await (await fixture.action('confirm', { platform: 'web', reference })).json();
+  assert.equal(settled.paid, true);
+  assert.equal(settled.balance.due, 0);
+  assert.equal(fixture.verificationCalls, 1);
+});
+
+test('reviewed moved-entry balance fails closed without funded split and preserves late capture for review', async () => {
+  for (const options of [{ funding: '' }, { missingSplit: true }]) {
+    const fixture = reviewedMoveBalanceFixture(options);
+    const result = await fixture.action('checkout', { acceptedTotal: 175 });
+    assert.equal(result.status, 400);
+    assert.deepEqual(fixture.gatewayCalls, []);
+  }
+  const late = reviewedMoveBalanceFixture({ isTest: true, funding: '', verification: 'review' });
+  assert.equal((await late.action('checkout', { acceptedTotal: 175 })).status, 200);
+  assert.equal(late.initialized.callback_url, `${endpoint}/native-entry-balance/return`);
+  assert.equal((await late.edge(new Request(`${late.initialized.callback_url}?reference=${late.reference}`))).headers.get('location'),
+    `fourmpadel://events/pay-balance?reference=${late.reference}`);
+  const response = await (await late.action('confirm', { reference: late.reference })).json();
+  assert.equal(response.paid, false);
+  assert.equal(response.verified, true);
+  assert.equal(response.needsReview, true);
+  const review = await (await late.action('summary', { eventId: event.id })).json();
+  assert.equal(review.balances[0].paymentReference, late.reference);
+  assert.equal(review.balances[0].canPayBalance, false);
+  assert.deepEqual(await (await late.notify()).json(), { received: true, settled: false, needsReview: true });
+  assert.equal(late.verificationCalls, 1);
+});
+
+test('reviewed moved-entry balance uses the primary account only for an explicit 4M-held reservation', async () => {
+  const fixture = reviewedMoveBalanceFixture({ platformHeld: true, funding: '' });
+  const options = { platform: 'web', eventId: event.id, acceptedTotal: 175 };
+  assert.equal((await fixture.action('checkout', options)).status, 200);
+  assert.equal(fixture.initialized.amount, 17500);
+  for (const field of ['subaccount', 'split', 'bearer', 'transaction_charge']) assert.equal(field in fixture.initialized, false);
+  assert.deepEqual(fixture.gatewayCalls, ['https://api.paystack.co/transaction/initialize']);
+  assert.deepEqual(await (await fixture.notify()).json(), { received: true, settled: true });
+  assert.equal((await (await fixture.action('confirm', { platform: 'web', eventId: event.id, reference: fixture.reference })).json()).paid, true);
+  assert.equal(fixture.verificationCalls, 1);
+});
+
+test('reviewed moved-entry balance does not reinitialize after an ambiguous gateway response', async () => {
+  const fixture = reviewedMoveBalanceFixture({ initializeFailure: true });
+  const result = await (await fixture.action('checkout', { acceptedTotal: 175 })).json();
+  assert.equal(result.reference, fixture.reference);
+  assert.equal(result.authorizationUrl, null);
+  assert.equal(result.quote.paymentReference, fixture.reference);
+  assert.equal(result.quote.canPayBalance, false);
+  const summary = await (await fixture.action('summary', { eventId: event.id })).json();
+  assert.equal(summary.balances[0].paymentReference, fixture.reference);
+  assert.equal(summary.balances[0].canPayBalance, false);
+  assert.equal('authorizationUrl' in summary.balances[0], false);
+  const reopened = await (await fixture.action('quote', { eventId: event.id })).json();
+  assert.equal(reopened.reference, fixture.reference);
+  assert.equal(reopened.authorizationUrl, null);
+  assert.equal(reopened.quote.canPayBalance, false);
+  assert.equal((await fixture.action('checkout', { acceptedTotal: 175 })).status, 400);
+  assert.equal(fixture.gatewayCalls.filter(url => url.endsWith('/initialize')).length, 1);
+  const confirmed = await (await fixture.action('confirm', { reference: summary.balances[0].paymentReference })).json();
+  assert.equal(confirmed.paid, true);
+  assert.equal('paymentReference' in confirmed.balance, false);
+});
+
+test('reviewed entry balance cannot settle when the verified gateway metadata names a different event', async () => {
+  const fixture = reviewedMoveBalanceFixture({ verificationEventId: 999 });
+  assert.equal((await fixture.action('checkout', { acceptedTotal: 175 })).status, 200);
+  const response = await fixture.action('confirm', { reference: fixture.reference, eventId: event.id });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /does not match the event/);
+  assert.equal((await fixture.notify()).status, 500);
+  assert.equal(fixture.rpcCalls.includes('confirm_host_division_move_balance'), false);
+});
+
+test('the enrolled Staging payer can test only the difference on a Staging web return', async () => {
+  const config = { staging: true, isTest: true, platformHeld: true };
+  const fixture = reviewedMoveBalanceFixture(config);
+  const started = await fixture.action('checkout', { platform: 'web', acceptedTotal: 175 });
+  const receipt = await started.json();
+  assert.equal(started.status, 200, receipt.error);
+  const { reference } = receipt;
+  assert.equal(fixture.initialized.amount, 17500);
+  assert.match(fixture.initialized.callback_url, /cefmzkwabdqqoagxhekc\.supabase\.co.*platform=web/);
+  const returned = await fixture.edge(new Request(fixture.initialized.callback_url + '&reference=' + reference));
+  assert.equal(returned.headers.get('location'), `https://fictional-staging.vercel.app/calendar/${callbackEvent.id}?balanceReference=${reference}`);
+  assert.deepEqual(await (await fixture.notify()).json(), { received: true, settled: true });
+  assert.equal((await (await fixture.action('confirm', { platform: 'web', reference })).json()).paid, true);
+  assert.equal(fixture.verificationCalls, 1);
+
+  const productionReturn = reviewedMoveBalanceFixture({ ...config, webOrigin: 'https://4mpadel.co.za' });
+  assert.equal((await productionReturn.action('checkout', { platform: 'web', acceptedTotal: 175 })).status, 400);
+  assert.deepEqual(productionReturn.gatewayCalls, []);
+  const otherUser = reviewedMoveBalanceFixture({ ...config, authenticatedUser: { ...user, id: '60000000-0000-4000-8000-000000000006' } });
+  assert.equal((await otherUser.action('checkout', { acceptedTotal: 175 })).status, 403);
+  assert.deepEqual(otherUser.gatewayCalls, []);
+  const wrongMode = reviewedMoveBalanceFixture({ ...config, isTest: false });
+  assert.equal((await wrongMode.action('checkout', { acceptedTotal: 175 })).status, 400);
+  assert.deepEqual(wrongMode.gatewayCalls, []);
 });

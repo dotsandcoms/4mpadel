@@ -27,6 +27,8 @@ export type Cover = {
 
 export type PaymentRow = {
     id: string;
+    payment_type?: string | null;
+    payment_method?: string | null;
     reference: string;
     event_id?: string | number | null;
     amount: number;          // RANDS
@@ -190,12 +192,31 @@ export function paymentUsesVerifiedEntryTransfer(payment: PaymentRow, registrati
     return refundEntryCover(payment, registration)?.transferred === true;
 }
 
+export function isProtectedHostMoveBalancePayment(payment: PaymentRow): boolean {
+    const meta = parseMeta(payment.metadata);
+    return meta.source === 'native_entry_balance' && meta.host_move_balance === true;
+}
+
+function coversVerifiedEntryBalance(payment: PaymentRow, registration: RegistrationRow): boolean {
+    const meta = parseMeta(payment.metadata);
+    if (meta.source !== 'native_entry_balance' || meta.verified_balance !== true || meta.registration_id !== registration.id) return false;
+    if (!isProtectedHostMoveBalancePayment(payment)) return true;
+    const archived = !registration.division_id && registration.status === 'withdrawn'
+        && registration.division === `__archived__/${registration.id}`;
+    return payment.payment_type === 'event_entry_fee' && payment.payment_method === 'paystack'
+        && meta.host_move_balance_review_required !== true && Boolean(meta.division_id)
+        && registration.event_id != null && String(meta.event_id) === String(registration.event_id)
+        && String(payment.event_id) === String(registration.event_id)
+        && (meta.division_id === registration.division_id || archived);
+}
+
 /**
  * Paystack only knows about the original checkout reference. License splits
  * create ledger-only rows (`LIC-<parent>` with metadata.parent_reference) that
  * must never be sent to Paystack's refund/verify APIs.
  */
 export function resolvePaystackGatewayReference(payment: PaymentRow): string {
+    if (isProtectedHostMoveBalancePayment(payment)) return String(payment.reference || '');
     const meta = parseMeta(payment.metadata);
     const parent = String(meta.parent_reference || '').trim();
     if (parent) return parent;
@@ -206,6 +227,7 @@ export function resolvePaystackGatewayReference(payment: PaymentRow): string {
 
 /** True when this payments row is a bookkeeping split, not a gateway charge. */
 export function isLedgerSplitPayment(payment: PaymentRow): boolean {
+    if (isProtectedHostMoveBalancePayment(payment)) return false;
     const meta = parseMeta(payment.metadata);
     if (String(meta.parent_reference || '').trim()) return true;
     return String(payment.reference || '').startsWith('LIC-');
@@ -326,8 +348,7 @@ export function resolveRefundableItems(
     // Verified balance adjustments are additional entry payments, not duplicate
     // original checkouts. Refund each once to its own original payment reference.
     for (const payment of successPayments) {
-        const meta = parseMeta(payment.metadata);
-        if (meta.source !== 'native_entry_balance' || meta.verified_balance !== true || meta.registration_id !== registration.id) continue;
+        if (!coversVerifiedEntryBalance(payment, registration)) continue;
         const amount = remainingOf(payment);
         if (amount <= 0) continue;
         items.push({ payment_id: payment.id, reference: resolvePaystackGatewayReference(payment), refund_amount_rands: amount, cover_type: 'entry', already_refunded_rands: drawnByPayment.get(payment.id) || 0, is_test: paymentTestMode(payment) });

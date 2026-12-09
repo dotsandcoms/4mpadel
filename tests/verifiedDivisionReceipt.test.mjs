@@ -202,3 +202,23 @@ test('a reviewed registration claim supersedes a historical allocation at a diff
         assert.equal(entryBalance(event, null, advanced, [ambiguous]).known, false);
     }
 });
+
+test('a protected top-up refunds independently only for the exact verified destination', async () => {
+    const { engines } = await loadGatewayReaders();
+    const originalReceipt = guardedReceipt();
+    const reviewedReference = 'MBAL-' + 'e'.repeat(48);
+    const topUp = { id: 'paid-top-up', reference: reviewedReference, event_id: advanced.event_id,
+        amount: 300, status: 'success', payment_type: 'event_entry_fee', payment_method: 'paystack',
+        metadata: { source: 'native_entry_balance', host_move_balance: true, verified_balance: true,
+            registration_id: advanced.id, event_id: advanced.event_id, division: advanced.division,
+            division_id: advanced.division_id, parent_reference: originalReceipt.reference } };
+    for (const engine of engines) {
+        const refunds = receipts => engine.resolveRefundableItems(advanced, [originalReceipt, ...receipts], [], { refundLicense: false })
+            .map(item => [item.reference, item.refund_amount_rands]);
+        assert.deepEqual(refunds([topUp]), [[originalReceipt.reference, 600], [reviewedReference, 300]]);
+        for (const update of [{ host_move_balance_review_required: true }, { division_id: partner.division_id },
+            { event_id: 929 }, { registration_id: partner.id }]) {
+            assert.deepEqual(refunds([{ ...topUp, metadata: { ...topUp.metadata, ...update } }]), [[originalReceipt.reference, 600]]);
+        }
+    }
+});

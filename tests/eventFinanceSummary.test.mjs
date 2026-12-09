@@ -185,6 +185,41 @@ test('finance summaries do not allocate ambiguous or crossed transfer evidence t
     }
 });
 
+test('a verified balance adds only the difference to the original receipt allocation', () => {
+    const fixture = transferredReceiptSource({ reviewed_division_transfers: [transfer], registration_id: movedRegistrationId });
+    const moved = fixture.registrations.find(row => row.id === movedRegistrationId);
+    moved.payment_status = 'pending';
+    const settlement = () => buildEventSettlements(fixture)[0].settlement;
+    const allocation = () => settlement().allocations.find(row => row.registration.id === movedRegistrationId);
+    assert.equal(allocation().amount, 900);
+    assert.equal(allocation().outstanding, 450);
+
+    const reference = 'MBAL-' + 'c'.repeat(48);
+    const balance = { id: 'reviewed-balance', reference, event_id: 103, amount: 450, status: 'success',
+        payment_type: 'event_entry_fee', payment_method: 'paystack', metadata: {
+            source: 'native_entry_balance', host_move_balance: true, verified_balance: true,
+            registration_id: movedRegistrationId, event_id: 103, division_id: advancedDivisionId, division: 'Advanced',
+        } };
+    fixture.payments.push(balance);
+    moved.payment_status = 'paid';
+    assert.equal(allocation().amount, 900);
+    assert.equal(allocation().outstanding, 0);
+    assert.deepEqual(allocation().shares.map(row => [row.receipt.reference, row.amount]).sort(),
+        [[reference, 450], ['REGEV-FIXTURE', 450]].sort());
+    assert.equal(settlement().allocations.find(row => row.registration.id === partnerRegistrationId).outstanding, 0);
+    assert.equal(settlement().cashHistory.grossEntryFees, 1450);
+    assert.deepEqual(buildPackagedFinanceSummaries(fixture), buildFinanceOverviewSummaries(fixture));
+
+    moved.payment_status = 'pending';
+    balance.metadata = { ...balance.metadata, verified_balance: false,
+        host_move_balance_review_required: true, unallocated_credit_amount: 450 };
+    assert.equal(allocation().outstanding, 450);
+    assert.equal(settlement().cashHistory.grossEntryFees, 1450);
+    assert.equal(settlement().unallocatedCredit4M, 450);
+    assert.ok(settlement().issues.some(message => message.includes(reference)));
+    assert.deepEqual(buildPackagedFinanceSummaries(fixture), buildFinanceOverviewSummaries(fixture));
+});
+
 test('a participant without a profile cannot inherit a numeric namesake’s licence', () => {
     const summaries = buildFinanceOverviewSummaries({ ...source, events: [source.events[1]],
         participants: [source.participants[0], { id: 'no-profile', event_id: 102, full_name: '8', class_name: 'Open' }],

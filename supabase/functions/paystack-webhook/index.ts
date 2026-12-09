@@ -6,6 +6,7 @@ import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supa
 import { assertPaystackPayment, parseMetadata, requiresOrganisationPaystack, resolvePaystackVerifySecrets, verifyOrganisationPayment, verifyPaystackReference, verifyPaystackWebhookSignature } from './paystack.ts';
 import { persistManualEventRegistrations, recordLicensePaymentSplit, markManualEventEntryCoversPaid } from './manual-event-payment.ts';
 import { fetchCommerceConfig, matchLicenseTypeByAmount } from './commerce.ts';
+import { confirmHostMoveBalance, findHostMoveBalance, isEntryBalanceReference, isStagingHostMoveBalance } from '../_shared/host-move-balance.mjs';
 
 async function sendEmailViaEdge(payload: {
     to: string;
@@ -501,6 +502,47 @@ serve(traceEdgeRequest('paystack-webhook', async (req: Request) => {
     }
 
     try {
+        if (isEntryBalanceReference(reference)) {
+            const rpc = async (name: string, args: Record<string, unknown>) => {
+                const { data, error } = await supabaseAdmin.rpc(name, args);
+                if (error) throw error;
+                return data;
+            };
+            const claim = await findHostMoveBalance(rpc, reference);
+            if (claim) {
+                if (staging) {
+                    if (!isStagingHostMoveBalance(claim, staging)) throw new Error('Unsupported Staging balance receipt.');
+                    const payer = await supabaseAdmin.auth.admin.getUserById(staging.payerId);
+                    if (payer.error || payer.data.user?.id !== staging.payerId
+                        || payer.data.user.email?.trim().toLowerCase() !== claim.payerEmail) {
+                        throw new Error('Unsupported Staging balance payer.');
+                    }
+                }
+                const settled = await confirmHostMoveBalance(claim, {
+                    rpc, getSecrets: staging ? () => ({ secrets: [staging.secret] }) : resolvePaystackVerifySecrets,
+                    verifyGateway: verifyPaystackReference, assertBinding: assertPaystackPayment, parseMetadata,
+                });
+                if (!settled) throw new Error('Entry balance is awaiting gateway verification.');
+                return new Response(JSON.stringify({ received: true, settled: settled.state === 'paid',
+                    ...(settled.state === 'review' && { needsReview: true }) }), { status: 200, headers: corsHeaders });
+            }
+            // Never let a missing reviewed claim become an ordinary entry or licence receipt.
+            const { data: saved, error } = await supabaseAdmin.from('payments').select('*').eq('reference', reference).maybeSingle();
+            if (error) throw error;
+            if (parseMetadata(data?.metadata).host_move_balance === true || parseMetadata(saved?.metadata).host_move_balance === true) {
+                throw new Error('The reviewed entry balance reservation is unavailable.');
+            }
+            if (!staging && saved && parseMetadata(saved.metadata).source === 'native_entry_balance'
+                && requiresOrganisationPaystack(saved.metadata)) {
+                const { secrets } = resolvePaystackVerifySecrets(saved);
+                const verified = await verifyPaystackReference(reference, secrets);
+                if (!verified.ok) throw new Error('Could not verify the Paystack split.');
+                if (!await verifyOrganisationPayment(supabaseAdmin, reference, verified.data)) {
+                    return new Response(JSON.stringify({ received: true, needsReview: true }), { status: 200, headers: corsHeaders });
+                }
+            }
+            return new Response(JSON.stringify({ received: true, skipped: true }), { status: 200, headers: corsHeaders });
+        }
         let { data: payment, error: paymentError } = await supabaseAdmin
             .from('payments')
             .select('*')

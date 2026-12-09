@@ -6,6 +6,10 @@ const vm = require('node:vm');
 const mainRankings = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/sapa-main-ranking.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: mainRankings });
 const eventRules = {};
+const balanceContract = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/entry-balance-contract.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: balanceContract });
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/event-rules.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports: eventRules });
@@ -35,6 +39,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
   const router = Object.fromEntries(['back', 'push', 'replace', 'dismissTo'].map(k => [k, v => navigation.push([k, v])])); router.canGoBack = () => true;
   const native = Object.fromEntries(['ActivityIndicator', 'Pressable', 'ScrollView', 'Switch', 'Text', 'TextInput', 'View'].map(k => [k, k]));
   const modules = {
+    '@/lib/entry-balance-contract': balanceContract,
     '@/lib/sapa-main-ranking': mainRankings,
     '@/lib/analytics': { trackEvent: (name, properties) => analytics.push([name, { ...properties }]), recordAnalyticsCheckout() {}, trackConfirmedPurchase() {} },
     '@/components/events/entry-saved-banner': { EntrySavedBanner: 'EntrySavedBanner' },
@@ -54,7 +59,10 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     '@/components/events/event-ui': { ActionButton: 'ActionButton', Chip: 'Chip', Notice: 'Notice' },
     '@/components/events/registration-options': { Choices: 'Choices', DivisionOptions: 'DivisionOptions', LicencePicker: 'LicencePicker' },
     '@/lib/home': { formatEventRange: () => '2–4 Oct' },
-    '@/lib/events': { fetchEvent: async () => event, fetchDivisions: async () => divisions, currentEmail: async () => 'mark@example.com', fetchMyEventRegistrations: async () => mode === 'add-partner' ? [{ id: 'reg1', division_id: 'men40', tshirt_size: 'L', payment_status: 'paid' }] : mode === 'pay' ? [{ id: 'reg1', division_id: 'men40', partner_email: partner.email, partner_name: partner.name }] : [], setEventScheduled: async () => {}, eventImage: () => 1 },
+    '@/lib/events': { fetchEvent: async () => event, fetchDivisions: async () => divisions, fetchEntryBalances: async () => {
+      if (eventOptions.balanceReadFailed) throw Error('Could not check your entry balance.');
+      return eventOptions.entryBalances || [];
+    }, currentEmail: async () => 'mark@example.com', fetchMyEventRegistrations: async () => mode === 'add-partner' ? [{ id: 'reg1', division_id: 'men40', tshirt_size: 'L', payment_status: 'paid' }] : mode === 'pay' ? [{ id: 'reg1', division_id: 'men40', partner_email: partner.email, partner_name: partner.name }] : [], setEventScheduled: async () => {}, eventImage: () => 1 },
     '@/lib/event-rules': { ...eventRules, formatMoney: n => `R ${n}`, entryFee: () => 600, registrationState: event => event.registration_closes_at && new Date(event.registration_closes_at) <= new Date() ? 'closed' : 'open' },
     '@/lib/event-checkout': { isPaidStagingCheckoutEvent: () => eventOptions.stagingCheckout === true, invokeCheckout: async (request, checkout) => { const input = { ...request, ...checkout }; requests.push(input); if (quoteError && !input.tshirtSize) throw new Error(quoteError); return eventOptions.deferredSuccess && input.attemptId ? { quote, registered: true, paymentPending: true } : eventOptions.paymentAttempt && input.attemptId ? { quote, reference: 'saved-entry-payment', authorizationUrl: 'https://checkout.paystack.com/test' } : { quote }; },
       eventCheckoutState: async () => ({ state: eventOptions.checkoutState || 'awaiting_payment' }),
@@ -189,6 +197,22 @@ test('existing-entry payment opens the existing division step and Back returns t
   assert.equal(app.requests.at(-1).selections[0].payForSelf, true);
   assert.equal(app.requests.at(-1).selections[0].payForPartner, false);
   assert.equal(app.navigation.length, 0);
+});
+
+test('a legacy full-fee URL sends a reviewed player to their exact balance or protects a held receipt', async () => {
+  const marked = { registrationId: 'reg1', reviewedDivisionMove: true, canPayBalance: true, known: true, price: 250, paid: 100, due: 150 };
+  const payable = await screen('pay', { entryBalances: [marked] });
+  assert.equal(payable.navigation[0][1].pathname, '/events/pay-balance');
+  assert.equal(payable.navigation[0][1].params.registrationId, 'reg1');
+  assert.equal(payable.requests.length, 0);
+  const held = await screen('pay', { entryBalances: [{ ...marked, canPayBalance: false, known: false, paid: null, due: null }] });
+  assert.equal(held.navigation.length, 0);
+  assert.equal(held.requests.length, 0);
+  assert.ok(held.find('Toast', p => p.message?.includes('review your division move balance')));
+  const unavailable = await screen('pay', { balanceReadFailed: true }, JSON.stringify({ reference: 'superseded-payment',
+    url: 'https://checkout.paystack.com/legacy' }));
+  assert.equal(unavailable.requests.length, 0);
+  assert.equal(unavailable.browserVisits.length, 0);
 });
 
 test('closed registration still opens existing-entry payment review', async () => {

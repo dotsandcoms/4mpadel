@@ -16,6 +16,7 @@ import {
     cancelEventTempLicense,
     checkRefundEligibility,
     isLedgerSplitPayment,
+    isProtectedHostMoveBalancePayment,
     paymentCoversRefundEntry,
     paymentUsesVerifiedEntryTransfer,
     canManageRefundEvent,
@@ -209,6 +210,10 @@ async function resolvePaystackRefundTarget(
     if (requiresOrganisationPaystack(payment.metadata)) {
         return { ok: false, payment_id: item.payment_id, reference: gatewayRef,
             message: 'The original subaccount payment needs Paystack review.' };
+    }
+    if (isProtectedHostMoveBalancePayment(payment)) {
+        return { ok: false, payment_id: item.payment_id, reference: gatewayRef,
+            message: 'The original division balance payment needs Paystack review.' };
     }
     const paystackStatus = String(primary.status || '').toLowerCase();
     if (item.cover_type === 'entry' && paymentUsesVerifiedEntryTransfer(payment, reg)) {

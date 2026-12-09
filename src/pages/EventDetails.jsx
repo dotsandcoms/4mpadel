@@ -28,6 +28,8 @@ import {
     licenseQuote,
 } from '../utils/commerce';
 import ManualEventRegistration from '../components/ManualEventRegistration';
+import ReviewedDivisionBalances from '../components/ReviewedDivisionBalances.jsx';
+import { entryBalanceReference, useReviewedDivisionBalances } from '../hooks/useReviewedDivisionBalances.js';
 import ManualRegistrationEntryCard, { PaymentBadge } from '../components/ManualRegistrationEntryCard';
 import PlayerModal from '../components/PlayerModal';
 import { toast } from 'sonner';
@@ -1230,6 +1232,16 @@ const EventDetails = () => {
     // NOTE: never call supabase.auth.getSession() inside onAuthStateChange — that deadlocks the
     // auth lock and causes AbortErrors elsewhere. Use the session passed to the callback instead.
     const [manualUserEmail, setManualUserEmail] = useState('');
+    const [manualViewerId, setManualViewerId] = useState(undefined);
+    const balanceEventId = event?.is_manual && !event.is_league ? event.id : null;
+    const divisionBalanceRead = useReviewedDivisionBalances(supabase, balanceEventId, manualViewerId);
+    const returnedBalanceReferences = new URLSearchParams(location.search).getAll('balanceReference');
+    const returnedBalanceReference = String(slug) === String(balanceEventId)
+        && returnedBalanceReferences.length === 1 && entryBalanceReference(returnedBalanceReferences[0])
+        ? returnedBalanceReferences[0] : null;
+    const { canPayRegularEntryFee } = divisionBalanceRead;
+    const regularPaymentReady = !balanceEventId || divisionBalanceRead.status === 'ready';
+    const showEntryBalance = balanceEventId && (!regularPaymentReady || divisionBalanceRead.entries.length > 0);
     const [accessGrantId, setAccessGrantId] = useState(null);
     const [accessDialogOpen, setAccessDialogOpen] = useState(false);
     const [accessCode, setAccessCode] = useState('');
@@ -1238,6 +1250,8 @@ const EventDetails = () => {
     const [accessViewport, setAccessViewport] = useState(null);
     const [manualRegStatus, setManualRegStatus] = useState({
         hasPendingPayment: false,
+        canPayPending: false,
+        paymentsClosed: false,
         hasRegistrations: false,
         allRegistrationsPaid: false,
         hasAnyRegistration: false,
@@ -1254,6 +1268,8 @@ const EventDetails = () => {
                 || JSON.stringify(previousEntries) === JSON.stringify(nextEntries);
             const statusUnchanged = [
                 'hasPendingPayment',
+                'canPayPending',
+                'paymentsClosed',
                 'hasRegistrations',
                 'allRegistrationsPaid',
                 'hasAnyRegistration',
@@ -1265,6 +1281,8 @@ const EventDetails = () => {
         });
     }, []);
     const manualRegActionsRef = React.useRef({});
+    const refreshManualPaymentEntries = useCallback(() => manualRegActionsRef.current.refreshPaymentEntries?.(), []);
+    const canPayManualEntry = regularPaymentReady && manualRegStatus.canPayPending;
     const [participantsRefreshKey, setParticipantsRefreshKey] = useState(0);
     const [isOnSchedule, setIsOnSchedule] = useState(false);
     const [scheduleBusy, setScheduleBusy] = useState(false);
@@ -1446,11 +1464,13 @@ const EventDetails = () => {
         const applySession = (session) => {
             const impersonationEmail = sessionStorage.getItem('admin_test_login_email');
             const targetEmail = impersonationEmail || session?.user?.email;
-            if (active) setManualUserEmail((targetEmail || '').toLowerCase().trim());
+            if (!active) return;
+            setManualUserEmail((targetEmail || '').toLowerCase().trim());
+            setManualViewerId(!impersonationEmail ? session?.user?.id || null : null);
         };
         supabase.auth.getSession()
             .then(({ data: { session } }) => applySession(session))
-            .catch(() => { });
+            .catch(() => applySession(null));
         const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => applySession(session));
         return () => { active = false; listener?.subscription?.unsubscribe?.(); };
     }, []);
@@ -3555,9 +3575,22 @@ const EventDetails = () => {
         manualRegActionsRef.current?.openRegistration?.();
     };
 
+    const openReviewedBalance = () => {
+        setActiveTab('overview');
+        requestAnimationFrame(() => {
+            const section = document.getElementById('reviewed-division-balance');
+            section?.focus({ preventScroll: true });
+            section?.scrollIntoView({ block: 'nearest' });
+        });
+    };
+
     const openManualPayFlow = () => {
         if (!manualUserEmail) {
             promptMembersOnly();
+            return;
+        }
+        if (showEntryBalance && manualRegStatus.hasPendingPayment && !canPayManualEntry) {
+            openReviewedBalance();
             return;
         }
         manualRegActionsRef.current?.openPayFlow?.();
@@ -3828,7 +3861,7 @@ const EventDetails = () => {
                 {(manualRegStatus.hasPendingPayment || manualRegStatus.canAddDivision) && (
                     <div className={`flex flex-col gap-2.5 mt-4 pt-4 border-t ${manualAllPaid ? 'border-emerald-200/60' : 'border-amber-200/60'
                         }`}>
-                        {manualRegStatus.canPayPending && (
+                        {canPayManualEntry && (
                             <button
                                 type="button"
                                 onClick={() => manualRegActionsRef.current?.openPayFlow?.()}
@@ -3838,12 +3871,12 @@ const EventDetails = () => {
                                 Pay Entry <CreditCard className="w-4 h-4" />
                             </button>
                         )}
-                        {manualRegStatus.canPayPending && event.allow_payments_after_close !== false && registrationClosed && (
+                        {canPayManualEntry && event.allow_payments_after_close !== false && registrationClosed && (
                             <p className="text-xs text-amber-800/80 text-center leading-relaxed">
                                 Registration has closed. You can still pay for your existing entries.
                             </p>
                         )}
-                        {manualRegStatus.hasPendingPayment && manualRegStatus.paymentsClosed && !manualRegStatus.canPayPending && (
+                        {manualRegStatus.hasPendingPayment && manualRegStatus.paymentsClosed && !canPayManualEntry && (
                             <p className="text-xs text-amber-800/80 text-center leading-relaxed">
                                 Payments have closed. Contact the organiser about your outstanding entry fees.
                             </p>
@@ -4081,7 +4114,7 @@ const EventDetails = () => {
                                             if (!isEventPassed) {
                                                 if (manualRegStatus.allRegistrationsPaid && manualRegStatus.hasRegistrations) {
                                                     cta = null;
-                                                } else if (manualRegStatus.hasPendingPayment) {
+                                                } else if (canPayManualEntry) {
                                                     cta = (
                                                         <button
                                                             type="button"
@@ -4247,8 +4280,10 @@ const EventDetails = () => {
                                         if (event.is_manual) {
                                             if (manualRegStatus.allRegistrationsPaid && manualRegStatus.hasRegistrations) {
                                                 countdownCta = { label: 'Manage Entry', onClick: openManageEntry };
-                                            } else if (manualRegStatus.hasPendingPayment) {
+                                            } else if (canPayManualEntry) {
                                                 countdownCta = { label: 'Pay Now', onClick: openManualPayFlow };
+                                            } else if (showEntryBalance && manualViewerId && manualRegStatus.hasPendingPayment) {
+                                                countdownCta = { label: 'Check entry balance', onClick: openReviewedBalance };
                                             } else if (manualRegStatus.hasPendingPayment || manualRegStatus.hasRegistrations || manualRegStatus.hasAnyRegistration) {
                                                 countdownCta = { label: 'Manage Entry', onClick: openManageEntry };
                                             } else if (
@@ -4340,6 +4375,17 @@ const EventDetails = () => {
                             {/* ══ OVERVIEW TAB ══ */}
                             {activeTab === 'overview' && (
                                 <div className="flex flex-col gap-6">
+                                    {balanceEventId && manualViewerId && <ReviewedDivisionBalances key={String(balanceEventId) + ':' + manualViewerId}
+                                        client={supabase} eventId={balanceEventId} actorId={manualViewerId} balanceRead={divisionBalanceRead}
+                                        reference={returnedBalanceReference} registrationEntries={manualRegStatus.entries}
+                                        showReadStatus={manualRegStatus.hasAnyRegistration} onPaymentConfirmed={refreshManualPaymentEntries} />}
+                                    {balanceEventId && manualViewerId === null && !manualUserEmail && returnedBalanceReference && (
+                                        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+                                            <p>Sign in to check your entry balance payment.</p>
+                                            <button type="button" className="min-h-11 rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white"
+                                                onClick={promptMembersOnly}>Sign in</button>
+                                        </div>
+                                    )}
                                     {event.is_manual && registrationNotYetOpen && (
                                         <div id="manual-registration" className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
                                             <div className="w-12 h-12 mx-auto rounded-2xl bg-gray-100 flex items-center justify-center mb-3">
@@ -4393,6 +4439,7 @@ const EventDetails = () => {
                                                 highlightClassName={registrationHighlightClass}
                                                 accessGrantId={accessGrantId}
                                                 onAccessRequired={requestRegistrationAccess}
+                                                canPayRegularEntryFee={canPayRegularEntryFee}
                                             />
                                         </div>
                                     )}

@@ -104,11 +104,10 @@ function EventContent() {
         const [ids, regs] = email ? await Promise.all([fetchScheduledIds(email), fetchMyEventRegistrations(row.id, email)]) : [[], []];
         if (current !== request.current) return;
         setSaved(ids.includes(row.id));
-        setRegistrations(regs);
         if (regs.length && row.is_manual) {
           try { const balances = await fetchEntryBalances(row.id); if (current === request.current) setRegistrations(regs.map(r => ({ ...r, balance: balances.find(b => b.registrationId === r.id) }))); }
-          catch { if (current === request.current) setAccountError('Could not check your entry balance. Pull down to retry.'); }
-        }
+          catch { if (current === request.current) setRegistrations(regs.map(r => ({ ...r, balanceCheckFailed: true }))); }
+        } else setRegistrations(regs);
       } catch { if (current === request.current) setAccountError('Could not refresh your schedule and entries. Pull down to retry.'); }
     } catch (e) { if (current === request.current) setError(e instanceof Error ? e.message : 'Could not load this event.'); }
     finally { if (current === request.current) setLoading(false); }

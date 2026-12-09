@@ -106,6 +106,12 @@ general delivery worker unscheduled during the payment rehearsal. The
 checked worker disables delivery on Staging, and the paid native build
 suppresses notification prompts and push token registration.
 
+For the reviewed division balance rehearsal, deploy `native-entry-balance`
+from the same checked revision. Give that function the same enrolled event,
+payer and Paystack test key. Set `FOURM_PAID_STAGING_WEB_ORIGIN` to the
+HTTPS origin of the isolated player-facing website if you are testing the
+browser return. The server only opens a Staging web return at that origin.
+
 Compile the client with `EXPO_PUBLIC_SUPABASE_URL` set to the exact Staging
 HTTPS URL, its public key, and `EXPO_PUBLIC_PAID_STAGING_EVENT_ID` set to the
 same enrolled event ID. Use a dedicated test device because the public app

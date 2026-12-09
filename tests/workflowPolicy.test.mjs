@@ -26,6 +26,7 @@ test('shared frontend helpers are included and trigger web and app checks', () =
   const sharedFiles = [
     'mobile/src/lib/telemetry-privacy.js',
     'mobile/src/lib/entry-analytics.js',
+    'mobile/src/lib/entry-balance-contract.ts',
     'mobile/src/lib/federation-branding.ts',
     'mobile/src/lib/tournament-handovers.ts',
     'mobile/src/lib/native-player-ranking-results.ts',

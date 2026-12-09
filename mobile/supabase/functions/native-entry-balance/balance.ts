@@ -29,12 +29,18 @@ type ReviewedTransfer = {
 export function entryBalance(event: any, division: any, reg: any, payments: any[]) {
   let fee = Number(division?.entry_fee ?? event.entry_fee ?? 0);
   let original: number | null = null, additions = 0;
+  let reviewedDivisionMove = false;
   const registrationEvent = eventKey(reg.event_id);
   for (const p of payments) {
     if (p.status !== 'success' || p.is_test === true) continue;
     const m = typeof p.metadata === 'string' ? JSON.parse(p.metadata) : p.metadata || {};
     if (m.source === 'native_entry_balance') {
-      if (m.registration_id === reg.id && m.division === reg.division && m.verified_balance === true) additions += cents(p.amount);
+      const exactEntry = m.registration_id === reg.id && m.division === reg.division && m.verified_balance === true;
+      const protectedCredit = m.host_move_balance !== true || (m.host_move_balance_review_required !== true
+        && p.payment_type === 'event_entry_fee' && p.payment_method === 'paystack'
+        && registrationEvent !== null && eventKey(m.event_id) === registrationEvent
+        && eventKey(p.event_id) === registrationEvent && Boolean(reg.division_id) && m.division_id === reg.division_id);
+      if (exactEntry && protectedCredit) additions += cents(p.amount);
       continue;
     }
     const transfers: VerifiedTransfer[] = Array.isArray(m.verified_entry_transfers) ? m.verified_entry_transfers : [];
@@ -75,6 +81,7 @@ export function entryBalance(event: any, division: any, reg: any, payments: any[
         && (transfer.division_id ? transfer.division_id === reg.division_id : transfer.division === reg.division);
     });
     if (!covered) continue;
+    if (reviewedFee !== undefined) reviewedDivisionMove = true;
     const value = reviewedFee ?? m.division_entry_fees?.[covered.division];
     if (value != null && Number.isFinite(Number(value)) && Number(value) >= 0) original = Math.max(original ?? 0, cents(value));
   }
@@ -86,5 +93,7 @@ export function entryBalance(event: any, division: any, reg: any, payments: any[
   // Old/manual payments without an itemised allocation are not guessed.
   const known = original !== null || reg.payment_status !== 'paid' || fee === 0;
   const paid = (original ?? 0) + additions;
-  return { registrationId: reg.id, division: reg.division, known, paid: known ? paid / 100 : null, price: fee, due: known ? Math.max(0, cents(fee) - paid) / 100 : null };
+  return { registrationId: reg.id, division: reg.division, known, paid: known ? paid / 100 : null, price: fee,
+    due: known ? Math.max(0, cents(fee) - paid) / 100 : null,
+    ...(reviewedDivisionMove && { reviewedDivisionMove: true, canPayBalance: false }) };
 }

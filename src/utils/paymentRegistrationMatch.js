@@ -23,6 +23,25 @@ export function hasVerifiedPaymentEntryTransfers(payment) {
     return hasReviewedDivisionTransfers(meta) || Array.isArray(transfers) && transfers.length > 0;
 }
 
+export function isHostMoveBalancePayment(payment) {
+    const meta = normalizePaymentMetadata(payment?.metadata);
+    return meta.source === 'native_entry_balance' && meta.host_move_balance === true;
+}
+
+export function verifiedHostMoveBalanceAmount(payment, reg) {
+    if (!isHostMoveBalancePayment(payment) || payment.status !== 'success' || payment.is_test
+        || payment.payment_type !== 'event_entry_fee' || payment.payment_method !== 'paystack') return 0;
+    const meta = normalizePaymentMetadata(payment.metadata);
+    const amount = Number(payment.amount);
+    if (!reg?.id || reg.id !== meta.registration_id || !meta.division_id || meta.is_test
+        || !reviewedReceiptMatchesEvent(payment, reg) || !reviewedReceiptMatchesEvent(meta, reg)
+        || meta.verified_balance !== true || meta.host_move_balance_review_required === true
+        || !Number.isFinite(amount) || amount <= 0) return 0;
+
+    const archived = reg.status === 'withdrawn' && !reg.division_id && reg.division === `__archived__/${reg.id}`;
+    return reg.division_id === meta.division_id || archived ? amount : 0;
+}
+
 export function isLicensePaymentRow(payment) {
     if (!payment) return false;
     const type = String(payment.payment_type || '').toLowerCase();
@@ -95,6 +114,17 @@ export function paymentEntryCoversFor(metadata = {}) {
     return [...projected.filter(Boolean), ...nested.filter((cover) => cover && cover.type !== 'entry')];
 }
 
+export function guardedEntryReceiptMatches(payment, reg) {
+    const metadata = normalizePaymentMetadata(payment?.metadata);
+    return hasReviewedDivisionTransfers(metadata) && paymentStrictlyCoversRegistration(payment, reg);
+}
+
+export function hasReviewedEntryTransferForRegistration(payment, reg) {
+    const metadata = normalizePaymentMetadata(payment?.metadata);
+    return hasReviewedDivisionTransfers(metadata) && reviewedReceiptMatchesEvent(payment, reg)
+        && paymentEntryCoversFor(metadata).some(cover => cover[transferredEntry]?.reviewed && transferredEntryMatches(cover, reg));
+}
+
 export function paymentEmailsFor(metadata = {}) {
     const { top, inner } = getPaymentMetadataLayers(metadata);
     const emails = new Set();
@@ -158,6 +188,7 @@ export function entryCoverMatchesRegistration(cover, reg, meta = {}) {
 
 export function paymentMatchesRegistration(payment, reg) {
     if (!payment || payment.status !== 'success') return false;
+    if (isHostMoveBalancePayment(payment)) return verifiedHostMoveBalanceAmount(payment, reg) > 0;
     // License ledger splits (LIC-* from bundled checkout) must never stand in
     // for an entry-fee payment — they only cover SAPA license and carry the
     // "License portion split from REGEV-…" note that was leaking into Manual.
@@ -204,6 +235,7 @@ export function paymentMatchesRegistration(payment, reg) {
  */
 export function paymentHasEntryCoverForRegistration(payment, reg, opts = {}) {
     const { requireDivision = true } = opts;
+    if (isHostMoveBalancePayment(payment)) return verifiedHostMoveBalanceAmount(payment, reg) > 0;
     if (!payment || payment.status !== 'success' || isLicensePaymentRow(payment)) return false;
 
     const meta = normalizePaymentMetadata(payment.metadata);
@@ -248,6 +280,7 @@ const isLicenseLineItem = (item) => {
 export function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
     const fallback = Number(fallbackFee) || 0;
     if (!reg) return fallback;
+    if (isHostMoveBalancePayment(payment)) return verifiedHostMoveBalanceAmount(payment, reg);
     if (!payment || String(payment.status || '').toLowerCase() !== 'success') return fallback;
 
     const meta = normalizePaymentMetadata(payment.metadata);
