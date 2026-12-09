@@ -9,19 +9,20 @@ import { X, Trophy, MapPin, Instagram, Download, Share2, ChevronDown, ChevronUp,
 import * as htmlToImage from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { PlayerPreferenceDetails } from './PlayerPreferences';
+import { isRankedinHostedImage } from '../utils/publicEventArchive.js';
 
-const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) => {
+const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false, allowRankedin = true }) => {
     const cardRef = useRef(null);
     const printRef = useRef(null);
     const [expandedRankingIdx, setExpandedRankingIdx] = useState(null);
     const [isLightboxOpen, setIsLightboxOpen] = useState(false);
     const [lightboxImageIdx, setLightboxImageIdx] = useState(0);
     const [activeTab, setActiveTab] = useState('info');
-    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings(player, activeTab === 'rankings');
+    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings(player, allowRankedin && activeTab === 'rankings');
 
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
-    const [matchViewTab, setMatchViewTab] = useState(() => player?.rankedin_id ? 'upcoming' : 'past');
+    const [matchViewTab, setMatchViewTab] = useState(() => allowRankedin && player?.rankedin_id ? 'upcoming' : 'past');
     const { getPlayerMatches, getPlayerEventsAsync } = useRankedin();
 
     useEffect(() => {
@@ -47,15 +48,15 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                 };
 
                 const [upcoming, history, events] = await Promise.all([
-                    rankedinId ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
+                    allowRankedin && rankedinId ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
                     readPublicProfileHistory({ client: supabase, playerId, rankedinId, signal,
-                        loadLegacy: () => getPlayerMatches(rankedinId, true, 20, signal),
+                        loadLegacy: () => allowRankedin ? getPlayerMatches(rankedinId, true, 20, signal) : [],
                         onSavedMatches: history => {
                             setMatchHistory(current => ({ ...current, history }));
                             setLoadingMatches(false);
                         },
                     }),
-                    rankedinId && getPlayerEventsAsync ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
+                    allowRankedin && rankedinId && getPlayerEventsAsync ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
                 ]);
                 if (signal.aborted) return;
 
@@ -110,7 +111,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
         };
         fetchMatches();
         return () => controller.abort();
-    }, [player?.id, player?.player_id_text, player?.rankedin_id, activeTab, getPlayerMatches, getPlayerEventsAsync]);
+    }, [player?.id, player?.player_id_text, player?.rankedin_id, activeTab, allowRankedin, getPlayerMatches, getPlayerEventsAsync]);
 
     const tabs = [
         { id: 'info', label: 'Info' },
@@ -138,7 +139,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
     }
 
     // Combined unique gallery URLs (main photo + up to 5 additional gallery photos)
-    const gallery = [player.image_url, ...safeAdditionalImages].filter(Boolean).filter((val, idx, self) => self.indexOf(val) === idx);
+    const imageUrl = player.image_url && (allowRankedin || !isRankedinHostedImage(player.image_url)) ? player.image_url : null;
+    const gallery = [...new Set([imageUrl, ...safeAdditionalImages].filter(image =>
+        image && (allowRankedin || !isRankedinHostedImage(image))))];
 
     // Safe data parsing
     let safeSponsors = [];
@@ -247,10 +250,10 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                             
                             {/* Hero Viewport */}
                             <div className="relative h-[30vh] md:h-[48vh] overflow-hidden group shrink-0">
-                                {player.image_url ? (
+                                {imageUrl ? (
                                     <motion.img
                                         layoutId={`image-${player.id}`}
-                                        src={player.image_url}
+                                        src={imageUrl}
                                         alt={player.name}
                                         className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                                     />
@@ -555,19 +558,19 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                 </div>
 
                                 <div className={`${activeTab === 'matches' ? 'block animate-in fade-in duration-300' : 'hidden'} space-y-6 md:space-y-8`}>
-                                    {!player.rankedin_id ? (
+                                    {allowRankedin && !player.rankedin_id ? (
                                         <div className="text-center py-8 text-gray-500 text-sm font-bold bg-white/5 border border-white/10 rounded-2xl">
                                             No Rankedin profile linked to view matches.
                                         </div>
                                     ) : (
                                         <>
                                             <div className="flex gap-2 sm:gap-3 md:gap-4 mb-4 border-b border-white/10 pb-4">
-                                                <button
+                                                {allowRankedin && <button
                                                     onClick={() => setMatchViewTab('upcoming')}
                                                     className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${matchViewTab === 'upcoming' ? 'bg-padel-green text-black' : 'bg-white/5 text-gray-400 hover:text-white'}`}
                                                 >
                                                     Upcoming ({matchHistory.upcoming.length})
-                                                </button>
+                                                </button>}
                                                 <button
                                                     onClick={() => setMatchViewTab('past')}
                                                     className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${matchViewTab === 'past' ? 'bg-padel-green text-black' : 'bg-white/5 text-gray-400 hover:text-white'}`}
@@ -624,7 +627,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                         })
                                                     ) : (
                                                         <div className="text-center py-8 text-gray-500 text-sm font-bold bg-white/5 border border-white/10 rounded-2xl">
-                                                            No {matchViewTab} matches found.
+                                                            {allowRankedin ? `No ${matchViewTab} matches found.` : 'No saved matches found in 4M.'}
                                                         </div>
                                                     )}
                                                 </div>
@@ -667,8 +670,8 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                 >
                     {/* Header Image Area */}
                     <div className="relative h-[450px] w-full">
-                        {player.image_url ? (
-                            <img src={player.image_url} crossOrigin="anonymous" className="w-full h-full object-cover" alt="" />
+                        {imageUrl ? (
+                            <img src={imageUrl} crossOrigin="anonymous" className="w-full h-full object-cover" alt="" />
                         ) : (
                             <div className="w-full h-full bg-gradient-to-br from-gray-800 to-gray-900 flex items-center justify-center">
                                 <Trophy size={140} className="text-white/10" />

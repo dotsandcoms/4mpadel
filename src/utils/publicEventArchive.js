@@ -4,9 +4,14 @@ import { isPublicMovedTournament, rankedinTournamentReference } from '../../mobi
 import { readRankedinCompetitionHandover } from './rankedinLink.js';
 import { getDefaultEventBackground, getEventImage } from './imageUtils.js';
 
-const calendarIdentity = '*,event_id_text:id::text';
+export const rankedInPublicEventsEnabled = import.meta.env?.VITE_PUBLIC_RANKEDIN_EVENTS !== 'false';
+export const unarchivedEventMessage = 'This event has no verified competition archive in 4M.';
 
-function withExactEventId(event) {
+const calendarIdentity = '*,event_id_text:id::text';
+const exactLegacyTournament = event => event && !event.is_league
+    ? rankedinTournamentReference(event.rankedin_id, event.rankedin_url, true) : null;
+
+export function withExactEventId(event) {
     if (!event) return null;
     return event.event_id_text && !Number.isSafeInteger(event.id) ? { ...event, id: event.event_id_text } : event;
 }
@@ -14,18 +19,23 @@ function withExactEventId(event) {
 async function findCalendarEvent(client, routeId, native) {
     if (!/^\d+$/.test(routeId)) {
         const { data } = await client.from('calendar').select(calendarIdentity).eq('slug', routeId).maybeSingle();
-        return withExactEventId(data);
+        if (data || rankedInPublicEventsEnabled) return withExactEventId(data);
+        const alias = await client.rpc('resolve_calendar_slug_alias', { p_slug: routeId });
+        const id = alias.error ? null : rankedinTournamentReference(alias.data, null, true);
+        return id ? findCalendarEvent(client, id, true) : null;
     }
     if (native) {
         const { data } = await client.from('calendar').select(calendarIdentity).eq('id', routeId).maybeSingle();
         return withExactEventId(data);
     }
 
-    const { data: exact } = await client.from('calendar').select('*').eq('rankedin_id', routeId).limit(2);
-    if (exact?.length) return exact.length === 1 ? exact[0] : null;
-    const { data: linked } = await client.from('calendar').select('*').ilike('rankedin_url', `%/tournament/${routeId}%`);
-    const matches = (linked ?? []).filter(event => rankedinEventReference(event) === routeId);
-    return matches.length === 1 ? matches[0] : null;
+    const identity = rankedInPublicEventsEnabled ? '*' : calendarIdentity;
+    const reference = rankedInPublicEventsEnabled ? rankedinEventReference : exactLegacyTournament;
+    const { data: exact } = await client.from('calendar').select(identity).eq('rankedin_id', routeId).limit(2);
+    if (exact?.length) return exact.length === 1 && reference(exact[0]) === routeId ? withExactEventId(exact[0]) : null;
+    const { data: linked } = await client.from('calendar').select(identity).ilike('rankedin_url', `%/tournament/${routeId}%`);
+    const matches = (linked ?? []).filter(event => reference(event) === routeId);
+    return matches.length === 1 ? withExactEventId(matches[0]) : null;
 }
 
 export async function loadPublicCompetitionSource(client, event, providerId = event && rankedinEventReference(event)) {
@@ -59,13 +69,17 @@ function landingRoster(divisions) {
 }
 
 export async function loadPublicEventLandingSource(client, event, legacyProviderId) {
+    if (!rankedInPublicEventsEnabled && (!event || !isPublicDrawEvent(event))) return { source: 'unavailable' };
     const source = await loadPublicCompetitionSource(client, event, legacyProviderId);
-    if (source.source !== 'rankedin' || rankedinEventReference(event) !== String(source.providerId)) return source;
+    if (source.source !== 'rankedin') return source;
+    const noArchive = rankedInPublicEventsEnabled ? source : { source: 'unarchived' };
+    const providerId = String(source.providerId);
+    const exactProviderId = rankedInPublicEventsEnabled ? rankedinEventReference(event) : exactLegacyTournament(event);
+    if (exactProviderId !== providerId) return noArchive;
 
     const record = withExactEventId(event);
-    const providerId = String(source.providerId);
     const summary = await readRankedinEventArchive(client, record, providerId, 'summary');
-    if (!summary) return source;
+    if (!summary) return noArchive;
 
     const [roster, points] = await Promise.all([
         readRankedinEventArchive(client, record, providerId, 'roster'),
@@ -79,17 +93,21 @@ export async function loadPublicEventLandingSource(client, event, legacyProvider
 }
 
 export function hidesRankedinEventImages(event, competition) {
-    return competition?.source === 'archive'
+    return !rankedInPublicEventsEnabled || competition?.source === 'archive'
         || (!competition && !!event && mayReadHistoricalEventArchive(withExactEventId(event), rankedinEventReference(event)));
 }
 
 export function isRankedinHostedImage(image) {
     try {
-        const host = new URL(image, 'https://4mpadel.co.za').hostname;
-        return /(?:^|\.)rankedin\.com$|^rankedin[^.]*\..+\.azurefd\.net$/i.test(host);
+        const host = new URL(image, 'https://4mpadel.co.za').hostname.replace(/\.+$/, '');
+        return /(?:^|\.)rankedin\.com$|^rankedin[^.]*\..+\.azurefd\.net$|^rankedin\.ladesk\.com$/i.test(host);
     } catch {
         return false;
     }
+}
+
+export function publicEventAsset(url) {
+    return url && (rankedInPublicEventsEnabled || !isRankedinHostedImage(url)) ? url : undefined;
 }
 
 export function publicEventLandingImage(event, hideRankedinImages) {
@@ -103,8 +121,34 @@ export function nativeCompetitionPath(event, tab = 'draws') {
     return `/native-draws/${encodeURIComponent(event.slug && !/^\d+$/.test(event.slug) ? event.slug : event.event_id_text || event.id)}?tab=${tab}`;
 }
 
+async function resolvePublishedHandover(client, providerId) {
+    try {
+        const handover = await readRankedinCompetitionHandover(client, providerId);
+        if (!handover) return undefined;
+        if (handover.status !== 'moved' || typeof handover.eventId !== 'string'
+            || !rankedinTournamentReference(handover.eventId, null, true)) return null;
+        const { data, error } = await client.from('calendar').select(calendarIdentity).eq('id', handover.eventId).maybeSingle();
+        return !error && isPublicMovedTournament(data, handover.eventId) ? withExactEventId(data) : null;
+    } catch {
+        // A stale or unreadable handover cannot reopen the retired source.
+        return null;
+    }
+}
+
+export async function resolvePublicCalendarBookmark(client, bookmark, current) {
+    if (rankedInPublicEventsEnabled || current?.is_manual) return current;
+    const oldProviderId = current ? exactLegacyTournament(current) : rankedinTournamentReference(bookmark, null, true);
+    if (!oldProviderId || (current && !isPublicDrawEvent(current))) return current;
+    const moved = await resolvePublishedHandover(client, oldProviderId);
+    if (moved !== undefined) return moved;
+    if (current) return current;
+    const linked = await findCalendarEvent(client, oldProviderId, false);
+    return linked && isPublicDrawEvent(linked) ? linked : null;
+}
+
 export async function loadPublicDrawSource(client, routeId, native = false) {
-    if (typeof routeId !== 'string' || !routeId) return { event: null, providerId: null, archive: null };
+    const unavailable = { event: null, providerId: null, archive: null };
+    if (typeof routeId !== 'string' || !routeId) return unavailable;
     let event;
     try {
         event = await findCalendarEvent(client, routeId, native);
@@ -112,38 +156,29 @@ export async function loadPublicDrawSource(client, routeId, native = false) {
         event = null;
     }
     if (native) return { event, providerId: null, archive: null };
-    // The numeric Draws and Results routes identify provider tournaments. League slugs keep their own Calendar identity.
-    if (/^\d+$/.test(routeId)) {
-        try {
-            const handover = await readRankedinCompetitionHandover(client, routeId);
-            if (handover) {
-                const eventId = handover.eventId;
-                if (handover.status === 'moved' && typeof eventId === 'string' && rankedinTournamentReference(eventId, null, true)) {
-                    const { data, error } = await client.from('calendar').select(calendarIdentity).eq('id', eventId).maybeSingle();
-                    if (!error && isPublicMovedTournament(data, eventId)) {
-                        return { event: withExactEventId(data), providerId: null, archive: null };
-                    }
-                }
-                return { event: null, providerId: null, archive: null };
-            }
-        } catch {
-            // A stale or unreadable handover must not reopen the retired provider page.
-            return { event: null, providerId: null, archive: null };
-        }
+    // Numeric Draws/Results bookmarks identify provider tournaments. Matching league slugs keep their own identity.
+    const numeric = /^\d+$/.test(routeId);
+    const providerId = numeric ? routeId
+        : rankedInPublicEventsEnabled ? event && rankedinEventReference(event) : exactLegacyTournament(event);
+    if (providerId && (numeric || !rankedInPublicEventsEnabled)) {
+        const moved = await resolvePublishedHandover(client, providerId);
+        if (moved !== undefined) return { ...unavailable, event: moved };
     }
+    if (!rankedInPublicEventsEnabled && event && !isPublicDrawEvent(event)) return unavailable;
     if (event?.is_manual) {
         const { source } = await loadPublicCompetitionSource(client, event).catch(() => ({ source: 'unavailable' }));
-        if (source === 'native') return { event, providerId: null, archive: null };
-        if (source === 'unavailable') return { event: null, providerId: null, archive: null };
+        if (source === 'native') return { ...unavailable, event };
+        if (source === 'unavailable') return unavailable;
     }
 
-    const providerId = /^\d+$/.test(routeId) ? routeId : event && rankedinEventReference(event);
-    const archive = providerId ? await readRankedinEventArchive(client, event, providerId, 'classes') : null;
-    return { event, providerId, archive };
+    const archiveAllowed = rankedInPublicEventsEnabled || exactLegacyTournament(event) === providerId;
+    const archive = providerId && archiveAllowed ? await readRankedinEventArchive(client, event, providerId, 'classes') : null;
+    if (archive || rankedInPublicEventsEnabled) return { event, providerId, archive };
+    return { ...unavailable, event, unarchived: Boolean(event) };
 }
 
 export async function loadPublicDrawSection(client, event, providerId, archive, section, fallback, selection) {
-    if (!archive) return fallback();
+    if (!archive) return rankedInPublicEventsEnabled ? fallback() : null;
     const saved = await readRankedinEventArchive(client, event, providerId, section, selection);
     return saved?.payload ?? null;
 }

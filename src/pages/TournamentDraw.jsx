@@ -10,7 +10,8 @@ import KnockoutBracket from '../components/KnockoutBracket';
 import { getDefaultEventBackground, getEventImage } from '../utils/imageUtils';
 import NativeTournamentDraw from './NativeTournamentDraw';
 import { requiresRankedinPublication } from '../utils/rankedinDrawPublication';
-import { loadPublicDrawSection, loadPublicDrawSource, nativeCompetitionPath } from '../utils/publicEventArchive.js';
+import { loadPublicDrawSection, loadPublicDrawSource, nativeCompetitionPath, rankedInPublicEventsEnabled, unarchivedEventMessage } from '../utils/publicEventArchive.js';
+import { isPublicDrawEvent } from '../../mobile/src/lib/event-draws';
 import { rankedinBracketName } from '../utils/rankedinBracket.js';
 
 function TournamentDraw() {
@@ -34,6 +35,7 @@ function TournamentDrawPage({ idOrSlug, pathname, search }) {
     const [tournamentDetails, setTournamentDetails] = useState(null);
     const [dbEvent, setDbEvent] = useState(null);
     const [archive, setArchive] = useState(null);
+    const [unarchived, setUnarchived] = useState(false);
     const [matchesUnavailable, setMatchesUnavailable] = useState(false);
     const [sectionIndex, setSectionIndex] = useState(0);
     const [archiveDrawLoading, setArchiveDrawLoading] = useState(false);
@@ -52,6 +54,7 @@ function TournamentDrawPage({ idOrSlug, pathname, search }) {
             if (!active) return;
             setDbEvent(resolution.event);
             setArchive(resolution.archive);
+            setUnarchived(Boolean(resolution.unarchived));
             if (resolution.archive) {
                 const firstClass = resolution.archive.payload[0];
                 setClasses(resolution.archive.payload);
@@ -68,7 +71,7 @@ function TournamentDrawPage({ idOrSlug, pathname, search }) {
 
     // Initial fetch for tournament details
     useEffect(() => {
-        if (!resolvedId || archive) return;
+        if (!rankedInPublicEventsEnabled || !resolvedId || archive) return;
         const fetchTournamentDetails = async () => {
             const details = await getTournamentDetails(resolvedId);
             if (details) setTournamentDetails(details);
@@ -78,7 +81,7 @@ function TournamentDrawPage({ idOrSlug, pathname, search }) {
 
     // Initial fetch for the classes mapping to this tournament ID
     useEffect(() => {
-        if (!resolvedId || archive) return;
+        if (!rankedInPublicEventsEnabled || !resolvedId || archive) return;
         const fetchClasses = async () => {
             const data = await getTournamentClasses(resolvedId);
             setClasses(data || []);
@@ -240,11 +243,19 @@ function TournamentDrawPage({ idOrSlug, pathname, search }) {
     const publicationRequired = requiresRankedinPublication(resolvedId);
     const awaitingPublication = publicationRequired && !classes.some(c => c.IsPublished === true && c.TournamentDraws?.length > 0);
 
-    if (!dbEvent && (isNativePreview || isNativePublic || (!lookupLoading && !resolvedId))) {
+    if ((!dbEvent && (isNativePreview || isNativePublic || (!lookupLoading && !resolvedId)))
+        || (dbEvent && isNativePublic && !rankedInPublicEventsEnabled && (!dbEvent.is_manual || !isPublicDrawEvent(dbEvent)))) {
         return <main className="pt-page"><div className="pt-shell"><div className="pt-loading" role="status">{lookupLoading ? <><Loader2 size={22} className="animate-spin" />Loading tournament…</> : <><p>This tournament could not be found.</p><Link to="/calendar">Back to events</Link></>}</div></div></main>;
     }
     if (dbEvent && (isNativePreview || isNativePublic)) {
-        return <NativeTournamentDraw key={dbEvent.id} event={dbEvent} preview={isNativePreview} />;
+        return <NativeTournamentDraw key={dbEvent.id} event={dbEvent} preview={isNativePreview}
+            allowRankedin={isNativePreview || rankedInPublicEventsEnabled} />;
+    }
+    if (unarchived) {
+        const eventPath = `/calendar/${encodeURIComponent(dbEvent.slug || dbEvent.event_id_text || dbEvent.id)}`;
+        return <main className="pt-page"><div className="pt-shell"><div className="pt-loading" role="status">
+            <h1>{dbEvent.event_name || 'Tournament'}</h1><p>{unarchivedEventMessage}</p><Link to={eventPath}>Event details</Link>
+        </div></div></main>;
     }
     if (dbEvent?.is_manual && !resolvedId) {
         const requestedTab = new URLSearchParams(search).get('tab')?.toLowerCase();
