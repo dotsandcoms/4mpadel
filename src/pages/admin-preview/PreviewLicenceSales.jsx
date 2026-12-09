@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { southAfricanToday } from '../../utils/licenseReporting';
-import { downloadLicenseSalesWorkbook } from './downloadLicenceSalesWorkbook.js';
+import { downloadLicenseSalesWorkbook } from '../../utils/licenseSalesExport.js';
 import { licenseCsvCell, licenseDate } from './licenseData';
 
 const number = value => Number(value || 0).toLocaleString('en-ZA');
