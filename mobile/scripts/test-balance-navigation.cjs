@@ -15,7 +15,7 @@ async function screen(returning = false, paid = true, options = {}) {
   const modules = {
     '@/lib/entry-balance-contract': balanceContract,
     '@/lib/home-feed-cache': { homeFeedCache: { invalidate: keys => invalidations.push([...keys]) } },
-    '@/lib/paid-staging-checkout-config': { isPaidStagingCheckoutEvent: () => false },
+    '@/lib/event-checkout': { isPaidStagingCheckoutEvent: () => false },
     '@/lib/analytics': { trackEvent() {}, recordAnalyticsCheckout() {}, trackConfirmedPurchase() {} },
     react: { useState: initial => { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], v => states[i] = v]; }, useRef: initial => { const i = cursor++; if (!(i in states)) states[i] = { current: initial }; return states[i]; }, useEffect: fn => { cursor++; if (!mounted) effects.push(fn); } },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' },

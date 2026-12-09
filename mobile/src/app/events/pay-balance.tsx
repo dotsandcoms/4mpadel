@@ -5,8 +5,8 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { supabase } from '@/lib/supabase';
 import { homeFeedCache } from '@/lib/home-feed-cache';
+import { isPaidStagingCheckoutEvent } from '@/lib/event-checkout';
 import { formatMoney } from '@/lib/event-rules';
-import { isPaidStagingCheckoutEvent } from '@/lib/paid-staging-checkout-config';
 import { loadingBlue, lightBrand as brand } from '@/theme/tokens';
 import { canPayReviewedDivisionBalance, checkedEntryBalanceQuote, checkedEntryBalanceSummary, entryBalanceCheckoutUrl, entryBalanceReference,
   verifiedEntryBalanceUrl, type EntryBalanceQuote } from '@/lib/entry-balance-contract';
