@@ -123,6 +123,16 @@ jobs:
       - run: psql -X -q -v ON_ERROR_STOP=1 -d fourm_data_api_grant_test -f tests/refundReadAuthorization.sql
       - name: Verify Rankedin player claims and repairs
         run: psql -X -q -d fourm_data_api_grant_test -f tests/rankedinPlayerIdentity.sql
+      - name: Verify Americano roster privacy against existing tournament contracts
+        run: |
+          createdb fourm_americano_privacy_test
+          node tests/americanoRosterPrivacyDb.mjs
+      - name: Verify both fixed-pair scoring, ranking and Americano privacy migration orders
+        run: |
+          createdb fourm_prod_finish_fixture
+          node tests/fixedPairMigrationOrderDb.mjs
+      - name: Verify complete 4M tournament backend release
+        run: node tests/fixedPairMigrationOrderDb.mjs --composed
       - name: Verify native checkout reference compatibility
         run: |
           createdb fourm_native_checkout_test
@@ -132,10 +142,82 @@ jobs:
           createdb fourm_paystack_routing_test
           psql -X -q -d fourm_paystack_routing_test -f tests/paystackSubaccounts.sql
 
+      - name: Verify native and archived player history readers
+        env:
+          HISTORY_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -o pipefail
+          fixture_dir=/tmp/fourm-player-history-fixtures
+          tar -cf - tests/tournament/schema.sql tests/tournament/public-native-player-history.sql \
+            tests/tournament/public-verified-player-history.sql \
+            supabase/migrations/20260819_native_draw_data_model.sql \
+            supabase/migrations/20260910180000_match_timing_constraints.sql \
+            supabase/migrations/20260916090000_tournament_compatibility.sql \
+            supabase/migrations/20260916100000_tournament_manager.sql \
+            mobile/supabase/migrations/20261116090531_published_event_points_sheet.sql \
+            supabase/migrations/20261123114507_rankedin_history_archive.sql \
+            supabase/migrations/20261208140100_scoped_public_native_match_readback.sql \
+            supabase/migrations/20261208140101_verified_player_match_archive_readback.sql \
+            supabase/migrations/20261208151813_serve_reviewed_historical_event_archive.sql \
+            supabase/migrations/20261208154215_archived_tournament_matches_for_exact_players.sql |
+            docker exec -i "$HISTORY_POSTGRES_CONTAINER" sh -c 'mkdir "$1" && tar -xf - -C "$1"' sh "$fixture_dir"
+          # The fixtures verify an empty database on a local Unix socket.
+          docker exec -w "$fixture_dir" "$HISTORY_POSTGRES_CONTAINER" sh -eu -c '
+            createdb -h /var/run/postgresql -U postgres fourm_public_player_completed_matches_test
+            psql -X -q -h /var/run/postgresql -U postgres -d fourm_public_player_completed_matches_test \
+              -v public_native_history_migration=supabase/migrations/20261208140100_scoped_public_native_match_readback.sql \
+              -f tests/tournament/public-native-player-history.sql
+            createdb -h /var/run/postgresql -U postgres fourm_verified_import_reader_test
+            psql -X -q -h /var/run/postgresql -U postgres -d fourm_verified_import_reader_test \
+              -v verified_import_reader=supabase/migrations/20261208140101_verified_player_match_archive_readback.sql \
+              -f tests/tournament/public-verified-player-history.sql
+          '
+
+      - name: Verify Admin player history review and scoped capture
+        run: |
+          createdb fourm_admin_player_rankedin_history_coverage_test
+          psql -X -q -d fourm_admin_player_rankedin_history_coverage_test -f tests/adminPlayerRankedinHistoryCoverage.sql
+          createdb fourm_rankedin_player_match_backfill_test
+          psql -X -q -d fourm_rankedin_player_match_backfill_test -f tests/rankedinPlayerMatchBackfill.sql
+          createdb fourm_queue_reviewed_player_history_test
+          psql -X -q -d fourm_queue_reviewed_player_history_test -f tests/queueReviewedPlayerHistory.sql
+          node tests/adminPlayerHistoryPipelineDb.mjs
+          createdb fourm_rankedin_player_population_coverage_test
+          psql -X -q -d fourm_rankedin_player_population_coverage_test -f tests/rankedinPlayerPopulationCoverage.sql
+
+      - name: Verify Admin Past Events capture and signed-out history
+        run: |
+          createdb fourm_player_participation_publication_test
+          psql -X -q -d fourm_player_participation_publication_test -f tests/rankedinPlayerParticipationPublication.sql
+          createdb fourm_queue_reviewed_player_participation_test
+          psql -X -q -d fourm_queue_reviewed_player_participation_test -f tests/queueReviewedPlayerParticipation.sql
+          node tests/adminPastEventsPipelineDb.mjs
+
+      - name: Verify archived event visibility and public projections
+        run: |
+          createdb fourm_historical_event_archive_test
+          psql -X -q -d fourm_historical_event_archive_test -f tests/historicalEventArchiveRead.sql
+
       - name: Verify annual licence confirmations
         run: |
           createdb fourm_license_dashboard_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_license_dashboard_test -f tests/licenses/dashboard.sql -f tests/licenses/confirmation-email.sql
+
+      - name: Verify reviewed federation membership
+        run: |
+          createdb fourm_federation_members_test
+          PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -v ON_ERROR_STOP=1 -d fourm_federation_members_test -f tests/adminFederationMembers.sql
+
+      - name: Verify archived player tournament results
+        run: |
+          createdb fourm_archived_player_tournament_results_test
+          psql -X -q -d fourm_archived_player_tournament_results_test -f tests/archivedPlayerTournamentResults.sql
+      - name: Verify reviewed historical archive import eligibility
+        env:
+          FOURM_ARCHIVE_IMPORT_TEST_DATABASE: fourm_reviewed_archive_import_test
+        run: |
+          createdb "$FOURM_ARCHIVE_IMPORT_TEST_DATABASE"
+          node --test tests/reviewedTournamentArchiveBatch.test.mjs
 
   gate:
     name: Repository checks
