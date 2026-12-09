@@ -842,7 +842,7 @@ async function generateEmailBody(
       contentHtml = `
         <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Division Changed</h2>
         <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, your entry for <strong style="color: #FFFFFF;">${vars.eventName}</strong> has been moved to a new division. Your spot is still fully confirmed — only the division has changed.
+          Hi ${vars.playerName || 'Player'}, your entry for <strong style="color: #FFFFFF;">${vars.eventName}</strong> has been moved to a new division. ${vars.paymentReviewRequired === true ? 'You can check your updated payment status in the event.' : 'Your spot is still fully confirmed — only the division has changed.'}
         </p>
         <div style="background-color: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); padding: 20px; border-radius: 16px; margin-bottom: 24px; font-family: 'Outfit', sans-serif;">
           <table width="100%" style="border-collapse: collapse;">

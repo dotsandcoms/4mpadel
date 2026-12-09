@@ -1,3 +1,5 @@
+import { hasReviewedDivisionTransfers, reviewedDivisionCover, reviewedDivisionTransferMatches, reviewedReceiptMatchesEvent } from './reviewedDivisionTransfers.js';
+
 const norm = (value) => String(value || '').toLowerCase().trim();
 
 /** Parse payment.metadata when it arrives as a JSON string (exports / edge cases). */
@@ -13,6 +15,12 @@ export function normalizePaymentMetadata(metadata) {
     }
     if (typeof metadata === 'object') return metadata;
     return {};
+}
+
+export function hasVerifiedPaymentEntryTransfers(payment) {
+    const meta = normalizePaymentMetadata(payment?.metadata);
+    const transfers = meta.verified_entry_transfers;
+    return hasReviewedDivisionTransfers(meta) || Array.isArray(transfers) && transfers.length > 0;
 }
 
 export function isLicensePaymentRow(payment) {
@@ -55,6 +63,7 @@ const transferredEntry = Symbol('verified division transfer');
 
 function transferredEntryMatches(cover, reg) {
     const transfer = cover[transferredEntry];
+    if (transfer.reviewed) return reviewedDivisionTransferMatches(transfer, reg);
     return reg.id === transfer.registration_id && String(reg.event_id) === String(transfer.event_id)
         && norm(reg.email) === norm(cover.email)
         && (transfer.division_id ? reg.division_id === transfer.division_id : reg.division === transfer.division);
@@ -62,25 +71,28 @@ function transferredEntryMatches(cover, reg) {
 
 export function paymentEntryCoversFor(metadata = {}) {
     const { top, inner } = getPaymentMetadataLayers(metadata);
-    const covers = top.covers || [];
-    const nested = inner.covers || [];
-    const transfers = top.verified_entry_transfers;
-    if (!Array.isArray(transfers) || !transfers.length) return [...covers, ...nested];
+    const covers = Array.isArray(top.covers) ? top.covers : [];
+    const nested = Array.isArray(inner.covers) ? inner.covers : [];
+    const transfers = Array.isArray(top.verified_entry_transfers) ? top.verified_entry_transfers : [];
+    const reviewed = hasReviewedDivisionTransfers(top);
+    if (!reviewed && !transfers.length) return [...covers, ...nested];
 
     // The database projects verified allocations separately from the original
     // checkout. Use the current entry for matching and the quoted cover for pricing.
     let entryPosition = 0;
     const projected = covers.map((cover) => {
-        if (cover.type !== 'entry') return cover;
+        if (cover?.type !== 'entry') return cover;
         const position = ++entryPosition;
+        const reviewedCover = reviewedDivisionCover(top, cover, position, transferredEntry);
+        if (reviewedCover) return reviewedCover;
         const transfer = transfers.find((row) => row?.cover_position === position);
         if (!transfer?.registration_id || !transfer.event_id || !transfer.division
             || !norm(cover.email) || norm(cover.email) !== norm(transfer.email)) return cover;
         return { ...cover, division: transfer.division, division_id: transfer.division_id,
             [transferredEntry]: { ...transfer, originalDivision: cover.division } };
     });
-    if (!projected.some((cover) => cover[transferredEntry])) return [...covers, ...nested];
-    return [...projected, ...nested.filter((cover) => cover.type !== 'entry')];
+    if (!reviewed && !projected.some((cover) => cover?.[transferredEntry])) return [...covers, ...nested];
+    return [...projected.filter(Boolean), ...nested.filter((cover) => cover && cover.type !== 'entry')];
 }
 
 export function paymentEmailsFor(metadata = {}) {
@@ -157,6 +169,7 @@ export function paymentMatchesRegistration(payment, reg) {
 
     if (!email) return false;
 
+    if (hasReviewedDivisionTransfers(meta)) return paymentHasEntryCoverForRegistration(payment, reg);
     if (meta.registration_id === reg.id) return true;
 
     if (
@@ -197,7 +210,8 @@ export function paymentHasEntryCoverForRegistration(payment, reg, opts = {}) {
     const email = norm(reg.email);
     const division = reg.division || reg.class_name;
     if (!email) return false;
-    if (meta.registration_id === reg.id) return true;
+    if (hasReviewedDivisionTransfers(meta) && !reviewedReceiptMatchesEvent(payment, reg)) return false;
+    if (!hasReviewedDivisionTransfers(meta) && meta.registration_id === reg.id) return true;
 
     return paymentEntryCoversFor(meta).some((cover) => {
         if (cover.type !== 'entry') return false;
@@ -247,6 +261,10 @@ export function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
     const fullName = String(reg.full_name || '').trim().toLowerCase();
     const entryCovers = paymentEntryCoversFor(meta).filter((cover) => cover.type === 'entry');
     const transfer = entryCovers.find((cover) => cover[transferredEntry] && transferredEntryMatches(cover, reg))?.[transferredEntry];
+    const reviewed = hasReviewedDivisionTransfers(meta);
+    if (reviewed && (!reviewedReceiptMatchesEvent(payment, reg)
+        || !entryCovers.some(cover => entryCoverMatchesRegistration(cover, reg, meta)))) return 0;
+    if (transfer?.reviewed) return transfer.original_entry_fee;
     const quotedDivision = transfer?.originalDivision || division;
     const paymentAmount = Number(payment.amount || 0);
 
@@ -326,6 +344,7 @@ export function findPaystackEntryViaLicenseSplit(payments, reg) {
         // License was for this player on this checkout — trust parent REGEV when
         // it still lists them on registration_rows / registrant.
         const meta = normalizePaymentMetadata(parent.metadata);
+        if (hasReviewedDivisionTransfers(meta)) continue;
         const named = paymentRegistrationRows(meta).some(
             (row) => norm(row?.email) === email || namesMatch(row?.full_name, reg.full_name),
         );
@@ -547,9 +566,8 @@ export function resolveRegistrationPayer(payment, reg) {
         return { isPartnerPaid: false, payerEmail: payerEmail || null };
     }
 
-    const explicitlyCovers = meta.registration_id === reg.id
-        || paymentStrictlyCoversRegistration(payment, reg)
-        || paymentExplicitlyCoversEmail(payment, selfEmail);
+    const explicitlyCovers = paymentStrictlyCoversRegistration(payment, reg)
+        || !hasReviewedDivisionTransfers(meta) && (meta.registration_id === reg.id || paymentExplicitlyCoversEmail(payment, selfEmail));
     if (!explicitlyCovers) {
         // A differently-owned payment that doesn't explicitly cover this player
         // is a matching artefact -- never report it as partner-paid.

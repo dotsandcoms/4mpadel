@@ -1,24 +1,37 @@
 import { supabase } from '../../supabaseClient';
 import { moveEventEntries } from '../../utils/moveEventEntries';
 import { sendEmail } from '../../utils/emails';
-import { logEventActivity } from '../../utils/eventActivityLog';
 import { readAll } from './playersData';
+import { isExactMovePair } from './registrationTeamManagement.js';
 
-export async function saveEventMove({ event, team, targetId }) {
-  const { data: auth, error: authError } = await supabase.auth.getUser();
+const entryReviewKeys = ['email', 'division', 'division_id', 'partner_email', 'status', 'payment_status'];
+const pairReviewKeys = [...entryReviewKeys, 'event_id', 'full_name', 'partner_name'];
+const matchesReview = (current, reviewed, keys) => current
+  && keys.every(key => (current[key] ?? null) === (reviewed[key] ?? null));
+
+export async function saveEventMove({ event, team, targetId, stayingPlayer, expectedFees, client = supabase, session, scopeId = 'all' }) {
+  if (scopeId !== 'all') throw new Error('Open this event in the platform workspace before moving entries.');
+  const { data: auth, error: authError } = await client.auth.getUser();
+  if (session && auth?.user?.id !== session.user?.id) throw new Error('The signed-in account changed. Reopen this event.');
   if (authError || !auth?.user?.email) throw new Error('Sign in before moving entries.');
-  const { data: permission, error } = await supabase.from('admin_sidebar_permissions').select('role').eq('email', auth.user.email).maybeSingle();
+  const { data: permission, error } = await client.from('admin_sidebar_permissions').select('role').eq('email', auth.user.email).maybeSingle();
   if (error || permission?.role !== 'super_admin') throw new Error('A verified super-admin account is required.');
-  const [registrations, payments, divisions] = await Promise.all([
-    readAll(() => supabase.from('event_registrations').select('*').eq('event_id', event.id).order('id')),
-    readAll(() => supabase.from('payments').select('*').eq('event_id', event.id).order('id')),
-    readAll(() => supabase.from('tournament_divisions').select('*').eq('event_id', event.id).order('id')),
+  const [registrations, divisions] = await Promise.all([
+    readAll(() => client.from('event_registrations').select('*').eq('event_id', event.id).order('id')),
+    readAll(() => client.from('tournament_divisions').select('*').eq('event_id', event.id).order('id')),
   ]);
   const playersToMove = team.map(row => registrations.find(reg => String(reg.id) === String(row.id)));
-  if (!team.length || team.length > 2 || new Set(team.map(row => row.id)).size !== team.length || playersToMove.some((row, i) =>
-    !row || ['email', 'division', 'division_id', 'partner_email', 'status', 'payment_status'].some(key => (row[key] ?? null) !== (team[i][key] ?? null)))) {
+  if (!team.length || team.length > 2 || new Set(team.map(row => row.id)).size !== team.length
+    || playersToMove.some((row, i) => !matchesReview(row, team[i], stayingPlayer ? pairReviewKeys : entryReviewKeys))) {
     throw new Error('The entries have changed. Close and refresh before moving.');
   }
+  const currentPartner = stayingPlayer ? registrations.find(row => String(row.id) === String(stayingPlayer.id)) : null;
+  if (stayingPlayer) {
+    if (playersToMove.length !== 1 || !matchesReview(currentPartner, stayingPlayer, pairReviewKeys)
+      || !isExactMovePair([playersToMove[0], currentPartner], registrations, divisions)) {
+      throw new Error('The pair has changed. Close and refresh before moving a player.');
+    }
+  }
   const targetDiv = divisions.find(row => String(row.id) === String(targetId));
-  return moveEventEntries({ supabase, event, registrations, payments, divisions, moveTarget: playersToMove[0], playersToMove, targetDiv, sendEmail, logEventActivity });
+  return moveEventEntries({ client, event, registrations, divisions, playersToMove, stayingPlayer: currentPartner, targetDiv, expectedFees, sendEmail });
 }

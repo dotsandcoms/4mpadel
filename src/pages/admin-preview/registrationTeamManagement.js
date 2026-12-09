@@ -23,6 +23,23 @@ export function findRegistrationTeammate(registration, registrations, divisions 
     return activeLinksFor(registration, registrations, divisions)[0] || null;
 }
 
+export function isExactMovePair(team, registrations, divisions) {
+    if (!Array.isArray(team) || team.length !== 2) return false;
+    const [first, second] = team;
+    if (!isActive(first) || !isActive(second) || !first.id || !second.id || first.id === second.id
+        || !first.event_id || !sameScope(first, second, divisions)
+        || (first.division_id ?? null) !== (second.division_id ?? null)
+        || (!first.division_id && first.division !== second.division)) return false;
+
+    // Match the atomic move's source scope and confirm neither player has another active link.
+    return team.every((player, index) => {
+        const partner = team[1 - index];
+        const links = activeLinksFor(player, registrations, divisions);
+        return Boolean(emailKey(player.email)) && emailKey(player.partner_email) === emailKey(partner.email)
+            && links.length === 1 && links[0].id === partner.id;
+    });
+}
+
 export function eligibleRegistrationTeamPartners(registration, registrations, divisions = [], search = '') {
     if (!isActive(registration) || !emailKey(registration.email)) return [];
     const query = search.trim().toLowerCase();
