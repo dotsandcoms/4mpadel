@@ -7,6 +7,7 @@ import { AppState, Platform } from 'react-native';
 import { NOTIFICATION_PATHS, type NotificationType } from './notification-events';
 import { supabase } from './supabase';
 import { markNotificationFromPush } from './notification-read-state';
+import { isCompiledPaidStagingCheckout } from './paid-staging-checkout-config';
 
 export type { NotificationType } from './notification-events';
 export { NOTIFICATION_PATHS, NOTIFICATION_TYPES, pushCopy } from './notification-events';
@@ -21,11 +22,12 @@ export { NOTIFICATION_PATHS, NOTIFICATION_TYPES, pushCopy } from './notification
  */
 
 const PROMPT_KEY = 'push_prompt_native_v1';
+const paidStagingCheckout = isCompiledPaidStagingCheckout();
 
 let lastToken: string | null = null;
 let registrationInFlight: Promise<boolean> | null = null;
 
-if (Platform.OS !== 'web') {
+if (canRegisterPush()) {
   Notifications.setNotificationHandler({
     handleNotification: async notification => ({
       // Realtime + the receive listener render the immediate in-app chat banner.
@@ -41,6 +43,7 @@ if (Platform.OS !== 'web') {
 }
 
 export function easProjectId(): string | undefined {
+  if (paidStagingCheckout) return undefined;
   return (
     process.env.EXPO_PUBLIC_EAS_PROJECT_ID ??
     Constants.easConfig?.projectId ??
@@ -59,7 +62,7 @@ import { pathFromNotificationData } from './notification-routing';
 // SDK 57 supports iOS simulators and Android emulators with Google Play services.
 // Unsupported simulator configurations still fail safely while acquiring a token.
 function canRegisterPush(): boolean {
-  return Platform.OS !== 'web';
+  return Platform.OS !== 'web' && !paidStagingCheckout;
 }
 
 export async function getPushPermissionStatus(): Promise<Notifications.PermissionStatus | 'unavailable'> {
@@ -69,6 +72,7 @@ export async function getPushPermissionStatus(): Promise<Notifications.Permissio
 }
 
 export async function markPushPromptSeen(): Promise<void> {
+  if (!canRegisterPush()) return;
   try {
     await AsyncStorage.setItem(PROMPT_KEY, 'true');
   } catch {
@@ -81,7 +85,7 @@ export async function markPushPromptSeen(): Promise<void> {
  * Skips if we already asked, if the OS already decided, or on web.
  */
 export async function shouldPromptForPush(): Promise<boolean> {
-  if (Platform.OS === 'web') return false;
+  if (!canRegisterPush()) return false;
   try {
     if ((await AsyncStorage.getItem(PROMPT_KEY)) === 'true') return false;
   } catch {
@@ -98,7 +102,7 @@ export async function shouldPromptForPush(): Promise<boolean> {
 
 /** System permission dialog. Returns whether a token was saved. */
 export async function requestPushPermission(): Promise<boolean> {
-  if (Platform.OS === 'web') return false;
+  if (!canRegisterPush()) return false;
 
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('default', {
@@ -121,7 +125,6 @@ export async function requestPushPermission(): Promise<boolean> {
     void trackEvent('notification_permission', { permission: status });
   }
   if (status !== 'granted') return false;
-  if (!canRegisterPush()) return false;
   return registerCurrentToken();
 }
 
@@ -227,6 +230,7 @@ export function consumeInitialNotificationPath(): string | null {
 
 /** Refresh after OS permission changes and native token rotation. Never prompts. */
 export function watchPushRegistration(): { remove(): void } {
+  if (!canRegisterPush()) return { remove() {} };
   const sync = () => { void syncPushTokenIfGranted().catch(error => console.warn('[push] sync failed', error)); };
   const state = AppState.addEventListener('change', value => { if (value === 'active') sync(); });
   const token = Notifications.addPushTokenListener(sync);

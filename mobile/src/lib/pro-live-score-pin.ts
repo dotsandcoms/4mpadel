@@ -6,6 +6,7 @@ import { AppState, Platform } from 'react-native';
 import { useSyncExternalStore } from 'react';
 
 import { easProjectId } from '@/lib/notifications';
+import { isCompiledPaidStagingCheckout } from '@/lib/paid-staging-checkout-config';
 import { loadProPortraits } from '@/lib/pro-player-portraits';
 import { supabase } from '@/lib/supabase';
 
@@ -32,7 +33,7 @@ type NativePin = {
   addListener(name: 'onPinChange', callback: (event: PinEvent) => void): { remove(): void };
 };
 
-const native = Platform.OS === 'ios' || Platform.OS === 'android'
+const native = !isCompiledPaidStagingCheckout() && (Platform.OS === 'ios' || Platform.OS === 'android')
   ? requireOptionalNativeModule<NativePin>('FourMLiveScores') : null;
 export const supportsScorePinning = native !== null;
 const iosVersion = String(Platform.Version).split('.').map(Number);

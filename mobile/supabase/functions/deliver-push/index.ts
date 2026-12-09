@@ -8,7 +8,7 @@ import { refreshPinnedScores } from './pro-live-scores.ts';
 import { refreshFollowingActivity } from './following-activity.ts';
 import { createPadelFetch } from '../_shared/padel-api.ts';
 
-const client = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+const stagingProject = 'cefmzkwabdqqoagxhekc';
 async function checked<T>(request: PromiseLike<{ data: T; error: unknown }>): Promise<T> {
   const { data, error } = await request;
   if (error) throw error;
@@ -31,7 +31,14 @@ Deno.serve(async request => {
   const secret = Deno.env.get('PUSH_WORKER_SECRET');
   if (!secret || request.headers.get('Authorization') !== `Bearer ${secret}`) return new Response('Unauthorized', { status: 401 });
   if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+  const projectUrl = Deno.env.get('SUPABASE_URL')!;
+  if (projectUrl?.replace(/\/+$/, '') === `https://${stagingProject}.supabase.co`
+    || Deno.env.get('DENO_DEPLOYMENT_ID')?.startsWith(`${stagingProject}_`)) {
+    // Preserve rehearsal inbox evidence without claiming jobs or contacting delivery providers.
+    return Response.json({ processed: 0, skipped: true, reason: 'staging_delivery_disabled' });
+  }
   try {
+    const client = createClient(projectUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
     await deliverMessagingPush(client, expo, token => appBadgeForToken(client, token)).catch(() => console.warn('Messaging delivery batch unavailable'));
     const providerFetch = createPadelFetch(client);
     const providerToken = Deno.env.get('PADEL_API_TOKEN');
@@ -39,7 +46,8 @@ Deno.serve(async request => {
     const loadLiveMatches = () => liveMatches ??= getLiveMatchIds(providerToken, providerFetch);
     // A provider outage must not block the existing tournament notification queue.
     await refreshProMatchAlerts(client, providerToken, providerFetch, loadLiveMatches).catch(() => console.warn('Pro match alert refresh failed'));
-    await checked(client.rpc('refresh_tournament_notifications'));
+    // A producer failure must not block messages already waiting in the outbox.
+    await checked(client.rpc('refresh_tournament_notifications')).catch(() => console.warn('Tournament notification refresh failed'));
     const jobs = await checked(client.rpc('claim_push_deliveries', { p_recipient_emails: null }));
     let processed = 0;
     const processJob = async (job: NonNullable<typeof jobs>[number]) => {
