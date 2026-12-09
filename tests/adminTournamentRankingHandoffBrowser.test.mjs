@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import puppeteer from 'puppeteer';
+
+const fixture = `
+import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import TournamentWorkspace from './src/pages/admin-preview/tournament/TournamentWorkspace.jsx';
+
+const actor = { id: 'fictional-operator' };
+const sessionId = 'fixture-tournament-session';
+const eventId = 899123457;
+const organisationId = '20999999-0000-4000-8000-000000000001';
+const divisionId = '20999999-0000-4000-8000-000000000002';
+const drawId = '20999999-0000-4000-8000-000000000003';
+const isHost = window.testRole === 'organiser';
+const isPlatform = window.testRole === 'platform';
+const finishedAt = '2026-12-09T14:12:01.000013Z';
+const event = { id: eventId, organisation_id: organisationId, event_name: 'Fictional ranking tournament',
+    is_manual: true, is_visible: true, sapa_status: 'Gold', registration_access: 'public',
+    start_date: '2026-12-09', end_date: '2026-12-09', event_status: 'finished' };
+const division = { id: divisionId, name: 'Men Open', is_active: true };
+const draw = { id: drawId, event_id: eventId, division_id: divisionId, draw_kind: 'main', format: 'knockout',
+    status: 'completed' };
+const snapshot = { event, divisions: [division], draws: [draw], matches: [], entries: [], sets: [],
+    standings: [], confirmations: [], finalisations: [{ division_id: divisionId, valid: true, fingerprint: 'f'.repeat(32) }],
+    tournamentFinish: { finishedAt }, hostDrawPreparation: isHost, organisationId,
+    capabilities: isHost ? ['draws'] : isPlatform ? ['results','corrections'] : ['results'] };
+const session = { user: actor, access_token: 'fake.' + btoa(JSON.stringify({ session_id: sessionId })) + '.fake' };
+const client = {
+    from() { throw new Error('Unexpected table request'); },
+    auth: {
+        getUser: async () => ({ data: { user: actor } }),
+        getClaims: async () => ({ data: { claims: { sub: actor.id, session_id: sessionId, role: 'authenticated' } } }),
+    },
+    async rpc(name, args) {
+        window.calls.push([name, args]);
+        if (name === 'tm_host_schedule' || name === 'tm_snapshot') return { data: snapshot };
+        if (name === 'tm_list_events') return { data: [] };
+        if (name === 'list_admin_rankings_handoffs' && isPlatform) return { data: { rows: [], nextCursor: null } };
+        if (name === 'tm_rankings_handoff_status' && isHost) {
+            if (window.handoffMissing) return { error: { code: 'PGRST202' } };
+            return { data: { eventId: String(eventId), rows: [{
+                eventId: String(eventId), divisionId, drawId, eventName: event.event_name, divisionName: division.name,
+                finishedAt, format: draw.format, state: window.pointsState,
+            }] } };
+        }
+        if (name === 'get_event_points_sheet') return { data: { divisions: [{
+            name: division.name, rows: [{ position: 'Winner', players: ['Player One'], points: 900 }],
+        }] } };
+        throw new Error('Unexpected request: ' + name);
+    },
+};
+
+createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={[window.testRoute]}>
+    <TournamentWorkspace client={client} session={session} scopeId={isHost ? 'org:' + organisationId : 'all'}
+        hostEvent={isHost ? { id: eventId, organisationId } : undefined} returnHref="/event" canAwardRankingPoints={isPlatform} />
+</MemoryRouter>);
+`;
+
+const testEventPath = '/admin-preview/tournaments?event=899123457&workspace=results';
+const waitForText = (page, text) => page.waitForFunction(text => document.body.innerText.includes(text), {}, text);
+const click = (page, text) => page.evaluate(text => {
+    const target = [...document.querySelectorAll('a,button')].find(node => node.innerText.trim() === text && !node.disabled);
+    if (!target) throw new Error('Action unavailable: ' + text);
+    target.click();
+}, text);
+const requests = page => page.evaluate(() => window.calls);
+
+test('the compiled Tournament Manager puts the finished points handoff in the appropriate workspace', async t => {
+    const { outputFiles } = await build({
+        stdin: { contents: fixture, loader: 'jsx', resolveDir: process.cwd() }, jsx: 'automatic',
+        bundle: true, write: false, format: 'iife', loader: { '.css': 'empty' },
+        define: { 'import.meta.env': '{}' },
+        plugins: [{ name: 'mock-supabase', setup(builder) {
+            builder.onResolve({ filter: /\/supabaseClient(?:\.js)?$/ }, () => ({ path: 'unused', namespace: 'fixture' }));
+            builder.onLoad({ filter: /./, namespace: 'fixture' }, () => ({
+                contents: 'export const supabase={};export const isSupabaseConfigured=()=>false;',
+            }));
+        } }],
+    });
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    t.after(() => browser.close());
+    async function withRole(role, options, verify) {
+        const page = await browser.newPage();
+        try {
+            page.setDefaultTimeout(6000);
+            await page.setRequestInterception(true);
+            page.on('request', request => request.abort().catch(() => {}));
+            await page.setContent('<div id="root"></div>');
+            await page.evaluate(config => Object.assign(window, config), {
+                calls: [], testRole: role, testRoute: testEventPath, pointsState: 'awaiting_review', ...options,
+            });
+            await page.addScriptTag({ content: outputFiles[0].text });
+            await verify(page);
+        } finally { await page.close(); }
+    }
+
+    await t.test('organiser sees and refreshes the exact event status without a points award RPC', () => withRole('organiser', {}, async page => {
+        await waitForText(page, 'Awaiting ranking review');
+        await page.evaluate(() => { window.pointsState = 'recorded'; });
+        await click(page, 'Refresh ranking status');
+        await waitForText(page, 'Points recorded');
+        await click(page, 'View published points');
+        await waitForText(page, 'Player One');
+        const seen = await requests(page);
+        assert.equal(seen.filter(([name]) => name === 'tm_rankings_handoff_status').length, 2);
+        assert.ok(seen.filter(([name]) => name === 'tm_rankings_handoff_status').every(([, args]) => args.p_event === 899123457
+            && args.p_organisation === '20999999-0000-4000-8000-000000000001'));
+        assert.equal(seen.some(([name]) => name.startsWith('confirm_admin_') || name.startsWith('review_admin_')), false);
+    }));
+
+    await t.test('an older server keeps the published sheet available', () => withRole('organiser', { handoffMissing: true }, async page => {
+        await waitForText(page, 'Tournament finished');
+        await click(page, 'View published points');
+        await waitForText(page, 'Player One');
+        assert.equal(await page.$eval('body', body => body.innerText.includes('Ranking points review')), false);
+    }));
+
+    await t.test('scorers retain results with no ranking worklist or handoff request', () => withRole('scorer', {}, async page => {
+        await waitForText(page, 'Tournament live & results');
+        assert.deepEqual((await requests(page)).map(([name]) => name), ['tm_snapshot']);
+        assert.equal(await page.$eval('body', body => body.innerText.includes('Ranking points review')), false);
+    }));
+
+    await t.test('platform reviewer opens the worklist from Tournament Manager', () => withRole('platform', { testRoute: '/admin-preview/tournaments' }, async page => {
+        await waitForText(page, 'Ranking points review');
+        await click(page, 'Ranking points review');
+        await page.waitForFunction(() => window.calls.some(call => call[0] === 'list_admin_rankings_handoffs'));
+        assert.ok(await page.$eval('h1', title => title.innerText === 'Ranking points review'));
+    }));
+});

@@ -11,6 +11,7 @@ import Preparation from './Preparation';
 import Schedule from './Schedule';
 import Results from './Results';
 import TournamentScoringStaff from './TournamentScoringStaff.jsx';
+import TournamentRankingQueue from './TournamentRankingQueue.jsx';
 import { canScoreNativeDraw } from '../nativeDrawOperations.js';
 import './TournamentWorkspace.css';
 
@@ -57,6 +58,14 @@ export default function TournamentWorkspace(props) {
 function TournamentController({ client, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, onOpenEventMessages, hostEvent, returnHref, rankingAccess, initialEvents }) {
     const [params, setParams] = useSearchParams();
     const eventId = hostEvent?.id || params.get('event');
+    const canOpenRankingQueue = Boolean(rankingAccess) && typeof client.listRankingHandoffs === 'function';
+    const rankingQueueOpen = !eventId && canOpenRankingQueue && params.get('workspace') === 'ranking-points';
+    const rankingQueueLink = useRef(null);
+    const wasInRankingQueue = useRef(false);
+    useLayoutEffect(() => {
+        if (!rankingQueueOpen && wasInRankingQueue.current) rankingQueueLink.current?.focus();
+        wasInRankingQueue.current = rankingQueueOpen;
+    }, [rankingQueueOpen]);
     const alive = useRef(true);
     const pending = useRef(false);
     const uncertain = useRef(false);
@@ -96,9 +105,11 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
     useEffect(() => {
         let current = true;
         setLoading(true); setError(''); setMessage('');
-        load().catch(e => { if (current) setError(e.message); }).finally(() => { if (current) setLoading(false); });
+        if (!rankingQueueOpen) {
+            load().catch(e => { if (current) setError(e.message); }).finally(() => { if (current) setLoading(false); });
+        }
         return () => { current = false; };
-    }, [load]);
+    }, [load, rankingQueueOpen]);
     const act = async (operation, success = 'Saved') => {
         if (pending.current || uncertain.current || !alive.current) return false;
         pending.current = true;
@@ -168,6 +179,14 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
     }, [workspace, busy, needsRefresh, eventId, load]);
     // Workspace navigation keeps the event mounted. Refresh audit data on entry
     // so an already-open event cannot keep showing an older snapshot's actors.
+    if (rankingQueueOpen) return <div className="ap-tournament tm">
+        <header className="tm-header"><h1>Ranking points review</h1></header>
+        <main className="tm-body tm-stack">
+            <TournamentRankingQueue rankingAccess={rankingAccess} loadPage={client.listRankingHandoffs}
+                onBack={() => setParams(href(null, null, null).slice(1))} />
+        </main>
+    </div>;
+
     return <div className="ap-tournament tm">
         {demo && <div className="tm-demo">Local demo · synthetic tournament data · changes stay in this browser</div>}
         {!demo && import.meta.env.DEV && <div className="tm-demo">Local app · connected to your shared tournament records · saved changes affect the existing system</div>}
@@ -177,7 +196,12 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                 {hostEvent && <Link className="tm-back" to={returnHref}>Back to event draws</Link>}
                 {error && <div role="alert" className="tm-notice">{error}</div>}
                 {eventId ? (loading && <p role="status">Loading this tournament…</p>) : <>
-                {canBuildEvents && onCreateEvent && <button className="tm-button primary" onClick={onCreateEvent}>Create tournament</button>}
+                {(canOpenRankingQueue || (canBuildEvents && onCreateEvent)) && <div className="tm-actions">
+                    {canBuildEvents && onCreateEvent && <button className="tm-button primary" onClick={onCreateEvent}>Create tournament</button>}
+                    {canOpenRankingQueue && <Link ref={rankingQueueLink} className="tm-button" to={href('ranking-points', null, null)}>
+                        Ranking points review
+                    </Link>}
+                </div>}
                 <input aria-label="Search tournaments" className="tm-input tm-search" placeholder="Search tournament or venue…" value={search} onChange={e => setSearch(e.target.value)} />
                 {(loading || busy) && <p role="status">{events ? 'Refreshing tournaments…' : 'Loading tournaments…'}</p>}
                 {events && <div className="tm-grid">{events.filter(e => (e.event_name + ' ' + e.venue).toLowerCase().includes(search.toLowerCase())).map(event =>

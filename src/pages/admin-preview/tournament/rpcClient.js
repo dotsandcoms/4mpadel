@@ -8,6 +8,7 @@ import { canOpenGroupQualification, needsReviewedGroupQualification } from './ut
 import { tournamentWorkflow } from './utils/tournament/workflow.js';
 import { createHostScoringAccess } from './hostScoringAccess.js';
 import { readPublishedEventPoints } from '../../../utils/publicEventPoints.js';
+import { readEventRankingHandoff, readRankingHandoffPage } from './rankingHandoff.js';
 import { isFictionalRehearsalEventId, stagingProject } from '../../../utils/adminRehearsalTarget.js';
 
 // Exact current MAIN tm_* contracts, isolated from the legacy admin.
@@ -504,6 +505,21 @@ return {
         const review = await reviewTournamentFinish(data, true);
         return review ? { finishedAt: review.finishedAt } : null;
     } }),
+    ...(!hostEvent && scopeId === 'all' && { listRankingHandoffs: async (cursor, signal) => {
+        await verifyFinishActor();
+        if (signal?.aborted) throw new Error(CONTEXT_CHANGED);
+        const page = await readRankingHandoffPage(supabase, cursor, signal);
+        if (!isCurrent() || signal?.aborted) throw new Error(CONTEXT_CHANGED);
+        return page;
+    } }),
+    readRankingHandoff: async (data, signal) => {
+        const scope = finishScope(data);
+        await verifyFinishActor();
+        if (signal?.aborted) throw new Error(CONTEXT_CHANGED);
+        const rows = await readEventRankingHandoff(supabase, scope, data, signal);
+        if (!isCurrent() || signal?.aborted) throw new Error(CONTEXT_CHANGED);
+        return rows;
+    },
     readPublishedPoints: async (data, signal) => {
         const { p_event } = finishScope(data);
         await verifyFinishActor();

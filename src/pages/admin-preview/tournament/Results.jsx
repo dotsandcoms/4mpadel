@@ -9,6 +9,7 @@ import { canOpenGroupQualification, generateElimination, needsReviewedGroupQuali
 import HostGroupQualification from './HostGroupQualification';
 import HostRotationResults from './HostRotationResults';
 import TournamentPublishedPoints from './TournamentPublishedPoints.jsx';
+import TournamentRankingHandoff from './TournamentRankingHandoff.jsx';
 import { teamAmericanoStandings } from './utils/teamAmericano';
 import { canReviewNativeRanking } from '../nativeDrawRanking.js';
 import { NativeDrawRankingDialog } from '../NativeDrawRankingReview.jsx';
@@ -211,6 +212,10 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                         onClick={event => setTournamentFinish({ snapshot: data, trigger: event.currentTarget })}>Finish tournament</button>
                 </div>}
         </section>}
+        {mode === 'results' && canFinish && finished && <TournamentRankingHandoff
+            key={JSON.stringify([data.event.id, data.tournamentFinish.finishedAt,
+                data.finalisations?.map(row => [row.division_id, row.valid, row.fingerprint]).sort()])}
+            data={data} client={client} selectedDivision={selectedDivision} />}
         {mode === 'results' && canFinish && finished && <TournamentPublishedPoints
             key={JSON.stringify(data.finalisations?.map(row => [row.division_id, row.valid, row.fingerprint]).sort())}
             data={data} client={client} />}
@@ -280,7 +285,7 @@ const finishStateMessage = {
     'before-end-date': 'You can finish the tournament on or after its final day.',
     'no-divisions': 'Add and run at least one division before finishing.',
     'needs-finalisation': 'Resolve the remaining matches and finalise each division before finishing.',
-    ready: 'Every division is finalised. Finishing lets published ranking points appear on the public results today.',
+    ready: 'Every division is finalised. A platform administrator reviews and confirms points for ranked divisions.',
     finished: 'This tournament is already finished.',
 };
 
