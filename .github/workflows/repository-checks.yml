@@ -137,6 +137,16 @@ jobs:
         run: |
           createdb fourm_native_checkout_test
           psql -X -q -d fourm_native_checkout_test -f tests/nativeCheckoutReferences.sql
+      - name: Verify broadcast audiences and device receipt rollup
+        run: |
+          createdb fourm_push_broadcast_test
+          psql -X -q -d fourm_push_broadcast_test -f tests/pushBroadcast.sql
+          createdb fourm_push_rollup_test
+          psql -X -q -d fourm_push_rollup_test -f tests/pushDeliveryRollup.sql
+      - name: Replay a broadcast through provider receipts and Admin history
+        run: |
+          npm ci --ignore-scripts
+          POSTGRES_BIN="$(pg_config --bindir)" node tests/pushBroadcastLifecycle.mjs
       - name: Verify organisation Paystack settlement and refunds
         run: |
           createdb fourm_paystack_routing_test
