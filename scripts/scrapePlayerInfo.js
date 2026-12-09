@@ -1,16 +1,13 @@
-import puppeteer from 'puppeteer';
-import { createClient } from '@supabase/supabase-js';
-import WebSocket from 'ws';
-import * as dotenv from 'dotenv';
-import path from 'path';
 import fs from 'fs';
 
-import { fileURLToPath } from 'url';
 import { rankedInAgeGroupLabel } from '../src/utils/playerRankingSelection.js';
 import { loadUniqueRankedinPlayers, normalizeRankedinPlayerId, rankedinProfilePlayerId, rankedinProfileUrl, updateLinkedRankedinPlayer } from './lib/rankedin-player-links.mjs';
+import { prepareLegacyRankedinFeed } from './lib/legacy-rankedin-feed.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
+await prepareLegacyRankedinFeed();
+const { createClient } = await import('@supabase/supabase-js');
+const { default: WebSocket } = await import('ws');
+const { default: puppeteer } = await import('puppeteer');
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL;
 const supabaseKey = process.env.VITE_SUPABASE_SERVICE_ROLE_KEY;

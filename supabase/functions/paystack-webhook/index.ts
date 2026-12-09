@@ -1,3 +1,4 @@
+import { assertStagingCheckoutBinding, assertStagingCheckoutPayment, stagingCheckoutConfiguration } from '../_shared/staging-checkout-callback.ts';
 import { matchReviewedRefund, reviewedRefundClaim, REVIEWED_REFUND_PREFIX } from '../paystack-refund/reviewed-refund-retry.ts';
 import { traceEdgeRequest } from '../_shared/sentry-performance.ts';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
@@ -83,6 +84,8 @@ async function finalizeManualEventPayment(
     // entry in the User Ledger and reconciles per type. Idempotent.
     await recordLicensePaymentSplit(supabaseAdmin, payment, meta);
     if (!persisted) return { processed: false, alreadyProcessed: true };
+    // The stored receipt determines mode even when a test covers an older entry.
+    if (payment.is_test === true) return { processed: true };
 
     const lineItems = Array.isArray(meta.line_items)
         ? (meta.line_items as Array<{ label: string; amount: number }>)
@@ -442,10 +445,17 @@ serve(traceEdgeRequest('paystack-webhook', async (req: Request) => {
         return new Response('ok', { headers: corsHeaders });
     }
 
+    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
+    let staging: ReturnType<typeof stagingCheckoutConfiguration>;
+    try {
+        staging = stagingCheckoutConfiguration(supabaseUrl);
+    } catch {
+        return new Response(JSON.stringify({ error: 'Staging checkout is unavailable' }), { status: 503, headers: corsHeaders });
+    }
     const rawBody = await req.text();
     const signature = req.headers.get('x-paystack-signature') || '';
 
-    const signatureValid = await verifyPaystackWebhookSignature(rawBody, signature);
+    const signatureValid = await verifyPaystackWebhookSignature(rawBody, signature, staging ? [staging.secret] : undefined);
     if (!signatureValid) {
         return new Response(JSON.stringify({ error: 'Invalid signature' }), { status: 401, headers: corsHeaders });
     }
@@ -458,7 +468,7 @@ serve(traceEdgeRequest('paystack-webhook', async (req: Request) => {
     }
 
     const eventName = String(payload?.event || '');
-    const isRefundEvent = eventName.startsWith('refund.');
+    const isRefundEvent = !staging && eventName.startsWith('refund.');
 
     if (eventName !== 'charge.success' && !isRefundEvent) {
         return new Response(JSON.stringify({ received: true }), { status: 200, headers: corsHeaders });
@@ -466,8 +476,12 @@ serve(traceEdgeRequest('paystack-webhook', async (req: Request) => {
 
     const data = payload.data as Record<string, unknown> | undefined;
 
+    if (staging && data?.domain !== 'test') {
+        return new Response(JSON.stringify({ error: 'Unsupported Staging receipt' }), { status: 400, headers: corsHeaders });
+    }
+
     const supabaseAdmin = createClient(
-        Deno.env.get('SUPABASE_URL') ?? '',
+        supabaseUrl,
         Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
@@ -487,13 +501,18 @@ serve(traceEdgeRequest('paystack-webhook', async (req: Request) => {
     }
 
     try {
-        let { data: payment } = await supabaseAdmin
+        let { data: payment, error: paymentError } = await supabaseAdmin
             .from('payments')
             .select('*')
             .eq('reference', reference)
             .maybeSingle();
 
-        if (payment && requiresOrganisationPaystack(payment.metadata)) {
+        if (staging) {
+            if (paymentError) throw new Error('The saved checkout could not be read.');
+            if (!payment) return new Response(JSON.stringify({ received: true, skipped: true }), { status: 200, headers: corsHeaders });
+            await assertStagingCheckoutPayment(supabaseAdmin, staging, payment, reference);
+        }
+        if (!staging && payment && requiresOrganisationPaystack(payment.metadata)) {
             const { secrets } = resolvePaystackVerifySecrets(payment);
             const verified = await verifyPaystackReference(reference, secrets);
             if (!verified.ok) throw new Error('Could not verify the Paystack split.');
@@ -513,7 +532,7 @@ serve(traceEdgeRequest('paystack-webhook', async (req: Request) => {
         // resilient to flaky client flows — e.g. a long mobile 3DS where the tab
         // closed before the browser could insert/confirm the processing row — so
         // the webhook no longer depends on the browser having left a row behind.
-        if (!localIsManual) {
+        if (!staging && !localIsManual) {
             const eventMeta = parseMetadata(data?.metadata);
 
             // Standalone web license / membership purchase (LicensePaymentModal).
@@ -573,6 +592,7 @@ serve(traceEdgeRequest('paystack-webhook', async (req: Request) => {
 
         const { data: binding, error: bindingError } = await supabaseAdmin.rpc('payment_verification_context', { p_reference: payment.reference });
         if (bindingError || !binding) throw new Error('The saved checkout could not be verified. Please try again.');
+        if (staging) assertStagingCheckoutBinding(binding, payment);
         assertPaystackPayment(binding, data as Record<string, unknown>);
         const result = await finalizeManualEventPayment(supabaseAdmin, payment);
 

@@ -1,15 +1,35 @@
 import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
+import { sharedCalendarCompetitionParams, sharedCompetitionTab } from './shared-links';
+import { supabase } from './supabase';
+import { isPublicMovedTournament, readTournamentHandover } from './tournament-handovers';
 
 /** Website is the share destination; event navigation stays native. */
 export const SITE_ORIGIN = 'https://4mpadel.co.za';
+let activeHandover: AbortController | undefined;
 
 export function siteUrl(path: string) {
   const normalised = path.startsWith('/') ? path : `/${path}`;
   return `${SITE_ORIGIN}${normalised}`;
 }
 
+async function readMovedTournamentId(providerId: string, signal: AbortSignal) {
+  try {
+    const receipt = await readTournamentHandover(supabase, providerId, signal);
+    if (receipt?.status !== 'moved' || !Number.isSafeInteger(Number(receipt.eventId))) return null;
+
+    const { data: event, error } = await supabase.from('calendar')
+      .select('id, is_manual, is_visible, is_league, is_quick_event, event_status, cancelled_at, registration_access, sanction_status, rankedin_id, rankedin_url')
+      .eq('id', receipt.eventId).abortSignal(signal).maybeSingle();
+    return !signal.aborted && !error && isPublicMovedTournament(event, receipt.eventId) ? receipt.eventId : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function openSitePath(path: string, options?: { forceBrowser?: boolean }) {
+  activeHandover?.abort();
+  activeHandover = undefined;
   const album = /^\/(?:gallery|media)\/([^/?#]+)(?:[?#].*)?$/.exec(path);
   if (!options?.forceBrowser && album) {
     router.push({ pathname: '/media/[id]', params: { id: decodeURIComponent(album[1]) } });
@@ -37,18 +57,40 @@ export async function openSitePath(path: string, options?: { forceBrowser?: bool
   }
   const drawMatch = /^\/(draws|native-draws|results)\/([^/?#]+)(?:[?#].*)?$/.exec(path);
   if (drawMatch && !options?.forceBrowser) {
+    let reference: string | undefined;
+    try { reference = decodeURIComponent(drawMatch[2]); } catch { /* Unparseable links stay on the website. */ }
+    const nativeRoute = drawMatch[1] === 'native-draws';
     const query = new URL(siteUrl(path)).searchParams;
-    router.push({ pathname: '/events/[id]', params: {
-      id: decodeURIComponent(drawMatch[2]), tab: drawMatch[1] === 'results' ? 'Results' : 'Draws',
-      ...(drawMatch[1] === 'native-draws' ? { drawSource: 'native' } : {}),
-      ...(query.get('division') ? { division: query.get('division')! } : {}),
-      ...(query.get('match') ? { match: query.get('match')! } : {}),
-    } });
-    return;
+    const tab = sharedCompetitionTab(query.get('tab')) ?? (drawMatch[1] === 'results' ? 'Results' : 'Draws');
+    // Numeric legacy links carry a RankedIn ID. Use the verified Calendar ID after handover.
+    if (reference && !nativeRoute && /^\d+$/.test(reference)) {
+      const controller = new AbortController();
+      activeHandover = controller;
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      const id = await readMovedTournamentId(reference, controller.signal);
+      clearTimeout(timeout);
+      if (activeHandover !== controller) return;
+      activeHandover = undefined;
+      if (id) {
+        router.push({ pathname: '/events/[id]', params: { id, tab, drawSource: 'native' } });
+        return;
+      }
+    }
+    if (reference && (nativeRoute || !/^\d+$/.test(reference))) {
+      router.push({ pathname: '/events/[id]', params: {
+        id: reference, tab,
+        ...(nativeRoute ? { drawSource: 'native' } : {}),
+        ...(query.get('draw') ? { drawChoice: query.get('draw')! } : {}),
+        ...(query.get('division') ? { division: query.get('division')! } : {}),
+        ...(query.get('match') ? { match: query.get('match')! } : {}),
+      } });
+      return;
+    }
   }
   const match = /^\/calendar\/([^/?#]+)(?:[?#].*)?$/.exec(path);
   if (match && !options?.forceBrowser) {
-    router.push({ pathname: '/events/[id]', params: { id: decodeURIComponent(match[1]) } });
+    const selection = sharedCalendarCompetitionParams(path);
+    router.push({ pathname: '/events/[id]', params: { id: decodeURIComponent(match[1]), ...selection } });
     return;
   }
   await WebBrowser.openBrowserAsync(siteUrl(path), {

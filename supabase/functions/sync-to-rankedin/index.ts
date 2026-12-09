@@ -25,15 +25,50 @@ const API_BASE = 'https://api.rankedin.com/v1';
 const EVENT_TYPE_TOURNAMENT = 4;
 
 const extractRankedinId = (value: unknown): string | null => {
-  if (value == null) return null;
+  if (typeof value !== 'string' && (typeof value !== 'number' || !Number.isSafeInteger(value))) return null;
   const raw = String(value).trim();
   if (!raw) return null;
-  if (/^\d+$/.test(raw)) return raw;
-  const match = raw.match(/\/(?:tournament|clubleague|draws|results)\/(\d+)/i)
+  const parsed = /^\d+$/.test(raw) ? raw : (
+    raw.match(/\/(?:tournament|clubleague|draws|results)\/(\d+)/i)
     || raw.match(/[?&]id=(\d+)/i)
-    || raw.match(/\/(\d+)(?:\/|$)/);
-  return match ? match[1] : null;
+    || raw.match(/\/(\d+)(?:\/|$)/)
+  )?.[1];
+  const id = parsed?.replace(/^0+/, '') ?? '';
+  return /^[1-9]\d{0,18}$/.test(id) && (id.length < 19 || id <= '9223372036854775807') ? id : null;
 };
+
+type RankedinCalendarLink = { is_manual?: boolean; rankedin_id?: unknown; rankedin_url?: unknown };
+class RankedinSyncScopeError extends Error {
+  constructor(message: string, readonly status = 409) { super(message); }
+}
+
+function savedRankedinId(event: RankedinCalendarLink): string | null {
+  const id = extractRankedinId(event.rankedin_id);
+  const urlId = extractRankedinId(event.rankedin_url);
+  if (id && urlId && id !== urlId) {
+    throw new RankedinSyncScopeError('The saved RankedIn link conflicts with the tournament ID. Review the event before syncing.');
+  }
+  return id ?? urlId;
+}
+
+async function checkRankedinHandover(admin: SupabaseClient, rankedinId: string): Promise<void> {
+  const { data, error } = await admin.rpc('get_public_event_competition_handover', { p_provider_id: rankedinId });
+  if (error || (data !== null && !['moved', 'unavailable'].includes(data?.status))) {
+    throw new RankedinSyncScopeError('Could not verify whether this RankedIn tournament has moved to 4M.', 503);
+  }
+  if (data !== null) {
+    throw new RankedinSyncScopeError('This tournament has moved to 4M. Its original RankedIn event cannot be synced.');
+  }
+}
+
+async function checkActiveRankedinLink(admin: SupabaseClient, eventId: number, rankedinId: string): Promise<void> {
+  const { data, error } = await admin.from('calendar').select('is_manual,rankedin_id,rankedin_url').eq('id', eventId).maybeSingle();
+  if (error) throw new RankedinSyncScopeError('Could not verify the current RankedIn link.', 503);
+  if (data?.is_manual !== true || savedRankedinId(data) !== rankedinId) {
+    throw new RankedinSyncScopeError('The active RankedIn link changed. Reopen the event before syncing.');
+  }
+  await checkRankedinHandover(admin, rankedinId);
+}
 
 const normalizeName = (name: string) =>
   String(name || '')
@@ -215,9 +250,10 @@ async function pushTournamentDetails(opts: {
   event: Record<string, unknown>;
   rankedinId: string;
   auth: RankedinAuth;
+  beforeWrite: () => Promise<void>;
   federationRankingId?: string | null;
 }): Promise<DetailsPushResult> {
-  const { event, rankedinId, auth, federationRankingId } = opts;
+  const { event, rankedinId, auth, federationRankingId, beforeWrite } = opts;
   const result: DetailsPushResult = {
     status: 'ok',
     updated: [],
@@ -339,6 +375,7 @@ async function pushTournamentDetails(opts: {
 
   log('info', 'Phase 3 posting editasync', { rankedinId, updated });
 
+  await beforeWrite();
   const saveRes = await fetch(`${API_BASE}/tournament/editasync`, {
     method: 'POST',
     headers: rankedinHeaders(auth, referer),
@@ -544,8 +581,9 @@ async function pushPaidRegistrations(opts: {
     rankedinClassName: string;
   }>;
   auth: RankedinAuth;
+  beforeWrite: () => Promise<void>;
 }): Promise<PushResult> {
-  const { supabaseAdmin, eventId, rankedinId, mapped, auth } = opts;
+  const { supabaseAdmin, eventId, rankedinId, mapped, auth, beforeWrite } = opts;
   const result: PushResult = {
     status: 'ok',
     credentialsConfigured: true,
@@ -863,6 +901,7 @@ async function pushPaidRegistrations(opts: {
         emails: c.emails,
       });
 
+      await beforeWrite();
       const postRes = await fetch(endPoint, {
         method: 'POST',
         headers: rankedinHeaders(auth, referer),
@@ -962,10 +1001,11 @@ async function pushTeamSeeds(opts: {
   supabaseAdmin: SupabaseClient;
   rankedinId: string;
   auth: RankedinAuth;
+  beforeWrite: () => Promise<void>;
   mapped: Array<{ divisionId: string; divisionName: string; rankedinClassId: string }>;
   divisions: Array<{ id: string; name: string; seeding_ranking_source?: string | null }>;
 }): Promise<SeedsPushResult> {
-  const { supabaseAdmin, rankedinId, auth, mapped, divisions } = opts;
+  const { supabaseAdmin, rankedinId, auth, mapped, divisions, beforeWrite } = opts;
   const result: SeedsPushResult = { status: 'noop', updated: 0, errors: [], byDivision: [] };
   for (const mappedDivision of mapped) {
     const division = divisions.find((row) => row.id === mappedDivision.divisionId);
@@ -974,6 +1014,10 @@ async function pushTeamSeeds(opts: {
       const synced = await syncRankedinClassSeeds({
         apiBase: API_BASE, tournamentId: rankedinId, classId: mappedDivision.rankedinClassId,
         headers: rankedinHeaders(auth), division,
+        fetchImpl: async (...args: Parameters<typeof fetch>) => {
+          if (args[1]?.method === 'POST') await beforeWrite();
+          return fetch(...args);
+        },
         loadProfiles: async (model: { Participants: unknown[] }) => {
           const ids = rankedinProfileIds(model);
           const profiles: Record<string, unknown>[] = [];
@@ -993,6 +1037,7 @@ async function pushTeamSeeds(opts: {
       log('info', 'Phase 4 division seeds', { divisionName: division.name, classId: mappedDivision.rankedinClassId,
         status: synced.status, updated: synced.updated, reason: synced.reason, source: synced.source });
     } catch (err) {
+      if (err instanceof RankedinSyncScopeError) throw err;
       const message = err instanceof Error ? err.message : String(err);
       result.errors.push(`${division.name}: ${message}`);
       result.byDivision.push({ divisionName: division.name, rankedinClassId: mappedDivision.rankedinClassId,
@@ -1014,6 +1059,15 @@ serve(async (req) => {
   try {
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) throw new Error('No authorization header');
+
+    // Apply the cutover to every caller before authentication reads, mapping or provider requests.
+    if (Deno.env.get('FOURM_DISABLE_RANKEDIN_TOURNAMENT_SYNC') === 'true') {
+      return json({
+        ok: false,
+        code: 'rankedin_tournament_sync_disabled',
+        error: 'RankedIn tournament sync is disabled. Manage this tournament in 4M.',
+      }, 409);
+    }
 
     const supabaseUser = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
@@ -1073,6 +1127,14 @@ serve(async (req) => {
       throw new Error('Sync to RankedIn is only available for manual (4M-hosted) events');
     }
 
+    const rankedinId = savedRankedinId(event);
+    const suppliedId = body.rankedinId;
+    if (!rankedinId || (suppliedId != null && String(suppliedId).trim() && extractRankedinId(suppliedId) !== rankedinId)) {
+      throw new RankedinSyncScopeError('Sync requires the current RankedIn tournament saved on this event.');
+    }
+    await checkRankedinHandover(supabaseAdmin, rankedinId);
+    const beforeWrite = () => checkActiveRankedinLink(supabaseAdmin, eventId, rankedinId);
+
     let federationRankingId: string | null = null;
     if (event.federation_id && event.federation_sanction_status === 'approved') {
       const { data: federation, error: federationError } = await supabaseAdmin
@@ -1084,13 +1146,6 @@ serve(async (req) => {
       federationRankingId = federation?.rankedin_rankings_org_id || null;
     }
 
-    const rankedinId = extractRankedinId(body.rankedinId)
-      || extractRankedinId(event.rankedin_id)
-      || extractRankedinId(event.rankedin_url);
-    if (!rankedinId) {
-      throw new Error('Paste a RankedIn tournament ID or URL on the event first');
-    }
-
     const rankedinUrl = buildTournamentUrl(rankedinId, event.slug || event.event_name || '');
     log('info', 'Event linked for sync', {
       eventId,
@@ -1099,14 +1154,18 @@ serve(async (req) => {
       rankedinUrl,
     });
 
-    const { error: linkError } = await supabaseAdmin
+    let link = supabaseAdmin
       .from('calendar')
       .update({
         rankedin_id: rankedinId,
         rankedin_url: rankedinUrl,
       })
-      .eq('id', eventId);
+      .eq('id', eventId).eq('is_manual', true);
+    link = event.rankedin_id == null ? link.is('rankedin_id', null) : link.eq('rankedin_id', event.rankedin_id);
+    link = event.rankedin_url == null ? link.is('rankedin_url', null) : link.eq('rankedin_url', event.rankedin_url);
+    const { data: linked, error: linkError } = await link.select('id').maybeSingle();
     if (linkError) throw linkError;
+    if (!linked) throw new RankedinSyncScopeError('The active RankedIn link changed. Reopen the event before syncing.');
 
     const infoUrl = `${API_BASE}/tournament/GetInfoAsync?id=${rankedinId}&language=en`;
     const classesUrl = `${API_BASE}/tournament/GetClassesAndDrawNamesAsync/?tournamentId=${rankedinId}`;
@@ -1179,10 +1238,13 @@ serve(async (req) => {
         const classId = String(match.Id);
         usedClassIds.add(classId);
         if (String(div.rankedin_class_id || '') !== classId) {
-          await supabaseAdmin
+          await beforeWrite();
+          const { error: mappingError } = await supabaseAdmin
             .from('tournament_divisions')
             .update({ rankedin_class_id: classId })
+            .eq('event_id', eventId)
             .eq('id', div.id);
+          if (mappingError) throw mappingError;
         }
         mapped.push({
           divisionId: div.id,
@@ -1241,6 +1303,7 @@ serve(async (req) => {
 
     if ((pushEntries || pushDetails || pushSeeds) && writePushAvailable) {
       try {
+        await beforeWrite();
         const auth = await loginRankedin(rankedinEmail, rankedinPassword);
 
         if (pushDetails) {
@@ -1249,9 +1312,11 @@ serve(async (req) => {
               event: event as Record<string, unknown>,
               rankedinId,
               auth,
+              beforeWrite,
               federationRankingId,
             });
           } catch (detailsErr) {
+            if (detailsErr instanceof RankedinSyncScopeError) throw detailsErr;
             const message = detailsErr instanceof Error ? detailsErr.message : String(detailsErr);
             log('error', 'Phase 3 details threw', {
               eventId,
@@ -1282,6 +1347,7 @@ serve(async (req) => {
             rankedinId,
             mapped,
             auth,
+            beforeWrite,
           });
         } else {
           writePush = {
@@ -1295,9 +1361,10 @@ serve(async (req) => {
           };
         }
         if (pushSeeds) {
-          seedsPush = await pushTeamSeeds({ supabaseAdmin, rankedinId, auth, mapped, divisions: localDivisions });
+          seedsPush = await pushTeamSeeds({ supabaseAdmin, rankedinId, auth, mapped, beforeWrite, divisions: localDivisions });
         }
       } catch (pushErr) {
+        if (pushErr instanceof RankedinSyncScopeError) throw pushErr;
         const message = pushErr instanceof Error ? pushErr.message : String(pushErr);
         log('error', 'RankedIn write phase threw', {
           eventId,
@@ -1408,7 +1475,7 @@ serve(async (req) => {
     return json(responseBody);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const status = message === 'Unauthorized' || message.startsWith('Forbidden')
+    const status = err instanceof RankedinSyncScopeError ? err.status : message === 'Unauthorized' || message.startsWith('Forbidden')
       ? (message === 'Unauthorized' ? 401 : 403)
       : 400;
     log('error', 'Sync request failed', {

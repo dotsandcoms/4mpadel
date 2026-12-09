@@ -1,0 +1,35 @@
+name: Staging paid tournament replay
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/staging-paid-replay.yml'
+      - 'tests/tournament/staging-paid-full/**'
+      - 'scripts/tournament-rehearsal/**'
+      - 'supabase/migrations/**'
+      - 'mobile/supabase/migrations/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paid-tournament-replay:
+    name: Checkout through signed-out points
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fetch the checked fixture and routine sources
+        run: |
+          git fetch --no-tags --depth=1 origin \
+            3c9c59a189e36bd4b92f93aadf983745f7c82d98 \
+            cbd4114a6f4ebff9a42d4ef747ab541e655b1da7
+      - name: Rehearse the paid tournament on disposable PostgreSQL
+        run: |
+          export POSTGRES_BIN="$(pg_config --bindir)"
+          sh tests/tournament/staging-paid-full/replay.sh

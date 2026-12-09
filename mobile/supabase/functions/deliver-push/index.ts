@@ -39,7 +39,8 @@ Deno.serve(async request => {
     const loadLiveMatches = () => liveMatches ??= getLiveMatchIds(providerToken, providerFetch);
     // A provider outage must not block the existing tournament notification queue.
     await refreshProMatchAlerts(client, providerToken, providerFetch, loadLiveMatches).catch(() => console.warn('Pro match alert refresh failed'));
-    await checked(client.rpc('refresh_tournament_notifications'));
+    // A producer failure must not block messages already waiting in the outbox.
+    await checked(client.rpc('refresh_tournament_notifications')).catch(() => console.warn('Tournament notification refresh failed'));
     const jobs = await checked(client.rpc('claim_push_deliveries', { p_recipient_emails: null }));
     let processed = 0;
     const processJob = async (job: NonNullable<typeof jobs>[number]) => {
