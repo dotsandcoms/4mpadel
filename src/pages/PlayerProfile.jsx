@@ -17,6 +17,7 @@ import heroBg from '../assets/hero_bg.png';
 import { useRankedin } from '../hooks/useRankedin';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { resultRankingKey } from '../utils/rankedinResults';
+import { readPublicProfileHistory } from '../utils/publicProfileHistory';
 import { usePendingPayments } from '../hooks/usePendingPayments';
 import { useClubs } from '../hooks/useClubs';
 import SearchableSelect from '../components/SearchableSelect';
@@ -210,7 +211,6 @@ const PlayerProfile = () => {
     const [matchViewTab, setMatchViewTab] = useState('upcoming'); // 'upcoming' | 'past'
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
-    const [hasFetchedMatches, setHasFetchedMatches] = useState(false);
     const { getPlayerEventsAsync, getPlayerMatches, loading: loadingEvents } = useRankedin();
     const { pendingPayments } = usePendingPayments(player?.email);
     const { clubs } = useClubs();
@@ -1103,64 +1103,80 @@ const PlayerProfile = () => {
     }, [player, player?.rankedin_id, player?.email, getPlayerEventsAsync]);
 
     useEffect(() => {
-        if (player?.rankedin_id && !hasFetchedMatches && !loadingMatches) {
-            const fetchMatches = async () => {
-                setLoadingMatches(true);
-                try {
-                    const [upcoming, history, events] = await Promise.all([
-                        getPlayerMatches(player.rankedin_id, false),
-                        getPlayerMatches(player.rankedin_id, true),
-                        getPlayerEventsAsync(player.rankedin_id),
-                    ]);
-
-                    const filterValid = (matches) => {
-                        return (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
-                    };
-
-                    const eventDateByName = new Map(
-                        (events || [])
-                            .filter((e) => e.event_name && e.start_date)
-                            .map((e) => [e.event_name.toLowerCase().trim(), e.start_date]),
-                    );
-
-                    const enrichWithEventDate = (match) => {
-                        const info = match.Info || {};
-                        if (parseProfileMatchDate(info.Date) || info.EventStartDate) return match;
-                        const eventStart = eventDateByName.get(info.EventName?.toLowerCase().trim());
-                        if (!eventStart) return match;
-                        return { ...match, Info: { ...info, EventStartDate: eventStart } };
-                    };
-
-                    const enrichedUpcoming = filterValid(upcoming).map(enrichWithEventDate);
-                    const enrichedHistory = filterValid(history).map(enrichWithEventDate);
-
-                    const futureUpcoming = enrichedUpcoming.filter(isFutureProfileMatch);
-                    const passedFromUpcoming = enrichedUpcoming.filter((match) => !isFutureProfileMatch(match));
-
-                    const historyKeys = new Set(enrichedHistory.map(getProfileMatchDedupeKey));
-                    const mergedHistory = [...enrichedHistory];
-                    passedFromUpcoming.forEach((match) => {
-                        const key = getProfileMatchDedupeKey(match);
-                        if (!historyKeys.has(key)) {
-                            historyKeys.add(key);
-                            mergedHistory.push(match);
-                        }
-                    });
-
-                    futureUpcoming.sort((a, b) => getProfileMatchSortTime(a) - getProfileMatchSortTime(b));
-                    mergedHistory.sort((a, b) => getProfileMatchSortTime(b) - getProfileMatchSortTime(a));
-
-                    setMatchHistory({ upcoming: futureUpcoming, history: mergedHistory });
-                } catch (err) {
-                    console.error("Match fetch error:", err);
-                } finally {
-                    setLoadingMatches(false);
-                    setHasFetchedMatches(true);
-                }
-            };
-            fetchMatches();
+        const playerId = player?.id;
+        const rankedinId = player?.rankedin_id;
+        setMatchHistory({ upcoming: [], history: [] });
+        setCurrentMatchPage(1);
+        if (playerId && !rankedinId) setMatchViewTab('past');
+        if (!playerId && !rankedinId) {
+            setLoadingMatches(false);
+            return;
         }
-    }, [player?.rankedin_id, getPlayerMatches, getPlayerEventsAsync, hasFetchedMatches, loadingMatches]);
+        const controller = new AbortController();
+        const { signal } = controller;
+        const fetchMatches = async () => {
+            setLoadingMatches(true);
+            try {
+                const [upcoming, history, events] = await Promise.all([
+                    rankedinId ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
+                    readPublicProfileHistory({ client: supabase, playerId, rankedinId, signal,
+                        loadLegacy: () => getPlayerMatches(rankedinId, true, 20, signal),
+                        onNative: history => {
+                            setMatchHistory(current => ({ ...current, history }));
+                            setLoadingMatches(false);
+                        },
+                    }),
+                    rankedinId ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
+                ]);
+                if (signal.aborted) return;
+
+                const filterValid = (matches) => {
+                    return (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
+                };
+
+                const eventDateByName = new Map(
+                    (events || [])
+                        .filter((e) => e.event_name && e.start_date)
+                        .map((e) => [e.event_name.toLowerCase().trim(), e.start_date]),
+                );
+
+                const enrichWithEventDate = (match) => {
+                    const info = match.Info || {};
+                    if (info.NativeResultId || parseProfileMatchDate(info.Date) || info.EventStartDate) return match;
+                    const eventStart = eventDateByName.get(info.EventName?.toLowerCase().trim());
+                    if (!eventStart) return match;
+                    return { ...match, Info: { ...info, EventStartDate: eventStart } };
+                };
+
+                const enrichedUpcoming = filterValid(upcoming).map(enrichWithEventDate);
+                const enrichedHistory = filterValid(history).map(enrichWithEventDate);
+
+                const futureUpcoming = enrichedUpcoming.filter(isFutureProfileMatch);
+                const passedFromUpcoming = enrichedUpcoming.filter((match) => !isFutureProfileMatch(match));
+
+                const historyKeys = new Set(enrichedHistory.map(getProfileMatchDedupeKey));
+                const mergedHistory = [...enrichedHistory];
+                passedFromUpcoming.forEach((match) => {
+                    const key = getProfileMatchDedupeKey(match);
+                    if (!historyKeys.has(key)) {
+                        historyKeys.add(key);
+                        mergedHistory.push(match);
+                    }
+                });
+
+                futureUpcoming.sort((a, b) => getProfileMatchSortTime(a) - getProfileMatchSortTime(b));
+                mergedHistory.sort((a, b) => getProfileMatchSortTime(b) - getProfileMatchSortTime(a));
+
+                setMatchHistory({ upcoming: futureUpcoming, history: mergedHistory });
+            } catch (err) {
+                if (!signal.aborted) console.error('Match fetch error:', err);
+            } finally {
+                if (!signal.aborted) setLoadingMatches(false);
+            }
+        };
+        fetchMatches();
+        return () => controller.abort();
+    }, [player?.id, player?.rankedin_id, getPlayerMatches, getPlayerEventsAsync]);
 
     const handleInitiatePasswordReset = async () => {
         if (!player?.email) return;
@@ -1715,8 +1731,8 @@ const PlayerProfile = () => {
         return null;
     }
 
-    // Dynamic Performance Statistics Calculations from RankedIn matches history
-    const completedMatches = matchHistory.history || [];
+    // Linked profiles retain their historical statistics while 4M results appear in the match log.
+    const completedMatches = matchHistory.history.filter(match => !player?.rankedin_id || !match.Info?.NativeResultId);
     const totalPlayedMatches = completedMatches.length;
     let winsCount = 0;
     completedMatches.forEach((match) => {
