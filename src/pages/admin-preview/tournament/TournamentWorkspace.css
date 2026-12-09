@@ -210,6 +210,8 @@
 .ap-tournament .tm-player-table { max-height:none; }
 .ap-tournament .tm-player-table td { padding-top:7px; padding-bottom:7px; }
 .ap-tournament .tm-table-link:hover { color:var(--tm-lime); text-decoration:underline; }
+.ap-tournament a.tm-table-link { color: var(--tm-ink, #233522); text-decoration: underline; text-underline-offset: 0.16em; }
+.ap-tournament a.tm-table-link:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 @media(max-width:900px) { .ap-tournament .tm-draw-summary { grid-template-columns:1fr; } }
 .ap-tournament .tm-backdraw-help { border:1px solid #e3d59e; background:#faf5e8; border-radius:7px; padding:16px; }
 .ap-tournament .tm-backdraw-help>summary { color:#755300; }

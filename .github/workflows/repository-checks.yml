@@ -147,6 +147,10 @@ jobs:
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_host_division_move_test \
             -f tests/adminReviewedHostDivisionMoves.sql \
             -f tests/reviewedDivisionMoveBalance.sql
+      - name: Verify reviewed organiser entry payments and withdrawals
+        run: |
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_host_division_move_test -f tests/adminReviewedHostManualPayments.sql
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_host_division_move_test -f tests/reviewedHostRegistrationWithdrawal.sql
       - name: Verify Calendar competition handover, roster and receipts
         run: |
           createdb fourm_admin_event_competition_handover_test

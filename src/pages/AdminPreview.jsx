@@ -20,10 +20,10 @@ import { canOfferClubLeague, discoverAdminLeague } from './admin-preview/nativeC
 import NativeLeagueCancellationDialog from './admin-preview/NativeLeagueCancellationDialog.jsx';
 import { isNativeLeagueCancellationEvent, reviewNativeLeagueCancellation } from './admin-preview/nativeLeagueCancellation.js';
 import { isAvailableSolo } from "../utils/pairEventEntries.js";
-import EventRemovalDialog from "./admin-preview/EventRemovalDialog.jsx";
+import EventRemovalDialog, { HostEntryWithdrawalDialog } from "./admin-preview/EventRemovalDialog.jsx";
 import EventMoveDialog, { HostDivisionMoveDialog } from "./admin-preview/EventMoveDialog.jsx";
 import { hostDivisionMoveOptions, isHostDivisionMoveEvent } from './admin-preview/hostDivisionMove.js';
-import { addTournamentEntryAction, isTournamentEntryOpen } from './admin-preview/hostTournamentEntries.js';
+import { addTournamentEntryAction, isTournamentEntryOpen, manageTournamentEntryAction } from './admin-preview/hostTournamentEntries.js';
 import EventTeamDivisions, { EventTeamGroupStatus } from './admin-preview/EventTeamDivisions.jsx';
 import { useTeamGroupChecklist } from './admin-preview/useTeamGroupChecklist.js';
 import { groupTeamDivisions, registrationRanking, currentDivisionLabel, nativeTeamSeedDivisions,
@@ -39,6 +39,8 @@ import { calculateEventSettlement } from '../utils/eventSettlement.js';
 import { findFinancePayment } from '../utils/eventFinanceReconciliation.js';
 import { safeCsvCell } from './admin-preview/registrationExports.js';
 import EventPaymentDialog from './admin-preview/EventPaymentDialog.jsx';
+import HostEntryPaymentDialog from './admin-preview/HostEntryPaymentDialog.jsx';
+import { canRecordHostEntryPayment, hostEntryDivision, hostWithdrawalDivision } from './admin-preview/hostEntryPayments.js';
 import RecordLoading from './admin-preview/RecordLoading.jsx';
 import { CreateEventMenu, ReviewNotifications } from './admin-preview/ReviewNavigationDialogs.jsx';
 import EventActivityLog from './admin-preview/EventActivityLog.jsx';
@@ -621,7 +623,7 @@ function EventCommandCentre({ event, registrations, go }) {
   return <><EventHeader event={event} registrations={registrations} activeTab={tab} setActiveTab={setTab} go={go} /><AnimatePresence mode="wait" initial={false}><Motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: .16 }}>{sections[tab]}</Motion.div></AnimatePresence></>;
 }
 
-export function EventDemoModal({ action, event, divisions, onClose, onExport, onPaymentAction, onSaveEntry, onMove, onMovePlayer, onRemove, onPair, onMerge, onSplit, onReplace, onRehearsal, onMessages, onHelp, onEditDetails, onCancelScope, leagueCancellation, onOpenDraw, onReturnToTournamentPlayers, canExportFinance = true, teamSeeding }) {
+export function EventDemoModal({ action, event, divisions, onClose, onExport, onPaymentAction, onSaveEntry, onMove, onMovePlayer, onRemove, removeLabel = 'Remove whole team', canRecordHostPayment, onRecordHostPayment, onPair, onMerge, onSplit, onReplace, onRehearsal, onMessages, onHelp, onEditDetails, onCancelScope, leagueCancellation, onOpenDraw, onReturnToTournamentPlayers, canExportFinance = true, teamSeeding }) {
   const closeRef = useRef(null);
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
@@ -659,11 +661,15 @@ export function EventDemoModal({ action, event, divisions, onClose, onExport, on
           ? <button className="ap-primary" type="button" onClick={() => onOpenDraw(action.division)}>{action.draw ? 'Manage draw' : 'Draw generator'}</button>
           : <p>Draw changes require Tournament Manager access for this division.</p>}</div>}
         {action?.type === 'team' && <div className="ap-action-review ap-team-modal">
-          <div className="ap-team-modal-head"><div><p className="ap-kicker">{currentDivisionLabel(registration, divisions, registrationDivision)}</p><h3>{action.team.length > 1 ? `${personName(action.team[0])} / ${personName(action.team[1])}` : personName(registration)}</h3>{publishedSeeding && <small>{nativeTeamSeedSummary(publishedSeeding)}</small>}</div><Status tone={action.team.every((member) => member._paymentDisplay?.label === 'Paid') ? 'positive' : 'warning'}>{action.team.every((member) => member._paymentDisplay?.label === 'Paid') ? 'Team settled' : 'Needs attention'}</Status></div>
+          <div className="ap-team-modal-head"><div><p className="ap-kicker">{currentDivisionLabel(registration, divisions, registrationDivision)}</p><h3>{action.team.length > 1 ? `${personName(action.team[0])} / ${personName(action.team[1])}` : personName(registration)}</h3>{publishedSeeding && <small>{nativeTeamSeedSummary(publishedSeeding)}</small>}</div><Status tone={action.team.every((member) => ['Paid', 'Comped'].includes(member._paymentDisplay?.label)) ? 'positive' : 'warning'}>{action.team.every((member) => ['Paid', 'Comped'].includes(member._paymentDisplay?.label)) ? 'Team settled' : 'Needs attention'}</Status></div>
           <div className="ap-team-members">{action.team.map((member, index) => {
             const eligibility = registrationEligibility(member);
             const payment = member._paymentDisplay || { label: normalizePayment(member), tone: 'warning', detail: '' };
             return <article className="ap-team-member" key={member.id || `${personName(member)}-${index}`}><div className="ap-player-modal-title"><EventPlayerAvatar player={member._player} name={personName(member)} /><div><small>{index === 0 ? 'Player' : 'Partner'}</small><h3>{personName(member)}</h3><p>{member.email || 'Contact details protected'}</p></div></div><dl>{!publishedSeeding && <div><dt>Ranking points</dt><dd title={registrationRanking(member, divisions).label}>{registrationRanking(member, divisions).points.toLocaleString('en-ZA')}</dd></div>}<div><dt>Licence</dt><dd><Status tone={eligibility.tone}>{eligibility.label}</Status></dd></div><div><dt>Payment</dt><dd><Status tone={payment.tone}>{payment.label}</Status>{payment.detail && <small className={`ap-payment-source ap-payment-source--${payment.detailTone || 'neutral'}`}>{payment.detail}</small>}</dd></div><div><dt>Amount paid</dt><dd>{member._entryAmount == null ? 'Not available' : formatMoney(member._entryAmount)}</dd></div></dl>{onPaymentAction && <div className="ap-player-payment-actions">{!['Paid', 'Comped'].includes(payment.label) ? <><button className="ap-secondary" onClick={() => onPaymentAction(member, 'paid')}>Mark as paid</button><button className="ap-secondary" onClick={() => onPaymentAction(member, 'comp')}>Complimentary entry</button></> : <>{member._editablePayment && <button className="ap-secondary" onClick={() => onPaymentAction(member, 'correct')}>Edit payment</button>}{member._canUnmark && <button className="ap-secondary" onClick={() => onPaymentAction(member, 'unmark')}>{payment.label === 'Comped' ? 'Remove comp' : 'Unmark manual payment'}</button>}</>}</div>}
+              {canRecordHostPayment?.(member) && <div className="ap-player-payment-actions">
+                <button type="button" className="ap-secondary" onClick={() => onRecordHostPayment(member, 'paid')}>Record payment</button>
+                <button type="button" className="ap-secondary" onClick={() => onRecordHostPayment(member, 'comp')}>Complimentary entry</button>
+              </div>}
               {onMovePlayer && <div className="ap-player-payment-actions">
                 <button type="button" className="ap-secondary" aria-label={`Move ${personName(member)}`}
                   onClick={() => onMovePlayer(member, action.team[1 - index])}><Shuffle size={15} aria-hidden="true" /> Move this player</button>
@@ -674,7 +680,7 @@ export function EventDemoModal({ action, event, divisions, onClose, onExport, on
             ? publishedSeeding.totalPoints?.toLocaleString('en-ZA') ?? '—'
             : action.team.reduce((sum, member) => sum + registrationRanking(member, divisions).points, 0).toLocaleString('en-ZA')}</b></span>
             {publishedSeeding && <span><small>Published seed</small><b>{publishedSeeding.seed ?? '—'}</b></span>}<span><small>Entry fees paid</small><b>{action.team.some(member => member._entryAmount == null) ? 'Not available' : formatMoney(action.team.reduce((sum, member) => sum + Number(member._entryAmount), 0))}</b></span><span><small>Registration</small><b>{registration?.status || 'Registered'}</b></span></div>
-          <div className="ap-modal-actions">{onMerge && <button className="ap-primary" onClick={() => onMerge(registration)}>Merge existing entries</button>}{onSplit && <button className="ap-secondary" onClick={() => onSplit(registration)}>Split team</button>}{onReplace && <button className="ap-secondary" onClick={() => onReplace(action.team, registration)}>Replace player</button>}{onPair && <button className="ap-primary" onClick={() => onPair(registration)}><UserPlus size={15} /> Invite from directory</button>}{onMove && <button className="ap-secondary" onClick={() => onMove(action.team)}><Shuffle size={15} /> {action.team.length > 1 ? 'Move whole team' : 'Move player'}</button>}{onRemove && <button className="ap-danger-button" onClick={() => onRemove(action.team)}><Trash2 size={15} /> Remove whole team</button>}</div>
+          <div className="ap-modal-actions">{onMerge && <button className="ap-primary" onClick={() => onMerge(registration)}>Merge existing entries</button>}{onSplit && <button className="ap-secondary" onClick={() => onSplit(registration)}>Split team</button>}{onReplace && <button className="ap-secondary" onClick={() => onReplace(action.team, registration)}>Replace player</button>}{onPair && <button className="ap-primary" onClick={() => onPair(registration)}><UserPlus size={15} /> Invite from directory</button>}{onMove && <button className="ap-secondary" onClick={() => onMove(action.team)}><Shuffle size={15} /> {action.team.length > 1 ? 'Move whole team' : 'Move player'}</button>}{onRemove && <button className="ap-danger-button" onClick={() => onRemove(action.team)}><Trash2 size={15} aria-hidden="true" /> {removeLabel}</button>}</div>
         </div>}
         {action?.type === 'settings' && <div className="ap-export-options">{onEditDetails && <button onClick={onEditDetails}><Settings2 size={21} /><span><b>Edit event details</b><small>Event setup, schedule, registration and division settings</small></span><ChevronRight size={16} /></button>}{publicEventPage && <a className="ap-secondary" href={publicEventPage} target="_blank" rel="noreferrer"><Link2 size={21} /> Open public event page <ExternalLink size={16} /></a>}{leagueCancellation && <button className={leagueCancellation.saved ? undefined : "ap-event-cancel-option"} onClick={leagueCancellation.open}><Trash2 size={21} /><span><b>{leagueCancellation.saved ? "View league cancellation" : "Review league cancellation"}</b><small>{leagueCancellation.saved ? "See the saved cancellation and refund follow-up" : "Review entries and payments before cancelling the league"}</small></span><ChevronRight size={16} /></button>}{onCancelScope && event.event_status !== "cancelled" && <><button className="ap-event-cancel-option" onClick={() => onCancelScope("division")}><Trash2 size={21}/><span><b>Cancel division</b><small>Close a division and refund eligible entries</small></span><ChevronRight size={16}/></button><button className="ap-event-cancel-option" onClick={() => onCancelScope("event")}><Trash2 size={21}/><span><b>Cancel event</b><small>Withdraw all entries and request eligible refunds</small></span><ChevronRight size={16}/></button></>}{onMessages && <button onClick={onMessages}><MessageSquare size={21} /><span><b>Event messages</b><small>Open messages for this event</small></span><ChevronRight size={16} /></button>}{onHelp && <button onClick={onHelp}><Info size={21} /><span><b>Help requests</b><small>Review support requests for this event</small></span><ChevronRight size={16} /></button>}{onRehearsal && <button onClick={onRehearsal}><Trophy size={21} /><span><b>Start private rehearsal</b><small>Practise draws, scheduling and scores on a private copy</small></span><ChevronRight size={16} /></button>}</div>}
       </div>}
@@ -733,6 +739,8 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
   const [paymentAction, setPaymentAction] = useState(null);
   const [moveAction, setMoveAction] = useState(null);
   const [removeAction, setRemoveAction] = useState(null);
+  const [hostWithdrawalAction, setHostWithdrawalAction] = useState(null);
+  const [hostPaymentAction, setHostPaymentAction] = useState(null);
   const [pairTarget, setPairTarget] = useState(null);
   const [teamOperation, setTeamOperation] = useState(null);
   const [replacement, setReplacement] = useState(null);
@@ -753,7 +761,8 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
   const managedEvent = { ...event, management_completed_at: completion.value || null };
   const canAddEntry = operationAccess && event.event_status !== 'cancelled';
   const fromTournamentPlayers = initialAction === addTournamentEntryAction;
-  const tournamentEntryDivision = fromTournamentPlayers && canEditHostEvent && canOperateHostDraw && initialDivisionId
+  const managingTournamentEntry = initialAction === manageTournamentEntryAction;
+  const tournamentEntryDivision = (fromTournamentPlayers || managingTournamentEntry) && canEditHostEvent && canOperateHostDraw && initialDivisionId
     ? divisions.find(division => String(division.id) === initialDivisionId && String(division.event_id) === String(event.id)) : undefined;
   const tournamentEntryOpen = !event.cancelled_at && isTournamentEntryOpen(tournamentEntryDivision, event.registration_closes_at)
     && !draws.some(draw => String(draw.division_id) === initialDivisionId && canReadPublishedNativeDraw(draw));
@@ -884,6 +893,67 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
     if (result?.refresh) onRefresh?.();
     else requestAnimationFrame(() => { if (document.activeElement === document.body) eventOptionsTrigger.current?.focus(); });
   };
+  const hostEntryContext = useMemo(() => hostMoveScope ? {
+    p_event: String(event.id), p_organisation: event.organisation_id,
+  } : null, [hostMoveScope, client, event.id, event.organisation_id, event.event_status, moveActorId]);
+  const [hostEntryAccess, setHostEntryAccess] = useState(null);
+  useEffect(() => {
+    if (!hostEntryContext) return;
+    const controller = new AbortController();
+    async function loadCapability(key, rpc) {
+      let permitted = false;
+      try {
+        const { data, error } = await client.rpc(rpc, hostEntryContext).abortSignal(controller.signal);
+        permitted = !error && data === true;
+      } catch {
+        // Backends without this operation keep its controls hidden.
+      }
+      if (!controller.signal.aborted) setHostEntryAccess(current => ({
+        ...(current?.context === hostEntryContext ? current : { context: hostEntryContext }),
+        [key]: permitted,
+      }));
+    }
+    loadCapability('payment', 'host_manual_payments_available');
+    loadCapability('withdrawal', 'host_registration_withdrawal_available');
+    return () => controller.abort();
+  }, [client, hostEntryContext]);
+  const canHostRecordPayment = Boolean(hostEntryContext && hostEntryAccess?.context === hostEntryContext && hostEntryAccess.payment);
+  const canHostWithdrawEntry = Boolean(hostEntryContext && hostEntryAccess?.context === hostEntryContext && hostEntryAccess.withdrawal);
+  const [hostPaymentReadback, setHostPaymentReadback] = useState(null);
+  useEffect(() => {
+    if (!canHostRecordPayment) return;
+    const controller = new AbortController();
+    async function loadStatuses() {
+      try {
+        const { data, error } = await client.rpc('host_recorded_manual_entry_payment_statuses', hostEntryContext).abortSignal(controller.signal);
+        if (controller.signal.aborted || error || !Array.isArray(data)) return;
+        const knownEntries = new Set(registrations.map(row => row.id));
+        const methods = new Map(data.filter(row => knownEntries.has(row?.registrationId) && ['eft', 'cash', 'comp'].includes(row.method))
+          .map(row => [row.registrationId, row.method]));
+        setHostPaymentReadback({ context: hostEntryContext, registrations, methods });
+      } catch {
+        // The registration payment badge remains available when this lookup fails.
+      }
+    }
+    loadStatuses();
+    return () => controller.abort();
+  }, [canHostRecordPayment, client, hostEntryContext, registrations]);
+  const recordedHostMethods = canHostRecordPayment && hostPaymentReadback?.context === hostEntryContext
+    && hostPaymentReadback.registrations === registrations ? hostPaymentReadback.methods : null;
+  const paymentDivisionFor = member => canHostRecordPayment && canRecordHostEntryPayment(member)
+    && !['Paid', 'Comped', 'Refunded'].includes(member._paymentDisplay?.label) ? hostEntryDivision(event, member, divisions) : null;
+  const withdrawalDivisionFor = team => canHostWithdrawEntry ? hostWithdrawalDivision(event, team, divisions, draws) : null;
+  function openHostPayment(registration, type) {
+    const division = paymentDivisionFor(registration);
+    if (!division) return;
+    setAction(null);
+    setHostPaymentAction({ registration, type, division, context: hostEntryContext });
+  }
+  function openHostWithdrawal(team) {
+    if (!withdrawalDivisionFor(team)) return;
+    setAction(null);
+    setHostWithdrawalAction({ team, context: hostEntryContext });
+  }
   const [query, setQuery] = useState('');
   const [licenseFilter, setLicenseFilter] = useState('All licences');
   const [divisionFilter, setDivisionFilter] = useState('All divisions');
@@ -945,7 +1015,13 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
     ...(showTeamLeague ? ['Team league'] : []), ...(showClubLeague ? ['Club league'] : []),
     'Teams', 'Solo entries', 'Registrations', 'Needs attention', 'Draws', 'Income statement', 'Activity log'];
   const paymentDisplayFor = (row) => {
-    if (registrationIsCompedEntry(row, successPayments)) return { label: 'Comped', tone: 'violet', detail: 'Complimentary entry', detailTone: 'violet' };
+    const recordedMethod = recordedHostMethods?.get(row.id);
+    if (recordedMethod === 'comp' || registrationIsCompedEntry(row, successPayments)) {
+      return { label: 'Comped', tone: 'violet', detail: 'Complimentary entry', detailTone: 'violet' };
+    }
+    if (recordedMethod === 'eft' || recordedMethod === 'cash') {
+      return { label: 'Paid', tone: 'positive', detail: recordedMethod === 'eft' ? 'EFT to organiser' : 'Cash to organiser', detailTone: 'amber' };
+    }
     if (!registrationCountsAsPaid(row, null, successPayments)) return { label: 'Pending', tone: 'warning', detail: 'Payment outstanding', detailTone: 'amber' };
     const payment = paymentFor(row);
     if (!payment && financeRestricted) return { label: 'Paid', tone: 'positive', detail: 'Payment source unavailable', detailTone: 'neutral' };
@@ -997,13 +1073,14 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
       if (!canAddEntry) return;
       setAction({ type: 'add' });
     } else {
-      const linked = registrations.find(row => String(row.id) === initialRegistrationId && String(row.event_id) === String(event.id));
+      const linked = registrations.find(row => String(row.id) === initialRegistrationId && String(row.event_id) === String(event.id)
+        && (!managingTournamentEntry || tournamentEntryDivision && registrationMatchesDivision(row, tournamentEntryDivision, divisions)));
       if (!linked) return;
       setTab('Registrations');
       setAction({ type: 'team', registration: linked, team: teamFor(linked) });
     }
     handledRegistrationLink.current = key;
-  }, [event.id, initialAction, initialRegistrationId, initialDivisionId, fromTournamentPlayers, canAddEntry, tournamentEntryOpen, canEditRegistrationSettings, registrations, teamFor, onOpenRegistrationSettings]);
+  }, [event.id, initialAction, initialRegistrationId, initialDivisionId, fromTournamentPlayers, managingTournamentEntry, tournamentEntryDivision, divisions, canAddEntry, tournamentEntryOpen, canEditRegistrationSettings, registrations, teamFor, onOpenRegistrationSettings]);
   const teams = [];
   const assignedTeamIds = new Set();
   activeRegistrations.forEach((row) => {
@@ -1029,6 +1106,8 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
     ? activeRegistrations.find(row => String(row.id) === String(action.registration.id)) : null;
   const teamSeeding = action?.type === 'team' ? nativeTeamSeeding(currentTeamRegistration ? teamFor(currentTeamRegistration) : null,
     resolveRegistrationDivision(currentTeamRegistration ?? action.registration, divisions), nativeSeedTargets, seedData) : null;
+  const modalAction = action?.type === 'team'
+    ? { ...action, team: action.team.map(member => ({ ...member, _paymentDisplay: paymentDisplayFor(member) })) } : action;
   const activityItems = activity.filter(row => String(row.event_id) === String(event.id));
   const canReadPrivateActivity = canManagePayments && scopeId === 'all';
   const drawForDivision = division => currentDrawForDivision(draws, division);
@@ -1078,7 +1157,7 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
         <EventTeamGroupStatus name={personName(member)} registration={member} checklist={teamGroupChecklist}
           canEdit={canUpdateTeamGroup} onRefresh={onRefresh} />
       </div>)}</div>
-      <span className="ap-stacked-status ap-team-payment-status">{team.map((member) => <span key={member.id}><Status tone={member._paymentDisplay.tone}>{member._paymentDisplay.label}</Status><small className={`ap-payment-source ap-payment-source--${member._paymentDisplay.detailTone || 'neutral'}`}>{member._paymentDisplay.detail}</small>{member._paymentNote && <button className="ap-note-trigger" title="View payment note" aria-label={`Payment note for ${personName(member)}`} onClick={() => setAction({ type: 'note', registration: member, note: member._paymentNote })}><Info size={16} aria-hidden="true" /></button>}{canManagePayments && member._canUnmark && member._paymentDisplay.label === 'Comped' && <button className="ap-comp-remove" onClick={() => setPaymentAction({ type: 'unmark', registration: member })}><RotateCcw size={12} aria-hidden="true" />Remove comp</button>}</span>)}</span><span className="ap-team-amounts">{team.map((member) => <b key={member.id}>{member._entryAmount == null ? 'Not available' : formatMoney(member._entryAmount)}</b>)}</span><span className="ap-stacked-status">{team.map((member) => { const eligibility = registrationEligibility(member); return <Status key={member.id} tone={eligibility.tone}>{eligibility.label}</Status>; })}</span><span className="ap-row-actions">{(canMovePlatformEntries || !canManagePayments && hostMoveOptions(team)) && <button onClick={() => openDivisionMove(team)}><Shuffle size={14} /> Move</button>}{canManagePayments && <button className="is-danger" onClick={() => setRemoveAction(team)}><Trash2 size={14} /> Remove</button>}</span></div>;
+      <span className="ap-stacked-status ap-team-payment-status">{team.map((member) => <span key={member.id}><Status tone={member._paymentDisplay.tone}>{member._paymentDisplay.label}</Status><small className={`ap-payment-source ap-payment-source--${member._paymentDisplay.detailTone || 'neutral'}`}>{member._paymentDisplay.detail}</small>{member._paymentNote && <button className="ap-note-trigger" title="View payment note" aria-label={`Payment note for ${personName(member)}`} onClick={() => setAction({ type: 'note', registration: member, note: member._paymentNote })}><Info size={16} aria-hidden="true" /></button>}{canManagePayments && member._canUnmark && member._paymentDisplay.label === 'Comped' && <button className="ap-comp-remove" onClick={() => setPaymentAction({ type: 'unmark', registration: member })}><RotateCcw size={12} aria-hidden="true" />Remove comp</button>}</span>)}</span><span className="ap-team-amounts">{team.map((member) => <b key={member.id}>{member._entryAmount == null ? 'Not available' : formatMoney(member._entryAmount)}</b>)}</span><span className="ap-stacked-status">{team.map((member) => { const eligibility = registrationEligibility(member); return <Status key={member.id} tone={eligibility.tone}>{eligibility.label}</Status>; })}</span><span className="ap-row-actions">{(canMovePlatformEntries || !canManagePayments && hostMoveOptions(team)) && <button onClick={() => openDivisionMove(team)}><Shuffle size={14} /> Move</button>}{canManagePayments && <button className="is-danger" onClick={() => setRemoveAction(team)}><Trash2 size={14} /> Remove</button>}{withdrawalDivisionFor(team) && <button type="button" className="is-danger" onClick={() => openHostWithdrawal(team)}><Trash2 size={14} aria-hidden="true" /> Withdraw</button>}</span></div>;
   }} /><p className="ap-table-foot">{nativeSeedTargets.size
     ? '4M-seeded divisions use the seed and team points from the published draw.'
     : 'Teams use the division’s selected ranking source. Missing category rankings count as zero.'} Click a team to inspect both players.</p></>;
@@ -1135,8 +1214,17 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
       </div>
     </> : <><span><b>{finance.totalEntries}</b> entries</span><span><b>{finance.paid4M + finance.paidManual}</b> paid</span>
       <span><b>{formatMoney(finance.netEntryIncome)}</b> net entry income</span><span><b>{formatMoney(outstanding)}</b> outstanding</span></>}
-  </div><div className="ap-record-tabs" role="tablist" aria-label="Event record sections">{tabs.map((item) => <button key={item} role="tab" aria-selected={tab === item} onClick={() => setTab(item)}>{item}{item === 'Teams' && <span>{teams.length}</span>}{item === 'Solo entries' && <span>{soloEntries.length}</span>}{item === 'Needs attention' && <span>{paymentIssues.length}</span>}</button>)}</div></section><AnimatePresence mode="wait" initial={false}><Motion.div key={tab} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .14 }}>{sections[tab]}</Motion.div></AnimatePresence><AnimatePresence>{action && action.type !== 'sync' && (!action.divisionId || canAddEntry && tournamentEntryOpen) && <EventDemoModal canExportFinance={canReadEventStatement} action={action} event={event} divisions={divisions} teamSeeding={teamSeeding} onClose={result => { setAction(null); if (result?.refresh) onRefresh?.(); }} onMove={canMovePlatformEntries || !canManagePayments && hostMoveOptions(action.team) ? openDivisionMove : undefined}
-    onMovePlayer={canMovePlayerFromPair ? (player, stayingPlayer) => openDivisionMove([player], stayingPlayer) : undefined} onRemove={canManagePayments ? team => { setAction(null); setRemoveAction(team); } : undefined} onMerge={operationAccess && action?.registration && eligibleRegistrationTeamPartners(action.registration, activeRegistrations, divisions).length ? row => { setAction(null); setTeamOperation({ action: 'merge', registration: row }); } : undefined} onSplit={operationAccess && action?.registration && findRegistrationTeammate(action.registration, activeRegistrations, divisions) ? row => { setAction(null); setTeamOperation({ action: 'split', registration: row }); } : undefined} onPair={canManagePayments && action?.registration && isAvailableSolo(action.registration, activeRegistrations) ? row => { setAction(null); setPairTarget(row); } : undefined} onEditDetails={canManagePayments || canEditOrganisationEvent ? () => openEventDetails('Details') : undefined} onCancelScope={openCancellation} leagueCancellation={leagueCancellation} onReturnToTournamentPlayers={action.divisionId ? returnToTournamentPlayers : undefined} onSaveEntry={canAddEntry ? draft => saveEventEntry(event, draft, { client, session, scopeId }) : undefined} onReplace={canAddEntry ? (team, registration) => { setAction(null); setReplacement({ team, registration }); } : undefined} onMessages={onOpenMessages} onHelp={onOpenHelp} onRehearsal={openRehearsal} onOpenDraw={openDivisionDraw} onExport={exportEvent} onPaymentAction={canManagePayments ? (member, type) => { setAction(null); setPaymentAction({ registration: member, type }); } : null} />}</AnimatePresence>{canAddEntry && replacement && <EventReplacementDialog client={client} session={session} scopeId={scopeId} event={event} team={replacement.team} initialRegistrationId={replacement.registration.id} onClose={result => { setReplacement(null); if (result?.refresh) onRefresh?.(); }} />}{rehearsing && <EventRehearsal client={client} session={session} event={event} onClose={() => setRehearsing(false)} />}{canOperateNativeDraw && drawOperations && <NativeDrawOperationsDialog client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} onClose={result => { setDrawOperations(false); if (result?.refresh) onRefresh?.(); }} />}{canAddEntry && groupDraw && <EventGroupDrawDialog client={client} session={session} scopeId={scopeId} event={event} division={groupDraw.division} draw={groupDraw.draw} onClose={result => { setGroupDraw(null); if (result?.refresh) onRefresh?.(); }} />}{canManagePayments && paymentAction && <EventPaymentDialog key={String(paymentAction.registration.id) + paymentAction.type} action={paymentAction} client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} onClose={result => { setPaymentAction(null); if (result?.refresh) onRefresh?.(); }}/>}{canMovePlatformEntries && moveAction?.context === moveContext && !moveAction.options && <EventMoveDialog client={client} session={session} scopeId={scopeId} event={event} team={moveAction.team} stayingPlayer={moveAction.stayingPlayer} divisions={divisions} onClose={closeDivisionMove} />}{moveAction?.options && canMoveHostEntries && moveAction.context === moveContext && <HostDivisionMoveDialog client={client} session={session} scopeId={scopeId} event={event} team={moveAction.team} {...moveAction.options} onClose={closeDivisionMove} />}{canManagePayments && removeAction && <EventRemovalDialog event={event} team={removeAction} onClose={result => { setRemoveAction(null); if (result?.refresh) onRefresh?.(); }} />}{canSyncRankedin && action?.type === "sync" && <EventRankedinDialog event={event} onClose={result => { setAction(null); if (result?.refresh) onRefresh?.(); }} />}{operationAccess && teamOperation && <EventTeamManagementDialog client={client} session={session} scopeId={scopeId} event={event} registration={teamOperation.registration} action={teamOperation.action} registrations={activeRegistrations} divisions={divisions} onClose={result => { setTeamOperation(null); if (result?.refresh) onRefresh?.(); }} />}{canManagePayments && pairTarget && <EventPairDialog directoryOnly event={event} solo={pairTarget} registrations={activeRegistrations} onClose={result => { setPairTarget(null); if (result?.refresh) onRefresh?.(); }} />}{cancellationGrant && cancelScope?.grant === cancellationGrant && <EventCancellationDialog client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} scope={cancelScope.scope} canReadRefundLedger={canManagePayments} onClose={closeCancellation} />}{showLeagueCancellationReview && <NativeLeagueCancellationDialog client={client} event={event} session={session} scopeId={scopeId} expected={leagueCancellationReview.expected} saved={Boolean(leagueCancellationReview.receipt)} onClose={closeCancellation} />}
+  </div><div className="ap-record-tabs" role="tablist" aria-label="Event record sections">{tabs.map((item) => <button key={item} role="tab" aria-selected={tab === item} onClick={() => setTab(item)}>{item}{item === 'Teams' && <span>{teams.length}</span>}{item === 'Solo entries' && <span>{soloEntries.length}</span>}{item === 'Needs attention' && <span>{paymentIssues.length}</span>}</button>)}</div></section><AnimatePresence mode="wait" initial={false}><Motion.div key={tab} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .14 }}>{sections[tab]}</Motion.div></AnimatePresence><AnimatePresence>{action && action.type !== 'sync' && (!action.divisionId || canAddEntry && tournamentEntryOpen) && <EventDemoModal canExportFinance={canReadEventStatement} action={modalAction} event={event} divisions={divisions} teamSeeding={teamSeeding} onClose={result => { setAction(null); if (result?.refresh) onRefresh?.(); }} onMove={canMovePlatformEntries || !canManagePayments && hostMoveOptions(action.team) ? openDivisionMove : undefined}
+    onMovePlayer={canMovePlayerFromPair ? (player, stayingPlayer) => openDivisionMove([player], stayingPlayer) : undefined} onRemove={canManagePayments ? team => { setAction(null); setRemoveAction(team); } : withdrawalDivisionFor(action.team) ? openHostWithdrawal : undefined}
+    removeLabel={canManagePayments ? undefined : action.team?.length === 2 ? 'Withdraw team' : 'Withdraw player'}
+    canRecordHostPayment={canHostRecordPayment ? paymentDivisionFor : undefined} onRecordHostPayment={openHostPayment} onMerge={operationAccess && action?.registration && eligibleRegistrationTeamPartners(action.registration, activeRegistrations, divisions).length ? row => { setAction(null); setTeamOperation({ action: 'merge', registration: row }); } : undefined} onSplit={operationAccess && action?.registration && findRegistrationTeammate(action.registration, activeRegistrations, divisions) ? row => { setAction(null); setTeamOperation({ action: 'split', registration: row }); } : undefined} onPair={canManagePayments && action?.registration && isAvailableSolo(action.registration, activeRegistrations) ? row => { setAction(null); setPairTarget(row); } : undefined} onEditDetails={canManagePayments || canEditOrganisationEvent ? () => openEventDetails('Details') : undefined} onCancelScope={openCancellation} leagueCancellation={leagueCancellation} onReturnToTournamentPlayers={action.divisionId ? returnToTournamentPlayers : undefined} onSaveEntry={canAddEntry ? draft => saveEventEntry(event, draft, { client, session, scopeId }) : undefined} onReplace={canAddEntry ? (team, registration) => { setAction(null); setReplacement({ team, registration }); } : undefined} onMessages={onOpenMessages} onHelp={onOpenHelp} onRehearsal={openRehearsal} onOpenDraw={openDivisionDraw} onExport={exportEvent} onPaymentAction={canManagePayments ? (member, type) => { setAction(null); setPaymentAction({ registration: member, type }); } : null} />}</AnimatePresence>{canAddEntry && replacement && <EventReplacementDialog client={client} session={session} scopeId={scopeId} event={event} team={replacement.team} initialRegistrationId={replacement.registration.id} onClose={result => { setReplacement(null); if (result?.refresh) onRefresh?.(); }} />}{rehearsing && <EventRehearsal client={client} session={session} event={event} onClose={() => setRehearsing(false)} />}{canOperateNativeDraw && drawOperations && <NativeDrawOperationsDialog client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} onClose={result => { setDrawOperations(false); if (result?.refresh) onRefresh?.(); }} />}{canAddEntry && groupDraw && <EventGroupDrawDialog client={client} session={session} scopeId={scopeId} event={event} division={groupDraw.division} draw={groupDraw.draw} onClose={result => { setGroupDraw(null); if (result?.refresh) onRefresh?.(); }} />}{canManagePayments && paymentAction && <EventPaymentDialog key={String(paymentAction.registration.id) + paymentAction.type} action={paymentAction} client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} onClose={result => { setPaymentAction(null); if (result?.refresh) onRefresh?.(); }}/>}
+  {canHostRecordPayment && hostPaymentAction?.context === hostEntryContext && <HostEntryPaymentDialog
+    key={hostPaymentAction.registration.id} action={hostPaymentAction} client={client} session={session} scopeId={scopeId}
+    event={event} division={hostPaymentAction.division} onClose={result => { setHostPaymentAction(null); if (result?.refresh) onRefresh?.(); }} />}
+  {canHostWithdrawEntry && hostWithdrawalAction?.context === hostEntryContext && <HostEntryWithdrawalDialog
+    client={client} session={session} scopeId={scopeId} event={event} team={hostWithdrawalAction.team}
+    onClose={result => { setHostWithdrawalAction(null); if (result?.refresh) onRefresh?.(); }} />}
+  {canMovePlatformEntries && moveAction?.context === moveContext && !moveAction.options && <EventMoveDialog client={client} session={session} scopeId={scopeId} event={event} team={moveAction.team} stayingPlayer={moveAction.stayingPlayer} divisions={divisions} onClose={closeDivisionMove} />}{moveAction?.options && canMoveHostEntries && moveAction.context === moveContext && <HostDivisionMoveDialog client={client} session={session} scopeId={scopeId} event={event} team={moveAction.team} {...moveAction.options} onClose={closeDivisionMove} />}{canManagePayments && removeAction && <EventRemovalDialog event={event} team={removeAction} onClose={result => { setRemoveAction(null); if (result?.refresh) onRefresh?.(); }} />}{canSyncRankedin && action?.type === "sync" && <EventRankedinDialog event={event} onClose={result => { setAction(null); if (result?.refresh) onRefresh?.(); }} />}{operationAccess && teamOperation && <EventTeamManagementDialog client={client} session={session} scopeId={scopeId} event={event} registration={teamOperation.registration} action={teamOperation.action} registrations={activeRegistrations} divisions={divisions} onClose={result => { setTeamOperation(null); if (result?.refresh) onRefresh?.(); }} />}{canManagePayments && pairTarget && <EventPairDialog directoryOnly event={event} solo={pairTarget} registrations={activeRegistrations} onClose={result => { setPairTarget(null); if (result?.refresh) onRefresh?.(); }} />}{cancellationGrant && cancelScope?.grant === cancellationGrant && <EventCancellationDialog client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} scope={cancelScope.scope} canReadRefundLedger={canManagePayments} onClose={closeCancellation} />}{showLeagueCancellationReview && <NativeLeagueCancellationDialog client={client} event={event} session={session} scopeId={scopeId} expected={leagueCancellationReview.expected} saved={Boolean(leagueCancellationReview.receipt)} onClose={closeCancellation} />}
     {detailsSection && (canManagePayments
       ? <EventDetailsDialog client={client} session={session} scopeId={scopeId} event={event} initialSection={detailsSection} onClose={closeEventDetails} />
       : canEditOrganisationEvent && <Suspense fallback={<RecordLoading label="Opening event settings…"/>}>

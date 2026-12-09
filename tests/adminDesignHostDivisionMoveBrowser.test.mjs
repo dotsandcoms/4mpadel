@@ -12,10 +12,13 @@ const player = uuid(11), partner = uuid(12), solo = uuid(13), reserved = uuid(14
 const token = 'c'.repeat(64);
 const availabilityAction = 'host_division_moves_available';
 const reviewAction = 'review_host_division_move', confirmAction = 'confirm_host_division_move';
+const reviewPayment = 'review_host_manual_payment', confirmPayment = 'record_host_manual_payment';
+const paymentDialog = 'dialog[open].ap-payment-dialog';
 const url = 'http://host-division-move.fixture.invalid/';
 const dialog = 'dialog[open].ap-host-division-move';
 const fixture = `
   import { createRoot } from 'react-dom/client';
+  import { useState } from 'react';
   import { MemoryRouter } from 'react-router-dom';
   import { LiveEventCommandCentre } from './src/pages/AdminPreview.jsx';
 
@@ -45,7 +48,7 @@ const fixture = `
     const promise = Promise.resolve(value);
     return Object.assign(promise, { abortSignal: () => promise });
   };
-  let reviewed, moved = false;
+  let reviewed, moved = false, paymentSaved = null;
   const client = {
     auth: { getUser: async () => ({ data: { user: window.revoke ? { ...user, id: 'changed-user' } : user } }) },
     from(table) {
@@ -62,6 +65,31 @@ const fixture = `
       window.calls.push([name, args]);
       if (name === 'can_manage_event' || name === 'account_is_active') return read({ data: true });
       if (name === 'admin_organisation_host_builder') return read({ data: { organisation: { id: org, status: 'approved' }, event_id: 742, platform: false } });
+      if (name === 'host_registration_withdrawal_available') {
+        return read({ data: ['withdrawal-available', 'payment-published'].includes(mode) });
+      }
+      if (name === 'host_recorded_manual_entry_payment_statuses') {
+        return read({ data: paymentSaved ? [paymentSaved] : [] });
+      }
+      if (name === 'host_manual_payments_available') {
+        if (args.p_event !== '742' || args.p_organisation !== org || Object.keys(args).length !== 2) throw Error('Wrong payment capability scope');
+        return read({ data: mode.startsWith('payment-') && mode !== 'payment-denied' });
+      }
+      if (name === '${reviewPayment}' || name === '${confirmPayment}') {
+        if (args.p_event !== '742' || args.p_organisation !== org || args.p_registration !== '${solo}') throw Error('Wrong payment entry');
+        const receipt = { eventId: '742', organisationId: org, registrationId: '${solo}', playerName: 'Solo Entrant',
+          divisionId: '${source}', division: 'Open', method: args.p_method,
+          amountCents: args.p_method === 'comp' ? 0 : 40000, reviewToken: '${token}' };
+        if (name === '${reviewPayment}') return read({ data: { ...receipt, divisionId: window.wrongDivision ? '${closed}' : '${source}' } });
+        if (args.p_review_token !== '${token}' || !args.p_note.trim()) throw Error('Payment was not reviewed');
+        if (window.paymentStale) return read({ error: { code: '40001' } });
+        if (!paymentSaved) {
+          paymentSaved = { registrationId: args.p_registration, method: args.p_method };
+          window.commits++;
+          if (window.ambiguous) return read({ error: { message: 'Connection lost', code: '' }, status: 0 });
+        }
+        return read({ data: { ...receipt, recorded: true } });
+      }
       if (name === '${availabilityAction}') {
         if (args.p_event !== '742' || args.p_organisation !== org || Object.keys(args).length !== 2) throw Error('Wrong capability scope');
         return read({ data: !['staff', 'foreign-host', 'league', 'no-capability'].includes(mode) });
@@ -105,13 +133,26 @@ const fixture = `
       return { data: { eventId: '742', organisationId: org, ...counts } };
     } },
   };
-  createRoot(document.getElementById('root')).render(<MemoryRouter><main className="ap-root"><div className="ap-app"><div className="ap-main">
+  function Fixture() {
+    const [currentEntries, setCurrentEntries] = useState(registrations);
+    function refresh() {
+      window.refreshed++;
+      if (paymentSaved) setCurrentEntries(registrations.map(entry => entry.id === paymentSaved.registrationId
+        ? { ...entry, payment_status: 'paid' } : entry));
+    }
+    return <MemoryRouter><main className="ap-root"><div className="ap-app"><div className="ap-main">
     <LiveEventCommandCentre client={client} event={event} session={{ user }} scopeId={scopeId} financeRestricted
-      registrations={registrations} divisions={divisions} payments={[]} activity={[]} go={() => {}}
-      draws={mode === 'published' ? [{ id: '${uuid(20)}', event_id: event.id, division_id: '${source}', status: 'published' }] : []}
-      canCancelHostEvent={mode !== 'staff'} onRefresh={() => window.refreshed++}
-      initialRegistrationId={mode === 'drawer' ? '${solo}' : null} />
-  </div></div></main></MemoryRouter>);
+      registrations={currentEntries} divisions={divisions} payments={[]} activity={[]} go={() => {}}
+      draws={['published', 'payment-published'].includes(mode) ? [{ id: '${uuid(20)}', event_id: event.id, division_id: '${source}', status: 'published' }] : []}
+      canCancelHostEvent={mode !== 'staff'} onRefresh={refresh}
+      canOperateHostDraw canEditHostEvent onOpenTournament={(division, workspace) => { window.returnedTo = [division.id, workspace]; }}
+      initialTab={mode.startsWith('payment-') ? 'registrations' : null}
+      initialAction={mode.startsWith('payment-') ? 'manage-tournament-entry' : null}
+      initialDivisionId={mode.startsWith('payment-') ? (mode === 'payment-wrong-route' ? '${target}' : '${source}') : null}
+      initialRegistrationId={mode.startsWith('payment-') || mode === 'drawer' ? '${solo}' : null} />
+  </div></div></main></MemoryRouter>;
+  }
+  createRoot(document.getElementById('root')).render(<Fixture />);
 `;
 
 const waitText = (page, selector, text) => page.waitForFunction((selector, text) =>
@@ -150,7 +191,7 @@ test('reviewed host division moves use exact entries without Finance access', as
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => errors.push(error.message));
     try {
-      await page.setViewport({ width: mode === 'host' ? 390 : 1080, height: 830 });
+      await page.setViewport({ width: mode === 'host' || mode === 'payment-published' ? 390 : 1080, height: 830 });
       await page.setRequestInterception(true);
       page.on('request', request => request.url() === url
         ? request.respond({ contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div>' })
@@ -187,6 +228,89 @@ test('reviewed host division moves use exact entries without Finance access', as
     await waitText(page, dialog, 'Player Alpha');
     await waitText(page, dialog, 'Player Bravo');
   };
+
+  const openPayment = async (page, label = 'Record payment', note = 'Desk receipt no. 22') => {
+    await click(page, '.ap-team-modal button', label);
+    await page.type(paymentDialog + ' textarea', note);
+  };
+  await t.test('an organiser records cash from Tournament Players after the draw is published', () => withPage('payment-published', async page => {
+    await waitText(page, '.ap-team-modal', 'Solo Entrant');
+    assert.equal(await page.$$eval('.ap-team-modal button', buttons => buttons.some(button => button.textContent.includes('Withdraw'))), false);
+    await openPayment(page);
+    await page.select(paymentDialog + ' select', 'cash');
+    assert.deepEqual(await calls(page, confirmPayment), []);
+    await click(page, paymentDialog + ' button', 'Review');
+    await waitText(page, paymentDialog, 'Cash ·');
+    await waitText(page, paymentDialog, '400,00');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Review payment record');
+    const args = { p_event: '742', p_organisation: organisation, p_registration: solo, p_method: 'cash' };
+    assert.deepEqual(await calls(page, reviewPayment), [args]);
+    await click(page, paymentDialog + ' button', 'Confirm payment');
+    await waitText(page, paymentDialog, 'The entry is marked as paid to the organiser.');
+    assert.deepEqual(await calls(page, confirmPayment), [{ ...args, p_review_token: token, p_note: 'Desk receipt no. 22' }]);
+    await click(page, paymentDialog + ' button', 'Done');
+    assert.equal(await page.evaluate(() => window.refreshed), 1);
+    await waitText(page, '.ap-registration-demo-row', 'Cash to organiser');
+    await click(page, '.ap-tab-heading button', 'Back to tournament players');
+    assert.deepEqual(await page.evaluate(() => window.returnedTo), [source, 'players']);
+  }));
+
+  await t.test('the organiser can open a whole-team withdrawal before publication', () => withPage('withdrawal-available', async page => {
+    await click(page, '[role=tab]', 'Teams');
+    await click(page, '.ap-team-division summary', 'Open');
+    const open = await page.waitForFunction(() => [...document.querySelectorAll('.ap-team-row')]
+      .find(row => row.textContent.includes('Player Alpha') && row.textContent.includes('Player Bravo'))
+      ?.querySelector('.ap-row-actions .is-danger'), { polling: 50 });
+    await open.asElement().click();
+    await waitText(page, paymentDialog, 'Withdraw');
+    await waitText(page, paymentDialog, 'Player Alpha');
+    await waitText(page, paymentDialog, 'Player Bravo');
+    assert.deepEqual(await calls(page, 'review_host_registration_withdrawal'), []);
+  }));
+
+  await t.test('complimentary confirmation safely retries the original reviewed R0 request', () => withPage('payment-linked', async page => {
+    await openPayment(page, 'Complimentary entry', 'Sponsor guest');
+    assert.equal(await page.$(paymentDialog + ' select'), null);
+    await click(page, paymentDialog + ' button', 'Review');
+    await waitText(page, paymentDialog, '0,00');
+    await page.evaluate(() => { window.ambiguous = true; });
+    await click(page, paymentDialog + ' button', 'Confirm complimentary entry');
+    await waitText(page, paymentDialog + ' [role=alert]', 'could not verify whether');
+    await click(page, paymentDialog + ' button', 'Check and retry');
+    await waitText(page, paymentDialog, 'entry is now complimentary');
+    const attempts = await calls(page, confirmPayment);
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[0], attempts[1]);
+    assert.equal(attempts[0].p_method, 'comp');
+    assert.equal(await page.evaluate(() => window.commits), 1);
+    await click(page, paymentDialog + ' button', 'Done');
+    await waitText(page, '.ap-registration-demo-row', 'Comped');
+  }));
+
+  await t.test('foreign division, stale fee and lost authority never leave a payment falsely confirmed', async () => {
+    for (const failure of ['wrongDivision', 'paymentStale', 'revoke']) await withPage('payment-linked', async page => {
+      await openPayment(page);
+      if (failure === 'wrongDivision') await page.evaluate(() => { window.wrongDivision = true; });
+      await click(page, paymentDialog + ' button', 'Review');
+      if (failure === 'wrongDivision') await waitText(page, paymentDialog + ' [role=alert]', 'could not verify the selected player');
+      else {
+        await waitText(page, paymentDialog, 'Review payment record');
+        await page.evaluate(failure => { window[failure] = true; }, failure);
+        await click(page, paymentDialog + ' button', 'Confirm payment');
+        await waitText(page, paymentDialog + ' [role=alert]', failure === 'revoke' ? 'signed-in account changed' : 'entry or fee changed');
+      }
+      assert.equal(await page.evaluate(() => window.commits), 0);
+      assert.equal((await calls(page, confirmPayment)).length, Number(failure === 'paymentStale'));
+    });
+    await withPage('payment-denied', async page => {
+      await waitText(page, '.ap-team-modal', 'Solo Entrant');
+      assert.equal(await page.$$eval('.ap-team-modal button', buttons => buttons.some(button => button.textContent === 'Record payment')), false);
+    });
+    await withPage('payment-wrong-route', async page => {
+      await waitText(page, '.ap-tab-heading', 'Registrations');
+      assert.equal(await page.$('.ap-team-modal'), null);
+    });
+  });
 
   await t.test('reviewed whole-team fee changes survive an email retry without repeating the committed move', () => withPage('host', async page => {
     await pairMove(page);

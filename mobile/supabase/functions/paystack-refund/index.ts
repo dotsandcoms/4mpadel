@@ -48,6 +48,7 @@ type Action =
     | 'withdraw_all'
     | 'remove_partner'
     | 'admin_remove'
+    | 'host_remove_reviewed'
     | 'cancel_event'
     | 'cancel_division'
     | 'switch_division'
@@ -56,7 +57,7 @@ type Action =
     | 'reconcile_retry';
 
 const supportedActions = new Set<Action>([
-    'withdraw', 'withdraw_all', 'remove_partner', 'admin_remove', 'cancel_event',
+    'withdraw', 'withdraw_all', 'remove_partner', 'admin_remove', 'host_remove_reviewed', 'cancel_event',
     'cancel_division', 'switch_division', 'retry_failed', 'reviewed_retry_failed', 'reconcile_retry',
 ]);
 
@@ -68,6 +69,8 @@ type RefundReason =
     | 'admin_cash_refund'
     | 'event_cancelled'
     | 'division_cancelled';
+
+type HostWithdrawal = { operationId: string; mode: 'refund' | 'cash_refund'; isTest: boolean; items: ReturnType<typeof resolveRefundableItems> };
 
 async function sendEmailViaEdge(payload: {
     to: string;
@@ -124,6 +127,7 @@ async function paystackRefund(
 async function inspectPaystackTransaction(
     reference: string,
     secrets: string[],
+    reviewed?: { domain: 'test' | 'live'; minimumCents: number },
 ): Promise<{ found: boolean; status: string; amountCents: number | null; refundable: boolean }> {
     let lastStatus = 'unknown';
     for (const secret of secrets) {
@@ -134,6 +138,9 @@ async function inspectPaystackTransaction(
             );
             const body = await res.json();
             if (body?.data?.reference || body?.data?.id != null) {
+                if (reviewed && (!res.ok || body.data.reference !== reference || body.data.domain !== reviewed.domain
+                    || body.data.currency !== 'ZAR' || !Number.isSafeInteger(body.data.amount)
+                    || body.data.amount < reviewed.minimumCents)) continue;
                 const status = String(body.data.status || '').toLowerCase();
                 return {
                     found: true,
@@ -167,11 +174,12 @@ async function inspectPaystackTransaction(
  */
 async function resolvePaystackRefundTarget(
     supabaseAdmin: SupabaseClient,
-    item: { payment_id: string; reference: string; refund_amount_rands: number; cover_type: string },
+    item: { payment_id: string; reference: string; refund_amount_rands: number; cover_type: string; already_refunded_rands?: number },
     reg: RegistrationRow,
     ctx: {
         payments: PaymentRow[];
         paymentById: Map<string, PaymentRow>;
+        hostWithdrawal?: HostWithdrawal;
     },
 ): Promise<{
     ok: boolean;
@@ -194,7 +202,11 @@ async function resolvePaystackRefundTarget(
         return { ok: false, payment_id: item.payment_id, reference: gatewayRef, message: configError || 'Paystack not configured' };
     }
 
-    const primary = await inspectPaystackTransaction(gatewayRef, secrets);
+    const strictHost = ctx.hostWithdrawal;
+    const domain = strictHost?.isTest ? 'test' : 'live';
+    const primary = await inspectPaystackTransaction(gatewayRef,
+        strictHost ? secrets.filter(secret => secret.startsWith(`sk_${domain}_`)) : secrets,
+        strictHost && { domain, minimumCents: toPaystackCents(item.refund_amount_rands + (item.already_refunded_rands || 0)) });
     if (primary.refundable) {
         return {
             ok: true,
@@ -207,7 +219,7 @@ async function resolvePaystackRefundTarget(
         };
     }
 
-    if (requiresOrganisationPaystack(payment.metadata)) {
+    if (strictHost || requiresOrganisationPaystack(payment.metadata)) {
         return { ok: false, payment_id: item.payment_id, reference: gatewayRef,
             message: 'The original subaccount payment needs Paystack review.' };
     }
@@ -331,25 +343,34 @@ async function processRegistration(
         isAdmin: boolean;
         refundLicense: boolean;
         noRefund: boolean;
+        hostWithdrawal?: HostWithdrawal;
     },
 ): Promise<RefundSummaryItem> {
-    const items = ctx.noRefund
+    const items = ctx.hostWithdrawal?.items ?? (ctx.noRefund
         ? []
         : resolveRefundableItems(reg, ctx.payments, ctx.existingRefunds, {
             refundLicense: ctx.refundLicense,
-        });
+        }));
 
     let refundedTotal = 0;
     let anyPaystack = false;
-    const missingPaidEntry = ctx.reason === 'division_cancelled' && reg.payment_status === 'paid' && !items.some((item) => item.cover_type === 'entry');
+    const missingPaidEntry = (ctx.reason === 'division_cancelled' || ctx.hostWithdrawal) && reg.payment_status === 'paid'
+        && !items.some((item) => item.cover_type === 'entry');
     let aggregateStatus = missingPaidEntry ? 'needs_attention' : (items.length === 0 ? 'no_refund' : 'processing');
     const refundedReferences: string[] = [];
+    const hostAudit = ctx.hostWithdrawal && { host_withdrawal_operation_id: ctx.hostWithdrawal.operationId };
 
     for (const item of items) {
         let payment = ctx.paymentById.get(item.payment_id);
         const method = String((payment as unknown as Record<string, unknown>)?.payment_method || 'paystack');
         const isCash = method === 'cash' || method === 'manual';
-        const useCash = !requiresOrganisationPaystack(payment?.metadata) && (ctx.skipPaystack || isCash);
+        const splitPayment = requiresOrganisationPaystack(payment?.metadata);
+        if (ctx.hostWithdrawal && (!payment || (ctx.hostWithdrawal.mode === 'refund' ? payment.payment_method !== 'paystack'
+            : splitPayment || !['cash', 'manual', 'eft', 'external'].includes(payment.payment_method || '')))) {
+            aggregateStatus = 'needs_attention';
+            continue;
+        }
+        const useCash = ctx.hostWithdrawal ? ctx.hostWithdrawal.mode === 'cash_refund' : !splitPayment && (ctx.skipPaystack || isCash);
         if (ctx.reason === 'division_cancelled' && useCash) {
             aggregateStatus = 'needs_attention';
             continue;
@@ -363,6 +384,7 @@ async function processRegistration(
             const target = await resolvePaystackRefundTarget(supabaseAdmin, item, reg, {
                 payments: ctx.payments,
                 paymentById: ctx.paymentById,
+                hostWithdrawal: ctx.hostWithdrawal,
             });
             if (!target.ok) {
                 const { data: failedRow } = await supabaseAdmin
@@ -380,13 +402,14 @@ async function processRegistration(
                             cover_type: item.cover_type,
                             is_test: item.is_test,
                             method,
+                            ...hostAudit,
                             paystack_error: target.message,
                             verify_failed: true,
                         },
                     }])
                     .select('id')
                     .maybeSingle();
-                console.error('Refund blocked — Paystack verify failed:', item.reference, target.message, failedRow?.id);
+                if (!ctx.hostWithdrawal) console.error('Refund blocked — Paystack verify failed:', item.reference, target.message, failedRow?.id);
                 aggregateStatus = 'needs_attention';
                 continue;
             }
@@ -412,7 +435,7 @@ async function processRegistration(
             status: useCash ? 'processed' : 'pending',
             reason: useCash && ctx.reason === 'admin_removal' ? 'admin_cash_refund' : ctx.reason,
             initiated_by: ctx.initiatedBy,
-            metadata: { cover_type: item.cover_type, is_test: item.is_test, method, ...verifyMeta },
+            metadata: { cover_type: item.cover_type, is_test: item.is_test, method, ...verifyMeta, ...hostAudit },
             processed_at: useCash ? new Date().toISOString() : null,
         };
         const { data: refundRow, error: insErr } = await supabaseAdmin
@@ -420,7 +443,7 @@ async function processRegistration(
             .insert([insertRow])
             .select('id')
             .maybeSingle();
-        if (insErr) {
+        if (insErr || (ctx.hostWithdrawal && !refundRow?.id)) {
             console.error('payment_refunds insert failed:', insErr);
             aggregateStatus = 'needs_attention';
             continue;
@@ -436,16 +459,20 @@ async function processRegistration(
         }
 
         // 2. Call Paystack against the verified gateway reference (never LIC-*).
-        const secret = getPaystackSecretForPayment((payment ?? {}) as Record<string, unknown>);
+        const secret = ctx.hostWithdrawal
+            ? resolvePaystackVerifySecrets((payment ?? {}) as Record<string, unknown>).secrets
+                .find(key => key.startsWith(ctx.hostWithdrawal?.isTest ? 'sk_test_' : 'sk_live_')) || ''
+            : getPaystackSecretForPayment((payment ?? {}) as Record<string, unknown>);
         const subaccount = requiresOrganisationPaystack(payment?.metadata);
         const amountCents = toPaystackCents(item.refund_amount_rands);
+        if (ctx.hostWithdrawal && !secret) throw new Error('The refund account changed');
         const result = subaccount
             ? await refundOrganisationPayment(secret, refundReference, amountCents, supabaseAdmin, refundRow?.id)
             : await paystackRefund(secret, refundReference, amountCents);
 
         const update: Record<string, unknown> = {
             paystack_refund_id: result.refundId,
-            status: subaccount ? result.status : result.ok ? 'processing' : 'failed',
+            status: subaccount ? result.status : result.ok ? 'processing' : ctx.hostWithdrawal ? 'needs_attention' : 'failed',
             metadata: {
                 cover_type: item.cover_type,
                 is_test: item.is_test,
@@ -453,11 +480,13 @@ async function processRegistration(
                 ledger_reference: payment?.reference || item.reference,
                 ...('fundedBy' in result && result.fundedBy ? { refund_funded_by: result.fundedBy } : {}),
                 ...verifyMeta,
+                ...hostAudit,
                 ...(result.ok ? {} : { paystack_error: result.message }),
             },
         };
         const saveRefund = supabaseAdmin.from('payment_refunds').update(update).eq('id', refundRow?.id);
-        await (subaccount ? saveRefund.neq('status', 'processed') : saveRefund);
+        const { error: persistError } = await (subaccount || ctx.hostWithdrawal ? saveRefund.neq('status', 'processed') : saveRefund);
+        if (ctx.hostWithdrawal && persistError) throw persistError;
 
         if (result.ok) {
             anyPaystack = true;
@@ -467,7 +496,7 @@ async function processRegistration(
                 await cancelEventTempLicense(supabaseAdmin, reg.email, ctx.eventId);
             }
         } else {
-            console.error('Paystack refund failed:', refundReference, result.message);
+            if (!ctx.hostWithdrawal) console.error('Paystack refund failed:', refundReference, result.message);
             aggregateStatus = 'needs_attention';
         }
     }
@@ -476,12 +505,20 @@ async function processRegistration(
     //    For cash refunds the money is settled, so mark refunded now. For
     //    Paystack the webhook flips payment_status='refunded' on refund.processed;
     //    here we only record refund_amount and withdraw the row.
-    const markRefundedNow = ctx.skipPaystack && refundedTotal > 0 && !anyPaystack;
-    await applyRegistrationWithdrawal(supabaseAdmin, reg, {
-        markRefunded: markRefundedNow,
-        refundAmountRands: refundedTotal > 0 ? refundedTotal : undefined,
-        unlinkPartners: true,
-    });
+    const markRefundedNow = ctx.skipPaystack && refundedTotal > 0 && !anyPaystack
+        && (!ctx.hostWithdrawal || aggregateStatus !== 'needs_attention');
+    if (!ctx.hostWithdrawal) {
+        await applyRegistrationWithdrawal(supabaseAdmin, reg, {
+            markRefunded: markRefundedNow,
+            refundAmountRands: refundedTotal > 0 ? refundedTotal : undefined,
+            unlinkPartners: true,
+        });
+    } else if (markRefundedNow) {
+        const { error } = await supabaseAdmin.from('event_registrations')
+            .update({ payment_status: 'refunded', refunded_at: new Date().toISOString(), refund_amount: refundedTotal })
+            .eq('id', reg.id).eq('event_id', ctx.eventId).eq('status', 'withdrawn');
+        if (error) throw error;
+    }
 
     if (refundedTotal > 0 && !markRefundedNow) {
         // Record the refund amount even though payment_status finalizes via webhook.
@@ -828,6 +865,143 @@ async function handleSwitchDivision(
     });
 }
 
+type WithdrawalReply = (status: number, body: unknown) => Response;
+
+function exactHostRefundItems(reg: RegistrationRow, payments: PaymentRow[], existing: RefundRow[], mode: HostWithdrawal['mode']) {
+    const exactManualReceipt = (data: Record<string, unknown>) => ['manual_event_admin', 'admin_add_player'].includes(String(data.source))
+        && data.registration_id === reg.id && data.division === reg.division
+        && (data.division_id == null || data.division_id === reg.division_id)
+        && normEmail(data.email) === normEmail(reg.email);
+    const candidates = payments.filter(payment => {
+        if (payment.payment_type !== 'event_entry_fee' || payment.status !== 'success') return false;
+        const data = parseMeta(payment.metadata);
+        if (data.source === 'native_entry_balance') return false;
+        return paymentCoversRefundEntry(payment, reg) || exactManualReceipt(data);
+    });
+    const items = resolveRefundableItems(reg, payments, existing, { refundLicense: false });
+    if (candidates.length > 1 || items.length > 1) return null;
+    const [original] = candidates;
+    if (!original) return items.length || reg.payment_status === 'paid' ? null : [];
+    const metadata = parseMeta(original.metadata);
+    const total = Number(original.amount);
+    if (!Number.isFinite(total) || total < 0) return null;
+    if (total === 0 && (metadata.comp_entry === true || metadata.free_entry === true)) return [];
+    const [item] = items;
+    if (mode === 'cash_refund') {
+        if (!['cash', 'manual', 'eft', 'external'].includes(original.payment_method || '') || requiresOrganisationPaystack(original.metadata)) return null;
+        if (item?.payment_id === original.id) return [item];
+        if (items.length || !exactManualReceipt(metadata) || total <= 0
+            || existing.some(refund => refund.payment_id === original.id)) return null;
+        return [{ payment_id: original.id, reference: original.reference, refund_amount_rands: roundRands(total),
+            cover_type: 'entry', already_refunded_rands: 0, is_test: original.is_test === true }];
+    }
+    // A multi-cover checkout can produce indistinguishable provider refund
+    // callbacks. Route that payment to Finance rather than choosing a payer,
+    // allocation or callback row heuristically.
+    if (!item || item.payment_id !== original.id || original.payment_method !== 'paystack'
+        || !Array.isArray(metadata.covers) || metadata.covers.length !== 1
+        || metadata.covers[0]?.type !== 'entry' || isLedgerSplitPayment(original)
+        || item.reference !== original.reference || existing.some(refund => refund.payment_id === original.id)) return null;
+    return [item];
+}
+
+async function confirmHostRegistrationWithdrawal(client: SupabaseClient, worker: SupabaseClient, context: {
+    actorId: string; email: string; eventId: unknown; organisationId: unknown; registrations: unknown; mode: unknown; token: unknown;
+}, json: WithdrawalReply): Promise<Response> {
+    const { actorId, email, organisationId, registrations, mode, token } = context;
+    const eventId = refundEventId(context.eventId);
+    const uuid = (value: unknown): value is string => typeof value === 'string'
+        && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+    if (!eventId || !uuid(organisationId) || !Array.isArray(registrations) || ![1, 2].includes(registrations.length)
+        || !registrations.every(uuid) || new Set(registrations).size !== registrations.length
+        || (mode !== 'refund' && mode !== 'cash_refund' && mode !== 'no_refund')
+        || typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) {
+        return json(400, { code: 'invalid_withdrawal', error: 'Review the exact entries and refund option before withdrawing.' });
+    }
+
+    // User-scoped SQL commits the roster before revealing a one-time service
+    // claim. A lost response can be retried with its original reviewed token.
+    const confirmed = await client.rpc('confirm_host_registration_withdrawal', {
+        p_organisation: organisationId, p_event: eventId, p_entries: registrations, p_mode: mode, p_review_token: token,
+    });
+    if (confirmed.error) {
+        const sqlState = confirmed.error.code;
+        if (sqlState === '42501') return json(403, { code: 'withdrawal_scope_required', error: confirmed.error.message });
+        if (sqlState === '40001') return json(409, { code: 'review_changed', error: confirmed.error.message });
+        if (sqlState === '55P03') return json(503, { error: 'This withdrawal is still processing. Check again shortly.' });
+        if (sqlState === '22023') return json(400, { code: 'invalid_withdrawal', error: confirmed.error.message });
+        return json(503, { error: 'Could not verify this withdrawal. Check the status before trying again.' });
+    }
+    if (!confirmed.data) return json(503, { error: 'The withdrawal response could not be verified.' });
+    if (mode === 'no_refund' || confirmed.data.state !== 'processing') return json(200, confirmed.data);
+
+    const keys = { p_token: token, p_actor: actorId };
+    const claim = await worker.rpc('claim_host_registration_withdrawal_refunds', keys);
+    if (claim.error) return json(503, { error: 'The entries were withdrawn. Check the saved refund attempt before trying again.' });
+    if (!claim.data) return json(200, confirmed.data);
+    let state = 'needs_review', refunded = 0;
+    let warnings = ['The entries were withdrawn. Finance needs to check the saved refund attempt.'];
+    try {
+        const { operationId, entries } = claim.data as { operationId: string; entries: (RegistrationRow & {is_test: boolean})[] };
+        if (!uuid(operationId) || claim.data.eventId !== String(eventId) || claim.data.organisationId !== organisationId
+            || claim.data.mode !== mode || !Array.isArray(entries) || entries.length !== registrations.length
+            || entries.some((row, index) => row.id !== registrations[index] || refundEventId(row.event_id) !== eventId
+                || typeof row.is_test !== 'boolean' || !normEmail(row.email))) {
+            throw new Error('Withdrawal claim mismatch');
+        }
+        const [event, divisionRows, paidRows] = await Promise.all([
+            worker.from('calendar').select('*').eq('id', eventId).eq('organisation_id', organisationId).single(),
+            worker.from('tournament_divisions').select('*').eq('event_id', eventId),
+            worker.from('payments').select('*').eq('event_id', eventId).eq('status', 'success'),
+        ]);
+        if (event.error || divisionRows.error || paidRows.error || !event.data || (paidRows.data || []).length >= 1000) {
+            throw new Error('Saved refund details unavailable');
+        }
+        const paymentIds = (paidRows.data || []).map(row => row.id);
+        const listRefunds = async () => {
+            if (!paymentIds.length) return [];
+            const result = await worker.from('payment_refunds').select('id,payment_id,event_registration_id,amount,status').in('payment_id', paymentIds);
+            if (result.error || (result.data || []).length >= 1000) throw new Error('Saved refund lines unavailable');
+            return result.data || [];
+        };
+        let existing = await listRefunds();
+        const results = [];
+        for (const row of entries) {
+            if (existing.some(item => item.event_registration_id === row.id)) {
+                results.push({ status: 'needs_attention', refunded_rands: 0, paystack: false });
+                continue;
+            }
+            const payments = (paidRows.data || []).filter(payment =>
+                (payment.is_test === true || parseMeta(payment.metadata).is_test === true) === row.is_test) as PaymentRow[];
+            const items = exactHostRefundItems(row, payments, existing, mode);
+            if (!items) {
+                results.push({ status: 'needs_attention', refunded_rands: 0, paystack: false });
+                continue;
+            }
+            if (!items.length) continue;
+            const summary = await processRegistration(worker, row, {
+                eventId, event: event.data, divisions: divisionRows.data || [], payments,
+                paymentById: new Map(payments.map(payment => [payment.id, payment])), existingRefunds: existing,
+                reason: 'admin_removal', initiatedBy: `admin:${email}`, skipPaystack: mode === 'cash_refund', isAdmin: true,
+                refundLicense: false, noRefund: false, hostWithdrawal: { operationId, mode, isTest: row.is_test, items },
+            });
+            results.push(summary);
+            if (mode === 'cash_refund') refunded = roundRands(refunded + summary.refunded_rands);
+            existing = await listRefunds();
+        }
+        state = results.some(item => item.status === 'needs_attention') ? 'needs_review'
+            : results.some(item => item.paystack) ? 'processing' : 'completed';
+        if (state !== 'needs_review') warnings = [];
+    } catch {
+        // The private processing claim cannot be reused after an uncertain
+        // attempt. Finance or the gateway webhook can reconcile the ledger.
+    }
+    const finish = await worker.rpc('finish_host_registration_withdrawal_refunds', {
+        ...keys, p_state: state, p_refunded: refunded, p_warnings: warnings,
+    });
+    return json(200, finish.error || !finish.data ? confirmed.data : finish.data);
+}
+
 serve(async (req: Request) => {
     if (req.method === 'OPTIONS') {
         return new Response('ok', { headers: corsHeaders });
@@ -861,6 +1035,10 @@ serve(async (req: Request) => {
             payment_refund_id,
             cancellation_reason,
             division_id,
+            organisation_id,
+            registration_ids,
+            mode,
+            review_token,
         } = await req.json() as {
             registration_id?: string;
             reviewed_registration_id?: string;
@@ -874,6 +1052,10 @@ serve(async (req: Request) => {
             payment_refund_id?: string;
             cancellation_reason?: string;
             division_id?: string;
+            organisation_id?: string;
+            registration_ids?: string[];
+            mode?: string;
+            review_token?: string;
         };
         if (!action || !supportedActions.has(action)) return json(400, { error: 'Unsupported action' });
 
@@ -883,6 +1065,7 @@ serve(async (req: Request) => {
         const retryAction = action === 'retry_failed' || review;
         const servicesOwnRetry = retryAction && !!serviceKey && bearer === serviceKey;
         let callerEmail = 'service-role';
+        let callerId = '';
         let supabaseUser: SupabaseClient | undefined;
         if (!servicesOwnRetry) {
             supabaseUser = createClient(supabaseUrl, anonKey, {
@@ -891,6 +1074,7 @@ serve(async (req: Request) => {
             const { data: { user }, error: userError } = await supabaseUser.auth.getUser();
             if (userError || !user?.email) return json(401, { error: 'Unauthorized' });
             callerEmail = normEmail(user.email);
+            callerId = user.id;
         }
         if (retryAction) {
             if (!await canReviewEventRefund({ bearer, serviceKey, actor: supabaseUser, email: callerEmail })) {
@@ -905,6 +1089,12 @@ serve(async (req: Request) => {
         if (!supabaseUser) return json(401, { error: 'Unauthorized' });
         const actor = await verifyRefundActor(supabaseUser, callerEmail);
         if (!actor) return json(403, { error: 'An active account is required.' });
+        if (action === 'host_remove_reviewed') {
+            return await confirmHostRegistrationWithdrawal(supabaseUser, supabaseAdmin, {
+                actorId: callerId, email: callerEmail, eventId: event_id, organisationId: organisation_id,
+                registrations: registration_ids, mode, token: review_token,
+            }, json);
+        }
 
         // Resolve scope from the selected event or saved registration before any
         // privileged operation. A sidebar record cannot authorize money movement.

@@ -53,6 +53,11 @@ if (scenario.paymentsClosed) {
 }
 const tables = { event_registrations: registrations, payments: [], tournament_divisions: ${JSON.stringify(divisions)},
     players: [{ id: 1, email: viewerEmail, name: scenario.invitee ? 'Finlay Ferguson' : 'Zeke Roulstone' }] };
+if (scenario.expiryFixture) {
+    const staleAttempt = { event_id: event.id, status: 'processing', created_at: '2020-01-01T00:00:00Z' };
+    tables.payments.push({ ...staleAttempt, reference: 'ordinary-old', metadata: {} },
+        { ...staleAttempt, reference: 'protected-old', metadata: { host_move_balance: true } });
+}
 window.__tables = tables;
 window.__calls = [];
 export const fixtureEvent = event;
@@ -74,6 +79,13 @@ export const supabase = {
             eq(key, value) { filters.push(row => row[key] === value); return this; },
             neq(key, value) { filters.push(row => row[key] !== value); return this; },
             lt(key, value) { filters.push(row => row[key] < value); return this; },
+            or(clause) {
+                if (table !== 'payments' || clause !== 'metadata->>host_move_balance.is.null,metadata->>host_move_balance.neq.true') {
+                    throw new Error('Unexpected payment expiry filter');
+                }
+                filters.push(row => String(row.metadata?.host_move_balance) !== 'true');
+                return this;
+            },
             ilike(key, value) { filters.push(row => String(row[key] || '').toLowerCase() === String(value).toLowerCase()); return this; },
             in(key, values) { filters.push(row => values.includes(row[key])); return this; },
             update(values) { updates = values; return this; },
@@ -190,7 +202,9 @@ test('pending partner cancellation keeps the paid entry and enables adding anoth
         page.on('pageerror', error => errors.push(error.message));
         page.setDefaultTimeout(10000);
         await page.setViewport({ width: 1280, height: 960 });
-        await loadRegistration(page);
+        await loadRegistration(page, { expiryFixture: true });
+        await page.waitForFunction(() => window.__tables.payments.some(payment => payment.reference === 'ordinary-old' && payment.status === 'abandoned'));
+        assert.equal(await page.evaluate(() => window.__tables.payments.find(payment => payment.reference === 'protected-old').status), 'processing');
         await page.waitForFunction(() => [...document.querySelectorAll('button')].filter(b => b.textContent.trim() === 'Cancel pending entry').length === 2);
         await page.waitForFunction(() => [...document.querySelectorAll('.overflow-hidden')].every(el => !el.style.opacity || el.style.opacity === '1'));
         await page.screenshot({ path: '/tmp/4m-partner-entries-desktop.png' });
