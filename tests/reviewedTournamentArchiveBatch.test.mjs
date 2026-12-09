@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { savedTournamentSnapshot } from './fixtures/rankedin-event-publication.mjs';
 
 const prepare = fileURLToPath(new URL('../scripts/prepare-reviewed-tournament-archive-batch.mjs', import.meta.url));
+const prepareCached = fileURLToPath(new URL('../scripts/prepare-cached-tournament-archive.mjs', import.meta.url));
 const foundation = fileURLToPath(new URL('../supabase/migrations/20261123114507_rankedin_history_archive.sql', import.meta.url));
 const importTestDatabase = process.env.FOURM_ARCHIVE_IMPORT_TEST_DATABASE;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -65,9 +67,18 @@ test('a changed capture, duplicate scope or mismatched provider cannot create a 
 
 test('the batch rejects unpublished events and imports a public past event exactly once',{skip:!importTestDatabase},async t => {
     assert.equal(importTestDatabase,'fourm_reviewed_archive_import_test');
-    const { directory, manifest } = await fixture(t);
-    const output = join(directory,'approved.sql');
-    run(manifest,output);
+    const directory = await mkdtemp(join(tmpdir(), 'fourm-cached-archive-replay-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const snapshot = await savedTournamentSnapshot();
+    const snapshotPath = join(directory, 'snapshot.json');
+    const manifestPath = join(directory, 'reviewed.json');
+    const output = join(directory, 'approved.sql');
+    await writeFile(snapshotPath, JSON.stringify(snapshot), { mode: 0o600 });
+    const manifest = execFileSync(process.execPath, [prepareCached, snapshotPath, join(directory, 'archive.json')], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    await writeFile(manifestPath, manifest, { mode: 0o600 });
+    run(manifestPath, output);
     const sql = (statement,...args) => execFileSync('psql',[
         '-X','-qAt','-v','ON_ERROR_STOP=1','-d',importTestDatabase,...args,
     ],{encoding:'utf8',input:statement,stdio:['pipe','pipe','pipe']}).trim();
@@ -89,7 +100,7 @@ test('the batch rejects unpublished events and imports a public past event exact
             cancelled_at timestamptz
         );
         insert into public.calendar values
-            (9007199254740993,'88',null,true,false,'draft','public','approved','2020-11-27','2020-11-28',null);
+            (9007199254740993,'75314',null,true,false,'draft','public','approved','2026-10-09','2026-10-10',null);
     `,'-f','-','-f',foundation);
 
     const importBatch = () => sql(undefined,'-f',output);
@@ -107,4 +118,6 @@ test('the batch rejects unpublished events and imports a public past event exact
     importBatch();
     importBatch();
     assert.equal(archiveCount(),'1');
+    assert.equal(sql(undefined, '-c', "select record_key || ':' || jsonb_array_length(data->'classes') from private.rankedin_history_records"),
+        'published-tournament:75314:2');
 });
