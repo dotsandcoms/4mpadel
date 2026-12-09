@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { supabase } from '../supabaseClient';
 import PlayerModal from '../components/PlayerModal';
 import DrawActionDialog from '../components/admin/DrawActionDialog';
+import { PublishedPoints } from '../components/tournament/PublicNativeEventResults';
 import { EmptyView, GroupTables, MatchCard, OrderOfPlay, PublicBracket, PublicResults, PublicRoster, PublicRotation } from '../components/tournament/PublicTournamentViews';
 import { bracketSections, drawKindLabel, finishedMatch, matchStatusLabel, playDayLabel, publicSchedule, publicRotations, publicTournamentTab, sastDay, sastTime, scoreColumns, tournamentDivisions, tournamentParams, tournamentTabs } from '../utils/publicTournament';
 import { divisionColorMap } from '../utils/divisionColors';
@@ -13,18 +14,20 @@ import { planningSlotLabel } from '../utils/drawPlanning';
 import '../components/tournament/public-tournament.css';
 
 const emptyData = { ids: '', entries: [], matches: [], sets: [], groups: [], standings: [], profiles: [] };
-async function publicRows(table, column, ids) {
+const publicEntryFields = 'id,draw_id,player_one_id,player_two_id,player_one_name,player_two_name,team_name,seed_number';
+
+async function publicRows(table, column, ids, fields = '*') {
     const rows = [];
     if (!ids.length) return rows;
     for (let offset = 0; ; offset += 1000) {
-        const { data, error } = await supabase.from(table).select('*').in(column, ids).order('id').range(offset, offset + 999);
+        const { data, error } = await supabase.from(table).select(fields).in(column, ids).order('id').range(offset, offset + 999);
         if (error) throw error;
         rows.push(...(data || []));
         if (!data || data.length < 1000) return rows;
     }
 }
 
-export default function NativeTournamentDraw({ event, preview = false }) {
+export default function NativeTournamentDraw({ event, preview = false, rehearsal = false }) {
     const [searchParams, setSearchParams] = useSearchParams();
     const [draws, setDraws] = useState([]);
     const [data, setData] = useState(emptyData);
@@ -57,7 +60,11 @@ export default function NativeTournamentDraw({ event, preview = false }) {
                 query = preview ? query.eq('status', 'draft') : query.in('status', ['published', 'in_progress', 'completed']);
                 const { data: next, error: failure } = await query;
                 if (failure) throw failure;
-                if (active) setDraws(next || []);
+                if (active) {
+                    const rows = next || [];
+                    setDraws(rehearsal ? rows.map(draw => draw.scoring_rules?.ranking_points
+                        ? { ...draw, scoring_rules: { ...draw.scoring_rules, ranking_points: undefined } } : draw) : rows);
+                }
             } catch (failure) {
                 if (active) setError(failure.message || 'Please try again.');
             } finally {
@@ -66,7 +73,7 @@ export default function NativeTournamentDraw({ event, preview = false }) {
         }
         load();
         return () => { active = false; };
-    }, [event.id, preview, refreshTick]);
+    }, [event.id, preview, rehearsal, refreshTick]);
 
     useEffect(() => {
         let active = true;
@@ -85,15 +92,15 @@ export default function NativeTournamentDraw({ event, preview = false }) {
                 // Read only the draw IDs approved for this public/preview page.
                 const ids = drawIds.split(',');
                 const [entries, matches, groups, standings] = await Promise.all([
-                    publicRows('draw_entries', 'draw_id', ids), publicRows('draw_matches', 'draw_id', ids),
+                    publicRows('draw_entries', 'draw_id', ids, publicEntryFields), publicRows('draw_matches', 'draw_id', ids),
                     publicRows('draw_groups', 'draw_id', ids), publicRows('draw_standings', 'draw_id', ids),
                 ]);
                 const playerIds = [...new Set(entries.flatMap(entry => [entry.player_one_id, entry.player_two_id]).filter(Boolean))];
                 const names = [...new Set(entries.flatMap(entry => [entry.player_one_name, entry.player_two_name]).filter(Boolean))];
                 const [sets, byId, byName] = await Promise.all([
                     publicRows('draw_match_sets', 'match_id', matches.map(match => match.id)),
-                    playerIds.length ? supabase.from('players').select('id, name, image_url').in('id', playerIds) : { data: [] },
-                    names.length ? supabase.from('players').select('id, name, image_url').in('name', names) : { data: [] },
+                    !rehearsal && playerIds.length ? supabase.from('players').select('id, name, image_url').in('id', playerIds) : { data: [] },
+                    !rehearsal && names.length ? supabase.from('players').select('id, name, image_url').in('name', names) : { data: [] },
                 ]);
                 if (!active) return;
                 setData({ ids: drawIds, entries, matches, sets, groups, standings, profiles: [...(byId.data || []), ...(byName.data || [])] });
@@ -104,14 +111,14 @@ export default function NativeTournamentDraw({ event, preview = false }) {
         }
         load();
         return () => { active = false; };
-    }, [drawIds, refreshTick]);
+    }, [drawIds, rehearsal, refreshTick]);
 
     useEffect(() => {
         setActiveRoundIndex(0);
     }, [selectedDrawId]);
 
     useEffect(() => {
-        if (preview || !selectedDrawId || typeof supabase.channel !== 'function') return undefined;
+        if (preview || rehearsal || !selectedDrawId || typeof supabase.channel !== 'function') return undefined;
         const publicDrawIds = new Set(drawIds.split(','));
         const refresh = payload => {
             const row = payload.new || payload.old || {};
@@ -127,7 +134,7 @@ export default function NativeTournamentDraw({ event, preview = false }) {
             .on('postgres_changes', { event: '*', schema: 'public', table: 'draw_matches' }, refresh)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'draw_standings' }, refresh).subscribe();
         return () => { clearTimeout(realtimeRefreshRef.current); supabase.removeChannel(channel); };
-    }, [event.id, preview, selectedDrawId, drawIds]);
+    }, [event.id, preview, rehearsal, selectedDrawId, drawIds]);
 
     const rotations = useMemo(() => publicRotations(draws), [draws]);
     useEffect(() => {
@@ -174,7 +181,7 @@ export default function NativeTournamentDraw({ event, preview = false }) {
     const openPlayer = async player => {
         const summary = data.profiles.find(profile => profile.id === player.id || profile.name?.trim().toLowerCase() === player.name?.trim().toLowerCase());
         const id = summary?.id || player.id;
-        if (!id || openingPlayerKey) return;
+        if (rehearsal || !id || openingPlayerKey) return;
         if (selectedMatch) changeParams({ match: null }, { replace: true });
         setOpeningPlayerKey(String(id));
         try {
@@ -192,7 +199,7 @@ export default function NativeTournamentDraw({ event, preview = false }) {
         return <span className="pt-player-links">{players.map((player, index) => {
             const profile = data.profiles.find(item => item.id === player.id || item.name?.trim().toLowerCase() === player.name.trim().toLowerCase());
             const content = <><span className="pt-avatar" aria-hidden="true">{player.name.split(/\s+/).slice(0, 2).map(part => part[0]).join('')}{profile?.image_url && <img loading="lazy" src={profile.image_url} alt="" onError={e => { e.currentTarget.style.display = 'none'; }} />}</span><span>{player.name}</span></>;
-            return player.id || profile?.id ? <button key={index} type="button" title={`View ${player.name}'s profile`} disabled={Boolean(openingPlayerKey)} onClick={() => openPlayer(player)}>{content}<ArrowLeft className="pt-profile-arrow" size={13} aria-hidden="true" /></button> : <span key={index}>{content}</span>;
+            return !rehearsal && (player.id || profile?.id) ? <button key={index} type="button" title={`View ${player.name}'s profile`} disabled={Boolean(openingPlayerKey)} onClick={() => openPlayer(player)}>{content}<ArrowLeft className="pt-profile-arrow" size={13} aria-hidden="true" /></button> : <span key={index}>{content}</span>;
         })}</span>;
     };
     const share = async () => {
@@ -218,7 +225,7 @@ export default function NativeTournamentDraw({ event, preview = false }) {
     };
 
     return <main className="pt-page"><div className="pt-shell">
-        <div className="pt-breadcrumb"><Link to={`/events/${event.slug}`}><ArrowLeft size={15} />Event details</Link><button type="button" onClick={share}><Share2 size={15} />Share</button></div>
+        <div className="pt-breadcrumb">{rehearsal ? <span>Fictional Staging rehearsal</span> : <Link to={`/events/${event.slug}`}><ArrowLeft size={15} />Event details</Link>}<button type="button" onClick={share}><Share2 size={15} />Share</button></div>
         <header className="pt-event-header"><div><p className="pt-eyebrow">4M PADEL · TOURNAMENT CENTRE</p><h1>{title}</h1><div className="pt-event-meta">{event.start_date && <span><CalendarDays size={15} />{dateLabel(event.start_date)}{event.end_date && event.end_date !== event.start_date && ` – ${dateLabel(event.end_date)}`}</span>}{(event.location || event.venue_name || event.city) && <span><MapPin size={15} />{event.location || event.venue_name || event.city}</span>}</div></div><span className={`pt-event-status ${preview ? 'pt-preview-status' : ''}`}>{preview ? 'Draft preview' : loading ? 'Loading' : !draws.length ? 'Draws pending' : completed ? <><Check size={14} />Completed</> : draws.some(draw => draw.status === 'in_progress') ? 'In progress' : 'Published draws'}</span></header>
         <nav className="pt-tabs" role="tablist" aria-label="Tournament views" onKeyDown={tabKeys}>{tournamentTabs.map(item => <button type="button" role="tab" id={`tournament-tab-${item.id}`} key={item.id} aria-selected={tab === item.id} aria-controls={`tournament-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} onClick={() => switchTab(item.id)}>{item.label}</button>)}</nav>
         <section className="pt-panel" role="tabpanel" id={`tournament-panel-${tab}`} aria-labelledby={`tournament-tab-${tab}`} tabIndex="0">
@@ -228,16 +235,17 @@ export default function NativeTournamentDraw({ event, preview = false }) {
                 {tab === 'order-of-play' && <OrderOfPlay scheduled={scheduled} divisions={divisions.map(item => colors.get(item.id))} day={day} setDay={value => changeParams({ tab, day: value })} division={scheduleDivision} setDivision={value => changeParams({ tab, division: value === 'all' ? null : value })} card={card} />}
                 {tab === 'draws' && (rotation ? <PublicRotation key={selectedDrawId} state={rotation} /> : <><div className="pt-view-heading"><div><h2>{branch?.label || 'Group stage'}</h2><p>{division?.name} · {entries.length} teams · {selectedDraw?.format?.replaceAll('_', ' ')}</p></div></div>{groups.length > 0 && <><GroupTables groups={groups} standings={standings} entryById={entryById} /><details className="pt-result-matches"><summary>Group fixtures</summary><div className="pt-match-grid pt-results-body">{selectedMatches.filter(match => match.group_id).map(match => card(match))}</div></details></>}{branch ? <PublicBracket branch={branch} activeRoundIndex={activeRoundIndex} setActiveRoundIndex={setActiveRoundIndex} card={card} /> : !groups.length && <EmptyView title="The bracket will appear here once available." />}</>)}
                 {tab === 'results' && (rotation ? <PublicRotation key={selectedDrawId} state={rotation} results /> : <PublicResults key={selectedDrawId} draw={selectedDraw} entries={entries} matches={selectedMatches} groups={groups} standings={standings} entryById={entryById} renderPlayers={renderPlayers} card={card} />)}
+                {rehearsal && tab === 'results' && <PublishedPoints key={refreshTick} eventId={event.id} />}
                 {tab === 'players' && <PublicRoster key={selectedDrawId} entries={entries} renderPlayers={renderPlayers} rotation={rotation} />}
             </>}
         </section>
-        {!busy && draws.length > 0 && <footer className="pt-page-footer"><span>4M Padel · {preview ? 'Unpublished preview' : 'Updates automatically'}</span><button type="button" onClick={() => setRefreshTick(tick => tick + 1)}><RefreshCw size={13} />Refresh{lastUpdated && <span> · {sastTime(lastUpdated)}</span>}</button></footer>}
+        {!busy && draws.length > 0 && <footer className="pt-page-footer"><span>4M Padel · {rehearsal ? 'Staging test data' : preview ? 'Unpublished preview' : 'Updates automatically'}</span><button type="button" onClick={() => setRefreshTick(tick => tick + 1)}><RefreshCw size={13} />Refresh{lastUpdated && <span> · {sastTime(lastUpdated)}</span>}</button></footer>}
     </div>
     {selectedMatch && <DrawActionDialog open title={`${selectedMatch.round_label || 'Match'} · Match ${selectedMatch.bracket_position || '–'}`} onClose={() => changeParams({ match: null }, { replace: true })} wide><div className="pt-match-detail"><div className="pt-detail-meta"><span style={{ color: colors.get(selectedMatch.division_id)?.color }}>{colors.get(selectedMatch.division_id)?.name}</span><span>{matchStatusLabel(selectedMatch)}</span></div><div className="pt-detail-legend"><span>Players</span><span className="pt-score-numbers">{scoreColumns(selectedMatch, data.sets)[0].sets.map((_, index) => <span key={index}>Set {index + 1}</span>)}<strong>{selectedMatch.score_unit === 'points' ? 'Points' : 'Sets'}</strong></span></div><div className="pt-detail-score">{[1, 2].map((slot, index) => {
         const id = selectedMatch[slot === 1 ? 'entry_one_id' : 'entry_two_id'];
         const score = scoreColumns(selectedMatch, data.sets)[index];
         return <div key={slot} className={id && selectedMatch.winner_entry_id === id ? 'pt-detail-winner' : ''}><div>{entryById.has(id) ? renderPlayers(entryById.get(id)) : sideName(selectedMatch, slot)}{id && selectedMatch.winner_entry_id === id && <span className="pt-winner-label"><Check size={13} />Winner</span>}</div><div className="pt-score-numbers">{score.sets.map((set, i) => <span key={i} title={`Set ${i + 1}`}>{set.games}{set.tiebreak != null && <sup>{set.tiebreak}</sup>}</span>)}<strong title={selectedMatch.score_unit === 'points' ? 'Points' : 'Sets won'}>{score.total ?? '–'}</strong></div></div>;
-    })}</div><p className="pt-detail-schedule">{matchStatusLabel(selectedMatch) === 'Bye' ? 'Automatic advance · No match to be played' : <>{selectedMatch.scheduled_start ? `${playDayLabel(sastDay(selectedMatch.scheduled_start), true)} · ${sastTime(selectedMatch.scheduled_start)} SAST` : 'Time to be confirmed'} · {selectedMatch.court_name || 'Court to be confirmed'}</>}</p>{selectedMatch.result_type === 'retirement' && <p className="pt-table-note">Match ended by retirement. Only recorded set scores are shown.</p>}{finishedMatch(selectedMatch) && selectedMatch.entry_one_id && selectedMatch.entry_two_id && selectedMatch.score_unit !== 'points' && !data.sets.some(set => set.match_id === selectedMatch.id) && <p className="pt-table-note">Detailed set scores were not recorded for this match.</p>}<p className="pt-table-note">Select a player’s name to view their 4M profile.</p></div></DrawActionDialog>}
-    <AnimatePresence initial={false}>{selectedPlayer && <PlayerModal player={selectedPlayer} onClose={() => setSelectedPlayer(null)} />}</AnimatePresence>
+    })}</div><p className="pt-detail-schedule">{matchStatusLabel(selectedMatch) === 'Bye' ? 'Automatic advance · No match to be played' : <>{selectedMatch.scheduled_start ? `${playDayLabel(sastDay(selectedMatch.scheduled_start), true)} · ${sastTime(selectedMatch.scheduled_start)} SAST` : 'Time to be confirmed'} · {selectedMatch.court_name || 'Court to be confirmed'}</>}</p>{selectedMatch.result_type === 'retirement' && <p className="pt-table-note">Match ended by retirement. Only recorded set scores are shown.</p>}{finishedMatch(selectedMatch) && selectedMatch.entry_one_id && selectedMatch.entry_two_id && selectedMatch.score_unit !== 'points' && !data.sets.some(set => set.match_id === selectedMatch.id) && <p className="pt-table-note">Detailed set scores were not recorded for this match.</p>}{!rehearsal && <p className="pt-table-note">Select a player’s name to view their 4M profile.</p>}</div></DrawActionDialog>}
+    <AnimatePresence initial={false}>{!rehearsal && selectedPlayer && <PlayerModal player={selectedPlayer} onClose={() => setSelectedPlayer(null)} />}</AnimatePresence>
     </main>;
 }

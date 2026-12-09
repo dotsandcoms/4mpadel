@@ -1,0 +1,56 @@
+.ap-club-pool-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 190px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.ap-club-pools, .ap-club-work-area { display: grid; gap: 10px; min-width: 0; }
+.ap-club-pools > button { justify-content: space-between; min-width: 0; text-align: left; white-space: normal; }
+.ap-club-pools > button span { overflow-wrap: anywhere; }
+.ap-club-pools > button small { flex-shrink: 0; color: var(--ap-muted); }
+.ap-club-pools > button[aria-pressed=true] { border-color: var(--ap-ink); background: var(--ap-surface-2); }
+.ap-club-work-area > button { justify-self: start; }
+.ap-club-entries { display: grid; margin: 0; padding: 0; list-style: none; }
+.ap-club-entries > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--ap-line);
+}
+.ap-club-entries strong, .ap-club-entries small { display: block; overflow-wrap: anywhere; }
+.ap-club-entries small { margin-top: 3px; color: var(--ap-muted); }
+.ap-club-search { flex-basis: 100%; }
+.ap-club-round-select { display: grid; gap: 5px; font-weight: 650; }
+.ap-club-round-select > select {
+  min-height: 38px;
+  border: 1px solid var(--ap-line-strong);
+  border-radius: 7px;
+  padding-inline: 9px;
+  background: var(--ap-surface);
+  color: var(--ap-ink);
+  font: inherit;
+}
+.ap-club-league .ap-club-checkbox { display: flex; align-items: center; gap: 8px; }
+.ap-club-checkbox input[type=checkbox] { width: 18px; min-height: 18px; accent-color: var(--ap-ink); }
+.ap-club-league input[type=number] { min-width: 56px; }
+.ap-league-planner > .ap-club-report-heading { margin-top: 0; }
+.ap-club-report-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ap-club-report-summary { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.ap-club-report-summary p { margin: 0; }
+.ap-club-short-heading { display: none; }
+@media (max-width: 720px) {
+  .ap-club-pool-layout { grid-template-columns: minmax(0, 1fr); }
+  .ap-club-pools { display: flex; flex-wrap: wrap; }
+  .ap-club-pools > button { justify-content: flex-start; }
+}
+@media (max-width: 560px) {
+  .ap-league-table.ap-club-standings table { table-layout: fixed; }
+  .ap-league-table.ap-club-standings table :is(th, td) { box-sizing: border-box; min-width: 0; padding: 8px 3px; overflow-wrap: anywhere; }
+  .ap-league-table.ap-club-standings thead th:not(:nth-child(2)) { width: 12.5%; }
+  .ap-club-standings td { font-size: 12px; }
+  .ap-club-full-heading { display: none; }
+  .ap-club-short-heading { display: inline; }
+}

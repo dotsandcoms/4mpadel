@@ -44,7 +44,7 @@ const scenario = window.__scenario || {};
 const viewerEmail = scenario.invitee ? '${partnerEmail}' : '${ownerEmail}';
 const event = { id: 101, is_manual: true, event_name: 'Test tournament', start_date: '2099-11-01',
     registration_closes_at: scenario.closed ? '2020-01-01' : '2099-10-31' };
-const registrations = ${JSON.stringify(rows)};
+const registrations = scenario.newEntry ? [] : ${JSON.stringify(rows)};
 if (scenario.paid) for (const row of registrations) row.payment_status = 'paid';
 if (scenario.organiserAdded) for (const row of registrations) row.registered_by = 'organiser@example.com';
 if (scenario.paymentsClosed) {
@@ -144,13 +144,43 @@ const loadRegistration = async (page, scenario = {}) => {
     await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
     await page.evaluate(value => { window.__scenario = value; }, scenario);
     const css = fs.readdirSync(path.join(root, 'dist/assets')).find(name => /^index-.*\.css$/.test(name));
-    if (css) await page.addStyleTag({ path: path.join(root, 'dist/assets', css) });
+    if (css && !scenario.newEntry) await page.addStyleTag({ path: path.join(root, 'dist/assets', css) });
     await page.addScriptTag({ path: output });
-    await page.waitForFunction(() => window.__status?.entries?.length === 2);
-    await page.evaluate(() => window.__actions.current.openManageEntry());
+    await page.waitForFunction(newEntry => newEntry
+        ? window.__status?.canStartRegistration && window.__status.entries.length === 0
+        : window.__status?.entries?.length === 2, {}, !!scenario.newEntry);
+    await page.evaluate(newEntry => {
+        if (newEntry) window.__actions.current.openRegistration();
+        else window.__actions.current.openManageEntry();
+    }, !!scenario.newEntry);
 };
 
 after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+
+test('a signed-in 4M player reaches division selection without a linked RankedIn account', async () => {
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    try {
+        const page = await browser.newPage();
+        const providerRequests = [];
+        await page.setRequestInterception(true);
+        page.on('request', request => {
+            const url = new URL(request.url());
+            if (!['https:', 'http:'].includes(url.protocol)) return request.continue();
+            if (url.hostname === 'rankedin.com' || url.hostname.endsWith('.rankedin.com')) providerRequests.push(url.hostname);
+            return request.abort();
+        });
+        await loadRegistration(page, { newEntry: true });
+        await page.waitForFunction(() => [...document.querySelectorAll('button')]
+            .some(button => button.textContent.trim() === 'Continue to Division' && !button.disabled));
+        assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /rankedin account/i);
+        await clickText(page, 'Continue to Division');
+        await page.waitForFunction(() => document.body.innerText.includes('Choose your division(s)'));
+        assert.deepEqual(providerRequests, []);
+        assert.deepEqual(await page.evaluate(() => window.__calls), []);
+    } finally {
+        await browser.close();
+    }
+});
 
 test('pending partner cancellation keeps the paid entry and enables adding another partner', async () => {
     const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
