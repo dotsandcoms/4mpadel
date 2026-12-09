@@ -97,6 +97,41 @@ $organiser$;
 
 select set_config('request.jwt.claims', claims::text, true) as actor from remaining_nationals_actors
 where email = 'platform@example.test' \gset
+do $handoff_pages$
+declare
+  full_page jsonb := public.list_admin_rankings_handoffs(25);
+  page jsonb := public.list_admin_rankings_handoffs(1);
+  visited jsonb := '[]';
+  next_cursor jsonb;
+begin
+  -- The four divisions of one finished event share an exact finish timestamp.
+  assert (select count(*)=4 and count(distinct entry->>'finishedAt')=1
+    from jsonb_array_elements(full_page->'rows') entry where entry->>'eventId'='9981');
+  assert (select count(*)=3 from jsonb_array_elements(full_page->'rows') entry
+    join remaining_nationals_divisions v on v.division_id::text=entry->>'divisionId'
+    where entry->>'state' in ('awaiting_review','needs_review'));
+  for page_number in 1..jsonb_array_length(full_page->'rows') loop
+    assert jsonb_array_length(page->'rows')=1;
+    visited:=visited||(page->'rows');
+    next_cursor:=page->'nextCursor';
+    if page_number=jsonb_array_length(full_page->'rows') then
+      assert next_cursor='null'::jsonb;
+    else
+      assert next_cursor=jsonb_build_object('finishedAt',page#>>'{rows,0,finishedAt}',
+        'divisionId',page#>>'{rows,0,divisionId}');
+      page:=public.list_admin_rankings_handoffs(1,(next_cursor->>'finishedAt')::timestamptz,
+        (next_cursor->>'divisionId')::uuid);
+    end if;
+  end loop;
+  assert visited=full_page->'rows', 'The exact cursor must neither repeat nor skip divisions with tied finish times';
+  begin
+    perform public.list_admin_rankings_handoffs(1,now(),null);
+    raise exception 'The handoff queue accepted an incomplete cursor';
+  exception when invalid_parameter_value then null;
+  end;
+end
+$handoff_pages$;
+
 do $review$
 declare
   target remaining_nationals_divisions;

@@ -9,8 +9,21 @@ end $$;
 begin;
 set local plpgsql.check_asserts=on;
 set local timezone='UTC';
+do $review_reader_permissions$
+begin
+  assert not exists (
+    select from (values ('public.tm_rankings_handoff_status(bigint,uuid)'),
+      ('public.list_admin_rankings_handoffs(integer,timestamptz,uuid)')) as readers(signature)
+    where not has_function_privilege('authenticated', readers.signature, 'EXECUTE')
+      or has_function_privilege('anon', readers.signature, 'EXECUTE')
+      or has_function_privilege('service_role', readers.signature, 'EXECUTE')
+  ), 'Only signed-in clients should reach the ranking handoff routines';
+end
+$review_reader_permissions$;
+
 create temp table paid_competition_scope on commit drop as
 select c.id as event_id,v.id as division_id,c.organisation_id,c.end_date as play_day,
+  c.event_name,v.name as division_name,
   :'fixture_owner_id'::uuid as owner_id,:'fixture_scorer_id'::uuid as scorer_id,:'fixture_platform_id'::uuid as platform_id
 from public.calendar c join public.tournament_divisions v on v.event_id=c.id
 join public.ranking_tiers t on t.id=v.ranking_tier_id
@@ -254,7 +267,13 @@ $record_scores$;
 
 select pg_temp.paid_competition_claims('owner') as fixture_claims \gset
 do $finish$
-declare event_scope paid_competition_scope; scorer_email text; review jsonb; receipt jsonb;
+declare
+  event_scope paid_competition_scope;
+  scorer_email text;
+  review jsonb;
+  receipt jsonb;
+  ranking_status jsonb;
+  ranking_row jsonb;
 begin
   select * into strict event_scope from paid_competition_scope;
   assert public.tm_review_tournament_finish(event_scope.event_id,event_scope.organisation_id)->>'state'='needs-finalisation';
@@ -264,11 +283,59 @@ begin
   assert pg_temp.paid_competition_schedule('snapshot')#>>'{finalisations,0,valid}'='true';
   review:=public.tm_review_tournament_finish(event_scope.event_id,event_scope.organisation_id);
   assert review->>'state'='ready';
+  assert public.tm_rankings_handoff_status(event_scope.event_id,event_scope.organisation_id)
+    =jsonb_build_object('eventId',event_scope.event_id::text,'rows','[]'::jsonb),
+    'A finalised but unfinished tournament must not enter the ranking handoff';
+  perform pg_temp.paid_competition_claims('platform');
+  assert not exists (select from jsonb_array_elements(public.list_admin_rankings_handoffs()->'rows') entry
+    where entry->>'eventId'=event_scope.event_id::text);
+  perform pg_temp.paid_competition_claims('owner');
+
   receipt:=public.tm_finish_reviewed_tournament(event_scope.event_id,event_scope.organisation_id,review->>'reviewToken');
   assert receipt->>'state'='finished' and receipt->>'eventId'=event_scope.event_id::text;
   assert public.tm_finish_reviewed_tournament(event_scope.event_id,event_scope.organisation_id,review->>'reviewToken')=receipt;
   assert (pg_temp.paid_competition_schedule('snapshot')#>>'{tournamentFinish,finishedAt}')::timestamptz
     =(receipt->>'finishedAt')::timestamptz;
+  ranking_status:=public.tm_rankings_handoff_status(event_scope.event_id,event_scope.organisation_id);
+  assert ranking_status->>'eventId'=event_scope.event_id::text and jsonb_array_length(ranking_status->'rows')=1;
+  ranking_row:=ranking_status#>'{rows,0}';
+  assert ranking_row=jsonb_build_object('eventId',event_scope.event_id::text,'divisionId',event_scope.division_id,
+    'drawId',pg_temp.paid_competition_draw('snapshot')#>>'{draws,0,id}','eventName',event_scope.event_name,
+    'divisionName',event_scope.division_name,'finishedAt',ranking_row->>'finishedAt',
+    'format','knockout','state','awaiting_review');
+  assert (ranking_row->>'finishedAt')::timestamptz=(receipt->>'finishedAt')::timestamptz;
+
+  begin
+    perform public.tm_rankings_handoff_status(event_scope.event_id,'00000000-0000-4000-8000-000000000102');
+    raise exception 'An organiser could open the handoff in a different organisation';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.tm_rankings_handoff_status(event_scope.event_id);
+    raise exception 'An organiser could open the handoff in platform scope';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.list_admin_rankings_handoffs();
+    raise exception 'An organiser could read the platform handoff queue';
+  exception when insufficient_privilege then null;
+  end;
+  perform pg_temp.paid_competition_claims('scorer');
+  begin
+    perform public.tm_rankings_handoff_status(event_scope.event_id,event_scope.organisation_id);
+    raise exception 'An assigned results-only scorer could read the handoff';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.list_admin_rankings_handoffs();
+    raise exception 'An assigned scorer could read the platform handoff queue';
+  exception when insufficient_privilege then null;
+  end;
+  perform pg_temp.paid_competition_claims('platform');
+  assert (select count(*)=1 from jsonb_array_elements(public.list_admin_rankings_handoffs()->'rows') entry
+    where entry=ranking_row), 'Finishing must automatically make this exact division available for platform review';
+  assert public.tm_rankings_handoff_status(event_scope.event_id)=ranking_status;
+  perform pg_temp.paid_competition_claims('owner');
 
   select email into strict scorer_email from paid_competition_actors where actor='scorer';
   review:=public.tm_host_scoring_access(event_scope.organisation_id,event_scope.event_id,
@@ -303,11 +370,70 @@ select p.id,p.name,
 from paid_competition_teams t join public.players p on p.id in (t.first_player_id,t.second_player_id);
 grant select(name,points) on paid_competition_expected_awards to anon;
 
+-- A real score correction invalidates finalisation after the event has finished.
+savepoint ranking_handoff_corrected_result;
+set local role authenticated;
+select pg_temp.paid_competition_claims('platform') as fixture_claims \gset
+do $correct_ranked_final$
+declare
+  award_scope paid_competition_award_scope;
+  snapshot jsonb;
+  current_draw jsonb;
+  current_match jsonb;
+  match_to_correct uuid;
+  receipt jsonb;
+begin
+  select * into strict award_scope from paid_competition_award_scope;
+  select match_id into strict match_to_correct from paid_competition_matches where round_number=2;
+  snapshot:=public.tm_snapshot(award_scope.event_id);
+  select d into strict current_draw from jsonb_array_elements(snapshot->'draws') d where d->>'id'=award_scope.draw_id::text;
+  select m into strict current_match from jsonb_array_elements(snapshot->'matches') m where m->>'id'=match_to_correct::text;
+  receipt:=public.tm_record_reviewed_result(award_scope.event_id,award_scope.draw_id,match_to_correct,
+    (current_draw->>'updated_at')::timestamptz,(current_match->>'updated_at')::timestamptz,
+    jsonb_build_object('kind','played','winner',current_match->>'winner_entry_id','reason','Reviewed signed final scorecard',
+      'sets','[{"games":[6,2]},{"games":[6,4]}]'::jsonb));
+  assert receipt->>'status'='completed';
+  assert public.tm_rankings_handoff_status(award_scope.event_id)#>>'{rows,0,state}'='needs_finalisation';
+  assert exists (select from jsonb_array_elements(public.list_admin_rankings_handoffs()->'rows') entry
+    where entry->>'eventId'=award_scope.event_id::text and entry->>'state'='needs_finalisation');
+end
+$correct_ranked_final$;
+reset role;
+rollback to ranking_handoff_corrected_result;
+
+-- The fictional Bronze category 4 deliberately has no official rules.
+savepoint ranking_handoff_missing_rules;
+select pg_temp.paid_competition_claims('platform') as fixture_claims \gset
+update public.tournament_divisions v set ranking_tier_id=t.id,ranking_category=4
+from paid_competition_scope scope,public.ranking_tiers t where v.id=scope.division_id and t.code='bronze';
+set local role authenticated;
+do $blocked_ranked_division$
+declare award_scope paid_competition_award_scope; review jsonb;
+begin
+  select * into strict award_scope from paid_competition_award_scope;
+  assert public.tm_rankings_handoff_status(award_scope.event_id)#>>'{rows,0,state}'='needs_review';
+  review:=public.review_admin_native_ranking_awards(award_scope.event_id,award_scope.division_id,award_scope.draw_id,'{}');
+  assert review->>'state'='blocked' and review->>'reviewToken' is null;
+end
+$blocked_ranked_division$;
+reset role;
+rollback to ranking_handoff_missing_rules;
+
 -- The final result is public, while points remain absent until award review.
 select set_config('request.jwt.claims','{}',true) as signed_out \gset
 set local role anon;
 do $$ begin
   assert (select public.get_event_points_sheet(event_id) is null from paid_competition_scope);
+  begin
+    perform public.tm_rankings_handoff_status(event_id,organisation_id) from paid_competition_scope;
+    raise exception 'A signed-out user could read the organiser handoff';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.list_admin_rankings_handoffs();
+    raise exception 'A signed-out user could read the platform handoff queue';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 reset role;
 
@@ -332,11 +458,21 @@ begin
   review:=public.review_admin_native_ranking_awards(award_scope.event_id,award_scope.division_id,award_scope.draw_id,'{}');
   assert review->>'state'='ready',review::text;
   token:=(review->>'reviewToken')::uuid;
+  assert (select public.tm_rankings_handoff_status(award_scope.event_id)#>>'{rows,0,state}')='awaiting_review',
+    'Opening a review must not mark the ranking awards recorded';
   receipt:=public.confirm_admin_native_ranking_awards(award_scope.event_id,award_scope.division_id,award_scope.draw_id,token);
   assert receipt->>'awardCount'='8',receipt::text;
   assert receipt=public.confirm_admin_native_ranking_awards(award_scope.event_id,award_scope.division_id,award_scope.draw_id,token);
+  assert (select count(*)=1 from jsonb_array_elements(public.list_admin_rankings_handoffs()->'rows') entry
+    where entry->>'eventId'=award_scope.event_id::text and entry->>'state'='recorded'),
+    'The platform handoff must distinguish recorded awards from work waiting for review';
 end
 $platform_awards$;
+select pg_temp.paid_competition_claims('owner') as fixture_claims \gset
+do $$ begin
+  assert (select public.tm_rankings_handoff_status(event_id,organisation_id)#>>'{rows,0,state}'='recorded'
+    from paid_competition_scope);
+end $$;
 reset role;
 
 select set_config('request.jwt.claims','{}',true) as signed_out \gset
@@ -381,3 +517,54 @@ end
 $preservation$;
 commit;
 \echo PASS: Eight exact Gold awards appeared signed out; the paid roster, receipt, access grants and 94 Nationals awards stayed intact.
+
+-- Model the status RPC's read-write POST because the pinned Staging permission
+-- check locks Calendar and membership rows. Repeated status reads write no data.
+create function pg_temp.paid_ranking_handoff_evidence(p_event bigint) returns jsonb
+language sql stable set search_path='' as $$
+  select jsonb_build_array(
+    (select jsonb_build_array(to_jsonb(f),f.xmin::text) from private.tournament_finishes f where f.event_id=p_event),
+    (select jsonb_agg(jsonb_build_array(to_jsonb(r),r.xmin::text) order by r.token)
+      from private.admin_native_ranking_award_reviews r where r.event_id=p_event),
+    (select jsonb_agg(jsonb_build_array(to_jsonb(a),a.xmin::text) order by a.id)
+      from public.player_ranking_points a where a.event_id=p_event),
+    (select jsonb_agg(jsonb_build_array(to_jsonb(a),a.xmin::text) order by a.id)
+      from public.tournament_audit a where a.event_id=p_event)
+  )
+$$;
+
+begin;
+select pg_temp.paid_ranking_handoff_evidence(:'fixture_event_id'::bigint) as before_handoff_read \gset
+select set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',u.id,
+  'email',u.email,'session_id',s.id)::text,true) as owner_handoff_claims
+from auth.users u join auth.sessions s on s.user_id=u.id
+where u.id=:'fixture_owner_id'::uuid and u.deleted_at is null and (s.not_after is null or s.not_after>now()) \gset
+set local role authenticated;
+select public.tm_rankings_handoff_status(:'fixture_event_id'::bigint,:'fixture_org_id'::uuid) as owner_status \gset
+select public.tm_rankings_handoff_status(:'fixture_event_id'::bigint,:'fixture_org_id'::uuid) as repeated_owner_status \gset
+reset role;
+select :'owner_status'::jsonb=:'repeated_owner_status'::jsonb and :'owner_status'::jsonb#>>'{rows,0,state}'='recorded'
+  and :'before_handoff_read'::jsonb=pg_temp.paid_ranking_handoff_evidence(:'fixture_event_id'::bigint)
+  as verified_no_status_writes \gset
+\if :verified_no_status_writes
+\else
+do $$ begin raise exception 'The rankings status read changed the finish, review, award or audit records'; end $$;
+\endif
+rollback;
+
+-- The platform queue is STABLE and can execute in a read-only transaction.
+begin read only;
+select set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',u.id,
+  'email',u.email,'session_id',s.id)::text,true) as platform_readonly_claims
+from auth.users u join auth.sessions s on s.user_id=u.id
+where u.id=:'fixture_platform_id'::uuid and u.deleted_at is null and (s.not_after is null or s.not_after>now()) \gset
+set local role authenticated;
+select exists (select from jsonb_array_elements(public.list_admin_rankings_handoffs()->'rows') entry
+  where entry->>'eventId'=:'fixture_event_id' and entry->>'divisionId'=:'fixture_division_id'
+    and entry->>'state'='recorded') as verified_readonly_handoff \gset
+\if :verified_readonly_handoff
+\else
+do $$ begin raise exception 'Read-only rankings handoff did not find the recorded outcome'; end $$;
+\endif
+rollback;
+\echo PASS: The automatic rankings handoff enforced roles, reflected scores and confirmed awards, and left records unchanged when read.

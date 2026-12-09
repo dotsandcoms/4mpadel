@@ -107,6 +107,8 @@ test "$(db -c "select to_regclass('private.staging_fixed_pair_forward_events') i
 db -c "alter table public.calendar drop column paystack_subaccount_checkout"
 capture adapter -f "$workspace/paid-install.sql"
 grep -q '"checkoutAdapter": true' "$workspace/adapter.log"
+capture ranking-handoff-migration --single-transaction \
+  -f "$repository/supabase/migrations/20261209070857_native_rankings_handoff_readback.sql"
 # The pinned Nationals fixture already has its own current-year pricing. Use
 # the next unoccupied season so the live-style bootstrap leaves it untouched.
 seed_day=$(db -c "with candidate as (select (now() at time zone 'Africa/Johannesburg')::date+1 as tomorrow)
