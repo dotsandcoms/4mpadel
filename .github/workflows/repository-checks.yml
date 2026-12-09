@@ -215,6 +215,49 @@ jobs:
           psql -X -q -d fourm_queue_reviewed_player_participation_test -f tests/queueReviewedPlayerParticipation.sql
           node tests/adminPastEventsPipelineDb.mjs
 
+      - name: Verify saved and published 4M ranking editions
+        env:
+          RANKINGS_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -o pipefail
+          fixture_dir=/tmp/fourm-ranking-editions
+          tar -cf - scripts/import-reviewed-sapa-main-cache.sql \
+            tests/sapaMainSavedEditions.sql tests/sapaMainReviewedCache.sql \
+            tests/tournament/{schema,reviewed-native-ranking-awards,native-sapa-edition-source,reviewed-public-sapa-rankings,reviewed-native-circuit-rankings}.sql \
+            supabase/migrations/20260819_native_draw_data_model.sql \
+            supabase/migrations/20260819_native_ranking_foundation.sql \
+            supabase/migrations/20260910180000_match_timing_constraints.sql \
+            supabase/migrations/20260916090000_tournament_compatibility.sql \
+            supabase/migrations/20260916100000_tournament_manager.sql \
+            supabase/migrations/20260916120000_tournament_operations.sql \
+            mobile/supabase/migrations/20261116090531_published_event_points_sheet.sql \
+            supabase/migrations/20261208112435_reviewed_tournament_finish.sql \
+            supabase/migrations/20261208123634_reviewed_native_ranking_awards.sql \
+            supabase/migrations/20261208134140_scoped_native_sapa_edition_source.sql \
+            supabase/migrations/20261208135745_reviewed_public_sapa_rankings.sql \
+            supabase/migrations/20261208141617_saved_sapa_main_ranking_editions.sql \
+            supabase/migrations/20261209053929_reviewed_native_circuit_rankings.sql |
+            docker exec -i "$RANKINGS_POSTGRES_CONTAINER" sh -c 'mkdir "$1" && tar -xf - -C "$1"' sh "$fixture_dir"
+          docker exec -w "$fixture_dir" "$RANKINGS_POSTGRES_CONTAINER" sh -eu -c '
+            export PGHOST=/var/run/postgresql PGUSER=postgres
+            createdb fourm_sapa_main_saved_baseline_test
+            psql -X -q -d fourm_sapa_main_saved_baseline_test \
+              -v saved_sapa_edition_migration="$PWD/supabase/migrations/20261208141617_saved_sapa_main_ranking_editions.sql" \
+              -v saved_sapa_cache_fixture="$PWD/tests/sapaMainReviewedCache.sql" \
+              -v saved_sapa_cache_import="$PWD/scripts/import-reviewed-sapa-main-cache.sql" \
+              -f tests/sapaMainSavedEditions.sql
+            createdb fourm_native_ranking_award_confirmation_test
+            psql -X -q -d fourm_native_ranking_award_confirmation_test \
+              -v native_sapa_edition_fixture="$PWD/tests/tournament/native-sapa-edition-source.sql" \
+              -v native_sapa_edition_migration="$PWD/supabase/migrations/20261208134140_scoped_native_sapa_edition_source.sql" \
+              -v native_sapa_finish_migration="$PWD/supabase/migrations/20261208112435_reviewed_tournament_finish.sql" \
+              -v native_sapa_public_fixture="$PWD/tests/tournament/reviewed-public-sapa-rankings.sql" \
+              -v public_sapa_rankings_migration="$PWD/supabase/migrations/20261208135745_reviewed_public_sapa_rankings.sql" \
+              -v native_circuit_rankings_fixture="$PWD/tests/tournament/reviewed-native-circuit-rankings.sql" \
+              -v native_circuit_rankings_migration="$PWD/supabase/migrations/20261209053929_reviewed_native_circuit_rankings.sql" \
+              -f tests/tournament/reviewed-native-ranking-awards.sql
+          '
+
       - name: Verify archived event visibility and public projections
         run: |
           createdb fourm_historical_event_archive_test

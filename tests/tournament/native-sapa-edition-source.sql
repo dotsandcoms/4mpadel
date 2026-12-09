@@ -220,6 +220,9 @@ end $$;
 \if :{?native_sapa_public_fixture}
 \i :native_sapa_public_fixture
 \endif
+\if :{?native_circuit_rankings_fixture}
+\i :native_circuit_rankings_fixture
+\endif
 
 rollback;
 select 'Native award edition review, Best 8 ranking, publication and public-stat preservation passed' result;

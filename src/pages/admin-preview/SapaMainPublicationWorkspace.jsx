@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import CircuitStandingsWorkspace from './CircuitStandingsWorkspace.jsx';
 import NativeAwardsEditionWorkspace from './NativeAwardsEditionWorkspace.jsx';
 import PublicSapaStandingsWorkspace from './PublicSapaStandingsWorkspace.jsx';
 import RankingBreakdownWorkspace from './RankingBreakdownWorkspace.jsx';
@@ -22,6 +23,7 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
   const [showAwards, setShowAwards] = useState(false);
   const [showArchive, setShowArchive] = useState(false);
   const [showPublicStandings, setShowPublicStandings] = useState(false);
+  const [showCircuit, setShowCircuit] = useState(false);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
   const [inputError, setInputError] = useState('');
@@ -38,6 +40,7 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
   const awardsTrigger = useRef(null);
   const archiveTrigger = useRef(null);
   const publicStandingsTrigger = useRef(null);
+  const circuitTrigger = useRef(null);
   const csvHelp = useId();
   const csvError = useId();
   const groups = editions ? rankingPublicationGroups.filter(group => Object.hasOwn(editions, group.categories[0][0])) : [];
@@ -175,14 +178,20 @@ export default function SapaMainPublicationWorkspace({ client, session, scopeId,
     setDraft({ ...emptyDraft, category });
   };
 
+  if (showCircuit) return <CircuitStandingsWorkspace key={scopeId + ':' + userId} {...{ client, session, scopeId }}
+    onBack={() => { setShowCircuit(false); requestAnimationFrame(() => circuitTrigger.current?.focus()); }} />;
+
   return <div className="of-workspace ap-sapa-editions">
     {showEditor && <button type="button" className="ap-back-button" disabled={Boolean(busy)} onClick={onBack}>
       <ArrowLeft size={16} aria-hidden="true" /> Back to Federations
     </button>}
-    <header className="ap-page-heading"><div>
+    <header className="ap-page-heading ap-sapa-heading"><div>
       <h1 ref={title} tabIndex={-1}>Ranking editions</h1>
       <p className="ap-lede">Prepare ranking editions and review SAPA standings for public release.</p>
-    </div></header>
+    </div>
+      {showEditor && !review && <button type="button" className="ap-secondary" ref={circuitTrigger}
+        disabled={Boolean(busy) || readingFile} onClick={() => setShowCircuit(true)}>Circuit standings</button>}
+    </header>
 
     <div role="status" className="ap-sapa-notice">
       {busy === 'status' ? 'Loading current editions…' : busy === 'review' ? 'Checking the standings…' : busy === 'publish' ? 'Publishing the reviewed edition…' : notice}

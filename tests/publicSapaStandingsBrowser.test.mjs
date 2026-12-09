@@ -20,8 +20,15 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
     const bundle = await build({
         stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
             import { createRoot } from 'react-dom/client';
-            import { MemoryRouter, Route, Routes } from 'react-router-dom';
+            import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
             import Rankings from './src/pages/Rankings.jsx';
+            import Broll from './src/pages/Broll.jsx';
+            import FederationPage from './src/pages/FederationPage.jsx';
+
+            function ProfileRoute() {
+                const player = new URLSearchParams(useLocation().search).get('id');
+                return <output>Opened exact 4M profile {player}</output>;
+            }
 
             const { path, men, women, nativeMen, nativeWomen, initialMode } = window.scenario;
             window.mode = initialMode;
@@ -106,7 +113,9 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
                 const query={
                     select(fields){if(fields && !fields.includes('player_id_text:id::text')) rows=rows.map(({player_id_text,...row})=>row);return query;},
                     eq(column,value){rows=rows.filter(row=>String(row[column])===String(value));return query;},
-                    neq(){return query;},gte(){return query;},in(){return query;},order(){return query;},limit(){return query;},
+                    neq(){return query;},gte(){return query;},lte(){return query;},is(){return query;},
+                    in(column,values){if(table==='players_public') rows=rows.filter(row=>values.includes(row.player_id_text ?? String(row[column])));return query;},
+                    order(){return query;},limit(){return query;},
                     range(start,end){rows=rows.slice(start,end+1);return query;},
                     or(filter){if(table==='players_public') window.profileFilters.push(filter);return query;},
                     async maybeSingle(){return {data:rows[0]||null};},
@@ -116,6 +125,9 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             }};
             createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={[path]}><Routes>
                 <Route path="/rankings" element={<Rankings/>} />
+                <Route path="/tournaments/broll" element={<Broll/>} />
+                <Route path="/federations/:slug" element={<FederationPage/>} />
+                <Route path="/players" element={<ProfileRoute/>} />
             </Routes></MemoryRouter>);
         ` },
         bundle: true, write: false, outfile: 'fixture.js', jsx: 'automatic',
@@ -275,6 +287,26 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             });
         }
     });
+
+    await t.test('the Broll page uses its reviewed circuit edition and exact profile without RankedIn', () =>
+        withPage('/tournaments/broll', 'native-circuits', async page => {
+            await edition(page, 'body', '2026-12-02');
+            await text(page, 'h4', 'Same Name');
+            await button(page, 'h4', 'Same Name');
+            await text(page, 'output', 'Opened exact 4M profile 142');
+            assert.deepEqual(await page.evaluate(() => window.circuitEditionCalls), [['broll-men',10000],['broll-women',10000]]);
+            assert.deepEqual(await providerReads(page), []);
+        }));
+
+    await t.test('federation ranking previews route to their exact 4M player without RankedIn', () =>
+        withPage('/federations/other', 'native-circuits', async page => {
+            await text(page, 'button', 'Same Name');
+            await page.evaluate(() => [...document.querySelectorAll('button')].find(node =>
+                node.textContent.includes('Same Name')).click());
+            await text(page, 'output', 'Opened exact 4M profile 142');
+            assert.deepEqual(await page.evaluate(() => window.circuitEditionCalls), [['broll-men',40],['broll-women',40]]);
+            assert.deepEqual(await providerReads(page), []);
+        }));
 
     await t.test('the rankings selector reads all five Grand Tour categories from 4M', () => withPage('/rankings', 'native-circuits', async page => {
         await edition(page, 'body', '2026-11-30');

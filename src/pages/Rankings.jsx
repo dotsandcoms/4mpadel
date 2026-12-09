@@ -7,7 +7,7 @@ import { supabase } from '../supabaseClient';
 import RankingDetailsModal from '../components/RankingDetailsModal';
 import NativeRankingResultsDialog from '../components/NativeRankingResultsDialog';
 import { createRankingProfileIndex, formatSapaRankingEdition, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
-import { nativeCircuitRankingCategory, SAPA_MAIN_RANKING_LIMIT, sapaMainRankingCategory } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
+import { nativeCircuitRankingCategory, SAPA_MAIN_RANKING_LIMIT, SAPA_MAIN_RANKINGS, sapaMainRankingCategory } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import sapaLogo from '../assets/sapa-logo.svg';
 import brollLogo from '../assets/BrollLogo.png';
 import rankingsHero from '../assets/rankings-hero.png';
@@ -911,7 +911,7 @@ const Rankings = () => {
       return {
         id: profilePath ? `4m-${item.FourMPlayerId}` : item.Participant?.Id || item.RankedinId,
         profilePath,
-        nativeResults: snapshot.source === 'native' && snapshot.category && snapshot.revision ? {
+        nativeResults: snapshot.source === 'native' && Object.hasOwn(SAPA_MAIN_RANKINGS, snapshot.category) && snapshot.revision ? {
           scope: { category: snapshot.category, revision: snapshot.revision, playerId: item.FourMPlayerId },
           edition: snapshot.edition, name: item.Name, categoryLabel: `${ORG_LABELS[selectedOrgId]} · ${label}`,
         } : null,

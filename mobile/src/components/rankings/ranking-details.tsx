@@ -1,5 +1,6 @@
 import { NativeRankingResults, nativeRankingResultSelection } from '@/components/players/native-ranking-results';
 import type { NativeRankingCategory } from '@/lib/native-player-ranking-results';
+import { SAPA_MAIN_RANKINGS } from '@/lib/sapa-main-ranking-edition';
 import { trackEvent } from '@/lib/analytics';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, Share, View } from 'react-native';
@@ -85,7 +86,9 @@ export function NativeEditionRankingDetails({ player, published, onClose }: {
  const router = useRouter();
  const refreshKey = useForegroundClock(5 * 60 * 1000);
  const { category, edition, revision, playerId } = published;
- const selection = nativeRankingResultSelection(category, revision, edition, { rank: player.rank, points: player.points });
+ const selection = Object.hasOwn(SAPA_MAIN_RANKINGS, category)
+  ? nativeRankingResultSelection(category, revision, edition, { rank: player.rank, points: player.points })
+  : null;
  return <Modal visible animationType="slide" onRequestClose={onClose}>
   <View style={{ flex: 1, backgroundColor: '#F5F6F3', paddingTop: safe.top, paddingBottom: safe.bottom }}>
    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}>

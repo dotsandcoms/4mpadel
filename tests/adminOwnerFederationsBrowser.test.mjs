@@ -30,6 +30,13 @@ const federationMemberLookup = rpc('find_admin_federation_member_player');
 const federationMemberAction = rpc('admin_federation_member_action');
 const publicReview = rpc('review_native_sapa_public_edition');
 const publicActivation = rpc('activate_native_sapa_public_edition');
+const circuitReview = rpc('review_native_circuit_ranking_edition');
+const circuitPublish = rpc('publish_native_circuit_ranking_edition');
+const circuitFile = { category:'broll-men', edition:'2026-12-01', sourceReference:'Approved Broll fixture standings',
+  sourceCount:2, rows:[{playerId:'9007199254740995', rank:1, points:'120.5'}, {playerId:'102', rank:2, points:'88'}] };
+const circuitPayload = { p_category:circuitFile.category, p_edition:circuitFile.edition,
+  p_source_reference:circuitFile.sourceReference, p_source_count:circuitFile.sourceCount,
+  p_rows:circuitFile.rows.map(row => ({...row,points:Number(row.points)})) };
 const reviewScope = { p_category:edition.category, p_revision:edition.revision };
 const types = { '.js':'text/javascript', '.css':'text/css', '.png':'image/png', '.svg':'image/svg+xml' };
 const cors = { 'access-control-allow-origin':'*', 'access-control-allow-methods':'GET, HEAD, POST, OPTIONS' };
@@ -74,6 +81,7 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
     const page = await browser.newPage();
     const calls = [], failures = [];
     let coverageAvailable = false;
+    let circuitRevision = 0;
     const platform = role === 'platform' || role === 'older-platform';
     try {
       await page.setViewport({width:390,height:844});
@@ -151,6 +159,24 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
             case rpc('get_admin_native_sapa_main_status'):
               assert(platform);
               data = { men:edition, women:null };
+              break;
+            case circuitReview:
+              assert(platform);
+              assert.deepEqual(args, circuitPayload);
+              data = { category:circuitFile.category, edition:circuitFile.edition, sourceCount:circuitFile.sourceCount,
+                reference:circuitFile.sourceReference, previousRevision:circuitRevision, reviewKey,
+                rows:circuitPayload.p_rows.map((row, index) => ({...row,name:'Circuit Player ' + (index + 1),change:null})) };
+              break;
+            case circuitPublish:
+              assert(platform);
+              assert.deepEqual(args, {...circuitPayload,p_confirmed:true,p_review_key:reviewKey});
+              if (!circuitRevision) {
+                circuitRevision = 1;
+                return request.respond({status:409,contentType:'application/json',headers:cors,
+                  body:JSON.stringify({code:'40001',message:'The standings changed.'})});
+              }
+              data = { category:circuitFile.category, edition:circuitFile.edition, sourceCount:circuitFile.sourceCount,
+                revision:2, publishedAt:'2026-12-01T14:00:00Z' };
               break;
             case publicReview:
               assert(platform);
@@ -273,6 +299,46 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
       await contains(page,'This edition and its points breakdown are now public on 4M.');
       assert.deepEqual(callsFor(calls, publicReview), [reviewScope,reviewScope]);
       assert.deepEqual(callsFor(calls, publicActivation), [{...reviewScope,p_review_key:reviewKey,p_confirm_coverage:true}]);
+    }));
+
+  await t.test('circuit standings validate local files and require exact review after a stale publication', () =>
+    withPage('platform', async (page,calls) => {
+      await click(page,'Ranking editions');
+      await click(page,'Circuit standings');
+      const upload = payload => page.$eval('input[type=file]', (input, draft) => {
+        const list = new DataTransfer();
+        list.items.add(new File([JSON.stringify(draft)], 'broll-approved.json', { type:'application/json' }));
+        input.files = list.files;
+        input.dispatchEvent(new Event('change', { bubbles:true }));
+      }, payload);
+      await upload({...circuitFile,sourceCount:3});
+      await contains(page,'The official player count must match');
+      assert.deepEqual(callsFor(calls, circuitReview), []);
+      await upload(circuitFile);
+      await contains(page,circuitFile.sourceReference);
+      await click(page,'Review uploaded standings');
+      await contains(page,'Circuit Player 1');
+      assert.equal(await page.$eval('.ap-sapa-confirm-edition button[type=submit]', button => button.disabled), true);
+      await click(page,'Back to file');
+      await contains(page,'broll-approved.json');
+      assert.deepEqual(callsFor(calls, circuitPublish), []);
+      await click(page,'Review uploaded standings');
+      await contains(page,'Circuit Player 1');
+      await page.$eval('.ap-sapa-confirm-edition input', checkbox => checkbox.click());
+      await click(page,'Publish circuit standings');
+      await contains(page,'Review the uploaded file again');
+      await contains(page,'broll-approved.json');
+      await click(page,'Review uploaded standings');
+      await contains(page,'Current public revision 1');
+      assert.equal(await page.$eval('.ap-sapa-confirm-edition button[type=submit]', button => button.disabled), true);
+      await page.$eval('.ap-sapa-confirm-edition input', checkbox => checkbox.click());
+      await click(page,'Publish circuit standings');
+      await contains(page,'published for 2 players');
+      assert.deepEqual(callsFor(calls, circuitReview), [circuitPayload,circuitPayload,circuitPayload]);
+      assert.deepEqual(callsFor(calls, circuitPublish), Array(2).fill({...circuitPayload,p_confirmed:true,p_review_key:reviewKey}));
+      assert.deepEqual(callsFor(calls, publicActivation), []);
+      await click(page,'Back to ranking editions');
+      await contains(page,edition.reference);
     }));
 
   await t.test('the existing platform licence register rechecks authority from the same shell', () =>
