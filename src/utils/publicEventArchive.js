@@ -121,7 +121,7 @@ export function nativeCompetitionPath(event, tab = 'draws') {
     return `/native-draws/${encodeURIComponent(event.slug && !/^\d+$/.test(event.slug) ? event.slug : event.event_id_text || event.id)}?tab=${tab}`;
 }
 
-async function resolvePublishedHandover(client, providerId) {
+export async function resolvePublishedHandover(client, providerId) {
     try {
         const handover = await readRankedinCompetitionHandover(client, providerId);
         if (!handover) return undefined;

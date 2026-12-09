@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exactCalendarId, loadMyCalendar } from '../src/utils/myCalendar.js';
+import { exactCalendarId, loadMyCalendar, loadSavedHomeSchedule } from '../src/utils/myCalendar.js';
 
 const viewer = { id: 'signed-in-fixture', email: 'Player_One@example.invalid' };
 const profileId = '9007199254740999';
 const archiveEventId = '9007199254740993';
 const otherLargeEventId = '9007199254740994';
 const calendar = id => ({ id: Number(id), calendar_id_text: id, event_name: 'Repeated Tournament Name',
-    is_visible: true, registration_access: 'public', sanction_status: 'approved' });
+    is_visible: true, registration_access: 'public', sanction_status: 'approved',
+    start_date: ['101', '102', '107'].includes(id) ? '2026-12-10' : '2024-11-01', entry_fee: id === '102' ? 200 : 0,
+    allow_payments: id === '102' });
 const storedReceipt = {
     source: 'archive', coverage: 'complete-provider-feed', playerId: profileId,
     rankedinId: 'R900000123', providerPlayerId: '1', total: 2,
@@ -80,8 +82,11 @@ function clientFixture({
                     total: archivedMatches.length, matches: archivedMatches,
                 } };
             }
+            if (name === 'get_public_player_rankedin_match_history') return { data: null };
             if (name === 'get_public_player_upcoming_fixtures') return { data: { playerId: profileId,
-                fixtures: [{ kind: 'league', status: 'scheduled', eventId: '107' }] } };
+                fixtures: [{ id: 'round-1-fixture', kind: 'league', status: 'scheduled', eventId: '107',
+                    eventName: 'Local Club League', startsAt: '2026-12-10T18:00:00+02:00', court: 'Court 2',
+                    teamOne: ['Away'], teamTwo: ['Home'], playerTeam: 2 }] } };
             assert.equal(name, 'get_public_player_completed_matches');
             return { data: { playerId: profileId, matches: [
                 { id: '00000001-0000-4000-8000-000000000002', eventId: '108', eventName: 'Played Final',
@@ -132,4 +137,18 @@ test('rejects a requested different account and discards rows if the session cha
 
     const changed = clientFixture({ viewers: [viewer, other] });
     assert.deepEqual((await loadMyCalendar(changed.client, viewer)).events, []);
+});
+
+
+test('signed-in Home shows exact published sides, saved results and the actual player’s payment action', async () => {
+    const { client } = clientFixture();
+    const data = await loadSavedHomeSchedule(client, viewer, undefined, new Date('2026-12-09T22:30:00Z'));
+    assert.deepEqual(data.upcomingEvents.map(event => [event.db_id, event.entryCta?.action]), [
+        ['101', 'manage'], ['102', 'pay'], ['107', undefined],
+    ]);
+    assert.deepEqual(data.pastEvents.map(event => event.id), ['108', archiveEventId]);
+    assert.deepEqual(data.upcomingMatches.map(match => [match.Info.NativeEventId, match.Info.Challenger.Name, match.Info.Court]), [
+        ['107', 'Home', 'Court 2'],
+    ]);
+    assert.deepEqual(data.pastMatches.map(match => match.Info.NativeEventId), ['108']);
 });

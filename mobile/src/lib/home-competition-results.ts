@@ -102,7 +102,8 @@ async function nativeChampions(client: SupabaseClient, draws: Draw[]) {
 }
 
 /** Prefer 4M publications. The final fallback reads the saved 4M cache only. */
-export async function readHomeCompetitionResults(client: SupabaseClient, events: CalendarEvent[], strict: boolean) {
+export async function readHomeCompetitionResults(client: SupabaseClient, events: CalendarEvent[], strict: boolean,
+    { allowLegacyCache = rankedInPublicEventsEnabled } = {}) {
   const results = new Map<number, CompetitionResult>();
   const manualIds = events.filter(event => event.is_manual).map(event => event.id);
   const publicNative = new Set<number>();
@@ -137,7 +138,7 @@ export async function readHomeCompetitionResults(client: SupabaseClient, events:
     results.set(event.id, { source: 'archive', divisions: archive.payload.hasResults ? resultHighlights(archive.payload.winners) : [] });
     return null;
   }))).filter((id): id is number => id !== null);
-  if (remaining.length && rankedInPublicEventsEnabled !== false) {
+  if (remaining.length && allowLegacyCache !== false) {
     try {
       const cached = await rows<{ event_id: number; winners: unknown }>(client.from('rankedin_results_cache')
         .select('event_id,winners').eq('has_results', true).in('event_id', remaining));

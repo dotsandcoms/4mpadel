@@ -1,6 +1,8 @@
-import { readArchivedPlayerTournamentResults } from '../../mobile/src/lib/player-match-archive.ts';
+import { readArchivedPlayerHistory, readArchivedPlayerTournamentResults } from '../../mobile/src/lib/player-match-archive.ts';
 import { readArchivedPlayerParticipation } from '../../mobile/src/lib/player-participation-archive.ts';
-import { readPlayerCompletedMatches } from '../../mobile/src/lib/player-completed-matches.ts';
+import { playerCompletedMatchRow, readPlayerCompletedMatches } from '../../mobile/src/lib/player-completed-matches.ts';
+import { mergePlayerUpcomingFixtures, readPlayerUpcomingFixtures } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
+import { resolveScheduleEntryCta } from './eventCta.js';
 
 const pageSize = 500;
 const suppressedStatuses = new Set(['draft', 'pending', 'private', 'withdrawn', 'cancelled', 'canceled']);
@@ -41,13 +43,6 @@ async function readProfile(client, email, signal) {
     return !error && emailAddress(data?.email) === email ? data : null;
 }
 
-async function readUpcomingEventIds(client, playerId, signal) {
-    const { data, error } = await withSignal(client.rpc('get_public_player_upcoming_fixtures', { p_player_id: playerId }), signal);
-    if (error || data?.playerId !== playerId || !Array.isArray(data.fixtures)) return [];
-    return data.fixtures.filter(fixture => ['tournament', 'league'].includes(fixture?.kind)
-        && ['scheduled', 'live'].includes(fixture?.status)).map(fixture => fixture.eventId);
-}
-
 function publicCalendarEvent(event) {
     return event.is_visible !== false && event.cancelled_at == null
         && (event.registration_access ?? 'public') === 'public'
@@ -55,15 +50,17 @@ function publicCalendarEvent(event) {
         && !suppressedStatuses.has(String(event.event_status ?? '').trim().toLowerCase());
 }
 
-export async function loadMyCalendar(client, viewer, signal) {
-    const empty = { events: [] };
+export async function loadMyCalendar(client, viewer, signal, { includeMatchDetails = false } = {}) {
+    const empty = includeMatchDetails ? { events: [], upcomingMatches: [], pastMatches: [] } : { events: [] };
     if (!viewer?.id || !viewer.email || signal?.aborted) return empty;
     const actor = { id: viewer.id, email: emailAddress(viewer.email) };
     const { data: session, error } = await client.auth.getSession();
     if (signal?.aborted || error || !sameAccount(session?.session, actor)) return empty;
     const pattern = accountPattern(actor.email);
     const registrations = field => readOwnedRows(() => client.from('event_registrations')
-        .select('event_id_text:event_id::text,email,partner_email,status,is_test').ilike(field, pattern), signal);
+        .select(includeMatchDetails
+            ? 'event_id_text:event_id::text,email,partner_email,status,is_test,payment_status,partner_payment_status'
+            : 'event_id_text:event_id::text,email,partner_email,status,is_test').ilike(field, pattern), signal);
 
     const [scheduled, ownEntries, partnerEntries, profile] = await Promise.all([
         readOwnedRows(() => client.from('player_schedule_events').select('event_id_text:event_id::text,user_email')
@@ -76,29 +73,38 @@ export async function loadMyCalendar(client, viewer, signal) {
 
     const playerId = exactCalendarId(profile?.player_id_text);
     const rankedinId = typeof profile?.rankedin_id === 'string' ? profile.rankedin_id : null;
-    const [upcoming, completed, archive, archivedMatches] = playerId ? await Promise.all([
-        readUpcomingEventIds(client, playerId, signal).catch(() => []),
+    const [upcoming, completed, archive, archivedMatches, fullMatchArchive] = playerId ? await Promise.all([
+        readPlayerUpcomingFixtures(client, playerId, signal).catch(() => null),
         readPlayerCompletedMatches(client, playerId, signal).catch(() => null),
         readArchivedPlayerParticipation(client, playerId, rankedinId, signal),
         readArchivedPlayerTournamentResults(client, playerId, rankedinId, signal),
-    ]) : [[], null, null, []];
+        includeMatchDetails && rankedinId ? readArchivedPlayerHistory(client, playerId, rankedinId, signal, 15) : null,
+    ]) : [null, null, null, [], null];
     if (signal?.aborted) return empty;
 
     const ids = new Set();
+    const scheduledIds = new Set();
+    const entryPayments = new Map();
     const addEvent = value => {
         const id = exactCalendarId(value);
         if (id) ids.add(id);
     };
     for (const row of scheduled) {
-        if (emailAddress(row.user_email) === actor.email) addEvent(row.event_id_text);
+        if (emailAddress(row.user_email) !== actor.email) continue;
+        addEvent(row.event_id_text);
+        if (includeMatchDetails) scheduledIds.add(row.event_id_text);
     }
     for (const row of [...ownEntries, ...partnerEntries]) {
-        if (row.status === 'registered' && row.is_test !== true
-            && [row.email, row.partner_email].some(email => emailAddress(email) === actor.email)) {
-            addEvent(row.event_id_text);
+        const own = emailAddress(row.email) === actor.email;
+        if ((!own && emailAddress(row.partner_email) !== actor.email) || row.is_test === true) continue;
+        if (row.status !== 'registered' && (!includeMatchDetails || row.status !== 'pending')) continue;
+        addEvent(row.event_id_text);
+        if (includeMatchDetails) {
+            const paid = ['paid', 'comped'].includes(own ? row.payment_status : row.partner_payment_status);
+            entryPayments.set(row.event_id_text, (entryPayments.get(row.event_id_text) ?? true) && paid);
         }
     }
-    upcoming.forEach(addEvent);
+    upcoming?.fixtures.forEach(fixture => addEvent(fixture.eventId));
     completed?.matches.forEach(row => addEvent(row.eventId));
     archive?.events.forEach(row => addEvent(row.calendarId));
     for (const match of archivedMatches) {
@@ -117,11 +123,52 @@ export async function loadMyCalendar(client, viewer, signal) {
             const id = exactCalendarId(event.calendar_id_text);
             if (!ids.has(id) || !publicCalendarEvent(event)) continue;
             ids.delete(id);
-            events.push({ ...event, id });
+            const saved = { ...event, id };
+            if (includeMatchDetails) {
+                saved.fromSchedule = scheduledIds.has(id);
+                saved.isRegistered = entryPayments.has(id);
+                saved.isPaid = entryPayments.get(id) === true;
+            }
+            events.push(saved);
         }
     }
 
     if (signal?.aborted) return empty;
     const current = await client.auth.getSession();
-    return !signal?.aborted && !current.error && sameAccount(current.data?.session, actor) ? { events } : empty;
+    if (signal?.aborted || current.error || !sameAccount(current.data?.session, actor)) return empty;
+    if (!includeMatchDetails) return { events };
+    return {
+        events,
+        upcomingMatches: mergePlayerUpcomingFixtures(upcoming, []),
+        pastMatches: [...(completed?.matches.map(playerCompletedMatchRow) ?? []), ...(fullMatchArchive?.matches ?? archivedMatches)],
+    };
+}
+
+
+const southAfricanDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg' });
+
+export async function loadSavedHomeSchedule(client, viewer, signal, now = new Date()) {
+    const { events, upcomingMatches, pastMatches } = await loadMyCalendar(client, viewer, signal, { includeMatchDetails: true });
+    const today = southAfricanDay.format(now);
+    const upcomingEvents = [], pastEvents = [];
+    for (const event of events) {
+        if (!event.start_date) continue;
+        const isUpcoming = (event.end_date || event.start_date) >= today;
+        const normalized = {
+            ...event, db_id: event.id,
+            entryCta: isUpcoming && (event.isRegistered || event.fromSchedule) ? resolveScheduleEntryCta(event) : null,
+        };
+        (isUpcoming ? upcomingEvents : pastEvents).push(normalized);
+    }
+    const byStart = (left, right) => left.start_date.localeCompare(right.start_date);
+    const byRecordedTime = (left, right) => {
+        const when = match => match.Info?.Date && Date.parse(match.Info.Date) || 0;
+        return when(right) - when(left);
+    };
+    return {
+        upcomingEvents: upcomingEvents.sort(byStart).slice(0, 10),
+        pastEvents: pastEvents.sort((left, right) => byStart(right, left)).slice(0, 15),
+        upcomingMatches,
+        pastMatches: pastMatches.filter(match => match.Info?.EventName).sort(byRecordedTime).slice(0, 15),
+    };
 }

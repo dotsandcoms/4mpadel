@@ -10,6 +10,8 @@ import { getEventImage, getDefaultEventBackground } from '../utils/imageUtils';
 import CommunityCtaBanner from './CommunityCtaBanner';
 import { fetchEventEntryCounts } from '../utils/calendarEvents';
 import { areRankedinResultsPublished, hasVerifiedRankedinWinners } from '../utils/rankedinTournamentResults';
+import { publicEventAsset, publicEventLandingImage, rankedInPublicEventsEnabled } from '../utils/publicEventArchive.js';
+import { readFeaturedDrawPath, readFeaturedResults } from '../utils/featuredCompetition.js';
 import {
     isCalendarEventFinished,
     isRecentResultsAutoTier,
@@ -240,6 +242,7 @@ const TournamentCard = ({ index, title, label, date = null, image, linkPath, dra
     const [hasResults, setHasResults] = useState(false);
 
     useEffect(() => {
+        if (!rankedInPublicEventsEnabled) return;
         const checkStatus = async () => {
             const rId = rankedinId || extractRankedinId(drawPath) || extractRankedinId(linkPath);
             if (rId) {
@@ -387,7 +390,7 @@ const TournamentCard = ({ index, title, label, date = null, image, linkPath, dra
                                         <span className="text-white font-bold text-[9px] sm:text-[10px]">{registeredPlayers}</span>
                                     </div>
                                 )}
-                                {drawPath && (hasDraw || hasResults) && (
+                                {drawPath && (!rankedInPublicEventsEnabled || hasDraw || hasResults) && (
                                     <Link
                                         to={drawPath}
                                         onClick={(e) => e.stopPropagation()}
@@ -542,7 +545,7 @@ const UpcomingEventListItem = ({ title, label, startDateStr, linkPath, status, v
     );
 };
 
-const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournaments, liveFeaturedTournaments, onWatchLive }) => {
+const FeaturedSectionBlock = ({ data, index, liveTournaments, recentResultsStatus, featuredTournaments, liveFeaturedTournaments, onWatchLive }) => {
     const navigate = useNavigate();
     const { getTournamentClasses } = useRankedin();
     const [hasDraw, setHasDraw] = useState(false);
@@ -577,6 +580,7 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
     };
 
     useEffect(() => {
+        if (!rankedInPublicEventsEnabled) return;
         const checkStatus = async () => {
             // Only check for single blocks (where data.linkPath or data.rankedin_url exists)
             if (data.id !== 'recent-results' && !(data.id === 'upcoming-events' && featuredTournaments?.length > 1) && !(data.id === 'featured-live' && liveFeaturedTournaments?.length > 1)) {
@@ -736,6 +740,11 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
     const imageContent = data.id === 'recent-results' ? (
         <div className="relative z-10 w-full">
             <div className="group relative flex flex-col gap-4 w-full bg-[#0a0a0a] rounded-3xl p-4 sm:p-6 shadow-2xl border border-white/5">
+                {!rankedInPublicEventsEnabled && !items?.length && <p role="status" className="text-sm text-white/70">
+                    {recentResultsStatus === 'loading' ? 'Loading published results…'
+                        : recentResultsStatus === 'unavailable' ? 'Published results could not be loaded.'
+                        : 'No recent published results are available in 4M.'}
+                </p>}
                 {items?.slice(recentResultsPage, recentResultsPage + 1).map((t, i) => (
                     <RecentResultCard
                         key={t.id || t.eventId}
@@ -810,9 +819,13 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
                             title={t.event_name || t.eventName}
                             label={t.sapa_status || t.sapaStatus || 'Tournament'}
                             date={t.start_date ? formatTournamentDate(t.start_date, t.end_date) : t.date}
-                            image={getEventImage(t) || t.image || `https://rankedin-prod-cdn-adavg8d3dwfegkbd.z01.azurefd.net/images/upload/tournament/${t.eventId}.png`}
+                            image={rankedInPublicEventsEnabled
+                                ? getEventImage(t) || t.image || `https://rankedin-prod-cdn-adavg8d3dwfegkbd.z01.azurefd.net/images/upload/tournament/${t.eventId}.png`
+                                : publicEventLandingImage(t, true)}
                             linkPath={t.customLink || (t.event_name ? `/calendar/${t.slug || t.id}` : `/draws/${t.eventId}`)}
-                            drawPath={t.event_name ? ((t.rankedin_id || extractRankedinId(t.rankedin_url)) ? `/draws/${t.slug || t.rankedin_id || extractRankedinId(t.rankedin_url)}` : null) : null}
+                            drawPath={rankedInPublicEventsEnabled
+                                ? (t.event_name && (t.rankedin_id || extractRankedinId(t.rankedin_url)) ? `/draws/${t.slug || t.rankedin_id || extractRankedinId(t.rankedin_url)}` : null)
+                                : t.publishedDrawPath}
                             buttonLabel={t.event_name ? "VIEW DETAILS" : "VIEW RESULTS"}
                             status={t.sapa_status || t.sapaStatus || 'Gold'}
                             registeredPlayers={t.registered_players || t.registeredPlayers}
@@ -936,6 +949,9 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
                         const rId = data.rankedinId || extractRankedinId(data.rankedin_url) || extractRankedinId(data.linkPath);
                         const slugMatch = data.linkPath?.match(/\/calendar\/([^\/]+)/);
                         const slug = slugMatch ? slugMatch[1] : null;
+                        const drawLink = rankedInPublicEventsEnabled
+                            ? (hasDraw || hasResults) && rId && `/draws/${slug || rId}`
+                            : data.publishedDrawPath;
 
                         return (
                             <div className="flex flex-col sm:flex-row items-center gap-4 w-full">
@@ -958,9 +974,9 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
                                     </button>
                                 )}
 
-                                {(hasDraw || hasResults) && rId && (
+                                {drawLink && (
                                     <button
-                                        onClick={(e) => { e.stopPropagation(); navigate(`/draws/${slug || rId}`); }}
+                                        onClick={(e) => { e.stopPropagation(); navigate(drawLink); }}
                                         className={`group/btn relative flex items-center justify-center w-full bg-white/5 border-2 ${statusColors.border} hover:${statusColors.solid} px-6 py-4 rounded-2xl transition-all duration-300 shadow-xl ${statusColors.glow}`}
                                     >
                                         <GitBranch className={`absolute left-6 w-5 h-5 ${statusColors.text} group-hover:${statusColors.solidText} transition-colors`} />
@@ -1447,7 +1463,9 @@ const FeaturedTournamentHero = ({ events = [], session = null }) => {
                                         <div key={event.id} className="w-full min-w-full">
                                             <FeaturedEventSlide
                                                 event={event}
-                                                cta={ctaByEventId[event.id] || { label: 'Register', action: 'register' }}
+                                                cta={!rankedInPublicEventsEnabled && !event.is_manual
+                                                    ? { label: 'View', action: 'view' }
+                                                    : ctaByEventId[event.id] || { label: 'Register', action: 'register' }}
                                                 onCta={handleCta}
                                             />
                                         </div>
@@ -1496,6 +1514,7 @@ const FeaturedTournamentHero = ({ events = [], session = null }) => {
 const FeaturedSections = ({ session = null }) => {
     const { getRecentTournaments, getTournamentStandings, getTournamentWinners } = useRankedin();
     const [liveTournaments, setLiveTournaments] = useState([]);
+    const [recentResultsStatus, setRecentResultsStatus] = useState('loading');
     const [featuredTournaments, setFeaturedTournaments] = useState([]);
     const [liveFeaturedTournaments, setLiveFeaturedTournaments] = useState([]);
     const [featuredData, setFeaturedData] = useState(featuredDataTemplate);
@@ -1523,7 +1542,7 @@ const FeaturedSections = ({ session = null }) => {
                     .limit(10);
 
                 // Include eligible past events, then check official standings before displaying them.
-                const { data: autoTierResults } = await supabase
+                const { data: autoTierResults, error: autoTierError } = await supabase
                     .from('calendar')
                     .select('*, registered_players, start_date, end_date')
                     .in('sapa_status', RECENT_RESULTS_AUTO_TIERS)
@@ -1544,7 +1563,14 @@ const FeaturedSections = ({ session = null }) => {
                     .sort((a, b) => new Date(b.start_date) - new Date(a.start_date))
                     .slice(0, 10);
 
-                if (mergedResults.length > 0 && !error) {
+                if (!rankedInPublicEventsEnabled) {
+                    if (error && autoTierError) throw error;
+                    const published = await readFeaturedResults(supabase, mergedResults);
+                    setLiveTournaments(published.map(({ event: t, winnerName }) => ({
+                        ...t, winnerName, customLink: `/calendar/${encodeURIComponent(t.slug || t.id)}?tab=results`,
+                    })));
+                    setRecentResultsStatus('ready');
+                } else if (mergedResults.length > 0 && !error) {
                     // Pull cached RankedIn winners so we can surface the Men's Open champions on each result card
                     const { data: resultsCache } = await supabase
                         .from('rankedin_results_cache')
@@ -1585,6 +1611,10 @@ const FeaturedSections = ({ session = null }) => {
                 }
             } catch (err) {
                 console.error("Error fetching tournament results:", err);
+                if (!rankedInPublicEventsEnabled) {
+                    setRecentResultsStatus('unavailable');
+                    return;
+                }
                 const data = await getRecentTournaments(10);
                 setLiveTournaments(data);
             }
@@ -1670,10 +1700,14 @@ const FeaturedSections = ({ session = null }) => {
                     .limit(10);
 
                 if (data && !error) {
-                    setLiveFeaturedTournaments(data);
+                    const events = rankedInPublicEventsEnabled ? data : await Promise.all(data.map(async event => ({
+                        ...event,
+                        publishedDrawPath: await readFeaturedDrawPath(supabase, event).catch(() => null),
+                    })));
+                    setLiveFeaturedTournaments(events);
 
-                    if (data.length === 1) {
-                        const singleEvent = data[0];
+                    if (events.length === 1) {
+                        const singleEvent = events[0];
                         setFeaturedData(prevData => {
                             const newData = [...prevData];
                             const liveIndex = newData.findIndex(item => item.id === 'featured-live');
@@ -1684,9 +1718,11 @@ const FeaturedSections = ({ session = null }) => {
                                     cardLabel: singleEvent.sapa_status || 'Live Event',
                                     highlight: singleEvent.live_youtube_url ? 'Streaming Now' : 'Starting Soon',
                                     date: formatTournamentDate(singleEvent.start_date, singleEvent.end_date),
-                                    image: getEventImage(singleEvent) || newData[liveIndex].image,
+                                    image: rankedInPublicEventsEnabled ? (getEventImage(singleEvent) || newData[liveIndex].image)
+                                        : publicEventLandingImage(singleEvent, true),
                                     linkPath: `/calendar/${singleEvent.slug || singleEvent.id}`,
-                                    youtubeUrl: singleEvent.live_youtube_url,
+                                    publishedDrawPath: singleEvent.publishedDrawPath,
+                                    youtubeUrl: publicEventAsset(singleEvent.live_youtube_url),
                                     livePlayers: singleEvent.live_players,
                                     nextMatch: singleEvent.next_match,
                                     tournament_tag: singleEvent.tournament_tag,
@@ -1735,6 +1771,7 @@ const FeaturedSections = ({ session = null }) => {
                         data={section}
                         index={index}
                         liveTournaments={section.id === 'recent-results' ? liveTournaments : null}
+                        recentResultsStatus={recentResultsStatus}
                         featuredTournaments={null}
                         liveFeaturedTournaments={section.id === 'featured-live' ? liveFeaturedTournaments : null}
                         onWatchLive={openVideoModal}

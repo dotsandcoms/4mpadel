@@ -16,6 +16,8 @@ import {
 import { resolveScheduleEntryCta } from '../utils/eventCta';
 import { getEventStatusColors, getContrastTextForAccent } from '../utils/eventStatus';
 import { rankedInPublicRankingsEnabled, readPublishedHomeRanking } from '../utils/publicRankingSource.js';
+import { publicEventAsset, rankedInPublicEventsEnabled } from '../utils/publicEventArchive.js';
+import { exactCalendarId, loadSavedHomeSchedule } from '../utils/myCalendar.js';
 import { readNativeSapaMainRankingPlayer, readSapaMainRankingEdition, SAPA_MAIN_RANKING_LIMIT } from '../../mobile/src/lib/sapa-main-ranking-edition';
 
 const parseMatchDate = (dateStr) => {
@@ -35,6 +37,10 @@ const getEventEndDate = (event) => {
 };
 
 const pad2 = (n) => String(n).padStart(2, '0');
+const fixtureTime = new Intl.DateTimeFormat('en-ZA', {
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+    timeZone: 'Africa/Johannesburg',
+});
 
 /** Live countdown to event start_date — My Schedule upcoming events */
 const EventStartsCountdown = ({ startDate, accent = '#EAB308' }) => {
@@ -129,7 +135,7 @@ const Hero = () => {
     const { getPlayerEventsAsync, getPlayerMatches, getPlayerProfile, getOrganisationRankings } = useRankedin();
 
     const scheduleEmail = session?.user
-        ? (sessionStorage.getItem('admin_test_login_email') || session.user.email)
+        ? (rankedInPublicEventsEnabled && sessionStorage.getItem('admin_test_login_email') || session.user.email)
         : null;
     const { pendingPayments } = usePendingPayments(scheduleEmail);
 
@@ -213,7 +219,17 @@ const Hero = () => {
         // Respect admin impersonation (set by PlayerManager) so the Hero shows the
         // impersonated user's events/matches instead of the logged-in admin's own.
         const impersonationEmail = sessionStorage.getItem('admin_test_login_email');
-        const targetEmail = impersonationEmail || session.user.email;
+        const targetEmail = rankedInPublicEventsEnabled && impersonationEmail || session.user.email;
+        let latestSavedRead = 0;
+        if (!rankedInPublicEventsEnabled) {
+            setUpcomingEvents([]);
+            setPastEvents([]);
+            setNextMatch(null);
+            setUpcomingMatchesList([]);
+            setPastMatchesList([]);
+            setMatchesCount(0);
+            setWinLossStats(null);
+        }
 
         const CACHE_KEY = `hero_events_${targetEmail}`;
         const PAST_EVENTS_CACHE_KEY = `hero_past_events_${targetEmail}`;
@@ -221,7 +237,27 @@ const Hero = () => {
         const PAST_MATCHES_CACHE_KEY = `hero_past_matches_${targetEmail}`;
         const CACHE_TTL = 30 * 60 * 1000; // 30 minutes
 
+        const fetchSavedSchedule = async () => {
+            const read = ++latestSavedRead;
+            try {
+                const schedule = await loadSavedHomeSchedule(supabase, session.user, signal);
+                if (signal.aborted || read !== latestSavedRead) return;
+                const next = schedule.upcomingMatches[0] ?? null;
+                setUpcomingEvents(schedule.upcomingEvents);
+                setPastEvents(schedule.pastEvents);
+                setUpcomingMatchesList(schedule.upcomingMatches);
+                setPastMatchesList(schedule.pastMatches);
+                setNextMatch(next);
+                setMatchesCount(schedule.upcomingMatches.length);
+                if (read === 1 && (next || schedule.upcomingEvents.length)) setActiveHeroTab(next ? 'matches' : 'events');
+            } catch (error) {
+                if (!signal.aborted && read === latestSavedRead) console.error('4M schedule load failed:', error);
+            } finally {
+                if (!signal.aborted && read === latestSavedRead) setEventsLoading(false);
+            }
+        };
         const fetchPlayerEventsAndMatches = async () => {
+            if (!rankedInPublicEventsEnabled) return fetchSavedSchedule();
             try {
                 // Check player details cache
                 const PLAYER_METADATA_KEY = `player_metadata_${targetEmail}`;
@@ -556,7 +592,7 @@ const Hero = () => {
         let isCacheExpired = true;
         let hasCachedMatch = false;
 
-        try {
+        if (rankedInPublicEventsEnabled) try {
             const cachedPastEvents = localStorage.getItem(PAST_EVENTS_CACHE_KEY);
             if (cachedPastEvents) {
                 const { events } = JSON.parse(cachedPastEvents);
@@ -625,7 +661,7 @@ const Hero = () => {
         fetchPlayerEventsAndMatches();
 
         const handleRegistrationsChanged = () => {
-            try {
+            if (rankedInPublicEventsEnabled) try {
                 localStorage.removeItem(CACHE_KEY);
                 localStorage.removeItem(PAST_EVENTS_CACHE_KEY);
                 localStorage.removeItem(MATCH_CACHE_KEY);
@@ -658,7 +694,7 @@ const Hero = () => {
             window.removeEventListener(SCHEDULE_CHANGED_EVENT, handleRegistrationsChanged);
             window.removeEventListener('visibilitychange', handleVisibility);
         };
-    }, [session, getPlayerEventsAsync, getPlayerMatches]);
+    }, [session, getPlayerEventsAsync, getPlayerMatches, getPlayerProfile]);
 
     // Fetch lightweight player profile (name, ranking, points) for the personalized greeting/stats
     useEffect(() => {
@@ -669,7 +705,7 @@ const Hero = () => {
 
         // Respect admin impersonation so the greeting/stats reflect the impersonated user, not the admin
         const impersonationEmail = sessionStorage.getItem('admin_test_login_email');
-        const email = impersonationEmail || session.user.email;
+        const email = rankedInPublicEventsEnabled && impersonationEmail || session.user.email;
         const CACHE_KEY = `hero_player_stats_${rankedInPublicRankingsEnabled ? 'v3' : 'published-v1'}_${email}`;
         let cancelled = false;
 
@@ -746,11 +782,12 @@ const Hero = () => {
     };
 
     const firstName = player?.name ? player.name.split(' ')[0] : null;
+    const playerImage = publicEventAsset(player?.image_url);
 
     const handleEventClick = (event) => {
         if (event.slug || event.db_id) navigate(`/calendar/${event.slug || event.db_id}`);
-        else if (
-            !event.id?.toString().startsWith('local_')
+        else if (rankedInPublicEventsEnabled
+            && !event.id?.toString().startsWith('local_')
             && !event.id?.toString().startsWith('schedule_')
         ) {
             window.open(`https://www.rankedin.com/en/tournament/${event.id}`, '_blank');
@@ -813,7 +850,7 @@ const Hero = () => {
         const statusColors = getEventStatusColors(event.sapa_status);
         const accent = statusColors.fill;
         const entryCta = showStartCountdown
-            ? (event.entryCta || resolveScheduleEntryCta(event))
+            ? (rankedInPublicEventsEnabled ? event.entryCta || resolveScheduleEntryCta(event) : event.entryCta)
             : null;
 
         return (
@@ -930,6 +967,15 @@ const Hero = () => {
         );
     };
 
+    const matchDestination = (match) => {
+        if (!rankedInPublicEventsEnabled) {
+            const info = match.Info;
+            const eventId = exactCalendarId(info?.NativeEventId ?? info?.ArchivedCalendarEventId);
+            if (eventId) return `/calendar/${eventId}?tab=${scheduleTimeFilter === 'past' ? 'results' : 'draws'}`;
+        }
+        return '/profile?tab=matches';
+    };
+
     const renderFeaturedMatchCard = (match) => {
         const info = match.Info || {};
         const team1P1 = info.Challenger?.Name || 'TBD';
@@ -940,8 +986,8 @@ const Hero = () => {
         return (
             <div
                 className="group relative rounded-[16px] p-[1px] overflow-hidden bg-white/5 shadow-xl transition-all duration-300 hover:-translate-y-1 hover:scale-[1.02] hover:shadow-[0_0_20px_rgba(249,115,22,0.15)] cursor-pointer w-full"
-                onClick={() => navigate('/profile?tab=matches')}
-                onKeyDown={(e) => { if (e.key === 'Enter') navigate('/profile?tab=matches'); }}
+                onClick={() => navigate(matchDestination(match))}
+                onKeyDown={(e) => { if (e.key === 'Enter') navigate(matchDestination(match)); }}
                 role="button"
                 tabIndex={0}
             >
@@ -960,7 +1006,7 @@ const Hero = () => {
                         </div>
                         {info.Date && (
                             <span className="text-xs font-medium text-white/70 whitespace-nowrap bg-white/5 border border-white/10 px-1.5 py-0.5 rounded shrink-0">
-                                {info.Date}
+                                {info.NativeFixtureId ? fixtureTime.format(new Date(info.Date)) : info.Date}
                             </span>
                         )}
                     </div>
@@ -1059,7 +1105,7 @@ const Hero = () => {
             <button
                 key={`${info.EventName}_${info.Date}_${idx}`}
                 type="button"
-                onClick={() => navigate('/profile?tab=matches')}
+                onClick={() => navigate(matchDestination(match))}
                 className={`flex items-center gap-4 p-4 hover:bg-white/5 transition-colors text-left group w-full ${idx !== total - 1 ? 'border-b border-white/10' : ''}`}
             >
                 <div className="flex items-center gap-3 shrink-0">
@@ -1219,8 +1265,8 @@ const Hero = () => {
                             <div className="w-full text-left bg-[#0a0a0a]/70 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5 sm:p-5">
                                 <div className="flex items-stretch gap-4 sm:gap-5">
                                     <div className="w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 rounded-full overflow-hidden border-2 border-white/10 bg-white/5 shrink-0 flex items-center justify-center shadow-lg self-center">
-                                        {player.image_url ? (
-                                            <img src={player.image_url} alt="" className="w-full h-full object-cover" />
+                                        {playerImage ? (
+                                            <img src={playerImage} alt="" className="w-full h-full object-cover" />
                                         ) : (
                                             <User size={32} className="text-white/40" />
                                         )}
@@ -1284,11 +1330,11 @@ const Hero = () => {
                                             <div className="w-px bg-white/10 shrink-0 self-stretch my-0.5" />
                                             <div className="flex flex-col items-start text-left flex-1 min-w-0 pl-3">
                                                 <p className="text-white font-extrabold text-base sm:text-xl leading-none">
-                                                    {typeof winLossStats === 'string'
-                                                        ? winLossStats
-                                                        : (winLossStats ? `${winLossStats.wins}-${winLossStats.losses}` : '—')}
+                                                    {!rankedInPublicEventsEnabled ? pastMatchesList.length
+                                                        : typeof winLossStats === 'string' ? winLossStats
+                                                            : (winLossStats ? `${winLossStats.wins}-${winLossStats.losses}` : '—')}
                                                 </p>
-                                                <p className="text-gray-500 text-[8px] sm:text-[9px] font-black uppercase tracking-widest mt-0.5">W-L</p>
+                                                <p className="text-gray-500 text-[8px] sm:text-[9px] font-black uppercase tracking-widest mt-0.5">{rankedInPublicEventsEnabled ? 'W-L' : 'Recent results'}</p>
                                             </div>
                                         </div>
                                     </div>
