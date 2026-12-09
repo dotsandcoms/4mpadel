@@ -887,6 +887,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
     const [uploadingPoster, setUploadingPoster] = useState(false);
     const [uploadingOrgLogo, setUploadingOrgLogo] = useState(false);
     const [uploadingSponsor, setUploadingSponsor] = useState(false);
+    const sponsorUploadRef = useRef(null);
     const [uploadingKit, setUploadingKit] = useState(false);
     const [uploadingGallery, setUploadingGallery] = useState(false);
     const [expandedDivisionKey, setExpandedDivisionKey] = useState(null);
@@ -1130,6 +1131,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         setAccessCodeError('');
         setSavedAccessCode(null);
         setUploadingCover(false);
+        setUploadingSponsor(false);
         if (!isOpen) {
             setWorkingEvent(null);
             setSeriesSiblings([]);
@@ -1196,7 +1198,10 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
             setDivisions([emptyDivision(base.license_required_default)]);
             setShowPrizeBreakdown(false);
         }
-        return () => { coverUploadRef.current = null; };
+        return () => {
+            coverUploadRef.current = null;
+            sponsorUploadRef.current = null;
+        };
         // Only re-init when the modal opens or a different event is loaded — not after in-session saves.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen, editingEvent?.id]);
@@ -1734,6 +1739,10 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         });
     };
 
+    const eventMediaFolder = activeEvent?.id
+        ? `events/${activeEvent.id}`
+        : `drafts/${organisation?.id || form.organisation_id || 'calendar'}`;
+
     const handleCoverUpload = async (e) => {
         const input = e.currentTarget;
         const file = input.files?.[0];
@@ -1744,10 +1753,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         coverUploadRef.current = request;
         setUploadingCover(true);
         try {
-            const folder = activeEvent?.id
-                ? `events/${activeEvent.id}`
-                : `drafts/${organisation?.id || form.organisation_id || 'calendar'}`;
-            const url = await uploadResizedImage(file, 'cover', { bucket: 'event-covers', folder });
+            const url = await uploadResizedImage(file, 'cover', { bucket: 'event-covers', folder: eventMediaFolder });
             if (coverUploadRef.current !== request) return;
             setField('custom_image_url', url);
             toast.success('Cover photo uploaded');
@@ -1842,27 +1848,48 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
     const removeOrgLogo = () => setField('organiser_logo_url', '');
 
     const handleSponsorUpload = async (e, { asMain = false } = {}) => {
-        const files = Array.from(e.target.files || []);
-        if (!files.length) return;
+        const input = e.currentTarget;
+        const files = Array.from(input.files || []);
+        input.value = '';
+        if (!files.length || saving || sponsorUploadRef.current) return;
+
+        const request = Symbol();
+        sponsorUploadRef.current = request;
+        setUploadingSponsor(true);
         try {
-            setUploadingSponsor(true);
             const urls = [];
-            for (const file of files) urls.push(await uploadResizedImage(file, 'sponsors'));
+            for (const file of files) {
+                const url = await uploadResizedImage(file, 'sponsors', {
+                    bucket: 'event-sponsor-logos',
+                    folder: eventMediaFolder,
+                });
+                if (sponsorUploadRef.current !== request) return;
+                urls.push(url);
+            }
             setForm((prev) => {
-                const current = [...(prev.sponsor_logos || [])];
-                if (asMain) {
-                    // Replace or insert main sponsor at index 0
-                    if (current.length === 0) return { ...prev, sponsor_logos: urls };
-                    return { ...prev, sponsor_logos: [urls[0], ...current.slice(1), ...urls.slice(1)] };
-                }
-                return { ...prev, sponsor_logos: [...current, ...urls] };
+                const current = prev.sponsor_logos || [];
+                const sponsor_logos = asMain
+                    ? [urls[0], ...current.slice(1), ...urls.slice(1)]
+                    : [...current, ...urls];
+                return { ...prev, sponsor_logos };
             });
-            toast.success(`${urls.length} sponsor logo(s) uploaded`);
+            toast.success(urls.length === 1 ? 'Sponsor logo uploaded' : `${urls.length} sponsor logos uploaded`);
         } catch (err) {
-            toast.error('Failed to upload sponsor logo');
+            if (sponsorUploadRef.current !== request) return;
+            console.error('Error uploading sponsor logo:', err);
+            const status = Number(err?.statusCode ?? err?.status);
+            if (status === 403 || err?.message?.includes('row-level security')) {
+                toast.error('You don’t have permission to upload sponsor logos for this event.');
+            } else if (err?.type === 'error') {
+                toast.error('Choose a valid image file for the sponsor logo.');
+            } else {
+                toast.error('Failed to upload sponsor logo. Try again.');
+            }
         } finally {
-            setUploadingSponsor(false);
-            e.target.value = '';
+            if (sponsorUploadRef.current === request) {
+                sponsorUploadRef.current = null;
+                setUploadingSponsor(false);
+            }
         }
     };
 
@@ -2549,7 +2576,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
      * @param {{ stayOpen?: boolean }} options - stayOpen (default true) keeps the builder open after save
      */
     const handleSave = async (mode = 'publish', { stayOpen = true } = {}) => {
-        if (coverUploadRef.current) return;
+        if (coverUploadRef.current || sponsorUploadRef.current) return;
         if (mode === 'draft') {
             if (!validateDraft()) return;
         } else {
@@ -4837,7 +4864,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                             accept="image/*"
                                                             className="hidden"
                                                             onChange={(e) => handleSponsorUpload(e, { asMain: true })}
-                                                            disabled={uploadingSponsor}
+                                                            disabled={uploadingSponsor || saving}
                                                         />
                                                     </label>
                                                 </div>
@@ -4894,7 +4921,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                             multiple
                                                             className="hidden"
                                                             onChange={(e) => handleSponsorUpload(e, { asMain: false })}
-                                                            disabled={uploadingSponsor}
+                                                            disabled={uploadingSponsor || saving}
                                                         />
                                                     </label>
                                                 </div>
@@ -5213,7 +5240,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                     <button
                                         type="button"
                                         onClick={() => handleSave('draft', { stayOpen: true })}
-                                        disabled={saving || uploadingCover}
+                                        disabled={saving || uploadingCover || uploadingSponsor}
                                         title="Save progress and keep editing"
                                         className="px-4 py-2 rounded-xl font-bold text-gray-200 border border-white/15 hover:bg-white/5 flex items-center gap-2 transition-colors disabled:opacity-50"
                                     >
@@ -5230,7 +5257,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                     <button
                                         type="button"
                                         onClick={() => handleSave('draft', { stayOpen: true })}
-                                        disabled={saving || uploadingCover}
+                                        disabled={saving || uploadingCover || uploadingSponsor}
                                         title="Save progress and keep editing"
                                         className="px-4 py-2 rounded-xl font-bold text-gray-200 border border-white/15 hover:bg-white/5 flex items-center gap-2 transition-colors disabled:opacity-50"
                                     >
@@ -5247,7 +5274,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                     <button
                                         type="button"
                                         onClick={() => handleSave('publish', { stayOpen: true })}
-                                        disabled={saving || uploadingCover || reviewIssues.errors.length > 0}
+                                        disabled={saving || uploadingCover || uploadingSponsor || reviewIssues.errors.length > 0}
                                         title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : (form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
                                         className="bg-padel-green text-black px-5 py-2 rounded-xl font-bold flex items-center gap-2 hover:bg-white transition-colors disabled:opacity-50"
                                     >
