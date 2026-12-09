@@ -17,6 +17,13 @@ on:
         description: Preview public source data without writing to Supabase
         type: boolean
         default: true
+      scope:
+        description: General archive or verified player match histories
+        type: choice
+        options:
+          - archive
+          - player_matches
+        default: archive
       pilot_targets:
         description: Optional comma-separated player IDs or event IDs such as tournament:74440
         type: string
@@ -43,6 +50,7 @@ jobs:
       - name: Sync archive batch
         env:
           RANKEDIN_HISTORY_TARGET: ${{ inputs.target || 'production' }}
+          RANKEDIN_HISTORY_SCOPE: ${{ inputs.scope || 'archive' }}
           RANKEDIN_HISTORY_DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || format('{0}', inputs.dry_run) }}
           RANKEDIN_HISTORY_PILOT_TARGETS: ${{ inputs.pilot_targets }}
           RANKEDIN_HISTORY_ENABLED: ${{ vars.RANKEDIN_HISTORY_ENABLED }}

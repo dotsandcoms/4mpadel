@@ -2,6 +2,7 @@ import {
     done, eventReference, fingerprint, job, label, numericId, pageParameters, pageResult,
     playerId, record, rows, SourceIssue,
 } from './rankedin-history-source.mjs';
+import { addPlayerMatchPublication } from './rankedin-history-player-publication.mjs';
 
 export const publicPlayer = (id, name, url, internalId) => ({
     id: playerId(id) ?? playerId(label(url)?.match(/\/player\/(R[0-9]{9})(?:[/?#]|$)/i)?.[1]),
@@ -72,8 +73,14 @@ async function catalogue(task, source) {
 async function player(task, source) {
     const owner = task.args.player_id;
     const response = await source.get('player/playerprofileinfoasync', { rankedinId: owner, language: 'en' });
-    const id = numericId(response?.Id ?? response?.Header?.PlayerId);
-    if (!id || response.IsFake || playerId(response.Header?.RankedinId) !== owner) {
+    const exactId = value => {
+        if (typeof value !== 'string' && !Number.isSafeInteger(value)) return undefined;
+        const id = numericId(value);
+        return id && id.length <= 19 && BigInt(id) <= 9223372036854775807n ? id : undefined;
+    };
+    const headerId = response?.Header?.PlayerId;
+    const id = exactId(response?.Id ?? headerId);
+    if (!id || (headerId != null && exactId(headerId) !== id) || response.IsFake || playerId(response.Header?.RankedinId) !== owner) {
         return done([], [], 7, 'profile_identity_unverified');
     }
     const args = { player_id: owner, internal_id: id };
@@ -106,7 +113,7 @@ function directMatch(item, owner) {
         .filter(Boolean).map(side => publicPlayer(side.RankedinId, side.Name, side.PlayerUrl, side.Id));
     const event = eventReference(info.EventUrl);
     const score = item.Score?.Score;
-    const sets = Array.isArray(score) ? score.filter(set => Number.isFinite(set.Score1) && Number.isFinite(set.Score2))
+    const sets = Array.isArray(score) ? score.filter(set => Number.isFinite(set?.Score1) && Number.isFinite(set?.Score2))
         .map(set => ({ Score1: set.Score1, Score2: set.Score2 })) : [];
     return record('match', challengeId ? 'challenge:' + challengeId : 'player-match:' + matchId, {
         challenge_id: challengeId,
@@ -128,11 +135,15 @@ async function playerMatches(task, source) {
         playerid: task.args.internal_id, takehistory: true, language: 'en', ...pageParameters(task, take),
     });
     const items = rows(response?.Payload);
-    const valid = items.filter(item => label(item?.Info?.EventName) && item.Info.EventName !== 'EventName');
+    const valid = items.filter(item => {
+        const name = label(item?.Info?.EventName);
+        return name && !/^eventname$/i.test(name);
+    });
     if (items.length && !valid.length) return done([], [], 7, 'player_match_feed_placeholder');
     const records = valid.map(item => directMatch(item, owner)).filter(Boolean);
     const issue = records.length !== items.length ? 'player_match_id_unavailable' : undefined;
-    return pageResult(task, response, items, records.map(r => r.key), done(records, [], 7, issue), take);
+    const result = pageResult(task, response, items, records.map(r => r.key), done(records, [], 7, issue), take);
+    return addPlayerMatchPublication(task, source, response, items, result);
 }
 
 async function playerRankings(task, source) {

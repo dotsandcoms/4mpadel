@@ -4,23 +4,33 @@ import { tournamentTasks } from './rankedin-history-event.mjs';
 import { leagueTasks } from './rankedin-history-league.mjs';
 
 const handlers = { ...playerTasks, ...tournamentTasks, ...leagueTasks };
+const playerMatchJobKinds = new Set(['player', 'player_matches']);
 
 function unique(items, key) {
     return [...new Map(items.map(item => [key(item), item])).values()];
 }
 
-export async function fetchArchivePage(task, source) {
+function scopedPlayerRecords(task, records, state) {
+    if (state !== 'done') return [];
+    const { player_id: providerId, internal_id: internalId } = task.args;
+    const key = task.kind === 'player' ? providerId : `published-player-matches:${providerId}:${internalId}`;
+    return records.filter(record => record.kind === 'player' && record.key === key);
+}
+
+export async function fetchArchivePage(task, source, { playerMatchesOnly = false } = {}) {
     if (!Object.hasOwn(handlers, task.kind)) throw new Error('Unknown archive job type');
+    if (playerMatchesOnly && !playerMatchJobKinds.has(task.kind)) throw new Error('Unexpected job in the player match archive scope.');
     const result = await handlers[task.kind](task, source);
     const issue = task.cursor?.issue ?? result.issue;
     const gap = issue && result.state === 'done';
+    const jobs = playerMatchesOnly ? result.jobs.filter(job => playerMatchJobKinds.has(job.kind)) : result.jobs;
     return {
         ...result,
         state: gap ? 'gap' : result.state,
         cursor: result.cursor ? { ...result.cursor, issue } : {},
         issue,
         records: unique(result.records, r => r.kind + ':' + r.key),
-        jobs: unique(result.jobs, j => j.key),
+        jobs: unique(jobs, j => j.key),
     };
 }
 
@@ -53,21 +63,40 @@ export function pilotTargets(input = '') {
     }), target => target.key);
 }
 
+function playerMatchTargets(targets) {
+    if (targets.some(target => target.kind !== 'player' || !playerId(target.args.player_id))) {
+        throw new Error('Player match backfill accepts only exact RankedIn player IDs.');
+    }
+    return targets.length ? targets.map(target => target.args.player_id) : null;
+}
+
+function countVerifiedMatchHistories(report, records) {
+    report.verified_player_histories += records.filter(record =>
+        record.kind === 'player' && record.key.startsWith('published-player-matches:')).length;
+}
+
 export async function previewArchive(database, targets, options = {}) {
+    const { playerMatchesOnly = false } = options;
+    const selectedPlayerIds = playerMatchesOnly ? playerMatchTargets(targets) : null;
+    if (playerMatchesOnly && !selectedPlayerIds) {
+        throw new Error('Choose at least one RankedIn player ID for a player match dry run.');
+    }
     const source = options.source ?? createRankedinSource(options);
     const queue = [...targets];
     const known = new Set(queue.map(task => task.key));
     const report = { dry_run: true, pages: 0, found: {}, issues: {} };
+    if (playerMatchesOnly) Object.assign(report, { scope: 'player_matches', verified_player_histories: 0 });
     while (queue.length && report.pages < 60) {
         const task = queue.shift();
         let result;
         try {
-            result = await fetchArchivePage(task, source);
+            result = await fetchArchivePage(task, source, { playerMatchesOnly });
         } catch (error) {
             result = recovery({ ...task, attempts: 0 }, error);
         }
         report.pages++;
-        for (const r of result.records ?? []) count(report.found, r.kind);
+        for (const record of result.records ?? []) count(report.found, record.kind);
+        if (playerMatchesOnly) countVerifiedMatchHistories(report, result.records ?? []);
         if (result.issue) count(report.issues, result.issue);
         if (result.issue === 'rate_limited' || result.nextSeconds === 0 && !result.cursor?.skip) break;
         if (result.state === 'page') queue.push({ ...task, cursor: result.cursor });
@@ -78,25 +107,38 @@ export async function previewArchive(database, targets, options = {}) {
         }
     }
     report.unchecked_preview_jobs = queue.length;
+    if (playerMatchesOnly) {
+        report.selected_player_histories = selectedPlayerIds.length;
+        report.coverage_passed = report.verified_player_histories === selectedPlayerIds.length;
+    }
     if (database) report.archive = await database.status();
     return report;
 }
 
-export async function syncArchive(database, { targets = [], deadline = Date.now() + 480000, source = createRankedinSource({ deadline }), maxPages = 600 } = {}) {
-    const report = { links: await database.seed(targets.length === 0, targets), pages: 0, saved: {}, issues: {} };
+export async function syncArchive(database, { targets = [], deadline = Date.now() + 480000,
+    source = createRankedinSource({ deadline }), maxPages = 600, playerMatchesOnly = false } = {}) {
+    const selectedPlayerIds = playerMatchesOnly ? playerMatchTargets(targets) : null;
+    const links = playerMatchesOnly
+        ? await database.seedPlayerMatches(selectedPlayerIds) : await database.seed(targets.length === 0, targets);
+    const report = { links, pages: 0, saved: {}, issues: {} };
+    if (playerMatchesOnly) Object.assign(report, { scope: 'player_matches', verified_player_histories: 0 });
     while (report.pages < maxPages && Date.now() < deadline - 20000) {
-        const task = await database.claim();
+        const task = playerMatchesOnly ? await database.claimPlayerMatches(selectedPlayerIds) : await database.claim();
         if (!task) break;
         let result;
         try {
-            result = await fetchArchivePage(task, source);
+            result = await fetchArchivePage(task, source, { playerMatchesOnly });
         } catch (error) {
             result = recovery(task, error);
+        }
+        if (playerMatchesOnly && result.records) {
+            result = { ...result, records: scopedPlayerRecords(task, result.records, result.state) };
         }
         const saved = await database.finish(task, result);
         if (!saved) throw new Error('Archive job lease expired before the page could be saved.');
         report.pages++;
-        for (const r of result.records ?? []) count(report.saved, r.kind);
+        if (playerMatchesOnly) countVerifiedMatchHistories(report, result.records ?? []);
+        for (const record of result.records ?? []) count(report.saved, record.kind);
         if (result.issue) count(report.issues, result.issue);
         if (result.issue === 'rate_limited' || result.nextSeconds === 0 && !result.cursor?.skip) break;
     }

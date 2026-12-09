@@ -173,6 +173,18 @@ jobs:
               -f tests/tournament/public-verified-player-history.sql
           '
 
+      - name: Verify Admin player history review and scoped capture
+        run: |
+          createdb fourm_admin_player_rankedin_history_coverage_test
+          psql -X -q -d fourm_admin_player_rankedin_history_coverage_test -f tests/adminPlayerRankedinHistoryCoverage.sql
+          createdb fourm_rankedin_player_match_backfill_test
+          psql -X -q -d fourm_rankedin_player_match_backfill_test -f tests/rankedinPlayerMatchBackfill.sql
+          createdb fourm_queue_reviewed_player_history_test
+          psql -X -q -d fourm_queue_reviewed_player_history_test -f tests/queueReviewedPlayerHistory.sql
+          node tests/adminPlayerHistoryPipelineDb.mjs
+          createdb fourm_rankedin_player_population_coverage_test
+          psql -X -q -d fourm_rankedin_player_population_coverage_test -f tests/rankedinPlayerPopulationCoverage.sql
+
       - name: Verify archived event visibility and public projections
         run: |
           createdb fourm_historical_event_archive_test
