@@ -36,6 +36,14 @@ npm run test:data-api:db
 npm run build
 ```
 
+## Protected paid staging rehearsal
+
+The paid rehearsal uses a separate, access-code-only tournament on the 4M Staging project. Give it a slug in the form `paid-rehearsal-<namespace>` and use fictional contacts in the form `rehearsal-<namespace>-001@example.test` through `196@example.test`. Bind the confirmed Auth user and event using `FOURM_PAID_STAGING_PAYER_ID` and `FOURM_PAID_STAGING_EVENT_ID`. Use Paystack's test secret in `PAYSTACK_SECRET_KEY_TEST` and a native development build targeting Staging. The existing fee-free rehearsal uses its own fixture.
+
+Native checkout requires a valid access grant and a positive entry-only cart that covers every included player. It uses a named test reference mapped to the installed app's return token. The receipt and its capacity holds are created together. Checkout retries reuse the receipt.
+
+Before exercising an actual test transaction, Staging also needs the corresponding receipt verification handlers and notification isolation. The local checkout tests use a stub gateway and fictional entries.
+
 ## 17 November rollout
 
 The production database migrations are `20261117101743_paid_registration_checkout_holds` and `20261117101927_checkout_hold_division_index`. The scheduled expiry job runs every minute. The initial retrospective conversion of 35 entries was corrected by `20261117105019_restore_existing_unpaid_entries_and_admin_access`: 34 original unpaid entries were restored and one newer paid replacement preserved. Other unpaid rows hidden by the paid-only roster filter are visible again. Recovery preserved payments and later player actions, suppressed new-entry announcements, and restored every trigger’s prior mode.
