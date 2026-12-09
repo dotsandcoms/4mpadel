@@ -120,7 +120,7 @@ function ParticipationArchive({ client, row, refresh, confirmed, busy, onReview,
       reviewLabel="Review past-event capture" queueLabel={queueLabel} title={`${queueLabel} for ${displayName}?`}
       onReview={onReview} onCancel={onCancel} onQueue={() => onQueue(capture)}>
       <p>4M will {capture.stage === 'profile' ? 'check the linked profile before capturing past events' : 'capture the published past events'} for RankedIn {rankedinId} in the background.</p>
-      {capture.captureStatus === 'queued' && <p>This moves the queued job ahead of routine captures.</p>}
+      {capture.captureStatus === 'queued' && <p>The next Past Events capture can pick up this review.</p>}
       {coverage && <p>The verified past events stay available while the capture runs.</p>}
     </CaptureAction>}
   </section>;

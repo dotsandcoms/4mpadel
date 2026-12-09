@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, HardHat, MapPin, Smartphone } from 'lucide-react';
-import sapaLogo from '../../assets/sapa-logo.svg';
 import AppFeatureShowcase from './AppFeatureShowcase.jsx';
 import CourtModel from './CourtModel.jsx';
 import PrivacyPolicyDialog from './PrivacyPolicyDialog.jsx';
@@ -16,6 +15,7 @@ import googlePlayQr from './assets/google-play-qr.png';
 import padelBallCan from './assets/padel-ball-can.webp';
 import padelRacket from './assets/padel-racket.webp';
 import padelTrophy from './assets/padel-trophy.webp';
+import sapaLogo from './assets/sapa-logo.png';
 import whatsappMark from './assets/whatsapp.svg';
 import { getWhatsAppLink, whatsappUrl } from './whatsapp.js';
 import './fonts/fonts.css';
@@ -214,7 +214,7 @@ export default function AppLanding() {
               <a className="landing-organiser-link" href="#register">Register with 4M</a>
             </div>
             <aside className="landing-sapa" aria-labelledby="landing-sapa-title">
-              <img src={sapaLogo} alt="" width="56" height="56" />
+              <img src={sapaLogo} alt="" width="679" height="361" />
               <h2 id="landing-sapa-title">4M powers SAPA, the South African Padel Association.</h2>
               <p>Eligible players can earn ranking points at qualifying events sanctioned by SAPA.</p>
               <a className="landing-enquiry" href={sapaEnquiryUrl}>Ask about SAPA sanctioning <ArrowRight size={15} aria-hidden="true" /></a>

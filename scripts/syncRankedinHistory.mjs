@@ -25,7 +25,9 @@ function createDatabase(url, key) {
         status: () => rpc('status'),
         seed: (includeTargets, targets) => rpc('seed', { p_targets: includeTargets, p_pilot: targets }),
         seedPlayerMatches: playerIds => rpc('seed_player_matches', { p_player_ids: playerIds }),
+        playerParticipationStatus: playerIds => rpc('player_participation_status', { p_player_ids: playerIds }),
         claim: () => rpc('claim'),
+        claimPlayerParticipation: playerIds => rpc('claim_player_participation', { p_player_ids: playerIds }),
         claimPlayerMatches: playerIds => rpc('claim_player_matches', { p_player_ids: playerIds }),
         finish: (task, page) => rpc('finish', {
             p_key: task.key, p_lease: task.lease_id, p_state: page.state, p_next_seconds: page.nextSeconds,
@@ -39,7 +41,10 @@ async function run() {
     const target = process.env.RANKEDIN_HISTORY_TARGET ?? 'staging';
     if (!Object.hasOwn(projects, target)) throw new Error('Select the staging or production archive.');
     const scope = process.env.RANKEDIN_HISTORY_SCOPE ?? 'archive';
-    if (!['archive', 'player_matches'].includes(scope)) throw new Error('Select archive or player matches.');
+    if (!['archive', 'player_matches', 'player_participation'].includes(scope)) {
+        throw new Error('Select archive, player matches, or reviewed player participation.');
+    }
+    const playerParticipationOnly = scope === 'player_participation';
     const playerMatchesOnly = scope === 'player_matches';
     const suppliedTargets = process.env.RANKEDIN_HISTORY_PILOT_TARGETS ?? '';
     const targets = pilotTargets(suppliedTargets);
@@ -54,13 +59,13 @@ async function run() {
         throw new Error('The Supabase URL does not match the selected archive.');
     }
     const database = url && key ? createDatabase(url, key) : undefined;
-    if (!database && (!dryRun || !targets.length)) throw new Error('The selected archive needs a Supabase worker credential.');
+    if (!database && (!dryRun || !targets.length || playerParticipationOnly)) throw new Error('The selected archive needs a Supabase worker credential.');
     if (!dryRun && target === 'production' && process.env.GITHUB_EVENT_NAME === 'schedule'
         && process.env.RANKEDIN_HISTORY_ENABLED !== 'true') throw new Error('Scheduled production writes are disabled.');
     const deadline = Date.now() + (dryRun ? 180000 : 480000);
     const report = dryRun
-        ? await previewArchive(database, targets, { deadline, playerMatchesOnly })
-        : await syncArchive(database, { deadline, targets, maxPages: targets.length ? 60 : 600, playerMatchesOnly });
+        ? await previewArchive(database, targets, { deadline, playerMatchesOnly, playerParticipationOnly })
+        : await syncArchive(database, { deadline, targets, maxPages: targets.length ? 60 : 600, playerMatchesOnly, playerParticipationOnly });
     const json = JSON.stringify(report, null, 2);
     console.log(json);
     if (process.env.GITHUB_STEP_SUMMARY) {

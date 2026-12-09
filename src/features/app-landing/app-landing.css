@@ -303,17 +303,19 @@ body:has(.app-landing) {
   grid-template:
     'mark title' auto
     'mark description' auto
-    'mark enquiry' auto / 2.875rem minmax(0, 1fr);
+    'mark enquiry' auto / clamp(8.5rem, 18vw, 11rem) minmax(0, 1fr);
   column-gap: .75rem;
   margin-top: .6rem;
   padding-top: .75rem;
   border-top: 1px solid var(--landing-rule);
+  background: var(--landing-paper);
 }
 
 .app-landing .landing-sapa img {
   grid-area: mark;
   width: 100%;
   height: auto;
+  mix-blend-mode: multiply;
 }
 
 .app-landing .landing-sapa h2 {

@@ -14,18 +14,19 @@ on:
           - production
         default: staging
       dry_run:
-        description: Preview public source data without writing to Supabase
+        description: Preview public source data or verify Past Events readiness without saving changes
         type: boolean
         default: true
       scope:
-        description: General archive or verified player match histories
+        description: General archive, verified player matches, or Admin-reviewed Past Events
         type: choice
         options:
           - archive
           - player_matches
+          - player_participation
         default: archive
       pilot_targets:
-        description: Optional comma-separated player IDs or event IDs such as tournament:74440
+        description: Exact player IDs for reviewed Past Events, or archive targets such as tournament:74440
         type: string
 
 permissions:

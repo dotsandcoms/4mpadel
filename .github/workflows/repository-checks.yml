@@ -195,6 +195,14 @@ jobs:
           createdb fourm_rankedin_player_population_coverage_test
           psql -X -q -d fourm_rankedin_player_population_coverage_test -f tests/rankedinPlayerPopulationCoverage.sql
 
+      - name: Verify Admin Past Events capture and signed-out history
+        run: |
+          createdb fourm_player_participation_publication_test
+          psql -X -q -d fourm_player_participation_publication_test -f tests/rankedinPlayerParticipationPublication.sql
+          createdb fourm_queue_reviewed_player_participation_test
+          psql -X -q -d fourm_queue_reviewed_player_participation_test -f tests/queueReviewedPlayerParticipation.sql
+          node tests/adminPastEventsPipelineDb.mjs
+
       - name: Verify archived event visibility and public projections
         run: |
           createdb fourm_historical_event_archive_test
