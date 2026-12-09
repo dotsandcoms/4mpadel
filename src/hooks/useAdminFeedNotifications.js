@@ -1,11 +1,41 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
+import { organisationReviewNotification, pendingOrganisationEvents } from '../utils/organisationPortal';
 
-export const useAdminFeedNotifications = () => {
+export const useAdminFeedNotifications = (adminAccountId) => {
     const [notifications, setNotifications] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [reviews, setReviews] = useState({ account: null, items: [], count: 0 });
 
     useEffect(() => {
+        if (!adminAccountId) return;
+        const controller = new AbortController();
+        async function refreshReviews() {
+            const { data, count, error } = await pendingOrganisationEvents(supabase, 'id,event_name,created_at,organisations(name)')
+                .limit(20).abortSignal(controller.signal);
+            if (!controller.signal.aborted && !error) {
+                setReviews({ account: adminAccountId, items: (data ?? []).map(organisationReviewNotification), count: count ?? 0 });
+            }
+        }
+        void refreshReviews();
+        const timer = setInterval(refreshReviews, 30000);
+        window.addEventListener('focus', refreshReviews);
+        window.addEventListener('organisation-event-reviewed', refreshReviews);
+        return () => {
+            controller.abort();
+            clearInterval(timer);
+            window.removeEventListener('focus', refreshReviews);
+            window.removeEventListener('organisation-event-reviewed', refreshReviews);
+        };
+    }, [adminAccountId]);
+
+    useEffect(() => {
+        if (!adminAccountId) {
+            setNotifications([]);
+            setLoading(false);
+            return;
+        }
+        let disposed = false;
         const fetchFeed = async () => {
             setLoading(true);
             try {
@@ -110,16 +140,22 @@ export const useAdminFeedNotifications = () => {
                     timeAgo: formatTimeAgo(item.dateObj)
                 }));
 
-                setNotifications(finalFeed);
+                if (!disposed) setNotifications(finalFeed);
             } catch (err) {
                 console.error("Error fetching admin notifications:", err);
             } finally {
-                setLoading(false);
+                if (!disposed) setLoading(false);
             }
         };
 
         fetchFeed();
-    }, []);
+        return () => { disposed = true; };
+    }, [adminAccountId]);
 
-    return { notifications, loading };
+    const currentReviews = reviews.account === adminAccountId ? reviews : { items: [], count: 0 };
+    return {
+        notifications: adminAccountId ? [...currentReviews.items, ...notifications] : [],
+        pendingEventCount: currentReviews.count,
+        loading,
+    };
 };
