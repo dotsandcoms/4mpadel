@@ -12,6 +12,7 @@ import NativeTournamentDraw from './NativeTournamentDraw';
 import { requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { loadPublicDrawSection, loadPublicDrawSource, nativeCompetitionPath, rankedInPublicEventsEnabled, unarchivedEventMessage } from '../utils/publicEventArchive.js';
 import { isPublicDrawEvent } from '../../mobile/src/lib/event-draws';
+import { kitKatCompetitionPath } from '../utils/kitKatLeagueData.js';
 import { rankedinBracketName } from '../utils/rankedinBracket.js';
 
 function TournamentDraw() {
@@ -36,6 +37,7 @@ function TournamentDrawPage({ idOrSlug, pathname, search }) {
     const [dbEvent, setDbEvent] = useState(null);
     const [archive, setArchive] = useState(null);
     const [unarchived, setUnarchived] = useState(false);
+    const [kitKat, setKitKat] = useState(false);
     const [matchesUnavailable, setMatchesUnavailable] = useState(false);
     const [sectionIndex, setSectionIndex] = useState(0);
     const [archiveDrawLoading, setArchiveDrawLoading] = useState(false);
@@ -55,6 +57,7 @@ function TournamentDrawPage({ idOrSlug, pathname, search }) {
             setDbEvent(resolution.event);
             setArchive(resolution.archive);
             setUnarchived(Boolean(resolution.unarchived));
+            setKitKat(Boolean(resolution.kitKat));
             if (resolution.archive) {
                 const firstClass = resolution.archive.payload[0];
                 setClasses(resolution.archive.payload);
@@ -250,6 +253,10 @@ function TournamentDrawPage({ idOrSlug, pathname, search }) {
     if (dbEvent && (isNativePreview || isNativePublic)) {
         return <NativeTournamentDraw key={dbEvent.id} event={dbEvent} preview={isNativePreview}
             allowRankedin={isNativePreview || rankedInPublicEventsEnabled} />;
+    }
+    if (kitKat) {
+        const tab = pathname.startsWith('/results/') || new URLSearchParams(search).get('tab') === 'results' ? 'results' : 'draws';
+        return <Navigate replace to={kitKatCompetitionPath(tab)} />;
     }
     if (unarchived) {
         const eventPath = `/calendar/${encodeURIComponent(dbEvent.slug || dbEvent.event_id_text || dbEvent.id)}`;

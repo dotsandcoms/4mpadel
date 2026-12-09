@@ -2,6 +2,7 @@ import { isPublicDrawEvent, loadPublishedNativeDraws } from '../../mobile/src/li
 import { mayReadHistoricalEventArchive, rankedinEventReference, readRankedinEventArchive } from '../../mobile/src/lib/rankedin-event-archive.ts';
 import { isPublicMovedTournament, rankedinTournamentReference } from '../../mobile/src/lib/tournament-handovers.ts';
 import { readRankedinCompetitionHandover } from './rankedinLink.js';
+import { KIT_KAT_LEAGUE_ID, isKitKatCalendarEvent, readKitKatCalendarSeason } from './kitKatLeagueData.js';
 import { getDefaultEventBackground, getEventImage } from './imageUtils.js';
 
 export const rankedInPublicEventsEnabled = import.meta.env?.VITE_PUBLIC_RANKEDIN_EVENTS !== 'false';
@@ -31,11 +32,16 @@ async function findCalendarEvent(client, routeId, native) {
 
     const identity = rankedInPublicEventsEnabled ? '*' : calendarIdentity;
     const reference = rankedInPublicEventsEnabled ? rankedinEventReference : exactLegacyTournament;
+    const kitKatBookmark = routeId === String(KIT_KAT_LEAGUE_ID);
+    const matchesReference = event => reference(event) === routeId || (kitKatBookmark && isKitKatCalendarEvent(event));
     const { data: exact } = await client.from('calendar').select(identity).eq('rankedin_id', routeId).limit(2);
-    if (exact?.length) return exact.length === 1 && reference(exact[0]) === routeId ? withExactEventId(exact[0]) : null;
+    if (exact?.length) return exact.length === 1 && matchesReference(exact[0]) ? withExactEventId(exact[0]) : null;
     const { data: linked } = await client.from('calendar').select(identity).ilike('rankedin_url', `%/tournament/${routeId}%`);
-    const matches = (linked ?? []).filter(event => reference(event) === routeId);
-    return matches.length === 1 ? withExactEventId(matches[0]) : null;
+    const matches = (linked ?? []).filter(matchesReference);
+    if (matches.length || !kitKatBookmark) return matches.length === 1 ? withExactEventId(matches[0]) : null;
+    const { data: leagueLinks } = await client.from('calendar').select(identity).ilike('rankedin_url', `%/teamleague/${routeId}%`);
+    const leagueMatches = (leagueLinks ?? []).filter(isKitKatCalendarEvent);
+    return leagueMatches.length === 1 ? withExactEventId(leagueMatches[0]) : null;
 }
 
 export async function loadPublicCompetitionSource(client, event, providerId = event && rankedinEventReference(event)) {
@@ -70,6 +76,8 @@ function landingRoster(divisions) {
 
 export async function loadPublicEventLandingSource(client, event, legacyProviderId) {
     if (!rankedInPublicEventsEnabled && (!event || !isPublicDrawEvent(event))) return { source: 'unavailable' };
+    if (await readKitKatCalendarSeason(client, event)) return { source: 'kitkat' };
+    if (!rankedInPublicEventsEnabled && isKitKatCalendarEvent(event)) return { source: 'unarchived' };
     const source = await loadPublicCompetitionSource(client, event, legacyProviderId);
     if (source.source !== 'rankedin') return source;
     const noArchive = rankedInPublicEventsEnabled ? source : { source: 'unarchived' };
@@ -93,7 +101,7 @@ export async function loadPublicEventLandingSource(client, event, legacyProvider
 }
 
 export function hidesRankedinEventImages(event, competition) {
-    return !rankedInPublicEventsEnabled || competition?.source === 'archive'
+    return !rankedInPublicEventsEnabled || ['archive', 'kitkat'].includes(competition?.source)
         || (!competition && !!event && mayReadHistoricalEventArchive(withExactEventId(event), rankedinEventReference(event)));
 }
 
@@ -165,6 +173,8 @@ export async function loadPublicDrawSource(client, routeId, native = false) {
         if (moved !== undefined) return { ...unavailable, event: moved };
     }
     if (!rankedInPublicEventsEnabled && event && !isPublicDrawEvent(event)) return unavailable;
+    if (await readKitKatCalendarSeason(client, event)) return { ...unavailable, event, kitKat: true };
+    if (!rankedInPublicEventsEnabled && isKitKatCalendarEvent(event)) return { ...unavailable, event, unarchived: true };
     if (event?.is_manual) {
         const { source } = await loadPublicCompetitionSource(client, event).catch(() => ({ source: 'unavailable' }));
         if (source === 'native') return { ...unavailable, event };

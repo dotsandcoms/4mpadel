@@ -2,6 +2,7 @@ export const defaultBranch = 'main';
 
 const sharedFrontendFiles = new Set([
   'mobile/src/lib/rankedin-event-archive.ts',
+  'mobile/src/lib/kit-kat-league-archive.ts',
   'mobile/src/lib/tournament-handovers.ts',
   'mobile/src/lib/event-draws.ts',
   'mobile/src/lib/public-event-source.ts',

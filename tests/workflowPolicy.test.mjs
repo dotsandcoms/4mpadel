@@ -33,6 +33,7 @@ test('shared frontend helpers are included and trigger web and app checks', () =
     'mobile/src/lib/sapa-main-ranking-edition.ts',
     'mobile/src/lib/event-publication.ts',
     'mobile/src/lib/rankedin-event-archive.ts',
+    'mobile/src/lib/kit-kat-league-archive.ts',
     'mobile/src/lib/event-draws.ts',
     'mobile/src/lib/public-event-source.ts',
     'mobile/src/lib/player-upcoming-fixtures.ts',

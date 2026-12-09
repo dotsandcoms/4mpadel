@@ -4,7 +4,7 @@ import { legacyEventCheckout } from '../utils/legacyEventCheckout';
 import { eventPaymentReference } from '../utils/eventPaymentReference';
 import { eventLicense } from '../utils/licenses';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useNavigate, useParams, useLocation, Link } from 'react-router-dom';
+import { useNavigate, useParams, useLocation, Link, Navigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
@@ -16,6 +16,7 @@ import { publicRankedinResultsCache, requiresRankedinPublication } from '../util
 import { hidesRankedinEventImages, isRankedinHostedImage, loadPublicEventLandingSource, nativeCompetitionPath, publicEventAsset,
     publicEventLandingImage, rankedInPublicEventsEnabled, resolvePublicCalendarBookmark, unarchivedEventMessage, withExactEventId } from '../utils/publicEventArchive.js';
 import PublicNativeEventResults, { PublishedPointsTable } from '../components/tournament/PublicNativeEventResults.jsx';
+import { kitKatCompetitionPath } from '../utils/kitKatLeagueData.js';
 import { areRankedinResultsPublished, hasVerifiedRankedinWinners } from '../utils/rankedinTournamentResults';
 import { Calendar as CalendarIcon, MapPin, Loader, Phone, Mail, Globe, Share2, ArrowLeft, ArrowRight, X, CheckCircle, CreditCard, Cloud, CloudRain, CloudLightning, CloudSnow, GitBranch, PlayCircle, Play, ImageIcon, ChevronDown, ChevronUp, FileText, User, Users, UserPlus, Trophy, AlertCircle, Heart, ChevronRight, Gift, Award, Layout, Circle, Check, Clock, Crown, Coins, Grid2x2, Plus, LockKeyhole } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
@@ -729,6 +730,7 @@ const EventDetails = () => {
     const eventCompetition = competition?.event === event ? competition : null;
     const nativeCompetition = eventCompetition?.source === 'native' ? eventCompetition : null;
     const archivedCompetition = eventCompetition?.source === 'archive' ? eventCompetition : null;
+    const kitKatArchive = eventCompetition?.source === 'kitkat';
     const unarchivedCompetition = eventCompetition?.source === 'unarchived';
     const importedParticipantsSource = archivedCompetition ?? (event?.is_manual ? null : eventCompetition);
     const hideRankedinImages = hidesRankedinEventImages(event, eventCompetition);
@@ -2233,6 +2235,11 @@ const EventDetails = () => {
                 setHasDraw(source.hasDraw);
                 setHasResults(source.hasResults);
             }
+            if (source.source === 'kitkat') {
+                setIsRankedinRegistrationClosed(true);
+                setFetchingRankedinData(false);
+                return;
+            }
             if (source.source === 'archive') {
                 setTournamentClasses(source.classes);
                 setWinners(source.winners);
@@ -3505,7 +3512,7 @@ const EventDetails = () => {
                         return;
                     }
                     manualRegActionsRef.current?.openRegistration?.();
-                } else if (rankedInPublicEventsEnabled && eventCompetition.source !== 'archive') {
+                } else if (rankedInPublicEventsEnabled && eventCompetition.source === 'rankedin') {
                     const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
                     if (rId) {
                         const slugPart = event?.slug ? `/${event.slug}` : '';
@@ -3544,8 +3551,11 @@ const EventDetails = () => {
         );
     }
 
+    const kitKatBookmark = kitKatArchive && kitKatCompetitionPath(bookmarkedTab);
+    if (kitKatBookmark) return <Navigate replace to={kitKatBookmark} />;
+
     const handleRankedinRedirect = () => {
-        if (!rankedInPublicEventsEnabled || archivedCompetition) return;
+        if (!rankedInPublicEventsEnabled || archivedCompetition || kitKatArchive) return;
         if (isCancelled) {
             toast.error('This event has been cancelled');
             return;
@@ -4372,6 +4382,13 @@ const EventDetails = () => {
                             { id: 'results', label: 'Results' },
                             { id: 'media', label: 'Media' },
                         ].map(({ id, label }) => {
+                            const kitKatSection = kitKatArchive && kitKatCompetitionPath(id);
+                            if (kitKatSection) return (
+                                <Link key={id} to={kitKatSection}
+                                    className="flex-1 py-4 text-sm font-semibold border-b-2 border-transparent text-gray-400 hover:text-gray-700 hover:border-gray-300 whitespace-nowrap text-center">
+                                    {{ players: 'Teams', draws: 'Fixtures', results: 'Standings' }[id]}
+                                </Link>
+                            );
                             const active = activeTab === id;
                             return (
                                 <button
