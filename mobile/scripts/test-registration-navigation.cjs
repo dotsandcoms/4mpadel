@@ -56,10 +56,10 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     '@/lib/home': { formatEventRange: () => '2–4 Oct' },
     '@/lib/events': { fetchEvent: async () => event, fetchDivisions: async () => divisions, currentEmail: async () => 'mark@example.com', fetchMyEventRegistrations: async () => mode === 'add-partner' ? [{ id: 'reg1', division_id: 'men40', tshirt_size: 'L', payment_status: 'paid' }] : mode === 'pay' ? [{ id: 'reg1', division_id: 'men40', partner_email: partner.email, partner_name: partner.name }] : [], setEventScheduled: async () => {}, eventImage: () => 1 },
     '@/lib/event-rules': { ...eventRules, formatMoney: n => `R ${n}`, entryFee: () => 600, registrationState: event => event.registration_closes_at && new Date(event.registration_closes_at) <= new Date() ? 'closed' : 'open' },
-    '@/lib/event-checkout': { invokeCheckout: async (request, checkout) => { const input = { ...request, ...checkout }; requests.push(input); if (quoteError && !input.tshirtSize) throw new Error(quoteError); return eventOptions.deferredSuccess && input.attemptId ? { quote, registered: true, paymentPending: true } : eventOptions.paymentAttempt && input.attemptId ? { quote, reference: 'saved-entry-payment', authorizationUrl: 'https://checkout.paystack.com/test' } : { quote }; },
+    '@/lib/event-checkout': { isPaidStagingCheckoutEvent: () => eventOptions.stagingCheckout === true, invokeCheckout: async (request, checkout) => { const input = { ...request, ...checkout }; requests.push(input); if (quoteError && !input.tshirtSize) throw new Error(quoteError); return eventOptions.deferredSuccess && input.attemptId ? { quote, registered: true, paymentPending: true } : eventOptions.paymentAttempt && input.attemptId ? { quote, reference: 'saved-entry-payment', authorizationUrl: 'https://checkout.paystack.com/test' } : { quote }; },
       eventCheckoutState: async () => ({ state: eventOptions.checkoutState || 'awaiting_payment' }),
       confirmCheckout: async () => { throw Object.assign(new Error('Not paid'), { code: 'PAYMENT_NOT_CONFIRMED' }); },
-      cancelEventCheckout: async ref => cancelled.push(ref),
+      cancelEventCheckout: async (_eventId, ref) => cancelled.push(ref),
     },
     '@/lib/site': {}, '@/theme/tokens': { brand: {}, lightBrand: {} },
     '@/lib/notifications': { requestPushPermission: async () => true },
@@ -95,6 +95,12 @@ test('only 4M registration activity enters the registration funnel', async () =>
   await manual.flushEffects();
   assert.deepEqual(manual.analytics, [['registration_step', { step: 1, flow: 'register', item_count: 0 }]]);
 });
+test('the isolated checkout stays outside the registration analytics funnel', async () => {
+  const app = await screen(undefined, { stagingCheckout: true });
+  await app.flushEffects();
+  assert.deepEqual(app.analytics, []);
+});
+
 test('saved Playtomic level is loaded from private profile details, including zero', async () => {
   for (const level of [0, 3.25]) {
     const app = await screen(undefined, {}, null, null, { playtomic_level: level });
