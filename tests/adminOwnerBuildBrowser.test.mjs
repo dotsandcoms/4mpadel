@@ -84,7 +84,7 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
   // Each page owns its fixture so a confirmed publication cannot alter another case.
   let timetable = schedule;
   let currentSnapshot = scheduledSnapshot;
-  const tournamentSnapshot = () => timetable ? { ...currentSnapshot, schedule:timetable } : snapshot;
+  const tournamentSnapshot = () => timetable ? { ...currentSnapshot, schedule:timetable } : eventList?.tournament ?? snapshot;
   const page = await browser.newPage();
   const isPlatform = role === 'platform';
   const isOwner = ['owner', 'owner-with-transactions', 'owner-revoked'].includes(role);
@@ -290,6 +290,14 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
               data = { ...tournamentSnapshot(), event:hostEvent, organisationId:hostEvent.organisation_id, hostDrawPreparation:true, hostSchedule:true,
                 capabilities:['host_players_review','draws','seeds','schedule','host_schedule_settings'] };
             }
+            break;
+          case '/rest/v1/rpc/tm_host_draw_preparation':
+            assert(eventList?.tournament);
+            assert.equal(role, 'owner');
+            assert.deepEqual(args, { p_organisation:hostEvent.organisation_id, p_event:hostEvent.id, p_action:'confirm',
+              p_payload:{ p_kind:'players', p_division:'one', p_expected:0,
+                p_payload:{ excluded:[], exceptions:{}, seeds:[] } } });
+            data = { organisationId:hostEvent.organisation_id, eventId:hostEvent.id, action:'confirm', divisionId:'one' };
             break;
           case '/rest/v1/rpc/tm_snapshot':
             assert(['scorer','scheduler','platform'].includes(role));
@@ -508,6 +516,31 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     assert(!calls.some(call => call.pathname.endsWith('/tm_snapshot')));
   });
   console.log('Organiser membership admits the exact event and preserves division scope across Draws, Schedule and Results.');
+  await t.test('organiser Players respects each division licence policy before confirming', () => {
+    const reviewDivisions = [{ ...divisions[0], name:'Optional doubles', license_required:false },
+      { ...divisions[0], id:'two', name:'Required doubles', license_required:true }];
+    const pair = { full_name:'Fictional licence test entrant', email:'entrant@fixture.invalid',
+      status:'registered', payment_status:'paid' };
+    const tournament = { ...snapshot, divisions:reviewDivisions, draws:[], matches:[], entries:[],
+      registrations:reviewDivisions.map(division => ({...pair,id:'entry-' + division.id,division_id:division.id})),
+      players:[{ email:pair.email, event_license:{ event_id:event.id, full:false, temporary:false } }] };
+    const record = '/admin-preview/event?event=77&action=host-draw&workspace=players&division=';
+    return withPage('owner',record + 'one',async (page,calls) => {
+      await contains(page,'Optional doubles');
+      await contains(page,'Not required');
+      await contains(page,'0 need review');
+      assert.equal(await page.$('input[aria-label^="Exception reason"]'), null);
+      await click(page,'Confirm player list');
+      await contains(page,'Player list confirmed');
+      assert.equal(calls.filter(call => call.pathname.endsWith('/tm_host_draw_preparation')).length,1);
+
+      await page.goto(fixture + record + 'two');
+      await contains(page,'Required doubles');
+      await contains(page,'Fictional licence test entrant: licence not verified');
+      await contains(page,'1 need review');
+      assert(await page.$('input[aria-label^="Exception reason"]'));
+    },null,{ events:[event], completions:[], tournament });
+  });
   await t.test('refresh restores the selected tournament workspace only while the account can use it', async () => {
     const firstOrg = { id:organisationId,name:'First fixture organisation',status:'approved' };
     const nextOrg = { id:'f9876543-1111-4111-8111-111111111111',name:'Second fixture organisation',status:'approved' };

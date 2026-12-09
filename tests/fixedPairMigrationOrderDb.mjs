@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { americanoPredecessors, readFunction } from './fixtures/americano-release-predecessors.mjs';
 
-const composed = process.argv[2] === '--composed';
+const licenceReview = process.argv[2] === '--licence-review';
+const composed = process.argv[2] === '--composed' || licenceReview;
 const root = new URL('../', import.meta.url);
 const host = process.env.PGHOST || '127.0.0.1';
 const loopback = ['localhost', '127.0.0.1', '::1'];
@@ -49,6 +50,7 @@ ${setup.replace('-- Install the reviewed Live function definitions here.',
       '-v', 'ON_ERROR_STOP=1', '-v', 'fixed_pair_release_compatibility=1',
       '-v', `privacy_first=${privacyFirst ? 'on' : 'off'}`, '-v', `fixed_pair_predecessors=${predecessorFixture}`,
       ...(composed ? ['-v', 'composed_tournament_release=1', '-v', 'checkout_integrity=' + checkoutIntegrityFixture] : []),
+      ...(licenceReview ? ['-v', 'licence_review_only=1'] : []),
       '-f', 'tests/tournament/reviewed-tournament-finish.sql'], {
       cwd: fileURLToPath(root), stdio: 'inherit',
     });

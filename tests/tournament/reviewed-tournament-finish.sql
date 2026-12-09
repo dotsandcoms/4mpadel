@@ -406,6 +406,9 @@ end $$;
 \endif
 
 \if :{?composed_tournament_release}
+\if :{?licence_review_only}
+\ir division-licence-review.sql
+\else
 select set_config('request.jwt.claims','{}',true) as claims \gset
 \i :checkout_integrity
 update private.security_release_state set integrity_enabled=true;
@@ -419,6 +422,7 @@ do $$ begin
     and public.tm_source_fingerprint(940032)=source_fingerprint from historical_americano_baseline);
   assert (select sheet=public.get_event_points_sheet(940032) from baseline_points);
 end $$;
+\endif
 \endif
 
 rollback;

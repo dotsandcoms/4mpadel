@@ -131,6 +131,8 @@ jobs:
         run: |
           createdb fourm_prod_finish_fixture
           node tests/fixedPairMigrationOrderDb.mjs
+      - name: Verify organiser and platform division licence policy
+        run: node tests/fixedPairMigrationOrderDb.mjs --licence-review
       - name: Verify complete 4M tournament backend release
         run: node tests/fixedPairMigrationOrderDb.mjs --composed
       - name: Verify Calendar competition handover, roster and receipts
