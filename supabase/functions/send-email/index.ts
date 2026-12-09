@@ -1,5 +1,6 @@
 import { registrationEmailAllowed } from './registration-payment.ts';
 import { hostDivisionMoveNoticeScope, sendReviewedHostDivisionMoveNotices } from './host-division-move-notices.mjs';
+import { hostDirectoryPartnerInviteScope, sendHostDirectoryPartnerInvite } from './host-directory-partner-invite.mjs';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -1259,6 +1260,25 @@ function stagingEmailDeliveryDisabled(projectUrl: string): boolean {
     || Deno.env.get('DENO_DEPLOYMENT_ID')?.startsWith(stagingProject + '_') === true;
 }
 
+function renderHostDirectoryPartnerInvite(eventId: string, notice: {
+  playerName: string; partnerName: string; eventName: string; division: string; amountCents: number; paymentToken: string;
+}) {
+  const title = 'Your partner invitation';
+  const subject = `Partner invitation for ${notice.eventName.replace(/\s+/g, ' ').trim()}`;
+  const amount = new Intl.NumberFormat('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(notice.amountCents / 100);
+  const link = new URL(`/calendar/${eventId}`, SITE_URL);
+  link.searchParams.set('pay_token', notice.paymentToken);
+  const registrationInstructions = notice.amountCents > 0
+    ? `Review the entry and complete the <strong>R ${amount}</strong> entry fee to confirm your place.`
+    : 'Open the invitation and complete your registration to confirm your place.';
+  const content = `
+    <h2 style="margin-top:0;color:#FFFFFF;">${title}</h2>
+    <p>Hi ${escapeEmailHtml(notice.playerName)}, the organiser has added you as ${escapeEmailHtml(notice.partnerName)}’s
+    partner for ${escapeEmailHtml(notice.eventName)} in ${escapeEmailHtml(notice.division)}.</p>
+    <p>${registrationInstructions}</p>`;
+  return { subject, html: wrapBrandTemplate(content, title, link.href, notice.amountCents > 0 ? 'Review and pay' : 'Open invitation') };
+}
+
 serve(async (req: Request) => {
   // Handle CORS Preflight
   if (req.method === 'OPTIONS') {
@@ -1272,6 +1292,30 @@ serve(async (req: Request) => {
     const projectUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const input = await req.json();
     const authHeader = req.headers.get('Authorization');
+    if (input?.action === 'host_directory_partner_invite') {
+      const headers = { ...corsHeaders, 'Cache-Control': 'no-store' };
+      if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405, headers });
+      const user = authHeader && !isTrustedServiceCaller(authHeader) ? await getAuthenticatedUser(authHeader) : null;
+      if (!user || !authHeader) return Response.json({ error: 'Sign in to check the partner invitation.' }, { status: 401, headers });
+      const scope = hostDirectoryPartnerInviteScope(input, user.id, authHeader);
+      if (!scope) return Response.json({ error: 'Choose the saved partner invitation.' }, { status: 400, headers });
+
+      const deliveryDisabled = stagingEmailDeliveryDisabled(projectUrl);
+      const liveProject = 'uzglrpbixubfijvjbtgz';
+      const deliveryAllowed = !deliveryDisabled && (projectUrl.replace(/\/+$/, '') === `https://${liveProject}.supabase.co`
+        || Deno.env.get('DENO_DEPLOYMENT_ID')?.startsWith(liveProject + '_') === true);
+      const service = createClient(projectUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+      const sender = deliveryAllowed ? Deno.env.get('RESEND_VERIFIED_SENDER') || 'notifications.4mpadel.co.za' : '';
+      const from = sender && sender.toLowerCase() !== 'onboarding@resend.dev'
+        ? `4M Padel SA <${sender.includes('@') ? sender : `noreply@${sender}`}>`
+        : '';
+      const result = await sendHostDirectoryPartnerInvite({
+        scope, service, from, deliveryDisabled, apiKey: from ? Deno.env.get('RESEND_API_KEY') : undefined,
+        render: renderHostDirectoryPartnerInvite,
+      });
+      return Response.json(result.body ?? { error: 'The saved partner invitation could not be checked.' },
+        { status: result.status, headers });
+    }
     if (input?.action === 'host_division_move_notices') {
       const headers = { ...corsHeaders, 'Cache-Control': 'no-store' };
       if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405, headers });

@@ -14,6 +14,11 @@ const availabilityAction = 'host_division_moves_available';
 const reviewAction = 'review_host_division_move', confirmAction = 'confirm_host_division_move';
 const reviewPayment = 'review_host_manual_payment', confirmPayment = 'record_host_manual_payment';
 const paymentDialog = 'dialog[open].ap-payment-dialog';
+const invitationDialog = 'dialog[open].ap-pair-dialog';
+const invitationToken = 'd'.repeat(64);
+const invitationReview = 'review_host_directory_invite';
+const invitationConfirm = 'confirm_host_directory_invite';
+const invitationId = uuid(28);
 const url = 'http://host-division-move.fixture.invalid/';
 const dialog = 'dialog[open].ap-host-division-move';
 const fixture = `
@@ -27,7 +32,8 @@ const fixture = `
   const scopeId = 'org:' + (mode === 'foreign-host' ? '${uuid(99)}' : org);
   const event = { id: 742, event_name: 'Reviewed tournament', organisation_id: org, is_manual: true,
     is_league: mode === 'league', is_quick_event: mode.startsWith('quick'), is_weekly: mode === 'weekly',
-    is_visible: true, start_date: '2026-12-10', end_date: '2026-12-12' };
+    is_visible: true, start_date: '2026-12-10', end_date: '2026-12-12',
+    registration_closes_at: ['invite-closed', 'invite-saved-and-closed'].includes(mode) ? '2000-01-01' : null };
   const user = { id: 'signed-in-operator', email: 'operator@fixture.invalid' };
   const divisions = [
     { id: '${source}', name: 'Open', entry_fee: 400, is_active: true },
@@ -48,7 +54,15 @@ const fixture = `
     const promise = Promise.resolve(value);
     return Object.assign(promise, { abortSignal: () => promise });
   };
-  let reviewed, moved = false, paymentSaved = null;
+  let reviewed, moved = false, paymentSaved = null, invitationSaved = null, invitationEmailState = 'pending';
+  if (mode === 'invite-saved-and-closed') {
+    Object.assign(registrations.find(row => row.id === '${solo}'), { partner_name: 'Amina Tester', partner_email: 'amina@fixture.invalid' });
+    registrations.push(entry('${invitationId}', 'Amina Tester', 'amina@fixture.invalid', 'Solo Entrant', 's@fixture.invalid', 'pending'));
+    invitationSaved = { eventId: '742', organisationId: org, registrationId: '${solo}', playerId: '72',
+      playerName: 'Solo Entrant', invitedPlayerName: 'Amina Tester', divisionId: '${source}', division: 'Open',
+      amountCents: 40000, reviewToken: '${invitationToken}', invitedRegistrationId: '${invitationId}', invited: true };
+    invitationEmailState = 'sent';
+  }
   const client = {
     auth: { getUser: async () => ({ data: { user: window.revoke ? { ...user, id: 'changed-user' } : user } }) },
     from(table) {
@@ -65,6 +79,37 @@ const fixture = `
       window.calls.push([name, args]);
       if (name === 'can_manage_event' || name === 'account_is_active') return read({ data: true });
       if (name === 'admin_organisation_host_builder') return read({ data: { organisation: { id: org, status: 'approved' }, event_id: 742, platform: false } });
+      if (name === 'host_directory_invites_available') {
+        return read({ data: mode.startsWith('invite-') && !['invite-denied', 'invite-saved-and-closed'].includes(mode) });
+      }
+      if (['search_host_directory_invite_players', '${invitationReview}', '${invitationConfirm}',
+        'read_host_directory_invite_for_entry', 'read_host_directory_invite_status'].includes(name)) {
+        if (args.p_event !== '742' || args.p_organisation !== org) throw Error('Wrong invitation event scope');
+        if (name === 'search_host_directory_invite_players') {
+          if (args.p_search !== 'Amina' || args.p_registration !== '${solo}') throw Error('Wrong exact directory search');
+          return read({ data: [{ id: '72', name: 'Amina Tester', displayDetail: 'Cape Town', email: 'fixture-contact@example.invalid' }] });
+        }
+        if (name === 'read_host_directory_invite_for_entry') return read({ data: invitationSaved });
+        if (name === 'read_host_directory_invite_status') return read({ data: {
+          eventId: '742', organisationId: org, reviewToken: '${invitationToken}', state: invitationEmailState,
+        } });
+        if (args.p_registration !== '${solo}' || args.p_player !== '72') throw Error('Wrong reviewed player');
+        const receipt = { eventId: '742', organisationId: org, registrationId: '${solo}', playerId: '72',
+          playerName: 'Solo Entrant', invitedPlayerName: 'Amina Tester', divisionId: '${source}', division: 'Open',
+          amountCents: mode === 'invite-free' ? 0 : 40000, reviewToken: '${invitationToken}' };
+        if (name === '${invitationReview}') {
+          if (window.wrongInvitePlayer) receipt.playerId = '73';
+          return read({ data: receipt });
+        }
+        if (args.p_review_token !== '${invitationToken}') throw Error('Wrong reviewed invitation token');
+        if (window.staleInvitation) return read({ error: { code: '40001', message: 'The entry changed. Review it again.' } });
+        if (!invitationSaved) {
+          invitationSaved = { ...receipt, invitedRegistrationId: '${invitationId}', invited: true };
+          window.commits++;
+          if (window.ambiguous) return read({ status: 0, error: { code: '', message: 'Connection went away' } });
+        }
+        return read({ data: invitationSaved });
+      }
       if (name === 'host_registration_withdrawal_available') {
         return read({ data: ['withdrawal-available', 'payment-published'].includes(mode) });
       }
@@ -126,6 +171,12 @@ const fixture = `
     },
     functions: { async invoke(name, { body }) {
       window.calls.push([name, body]);
+      if (name === 'send-email' && body.action === 'host_directory_partner_invite') {
+        if (Object.keys(body).sort().join(',') !== 'action,eventId,organisationId,reviewToken'
+          || body.eventId !== '742' || body.organisationId !== org || body.reviewToken !== '${invitationToken}' || !invitationSaved) throw Error('Unverified email attempt');
+        invitationEmailState = mode === 'invite-free' ? 'simulated' : window.retryInviteEmail ? 'sent' : 'pending';
+        return { data: { eventId: body.eventId, organisationId: org, reviewToken: body.reviewToken, state: invitationEmailState } };
+      }
       if (!moved || name !== 'send-email' || body.action !== 'host_division_move_notices' || body.eventId !== '742'
           || body.organisationId !== org || body.reviewToken !== '${token}') throw Error('Wrong email handoff');
       const counts = window.deliveryDisabled ? { accepted: 0, pending: 2, deliveryDisabled: true }
@@ -139,17 +190,21 @@ const fixture = `
       window.refreshed++;
       if (paymentSaved) setCurrentEntries(registrations.map(entry => entry.id === paymentSaved.registrationId
         ? { ...entry, payment_status: 'paid' } : entry));
+      if (invitationSaved) setCurrentEntries([
+        ...registrations.map(row => row.id === '${solo}' ? { ...row, partner_name: 'Amina Tester', partner_email: 'amina@fixture.invalid' } : row),
+        entry('${invitationId}', 'Amina Tester', 'amina@fixture.invalid', 'Solo Entrant', 's@fixture.invalid', 'pending'),
+      ]);
     }
     return <MemoryRouter><main className="ap-root"><div className="ap-app"><div className="ap-main">
     <LiveEventCommandCentre client={client} event={event} session={{ user }} scopeId={scopeId} financeRestricted
       registrations={currentEntries} divisions={divisions} payments={[]} activity={[]} go={() => {}}
-      draws={['published', 'payment-published'].includes(mode) ? [{ id: '${uuid(20)}', event_id: event.id, division_id: '${source}', status: 'published' }] : []}
+      draws={['published', 'payment-published', 'invite-published'].includes(mode) ? [{ id: '${uuid(20)}', event_id: event.id, division_id: '${source}', status: 'published' }] : []}
       canCancelHostEvent={mode !== 'staff'} onRefresh={refresh}
       canOperateHostDraw canEditHostEvent onOpenTournament={(division, workspace) => { window.returnedTo = [division.id, workspace]; }}
-      initialTab={mode.startsWith('payment-') ? 'registrations' : null}
-      initialAction={mode.startsWith('payment-') ? 'manage-tournament-entry' : null}
-      initialDivisionId={mode.startsWith('payment-') ? (mode === 'payment-wrong-route' ? '${target}' : '${source}') : null}
-      initialRegistrationId={mode.startsWith('payment-') || mode === 'drawer' ? '${solo}' : null} />
+      initialTab={mode.startsWith('payment-') || mode.startsWith('invite-') ? 'registrations' : null}
+      initialAction={mode.startsWith('payment-') || mode.startsWith('invite-') ? 'manage-tournament-entry' : null}
+      initialDivisionId={mode.startsWith('payment-') || mode.startsWith('invite-') ? (mode === 'payment-wrong-route' ? '${target}' : '${source}') : null}
+      initialRegistrationId={mode.startsWith('payment-') || mode.startsWith('invite-') || mode === 'drawer' ? '${solo}' : null} />
   </div></div></main></MemoryRouter>;
   }
   createRoot(document.getElementById('root')).render(<Fixture />);
@@ -191,7 +246,7 @@ test('reviewed host division moves use exact entries without Finance access', as
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => errors.push(error.message));
     try {
-      await page.setViewport({ width: mode === 'host' || mode === 'payment-published' ? 390 : 1080, height: 830 });
+      await page.setViewport({ width: ['host', 'payment-published', 'invite-paid'].includes(mode) ? 390 : 1080, height: 830 });
       await page.setRequestInterception(true);
       page.on('request', request => request.url() === url
         ? request.respond({ contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div>' })
@@ -228,6 +283,75 @@ test('reviewed host division moves use exact entries without Finance access', as
     await waitText(page, dialog, 'Player Alpha');
     await waitText(page, dialog, 'Player Bravo');
   };
+
+  const openInvitation = async page => {
+    await click(page, '.ap-team-modal button', 'Invite from directory');
+    await page.type(invitationDialog + ' input[type=search]', 'Amina');
+    await waitText(page, invitationDialog, 'Cape Town');
+    assert.doesNotMatch(await page.$eval(invitationDialog, el => el.innerText), /fixture-contact/);
+    await click(page, invitationDialog + ' li button', 'Select Amina Tester, Cape Town');
+  };
+  await t.test('the organiser reviews an exact pair and resumes its saved email without adding a second entry', () => withPage('invite-paid', async page => {
+    await openInvitation(page);
+    await click(page, invitationDialog + ' button', 'Review invitation');
+    await waitText(page, invitationDialog, 'Review partner invitation');
+    await waitText(page, invitationDialog, '400,00');
+    assert.equal(await page.$eval(invitationDialog, el => el.clientWidth >= el.scrollWidth), true);
+    assert.deepEqual(await calls(page, invitationConfirm), []);
+    assert.deepEqual(await calls(page, 'send-email'), []);
+    await page.evaluate(() => { window.ambiguous = true; });
+    await click(page, invitationDialog + ' button', 'Confirm invitation');
+    await waitText(page, invitationDialog + ' [role=alert]', 'could not confirm');
+    await click(page, invitationDialog + ' button', 'Check and retry invitation');
+    await waitText(page, invitationDialog, 'The invitation email is pending.');
+    const expected = { p_event: '742', p_organisation: organisation, p_registration: solo, p_player: '72' };
+    assert.deepEqual(await calls(page, invitationReview), [expected]);
+    assert.deepEqual(await calls(page, invitationConfirm), Array(2).fill({ ...expected, p_review_token: invitationToken }));
+    await click(page, invitationDialog + ' button', 'Done');
+    const savedRow = await page.waitForFunction(() => [...document.querySelectorAll('button.ap-registration-demo-row')]
+      .find(row => row.querySelector('.ap-registration-person b')?.textContent === 'Solo Entrant'));
+    await savedRow.asElement().click();
+    await click(page, '.ap-team-modal button', 'View partner invitation');
+    await waitText(page, invitationDialog, 'The invitation email is pending.');
+    assert.equal((await calls(page, 'send-email')).length, 1);
+    await page.evaluate(() => { window.retryInviteEmail = true; });
+    await click(page, invitationDialog + ' button', 'Check and retry email');
+    await waitText(page, invitationDialog, 'accepted by the provider');
+    assert.equal(await page.evaluate(() => window.commits), 1);
+    assert.deepEqual(await calls(page, 'send-email'), Array(2).fill({
+      action: 'host_directory_partner_invite', eventId: '742', organisationId: organisation, reviewToken: invitationToken,
+    }));
+  }));
+
+  await t.test('free invitations and identity, deadline or published-draw failures have explicit outcomes', async () => {
+    await withPage('invite-free', async page => {
+      await openInvitation(page);
+      await click(page, invitationDialog + ' button', 'Review invitation');
+      await waitText(page, invitationDialog, 'Free entry');
+      await click(page, invitationDialog + ' button', 'Confirm invitation');
+      await waitText(page, invitationDialog, 'Email delivery is disabled here.');
+    });
+    await withPage('invite-paid', async page => {
+      await openInvitation(page);
+      await page.evaluate(() => { window.wrongInvitePlayer = true; });
+      await click(page, invitationDialog + ' button', 'Review invitation');
+      await waitText(page, invitationDialog + ' [role=alert]', 'player or division changed');
+      assert.deepEqual(await calls(page, invitationConfirm), []);
+      assert.deepEqual(await calls(page, 'send-email'), []);
+    });
+    for (const mode of ['invite-denied', 'invite-published', 'invite-closed']) await withPage(mode, async page => {
+      await waitText(page, '.ap-team-modal', 'Solo Entrant');
+      assert.equal(await page.$$eval('.ap-team-modal button', buttons => buttons.some(button => button.textContent.includes('Invite from directory'))), false);
+      assert.deepEqual(await calls(page, invitationReview), []);
+    });
+  });
+
+  await t.test('an organiser can check a saved invitation after registration closes', () => withPage('invite-saved-and-closed', async page => {
+    await click(page, '.ap-team-modal button', 'View partner invitation');
+    await waitText(page, invitationDialog, 'accepted by the provider');
+    assert.deepEqual(await calls(page, invitationConfirm), []);
+    assert.deepEqual(await calls(page, 'send-email'), []);
+  }));
 
   const openPayment = async (page, label = 'Record payment', note = 'Desk receipt no. 22') => {
     await click(page, '.ap-team-modal button', label);
