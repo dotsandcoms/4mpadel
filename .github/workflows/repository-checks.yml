@@ -133,6 +133,18 @@ jobs:
           node tests/fixedPairMigrationOrderDb.mjs
       - name: Verify complete 4M tournament backend release
         run: node tests/fixedPairMigrationOrderDb.mjs --composed
+      - name: Verify Calendar competition handover, roster and receipts
+        run: |
+          createdb fourm_admin_event_competition_handover_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_competition_handover_test -f tests/adminEventCompetitionHandover.sql
+          createdb fourm_admin_event_competition_handover_roster_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_competition_handover_roster_test -f tests/adminEventCompetitionHandoverRoster.sql
+          createdb fourm_admin_event_roster_reconciliation_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_roster_reconciliation_test -f tests/adminEventRosterReconciliation.sql
+          createdb fourm_admin_event_roster_identity_candidates_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_roster_identity_candidates_test -f tests/adminEventRosterIdentityCandidates.sql
+          createdb fourm_admin_event_roster_guest_decisions_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_roster_guest_decisions_test -f tests/adminEventRosterGuestDecisions.sql
       - name: Verify native checkout reference compatibility
         run: |
           createdb fourm_native_checkout_test

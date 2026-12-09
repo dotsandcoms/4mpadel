@@ -15,11 +15,11 @@ import { rankedinBracketName } from '../utils/rankedinBracket.js';
 
 function TournamentDraw() {
     const { id } = useParams();
-    const { pathname } = useLocation();
-    return <TournamentDrawPage key={pathname} idOrSlug={id} pathname={pathname} />;
+    const { pathname, search } = useLocation();
+    return <TournamentDrawPage key={pathname} idOrSlug={id} pathname={pathname} search={search} />;
 }
 
-function TournamentDrawPage({ idOrSlug, pathname }) {
+function TournamentDrawPage({ idOrSlug, pathname, search }) {
     const navigate = useNavigate();
     const isNativePreview = pathname.startsWith('/draws-preview/');
     const isNativePublic = pathname.startsWith('/native-draws/');
@@ -247,7 +247,10 @@ function TournamentDrawPage({ idOrSlug, pathname }) {
         return <NativeTournamentDraw key={dbEvent.id} event={dbEvent} preview={isNativePreview} />;
     }
     if (dbEvent?.is_manual && !resolvedId) {
-        return <Navigate replace to={nativeCompetitionPath(dbEvent, pathname.startsWith('/results/') ? 'results' : 'draws')} />;
+        const requestedTab = new URLSearchParams(search).get('tab')?.toLowerCase();
+        const tab = requestedTab === 'results' || requestedTab === 'draws'
+            ? requestedTab : pathname.startsWith('/results/') ? 'results' : 'draws';
+        return <Navigate replace to={nativeCompetitionPath(dbEvent, tab)} />;
     }
 
     return (

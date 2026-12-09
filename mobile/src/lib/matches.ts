@@ -3,6 +3,7 @@ import { LIVE_AFTER_MS } from '@/lib/when';
 import { playerCompletedMatchRow, readPlayerCompletedMatches, type LeagueResultKind } from './player-completed-matches';
 import { mergePublishedTournamentResults, readArchivedPlayerHistory, readArchivedPlayerTournamentResults,
   type ArchivedPlayerHistory } from './player-match-archive';
+import { excludeProviderTournaments, keepCurrentProviderFixtures, providerParticipationTournamentId, readTournamentHandovers } from './tournament-handovers';
 
 const RANKEDIN_PROFILE =
   'https://api.rankedin.com/v1/player/playerprofileinfoasync';
@@ -20,7 +21,11 @@ export type MatchSide = {
 export type PlayerMatch = {
   ChallengeId?: number | string;
   MatchId?: number | string;
+  EventUrl?: string;
   Info?: {
+    EventUrl?: string;
+    TournamentId?: number | string;
+    TeamLeagueId?: number | string;
     EventName?: string | null;
     Date?: string | null;
     EventStartDate?: string | null;
@@ -55,11 +60,11 @@ export type MatchLists = {
 };
 
 const EMPTY: MatchLists = { upcoming: [], past: [] };
-type LoadedMatches = { matches: MatchLists; upcomingAvailable: boolean; historyComplete: boolean };
+type LoadedMatches = { matches: MatchLists; scheduled: PlayerMatch[]; savedPast: PlayerMatch[]; upcomingAvailable: boolean; historyComplete: boolean };
 const requests = new Map<string, Promise<LoadedMatches>>();
 const results = new Map<string, { value: LoadedMatches; fetchedAt: number }>();
 
-export async function fetchPlayerMatches(rankedinId?: string | null, options?: { requireUpcoming?: boolean; includeHistory?: boolean }): Promise<MatchLists> {
+export async function fetchPlayerMatches(rankedinId?: string | null, options?: { requireUpcoming?: boolean; includeHistory?: boolean; signal?: AbortSignal }): Promise<MatchLists> {
   if (!rankedinId) return EMPTY;
   const includeHistory = options?.includeHistory !== false;
   const requestKey = `${rankedinId}:${includeHistory ? 'all' : 'upcoming'}`;
@@ -82,7 +87,14 @@ export async function fetchPlayerMatches(rankedinId?: string | null, options?: {
   if (options?.requireUpcoming && !result.upcomingAvailable) {
     throw new Error('The published match schedule could not be loaded.');
   }
-  return result.matches;
+  const scheduled = await keepCurrentProviderFixtures(supabase, result.scheduled, options?.signal);
+  if (options?.signal?.aborted) return EMPTY;
+  if (scheduled === result.scheduled) return result.matches;
+  return {
+    ...result.matches,
+    upcoming: splitUpcoming(scheduled),
+    past: includeHistory ? mergePast(result.savedPast, scheduled) : [],
+  };
 }
 
 export async function fetchPublicPlayerMatchLists(
@@ -114,7 +126,7 @@ export async function fetchPublicPlayerMatchLists(
       showSavedMatches();
     }
     if (signal?.aborted) return EMPTY;
-    const live = fetchPlayerMatches(rankedinId, saved.archive ? { includeHistory: false } : undefined);
+    const live = fetchPlayerMatches(rankedinId, { includeHistory: !saved.archive, signal });
     if (!rankedinId || saved.archive) return live;
     const archivedTournamentResults = readArchivedPlayerTournamentResults(supabase, localPlayerId, rankedinId, signal)
       .then(matches => {
@@ -155,6 +167,8 @@ async function loadPlayerMatches(rankedinId: string, includeHistory: boolean): P
   // An empty/placeholder history response must not erase previously published results.
   const past = live.past?.length ? preservePublishedScores(live.past, cached.past) : cached.past;
   return {
+    scheduled: upcoming,
+    savedPast: past,
     matches: { upcoming: splitUpcoming(upcoming), past: includeHistory ? mergePast(past, upcoming) : [], career },
     upcomingAvailable: live.upcoming !== undefined || cached.upcomingAvailable,
     historyComplete: !includeHistory || historyFresh || (live.past !== undefined && (career === undefined || live.past.length >= career.played)),
@@ -346,7 +360,7 @@ async function fetchPages<T>(url: string, take: number, headers: Record<string, 
   }
 }
 
-type PlayerEvent = { Id: number; Name: string; StartDate?: string };
+type PlayerEvent = { Id: number; Name: string; StartDate?: string; Link?: string; Type?: number };
 type TournamentSide = { Name?: string; Player2Name?: string; Player1Id?: number; Player2Id?: number; Player1Url?: string };
 type TournamentScore = {
   FirstParticipantScore?: number; SecondParticipantScore?: number; IsFirstParticipantWinner?: boolean;
@@ -370,7 +384,12 @@ function tournamentMatches(data: TournamentPayload | null): TournamentMatch[] {
 async function fetchTournamentHistory(internalId: number): Promise<PlayerMatch[]> {
   const events = await fetchPages<PlayerEvent>(`${RANKEDIN_API}/player/ParticipatedEventsAsync?playerId=${internalId}&language=en`, 100, undefined,
     value => Array.isArray(value) ? value.filter(event => event?.Id && event?.Name) : null, event => String(event.Id));
-  const pastEvents = events.filter(event => parseMatchDate(event.StartDate).getTime() <= Date.now());
+  const tournamentId = (event: PlayerEvent) => providerParticipationTournamentId({
+    id: event.Id, providerUrl: event.Link, providerType: event.Type,
+  });
+  const handovers = await readTournamentHandovers(supabase, events.flatMap(event => tournamentId(event) ?? []));
+  const pastEvents = excludeProviderTournaments(events, handovers, tournamentId)
+    .filter(event => parseMatchDate(event.StartDate).getTime() <= Date.now());
   const matches: PlayerMatch[] = [];
   let nextEvent = 0;
   // Keep the public API workload bounded while loading every participated event.

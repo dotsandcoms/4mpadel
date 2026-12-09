@@ -2,6 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import WebSocket from 'ws';
 import * as dotenv from 'dotenv';
+import { readRankedinCompetitionHandover, isRankedinCompetitionHandoverConflict } from '../src/utils/rankedinLink.js';
 
 dotenv.config();
 
@@ -124,11 +125,26 @@ async function syncRankedin() {
             const evLink = re.eventUrl || re.link || re.Link || '';
             const sDate = re.startDate || re.StartDate || '';
             const eDate = re.endDate || re.EndDate || sDate;
-            const isLeague = re.type === 2;
+            const isLeague = Number(re.type) === 2;
             const evState = re.eventState || re.EventState || re.state || re.State;
             const isCancelled = evState === 2;
 
             if (!evName) continue; // Skip truly blank events
+
+            const matchById = events.find(event => {
+                if (Boolean(event.is_league) !== isLeague) return false;
+                if (event.rankedin_id?.toString() === rankedinIdStr) return true;
+                return event.rankedin_url?.includes(`/${rankedinIdStr}/`);
+            });
+            if (!isLeague && !matchById) {
+                try {
+                    const handover = await readRankedinCompetitionHandover(supabase, rankedinIdStr);
+                    if (handover) continue;
+                } catch (error) {
+                    console.error(`Could not check the 4M handover for tournament ${rankedinIdStr}:`, error.message);
+                    continue;
+                }
+            }
 
             // Build rankedin URL
             let fullUrl = '';
@@ -198,20 +214,13 @@ async function syncRankedin() {
                 console.error(`Failed to fetch rich details for ${rankedinIdStr}:`, e);
             }
 
-            // --- MATCHING LOGIC (Prioritize rankedin_id) ---
-            const matchById = events.find(e => {
-                if (e.rankedin_id && e.rankedin_id.toString() === rankedinIdStr) return true;
-                // Fallback to URL matching if id column is missing/empty but URL exists
-                return e.rankedin_url && e.rankedin_url.includes(`/${rankedinIdStr}/`);
-            });
-
             // Enhanced matching logic for names that might be slightly different
             const normalizeStr = (str) => String(str).toLowerCase().replace(/[^a-z0-9]/g, '');
             const reNameNorm = normalizeStr(evName);
 
             const matchByName = !matchById && events.find(e => {
                 // Never attach a RankedIn import onto a 4M manual event by name alone.
-                if (e.is_manual) return false;
+                if (e.is_manual || Boolean(e.is_league) !== isLeague) return false;
                 if (!e.event_name) return false;
                 const eNameNorm = normalizeStr(e.event_name);
                 // Match if names are identical after removing spaces/punctuation
@@ -378,7 +387,7 @@ async function syncRankedin() {
                 }]);
 
                 if (error) {
-                    console.error(`Error inserting event ${evName}:`, error);
+                    if (!isRankedinCompetitionHandoverConflict(error)) console.error(`Error inserting event ${evName}:`, error);
                 } else {
                     addedCount++;
                 }

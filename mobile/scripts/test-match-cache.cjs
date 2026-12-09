@@ -7,12 +7,13 @@ const compile = file => ts.transpileModule(fs.readFileSync(file, 'utf8'), { comp
 const source = compile('src/lib/matches.ts');
 function decoder(file) {
  const module = { exports: {} };
- vm.runInNewContext(compile(file), { module, exports: module.exports, Date, Intl });
+ vm.runInNewContext(compile(file), { module, exports: module.exports, Date, Intl, URL });
  return module.exports;
 }
 const decoders = {
  './player-match-archive': decoder('src/lib/player-match-archive.ts'),
  './player-completed-matches': decoder('src/lib/player-completed-matches.ts'),
+ './tournament-handovers': decoder('src/lib/tournament-handovers.ts'),
 };
 const old = { Info: { EventName: 'Pretoria Major', Date: '14/08/2026', Challenger: { Name: 'A' }, Challenged: { Name: 'B' } }, Score: { Score: [{ Score1: 2, Score2: 1 }], IsSummary: true } };
 function setup(row, live = {}) {
@@ -69,6 +70,38 @@ test('following upcoming fixtures does not download each followed player’s car
  const result=await h.api.fetchPlayerMatches('R1',{requireUpcoming:true,includeHistory:false});
  assert.equal(result.upcoming.length,1);assert.equal(result.past.length,0);
  assert(!h.calls.some(url=>url.includes('takehistory=true')||url.includes('ParticipatedEvents')||url.includes('tournament/')));
+});
+
+test('saved fixtures refresh exact handovers without removing independent league and saved result rows', async () => {
+ const tournament = '76543';
+ const movedUrl = 'https://www.rankedin.com/en/tournament/76543/cup';
+ const leagueUrl = 'https://www.rankedin.com/en/teamleague/76543/league';
+ const tomorrow = new Date(Date.now() + 86400000).toISOString();
+ const yesterday = new Date(Date.now() - 86400000).toISOString();
+ const scheduled = [
+  { ChallengeId: 190, Info: { EventName: 'Moved upcoming', Date: tomorrow, EventUrl: movedUrl } },
+  { ChallengeId: 191, EventUrl: movedUrl, Info: { EventName: 'Moved elapsed', Date: yesterday, TournamentId: tournament } },
+  { ChallengeId: 192, Info: { EventName: 'Unaffected league', Date: tomorrow, EventUrl: leagueUrl, TeamLeagueId: tournament } },
+ ];
+ let released = false;
+ const h = setup(cache(0, { upcoming_matches: scheduled }), {
+  rpc(name, args) {
+   assert.equal(name, 'get_public_event_competition_handovers');
+   assert.deepEqual([...args.p_provider_ids], [tournament]);
+   return { data: released ? { [tournament]: { status: 'moved', eventId: '519', slug: 'moved-4m' } } : {} };
+  },
+ });
+ const names = rows => Array.from(rows, row => row.Info.EventName);
+ const before = await h.api.fetchPlayerMatches('R1');
+ assert.deepEqual(names(before.upcoming), ['Moved upcoming', 'Unaffected league']);
+ assert.ok(names(before.past).includes('Moved elapsed'));
+ const beforeRequests = [...h.calls];
+ released = true;
+ const after = await h.api.fetchPlayerMatches('R1');
+ assert.deepEqual(names(after.upcoming), ['Unaffected league']);
+ assert.deepEqual(names(after.past), [old.Info.EventName]);
+ assert.deepEqual(h.calls, beforeRequests);
+ assert.equal(h.rpcCalls.length, 2);
 });
 
 const fixture=(id,player=123,onFirst=true)=>({Id:id,Date:'0001-01-01T00:00:00',Challenger:{Name:'A',Player2Name:'B',Player1Id:onFirst?player:456},Challenged:{Name:'C',Player2Name:'D',Player2Id:onFirst?789:player},MatchResult:{IsPlayed:true,IsFirstParticipantWinner:true,Score:{FirstParticipantScore:2,SecondParticipantScore:1,DetailedScoring:[]}}});

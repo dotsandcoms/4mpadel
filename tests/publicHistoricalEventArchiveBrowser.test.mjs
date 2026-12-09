@@ -23,6 +23,11 @@ const events = [
     event_status: 'completed', is_manual: true, is_visible: true, registration_access: 'code', sapa_status: 'Gold' },
   { id: 518, rankedin_id: '76204', slug: 'legacy-with-4m-draft', event_name: 'Legacy With 4M Draft',
     event_status: 'completed', is_manual: true, is_visible: true },
+  { id: 519, slug: 'moved-4m', event_name: 'Moved 4M Open', is_manual: true, is_visible: true,
+    event_status: 'active', registration_access: 'public', sanction_status: 'approved' },
+  { id: 521, slug: 'same-number-league', event_name: 'Independent League', is_league: true, is_visible: true,
+    rankedin_id: '78360', rankedin_url: 'https://www.rankedin.com/en/teamleague/78360/same-number-league',
+    event_status: 'active', start_date: '2099-11-01', end_date: '2099-11-02' },
 ];
 const nativeDraws = [
   { id: 'native-final', event_id: 515, status: 'completed' },
@@ -80,6 +85,7 @@ test('public bookmarks and Event Details use confirmed 4M draws and points and p
           const nativeDraws = ${JSON.stringify(nativeDraws)};
           const sections = { classes: ${JSON.stringify(classes)}, draw: ${JSON.stringify(draw)}, matches: ${JSON.stringify(matches)} };
           window.archiveCalls = [];
+          window.handoverReads = [];
           window.pointsCalls = [];
           window.nativeDrawCalls = [];
           const player = { id: 'fictional-player', email: 'viewer@example.invalid' };
@@ -109,6 +115,14 @@ test('public bookmarks and Event Details use confirmed 4M draws and points and p
               return query;
             },
             async rpc(name, args) {
+              if (name === 'get_public_event_competition_handover') {
+                window.handoverReads.push(args.p_provider_id);
+                return { data: {
+                  '78360': { status: 'moved', eventId: '519', slug: 'moved-4m' },
+                  '78361': { status: 'unavailable' },
+                  '78362': { status: 'moved', eventId: '520', slug: 'gone' },
+                }[args.p_provider_id] ?? null };
+              }
               if (name === 'get_event_points_sheet') {
                 window.pointsCalls.push(args.p_event);
                 return { data: args.p_event === 515 ? { divisions: [
@@ -192,6 +206,29 @@ test('public bookmarks and Event Details use confirmed 4M draws and points and p
     await contains('Native 4M event 516');
     assert.equal(new URL(page.url()).search, '?tab=results');
     assert.deepEqual(await page.evaluate(() => [window.providerCalls, window.archiveCalls]), [[], []]);
+
+    for (const [path, tab] of [
+      ['/draws/78360', 'draws'], ['/results/78360', 'results'], ['/draws/78360?tab=results', 'results'],
+    ]) {
+      await page.goto(origin + path);
+      await contains('Native 4M event 519');
+      assert.equal(new URL(page.url()).pathname, '/native-draws/moved-4m');
+      assert.equal(new URL(page.url()).search, '?tab=' + tab);
+      assert.deepEqual(await page.evaluate(() => [window.handoverReads, window.providerCalls, window.archiveCalls]), [['78360'], [], []]);
+    }
+
+    await page.goto(origin + '/calendar/same-number-league');
+    await contains('Independent League');
+    assert.deepEqual(await page.evaluate(() => window.handoverReads), []);
+    await page.goto(origin + '/draws/same-number-league');
+    await contains('Legacy provider view');
+    assert.deepEqual(await page.evaluate(() => window.handoverReads), []);
+
+    for (const provider of ['78361', '78362']) {
+      await page.goto(origin + '/draws/' + provider);
+      await contains('This tournament could not be found');
+      assert.deepEqual(await page.evaluate(() => [window.handoverReads, window.providerCalls, window.archiveCalls]), [[provider], [], []]);
+    }
 
     await page.goto(origin + '/draws/76203');
     await contains('This tournament could not be found');

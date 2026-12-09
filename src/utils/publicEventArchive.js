@@ -1,14 +1,23 @@
 import { isPublicDrawEvent, loadPublishedNativeDraws } from '../../mobile/src/lib/event-draws.ts';
 import { rankedinEventReference, readRankedinEventArchive } from '../../mobile/src/lib/rankedin-event-archive.ts';
+import { isPublicMovedTournament, rankedinTournamentReference } from '../../mobile/src/lib/tournament-handovers.ts';
+import { readRankedinCompetitionHandover } from './rankedinLink.js';
+
+const calendarIdentity = '*,event_id_text:id::text';
+
+function withExactEventId(event) {
+    if (!event) return null;
+    return event.event_id_text && !Number.isSafeInteger(event.id) ? { ...event, id: event.event_id_text } : event;
+}
 
 async function findCalendarEvent(client, routeId, native) {
     if (!/^\d+$/.test(routeId)) {
-        const { data } = await client.from('calendar').select('*').eq('slug', routeId).maybeSingle();
-        return data ?? null;
+        const { data } = await client.from('calendar').select(calendarIdentity).eq('slug', routeId).maybeSingle();
+        return withExactEventId(data);
     }
     if (native) {
-        const { data } = await client.from('calendar').select('*').eq('id', routeId).maybeSingle();
-        return data ?? null;
+        const { data } = await client.from('calendar').select(calendarIdentity).eq('id', routeId).maybeSingle();
+        return withExactEventId(data);
     }
 
     const { data: exact } = await client.from('calendar').select('*').eq('rankedin_id', routeId).limit(2);
@@ -34,7 +43,7 @@ export async function loadPublicCompetitionSource(client, event, providerId = ev
 }
 
 export function nativeCompetitionPath(event, tab = 'draws') {
-    return `/native-draws/${encodeURIComponent(event.slug || event.id)}?tab=${tab}`;
+    return `/native-draws/${encodeURIComponent(event.slug && !/^\d+$/.test(event.slug) ? event.slug : event.event_id_text || event.id)}?tab=${tab}`;
 }
 
 export async function loadPublicDrawSource(client, routeId, native = false) {
@@ -46,6 +55,25 @@ export async function loadPublicDrawSource(client, routeId, native = false) {
         event = null;
     }
     if (native) return { event, providerId: null, archive: null };
+    // The numeric Draws and Results routes identify provider tournaments. League slugs keep their own Calendar identity.
+    if (/^\d+$/.test(routeId)) {
+        try {
+            const handover = await readRankedinCompetitionHandover(client, routeId);
+            if (handover) {
+                const eventId = handover.eventId;
+                if (handover.status === 'moved' && typeof eventId === 'string' && rankedinTournamentReference(eventId, null, true)) {
+                    const { data, error } = await client.from('calendar').select(calendarIdentity).eq('id', eventId).maybeSingle();
+                    if (!error && isPublicMovedTournament(data, eventId)) {
+                        return { event: withExactEventId(data), providerId: null, archive: null };
+                    }
+                }
+                return { event: null, providerId: null, archive: null };
+            }
+        } catch {
+            // A stale or unreadable handover must not reopen the retired provider page.
+            return { event: null, providerId: null, archive: null };
+        }
+    }
     if (event?.is_manual) {
         const { source } = await loadPublicCompetitionSource(client, event).catch(() => ({ source: 'unavailable' }));
         if (source === 'native') return { event, providerId: null, archive: null };

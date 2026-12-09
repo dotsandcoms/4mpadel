@@ -1,7 +1,7 @@
 import { dayKey, eventPhase } from './calendarData.js';
 import { readAll } from './playersData.js';
 import { buildRankedinTournamentUrl, extractRankedinId } from '../../utils/rankedinLink.js';
-import { readRankedinCompetitionHandover, isRankedinCompetitionHandoverConflict } from './rankedinCompetitionHandover.js';
+import { readRankedinCompetitionHandover, isRankedinCompetitionHandoverConflict } from '../../utils/rankedinLink.js';
 import { getFederationEventsOrgId } from '../../utils/federation.js';
 import { calendarRankedinId, saveCalendarRecordAction, verifyCalendarPlatformActor } from './calendarRecordActions.js';
 

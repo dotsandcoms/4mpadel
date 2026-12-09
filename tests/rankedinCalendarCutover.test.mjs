@@ -8,6 +8,8 @@ import test from 'node:test';
 
 const entry = fileURLToPath(new URL('../scripts/sync-rankedin.js', import.meta.url));
 const fixtureFetch = `
+const handover = process.env.FIXTURE_HANDOVER;
+const includeLeague = process.env.FIXTURE_SHARED_LEAGUE === 'true';
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input.url || input.href);
   const method = init?.method || input.method || 'GET';
@@ -15,20 +17,42 @@ globalThis.fetch = async (input, init) => {
   if (url.origin === 'https://calendar.fixture.invalid') {
     if (url.pathname === '/rest/v1/calendar' && method === 'GET') return Response.json([]);
     if (url.pathname === '/rest/v1/rankedin_cache' && method === 'POST') return Response.json([]);
+    if (url.pathname === '/rest/v1/rpc/get_public_event_competition_handover' && method === 'POST') {
+      if (JSON.parse(init.body).p_provider_id !== '7123') throw new Error('Incorrect handover lookup');
+      if (handover === 'missing') return Response.json({ code: 'PGRST202', message: 'Missing RPC' }, { status: 404 });
+      if (handover === 'outage') return Response.json({ code: '08006', message: 'Read unavailable' }, { status: 503 });
+      return Response.json({ status: handover, eventId: '9001' });
+    }
+    if (url.pathname === '/rest/v1/calendar' && method !== 'GET') {
+      const row = JSON.parse(init.body)[0];
+      console.log('Fixture Calendar write:', row.rankedin_id, row.is_league ? 'league' : 'tournament');
+      return Response.json([]);
+    }
   }
   if (url.origin === 'https://api.rankedin.com' && method === 'GET'
       && url.pathname === '/v1/Organization/GetOrganisationEventsAsync') {
-    return Response.json({ payload: [] });
+    const startDate = '2099-12-10T12:00:00Z';
+    const events = !handover || url.searchParams.get('IsFinished') !== 'false' ? [] : [
+      { eventId: '7123', eventName: 'Fictional Open', type: 1, startDate },
+      ...(includeLeague ? [{ eventId: '7123', eventName: 'Fictional League', type: '2', startDate }] : []),
+    ];
+    return Response.json({ payload: events });
+  }
+  if (url.origin === 'https://api.rankedin.com' && url.searchParams.get('id') === '7123'
+      && /^\\/v1\\/(?:ClubLeague|tournament)\\/(?:GetInfoAsync|GetClubleagueInfoAsync|GetRegulationsAsync)$/.test(url.pathname)) {
+    return Response.json({});
   }
   throw new Error('Unexpected fixture request');
 };
 `;
 
-function runSync(t, flag, { credentials = true } = {}) {
+function runSync(t, flag, { credentials = true, handover, includeLeague = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'fourm-calendar-cutover-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = { DOTENV_CONFIG_QUIET: 'true' };
   if (flag !== undefined) env.FOURM_ONLY_CALENDAR = flag;
+  if (handover) env.FIXTURE_HANDOVER = handover;
+  if (includeLeague) env.FIXTURE_SHARED_LEAGUE = 'true';
   if (credentials) {
     env.SUPABASE_URL = 'https://calendar.fixture.invalid';
     env.SUPABASE_SERVICE_ROLE_KEY = 'fictional-calendar-key';
@@ -73,3 +97,27 @@ for (const flag of [undefined, 'false']) {
     assert.match(output, /Cached raw main events payloads in Supabase/);
   });
 }
+
+test('Calendar refresh keeps a moved tournament detached and still imports an unrelated league with the same number', t => {
+  const output = runSync(t, undefined, { handover: 'moved', includeLeague: true });
+  assert.match(output, /Fixture request: POST .*\/rpc\/get_public_event_competition_handover/);
+  assert.doesNotMatch(output, /\/v1\/tournament\/Get|Fixture Calendar write: 7123 tournament/);
+  assert.match(output, /Fixture Calendar write: 7123 league/);
+  assert.match(output, /Added: 1, Updated: 0/);
+});
+
+test('Calendar refresh does not risk relinking an inaccessible or temporarily unverified tournament', t => {
+  for (const handover of ['unavailable', 'outage']) {
+    const output = runSync(t, undefined, { handover });
+    assert.match(output, /Fixture request: POST .*\/rpc\/get_public_event_competition_handover/);
+    assert.doesNotMatch(output, /\/v1\/tournament\/Get|Fixture Calendar write:/);
+    assert.match(output, /Added: 0, Updated: 0/);
+  }
+});
+
+test('ordinary imports still work before the handover RPC has been installed', t => {
+  const output = runSync(t, undefined, { handover: 'missing' });
+  assert.match(output, /Fixture request: POST .*\/rpc\/get_public_event_competition_handover/);
+  assert.match(output, /Fixture Calendar write: 7123 tournament/);
+  assert.match(output, /Added: 1, Updated: 0/);
+});
