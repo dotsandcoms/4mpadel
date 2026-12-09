@@ -1,0 +1,9 @@
+@import "tailwindcss" source(none);
+@source "./pages/NativeTournamentDraw.jsx";
+@source "./components/admin/DrawActionDialog.jsx";
+@source "./components/tournament/PublicTournamentViews.jsx";
+@source "./components/tournament/PublicNativeEventResults.jsx";
+
+body {
+  background: #090d0e;
+}

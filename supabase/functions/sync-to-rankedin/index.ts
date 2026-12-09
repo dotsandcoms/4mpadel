@@ -1015,6 +1015,15 @@ serve(async (req) => {
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) throw new Error('No authorization header');
 
+    // Apply the cutover to every caller before authentication reads, mapping or provider requests.
+    if (Deno.env.get('FOURM_DISABLE_RANKEDIN_TOURNAMENT_SYNC') === 'true') {
+      return json({
+        ok: false,
+        code: 'rankedin_tournament_sync_disabled',
+        error: 'RankedIn tournament sync is disabled. Manage this tournament in 4M.',
+      }, 409);
+    }
+
     const supabaseUser = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_ANON_KEY') ?? '',

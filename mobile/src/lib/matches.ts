@@ -1,5 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import { LIVE_AFTER_MS } from '@/lib/when';
+import { playerCompletedMatchRow, readPlayerCompletedMatches, type LeagueResultKind } from './player-completed-matches';
+import { mergePublishedTournamentResults, readArchivedPlayerHistory, readArchivedPlayerTournamentResults,
+  type ArchivedPlayerHistory } from './player-match-archive';
 
 const RANKEDIN_PROFILE =
   'https://api.rankedin.com/v1/player/playerprofileinfoasync';
@@ -29,6 +32,15 @@ export type PlayerMatch = {
     Location?: string | null;
     Venue?: string | null;
     IsWinner?: boolean;
+    ArchivedTournamentResult?: true;
+    ArchivedCalendarEventId?: string;
+    NativeEventId?: string;
+    NativeResultId?: string;
+    NativeDivisionName?: string;
+    NativeRoundLabel?: string;
+    NativeRetired?: boolean;
+    NativeResultKind?: LeagueResultKind;
+    NativeResultFixtureId?: string;
   };
   Score?: {
     Score?: { Score1: number; Score2: number }[];
@@ -71,6 +83,61 @@ export async function fetchPlayerMatches(rankedinId?: string | null, options?: {
     throw new Error('The published match schedule could not be loaded.');
   }
   return result.matches;
+}
+
+export async function fetchPublicPlayerMatchLists(
+  localPlayerId: string, rankedinId?: string | null,
+  options?: { signal?: AbortSignal; onSavedMatches?: (matches: MatchLists) => void },
+): Promise<MatchLists> {
+  const signal = options?.signal;
+  if (signal?.aborted) return EMPTY;
+
+  const saved: { nativeMatches: PlayerMatch[]; archive: ArchivedPlayerHistory | null; tournamentResults: PlayerMatch[] } =
+    { nativeMatches: [], archive: null, tournamentResults: [] };
+  const showSavedMatches = () => {
+    const { nativeMatches, archive, tournamentResults } = saved;
+    const historical = archive?.matches ?? tournamentResults;
+    if (!signal?.aborted && (nativeMatches.length || historical.length)) {
+      options?.onSavedMatches?.({
+        upcoming: [], past: mergePast([...nativeMatches, ...historical], []), career: archive?.career,
+      });
+    }
+  };
+
+  const native = readPlayerCompletedMatches(supabase, localPlayerId, signal).then(receipt => {
+    saved.nativeMatches = receipt?.matches.map(playerCompletedMatchRow) ?? [];
+    showSavedMatches();
+  });
+  const provider = async () => {
+    if (rankedinId) {
+      saved.archive = await readArchivedPlayerHistory(supabase, localPlayerId, rankedinId, signal);
+      showSavedMatches();
+    }
+    if (signal?.aborted) return EMPTY;
+    const live = fetchPlayerMatches(rankedinId, saved.archive ? { includeHistory: false } : undefined);
+    if (!rankedinId || saved.archive) return live;
+    const archivedTournamentResults = readArchivedPlayerTournamentResults(supabase, localPlayerId, rankedinId, signal)
+      .then(matches => {
+        saved.tournamentResults = matches;
+        if (matches.length) showSavedMatches();
+      });
+    const [result] = await Promise.allSettled([live, archivedTournamentResults]);
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
+  };
+
+  const [localResult, providerResult] = await Promise.allSettled([native, provider()]);
+  if (signal?.aborted) return EMPTY;
+
+  const legacy = providerResult.status === 'fulfilled' ? providerResult.value : EMPTY;
+  const { nativeMatches, archive, tournamentResults } = saved;
+  const historical = archive?.matches ?? mergePublishedTournamentResults(legacy.past, tournamentResults);
+  const past = mergePast([...nativeMatches, ...historical], []);
+  if (!past.length && !legacy.upcoming.length && !archive) {
+    if (localResult.status === 'rejected') throw localResult.reason;
+    if (providerResult.status === 'rejected') throw providerResult.reason;
+  }
+  return { upcoming: legacy.upcoming, past, career: archive?.career ?? legacy.career };
 }
 
 async function loadPlayerMatches(rankedinId: string, includeHistory: boolean): Promise<LoadedMatches> {
@@ -181,9 +248,9 @@ function mergePast(past: PlayerMatch[], upcoming: PlayerMatch[]) {
     keys.add(key);
     list.push(match);
   });
-  return list.sort(
-    (a, b) => parseMatchDate(b.Info?.Date).getTime() - parseMatchDate(a.Info?.Date).getTime()
-  );
+  const chronology = (match: PlayerMatch) => parseMatchDate(match.Info?.Date
+    ?? (match.Info?.ArchivedTournamentResult ? match.Info.EventStartDate : null)).getTime();
+  return list.sort((a, b) => chronology(b) - chronology(a));
 }
 
 type CachedMatches = MatchLists & { upcomingFresh: boolean; pastFresh: boolean; upcomingAvailable: boolean };
