@@ -15,6 +15,8 @@ import {
 } from '../utils/playerSchedule';
 import { resolveScheduleEntryCta } from '../utils/eventCta';
 import { getEventStatusColors, getContrastTextForAccent } from '../utils/eventStatus';
+import { rankedInPublicRankingsEnabled, readPublishedHomeRanking } from '../utils/publicRankingSource.js';
+import { readNativeSapaMainRankingPlayer, readSapaMainRankingEdition, SAPA_MAIN_RANKING_LIMIT } from '../../mobile/src/lib/sapa-main-ranking-edition';
 
 const parseMatchDate = (dateStr) => {
     if (!dateStr) return new Date(0);
@@ -668,7 +670,7 @@ const Hero = () => {
         // Respect admin impersonation so the greeting/stats reflect the impersonated user, not the admin
         const impersonationEmail = sessionStorage.getItem('admin_test_login_email');
         const email = impersonationEmail || session.user.email;
-        const CACHE_KEY = `hero_player_stats_v3_${email}`;
+        const CACHE_KEY = `hero_player_stats_${rankedInPublicRankingsEnabled ? 'v3' : 'published-v1'}_${email}`;
         let cancelled = false;
 
         try {
@@ -705,14 +707,22 @@ const Hero = () => {
         // Same core fields as PlayerProfile so the hero card stays in sync.
         supabase
             .from('players')
-            .select('id, name, rank_label, points, region, rankedin_id, category, image_url, license_type, paid_registration')
+            .select(rankedInPublicRankingsEnabled
+                ? 'id, name, rank_label, points, region, rankedin_id, category, image_url, license_type, paid_registration'
+                : 'id::text, name, region, rankedin_id, category, gender, image_url, license_type, paid_registration')
             .ilike('email', email)
             .maybeSingle()
             .then(async ({ data, error }) => {
                 if (!data || error || cancelled) return;
-                const rankingChange = await resolveRankingChange(data);
+                const ranking = rankedInPublicRankingsEnabled
+                    ? { rankingChange: await resolveRankingChange(data) }
+                    : await readPublishedHomeRanking(
+                        data,
+                        id => readNativeSapaMainRankingPlayer(supabase, id),
+                        category => readSapaMainRankingEdition(supabase, category, SAPA_MAIN_RANKING_LIMIT),
+                    ).catch(() => null);
                 if (cancelled) return;
-                const next = { ...data, rankingChange };
+                const next = { ...data, rankingChange: null, ...ranking };
                 setPlayer(next);
                 try { localStorage.setItem(CACHE_KEY, JSON.stringify(next)); } catch (_) { }
             });

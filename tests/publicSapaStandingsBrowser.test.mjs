@@ -17,7 +17,7 @@ const nativeMen = Array.from({ length: 42 }, (_, index) => ({
 const nativeWomen = [];
 
 test('web SAPA Main surfaces read and label verified editions', async t => {
-    const bundle = await build({
+    const createBundle = env => build({
         stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
             import { createRoot } from 'react-dom/client';
             import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -38,6 +38,7 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             window.providerCalls = [];
             window.profileFilters = [];
             window.breakdownCalls = [];
+            window.externalFetches = [];
             const federations = [
                 {id:1,name:'SAPA Fixture Federation',slug:'sapa',status:'published',rankedin_rankings_org_id:'15809'},
                 {id:2,name:'Other Fixture Federation',slug:'other',status:'published',rankedin_rankings_org_id:'16317'},
@@ -46,10 +47,19 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
                 {id:42,name:'Same Name',rankedin_id:'r60000'},
                 {id:99,name:'Same Name',rankedin_id:'R99999'},
                 {id:142,name:'Same Name',image_url:'/native-avatar'},
+                {id:71,name:'Women Edition Fixture',rankedin_id:'R70000',rankings:[
+                    {org:'SAPA',ranking_participant_id:'100000',age_group_id:83,details:[
+                        {name:'Saved women’s tournament',date:'06/12/2026',class:'Open',place:1,points:198.5},
+                    ]},
+                    {org:'SAPA',ranking_participant_id:'45555',age_group_id:82,details:[
+                        {name:'Unrelated men’s tournament',date:'06/12/2026',class:'Open',place:1,points:100},
+                    ]},
+                ]},
                 {id:9007199254740992,player_id_text:'9007199254740993',name:'Same Name'},
             ];
             window.fetch = async input => {
                 const url = new URL(String(input));
+                window.externalFetches.push(url.href);
                 if (url.hostname !== 'api.rankedin.com' || !url.pathname.includes('GetRankingsAsync')) throw new Error('Unexpected provider request '+url);
                 const org = url.searchParams.get('rankingId');
                 const category = url.searchParams.get('rankingType')==='3' ? 'Men' : 'Women';
@@ -132,10 +142,11 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
         ` },
         bundle: true, write: false, outfile: 'fixture.js', jsx: 'automatic',
         loader: { '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
-        define: { 'import.meta.env': '{}' },
+        define: { 'import.meta.env': JSON.stringify(env) },
         plugins: [{ name: 'ranking-edition-fixture', setup(builder) {
             builder.onResolve({ filter: /(?:\/supabaseClient|framer-motion|react-helmet-async|RankingDetailsModal|\/PlayerModal|\/Navbar)$/ }, args =>
-                ({ path: args.path, namespace: 'fixture' }));
+                args.path.endsWith('RankingDetailsModal') && env.VITE_PUBLIC_RANKEDIN_RANKINGS === 'false'
+                    ? undefined : ({ path: args.path, namespace: 'fixture' }));
             builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
                 loader: 'jsx', resolveDir: process.cwd(), contents: path.endsWith('supabaseClient')
                     ? 'export const supabase = new Proxy({}, { get: (_, key) => window.fixtureClient[key] });'
@@ -151,10 +162,14 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             }));
         } }],
     });
+    const [bundle, localBundle] = await Promise.all([
+        createBundle({}),
+        createBundle({ VITE_PUBLIC_RANKEDIN_RANKINGS: 'false' }),
+    ]);
     const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
     t.after(() => browser.close());
 
-    async function withPage(path, mode, assertions) {
+    async function withPage(path, mode, assertions, localOnly = false) {
         const page = await browser.newPage();
         page.setDefaultTimeout(8000);
         page.on('pageerror', error => console.error(path, error.message));
@@ -169,7 +184,7 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             });
             await page.goto('http://fixture.invalid/');
             await page.evaluate(scenario => { window.scenario = scenario; }, { path, initialMode: mode, men, women, nativeMen, nativeWomen });
-            await page.addScriptTag({ content: bundle.outputFiles[0].text });
+            await page.addScriptTag({ content: (localOnly ? localBundle : bundle).outputFiles[0].text });
             await assertions(page);
         } finally {
             await page.close();
@@ -235,6 +250,37 @@ test('web SAPA Main surfaces read and label verified editions', async t => {
             await edition(page, 'body', '2026-11-23');
             assert.deepEqual(await providerReads(page), [{org:'15809',take:1000,category:'Men'}]);
         });
+    });
+
+    await t.test('the RankedIn switch serves saved editions and distinguishes categories without local rankings', async () => {
+        await withPage('/rankings', 'partial-saved', async page => {
+            await text(page, 'tbody tr', 'No ranking edition has been published in 4M for this category.');
+            await button(page, 'button', 'Women');
+            await edition(page, 'body', '2026-11-23');
+            await text(page, 'tbody tr', 'Women Edition Fixture');
+            await page.$eval('tbody tr:first-child td:nth-child(2) > div', node => node.click());
+            await text(page, 'body', 'Showing results saved in 4M.');
+            await text(page, 'body', 'Saved women’s tournament');
+            await button(page, 'button', 'Tournament Results');
+            await text(page, 'body', 'Saved women’s tournament');
+            assert.equal(await page.evaluate(() => document.body.textContent.includes('Unrelated men’s tournament')), false);
+            assert.deepEqual(await page.evaluate(() => window.externalFetches), []);
+        }, true);
+        await withPage('/rankings', 'native', async page => {
+            await edition(page, 'body', '2026-12-01');
+            await text(page, 'tbody tr', '4M Player 3');
+            assert.deepEqual(await providerReads(page), []);
+        }, true);
+        await withPage('/rankings', 'unavailable', async page => {
+            await text(page, 'tbody tr', 'Rankings unavailable right now.');
+            assert.deepEqual(await providerReads(page), []);
+        }, true);
+        for (const path of ['/tournaments/broll', '/federations/other']) {
+            await withPage(path, 'missing', async page => {
+                await text(page, 'body', 'No ranking edition has been published in 4M for this category.');
+                assert.deepEqual(await providerReads(page), []);
+            }, true);
+        }
     });
 
     await t.test('published 4M standings and exact profiles work with RankedIn offline', () => withPage('/rankings', 'native', async page => {

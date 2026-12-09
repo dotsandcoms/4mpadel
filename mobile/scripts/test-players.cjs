@@ -86,9 +86,9 @@ test('directory reads only public columns and loads beyond the Supabase row cap'
  const ranges = []; const fields = [];
  const api = load('src/lib/players.ts', { '@/lib/supabase': { supabase: { from(table) {
   assert.equal(table,'players_public');
-  const q = { select(value) { fields.push(value); return q; }, order() { return q; }, async range(from,to) { ranges.push([from,to]); return {data: from === 0 ? Array.from({length:1000},(_,id)=>({id,name:'Player'})) : [{id:1000,name:'Last player'}]}; }}; return q;
+  const q = { select(value) { fields.push(value); return q; }, order() { return q; }, async range(from,to) { ranges.push([from,to]); return {data: from === 0 ? Array.from({length:1000},(_,id)=>({id,name:'Player'})) : [{id:'9007199254740993',name:'Last player'}]}; }}; return q;
  } } } });
- const rows = await api.fetchDirectory(); assert.equal(rows.length,1001); assert.equal(rows.at(-1).id,'1000'); assert.deepEqual(ranges,[[0,999],[1000,1999]]); assert.ok(fields.every(s=>!s.includes('*') && !s.includes('email') && !s.includes('contact')));
+ const rows = await api.fetchDirectory(); assert.equal(rows.length,1001); assert.equal(rows.at(-1).id,'9007199254740993'); assert.deepEqual(ranges,[[0,999],[1000,1999]]); assert.ok(fields.every(s=>s.startsWith('id::text,') && !s.includes('*') && !s.includes('email') && !s.includes('contact')));
 });
 test('a failed directory page is surfaced instead of returning an incomplete list', async () => {
  const api = load('src/lib/players.ts', {'@/lib/supabase':{supabase:{from(){const q={select(){return q},order(){return q},range:async()=>({error:new Error('offline')})};return q;}}}});

@@ -3,6 +3,7 @@ import { fetchDivisions, fetchEvent, fetchEventPlayerRankings, fetchPublicEntrie
 import { buildEventTeams, type RankedPlayer } from './event-teams';
 import { readRankedinEventArchive } from './rankedin-event-archive';
 import { loadPublishedNativeDraws, rankedinEventId } from './event-draws';
+import { rankedInPublicRankingsEnabled } from './rankings';
 import { resolveSapaMainRanking } from './sapa-main-ranking';
 
 export type SheetPlayer = { name: string; country: string | null; rank: number | null; points: number | null };
@@ -120,6 +121,7 @@ export async function fetchEventPointsSheet(event: EventDetail, fresh = false): 
       if (archive) return archive.payload?.divisions.length
         ? { eventName: event.event_name || 'SAPA event', updatedAt: archive.updatedAt, divisions: archive.payload.divisions }
         : null;
+      if (!rankedInPublicRankingsEnabled) return null;
       const publication = record(await publishedRankedin(`GetStandingsAsync?id=${id}`));
       if (publication.IsFinished !== true || !Array.isArray(publication.Classes) || !Array.isArray(publication.Rankings)
         || !publication.Rankings.some((ranking: Record<string, any>) => Number(ranking.Id) === 15809)) return null;

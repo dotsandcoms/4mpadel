@@ -9,6 +9,7 @@ import {
     getFederationRankingsOrgId,
 } from '../utils/federation';
 import { useRankedin } from '../hooks/useRankedin';
+import { unpublishedRankingMessage } from '../utils/publicRankingSource.js';
 import RankingDetailsModal from '../components/RankingDetailsModal';
 import { getEventImage } from '../utils/imageUtils';
 import { createRankingProfileIndex, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
@@ -165,6 +166,7 @@ const FederationPage = () => {
     const [organisers, setOrganisers] = useState([]);
     const [events, setEvents] = useState([]);
     const [rankingsByTab, setRankingsByTab] = useState({ men: [], women: [] });
+    const [unpublishedRankingTabs, setUnpublishedRankingTabs] = useState([]);
     const [rankingsTab, setRankingsTab] = useState('men');
     const [rankingsLoading, setRankingsLoading] = useState(false);
     const [imageErrors, setImageErrors] = useState({});
@@ -265,8 +267,11 @@ const FederationPage = () => {
                             getOrganisationRankingSnapshot(rankingType, ageGroup, 40, rid)));
                         const snapshots = results.map(result => result.status === 'fulfilled' ? result.value : null);
                         const profileIndex = await fetchRankingProfiles(snapshots);
-                        if (!cancelled) setRankingsByTab(Object.fromEntries(RANKING_TABS.map(({ id }, index) =>
-                            [id, formatFederationRankings(snapshots[index], profileIndex, id)])));
+                        if (!cancelled) {
+                            setRankingsByTab(Object.fromEntries(RANKING_TABS.map(({ id }, index) =>
+                                [id, formatFederationRankings(snapshots[index], profileIndex, id)])));
+                            setUnpublishedRankingTabs(RANKING_TABS.filter((_, index) => snapshots[index]?.source === 'unpublished').map(tab => tab.id));
+                        }
                     } catch (rankErr) {
                         console.warn('Federation rankings preview failed:', rankErr);
                     } finally {
@@ -567,7 +572,7 @@ const FederationPage = () => {
                     {rankingsLoading ? (
                         <p className="text-sm text-gray-500">Loading rankings…</p>
                     ) : rankingsPreview.length === 0 ? (
-                        <p className="text-sm text-gray-500">Rankings unavailable right now.</p>
+                        <p className="text-sm text-gray-500">{unpublishedRankingTabs.includes(rankingsTab) ? unpublishedRankingMessage : 'Rankings unavailable right now.'}</p>
                     ) : (
                         <ScrollRow className="md:pr-2">
                             {rankingsPreview.map((r) => (

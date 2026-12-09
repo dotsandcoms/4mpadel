@@ -3,9 +3,11 @@ import { nativeCircuitRankingCategory, readNativeCircuitRankingEdition, readPref
  SAPA_MAIN_RANKING_LIMIT, sapaMainRankingCategory } from './sapa-main-ranking-edition';
 import type { NativeRankingCategory } from './native-player-ranking-results';
 export const organisations = [{id:15809,label:'SAPA'},{id:16317,label:'Broll Pro Tour'},{id:16482,label:'SA Grand Tour'}];
+// Expo embeds this value in new builds. Keep the provider fallback for existing builds.
+export const rankedInPublicRankingsEnabled = process.env.EXPO_PUBLIC_RANKEDIN_RANKINGS !== 'false';
 export const categoriesFor = (org:number) => org === 16482 ? [35,40,45,50,55].map((age,i)=>({id:`mo${age}`,label:`Men Over ${age}`,type:3,age:i+2})) : [{id:'men',label:'Men',type:3,age:82},{id:'ladies',label:'Women',type:4,age:83}];
 export type RankingPlayer = { rankedinId?:string; localPlayerId?:string; id:string; participantId:string; name:string; rank:number; points:number; change:number; changeKnown?:boolean; edition?:string; profile?:PlayerProfile };
-type RankingBoard = { rows: RankingPlayer[]; edition: string | null; source: '4m' | 'verified' | 'rankedin';
+type RankingBoard = { rows: RankingPlayer[]; edition: string | null; source: '4m' | 'verified' | 'rankedin' | 'unpublished';
  category?: NativeRankingCategory; revision?: number };
 export type ResultRanking = {org?:string;ranking_id?:number;ranking_participant_id?:number|string;ranking_type?:number;age_group_id?:number;age_group?:string;match_type?:string;details?:PointResult[]};
 type PlayerProfile = {id:string;name:string;rankedin_id?:string|null;image_url?:string;home_club?:string;nationality?:string;rankings?:ResultRanking[]};
@@ -19,10 +21,13 @@ async function rankedin(path:string, acceptsCache: (payload: any) => boolean = (
  catch(error){if(cache?.payload)return cache.payload;throw error;} finally{clearTimeout(timer);}
 }
 export function normalizeRankings(payload:any[]):RankingPlayer[]{return payload.filter(x=>x.Name).map(x=>({rankedinId:x.RankedinId == null ? undefined : String(x.RankedinId),id:String(x.Participant?.Id||x.RankedinId||x.Name),participantId:String(x.Participant?.Id||x.ParticipantPoints?.RankingParticipantId||''),name:x.Name,rank:Number(x.Standing),points:Number(x.ParticipantPoints?.Points||0),change:Number(x.StandingDiff||0),changeKnown:x.StandingDiff!=null&&String(x.StandingDiff).trim()!==''&&Number.isFinite(Number(x.StandingDiff))}));}
-export async function fetchRankings(org:number,category:ReturnType<typeof categoriesFor>[number]){
+async function fetchProviderRankings(org:number,category:ReturnType<typeof categoriesFor>[number]){
  const data=await rankedin(`Ranking/GetRankingsAsync?rankingId=${org}&rankingType=${category.type}&ageGroup=${category.age}&weekFromNow=0&language=en&skip=0&take=1000`);
  if(!Array.isArray(data?.Payload))throw new Error('Rankings are temporarily unavailable. Please try again.');
  return normalizeRankings(data.Payload);
+}
+export async function fetchRankings(org:number,category:ReturnType<typeof categoriesFor>[number]){
+ return rankedInPublicRankingsEnabled ? fetchProviderRankings(org, category) : (await fetchRankingBoard(org, category)).rows;
 }
 export async function fetchRankingBoard(org:number, category:ReturnType<typeof categoriesFor>[number], signal?: AbortSignal): Promise<RankingBoard> {
  const main = sapaMainRankingCategory(org, category.type, category.age);
@@ -47,7 +52,8 @@ export async function fetchRankingBoard(org:number, category:ReturnType<typeof c
    changeKnown: row.change !== null, edition: edition.edition,
   })) };
  }
- const rows = await fetchRankings(org, category);
+ if (!rankedInPublicRankingsEnabled) return { rows: [], edition: null, source: 'unpublished' };
+ const rows = await fetchProviderRankings(org, category);
  signal?.throwIfAborted();
  return { rows, edition: null, source: 'rankedin' };
 }
@@ -92,6 +98,7 @@ function livePointPage(path: string) {
 }
 
 export async function fetchPointSnapshot(id:string,age:number,all:boolean){
+ if (!rankedInPublicRankingsEnabled) throw new Error('Live ranking details are unavailable in this build.');
  if (!/^[1-9]\d*$/.test(id) || !Number.isInteger(age) || age <= 0) throw new Error('Points are not linked to this ranking.');
  const results:PointResult[]=[];
  let points: number | undefined;
@@ -149,7 +156,7 @@ export async function fetchTournamentWins(player: RankingPlayer): Promise<Trophy
  const histories = await Promise.all(rankings.map(async ranking => {
   // Legacy club rankings without any provider identity retain their saved
   // results. Linked rankings always use the full published result history.
-  if (!ranking.ranking_participant_id && !(player.rankedinId && ranking.age_group_id)) return ranking.details || [];
+  if (!rankedInPublicRankingsEnabled || !ranking.ranking_participant_id && !(player.rankedinId && ranking.age_group_id)) return ranking.details || [];
   const identity = await resolveResultIdentity(ranking, player.rankedinId);
   return fetchPoints(identity.participant, identity.age, true);
  }));
@@ -186,6 +193,7 @@ export async function fetchTournamentWins(player: RankingPlayer): Promise<Trophy
 
 /** Match movement to the displayed national rank; never substitute another player. */
 export async function fetchHomeRankingChange(player: { rankedin_id: string | null; rank_label: string | null; category: string | null; sapa_main_label?: string | null }): Promise<number | null> {
+ if (!rankedInPublicRankingsEnabled) return null;
  if (!player.rankedin_id || !player.rank_label || player.rank_label === 'Unranked') return null;
  const women = player.sapa_main_label === 'SAPA Women-Main' || /women|woman|ladies|lady|female/i.test(player.category || '');
  const categories = categoriesFor(15809);

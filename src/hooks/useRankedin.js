@@ -4,6 +4,7 @@ import { normalizeRankedinMatchScore } from '../utils/rankedinMatchScore';
 import { areRankedinResultsPublished, rankedinWinnersFromStandings } from '../utils/rankedinTournamentResults';
 import { publicRankedinClasses, publicRankedinMatches, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { SAPA_FALLBACK_RANKEDIN, fetchDefaultFederationRankedinConfig } from '../utils/federation';
+import { rankedInPublicRankingsEnabled } from '../utils/publicRankingSource.js';
 import { excludeProviderTournaments, keepCurrentProviderFixtures, providerParticipationTournamentId, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
 
 import {
@@ -448,6 +449,7 @@ export const useRankedin = () => {
         if (preferred?.source === 'saved') {
             return { source: 'saved', edition: preferred.edition.edition, rows: toSapaMainRankedinRows(preferred.edition) };
         }
+        if (!rankedInPublicRankingsEnabled) return { source: 'unpublished', edition: null, rows: [] };
 
         signal?.throwIfAborted();
         const providerTake = category || circuit ? Math.min(take, 1000) : take;
@@ -463,6 +465,9 @@ export const useRankedin = () => {
         setLoading(true);
         setError(null);
         try {
+            if (!rankedInPublicRankingsEnabled) {
+                return (await getOrganisationRankingSnapshot(rankingType, ageGroup, take, rankingId)).rows;
+            }
             const resolvedId = rankingId
                 ?? (await resolveRankedinOrgIds()).rankingsOrgId
                 ?? SAPA_FALLBACK_RANKEDIN.rankingsOrgId;
@@ -477,7 +482,7 @@ export const useRankedin = () => {
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [getOrganisationRankingSnapshot]);
 
     /**
      * Fetches player profile info including statistics.

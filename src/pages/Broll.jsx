@@ -6,6 +6,7 @@ import { supabase } from '../supabaseClient';
 import { fetchAllRows } from '../utils/fetchAllRows';
 import { Link, useNavigate } from 'react-router-dom';
 import { useRankedin } from '../hooks/useRankedin';
+import { rankedInPublicRankingsEnabled, unpublishedRankingMessage } from '../utils/publicRankingSource.js';
 import { getEventImage } from '../utils/imageUtils';
 import { createRankingProfileIndex, formatSapaRankingEdition, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
 import { SAPA_MAIN_RANKING_LIMIT } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
@@ -443,7 +444,7 @@ const Broll = () => {
                                         {/* Searchable Rankings Table */}
                                         <div className="max-w-7xl mx-auto px-6 mt-32 relative z-10">
                                             <div className="mb-12">
-                                                <h2 className="text-3xl md:text-5xl font-black text-white uppercase tracking-tighter mb-4 italic">Live Rankings</h2>
+                                                <h2 className="text-3xl md:text-5xl font-black text-white uppercase tracking-tighter mb-4 italic">{rankedInPublicRankingsEnabled ? 'Live Rankings' : 'Published rankings'}</h2>
                                                 <p className="text-slate-400 text-lg max-w-2xl font-medium leading-relaxed italic">All player rankings across the Broll Pro Tour.</p>
                                             </div>
 
@@ -606,7 +607,8 @@ const Broll = () => {
                                                                 ))
                                                             ) : (
                                                                 <tr>
-                                                                    <td colSpan="3" className="py-16 text-center text-slate-500 font-medium">No players found matching "{searchTerm}"</td>
+                                                                    <td colSpan="3" className="py-16 text-center text-slate-500 font-medium">{currentSnapshot?.source === 'unpublished'
+                                                                        ? unpublishedRankingMessage : `No players found matching "${searchTerm}"`}</td>
                                                                 </tr>
                                                             )}
                                                         </tbody>

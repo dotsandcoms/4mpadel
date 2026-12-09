@@ -9,11 +9,12 @@ const sapa = load('src/lib/sapa-main-ranking.ts');
 const now = new Date('2026-11-16T08:00:00Z');
 const event = { id: 1, event_name: 'SAPA Cup', is_manual: true, sapa_status: 'Gold', start_date: '2026-11-13', end_date: '2026-11-15', registration_closes_at: '2026-11-16T07:00:00Z' };
 const ranking = (rank, points) => [{ ranking_id: 15809, age_group_id: 82, age_group: 'Men-Main', ranking_type: 3, match_type: 'Men-Doubles', rank, points }];
-function setup({ row = event, profiles = [], divisions = [], entries = [], nativeDraws = [], provider = {}, rpcData = null, rpcError = null, archivePayloads = {} } = {}) {
+function setup({ row = event, profiles = [], divisions = [], entries = [], nativeDraws = [], provider = {}, rpcData = null, rpcError = null, archivePayloads = {}, env = {} } = {}) {
   const calls = [];
   const archive = load('src/lib/rankedin-event-archive.ts');
   const draws = load('src/lib/event-draws.ts', { './rankedin-event-archive': archive });
   const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {} });
+  const rankings = load('src/lib/rankings.ts', {}, { process: { env } });
   const api = load('src/lib/event-documents.ts', {
     './supabase': { supabase: { from(table) {
       assert.equal(table, 'draws');
@@ -36,7 +37,7 @@ function setup({ row = event, profiles = [], divisions = [], entries = [], nativ
         updatedAt: '2026-11-15T14:00:00Z', payload: archivePayloads[section],
       } : null }; } } },
     './events': { fetchEvent: async () => row, fetchEventPlayerRankings: async () => { calls.push('profiles'); return profiles; }, fetchDivisions: async () => divisions, fetchPublicEntries: async () => entries },
-    './event-teams': teams, './event-draws': draws, './rankedin-event-archive': archive, './sapa-main-ranking': sapa,
+    './event-teams': teams, './event-draws': draws, './rankedin-event-archive': archive, './sapa-main-ranking': sapa, './rankings': rankings,
   }, { fetch: async url => { calls.push(url); const match = Object.entries(provider).find(([key]) => url.includes(key)); if (!match) throw Error('Unexpected URL: ' + url); return { ok: true, json: async () => match[1] }; } });
   return { ...api, calls };
 }
@@ -115,6 +116,21 @@ test('a published 4M draw supersedes cached archived points and waits for its ow
   nativeDraws.push({ id: '4m', status: 'published' });
   assert.equal(await api.fetchEventPointsSheet(linked), null);
   assert.deepEqual(api.calls.map(call => call[0]), ['draws', 'get_rankedin_event_publication', 'draws', 'get_event_points_sheet']);
+});
+
+test('with live rankings disabled, event points retain native awards and verified archives without falling back to RankedIn', async () => {
+  const env = { EXPO_PUBLIC_RANKEDIN_RANKINGS: 'false' };
+  const linked = { ...event, rankedin_id: '76235', event_status: 'completed', is_manual: false };
+  const divisions = [{ name: 'Open', rows: [{ position: '1', players: ['One'], points: 2000 }] }];
+  const missingArchive = setup({ env });
+  assert.equal(await missingArchive.fetchEventPointsSheet(linked), null);
+  assert.deepEqual(missingArchive.calls.map(call => call[0]), ['get_rankedin_event_publication']);
+  const archived = setup({ env, archivePayloads: { points: { rankingId: 15809, divisions } } });
+  assert.equal((await archived.fetchEventPointsSheet(linked)).divisions[0].rows[0].points, 2000);
+  assert.deepEqual(archived.calls.map(call => call[0]), ['get_rankedin_event_publication']);
+  const native = setup({ env, nativeDraws: [{ id: 'current', status: 'completed' }], rpcData: { updatedAt: now.toISOString(), divisions } });
+  assert.equal((await native.fetchEventPointsSheet({ ...linked, is_manual: true })).divisions[0].rows[0].points, 2000);
+  assert.deepEqual(native.calls.map(call => call[0]), ['draws', 'get_event_points_sheet']);
 });
 
 test('Player-list PDF escapes names and uses repeated table headers', () => {

@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
 import { Trophy, Target, TrendingUp, Star, ChevronDown, CheckCircle2, Users, Search, ChevronLeft, ChevronRight, X, MapPin, Download, Share2, Instagram, User } from 'lucide-react';
 import { useRankedin } from '../hooks/useRankedin';
+import { unpublishedRankingMessage } from '../utils/publicRankingSource.js';
 import { supabase } from '../supabaseClient';
 import RankingDetailsModal from '../components/RankingDetailsModal';
 import NativeRankingResultsDialog from '../components/NativeRankingResultsDialog';
@@ -349,7 +350,8 @@ const FullRankingsTable = ({
   const [podiumIndex, setPodiumIndex] = useState(0);
   const emptyMessage = rankingsLoading ? 'Loading rankings…'
     : rankingSnapshot?.source === 'saved' && !rankingSnapshot.edition ? 'No verified SAPA ranking edition is available.'
-      : rankingSnapshot?.source === 'error' ? 'Rankings unavailable right now.'
+      : rankingSnapshot?.source === 'unpublished' ? unpublishedRankingMessage
+        : rankingSnapshot?.source === 'error' ? 'Rankings unavailable right now.'
         : searchTerm ? `No players found matching "${searchTerm}"` : 'No ranked players found.';
   const resultsButton = player => player.nativeResults && <button type="button"
     aria-label={`View ranking results for ${player.name}`} onClick={() => setNativeResults(player.nativeResults)}

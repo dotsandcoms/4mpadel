@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { fetchEvent, type EventDetail } from '@/lib/events';
 import { useEventPoints } from '@/hooks/use-event-points';
 import type { PointsSheet } from '@/lib/event-documents';
+import { rankedInPublicRankingsEnabled } from '@/lib/rankings';
 import { HomeAction } from '@/components/home-action';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
 
@@ -22,7 +23,12 @@ function PointsContent({ event }: { event: EventDetail }) {
   return <ScrollView style={{ flex: 1, backgroundColor: b.page }} contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 18 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={loadingBlue} />}>
     <View style={{ gap: 8 }}><Text accessibilityRole="header" style={{ color: b.premium, fontSize: 24, lineHeight: 30, fontWeight: '700' }}>{event.event_name}</Text><Text style={{ color: b.muted, fontSize: 13, lineHeight: 19 }}>Published SAPA ranking points · Per player</Text></View>
     {!!error && <View style={{ gap: 12 }}><Text style={{ color: b.danger }}>{error}</Text><HomeAction label="Retry" onPress={refresh} /></View>}
-    {!loading && !error && !sheet && <View style={{ padding: 20, borderRadius: 14, backgroundColor: b.elevated, gap: 8 }}><Text style={{ color: b.premium, fontWeight: '600' }}>Points are not published yet</Text><Text style={{ color: b.muted, lineHeight: 21 }}>The sheet becomes available once the event is complete and its SAPA points have been published.</Text></View>}
+    {!loading && !error && !sheet && <View style={{ padding: 20, borderRadius: 14, backgroundColor: b.elevated, gap: 8 }}>
+      <Text style={{ color: b.premium, fontWeight: '600' }}>{rankedInPublicRankingsEnabled ? 'Points are not published yet' : 'No ranking points available in 4M'}</Text>
+      <Text style={{ color: b.muted, lineHeight: 21 }}>{rankedInPublicRankingsEnabled
+        ? 'The sheet becomes available once the event is complete and its SAPA points have been published.'
+        : 'This sheet shows verified points saved in 4M.'}</Text>
+    </View>}
     {sheet?.divisions.map(division => <PointsDivision key={division.name} division={division} />)}
   </ScrollView>;
 }

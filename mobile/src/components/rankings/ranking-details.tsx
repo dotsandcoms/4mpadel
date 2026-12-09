@@ -10,15 +10,20 @@ import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EventText as Text, EventIcon } from '@/components/events/website-ui';
-import { fetchTournamentWins, type TrophyGroup, type PointResult, type RankingPlayer } from '@/lib/rankings';
-import { fetchPlayerTournamentResults } from '@/lib/player-results';
+import { fetchTournamentWins, rankedInPublicRankingsEnabled, type TrophyGroup, type PointResult, type RankingPlayer } from '@/lib/rankings';
+import { fetchPlayerTournamentResults, savedRankingResults } from '@/lib/player-results';
 import { lightSapaTone as sapaTone } from '@/theme/sapa';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { siteUrl } from '@/lib/site';
 export function RankingDetails({player,age,onClose}:{player:RankingPlayer;age:number;onClose:()=>void}){
- const router=useRouter();const safe=useSafeAreaInsets();const [tab,setTab]=useState('Ranking Overview');const [best,setBest]=useState(true);const [all,setAll]=useState<PointResult[]>([]);const [counted,setCounted]=useState<PointResult[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [retry,setRetry]=useState(0);
+ const router=useRouter();const safe=useSafeAreaInsets();const [tab,setTab]=useState('Ranking Overview');const [best,setBest]=useState(true);const [all,setAll]=useState<PointResult[]>([]);const [counted,setCounted]=useState<PointResult[]>([]);const [loading,setLoading]=useState(rankedInPublicRankingsEnabled);const [error,setError]=useState('');const [retry,setRetry]=useState(0);
  const refreshKey=useForegroundClock(5*60*1000);
- useEffect(()=>{let active=true;setLoading(true);setError('');fetchPlayerTournamentResults({ranking_participant_id:player.participantId,age_group_id:age}).then(results=>{if(active){setCounted(results.counted);setAll(results.all);}}).catch(()=>{if(active)setError('Could not load ranking details. Tap to retry.');}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[player.participantId,age,retry,refreshKey]);
+ useEffect(()=>{if(!rankedInPublicRankingsEnabled)return;let active=true;setLoading(true);setError('');fetchPlayerTournamentResults({ranking_participant_id:player.participantId,age_group_id:age}).then(results=>{if(active){setCounted(results.counted);setAll(results.all);}}).catch(()=>{if(active)setError('Could not load ranking details. Tap to retry.');}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[player.participantId,age,retry,refreshKey]);
+ const savedRanking = player.participantId ? player.profile?.rankings?.find(ranking =>
+   String(ranking.ranking_participant_id) === player.participantId && Number(ranking.age_group_id) === age) : null;
+ const saved = !rankedInPublicRankingsEnabled && savedRanking ? savedRankingResults(savedRanking) : [];
+ const tournamentRows = rankedInPublicRankingsEnabled ? all : saved;
+ const pointsRows = rankedInPublicRankingsEnabled ? (best ? counted : all) : saved;
  const [selectedTrophy,setSelectedTrophy]=useState<string|null>(null);
  const [wins,setWins]=useState<TrophyGroup[]>([]);
  const [winsError,setWinsError]=useState(false);
@@ -40,7 +45,7 @@ export function RankingDetails({player,age,onClose}:{player:RankingPlayer;age:nu
  <View style={{flexDirection:'row',paddingHorizontal:24,gap:24,borderBottomWidth:1,borderColor:'#16251f18'}}>{['Ranking Overview','Tournament Results'].map(t=><Pressable key={t} onPress={()=>setTab(t)} accessibilityRole="tab" accessibilityState={{selected:tab===t}} style={{flex:1,minHeight:44,justifyContent:'center',paddingBottom:14,borderBottomWidth:2,borderColor:tab===t?'#2449D8':'transparent'}}><Text style={{fontSize:11,color:tab===t?'#2449D8':'#65726B',textTransform:'uppercase'}}>{t}</Text></Pressable>)}</View>
  <ScrollView key={tab} contentContainerStyle={{padding:20,gap:20}}>{loading?<ActivityIndicator color="#386018"/>:error?<Pressable onPress={()=>setRetry(x=>x+1)}><Text>{error}</Text></Pressable>:tab==='Ranking Overview'?<>
  {winsError ? <Pressable accessibilityRole="button" onPress={()=>setRetry(x=>x+1)} style={{minHeight:44,justifyContent:'center'}}><Text>Could not refresh trophies. Tap to retry.</Text></Pressable> : !!wins.length && <View style={{ gap: 12 }}>
-   <Text style={{ fontSize: 10, color: '#65726B', letterSpacing: 1 }}>TOURNAMENT WINS</Text>
+   <Text style={{ fontSize: 10, color: '#65726B', letterSpacing: 1 }}>{rankedInPublicRankingsEnabled ? 'TOURNAMENT WINS' : 'SAVED TOURNAMENT WINS'}</Text>
    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
      {[...wins].sort((a,b) => ['Major','Super Gold','Gold','Silver','Bronze','Other'].indexOf(a.tier) - ['Major','Super Gold','Gold','Silver','Bronze','Other'].indexOf(b.tier)).map(w => {
        const tone = sapaTone(w.tier);
@@ -54,11 +59,12 @@ export function RankingDetails({player,age,onClose}:{player:RankingPlayer;age:nu
 
  </View>}
 
- <View style={{flexDirection:'row',gap:10}}>{[['National',player.rank],['Points',player.points.toLocaleString()],['Tournaments',all.length]].map(([label,value])=><View key={label} style={{flex:1,backgroundColor:'#FFFFFF',paddingVertical:18,borderRadius:16,alignItems:'center',gap:6}}><Text style={{fontSize:9,color:'#65726B',textTransform:'uppercase'}}>{label}</Text><Text style={{fontSize:21}}>{value}</Text></View>)}</View>
- <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}><Text style={{fontSize:11,color:'#386018'}}>POINTS BREAKDOWN</Text><View style={{flexDirection:'row',backgroundColor:'#16251f10',padding:3,borderRadius:8}}>{['Best 8','All'].map((label,i)=><Pressable key={label} onPress={()=>setBest(i===0)} accessibilityRole="button" accessibilityState={{selected:best===(i===0)}} style={{minWidth:44,minHeight:44,justifyContent:'center',alignItems:'center',padding:9,borderRadius:6,backgroundColor:best===(i===0)?'#2449D8':'transparent'}}><Text style={{fontSize:10,color:best===(i===0)?'#FFFFFF':'#65726B'}}>{label}</Text></Pressable>)}</View></View>
- <View style={{borderRadius:16,overflow:'hidden',backgroundColor:'#FFFFFF'}}>{(best?counted:all).map((r,i)=><View key={i} style={{padding:16,flexDirection:'row',gap:12,borderBottomWidth:1,borderColor:'#16251f10'}}><View style={{flex:1,gap:6}}><Text style={{fontSize:14,color:'#52625A'}}>{r.name}</Text>{!best&&<Text style={{fontSize:10,color:'#6D4495'}}>{r.event_type}</Text>}</View><Text>{r.points.toLocaleString()}</Text></View>)}</View>{!(best?counted:all).length&&<Text style={{color:'#65726B'}}>No points breakdown available.</Text>}
+ <View style={{flexDirection:'row',gap:10}}>{[['National',player.rank],['Points',player.points.toLocaleString()],[rankedInPublicRankingsEnabled ? 'Tournaments' : 'Saved results',tournamentRows.length]].map(([label,value])=><View key={label} style={{flex:1,backgroundColor:'#FFFFFF',paddingVertical:18,borderRadius:16,alignItems:'center',gap:6}}><Text style={{fontSize:9,color:'#65726B',textTransform:'uppercase'}}>{label}</Text><Text style={{fontSize:21}}>{value}</Text></View>)}</View>
+ <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}><Text style={{fontSize:11,color:'#386018'}}>{rankedInPublicRankingsEnabled ? 'POINTS BREAKDOWN' : 'SAVED POINTS BREAKDOWN'}</Text>{rankedInPublicRankingsEnabled && <View style={{flexDirection:'row',backgroundColor:'#16251f10',padding:3,borderRadius:8}}>{['Best 8','All'].map((label,i)=><Pressable key={label} onPress={()=>setBest(i===0)} accessibilityRole="button" accessibilityState={{selected:best===(i===0)}} style={{minWidth:44,minHeight:44,justifyContent:'center',alignItems:'center',padding:9,borderRadius:6,backgroundColor:best===(i===0)?'#2449D8':'transparent'}}><Text style={{fontSize:10,color:best===(i===0)?'#FFFFFF':'#65726B'}}>{label}</Text></Pressable>)}</View>}</View>
+ <View style={{borderRadius:16,overflow:'hidden',backgroundColor:'#FFFFFF'}}>{pointsRows.map((r,i)=><View key={i} style={{padding:16,flexDirection:'row',gap:12,borderBottomWidth:1,borderColor:'#16251f10'}}><View style={{flex:1,gap:6}}><Text style={{fontSize:14,color:'#52625A'}}>{r.name}</Text>{!best&&<Text style={{fontSize:10,color:'#6D4495'}}>{r.event_type}</Text>}</View><Text>{r.points.toLocaleString()}</Text></View>)}</View>{!pointsRows.length&&<Text style={{color:'#65726B'}}>{rankedInPublicRankingsEnabled ? 'No points breakdown available.' : 'No points breakdown has been saved in 4M for this category.'}</Text>}
  </> : <View style={{ gap: 10 }}>
-   {all.map((r,i) => <View key={`${r.date}-${r.name}-${i}`} style={{ padding: 14, backgroundColor: '#FFFFFF', borderRadius: 14, borderWidth: 1, borderColor: '#16251f12', gap: 9 }}>
+   {!rankedInPublicRankingsEnabled && <Text style={{ color: '#65726B', fontSize: 13 }}>Showing tournament results saved in 4M.</Text>}
+   {tournamentRows.map((r,i) => <View key={`${r.date}-${r.name}-${i}`} style={{ padding: 14, backgroundColor: '#FFFFFF', borderRadius: 14, borderWidth: 1, borderColor: '#16251f12', gap: 9 }}>
      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
        <Text style={{ fontSize: 11, color: '#65726B' }}>{r.date || 'Date unavailable'}</Text>
        <View style={{ borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, backgroundColor: r.event_type === 'Team league' ? '#16251f0d' : '#a78bfa14' }}><Text style={{ fontSize: 9, color: r.event_type === 'Team league' ? '#65726B' : '#6D4495' }}>{r.event_type || 'Tournament'}</Text></View>
@@ -70,7 +76,7 @@ export function RankingDetails({player,age,onClose}:{player:RankingPlayer;age:nu
        <Text style={{ fontSize: 11, color: '#65726B' }}>Points <Text style={{ color: "#386018", fontSize: 13 }}>{r.points.toLocaleString(undefined, { maximumFractionDigits: 3 })}</Text></Text>
      </View>
    </View>)}
-   {!all.length && <Text style={{ color: '#65726B', fontSize: 13 }}>No tournament results available.</Text>}
+   {!tournamentRows.length && <Text style={{ color: '#65726B', fontSize: 13 }}>{rankedInPublicRankingsEnabled ? 'No tournament results available.' : 'No tournament results have been saved for this category.'}</Text>}
  </View>}</ScrollView>
  <TrophyBreakdown playerName={player.name} groups={wins} selectedTier={selectedTrophy} onClose={() => setSelectedTrophy(null)} />
  </View></Modal>;
