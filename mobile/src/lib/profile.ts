@@ -4,7 +4,8 @@ import { parseSponsors } from '@/lib/sponsors';
 import { clearDraftText, loadDraftText, saveDraftText } from './profile-draft-storage';
 import type { Session, User } from '@supabase/supabase-js';
 
-import { fetchPlayerMatches, isMatchWinner, type PlayerMatch } from './matches';
+import { fetchPlayerMatches, isMatchWinner, parseMatchDate, type PlayerMatch } from './matches';
+import { readArchivedPlayerHistory } from './player-match-archive';
 import { collectSignupDevice, resolveSignupSource } from './signup-source';
 import { supabase } from './supabase';
 import { birthDateError, type PlaytomicExtraction } from './profile-details';
@@ -202,6 +203,7 @@ export type RankingRow = {
 
 export type PlayerRow = {
   id: number;
+  player_id_text?: string;
   name: string | null;
   email: string | null;
   contact_number: string | null;
@@ -290,7 +292,7 @@ const EMPTY_STATS: ProfileStats = {
   winRatio: 0,
 };
 
-/** Load the signed-in player, RankedIn form, and any still-valid temp license. */
+/** Load the signed-in player, match form and any still-valid temporary licence. */
 export async function fetchProfileBundle(email?: string | null, onPlayer?: (player: PlayerRow | null) => void): Promise<ProfileBundle> {
   const normalised = email?.trim().toLowerCase() ?? '';
   if (!normalised) {
@@ -381,7 +383,7 @@ async function fetchPlayerRow(email: string): Promise<PlayerRow | null> {
   try {
     const { data, error } = await supabase
       .from('players')
-      .select('*')
+      .select('*,player_id_text:id::text')
       .ilike('email', email)
       .maybeSingle();
     if (error || !data) return null;
@@ -393,8 +395,16 @@ async function fetchPlayerRow(email: string): Promise<PlayerRow | null> {
 
 async function fetchProfileStats(player: PlayerRow): Promise<ProfileStats> {
   const rankedinId = player.rankedin_id ? String(player.rankedin_id) : null;
-  const matches = await fetchPlayerMatches(rankedinId);
-  const past = matches.past ?? [];
+  // When form is already stored, the first archive page is enough for the career totals.
+  const archive = await readArchivedPlayerHistory(
+    supabase, player.player_id_text ?? player.id, rankedinId, undefined, player.match_form ? 1 : undefined,
+  );
+  const matches = archive?.career ? {
+    career: archive.career,
+    past: archive.matches.filter(match => typeof isMatchWinner(match) === 'boolean')
+      .sort((left, right) => parseMatchDate(right.Info?.Date).getTime() - parseMatchDate(left.Info?.Date).getTime()),
+  } : await fetchPlayerMatches(rankedinId);
+  const past = matches.past;
   const wins = matches.career?.wins ?? past.filter((match) => isMatchWinner(match)).length;
   const played = matches.career?.played ?? past.length;
 

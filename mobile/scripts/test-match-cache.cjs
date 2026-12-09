@@ -31,7 +31,7 @@ function setup(row, live = {}) {
  let data = url.includes('playerprofileinfo') ? (live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
  if(url.includes('GetPlayerMatches'))assert.equal(options.headers['x-anonymous-token'], 'test-token');
  return {ok:true,json:async()=>data}; } });
- return {api:module.exports,calls,rpcCalls};
+ return {api:module.exports,calls,rpcCalls,rpc:supabase.rpc};
 }
 function cache(age, overrides={}) {const stamp=new Date(Date.now()-age).toISOString();return {past_matches:[old], upcoming_matches:[], past_matches_updated_at:stamp,upcoming_matches_updated_at:stamp,...overrides};}
 test('fresh complete cache verifies career totals without requesting matches',async()=>{const h=setup(cache(0));const result=await h.api.fetchPlayerMatches('R1');assert.equal(result.past.length,1);assert.equal(result.career.played,1);assert.equal(h.calls.length,1);});
@@ -227,15 +227,87 @@ test('aborted public profile requests discard late verified history', async () =
  assert.equal((await request).past.length, 0);
 });
 
-test('profile career totals use published records and exclude upcoming fixtures', async () => {
- const code=ts.transpileModule(fs.readFileSync('src/lib/profile.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- const module={exports:{}};
- const query={select(){return this},ilike(){return this},eq(){return this},order(){return this},limit:async()=>({data:[]}),maybeSingle:async()=>({data:{id:1,rankedin_id:'R1'}})};
- vm.runInNewContext(code,{module,exports:module.exports,Date,require:name=>name.includes('sapa-main-ranking')?(()=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/sapa-main-ranking.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module:m,exports:m.exports});return m.exports;})():name.includes('matches')?{fetchPlayerMatches:async()=>({upcoming:[old],past:[old],career:{played:56,wins:35,losses:21}}),isMatchWinner:()=>false}:name.includes('supabase')?{supabase:{from:()=>query}}:{}});
- const {stats}=await module.exports.fetchProfileBundle('player@example.com');
- assert.equal(stats.matchCount,56);assert.equal(stats.played,56);assert.equal(stats.wins,35);assert.equal(stats.losses,21);assert.equal(stats.winRatio,62.5);
+function loadSignedInProfile(h, player = {}) {
+ const code = ts.transpileModule(fs.readFileSync('src/lib/profile.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+ }).outputText;
+ const module = { exports: {} };
+ const query = {
+  select(fields) {
+   if (fields.startsWith('*')) assert.equal(fields, '*,player_id_text:id::text');
+   return this;
+  },
+  ilike() { return this; },
+  eq() { return this; },
+  order() { return this; },
+  limit: async () => ({ data: [] }),
+  maybeSingle: async () => ({
+   data: { id: Number(exactPlayerId), player_id_text: exactPlayerId, rankedin_id: legacyId, ...player },
+  }),
+ };
+ const dependencies = {
+  './sapa-main-ranking': decoder('src/lib/sapa-main-ranking.ts'),
+  './matches': h.api,
+  './player-match-archive': decoders['./player-match-archive'],
+  './supabase': { supabase: { from: () => query, rpc: h.rpc } },
+ };
+ vm.runInNewContext(code, { module, exports: module.exports, Date, require: name => dependencies[name] || {} });
+ return module.exports.fetchProfileBundle('player@example.test');
+}
+
+test('signed-in profile uses the verified 4M archive with no provider requests', async () => {
+ const recentMatch = {
+  ...old, ChallengeId: '171', Info: { ...old.Info, Date: '25/10/2026', IsWinner: true },
+ };
+ const olderMatch = {
+  ...archiveReceipt.matches[0], Info: { ...archiveReceipt.matches[0].Info, IsWinner: false },
+ };
+ const h = setup(cache(0), {
+  rpc: (name, args) => {
+   assert.equal(name, 'get_public_player_rankedin_match_history');
+   assert.equal(args.p_player_id, exactPlayerId);
+   assert.equal(args.p_rankedin_id, legacyId);
+   return { data: {
+    ...archiveReceipt, total: 2, matches: [olderMatch, recentMatch],
+    career: { played: 2, wins: 1, losses: 1 },
+   } };
+  },
+ });
+ const { stats } = await loadSignedInProfile(h);
+ assert.deepEqual([stats.matchCount, stats.played, stats.wins, stats.losses, stats.winRatio], [2, 2, 1, 1, 50]);
+ assert.deepEqual([...stats.lastFive], ['L', 'W']);
+ assert.equal(h.calls.length, 0);
+ assert.equal(h.rpcCalls.length, 1);
 });
 
+test('signed-in profile preserves stored form and a confirmed zero-match archive', async () => {
+ const h = setup(cache(0), {
+  rpc: () => ({ data: { ...archiveReceipt, total: 0, matches: [], career: { played: 0, wins: 0, losses: 0 } } }),
+ });
+ const { stats } = await loadSignedInProfile(h, { match_form: 'W/L' });
+ assert.equal(stats.played, 0);
+ assert.equal(stats.winRatio, 0);
+ assert.deepEqual([...stats.lastFive], ['W', 'L']);
+ assert.equal(h.calls.length, 0);
+});
+
+test('signed-in profile preserves existing career results when an exact archive is unavailable', async () => {
+ for (const reply of [
+  { error: { code: 'PGRST202' } },
+  { data: null },
+  { data: { ...archiveReceipt, playerId: '123' } },
+  { data: { ...archiveReceipt, career: undefined } },
+ ]) {
+  const h = setup(cache(0), {
+   profile: { Id: 123, Statistics: { CareerWinLossDoubles: '35-21' } },
+   past: { Payload: [old], HasMore: false },
+   rpc: () => reply,
+  });
+  const { stats } = await loadSignedInProfile(h);
+  assert.deepEqual([stats.matchCount, stats.played, stats.wins, stats.losses, stats.winRatio], [56, 56, 35, 21, 62.5]);
+  assert(h.calls.some(url => url.includes('playerprofileinfo')));
+ }
+});
 
 const oldTournamentResult = { MatchId: '9007199254740997', Info: { EventName: 'Saved historical results', EventStartDate: '2026-11-03' },
   Score: { Score: [{ Score1: 0, Score2: 2 }], IsSummary: true } };
