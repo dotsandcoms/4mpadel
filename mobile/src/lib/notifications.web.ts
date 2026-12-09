@@ -33,5 +33,5 @@ export function addNotificationResponseListener(_onPath: (path: string) => void)
   return { remove() {} };
 }
 
-export function consumeInitialNotificationPath(): string | null { return null; }
+export function consumeInitialNotificationPath(_user?: { id: string; email?: string } | null): string | null { return null; }
 export function watchPushRegistration() { return { remove() {} }; }

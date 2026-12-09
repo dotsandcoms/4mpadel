@@ -58,3 +58,7 @@ verify_jwt = false
 [functions.pro-live-score-pin]
 # The endpoint validates the viewer token, or a capability that only unpins one score.
 verify_jwt = false
+
+[functions.staging-device-push]
+# Registration checks the fictional user's Auth token. Operator actions use a separate Staging secret.
+verify_jwt = false

@@ -43,6 +43,9 @@ function main() {
   const allowed = new Set(['--build', '--platform', platform]);
   if (args.some(arg => !allowed.has(arg))) throw new Error('Only --platform ios|android and --build are supported');
   previewArgs(platform, 'validation');
+  if (process.env.EXPO_PUBLIC_STAGING_PUSH_REHEARSAL === '1' && platform !== 'ios') {
+    throw new Error('The Staging push rehearsal uses the internal iOS preview.');
+  }
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const git = (...values) => execFileSync('git', values, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim();
   const clean = () => {

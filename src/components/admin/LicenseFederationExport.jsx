@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { licenseRpc } from '../../utils/licenses';
 import { southAfricanToday } from '../../utils/licenseReporting';
+import { downloadLicenseSalesWorkbook } from '../../utils/licenseSalesExport.js';
 
 export default function LicenseFederationExport({ year, seasons, onClose }) {
   const today = southAfricanToday();
@@ -15,7 +16,6 @@ export default function LicenseFederationExport({ year, seasons, onClose }) {
     event.preventDefault(); setBusy(true); setError(''); setDone('');
     try {
       const report = await licenseRpc('license_federation_sales_export', { p_from: form.from, p_to: form.to, p_license_year: form.licenseYear ? Number(form.licenseYear) : null, p_type: form.type || null });
-      const { downloadLicenseSalesWorkbook } = await import('../../utils/licenseSalesExport');
       await downloadLicenseSalesWorkbook(report);
       setDone(`Excel report downloaded · ${Number(report.total_sold).toLocaleString('en-ZA')} licenses`);
     } catch (failure) { setError(failure.message || 'Could not export license sales. Please try again.'); }

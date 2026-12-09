@@ -8,6 +8,7 @@ const navigation = Sentry.reactNavigationIntegration({ enableTimeToInitialDispla
 
 export function initializeSentry() {
   const dsn = process.env.EXPO_PUBLIC_SENTRY_DSN?.trim();
+  if (process.env.EXPO_PUBLIC_STAGING_PUSH_REHEARSAL === '1') return;
   if (enabled || !dsn) return;
   try {
     Sentry.init({

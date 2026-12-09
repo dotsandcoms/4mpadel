@@ -123,19 +123,166 @@ jobs:
       - run: psql -X -q -v ON_ERROR_STOP=1 -d fourm_data_api_grant_test -f tests/refundReadAuthorization.sql
       - name: Verify Rankedin player claims and repairs
         run: psql -X -q -d fourm_data_api_grant_test -f tests/rankedinPlayerIdentity.sql
+      - name: Verify Americano roster privacy against existing tournament contracts
+        run: |
+          createdb fourm_americano_privacy_test
+          node tests/americanoRosterPrivacyDb.mjs
+      - name: Verify both fixed-pair scoring, ranking and Americano privacy migration orders
+        run: |
+          createdb fourm_prod_finish_fixture
+          node tests/fixedPairMigrationOrderDb.mjs
+      - name: Verify complete 4M tournament backend release
+        run: node tests/fixedPairMigrationOrderDb.mjs --composed
+      - name: Verify Calendar competition handover, roster and receipts
+        run: |
+          createdb fourm_admin_event_competition_handover_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_competition_handover_test -f tests/adminEventCompetitionHandover.sql
+          createdb fourm_admin_event_competition_handover_roster_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_competition_handover_roster_test -f tests/adminEventCompetitionHandoverRoster.sql
+          createdb fourm_admin_event_roster_reconciliation_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_roster_reconciliation_test -f tests/adminEventRosterReconciliation.sql
+          createdb fourm_admin_event_roster_identity_candidates_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_roster_identity_candidates_test -f tests/adminEventRosterIdentityCandidates.sql
+          createdb fourm_admin_event_roster_guest_decisions_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_roster_guest_decisions_test -f tests/adminEventRosterGuestDecisions.sql
       - name: Verify native checkout reference compatibility
         run: |
           createdb fourm_native_checkout_test
           psql -X -q -d fourm_native_checkout_test -f tests/nativeCheckoutReferences.sql
+      - name: Verify broadcast audiences and device receipt rollup
+        run: |
+          createdb fourm_push_broadcast_test
+          psql -X -q -d fourm_push_broadcast_test -f tests/pushBroadcast.sql
+          createdb fourm_push_rollup_test
+          psql -X -q -d fourm_push_rollup_test -f tests/pushDeliveryRollup.sql
+      - name: Replay a broadcast through provider receipts and Admin history
+        run: |
+          npm ci --ignore-scripts
+          POSTGRES_BIN="$(pg_config --bindir)" node tests/pushBroadcastLifecycle.mjs
       - name: Verify organisation Paystack settlement and refunds
         run: |
           createdb fourm_paystack_routing_test
           psql -X -q -d fourm_paystack_routing_test -f tests/paystackSubaccounts.sql
 
+      - name: Verify native and archived player history readers
+        env:
+          HISTORY_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -o pipefail
+          fixture_dir=/tmp/fourm-player-history-fixtures
+          tar -cf - tests/tournament/schema.sql tests/tournament/public-native-player-history.sql \
+            tests/tournament/public-verified-player-history.sql \
+            supabase/migrations/20260819_native_draw_data_model.sql \
+            supabase/migrations/20260910180000_match_timing_constraints.sql \
+            supabase/migrations/20260916090000_tournament_compatibility.sql \
+            supabase/migrations/20260916100000_tournament_manager.sql \
+            mobile/supabase/migrations/20261116090531_published_event_points_sheet.sql \
+            supabase/migrations/20261123114507_rankedin_history_archive.sql \
+            supabase/migrations/20261208140100_scoped_public_native_match_readback.sql \
+            supabase/migrations/20261208140101_verified_player_match_archive_readback.sql \
+            supabase/migrations/20261208151813_serve_reviewed_historical_event_archive.sql \
+            supabase/migrations/20261208154215_archived_tournament_matches_for_exact_players.sql |
+            docker exec -i "$HISTORY_POSTGRES_CONTAINER" sh -c 'mkdir "$1" && tar -xf - -C "$1"' sh "$fixture_dir"
+          # The fixtures verify an empty database on a local Unix socket.
+          docker exec -w "$fixture_dir" "$HISTORY_POSTGRES_CONTAINER" sh -eu -c '
+            createdb -h /var/run/postgresql -U postgres fourm_public_player_completed_matches_test
+            psql -X -q -h /var/run/postgresql -U postgres -d fourm_public_player_completed_matches_test \
+              -v public_native_history_migration=supabase/migrations/20261208140100_scoped_public_native_match_readback.sql \
+              -f tests/tournament/public-native-player-history.sql
+            createdb -h /var/run/postgresql -U postgres fourm_verified_import_reader_test
+            psql -X -q -h /var/run/postgresql -U postgres -d fourm_verified_import_reader_test \
+              -v verified_import_reader=supabase/migrations/20261208140101_verified_player_match_archive_readback.sql \
+              -f tests/tournament/public-verified-player-history.sql
+          '
+
+      - name: Verify Admin player history review and scoped capture
+        run: |
+          createdb fourm_admin_player_rankedin_history_coverage_test
+          psql -X -q -d fourm_admin_player_rankedin_history_coverage_test -f tests/adminPlayerRankedinHistoryCoverage.sql
+          createdb fourm_rankedin_player_match_backfill_test
+          psql -X -q -d fourm_rankedin_player_match_backfill_test -f tests/rankedinPlayerMatchBackfill.sql
+          createdb fourm_queue_reviewed_player_history_test
+          psql -X -q -d fourm_queue_reviewed_player_history_test -f tests/queueReviewedPlayerHistory.sql
+          node tests/adminPlayerHistoryPipelineDb.mjs
+          createdb fourm_rankedin_player_population_coverage_test
+          psql -X -q -d fourm_rankedin_player_population_coverage_test -f tests/rankedinPlayerPopulationCoverage.sql
+
+      - name: Verify Admin Past Events capture and signed-out history
+        run: |
+          createdb fourm_player_participation_publication_test
+          psql -X -q -d fourm_player_participation_publication_test -f tests/rankedinPlayerParticipationPublication.sql
+          createdb fourm_queue_reviewed_player_participation_test
+          psql -X -q -d fourm_queue_reviewed_player_participation_test -f tests/queueReviewedPlayerParticipation.sql
+          node tests/adminPastEventsPipelineDb.mjs
+
+      - name: Verify saved and published 4M ranking editions
+        env:
+          RANKINGS_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -o pipefail
+          fixture_dir=/tmp/fourm-ranking-editions
+          tar -cf - scripts/import-reviewed-sapa-main-cache.sql \
+            tests/sapaMainSavedEditions.sql tests/sapaMainReviewedCache.sql \
+            tests/tournament/{schema,reviewed-native-ranking-awards,native-sapa-edition-source,reviewed-public-sapa-rankings,reviewed-native-circuit-rankings}.sql \
+            supabase/migrations/20260819_native_draw_data_model.sql \
+            supabase/migrations/20260819_native_ranking_foundation.sql \
+            supabase/migrations/20260910180000_match_timing_constraints.sql \
+            supabase/migrations/20260916090000_tournament_compatibility.sql \
+            supabase/migrations/20260916100000_tournament_manager.sql \
+            supabase/migrations/20260916120000_tournament_operations.sql \
+            mobile/supabase/migrations/20261116090531_published_event_points_sheet.sql \
+            supabase/migrations/20261208112435_reviewed_tournament_finish.sql \
+            supabase/migrations/20261208123634_reviewed_native_ranking_awards.sql \
+            supabase/migrations/20261208134140_scoped_native_sapa_edition_source.sql \
+            supabase/migrations/20261208135745_reviewed_public_sapa_rankings.sql \
+            supabase/migrations/20261208141617_saved_sapa_main_ranking_editions.sql \
+            supabase/migrations/20261209053929_reviewed_native_circuit_rankings.sql |
+            docker exec -i "$RANKINGS_POSTGRES_CONTAINER" sh -c 'mkdir "$1" && tar -xf - -C "$1"' sh "$fixture_dir"
+          docker exec -w "$fixture_dir" "$RANKINGS_POSTGRES_CONTAINER" sh -eu -c '
+            export PGHOST=/var/run/postgresql PGUSER=postgres
+            createdb fourm_sapa_main_saved_baseline_test
+            psql -X -q -d fourm_sapa_main_saved_baseline_test \
+              -v saved_sapa_edition_migration="$PWD/supabase/migrations/20261208141617_saved_sapa_main_ranking_editions.sql" \
+              -v saved_sapa_cache_fixture="$PWD/tests/sapaMainReviewedCache.sql" \
+              -v saved_sapa_cache_import="$PWD/scripts/import-reviewed-sapa-main-cache.sql" \
+              -f tests/sapaMainSavedEditions.sql
+            createdb fourm_native_ranking_award_confirmation_test
+            psql -X -q -d fourm_native_ranking_award_confirmation_test \
+              -v native_sapa_edition_fixture="$PWD/tests/tournament/native-sapa-edition-source.sql" \
+              -v native_sapa_edition_migration="$PWD/supabase/migrations/20261208134140_scoped_native_sapa_edition_source.sql" \
+              -v native_sapa_finish_migration="$PWD/supabase/migrations/20261208112435_reviewed_tournament_finish.sql" \
+              -v native_sapa_public_fixture="$PWD/tests/tournament/reviewed-public-sapa-rankings.sql" \
+              -v public_sapa_rankings_migration="$PWD/supabase/migrations/20261208135745_reviewed_public_sapa_rankings.sql" \
+              -v native_circuit_rankings_fixture="$PWD/tests/tournament/reviewed-native-circuit-rankings.sql" \
+              -v native_circuit_rankings_migration="$PWD/supabase/migrations/20261209053929_reviewed_native_circuit_rankings.sql" \
+              -f tests/tournament/reviewed-native-ranking-awards.sql
+          '
+
+      - name: Verify archived event visibility and public projections
+        run: |
+          createdb fourm_historical_event_archive_test
+          psql -X -q -d fourm_historical_event_archive_test -f tests/historicalEventArchiveRead.sql
+
       - name: Verify annual licence confirmations
         run: |
           createdb fourm_license_dashboard_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_license_dashboard_test -f tests/licenses/dashboard.sql -f tests/licenses/confirmation-email.sql
+
+      - name: Verify reviewed federation membership
+        run: |
+          createdb fourm_federation_members_test
+          PGOPTIONS='-c fourm.disposable_fixture=on' psql -X -q -v ON_ERROR_STOP=1 -d fourm_federation_members_test -f tests/adminFederationMembers.sql
+
+      - name: Verify archived player tournament results
+        run: |
+          createdb fourm_archived_player_tournament_results_test
+          psql -X -q -d fourm_archived_player_tournament_results_test -f tests/archivedPlayerTournamentResults.sql
+      - name: Verify reviewed historical archive import eligibility
+        env:
+          FOURM_ARCHIVE_IMPORT_TEST_DATABASE: fourm_reviewed_archive_import_test
+        run: |
+          createdb "$FOURM_ARCHIVE_IMPORT_TEST_DATABASE"
+          node --test tests/reviewedTournamentArchiveBatch.test.mjs
 
   gate:
     name: Repository checks
