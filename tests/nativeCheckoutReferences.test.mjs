@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { build, transform } from 'esbuild';
@@ -34,22 +35,23 @@ async function compileHandler(file) {
     }],
   });
   const evaluate = new Function('Deno', 'fetch', 'mockClient', 'mockServe', 'console', result.outputFiles[0].text);
-  return (mockClient, fetch, extraEnv = {}) => {
+  return (mockClient, fetch, extraEnv = {}, onEnvironmentRead = () => {}) => {
     let handler;
     const serve = fn => { handler = fn; };
     const env = { SUPABASE_URL: 'https://supabase.example.test', SUPABASE_ANON_KEY: 'anon',
       SUPABASE_SERVICE_ROLE_KEY: 'service', PAYSTACK_SECRET_KEY: 'mock-paystack-key', ...extraEnv };
-    evaluate({ serve, env: { get: key => env[key] } }, fetch, mockClient, serve, { log() {}, error() {} });
+    evaluate({ serve, env: { get: key => { onEnvironmentRead(key); return env[key]; } } }, fetch, mockClient, serve, { log() {}, error() {} });
     assert.equal(typeof handler, 'function');
     return handler;
   };
 }
 
-const [nativeHandler, confirmHandler, refundHandler, organisationHandler] = await Promise.all([
+const [nativeHandler, confirmHandler, refundHandler, organisationHandler, webhookHandler] = await Promise.all([
   compileHandler('../mobile/supabase/functions/native-event-checkout/index.ts'),
   compileHandler('../supabase/functions/confirm-manual-payment/index.ts'),
   compileHandler('../supabase/functions/paystack-refund/index.ts'),
   compileHandler('../supabase/functions/paystack-organisation-settlement/index.ts'),
+  compileHandler('../supabase/functions/paystack-webhook/index.ts'),
 ]);
 const appSource = await readFile(new URL('../mobile/src/lib/payment-return.ts', import.meta.url), 'utf8');
 const parser = await transform(appSource, { loader: 'ts', format: 'esm' });
@@ -60,7 +62,7 @@ function query(resolve) {
   let changes;
   const builder = {
     eq: (column, value) => { filters[column] = value; return builder; },
-    select: () => builder, ilike: () => builder, neq: () => builder,
+    select: () => builder, ilike: () => builder, neq: () => builder, limit: () => builder,
     update: value => { changes = value; return builder; },
     maybeSingle: () => builder, single: () => builder,
     then: (fulfilled, rejected) => Promise.resolve().then(() => ok(resolve(filters, changes))).then(fulfilled, rejected),
@@ -354,4 +356,159 @@ test('a subaccount refund without funding approval never reaches Paystack', asyn
   }));
   assert.equal(result.status, 409);
   assert.match((await result.json()).error, /funding review/);
+});
+
+const stagingPayer = { ...user, email: 'rehearsal-payment-checkout-2031-05-08-001@example.test', email_confirmed_at: '2031-04-08' };
+const stagingScope = {
+  SUPABASE_URL: 'https://cefmzkwabdqqoagxhekc.supabase.co',
+  DENO_DEPLOYMENT_ID: 'cefmzkwabdqqoagxhekc_fixture_1',
+  FOURM_PAID_STAGING_EVENT_ID: '825111222',
+  FOURM_PAID_STAGING_PAYER_ID: user.id,
+  PAYSTACK_SECRET_KEY_TEST: 'sk_test_FictionalOnly',
+};
+const stageEvent = { id: Number(stagingScope.FOURM_PAID_STAGING_EVENT_ID), slug: 'paid-rehearsal-payment-checkout-2031-05-08',
+  is_manual: true, is_visible: true, sanction_status: 'approved', registration_access: 'code',
+  allow_payments: true, payment_method: 'platform', paystack_subaccount_checkout: false };
+const stagePartner = 'rehearsal-payment-checkout-2031-05-08-002@example.test';
+const stageReceipt = { id: 'fictional-payment', reference: namedReference, player_id: 8, event_id: stageEvent.id,
+  payment_type: 'event_entry_fee', payment_method: 'paystack', amount: 420, currency: 'ZAR', is_test: true, status: 'processing',
+  metadata: { source: 'manual_event', is_test: true, event_id: stageEvent.id, reference: namedReference,
+    staging_payer_auth_id: stagingPayer.id, registrant_email: stagingPayer.email,
+    covers: [{ type: 'entry', event_id: stageEvent.id, division: 'Open', email: stagingPayer.email }],
+    registration_rows: [{ event_id: stageEvent.id, division: 'Open', email: stagingPayer.email, partner_email: stagePartner }],
+    solo_link_updates: [] } };
+const stageTransaction = { reference: namedReference, amount: 42000, currency: 'ZAR', status: 'success', domain: 'test' };
+
+function buildStagingCallbacks({
+  payment = stageReceipt, actor = stagingPayer, payer = stagingPayer, fixtureEvent = stageEvent, environment = {}, gateway = stageTransaction,
+  mapping = { app_reference: appToken, gateway_reference: namedReference, event_id: stageEvent.id },
+  binding = { ...stageReceipt }, roster = [],
+} = {}) {
+  const calls = [];
+  const service = {
+    auth: { admin: { getUserById: async id => {
+      assert.equal(id, stagingPayer.id);
+      return ok({ user: payer });
+    } } },
+    from: table => query((filters, update) => {
+      calls.push(['table', table, filters, update]);
+      if (table === 'payments') return update ? [{ ...payment, status: 'success' }] : payment;
+      if (table === 'players') return { email: stagingPayer.email };
+      if (table === 'calendar') return fixtureEvent;
+      if (table === 'event_registrations') return update ? [{ id: 'fictional-entry' }] : roster;
+      assert.fail(`Unexpected table ${table}`);
+    }),
+    rpc: async (name, args) => {
+      calls.push(['rpc', name, args]);
+      if (name === 'resolve_native_checkout_reference') return ok(mapping);
+      if (name === 'payment_verification_context') return ok(binding);
+      if (name === 'finalize_paid_event_checkout') return ok({ savedRows: [], persisted: true });
+      assert.fail(`Unexpected service RPC ${name}`);
+    },
+  };
+  const authenticated = { auth: { getUser: async () => ok({ user: actor }) },
+    rpc: async (name, args) => {
+      assert.equal(name, 'event_checkout_state');
+      assert.equal(args.p_reference, namedReference);
+      return ok({ state: 'awaiting_payment' });
+    } };
+  const client = (_url, key) => key === 'anon' ? authenticated : service;
+  const fetch = async (url, options) => {
+    calls.push(['fetch', url, options.headers.Authorization]);
+    assert.equal(url, `https://api.paystack.co/transaction/verify/${namedReference}`);
+    assert.equal(options.headers.Authorization, 'Bearer sk_test_FictionalOnly');
+    return new Response(JSON.stringify({ status: true, data: gateway }));
+  };
+  const env = { ...stagingScope, ...environment };
+  const inspectEnv = key => { assert.notEqual(key, 'PAYSTACK_SECRET_KEY', 'Staging cannot read the live secret'); };
+  return { calls, confirm: confirmHandler(client, fetch, env, inspectEnv), webhook: webhookHandler(client, fetch, env, inspectEnv) };
+}
+
+function callbackRequest(event = 'charge.success', data = stageTransaction, secret = stagingScope.PAYSTACK_SECRET_KEY_TEST) {
+  const body = JSON.stringify({ event, data });
+  return new Request(`${endpoint}/paystack-webhook`, {
+    method: 'POST', body,
+    headers: { 'x-paystack-signature': createHmac('sha512', secret).update(body).digest('hex') },
+  });
+}
+
+const finalizations = calls => calls.filter(([kind, name]) => kind === 'rpc' && name === 'finalize_paid_event_checkout');
+const fetches = calls => calls.filter(([kind]) => kind === 'fetch');
+const writes = calls => calls.filter(([kind, , , update]) => kind === 'table' && update);
+
+test('Staging browser confirmation resolves the exact payer alias and re-verifies even a previously claimed receipt', async () => {
+  for (const status of ['processing', 'success']) {
+    const { confirm, calls } = buildStagingCallbacks({ payment: { ...stageReceipt, status } });
+    const result = await confirm(post('confirm-manual-payment', { reference: appToken }));
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { processed: true, paystackMode: 'test' });
+    assert.equal(fetches(calls).length, 1);
+    assert.deepEqual(finalizations(calls)[0][2], { p_payment_id: stageReceipt.id });
+    assert.ok(writes(calls).length);
+  }
+});
+
+test('Staging webhook matches the private alias, the configured payer and the signed test receipt', async () => {
+  const { webhook, calls } = buildStagingCallbacks();
+  const result = await webhook(callbackRequest());
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { received: true, processed: true });
+  assert.deepEqual(finalizations(calls)[0][2], { p_payment_id: stageReceipt.id });
+  assert.equal(fetches(calls).length, 0, 'signed receipt runs established verification with no extra provider request');
+});
+
+test('Staging never finalizes an unbound payer, payment, roster or provider receipt', async () => {
+  const attempts = [
+    { actor: { ...stagingPayer, id: attemptId } },
+    { payer: { ...stagingPayer, email: stagePartner } },
+    { fixtureEvent: { ...stageEvent, is_visible: false, allow_payments: false, payment_method: 'free' } },
+    { fixtureEvent: { ...stageEvent, registration_access: 'public' } },
+    { fixtureEvent: { ...stageEvent, paystack_subaccount_checkout: true } },
+    { mapping: null },
+    { mapping: { app_reference: oldToken.replace('40dbeb56', '22222222'), gateway_reference: namedReference, event_id: stageEvent.id } },
+    { payment: { ...stageReceipt, event_id: stageEvent.id + 1 } },
+    { payment: { ...stageReceipt, is_test: false } },
+    { payment: { ...stageReceipt, metadata: { ...stageReceipt.metadata, is_test: false } } },
+    { payment: { ...stageReceipt, metadata: { ...stageReceipt.metadata, staging_payer_auth_id: attemptId } } },
+    { payment: { ...stageReceipt, metadata: { ...stageReceipt.metadata, organisation_paystack_required: true } } },
+    { payment: { ...stageReceipt, metadata: { ...stageReceipt.metadata, solo_link_updates: [{ id: 'another-row' }] } } },
+    { payment: { ...stageReceipt, metadata: { ...stageReceipt.metadata, covers: [{ type: 'license', email: stagingPayer.email, event_id: stageEvent.id }] } } },
+    { roster: [{ email: stagingPayer.email, is_test: false }] },
+    { binding: { ...stageReceipt, is_test: false } },
+    { gateway: { ...stageTransaction, amount: 41999 } },
+  ];
+  for (const attempt of attempts) {
+    const { confirm, calls } = buildStagingCallbacks(attempt);
+    const response = await confirm(post('confirm-manual-payment', { reference: appToken }));
+    assert.ok(response.status >= 400, JSON.stringify(attempt));
+    assert.equal(finalizations(calls).length, 0);
+    assert.equal(writes(calls).length, 0);
+  }
+});
+
+test('Staging webhook never handles unsigned or live-key events, refunds, unmatched rows or other modes', async () => {
+  const { webhook, calls } = buildStagingCallbacks({ payment: null });
+  assert.equal((await webhook(callbackRequest('charge.success', stageTransaction, 'sk_live_FictionalWrong'))).status, 401);
+  assert.equal((await webhook(callbackRequest('refund.processed'))).status, 200);
+  assert.equal((await webhook(callbackRequest('charge.success', { ...stageTransaction, domain: 'live' }))).status, 400);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await (await webhook(callbackRequest())).json(), { received: true, skipped: true });
+  assert.equal(finalizations(calls).length, 0);
+  assert.equal(writes(calls).length, 0);
+  assert.deepEqual(calls.map(([kind, name]) => [kind, name]), [['table', 'payments']]);
+});
+
+test('Staging callback deployment and test keys fail closed before reaching database or provider', async () => {
+  for (const environment of [
+    { SUPABASE_URL: 'https://wrong.example.test' },
+    { DENO_DEPLOYMENT_ID: 'wrong_fixture_1' },
+    { FOURM_PAID_STAGING_EVENT_ID: '0' },
+    { FOURM_PAID_STAGING_PAYER_ID: undefined },
+    { PAYSTACK_SECRET_KEY_TEST: 'sk_live_FictionalWrong' },
+  ]) {
+    const { confirm, webhook, calls } = buildStagingCallbacks({ environment });
+    assert.equal((await confirm(post('confirm-manual-payment', { reference: appToken }))).status, 500);
+    assert.equal((await webhook(callbackRequest())).status, 503);
+    assert.deepEqual(calls, []);
+  }
 });
