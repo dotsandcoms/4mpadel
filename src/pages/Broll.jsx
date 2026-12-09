@@ -4,9 +4,11 @@ import Navbar from '../components/Navbar';
 import { MapPin, Loader, AlertCircle, Calendar as CalendarIcon, ArrowRight, Users, ExternalLink, Award, Building2, TrendingUp, Trophy, Target, BarChart3, Medal, PlayCircle, Video, Search, ChevronLeft, ChevronRight, X, ChevronDown, CheckCircle2 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { fetchAllRows } from '../utils/fetchAllRows';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useRankedin } from '../hooks/useRankedin';
 import { getEventImage } from '../utils/imageUtils';
+import { createRankingProfileIndex, formatSapaRankingEdition, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
+import { SAPA_MAIN_RANKING_LIMIT } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import brollLogo from '../assets/BrollLogo.png';
 import RankingDetailsModal from '../components/RankingDetailsModal';
 import * as htmlToImage from 'html-to-image';
@@ -17,11 +19,12 @@ const Broll = () => {
     const [error, setError] = useState(null);
 
     // Rankings State
-    const { getOrganisationRankings } = useRankedin();
-    const [mensDataRaw, setMensDataRaw] = useState([]);
-    const [ladiesDataRaw, setLadiesDataRaw] = useState([]);
+    const navigate = useNavigate();
+    const { getOrganisationRankingSnapshot } = useRankedin();
+    const [mensSnapshot, setMensSnapshot] = useState(null);
+    const [ladiesSnapshot, setLadiesSnapshot] = useState(null);
     const [rankingsLoading, setRankingsLoading] = useState(true);
-    const [localProfileMap, setLocalProfileMap] = useState({});
+    const [localProfileMap, setLocalProfileMap] = useState(createRankingProfileIndex);
     const [activeTab, setActiveTab] = useState('men');
     const [activeContentTab, setActiveContentTab] = useState('rankings');
     const [searchTerm, setSearchTerm] = useState('');
@@ -55,12 +58,12 @@ const Broll = () => {
     const fetchRankings = async () => {
         try {
             setRankingsLoading(true);
-            const [mensData, ladiesData] = await Promise.all([
-                getOrganisationRankings(3, 82, 1000, BROLL_RANKING_ID),
-                getOrganisationRankings(4, 83, 1000, BROLL_RANKING_ID)
+            const [men, women] = await Promise.allSettled([
+                getOrganisationRankingSnapshot(3, 82, SAPA_MAIN_RANKING_LIMIT, BROLL_RANKING_ID),
+                getOrganisationRankingSnapshot(4, 83, SAPA_MAIN_RANKING_LIMIT, BROLL_RANKING_ID),
             ]);
-            setMensDataRaw(mensData || []);
-            setLadiesDataRaw(ladiesData || []);
+            if (men.status === 'fulfilled') setMensSnapshot(men.value);
+            if (women.status === 'fulfilled') setLadiesSnapshot(women.value);
         } catch (err) {
             console.error('Error fetching Broll rankings:', err);
         } finally {
@@ -73,48 +76,52 @@ const Broll = () => {
         const fetchLocalProfiles = async () => {
             const data = await fetchAllRows(() => supabase
                 .from('players_public')
-                .select('*')
+                .select('*,player_id_text:id::text')
                 .order('id', { ascending: true })).catch(() => null);
 
             if (data) {
-                const map = {};
-                data.forEach(p => {
-                    if (p.name) {
-                        map[p.name.trim().toLowerCase()] = p;
-                    }
-                });
-                setLocalProfileMap(map);
+                const index = createRankingProfileIndex();
+                data.forEach(profile => indexRankingProfile(index, profile));
+                setLocalProfileMap(index);
             }
         };
         if (!rankingsLoading) fetchLocalProfiles();
     }, [rankingsLoading]);
 
-    const formatRankings = (data, profileMap, ageGroup) => {
-        if (!data) return [];
-        return data.map(item => {
-            const playerRecord = profileMap[item.Name?.trim().toLowerCase()];
+    const formatRankings = (snapshot, profileMap, ageGroup) => {
+        if (!snapshot) return [];
+        return snapshot.rows.map(item => {
+            const playerRecord = rankingEditionProfile(profileMap, item, snapshot.source);
+            const profilePath = rankingEditionProfilePath(item, snapshot.source);
             const localImage = playerRecord?.image_url;
 
             return {
-                id: item.Participant?.Id || item.RankedinId,
+                id: item.FourMPlayerId || item.Participant?.Id || item.RankedinId,
+                profilePath,
                 rankingParticipantId: item.Participant?.Id || item.ParticipantPoints?.RankingParticipantId || null,
                 ageGroup: ageGroup || null,
                 name: item.Name,
                 rawRank: item.Standing,
                 rank: `Rank #${item.Standing}`,
                 image: localImage || null,
-                hasLocalProfile: !!playerRecord,
+                hasLocalProfile: Boolean(profilePath || playerRecord),
                 playerRecord: playerRecord || null,
                 points: item.ParticipantPoints?.Points || 0,
-                rankedinProfile: `https://www.rankedin.com${item.ParticipantUrl}`,
+                rankedinProfile: snapshot.source === 'provider' && item.ParticipantUrl
+                    ? `https://www.rankedin.com${item.ParticipantUrl}` : null,
             };
         });
     };
 
-    const mensRankings = React.useMemo(() => formatRankings(mensDataRaw, localProfileMap, 82), [mensDataRaw, localProfileMap]);
-    const ladiesRankings = React.useMemo(() => formatRankings(ladiesDataRaw, localProfileMap, 83), [ladiesDataRaw, localProfileMap]);
-
+    const mensRankings = React.useMemo(() => formatRankings(mensSnapshot, localProfileMap, 82), [mensSnapshot, localProfileMap]);
+    const ladiesRankings = React.useMemo(() => formatRankings(ladiesSnapshot, localProfileMap, 83), [ladiesSnapshot, localProfileMap]);
+    const currentSnapshot = activeTab === 'men' ? mensSnapshot : ladiesSnapshot;
     const currentData = activeTab === 'men' ? mensRankings : ladiesRankings;
+    const openPlayer = player => {
+        if (player.profilePath) navigate(player.profilePath);
+        else if (player.playerRecord) setSelectedPlayer(player);
+        else if (player.rankedinProfile) window.open(player.rankedinProfile, '_blank', 'noopener,noreferrer');
+    };
     const filteredData = React.useMemo(() => {
         return currentData.filter(player =>
             player.name.toLowerCase().includes(searchTerm.toLowerCase())
@@ -175,7 +182,7 @@ const Broll = () => {
         };
 
         const handleCardClick = (player) => {
-            if (player.hasLocalProfile && player.playerRecord) {
+            if (player.profilePath || player.playerRecord) {
                 onPlayerClick(player);
             }
         };
@@ -429,8 +436,8 @@ const Broll = () => {
                                     <>
                                         {/* Top Players Sliders */}
                                         <div className="space-y-20">
-                                            <RankingSlider title="Men's Open Top 10 Leaderboard" playersData={mensRankings.slice(0, 10)} onPlayerClick={setSelectedPlayer} />
-                                            <RankingSlider title="Women's Open Top 10 Leaderboard" playersData={ladiesRankings.slice(0, 10)} onPlayerClick={setSelectedPlayer} />
+                                            <RankingSlider title="Men's Open Top 10 Leaderboard" playersData={mensRankings.slice(0, 10)} onPlayerClick={openPlayer} />
+                                            <RankingSlider title="Women's Open Top 10 Leaderboard" playersData={ladiesRankings.slice(0, 10)} onPlayerClick={openPlayer} />
                                         </div>
 
                                         {/* Searchable Rankings Table */}
@@ -469,19 +476,16 @@ const Broll = () => {
                                             </div>
 
                                             <div className="bg-white/5 border border-white/10 rounded-3xl overflow-hidden backdrop-blur-md">
+                                                {currentSnapshot?.edition && <p className="px-4 pt-5 text-sm text-slate-400 sm:px-6">
+                                                    <time dateTime={currentSnapshot.edition}>{formatSapaRankingEdition(currentSnapshot)}</time>
+                                                </p>}
                                                 {/* Top 3 Podium (Only on page 1 without search) */}
                                                 {searchTerm === '' && currentPage === 1 && paginatedData.length >= 3 && (
                                                 <div className="flex items-end justify-center gap-4 sm:gap-8 md:gap-16 px-4 md:px-12 pt-8 md:pt-12 pb-10 border-b border-white/5">
                                                     {/* Rank 2 */}
                                                     <div
                                                     className="w-[30%] md:w-48 flex flex-col items-center cursor-pointer group"
-                                                    onClick={() => {
-                                                        if (paginatedData[1].hasLocalProfile && paginatedData[1].playerRecord) {
-                                                            setSelectedPlayer(paginatedData[1]);
-                                                        } else {
-                                                            window.open(paginatedData[1].rankedinProfile, '_blank');
-                                                        }
-                                                    }}
+                                                    onClick={() => openPlayer(paginatedData[1])}
                                                     >
                                                     <div className="relative mb-2 w-16 h-16 sm:w-20 sm:h-20 md:w-32 md:h-32">
                                                         <div className="absolute -top-2 -left-2 w-6 h-6 rounded bg-[#E4E4E4] text-[#1a1a1a] flex items-center justify-center font-black text-xs z-10 border border-[#CBD5E1]">2</div>
@@ -505,13 +509,7 @@ const Broll = () => {
                                                     {/* Rank 1 */}
                                                     <div
                                                     className="w-[35%] md:w-56 flex flex-col items-center -mt-6 cursor-pointer group"
-                                                    onClick={() => {
-                                                        if (paginatedData[0].hasLocalProfile && paginatedData[0].playerRecord) {
-                                                            setSelectedPlayer(paginatedData[0]);
-                                                        } else {
-                                                            window.open(paginatedData[0].rankedinProfile, '_blank');
-                                                        }
-                                                    }}
+                                                    onClick={() => openPlayer(paginatedData[0])}
                                                     >
                                                     <div className="relative mb-3 w-20 h-20 sm:w-24 sm:h-24 md:w-40 md:h-40">
                                                         <div className="absolute -top-2 -left-2 w-7 h-7 rounded bg-[#F40020] text-white flex items-center justify-center font-black text-sm z-10 shadow-[0_0_15px_rgba(244,0,32,0.5)]">1</div>
@@ -535,13 +533,7 @@ const Broll = () => {
                                                     {/* Rank 3 */}
                                                     <div
                                                     className="w-[30%] md:w-48 flex flex-col items-center cursor-pointer group"
-                                                    onClick={() => {
-                                                        if (paginatedData[2].hasLocalProfile && paginatedData[2].playerRecord) {
-                                                            setSelectedPlayer(paginatedData[2]);
-                                                        } else {
-                                                            window.open(paginatedData[2].rankedinProfile, '_blank');
-                                                        }
-                                                    }}
+                                                    onClick={() => openPlayer(paginatedData[2])}
                                                     >
                                                     <div className="relative mb-2 w-16 h-16 sm:w-20 sm:h-20 md:w-32 md:h-32">
                                                         <div className="absolute -top-2 -left-2 w-6 h-6 rounded bg-[#B45309] text-white flex items-center justify-center font-black text-xs z-10 border border-[#F59E0B]/50">3</div>
@@ -582,13 +574,7 @@ const Broll = () => {
                                                                         </td>
                                                                         <td className="py-3 px-3 md:py-4 md:px-6">
                                                                             <div
-                                                                                onClick={() => {
-                                                                                    if (player.hasLocalProfile && player.playerRecord) {
-                                                                                        setSelectedPlayer(player);
-                                                                                    } else {
-                                                                                        window.open(player.rankedinProfile, '_blank');
-                                                                                    }
-                                                                                }}
+                                                                                onClick={() => openPlayer(player)}
                                                                                 className="flex items-center gap-3 md:gap-4 cursor-pointer group/link"
                                                                             >
                                                                                 <div className="w-10 h-10 md:w-12 md:h-12 rounded-full overflow-hidden bg-white/10 border border-white/5 flex-shrink-0 flex items-center justify-center">

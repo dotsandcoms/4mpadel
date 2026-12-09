@@ -8,7 +8,10 @@ import { analyticsScreen, EVENT_FIELDS, PURCHASE_KINDS, safeAnalyticsParams, typ
 let initialization: Promise<void> | undefined;
 let queue: Promise<void> = Promise.resolve();
 
+const stagingPushRehearsal = process.env.EXPO_PUBLIC_STAGING_PUSH_REHEARSAL === '1';
+
 export function initializeAnalytics() {
+  if (stagingPushRehearsal) return Promise.resolve();
   posthog.initializePostHog();
   initialization ??= firebase.configureAnalytics().catch(error => {
     initialization = undefined;
@@ -19,6 +22,7 @@ export function initializeAnalytics() {
 
 /** SDK/network failures never reject a user action, payment, navigation or sign-in. */
 function enqueue(action: (firebaseReady: boolean) => Promise<void>): Promise<void> {
+  if (stagingPushRehearsal) return Promise.resolve();
   queue = queue.then(async () => {
     const firebaseReady = await initializeAnalytics().then(() => true, () => false);
     try { await action(firebaseReady); }
