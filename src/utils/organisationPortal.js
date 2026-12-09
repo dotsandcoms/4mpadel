@@ -43,6 +43,7 @@ export function organisationReviewNotification(event) {
     return {
         id: 'event_approval_' + event.id,
         type: 'event_approval',
+        eventId: event.event_id_text ?? String(event.id),
         title: 'Event pending approval',
         subtitle: [event.event_name, event.organisations?.name].filter(Boolean).join(' · '),
         timeAgo: 'Awaiting review',

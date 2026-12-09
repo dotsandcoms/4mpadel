@@ -129,9 +129,11 @@ const fixture = `
     from(table) {
       let selected=table==='calendar'?rows:table==='tournament_divisions'?savedDivisions:[];
       let range;
-      const query={select(){return query;},order(){return query;},eq(key,value){selected=selected.filter(row=>row[key]===value);return query;},
+      if (window.mode.includes('approval-route')) window.calls.push(['table', table]);
+      const query={select(){return query;},order(){return query;},not(){return query;},or(){return query;},is(){return query;},
+        eq(key,value){selected=selected.filter(row=>row[key]===value);return query;},
         in(key,values){selected=selected.filter(row=>values.includes(row[key]));return query;},range(a,b){range=[a,b];return query;},abortSignal(){return query;},
-        then(resolve,reject){return Promise.resolve({data:structuredClone(range?selected.slice(range[0],range[1]+1):selected)}).then(resolve,reject);}};
+        then(resolve,reject){return Promise.resolve({data:structuredClone(range?selected.slice(range[0],range[1]+1):selected),count:selected.length}).then(resolve,reject);}};
       return query;
     },
     async rpc(name,args={}) {
@@ -327,7 +329,10 @@ const fixture = `
     const {pathname,search}=useLocation();
     return <output id="fixture-route" hidden>{pathname+search}</output>;
   }
-  createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={['/admin-preview/calendar?calView=list&calendarEvent=101']}>
+  const initialRoute = window.mode === 'tenant-approval-route'
+    ? '/admin-preview/calendar?calView=approvals&reviewEvent=101'
+    : window.mode === 'admin-approval-route' ? '/admin-preview/calendar' : '/admin-preview/calendar?calView=list&calendarEvent=101';
+  createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={[initialRoute]}>
     <CurrentRoute />
     <main className="ap-root"><div className="ap-app"><div className="ap-main">
       <CalendarWorkspace client={client} session={{user}} scopeId={scopeId} scope={{id:scopeId}} permissions={permissions} canManageEvents />
@@ -380,7 +385,7 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
   t.after(() => browser.close());
 
-  async function withPage(mode, width, assertions) {
+  async function withPage(mode, width, assertions, { openSource = true } = {}) {
     const page = await browser.newPage();
     const errors = [];
     const requests = [];
@@ -398,13 +403,34 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
       await page.evaluate(mode => { window.mode = mode; window.calls = []; }, mode);
       await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
       await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
-      await wait(page, 'dialog h3', 'Upcoming Open for handover');
-      await click(page, 'Source');
+      if (openSource) {
+        await wait(page, 'dialog h3', 'Upcoming Open for handover');
+        await click(page, 'Source');
+      }
       await assertions(page);
       assert.deepEqual(errors, []);
       assert.equal(requests.some(url => /rankedin/i.test(url)), false);
     } finally { await page.close(); }
   }
+
+  await t.test('routes platform Calendar to event approvals and denies a tenant direct link without reads', async () => {
+    await withPage('admin-approval-route', 390, async page => {
+      await click(page, 'Event approvals', 'nav[aria-label="Calendar views"]');
+      await wait(page, 'h1', 'Event approvals');
+      await wait(page, 'h2', '0 events waiting for approval');
+      assert.equal(await page.$eval('#fixture-route', node => node.textContent),
+        '/admin-preview/calendar?calView=approvals');
+      await click(page, 'Back to Calendar');
+      await wait(page, 'nav[aria-label="Calendar views"]', 'All events');
+    }, { openSource: false });
+    await withPage('tenant-approval-route', 390, async page => {
+      await wait(page, 'h2', 'Event approvals');
+      await wait(page, '.ap-section', 'Switch to All 4M Padel');
+      assert.deepEqual(await page.evaluate(() => window.calls), []);
+      assert.equal(await page.$eval('.ap-section a', anchor => anchor.getAttribute('href')),
+        '/admin-preview/calendar');
+    }, { openSource: false });
+  });
 
   await t.test('reviews without writing, confirms once and displays only a historical link on the refreshed Source tab', () => withPage('admin', 390, async page => {
     await wait(page, '.cw-record-body', 'RankedIn linked');

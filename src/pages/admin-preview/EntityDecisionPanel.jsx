@@ -17,7 +17,9 @@ function AmendmentChanges({ fields }) {
   </div>)}</dl>;
 }
 
-export default function EntityDecisionPanel({ kind, client, session, scopeId, entity, profileBusy, onBusyChange, onSaved }) {
+export default function EntityDecisionPanel({
+  kind, client, session, scopeId, entity, profileBusy, onBusyChange, onSaved, sanctionTarget, onCloseReview,
+}) {
   const [snapshot, setSnapshot] = useState(null);
   const [revision, setRevision] = useState(0);
   const [review, setReview] = useState(null);
@@ -36,13 +38,22 @@ export default function EntityDecisionPanel({ kind, client, session, scopeId, en
 
   useEffect(() => {
     const controller = new AbortController();
-    loadEntityDecisionTargets(client,kind,entity,{userId,scopeId,signal:controller.signal}).then(data=>{
-      if (!controller.signal.aborted) setSnapshot({revision,data});
-    }).catch(error=>{
-      if (!controller.signal.aborted) setSnapshot({revision,error:error.message});
+    const context = { userId, scopeId, signal: controller.signal };
+    const request = sanctionTarget
+      ? loadEntityDecision(client, kind, entity, 'sanction', sanctionTarget, context).then(item => {
+        if (String(item?.row?.id) !== String(sanctionTarget.id) || item.row.organisation_id !== entity.id) {
+          throw new Error('The selected event review could not be verified.');
+        }
+        if (!controller.signal.aborted) setReview(item);
+      })
+      : loadEntityDecisionTargets(client, kind, entity, context).then(data => {
+        if (!controller.signal.aborted) setSnapshot({ revision, data });
+      });
+    request.catch(error => {
+      if (!controller.signal.aborted) setSnapshot({ revision, error: error.message });
     });
     return () => controller.abort();
-  },[client,kind,entity,userId,scopeId,revision]);
+  }, [client, kind, entity, userId, scopeId, revision, sanctionTarget]);
 
   async function inspect(action,target) {
     const signal = lifecycle.current?.signal;
@@ -82,21 +93,35 @@ export default function EntityDecisionPanel({ kind, client, session, scopeId, en
   }
 
   const data = snapshot?.revision === revision ? snapshot.data : null;
-  if (!data && !snapshot?.error && !status.message) return <p role="status">Loading pending decisions…</p>;
-  if (snapshot?.error) return <p role="alert">{snapshot.error} <button type="button" className="ap-secondary" onClick={()=>setRevision(value=>value+1)}>Retry decisions</button></p>;
+  if (!review && !data && !snapshot?.error && !status.message) {
+    return <p role="status">{sanctionTarget ? 'Loading the event decision…' : 'Loading pending decisions…'}</p>;
+  }
+  if (snapshot?.error) return <div>
+    <p role="alert">{snapshot.error}</p>
+    <button type="button" className="ap-secondary" onClick={() => {
+      setSnapshot(null);
+      setRevision(value => value + 1);
+    }}>Retry decision</button>
+    {sanctionTarget && <button type="button" className="ap-secondary" onClick={onCloseReview}>Back to approvals</button>}
+  </div>;
   if (data?.reviewer === false) return null;
   const disabled = profileBusy || status.busy;
   const close = () => {
+    if (sanctionTarget) {
+      onCloseReview?.();
+      return;
+    }
     setReview(null);
     setStatus({});
     setRevision(value=>value+1);
   };
-  return <details className="of-related" open={review ? true : undefined}>
-    <summary>Pending decisions ({data ? data.applications.length + data.sanctions.length + data.amendments.length : '…'})</summary>
+  const feedback = <>
     {status.message && <p className="of-notice" role="status">{status.message}</p>}
     {status.error && <p className="of-notice" role="alert">{status.error}</p>}
     {status.busy && !review && <p role="status">Checking review access…</p>}
-    {review ? <section className="of-notice" aria-label="Decision review"><h3>{review.name}</h3>
+  </>;
+  const decision = review && <section className="of-notice" aria-label="Decision review">
+      {!sanctionTarget && <h3>{review.name}</h3>}
       {review.action === 'application' && <p>Approve the organisation for public listing and grant the applicant owner access.</p>}
       {review.action === 'sanction' && <p role={review.approvalBlock ? 'status' : undefined}>
         {review.approvalBlock || 'Approval publishes the sanctioned event.'}
@@ -121,11 +146,16 @@ export default function EntityDecisionPanel({ kind, client, session, scopeId, en
         <button type="button" className="ap-primary" disabled={disabled || attempt.current || !outcome || (outcome==='reject' && !notes.trim())} onClick={confirm}>
           {status.busy?'Saving decision…':outcome==='reject'?'Confirm rejection':'Confirm approval'}
         </button>
-        <button type="button" className="ap-secondary" disabled={disabled} onClick={close}>{attempt.current?'Close and refresh':'Back to decisions'}</button>
+        <button type="button" className="ap-secondary" disabled={disabled} onClick={close}>{attempt.current ? 'Close and refresh' : sanctionTarget ? 'Back to approvals' : 'Back to decisions'}</button>
       </div>
-    </section> : data && options.map(([list,type,label,button])=><section className="of-decision-list" key={list}><h3>{label} ({data[list].length})</h3>
+    </section>;
+  if (sanctionTarget) return <>{feedback}{decision}</>;
+  return <details className="of-related" open={review ? true : undefined}>
+    <summary>Pending decisions ({data ? data.applications.length + data.sanctions.length + data.amendments.length : '…'})</summary>
+    {feedback}
+    {decision || (data && options.map(([list,type,label,button])=><section className="of-decision-list" key={list}><h3>{label} ({data[list].length})</h3>
       {data[list].length ? <ul>{data[list].map(row=><li key={row.id}><span>{row.name || row.event_name}</span>
         <button type="button" className="ap-secondary" disabled={disabled} onClick={()=>inspect(type,row)}>{button}</button></li>)}</ul> : <p>No pending requests.</p>}
-    </section>)}
+    </section>))}
   </details>;
 }

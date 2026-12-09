@@ -3,7 +3,8 @@ import { entityEqual, verifyEntityAccess } from './organisationFederationData.js
 
 const organisationFields = 'id,name,status,contact_email,created_by,federation_id';
 const eventFields = 'id,event_name,organisation_id,federation_id,sanction_status,federation_sanction_status,pending_changes_status,pending_changes_submitted_at,pending_changes_notes,is_visible';
-const sanctionFields = `${eventFields},event_status,cancelled_at`;
+const sanctionIdField = 'event_id_text:id::text';
+const sanctionFields = `${eventFields},event_status,cancelled_at,${sanctionIdField}`;
 const amendmentFields = [
   'event_name','slug','organiser_name','organiser_logo_url','organiser_badge_text','city','venue','venues','address',
   'start_date','end_date','start_time','end_time','sapa_status','tournament_tag','description','points','points_breakdown',
@@ -25,6 +26,14 @@ const reserved = [
 const reservedProjection = reserved.filter(key => key !== 'is_featured');
 const normal = value => String(value??'').trim().toLowerCase();
 const same = (a,b) => String(a??'') === String(b??'');
+const largestEventId = '9223372036854775807';
+export function exactEventApprovalId(value) {
+  if (typeof value === 'number' && Number.isSafeInteger(value)) value = String(value);
+  return typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value)
+    && (value.length < 19 || value <= largestEventId) ? value : null;
+}
+const sanctionEventId = row => exactEventApprovalId(row?.event_id_text ?? row?.id);
+
 const sanctionCancelled = event => event.event_status === 'cancelled' || event.cancelled_at != null;
 
 function platformSanctionBlock(federationStatus) {
@@ -114,14 +123,18 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
   const decisionField = action === 'amendment' ? 'pending_changes_status'
     : federation ? 'federation_sanction_status' : 'sanction_status';
   const fields = action === 'amendment' ? [...new Set([ ...eventFields.split(','), 'pending_changes', ...amendmentFields, ...reservedProjection])].join(',') : sanctionFields;
-  let query = applyScope(client.from('calendar').select(fields).eq('id',target.id),scope);
+  const exactTarget = action === 'sanction' ? sanctionEventId(target) : null;
+  if (action === 'sanction' && !exactTarget) throw new Error('The selected event could not be verified.');
+  const targetId = action === 'sanction' && target.event_id_text != null ? exactTarget : target.id;
+  let query = applyScope(client.from('calendar').select(fields).eq('id',targetId),scope);
   if (viaHost) query = query.is('federation_id',null);
   const {data,error} = await query.maybeSingle();
   ensureCurrent(context);
   if (error || !data || data[decisionField] !== 'pending') throw new Error('This event review is no longer pending.');
   if (action === 'sanction') {
+    if (sanctionEventId(data) !== exactTarget) throw new Error('The event approval response does not match the selected event.');
     if (sanctionCancelled(data)) throw new Error('This event was cancelled.');
-    return {action,name:data.event_name,row:data,scope,viaHost,decisionField,
+    return {action,name:data.event_name,row:{...data,id:targetId},scope,viaHost,decisionField,
       approvalBlock: federation ? undefined : platformSanctionBlock(data.federation_sanction_status)};
   }
 
@@ -197,7 +210,7 @@ export async function saveEntityDecision(client,kind,entity,review,outcome,notes
     predicates.push('federation_id');
   }
   const table = action === 'application' ? 'organisations' : 'calendar';
-  const returning = [...new Set(['id',...Object.keys(patch)])].join(',');
+  const returning = [...new Set(['id',...(action === 'sanction' ? [sanctionIdField] : []),...Object.keys(patch)])].join(',');
   ensureCurrent(context);
   context.onAttempt?.();
   if (approved && fresh.plan) {
@@ -208,7 +221,8 @@ export async function saveEntityDecision(client,kind,entity,review,outcome,notes
   } else {
     const saved = await applyScope(client.from(table).update(patch).eq('id',row.id),{...scope,record:row},predicates)
       .select(returning).maybeSingle();
-    if (saved.error || !saved.data || !same(saved.data.id,row.id)
+    const savedId = action === 'sanction' ? sanctionEventId(saved.data) : saved.data?.id;
+    if (saved.error || !saved.data || !same(savedId,row.id)
         || Object.entries(patch).some(([key,value])=>key!=='approved_at' && !entityEqual(saved.data[key]??null,value??null))) {
       throw new Error('The backend did not confirm this decision. Check current access and record status.');
     }

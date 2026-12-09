@@ -1395,7 +1395,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     }
     for (const key of ['view', 'q', 'licence', 'visibility', 'region', 'category', 'sort', 'p', 'player', 'detail']) nextQuery.delete(key);
     for (const key of ['workspace', 'division', 'license_player']) nextQuery.delete(key);
-    for (const key of [...nextQuery.keys()]) if (key.startsWith('cal_') || ['calView', 'calPage', 'calendarEvent', 'month', 'day'].includes(key)) nextQuery.delete(key);
+    for (const key of [...nextQuery.keys()]) if (key.startsWith('cal_') || ['calView', 'calPage', 'calendarEvent', 'reviewEvent', 'month', 'day'].includes(key)) nextQuery.delete(key);
     if (target === 'player') {
       const registration = payload.registration;
       nextQuery.delete('event');

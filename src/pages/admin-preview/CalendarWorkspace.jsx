@@ -1,7 +1,7 @@
 import SearchableDropdown from "../../components/SearchableDropdown";
 import RecordLoading from './RecordLoading.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Download, ExternalLink, LockKeyhole, Plus, RefreshCw, Search } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import DOMPurify from 'dompurify';
@@ -22,7 +22,8 @@ import { canDuplicateCalendarEvent } from './calendarDuplicate.js';
 import CalendarRecordAction from './CalendarRecordAction';
 import CalendarRankedinBulkDialog from './CalendarRankedinBulkDialog';
 import { calendarRankedinId, canShowCalendarEvent } from './calendarRecordActions.js';
-import { organisationReviewPath } from '../../utils/organisationPortal.js';
+import CalendarEventApprovals from './CalendarEventApprovals.jsx';
+import { calendarApprovalPath } from './calendarApprovalNavigation.js';
 import { calendarEditMode } from './calendarEditing';
 import { canOpenPreviewEventRecord } from './access.js';
 import CalendarImportedDetailsDialog from './CalendarImportedDetailsDialog.jsx';
@@ -179,7 +180,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
       {notice && <p role="status" className="pp-notice">{notice}</p>}
     </div>
     <footer className="cw-record-footer"><div className="cw-record-action-row">{eventManagerHref && <Link className="ap-primary" to={eventManagerHref}>Event Manager <ArrowRight size={15} /></Link>}{url && <a href={url} className="ap-secondary" target="_blank" rel="noreferrer">Public event <ExternalLink size={15} /></a>}<div className="cw-more-actions" ref={actionsRef}><button className="ap-secondary" aria-expanded={actionsOpen} aria-controls="cw-event-actions" onClick={() => setActionsOpen(v => !v)}>More actions <ChevronRight size={15} style={{ transform: actionsOpen ? 'rotate(-90deg)' : 'rotate(90deg)' }} /></button>{actionsOpen && <div className="cw-action-menu" id="cw-event-actions">{url && <button onClick={() => { setActionsOpen(false); copy(); }}>Copy public link</button>}{canReviewWeekly ? <button onClick={() => onAction('weekly-series', event)}>Review weekly series</button> : editMode && <button onClick={() => onAction('edit', event)}>{editLabel}</button>}{canDuplicateCalendarEvent(event, canManageRecords) && <button onClick={() => onAction('duplicate', event)}>Duplicate event</button>}{canManageRecords && <>
-    {canReviewApproval && <a className="ap-secondary" href={organisationReviewPath(event.id)}>Review event approval</a>}
+    {canReviewApproval && <Link className="ap-secondary" to={calendarApprovalPath(event.id)}>Review event approval</Link>}
     {!weekly && (event.is_visible !== false || canShowEvent) &&
       <button onClick={() => onAction('visibility', event)}>{event.is_visible === false ? 'Show on website' : 'Hide from website'}</button>}
     <button onClick={() => onAction('finance', event)}>{event.finance_managed ? 'Remove from Event Manager' : 'Add to Event Manager'}</button>
@@ -204,7 +205,37 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
   </>;
 }
 
-export default function CalendarWorkspace({ session, permissions, scope, scopeId = 'all', client = supabase, canManageEvents = false, DetailsDialog = AdvancedEventDetailsDialog, CreationDialog = CreateEventDialog, QuickCreationDialog = CreateQuickEventDialog, QuickDetailsDialog = QuickEventDetailsDialog }) {
+function notifyApprovalDecision() {
+  window.dispatchEvent(new Event('organisation-event-reviewed'));
+}
+
+export default function CalendarWorkspace(props) {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const { session, permissions, scopeId = 'all', client = supabase, canManageEvents } = props;
+  if (params.get('calView') !== 'approvals' && !params.has('reviewEvent')) {
+    return <CalendarRecordsWorkspace {...props} />;
+  }
+  if (!session?.user?.id || !canManageEvents || scopeId !== 'all' || permissions?.role !== 'super_admin') {
+    return <section className="ap-section">
+      <h2>Event approvals</h2>
+      <p>Switch to All 4M Padel with a platform admin account to review events.</p>
+      <Link className="ap-secondary" to="/admin-preview/calendar">Back to calendar</Link>
+    </section>;
+  }
+  return <CalendarEventApprovals
+    key={session.user.id}
+    client={client}
+    session={session}
+    scopeId={scopeId}
+    reviewEventId={params.get('reviewEvent')}
+    onChooseEvent={eventId => navigate(calendarApprovalPath(eventId))}
+    onBack={() => navigate('/admin-preview/calendar')}
+    onDecision={notifyApprovalDecision}
+  />;
+}
+
+function CalendarRecordsWorkspace({ session, permissions, scope, scopeId = 'all', client = supabase, canManageEvents = false, DetailsDialog = AdvancedEventDetailsDialog, CreationDialog = CreateEventDialog, QuickCreationDialog = CreateQuickEventDialog, QuickDetailsDialog = QuickEventDetailsDialog }) {
   const [params, setParams] = useSearchParams();
   const [storedData, setData] = useState(null), [error, setError] = useState(''), [refresh, setRefresh] = useState(0), [loading, setLoading] = useState(true);
   const [overrides, setOverrides] = useState({}), [action, setAction] = useState(null), [notice, setNotice] = useState(''), [exporting, setExporting] = useState(false);
@@ -323,7 +354,9 @@ export default function CalendarWorkspace({ session, permissions, scope, scopeId
   return <div className="cw-workspace"><header className="pp-heading"><div><p className="ap-eyebrow">Operate / Calendar</p><h1>Calendar</h1><p>Plan dates. Check setup. Control what players see.</p></div><div className="cw-actions"><button className="ap-secondary" disabled={!data || exporting} onClick={exportCalendar}><Download size={16} />{exporting ? 'Exporting…' : 'Export Excel'}</button>{canManageRecords && <button className="ap-secondary" onClick={() => setAction({ mode: 'weekly-drafts' })}>Weekly drafts</button>}{canManageEvents && <button className="ap-secondary" onClick={() => newEvent(false, true)}>Create league</button>}<button className="ap-secondary" onClick={() => newEvent(true)}>{canManageEvents ? 'Create quick event' : 'Preview quick event'}</button><button className="ap-primary" onClick={() => newEvent(false)}><Plus size={16} />{canManageEvents ? 'Create event' : 'Preview create event'}</button></div></header>
     <div className="pp-notice"><LockKeyhole size={16} />{canManageEvents ? 'Create events and edit existing manual events with the live event editor. Saving, publishing and uploads affect live records.' : 'Read-only calendar connection. Actions labelled Preview are local demonstrations and do not save or publish records.'}</div>
     {Object.keys(overrides).length > 0 && <div className="pp-notice">{Object.keys(overrides).length} local demo changes <button className="ap-text-button" onClick={() => { setOverrides({}); setNotice('Demo reset. Original records restored.'); }}>Reset demo</button></div>}
-    <nav className="pp-tabs" aria-label="Calendar views">{[['dashboard','Dashboard'], ['month','Month view'], ['list','All events']].map(([id,name]) => <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ calView: id, calPage: '' })}>{name}</button>)}</nav>
+    <nav className="pp-tabs" aria-label="Calendar views">{[['dashboard','Dashboard'], ['month','Month view'], ['list','All events']].map(([id,name]) => <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ calView: id, calPage: '' })}>{name}</button>)}
+      {canManageRecords && <button type="button" onClick={() => update({ calView: 'approvals', calendarEvent: '', create: '' })}>Event approvals</button>}
+    </nav>
     <div className="pp-load-status"><span role="status">{loading ? 'Reading calendar records…' : `${events.length.toLocaleString()} accessible events`}</span><button className="ap-text-button" disabled={loading} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={14} />Refresh calendar</button></div>
     {canManageRecords && <div className="cw-actions cw-rankedin-actions">
       <button className="ap-secondary" onClick={() => chooseAction('migration-review')}>Migration review</button>

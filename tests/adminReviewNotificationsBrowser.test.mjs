@@ -4,14 +4,27 @@ import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 
 const fixture = `
+  import { useState } from 'react';
   import { createRoot } from 'react-dom/client';
+  import { MemoryRouter, useLocation } from 'react-router-dom';
   import { ReviewNotifications } from './src/pages/admin-preview/ReviewNavigationDialogs.jsx';
 
   const root = createRoot(document.getElementById('root'));
+  function Screen({ adminAccountId, allowed }) {
+    const [open, setOpen] = useState(true);
+    const location = useLocation();
+    return <>
+      <output id="location">{location.pathname}{location.search}</output>
+      {open && <ReviewNotifications adminAccountId={adminAccountId}
+        canOpen={destination => allowed.includes(destination)}
+        go={destination => window.destinations.push(destination)} onClose={() => setOpen(false)} />}
+    </>;
+  }
+  let opening = 0;
   window.openNotifications = (adminAccountId, allowed) => root.render(
-    <ReviewNotifications key={adminAccountId || 'signed-out'} adminAccountId={adminAccountId}
-      canOpen={destination => allowed.includes(destination)}
-      go={destination => window.destinations.push(destination)} onClose={() => root.render(null)} />
+    <MemoryRouter key={++opening} initialEntries={['/admin-preview/events']}>
+      <Screen adminAccountId={adminAccountId} allowed={allowed} />
+    </MemoryRouter>
   );
 `;
 
@@ -56,6 +69,7 @@ test('the platform feed opens exact approval links and keeps permitted activity 
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
   t.after(() => browser.close());
   const page = await browser.newPage();
+  page.setDefaultTimeout(6500);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.setRequestInterception(true);
@@ -73,7 +87,8 @@ test('the platform feed opens exact approval links and keeps permitted activity 
   assert.deepEqual(await page.evaluate(() => window.reads), []);
 
   await page.evaluate(() => window.openNotifications('platform-fixture', ['organisations', 'calendar']));
-  await page.waitForSelector('dialog[open] a[href="/admin?tab=organisations&reviewEvent=741"]');
+  const approvalLink = 'dialog[open] a[href="/admin-preview/calendar?calView=approvals&reviewEvent=741"]';
+  await page.waitForSelector(approvalLink);
   const feed = await page.$eval('dialog[open]', node => node.textContent);
   assert.match(feed, /Event pending approval/);
   assert.match(feed, /Fixture pending approval · Fixture host/);
@@ -92,5 +107,15 @@ test('the platform feed opens exact approval links and keeps permitted activity 
   await page.evaluate(() => [...document.querySelectorAll('dialog[open] button')]
     .find(button => button.textContent.trim() === 'Open calendar').click());
   assert.deepEqual(await page.evaluate(() => window.destinations), ['calendar']);
+  await page.evaluate(() => {
+    window.pendingEvents = [{ id: 741, event_name: 'Fixture pending approval' }];
+    window.openNotifications('platform-fixture', ['calendar']);
+  });
+  await page.waitForSelector(approvalLink);
+  await page.focus(approvalLink);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('dialog[open]', { hidden: true });
+  await page.waitForFunction(() => document.querySelector('#location')?.textContent
+    === '/admin-preview/calendar?calView=approvals&reviewEvent=741', { polling: 50 });
   assert.deepEqual(errors, []);
 });

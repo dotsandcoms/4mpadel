@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { CalendarDays, X, Zap } from 'lucide-react';
 import { useAdminFeedNotifications } from '../../hooks/useAdminFeedNotifications';
+import { calendarApprovalPath } from './calendarApprovalNavigation.js';
 
 export function ReviewDialog({ title, onClose, children }) {
   const dialog = useRef(null);
@@ -34,7 +36,7 @@ export function CreateEventMenu({ onClose, onSelect }) {
   </ReviewDialog>;
 }
 
-const notificationDestinations = { payment: 'payments', player: 'players', event: 'calendar', event_approval: 'organisations' };
+const notificationDestinations = { payment: 'payments', player: 'players', event: 'calendar', event_approval: 'calendar' };
 
 export function ReviewNotifications({ adminAccountId, onClose, canOpen, go }) {
   const { notifications, loading } = useAdminFeedNotifications(adminAccountId);
@@ -50,7 +52,7 @@ export function ReviewNotifications({ adminAccountId, onClose, canOpen, go }) {
           return <div key={item.id}>
             <p><strong>{item.title}</strong><br />{item.subtitle} · {item.timeAgo}</p>
             {item.type === 'event_approval'
-              ? <a className="ap-secondary" href={item.link}>Review event approval</a>
+              ? <Link className="ap-secondary" to={calendarApprovalPath(item.eventId)} onClick={onClose}>Review event approval</Link>
               : <button className="ap-secondary" type="button" onClick={() => {
                 go(destination);
                 onClose();
