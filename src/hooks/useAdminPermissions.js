@@ -138,6 +138,17 @@ async function resolveClubAccess(userEmail, orgMembership) {
     };
 }
 
+async function resolveRehearsalAccess(userEmail) {
+    if (userEmail.trim().toLowerCase() !== REHEARSAL_TESTER_EMAIL) return false;
+
+    try {
+        const { data, error } = await supabase.rpc('can_start_private_draw_rehearsal');
+        return !error && data === true;
+    } catch {
+        return false;
+    }
+}
+
 export const useAdminPermissions = (userEmail) => {
     const [permissions, setPermissions] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -150,16 +161,6 @@ export const useAdminPermissions = (userEmail) => {
             }
 
             try {
-                // Do not add rehearsal testers to admin_sidebar_permissions:
-                // legacy is_4m_admin() treats any row there as live draw access.
-                if (userEmail.trim().toLowerCase() === REHEARSAL_TESTER_EMAIL) {
-                    const { data: allowed, error: rehearsalError } = await supabase.rpc('can_start_private_draw_rehearsal');
-                    if (!rehearsalError && allowed) {
-                        setPermissions({ role: 'private_rehearsal', allowed_tabs: ['event-mgmt'], module_permissions: {} });
-                        setLoading(false);
-                        return;
-                    }
-                }
                 // Super admins get full platform access — also attach any linked org
                 // so they can manage events for organisations they belong to.
                 if (SUPER_ADMIN_EMAILS.includes(userEmail.toLowerCase())) {
@@ -196,6 +197,27 @@ export const useAdminPermissions = (userEmail) => {
                     .ilike('email', userEmail)
                     .single();
 
+                const canRehearse = await resolveRehearsalAccess(userEmail);
+                const setDashboardPermissions = (resolved) => {
+                    const base = resolved ?? { role: 'custom', allowed_tabs: [], module_permissions: {} };
+                    if (!canRehearse) {
+                        setPermissions(base);
+                        return;
+                    }
+                    if (base.allowed_tabs.includes('event-mgmt') || base.module_permissions['event-mgmt']?.allowedEvents?.length) {
+                        setPermissions({ ...base, canRehearse: true });
+                        return;
+                    }
+                    // Keep the rehearsal entry point available without opening live Event Manager.
+                    setPermissions({
+                        ...base,
+                        role: resolved ? base.role : 'private_rehearsal',
+                        allowed_tabs: [...base.allowed_tabs, 'event-mgmt'],
+                        canRehearse: true,
+                        rehearsalOnly: true,
+                    });
+                };
+
                 if (error) {
                     if (error.code === 'PGRST116') {
                         // Not a 4M admin — check federation, club, then organisation membership
@@ -209,7 +231,7 @@ export const useAdminPermissions = (userEmail) => {
                                 tabs.push('organisations');
                             }
                             if (clubAccess?.hasDirectClubMembership) tabs.push('clubs');
-                            setPermissions({
+                            setDashboardPermissions({
                                 role: 'federation_admin',
                                 federation: fedMembership.federation,
                                 federations: fedMembership.federations,
@@ -225,7 +247,7 @@ export const useAdminPermissions = (userEmail) => {
                         } else if (orgMembership) {
                             const tabs = ['organisations'];
                             if (clubAccess?.hasDirectClubMembership) tabs.push('clubs');
-                            setPermissions({
+                            setDashboardPermissions({
                                 role: 'org_owner',
                                 org: orgMembership.org,
                                 orgs: orgMembership.orgs,
@@ -239,7 +261,7 @@ export const useAdminPermissions = (userEmail) => {
                                 } : {}),
                             });
                         } else if (clubAccess) {
-                            setPermissions({
+                            setDashboardPermissions({
                                 role: 'club_admin',
                                 clubs: clubAccess.clubs,
                                 clubRole: clubAccess.clubRole,
@@ -248,7 +270,7 @@ export const useAdminPermissions = (userEmail) => {
                                 module_permissions: {},
                             });
                         } else {
-                            setPermissions({ role: 'custom', allowed_tabs: [], module_permissions: {} });
+                            setDashboardPermissions();
                         }
                     } else {
                         console.error('Error fetching admin permissions:', error);
@@ -268,7 +290,7 @@ export const useAdminPermissions = (userEmail) => {
                     if (clubAccess?.hasDirectClubMembership && !allowed.includes('clubs')) {
                         allowed.push('clubs');
                     }
-                    setPermissions({
+                    setDashboardPermissions({
                         ...data,
                         allowed_tabs: allowed,
                         module_permissions: data.module_permissions || {},

@@ -18,7 +18,8 @@ export function rehearsalFixture() {
 test('rehearsal controls are limited to super admins and the approved tester', () => {
     assert.equal(canSeePrivateRehearsal('other@example.test', { role: 'custom' }), false);
     assert.equal(canSeePrivateRehearsal('greggogoski@gmail.com', { role: 'custom' }), false);
-    assert.equal(canSeePrivateRehearsal('GREGGOGOSKI@gmail.com', { role: 'private_rehearsal' }), true);
+    assert.equal(canSeePrivateRehearsal('GREGGOGOSKI@gmail.com', { role: 'custom', canRehearse: true }), true);
+    assert.equal(canSeePrivateRehearsal('other@example.test', { role: 'custom', canRehearse: true }), false);
     assert.equal(canSeePrivateRehearsal('admin@example.test', { role: 'super_admin' }), true);
     assert.notEqual(rehearsalStorageKey('a', 1), rehearsalStorageKey('b', 1));
     assert.notEqual(rehearsalStorageKey('a', 1), rehearsalStorageKey('a', 2));

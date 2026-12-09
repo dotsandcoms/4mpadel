@@ -16,7 +16,7 @@ export function PrivateRehearsalEvents({ onStart }) {
         return () => { active = false; };
     }, []);
     return <section className="space-y-5 text-white">
-        <header><h2 className="text-2xl font-bold">Event Manager</h2><p className="mt-2 text-sm text-gray-400">Choose an event to practise its draws, scheduling and results in a private copy.</p></header>
+        <header><h2 className="text-2xl font-bold">Private rehearsal</h2><p className="mt-2 text-sm text-gray-400">Choose an event to practise its draws, scheduling and results in a private copy.</p></header>
         <label className="block text-sm text-gray-300">Find an event<input type="search" value={search} onChange={event => setSearch(event.target.value)} className="mt-2 block min-h-11 w-full rounded-xl border border-white/20 bg-[#151515] px-4 py-3 text-white focus-visible:outline-2 focus-visible:outline-amber-200" /></label>
         {error && <p role="alert" className="text-red-200">{error}</p>}
         {!events && !error && <p role="status">Loading events…</p>}
