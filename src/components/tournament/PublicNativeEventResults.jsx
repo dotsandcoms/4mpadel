@@ -5,7 +5,7 @@ import { nativeCompetitionPath } from '../../utils/publicEventArchive.js';
 
 const pointsFormat = new Intl.NumberFormat('en-ZA');
 
-function PublishedPoints({ eventId }) {
+export function PublishedPoints({ eventId }) {
     const [state, setState] = useState({
         divisions: [],
         status: 'Loading SAPA points…',

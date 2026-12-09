@@ -68,7 +68,7 @@ export function PublicBracket({ branch, activeRoundIndex, setActiveRoundIndex, c
                 {rounds.map((round, column) => <section key={round.number} className="pt-bracket-round" style={{ left: column * (width + gap), width }}><h3>{round.label}</h3>{round.matches.map((match, row) => <div key={match.id} className="pt-bracket-match" style={{ top: top(column, row) + 42 }}>{card(match, false, true)}</div>)}</section>)}
             </div>
         </div>
-        <p className="pt-bracket-hint">Select any match to view the full score and player profiles.</p>
+        <p className="pt-bracket-hint">Select a match to view the full score.</p>
     </>;
 }
 
