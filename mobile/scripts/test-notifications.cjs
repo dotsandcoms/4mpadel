@@ -86,6 +86,103 @@ test('messaging categories and discussion mode use the own-account messaging API
   await prefs.saveNotificationPreference('event_cancelled', false); assert.equal(calls[2].name, 'set_notification_pref');
 });
 
+function nativePushClientFixture(platform, env) {
+  const calls = [];
+  const deviceToken = 'fictional-device-token';
+  const values = new Map();
+  let permission = 'undetermined';
+  const session = { user: { id: 'fictional-staging-player' } };
+  const profile = moduleAt('src/lib/paid-staging-checkout-config.ts', {}, { process: { env } });
+  const notifications = {
+    AndroidImportance: { DEFAULT: 'default' },
+    IosAuthorizationStatus: { PROVISIONAL: 'provisional' },
+    PermissionStatus: { GRANTED: 'granted' },
+    setNotificationHandler: () => { calls.push('handler'); },
+    getPermissionsAsync: async () => { calls.push('permission-read'); return { status: permission }; },
+    requestPermissionsAsync: async () => { calls.push('permission-prompt'); permission = 'granted'; return { status: permission }; },
+    setNotificationChannelAsync: async () => { calls.push('channel'); },
+    getExpoPushTokenAsync: async () => { calls.push('expo-token'); return { data: deviceToken }; },
+    addPushTokenListener: () => { calls.push('watch-token'); return { remove() {} }; },
+  };
+  const client = {
+    rpc: async (name, args) => { calls.push([name, args.p_token]); return { error: null }; },
+    auth: { getSession: async () => { calls.push('session-read'); return { data: { session } }; } },
+  };
+  const reactNative = {
+    Platform: { OS: platform, Version: platform === 'ios' ? '18.0' : 35 },
+    AppState: { addEventListener: () => { calls.push('watch-foreground'); return { remove() {} }; } },
+  };
+  const mobile = moduleAt('src/lib/notifications.ts', {
+    './paid-staging-checkout-config': profile,
+    './supabase': { supabase: client },
+    './analytics': { trackEvent: async () => {} },
+    'expo-constants': { __esModule: true, default: { easConfig: { projectId: 'normal-app-project' } } },
+    'expo-notifications': notifications,
+    'react-native': reactNative,
+    '@react-native-async-storage/async-storage': { __esModule: true, default: {
+      getItem: async key => { calls.push('storage-read'); return values.get(key) ?? null; },
+      setItem: async (key, value) => { calls.push('storage-write'); values.set(key, value); },
+      removeItem: async key => { calls.push('storage-remove'); values.delete(key); },
+    } },
+  }, { process: { env } });
+  const pins = moduleAt('src/lib/pro-live-score-pin.ts', {
+    '@/lib/paid-staging-checkout-config': profile,
+    '@/lib/supabase': { supabase: client },
+    '@/lib/notifications': mobile,
+    'react-native': reactNative,
+    'expo': { requireOptionalNativeModule: () => { calls.push('live-activities-module'); return {}; } },
+  }, { process: { env } });
+  return { mobile, pins, calls, deviceToken, values, session, client };
+}
+
+test('paid Staging suppresses push prompts, token calls and Live Activities on iOS and Android', async () => {
+  for (const platform of ['ios', 'android']) {
+    const { mobile, pins, calls, values, session, client } = nativePushClientFixture(platform, {
+      EXPO_PUBLIC_SUPABASE_URL: 'https://cefmzkwabdqqoagxhekc.supabase.co',
+      EXPO_PUBLIC_PAID_STAGING_EVENT_ID: '900000101',
+    });
+    values.set('push_registered_token', 'previous-install-token');
+    assert.equal(await mobile.getPushPermissionStatus(), 'unavailable');
+    assert.equal(await mobile.shouldPromptForPush(), false);
+    assert.equal(await mobile.requestPushPermission(), false);
+    assert.equal(mobile.easProjectId(), undefined);
+    await mobile.markPushPromptSeen();
+    await mobile.syncPushTokenIfGranted();
+    await mobile.unregisterPushToken();
+    mobile.watchPushRegistration().remove();
+
+    assert.equal(pins.supportsScorePinning, false);
+    assert.equal(pins.supportsFollowedScorePinning, false);
+    assert.equal(pins.watchLiveScorePins(), undefined);
+    await assert.rejects(pins.pinLiveScore(101), /Pinned scores are unavailable/);
+    assert.deepEqual(calls, [], platform);
+    assert.equal(values.get('push_registered_token'), 'previous-install-token');
+    assert.equal((await client.auth.getSession()).data.session, session);
+  }
+});
+
+test('normal builds still prompt, register and unregister the native push token', async () => {
+  const { mobile, pins, calls, deviceToken, values } = nativePushClientFixture('android', {
+    EXPO_PUBLIC_SUPABASE_URL: 'https://normal-app.example.test',
+  });
+  assert.equal(pins.supportsScorePinning, true);
+  assert.equal(mobile.easProjectId(), 'normal-app-project');
+  assert.equal(await mobile.shouldPromptForPush(), true);
+  assert.equal(await mobile.requestPushPermission(), true);
+  assert.equal(values.get('push_registered_token'), deviceToken);
+  await mobile.syncPushTokenIfGranted();
+  await mobile.unregisterPushToken();
+  mobile.watchPushRegistration().remove();
+  assert.deepEqual(calls.filter(Array.isArray), [
+    ['register_push_token', deviceToken],
+    ['register_push_token', deviceToken],
+    ['unregister_push_token', deviceToken],
+  ]);
+  assert.equal(calls.filter(call => call === 'permission-prompt').length, 1);
+  assert.ok(calls.includes('watch-token') && calls.includes('watch-foreground'));
+  assert.equal(values.has('push_registered_token'), false);
+});
+
 const stagingProject = 'cefmzkwabdqqoagxhekc';
 function pushWorkerFixture(environment) {
   const requests = [], reads = [], operations = [];
