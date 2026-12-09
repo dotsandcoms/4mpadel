@@ -504,12 +504,12 @@ test('compact result cards open the all-winners sheet and keep full-results navi
 });
 
 test('all-winners sheets reuse only the current account’s Home data and discard stale responses', async () => {
-  const mod = { exports: {} }, effects = [], cached = { id: 7, resultDivisions: [{ division: 'Women' }, { division: 'Mixed' }] };
-  const reads = [], pending = deferred(); let state, receive, requests = 0, unsubscribe = 0, hooks = 0;
+  const mod = { exports: {} }, effects = [], cached = { id: 7, resultSource: 'archive', resultDivisions: [{ division: 'Women' }, { division: 'Mixed' }] };
+  const reads = [], detailKeys = [], pending = deferred(); let state, receive, requests = 0, unsubscribe = 0, hooks = 0;
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/hooks/use-event-winners.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, require: id => id === 'react' ? { useEffect: callback => effects.push(callback), useState: initial => ++hooks === 1 ? [0, () => {}] : [initial, next => { state = next; }] }
       : id === '@/lib/supabase' ? { supabase: { auth: { onAuthStateChange: callback => { receive = callback; return { data: { subscription: { unsubscribe: () => { unsubscribe++; } } } }; }, getSession: () => new Promise(() => {}) } } }
-      : id === '@/lib/home-feed-cache' ? { homeFeedCache: { setOwner: () => {}, load: (_owner, _key, _ttl, fetcher) => fetcher(), read: (owner, key) => { reads.push([owner, key]); return owner === 'a:a@example.com' ? [cached] : undefined; } } }
+      : id === '@/lib/home-feed-cache' ? { homeFeedCache: { setOwner: () => {}, load: (_owner, key, _ttl, fetcher) => { detailKeys.push(key); return fetcher(); }, read: (owner, key) => { reads.push([owner, key]); return owner === 'a:a@example.com' ? [cached] : undefined; } } }
       : id === '@/lib/event-winner-details' ? { fetchEventWinnerDetails: async () => ({ results: cached.resultDivisions, warning: false }) }
       : id === '@/lib/home-results' ? { resultHighlightKey: result => result.division }
       : { fetchEventWinners: () => { requests++; return pending.promise; } } });
@@ -519,15 +519,20 @@ test('all-winners sheets reuse only the current account’s Home data and discar
   assert.equal(state.event, cached);
   assert.equal(state.loading, false);
   assert.equal(requests, 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(detailKeys[0], /"archive"/);
   receive('SIGNED_IN', { user: { id: 'b', email: 'b@example.com' } });
   assert.equal(state.event, undefined);
   await Promise.resolve();
   assert.equal(requests, 1);
+  cached.resultSource = 'native';
   receive('SIGNED_IN', { user: { id: 'a', email: 'a@example.com' } });
   pending.resolve({ id: 7, event_name: 'Stale response' });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(state.event.id, cached.id);
   assert.equal(state.event.resultDivisions, cached.resultDivisions);
+  assert.match(detailKeys[1], /"native"/);
+  assert.notEqual(detailKeys[0], detailKeys[1]);
   assert.ok(reads.every(([, key]) => key === 'results:all-divisions'));
   cleanup();
   assert.equal(unsubscribe, 1);
