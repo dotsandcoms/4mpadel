@@ -4,6 +4,7 @@ const sharedFrontendFiles = new Set([
   'mobile/src/lib/rankedin-event-archive.ts',
   'mobile/src/lib/tournament-handovers.ts',
   'mobile/src/lib/event-draws.ts',
+  'mobile/src/lib/public-event-source.ts',
   'mobile/src/lib/telemetry-privacy.js',
   'mobile/src/lib/entry-analytics.js',
   'mobile/src/lib/entry-balance-contract.ts',

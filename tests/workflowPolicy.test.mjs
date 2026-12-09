@@ -34,6 +34,7 @@ test('shared frontend helpers are included and trigger web and app checks', () =
     'mobile/src/lib/event-publication.ts',
     'mobile/src/lib/rankedin-event-archive.ts',
     'mobile/src/lib/event-draws.ts',
+    'mobile/src/lib/public-event-source.ts',
     'mobile/src/lib/player-completed-matches.ts',
     'mobile/src/lib/player-match-archive.ts',
     'mobile/src/lib/player-participation-archive.ts',
