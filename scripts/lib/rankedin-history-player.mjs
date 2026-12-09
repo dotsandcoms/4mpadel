@@ -3,6 +3,7 @@ import {
     playerId, record, rows, SourceIssue,
 } from './rankedin-history-source.mjs';
 import { addPlayerMatchPublication } from './rankedin-history-player-publication.mjs';
+import { addPlayerParticipationPublication } from './rankedin-history-participation-publication.mjs';
 
 export const publicPlayer = (id, name, url, internalId) => ({
     id: playerId(id) ?? playerId(label(url)?.match(/\/player\/(R[0-9]{9})(?:[/?#]|$)/i)?.[1]),
@@ -101,7 +102,9 @@ async function participation(task, source) {
     });
     const items = rows(response?.Payload);
     const { records, jobs, issue } = collectEvents(items, owner);
-    return pageResult(task, response, items, records.filter(r => r.kind === 'participation').map(r => r.key), done(records, jobs, 7, issue));
+    const result = pageResult(task, response, items, records.filter(r => r.kind === 'participation').map(r => r.key),
+        done(records, jobs, 7, issue));
+    return addPlayerParticipationPublication(task, source, response, items, result);
 }
 
 function directMatch(item, owner) {
