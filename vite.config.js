@@ -7,8 +7,16 @@ import { fileURLToPath } from 'node:url'
 const projectDirectory = path.dirname(fileURLToPath(import.meta.url))
 const uploadSentrySourceMaps = Boolean(process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_ORG && process.env.SENTRY_PROJECT)
 
+// Build the history branch's Vercel preview with both public provider paths off.
+const historyPreview = process.env.VERCEL_ENV === 'preview'
+  && process.env.VERCEL_GIT_COMMIT_REF === 'brad/shared-rankedin-history-cutover'
+
 // https://vite.dev/config/
 export default defineConfig({
+  define: historyPreview ? {
+    'import.meta.env.VITE_PUBLIC_RANKEDIN_EVENTS': JSON.stringify('false'),
+    'import.meta.env.VITE_PUBLIC_RANKEDIN_RANKINGS': JSON.stringify('false'),
+  } : {},
   plugins: [
     react(),
     uploadSentrySourceMaps && sentryVitePlugin({
@@ -37,6 +45,7 @@ export default defineConfig({
   envPrefix: [
     'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_SUPABASE_KEY',
     'VITE_YOUTUBE_API_KEY', 'VITE_GOOGLE_MAPS_API_KEY', 'VITE_PAYSTACK_PUBLIC_KEY',
+    'VITE_PUBLIC_RANKEDIN_EVENTS', 'VITE_PUBLIC_RANKEDIN_RANKINGS',
     'VITE_POSTHOG_PROJECT_TOKEN', 'VITE_POSTHOG_HOST', 'VITE_SENTRY_DSN', 'VITE_TELEMETRY_ENV',
   ],
   resolve: {
