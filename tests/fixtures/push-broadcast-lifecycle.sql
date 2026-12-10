@@ -166,4 +166,73 @@ DO $$ BEGIN
   ASSERT (SELECT bool_and(NOT(public.push_delivery_context(id)?'skip')) FROM public.push_outbox
     WHERE type='result_corrected' AND data->>'event_id'='103' AND status='pending');
 END $$;
+
+\ir ../../mobile/supabase/migrations/20261210070433_notify_players_when_match_booking_is_removed.sql
+
+INSERT INTO public.draws(id,event_id,division_id,status)
+VALUES ('90000000-0000-4000-8000-000000000304',103,'90000000-0000-4000-8000-000000000203','draft');
+INSERT INTO public.draw_matches(id,draw_id,entry_one_id,entry_two_id,status,scheduled_start) VALUES
+ ('90000000-0000-4000-8000-000000000503','90000000-0000-4000-8000-000000000303',
+  '90000000-0000-4000-8000-000000000401','90000000-0000-4000-8000-000000000402','scheduled',now()+interval '20 minutes'),
+ ('90000000-0000-4000-8000-000000000504','90000000-0000-4000-8000-000000000304',null,null,'pending',now()+interval '20 minutes');
+INSERT INTO public.tournament_schedules(event_id,published_assignments)
+VALUES (103,jsonb_build_object('90000000-0000-4000-8000-000000000503',
+  jsonb_build_object('scheduled_start',now()+interval '20 minutes','court_name','Court 1')));
+SELECT public.refresh_tournament_notifications();
+CREATE TEMP TABLE booking_reminders AS
+SELECT id FROM public.push_outbox WHERE type='match_reminder' AND data->>'match_id'='90000000-0000-4000-8000-000000000503';
+UPDATE public.draw_matches SET scheduled_start=NULL WHERE id IN (
+  '90000000-0000-4000-8000-000000000503','90000000-0000-4000-8000-000000000504');
+SELECT public.refresh_tournament_notifications();
+DO $$ BEGIN
+  ASSERT (SELECT count(*)=4 FROM booking_reminders);
+  ASSERT (SELECT bool_and(NOT(public.push_delivery_context(id)?'skip')) FROM booking_reminders);
+  ASSERT NOT EXISTS(SELECT 1 FROM public.tournament_notification_jobs WHERE event_id=103 AND type='schedule_changed');
+  ASSERT NOT EXISTS(SELECT 1 FROM public.notification_match_snapshots WHERE match_id='90000000-0000-4000-8000-000000000504');
+END $$;
+
+-- At publication time notify the active draw roster, including its replacement.
+INSERT INTO public.players(id,email,name) VALUES (305,'pair-b3@example.test','Pair B3');
+UPDATE public.event_registrations SET partner_email='pair-b3@example.test' WHERE event_id=103 AND email='pair-b1@example.test';
+UPDATE public.draw_entries SET player_two_id=305 WHERE id='90000000-0000-4000-8000-000000000402';
+UPDATE public.tournament_schedules SET published_assignments='{}' WHERE event_id=103;
+DO $$ BEGIN
+  ASSERT (SELECT bool_and(public.push_delivery_context(id)?'skip') FROM booking_reminders);
+END $$;
+SELECT public.refresh_tournament_notifications();
+DO $$ BEGIN
+  ASSERT (SELECT array_agg(email ORDER BY email)=ARRAY['pair-a1@example.test','pair-a2@example.test','pair-b1@example.test','pair-b3@example.test']
+    AND bool_and(body LIKE '%booking%removed.%new time and court are to be confirmed.%' AND path LIKE '%&match=90000000-0000-4000-8000-000000000503')
+    FROM public.tournament_notification_jobs WHERE event_id=103 AND type='schedule_changed'),
+    'Removing a published booking did not queue the expected alert for its current players';
+  ASSERT (SELECT bool_and(o.obsolete) FROM public.push_outbox o JOIN booking_reminders USING(id));
+END $$;
+UPDATE public.tournament_notification_jobs SET fire_at=now() WHERE event_id=103 AND type='schedule_changed';
+SELECT public.refresh_tournament_notifications();
+SELECT public.refresh_tournament_notifications();
+CREATE TEMP TABLE booking_removed_alerts AS
+SELECT id FROM public.push_outbox WHERE type='schedule_changed' AND data->>'match_id'='90000000-0000-4000-8000-000000000503';
+DO $$ BEGIN
+  ASSERT (SELECT count(*)=4 AND bool_and(NOT(public.push_delivery_context(id)?'skip')) FROM booking_removed_alerts);
+END $$;
+
+UPDATE public.tournament_schedules SET published_assignments=jsonb_build_object('90000000-0000-4000-8000-000000000503',
+  jsonb_build_object('scheduled_start',now()+interval '25 minutes','court_name','Court 2')) WHERE event_id=103;
+DO $$ BEGIN
+  ASSERT (SELECT bool_and(public.push_delivery_context(id)?'skip') FROM booking_removed_alerts);
+END $$;
+SELECT public.refresh_tournament_notifications();
+DO $$ BEGIN
+  ASSERT (SELECT count(*)=4 AND bool_and(body LIKE '%Court 2%') FROM public.tournament_notification_jobs
+    WHERE event_id=103 AND type='schedule_published' AND data->>'match_id'='90000000-0000-4000-8000-000000000503'
+      AND revision=md5(public.notification_match_state('90000000-0000-4000-8000-000000000503')::text));
+  ASSERT (SELECT bool_and(o.obsolete) FROM public.push_outbox o JOIN booking_removed_alerts USING(id));
+END $$;
+UPDATE public.draw_matches SET status='cancelled' WHERE id='90000000-0000-4000-8000-000000000503';
+UPDATE public.tournament_schedules SET published_assignments='{}' WHERE event_id=103;
+SELECT public.refresh_tournament_notifications();
+DO $$ BEGIN
+  ASSERT (SELECT count(*)=4 AND bool_and(body LIKE '%has been cancelled.%') FROM public.tournament_notification_jobs
+    WHERE event_id=103 AND type='schedule_changed' AND data->>'match_id'='90000000-0000-4000-8000-000000000503');
+END $$;
 ROLLBACK;
