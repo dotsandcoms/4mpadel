@@ -52,7 +52,7 @@ const match = (id, event, date = '2025-04-02') => ({
     Score: { Score: [{ Score1: 6, Score2: 3 }], IsSummary: false },
 });
 const identity = { playerId, rankedinId };
-function fixtures({ archive, legacy, reviewed, payload } = {}) {
+function fixtures({ archive, legacy, reviewed, payload, savedEdition } = {}) {
     const calls = [];
     return { calls, client: {
         async rpc(name, args) {
@@ -78,6 +78,7 @@ function fixtures({ archive, legacy, reviewed, payload } = {}) {
             if (name === 'get_public_player_saved_match_history') return { data: legacy && {
                 ...identity, coverage: 'partial', matches: legacy,
             } };
+            if (name === 'get_public_sapa_main_ranking_edition' && savedEdition) return { data: savedEdition };
             return { error: { code: 'PGRST202' } };
         },
         from(table) {
@@ -138,4 +139,19 @@ test('public web and app ranking entry points label saved pages and ignore empty
         }
         verifyOffline();
     }
+});
+
+test('reviewed saved ranking editions take precedence over cache pages for both platforms', async () => {
+    const { client } = fixtures({ savedEdition: {
+        category: 'men', edition: '2025-04-07', verifiedAt: '2025-04-08T00:00:00Z', sourceCount: 1,
+        rows: [{ providerId: rankedinId, participantId: '321', name: 'North', rank: 1, points: 100, change: null }],
+    } });
+    client.from = () => assert.fail('A verified edition must skip the cache');
+    const { api, verifyOffline } = await entryPoints(client);
+    const web = await api.useRankedin().getOrganisationRankings(3, 82, 1000, 15809);
+    const app = await api.fetchRankings(15809, api.categoriesFor(15809)[0]);
+    assert.equal(web[0].EditionDate, '2025-04-07');
+    assert.equal(app[0].edition, web[0].EditionDate);
+    assert.equal(app[0].points, 100);
+    verifyOffline();
 });
