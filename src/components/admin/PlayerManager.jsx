@@ -9,7 +9,7 @@ import { useClubs } from '../../hooks/useClubs';
 import SearchableSelect from '../SearchableSelect';
 import { BirthDateField, PlayerProfileDetailsFields } from '../PlayerProfileDetailsFields';
 import { birthDateError, playtomicDetailsError, getProfileDetails, saveProfileDetails, PROOF_BUCKET, proofFileError } from '../../utils/profileDetails';
-import { adminPlayerForm, adminPlayerPayload, privateProfileForm, privateProfileChanged } from '../../utils/adminPlayerProfile';
+import { ADMIN_PLAYER_TEAMS, adminPlayerForm, adminPlayerPayload, privateProfileForm, privateProfileChanged } from '../../utils/adminPlayerProfile';
 import { COURT_SIDE_OPTIONS, PLAYING_HAND_OPTIONS } from '../../utils/playerPreferences';
 import {
     PieChart,
@@ -1199,9 +1199,7 @@ const PlayerManager = ({ canManageLicenses = false }) => {
                                             onChange={e => setFormData({ ...formData, player_team: e.target.value })}
                                             className="w-full bg-black/50 border border-white/20 rounded-lg px-4 py-2 text-white focus:border-padel-green outline-none">
                                             <option value="">No team</option>
-                                            <option value="nox">NOX</option>
-                                            <option value="varlion">Varlion</option>
-                                            <option value="babolat">Babolat</option>
+                                            {Object.entries(ADMIN_PLAYER_TEAMS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                                         </select>
                                     </div>
                                     <div className="space-y-2">

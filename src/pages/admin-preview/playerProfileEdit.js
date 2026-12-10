@@ -1,3 +1,4 @@
+import { ADMIN_PLAYER_TEAMS } from '../../utils/adminPlayerProfile.js';
 import { MAX_PLAYER_GALLERY_PHOTOS } from '../../utils/playerGallery.js';
 import { verifyPlayerEditAccess } from './playerProfileAccess.js';
 import { resizeProfilePhoto, uploadPreparedPlayerPhoto } from './playerProfilePhoto.js';
@@ -40,7 +41,7 @@ export function createPlayerProfileDraft(player) {
   }
   return {
     ...Object.fromEntries(PROFILE_FIELDS.map(key => [key, player[key] || ''])),
-    name: player.name || '', points: player.points ?? '',
+    name: player.name || '', points: player.points ?? '', player_team: player.player_team || '',
     home_club: player.club_id ? '' : (player.home_club || ''),
     club_id: player.club_id || '', sponsors,
     approved: player.approved !== false,
@@ -63,6 +64,10 @@ export function profilePatch(original, draft, clubs = []) {
       patch[key] = draft[key] || null;
     } else patch[key] = draft[key];
   }
+  if (changed('player_team')) {
+    if (draft.player_team && !Object.hasOwn(ADMIN_PLAYER_TEAMS, draft.player_team)) throw new Error('Choose a listed player team.');
+    patch.player_team = draft.player_team || null;
+  }
   if (changed('club_id') || changed('home_club')) {
     const clubId = draft.club_id ?? initial.club_id;
     const club = clubId && clubId !== 'Other' ? clubs.find(row => String(row.id) === String(clubId)) : null;
@@ -76,7 +81,9 @@ export function profilePatch(original, draft, clubs = []) {
 }
 export async function loadEditablePlayer(client, id, context) {
   await verifyPlayerEditAccess(client, context);
-  const { data, error } = await client.from('players').select(editableSelection).eq('id', id).single();
+  const read = fields => client.from('players').select(fields).eq('id', id).single();
+  const withTeam = await read(`${editableSelection},player_team`);
+  const { data, error } = withTeam.error?.code === '42703' ? await read(editableSelection) : withTeam;
   if (error || !data || String(data.id) !== String(id)) throw new Error('The player profile could not be loaded.');
   return data;
 }
@@ -101,6 +108,10 @@ export async function savePlayerProfile(client, original, draft, clubs = [], con
   const gallery = planPlayerGallery(original.additional_images, galleryChanges);
   const fresh = await loadEditablePlayer(client, original.id, context);
   const keys = Object.keys(patch);
+  const canSaveTeam = Object.hasOwn(original, 'player_team') && Object.hasOwn(fresh, 'player_team');
+  if (keys.includes('player_team') && !canSaveTeam) {
+    throw new Error('Player team editing is not available. Close and reopen the profile.');
+  }
   if (gallery.changed) keys.push('additional_images');
   const coupledFields = [['club_id', 'home_club']];
   const guardKeys = [...new Set([...keys, ...coupledFields.filter(pair => pair.some(key => keys.includes(key))).flat()])];
@@ -143,9 +154,11 @@ export async function savePlayerProfile(client, original, draft, clubs = [], con
     }
     // A missing response can occur after the row already points to a new photo.
     safeToRemove = false;
-    const { data, error } = await query.select(editableSelection).single();
+    const fields = Object.hasOwn(fresh, 'player_team') ? `${editableSelection},player_team` : editableSelection;
+    const { data, error } = await query.select(fields).single();
     safeToRemove = /^(22|23|42)\d{3}$/.test(error?.code || '');
     if (error || !data || String(data.id) !== String(original.id)
+      || (keys.includes('player_team') && data.player_team !== patch.player_team)
       || (gallery.changed && !sameProfileValue('additional_images', data.additional_images, patch.additional_images))) {
       throw new Error('The save could not be confirmed. Close and reopen before trying again.');
     }

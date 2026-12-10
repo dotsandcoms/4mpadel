@@ -5,7 +5,8 @@ import { readAll } from './playersData.js';
 // Current PlayerManager creates a profile row, not an Auth account or invitation.
 export function playerCreationPayload(draft, clubs = []) {
   const payload = profilePatch({}, draft, clubs);
-  return Object.fromEntries(PROFILE_FIELDS.map(key => [key, key in payload ? payload[key] : key === 'points' ? 0 : key === 'sponsors' ? '[]' : key === 'club_id' || ['playing_hand', 'court_side'].includes(key) ? null : key === 'approved' ? true : '']));
+  const fields = Object.hasOwn(payload, 'player_team') ? [...PROFILE_FIELDS, 'player_team'] : PROFILE_FIELDS;
+  return Object.fromEntries(fields.map(key => [key, key in payload ? payload[key] : key === 'points' ? 0 : key === 'sponsors' ? '[]' : key === 'club_id' || ['playing_hand', 'court_side'].includes(key) ? null : key === 'approved' ? true : '']));
 }
 export async function verifyPlayerAccountAccess(client, { userId, scopeId, isCurrent = () => true }) {
   const current = () => { if (!isCurrent()) throw new Error('The account context changed. Reopen this action.'); };
@@ -29,7 +30,7 @@ export async function createPlayerAccountProfile(client, draft, clubs, context) 
   const payload = playerCreationPayload(draft, clubs);
   await verifyPlayerAccountAccess(client, context);
   if (!context.isCurrent()) throw new Error('The account context changed. Reopen this action.');
-  const { data, error } = await client.from('players').insert([payload]).select(['id', ...PROFILE_FIELDS].join(',')).single();
+  const { data, error } = await client.from('players').insert([payload]).select(['id', ...Object.keys(payload)].join(',')).single();
   if (error || !/^[1-9]\d*$/.test(String(data?.id)) || !Number.isSafeInteger(Number(data.id)) || Object.entries(payload).some(([key, value]) => data[key] !== value)) throw new Error('Creation could not be confirmed. Close and refresh the directory before trying again to avoid a duplicate.');
   return data;
 }

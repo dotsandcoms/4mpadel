@@ -1,6 +1,7 @@
 import SearchableDropdown from "../../components/SearchableDropdown";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ADMIN_PLAYER_TEAMS } from '../../utils/adminPlayerProfile.js';
 import { MAX_PLAYER_GALLERY_PHOTOS } from '../../utils/playerGallery.js';
 import { Dialog } from './PlayersWorkspace';
 import { galleryImageUrl } from './galleryData.js';
@@ -18,8 +19,8 @@ import { createPlayerAccountProfile, playerCreationPayload, verifyPlayerAccountA
 const BRANDS = ['Adidas', 'Babolat', 'Bull Padel', 'Nox', 'Varlion', 'Oxdog', 'Wilson', 'Head', 'Siux'];
 const REGIONS = ['Eastern Cape', 'Free State', 'Gauteng', 'KwaZulu-Natal', 'Limpopo', 'Mpumalanga', 'Northern Cape', 'North West', 'Western Cape'];
 const CATEGORIES = { "Men's": ["Men's Open (Pro/Elite)", "Men's Advanced", "Men's Intermediate", "Men's 35+", "Men's Juniors"], Ladies: ['Ladies Open (Pro/Elite)', 'Ladies Advanced', 'Ladies Intermediate', 'Ladies 35+', 'Ladies Juniors'] };
-const labels = { playing_hand: 'Playing hand', court_side: 'Court side', name: 'Full name', email: 'Email', contact_number: 'Contact number', instagram_link: 'Instagram', nationality: 'Nationality', racket_brand: 'Racket brand', bio: 'Biography', rank_label: 'Rank label', points: 'Points', win_rate: 'Win rate', age_group: 'Age group', category: 'Category', region: 'Region', level: 'Level', home_club: 'Home club', club_id: 'Club link', gender: 'Gender', sponsors: 'Sponsors', image_url: 'Player photo', approved: 'Approved', license_type: 'Licence status', paid_registration: 'Paid registration' };
-const display = value => typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value ?? '') || 'Not set';
+const labels = { player_team: 'Player team', playing_hand: 'Playing hand', court_side: 'Court side', name: 'Full name', email: 'Email', contact_number: 'Contact number', instagram_link: 'Instagram', nationality: 'Nationality', racket_brand: 'Racket brand', bio: 'Biography', rank_label: 'Rank label', points: 'Points', win_rate: 'Win rate', age_group: 'Age group', category: 'Category', region: 'Region', level: 'Level', home_club: 'Home club', club_id: 'Club link', gender: 'Gender', sponsors: 'Sponsors', image_url: 'Player photo', approved: 'Approved', license_type: 'Licence status', paid_registration: 'Paid registration' };
+const display = (value, key) => key === 'player_team' ? (ADMIN_PLAYER_TEAMS[value] || 'No team') : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value ?? '') || 'Not set';
 
 function GalleryPreview({ url, position }) {
   const safeUrl = galleryImageUrl(url);
@@ -41,7 +42,7 @@ function PlayerGalleryReview({ photos, removed, files }) {
   </section>;
 }
 
-export default function PlayerProfileEditDialog({ player, client, onClose, onSaved, creating = false, userId, scopeId, canManageLicences, canManageIdentity = false }) {
+export default function PlayerProfileEditDialog({ player, client, onClose, onSaved, creating = false, userId, scopeId, canManageLicences, canManageIdentity = false, playerTeamsAvailable = false }) {
   const [original, setOriginal] = useState(null), [draft, setDraft] = useState(null), [error, setError] = useState(''), [review, setReview] = useState(false), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false);
   const [clubs, setClubs] = useState([]), [clubError, setClubError] = useState(''), [uploading, setUploading] = useState(false), [photoNotice, setPhotoNotice] = useState('');
   const [removedGallery, setRemovedGallery] = useState([]);
@@ -156,7 +157,7 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
     {creating && <p className="pp-notice">Creates a player profile only. No sign-in account, invitation or licence is created. Upload photos after saving the profile.</p>}
     {error && <p className="pp-notice" role="alert">{error}</p>}
     {!draft && !error && <RecordLoading label="Loading editable profile…"/>}
-    {draft && (review ? <><h3>Review changes</h3><dl className="pp-facts">{Object.entries(patch).filter(([key, value]) => !creating || ['points', 'approved'].includes(key) || (value !== '' && value != null && value !== '[]')).map(([key, value]) => <div key={key}><dt>{labels[key]}</dt><dd>{key === 'image_url' ? value ? <img src={value} width="96" height="96" alt="New player photo"/> : 'Remove player photo' : creating ? display(value) : <>{display(original[key])} → {display(value)}</>}</dd></div>)}</dl>
+    {draft && (review ? <><h3>Review changes</h3><dl className="pp-facts">{Object.entries(patch).filter(([key, value]) => !creating || ['points', 'approved'].includes(key) || (value !== '' && value != null && value !== '[]')).map(([key, value]) => <div key={key}><dt>{labels[key]}</dt><dd>{key === 'image_url' ? value ? <img src={value} width="96" height="96" alt="New player photo"/> : 'Remove player photo' : creating ? display(value, key) : <>{display(original[key], key)} → {display(value, key)}</>}</dd></div>)}</dl>
       {(removedGallery.length > 0 || galleryFiles.length > 0) && <PlayerGalleryReview photos={gallery} removed={removedGallery} files={galleryFiles} />}
       {!creating && 'email' in patch && <p className="pp-notice">This changes the player record email only, as in the existing admin. It does not migrate their sign-in account or email-linked registrations.</p>}
       <p>Confirm saves only the changes shown above.</p></> : <fieldset disabled={busy || uploading}>
@@ -170,6 +171,12 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
       <section><h3>Playing profile</h3><div className="pp-form-grid">
         <label>Category<SearchableDropdown name="category" value={draft.category || ''} onChange={e => change('category', e.target.value)}><option value="">Select Category</option>{draft.category && !Object.values(CATEGORIES).flat().includes(draft.category) && <option>{draft.category}</option>}{Object.entries(CATEGORIES).map(([group, values]) => <optgroup label={group} key={group}>{values.map(value => <option key={value}>{value}</option>)}</optgroup>)}</SearchableDropdown></label>
         {select('region', REGIONS, 'Select Region')}{input('level')}
+        {(creating ? playerTeamsAvailable : Object.hasOwn(original, 'player_team')) && (
+          <label>Player team<SearchableDropdown name="player_team" value={draft.player_team} onChange={event => change('player_team', event.target.value)}>
+            <option value="">No team</option>
+            {Object.entries(ADMIN_PLAYER_TEAMS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </SearchableDropdown></label>
+        )}
         <label>Playing hand<SearchableDropdown value={draft.playing_hand || ''} onChange={e => change('playing_hand', e.target.value)}><option value="">Not set</option><option value="right">Right-handed</option><option value="left">Left-handed</option></SearchableDropdown></label>
         <label>Court side<SearchableDropdown value={draft.court_side || ''} onChange={e => change('court_side', e.target.value)}><option value="">Not set</option><option value="left">Left</option><option value="right">Right</option><option value="either">Either</option></SearchableDropdown></label>
         <div><label>Racket brand<SearchableDropdown name="racket_brand" value={BRANDS.includes(draft.racket_brand) ? draft.racket_brand : draft.racket_brand ? 'Other' : ''} onChange={e => change('racket_brand', e.target.value)}><option value="">Select Brand</option>{[...BRANDS, 'Other'].map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label>{draft.racket_brand && !BRANDS.includes(draft.racket_brand) && <label>Specify brand<input required name="custom_racket_brand" value={draft.racket_brand === 'Other' ? '' : draft.racket_brand} onChange={e => change('racket_brand', e.target.value || 'Other')}/></label>}</div>

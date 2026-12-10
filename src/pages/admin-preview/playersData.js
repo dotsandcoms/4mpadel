@@ -66,13 +66,20 @@ export function distribution(rows, field) {
 }
 
 export async function loadDirectory(client, signal) {
-  const [players, clubResult] = await Promise.all([
-    readAll(() => client.from('players').select(`${PLAYER_FIELDS},temporary_licenses(id,event_id,event_name,event_date,created_at,revoked_at)`).order('id'), signal),
+  const fields = `${PLAYER_FIELDS},temporary_licenses(id,event_id,event_name,event_date,created_at,revoked_at)`;
+  const readPlayers = selection => readAll(() => client.from('players').select(selection).order('id'), signal);
+  const directory = readPlayers(`${fields},player_team`).then(rows => ({ rows, playerTeamsAvailable: true }), async error => {
+    if (error.code !== '42703') throw error;
+    return { rows: await readPlayers(fields), playerTeamsAvailable: false };
+  });
+  const [{ rows: players, playerTeamsAvailable }, clubResult] = await Promise.all([
+    directory,
     readAll(() => client.from('clubs').select('id,name').order('id'), signal).then(data => ({ data }), error => ({ error })),
   ]);
   const clubNames = new Map((clubResult.data || []).map(club => [String(club.id), club.name]));
   return {
     players: players.map(p => ({ ...activeTemporaryLicenses(p), home_club: p.home_club || clubNames.get(String(p.club_id)) || null })),
+    playerTeamsAvailable,
     warnings: clubResult.error ? ['Club names could not be read.'] : [],
   };
 }
