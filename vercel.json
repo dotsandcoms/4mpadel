@@ -36,6 +36,13 @@
       "headers": [{ "key": "Content-Type", "value": "application/json" }]
     },
     {
+      "source": "/americano/:id",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
+    {
       "source": "/assets/(.*)",
       "headers": [
         {
@@ -140,7 +147,7 @@
       "destination": "/index.html"
     },
     {
-      "source": "/:section(calendar|organisations|federations|clubs|groups|blog|gallery|results|draws|draws-preview|native-draws)/:id",
+      "source": "/:section(calendar|americano|organisations|federations|clubs|groups|blog|gallery|results|draws|draws-preview|native-draws)/:id",
       "destination": "/index.html"
     },
     {
