@@ -556,6 +556,7 @@ function homeHarness() {
   const payments = deferred(), cache = createHomeFeedCache();
   const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
   const react = {
+    useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot(); },
     useState(initial) { const i = cursor++; if (!(i in slots)) slots[i] = { value: typeof initial === 'function' ? initial() : initial }; return [slots[i].value, value => { slots[i].value = typeof value === 'function' ? value(slots[i].value) : value; }]; },
     useRef(initial) { const i = cursor++; if (!(i in slots)) slots[i] = { current: initial }; return slots[i]; },
     useCallback(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) slots[i] = { fn, deps }; return slots[i].fn; },
@@ -566,6 +567,7 @@ function homeHarness() {
   const modules = {
     react,
     '@/lib/home-feed-cache': { homeFeedCache: cache },
+    '@/lib/event-publication': { eventPromotionCutoff: () => '2026-12-05' },
     '@/lib/home-feed': { homeTourEvents },
     '@/lib/home-tour-presentation': { fetchHomeTourPresentation: response('tour-presentation', {}) },
     '@/lib/supabase': { supabase: { auth: {

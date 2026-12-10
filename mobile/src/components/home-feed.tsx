@@ -8,7 +8,7 @@ import { EventArtwork } from './event-artwork';
 import { EventNotificationBell } from './events/follow-tournament';
 import { SwipeCards } from './swipe-cards';
 import { SpotlightCountdown } from './spotlight-countdown';
-import { eventDayParts, eventLocation, firstNameOf, formatEventRange, greetingForNow, resolveFeaturedCta, resolveScheduleEntryCta, type CalendarEvent, type HomePlayer } from '@/lib/home';
+import { eventCardTags, eventDayParts, eventLocation, firstNameOf, formatEventRange, greetingForNow, resolveFeaturedCta, resolveScheduleEntryCta, type CalendarEvent, type HomePlayer } from '@/lib/home';
 import { type FeedPlayer } from '@/lib/following-feed';
 import type { HomeWeather } from '@/lib/home-weather';
 import { isProFinal, proDate, proRound, type ProMatch, type ProTournament } from '@/lib/pro-padel';
@@ -114,22 +114,28 @@ function ScoreTeam({ players, scores, winner, final = false, overlap = false }: 
 }
 
 export function SpotlightRail({ events, onOpen, onAction }: { events: CalendarEvent[]; onOpen: (event: CalendarEvent) => void; onAction: (event: CalendarEvent) => void }) {
-  return <SwipeCards items={events} itemKey={event => String(event.id)} renderCard={event => <View style={[s.spotlight, { padding: 12 }]}>
-    <View style={[s.tagRow, { gap: 6 }]}><SourceTag label="4M" />{event.sapa_status && <Text style={s.meta}>{event.sapa_status} · SAPA</Text>}<View style={s.spotlightBadge}><SymbolView name={{ ios: 'star.fill', android: 'star', web: 'star' }} size={12} tintColor="#775316" /><Text style={{ fontSize: 11, fontWeight: '600', color: '#775316' }}>Spotlight</Text></View><EventNotificationBell eventId={event.id} eventName={event.event_name || 'Tournament'} /></View>
-    <Pressable accessibilityRole="button" accessibilityLabel={`View ${event.event_name}`} onPress={() => onOpen(event)} style={[s.spotlightBody, { paddingTop: 4, paddingBottom: 12, gap: 12 }]}>
-      <EventArtwork uri={artwork(event)} event={event} style={{ width: 64, height: 96, borderRadius: 8 }} />
-      <View style={{ flex: 1, gap: 4 }}>
-        <Text numberOfLines={2} style={s.spotlightName}>{event.event_name}</Text>
-        <Text style={[s.date, { fontSize: 12, lineHeight: 16 }]}>{formatEventRange(event.start_date, event.end_date)}</Text>
-        <Text numberOfLines={1} style={s.meta}>{eventLocation(event) || 'Venue to be confirmed'}</Text>
-        <Text style={s.small}>{event.registered_players == null ? 'Entries in event details' : `${event.registered_players} players entered`}</Text>
+  return <SwipeCards items={events} itemKey={event => String(event.id)} renderCard={event => {
+    const tags = eventCardTags(event);
+    return <View style={[s.spotlight, { padding: 12 }]}>
+      <View style={[s.tagRow, { gap: 6 }]}><SourceTag label="4M" />{event.sapa_status && <Text style={s.meta}>{event.sapa_status} · SAPA</Text>}<View style={s.spotlightBadge}><SymbolView name={{ ios: 'star.fill', android: 'star', web: 'star' }} size={12} tintColor="#775316" /><Text style={{ fontSize: 11, fontWeight: '600', color: '#775316' }}>Spotlight</Text></View><EventNotificationBell eventId={event.id} eventName={event.event_name || 'Tournament'} /></View>
+      <Pressable accessibilityRole="button" accessibilityLabel={[`View ${event.event_name}`, ...tags].join(', ')} onPress={() => onOpen(event)} style={[s.spotlightBody, { paddingTop: 4, paddingBottom: 12, gap: 12 }]}>
+        <EventArtwork uri={artwork(event)} event={event} style={{ width: 64, height: 96, borderRadius: 8 }} />
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text numberOfLines={2} style={s.spotlightName}>{event.event_name}</Text>
+          <View style={s.spotlightDateRow}>
+            <Text style={[s.date, { fontSize: 12, lineHeight: 16 }]}>{formatEventRange(event.start_date, event.end_date)}</Text>
+            {tags.map(tag => <Text key={tag} style={s.spotlightTag}>{tag}</Text>)}
+          </View>
+          <Text numberOfLines={1} style={s.meta}>{eventLocation(event) || 'Venue to be confirmed'}</Text>
+          <Text style={s.small}>{event.registered_players == null ? 'Entries in event details' : `${event.registered_players} players entered`}</Text>
+        </View>
+      </Pressable>
+      <View style={[s.spotlightFooter, { paddingTop: 8, paddingBottom: 0, flexWrap: 'wrap' }]}>
+        <SpotlightCountdown event={event} compact />
+        <HomeAction kind="primary" compact label={resolveFeaturedCta(event).label} onPress={() => onAction(event)} />
       </View>
-    </Pressable>
-    <View style={[s.spotlightFooter, { paddingTop: 8, paddingBottom: 0, flexWrap: 'wrap' }]}>
-      <SpotlightCountdown event={event} compact />
-      <HomeAction kind="primary" compact label={resolveFeaturedCta(event).label} onPress={() => onAction(event)} />
-    </View>
-  </View>} />;
+    </View>;
+  }} />;
 }
 
 export function LocalNowRail({ events, onOpen }: { events: CalendarEvent[]; onOpen: (event: CalendarEvent) => void }) {
@@ -311,6 +317,9 @@ const s = StyleSheet.create({
   eventTitle: { fontSize: 18, lineHeight: 23, color: b.premium, fontWeight: '600', letterSpacing: -.3 },
   spotlightName: { fontSize: 16, lineHeight: 21, color: b.premium, fontWeight: '600', letterSpacing: -.2 },
   date: { color: b.accent, fontSize: 13, lineHeight: 18, fontWeight: '500' },
+  spotlightDateRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  spotlightTag: { color: b.accent, backgroundColor: b.surface, borderRadius: 5, paddingHorizontal: 6,
+    paddingVertical: 2, fontSize: 11, fontWeight: '700' },
   spotlightFooter: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: b.edge, paddingTop: 4, paddingBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   nowCard: { flexDirection: 'row', gap: 12, padding: 16, borderRadius: 12, backgroundColor: '#08251D', overflow: 'hidden', borderLeftWidth: 3, borderLeftColor: '#D12F3B' },
   rowTitle: { fontSize: 14, lineHeight: 19, fontWeight: '600', color: b.premium },

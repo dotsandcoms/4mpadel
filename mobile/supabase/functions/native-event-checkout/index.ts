@@ -8,7 +8,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 const money = (value: unknown) => Math.round(Number(value || 0) * 100) / 100;
 const norm = (value: unknown) => String(value || '').trim().toLowerCase();
 const fail = (message: string) => { throw new Error(message); };
-const checked = async (query: any) => { const { data, error } = await query; if (error) throw error; return data; };
+const checked = async (query: any) => { const { data, error } = await query; if (error) throw new Error(error.message); return data; };
 const feeFor = (event: any, division: any) => event.early_bird_ends_at && new Date(event.early_bird_ends_at).getTime() > Date.now()
   && event.early_bird_fee != null && event.early_bird_fee !== '' && Number(event.early_bird_fee) >= 0
   ? Number(event.early_bird_fee) : Number(division.entry_fee ?? event.entry_fee ?? 0);
