@@ -4,11 +4,11 @@ import { BrowserRouter, useLocation } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { supabase } from './supabaseClient';
 import NativeTournamentDraw from './pages/NativeTournamentDraw';
-import { isExactPublicRehearsalEvent, paidRehearsalPaths, publicRehearsalEventFields } from './utils/publicRehearsalEvent.js';
+import { isExactPublicRehearsalEvent, publicRehearsalPaths, publicRehearsalEventFields } from './utils/publicRehearsalEvent.js';
 import './tournament-rehearsal.css';
 
 const fixture = typeof __TOURNAMENT_REHEARSAL__ === 'undefined' ? null : __TOURNAMENT_REHEARSAL__;
-const fixturePaths = fixture ? paidRehearsalPaths(fixture) : [];
+const fixturePaths = fixture ? publicRehearsalPaths(fixture) : [];
 
 function RehearsalStatus({ loading = false }) {
     return <main className="pt-page"><div className="pt-shell">
@@ -23,7 +23,7 @@ function PublicRehearsalDraw() {
         const controller = new AbortController();
         async function load() {
             try {
-                const { data, error } = await supabase.from('calendar').select(publicRehearsalEventFields)
+                const { data, error } = await supabase.from('calendar').select(publicRehearsalEventFields(fixture))
                     .eq('id', fixture.eventId).eq('slug', fixture.slug).abortSignal(controller.signal).maybeSingle();
                 if (!controller.signal.aborted) setRecord({ event: !error && isExactPublicRehearsalEvent(data, fixture) ? data : null });
             } catch {
@@ -33,7 +33,7 @@ function PublicRehearsalDraw() {
         load();
         return () => controller.abort();
     }, []);
-    return record.event ? <NativeTournamentDraw event={{ ...record.event, venue_name: record.event.venue }} rehearsal />
+    return record.event ? <NativeTournamentDraw event={{ ...record.event, venue_name: record.event.venue }} rehearsal refreshInterval={fixture.kind === 'organiser-review' ? 15000 : 0} />
         : <RehearsalStatus loading={record.loading} />;
 }
 

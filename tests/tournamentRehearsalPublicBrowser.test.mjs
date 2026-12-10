@@ -122,6 +122,10 @@ async function withInterceptedPage(browser, origin, scenario, assertions) {
                 user: { id: 'fixture-admin-session' },
             }));
         }, project);
+        if (scenario.fastRefresh) await page.evaluateOnNewDocument(() => {
+            const setInterval = window.setInterval.bind(window);
+            window.setInterval = (callback, delay, ...args) => setInterval(callback, delay === 15000 ? 400 : delay, ...args);
+        });
         await page.setRequestInterception(true);
         page.on('request', async request => {
             const url = new URL(request.url());
@@ -354,4 +358,48 @@ test('the public build only accepts the isolated project and a valid fictional i
     await assert.rejects(buildPublicTournamentRehearsal([run, start, String(eventId), '--project', project], {
         ...env, VITE_SUPABASE_URL: 'https://uzglrpbixubfijvjbtgz.supabase.co',
     }), /exactly match/);
+});
+
+
+test('the organiser spectator link follows saved scores and only reads the fictional Staging event', { timeout: 120000 }, async t => {
+    const temporary = await mkdtemp(join(tmpdir(), 'fourm-organiser-spectator-'));
+    t.after(() => rm(temporary, { recursive: true, force: true }));
+    const built = await buildPublicTournamentRehearsal(['--organiser-review', '--project', project], {
+        VITE_SUPABASE_URL: backend, VITE_SUPABASE_ANON_KEY: anonKey,
+    }, { outputDir: join(temporary, 'dist') });
+    const fixtureSlug = 'free-rehearsal-organiser-review-2026-12-11';
+    const fixturePath = `/native-draws/${fixtureSlug}`;
+    assert.equal(built.path, fixturePath);
+    const server = await serveCompiledPage(built.directory);
+    t.after(() => server.close());
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-background-networking',
+        '--disable-component-update', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+    t.after(() => browser.close());
+    const event = {
+        id: 900120911, slug: fixtureSlug, event_name: 'Fictional Organiser Review Open', venue: 'Fictional Review Courts',
+        start_date: '2026-12-09', end_date: '2026-12-09', sapa_status: 'Gold', is_manual: true, is_visible: true,
+        event_status: 'active', cancelled_at: null, rankedin_id: null, rankedin_url: null,
+    };
+    const finishedMatch = tableRows.draw_matches[0];
+    const tables = { ...tableRows, draw_matches: [{ ...finishedMatch, status: 'scheduled', result_type: null,
+        winner_entry_id: null, loser_entry_id: null, result_summary: null }], draw_match_sets: [] };
+    await withInterceptedPage(browser, server.origin, {
+        path: `${fixturePath}?tab=order-of-play`, fastRefresh: true, calendar: [event], tables,
+    }, async (page, calls) => {
+        await containsText(page, '#tournament-panel-order-of-play', 'Fictional Court 3');
+        assert.deepEqual(await page.$$eval('.pt-score-numbers strong', scores => scores.map(score => score.textContent)), ['–', '–']);
+        Object.assign(tables, { draw_matches: tableRows.draw_matches, draw_match_sets: tableRows.draw_match_sets });
+        await page.waitForFunction(() => [...document.querySelectorAll('.pt-score-numbers strong')]
+            .map(score => score.textContent).join(',') === '2,0', { timeout: 8000 });
+        await page.click('#tournament-tab-draws');
+        await containsText(page, '#tournament-panel-draws', 'Avery Fixture');
+        assert.equal(calls[0].query.get('id'), 'eq.900120911');
+        assert.equal(calls[0].query.get('slug'), `eq.${fixtureSlug}`);
+        assert.doesNotMatch(calls[0].query.get('select'), /payment|registration/);
+        assert.ok(calls.filter(call => call.resource === 'draw_matches').length > 1);
+    });
+    await withInterceptedPage(browser, server.origin, { path: fixturePath, calendar: [{ ...event, is_visible: false }] }, async (page, calls) => {
+        await containsText(page, 'body', 'Tournament rehearsal unavailable');
+        assert.deepEqual(calls.map(call => call.resource), ['calendar']);
+    });
 });

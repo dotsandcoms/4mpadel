@@ -3,26 +3,26 @@ import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { build } from 'vite';
-import { paidRehearsalIdentity, paidRehearsalPaths } from '../src/utils/publicRehearsalEvent.js';
+import { organiserReviewIdentity, paidRehearsalIdentity, publicRehearsalPaths } from '../src/utils/publicRehearsalEvent.js';
 import { adminReviewTarget, rehearsalHostingConfig, verifyReviewArtifacts } from './build-admin-review.mjs';
 import { stagingProject } from '../src/utils/adminRehearsalTarget.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const entry = 'tournament-rehearsal.html';
-const usage = 'Usage: npm run build:paid-rehearsal-public -- RUN YYYY-MM-DD EVENT_ID --project cefmzkwabdqqoagxhekc';
+const usage = `Usage: npm run build:paid-rehearsal-public -- RUN YYYY-MM-DD EVENT_ID --project ${stagingProject}\n       npm run build:paid-rehearsal-public -- --organiser-review --project ${stagingProject}`;
 
 export async function buildPublicTournamentRehearsal(args, env, { outputDir } = {}) {
-    const [run, startDate, eventId, flag, project] = args;
-    if (args.length !== 5 || flag !== '--project' || project !== stagingProject) throw new Error(usage);
-    const fixture = paidRehearsalIdentity(run, startDate, eventId);
+    if (args.at(-2) !== '--project' || args.at(-1) !== stagingProject) throw new Error(usage);
+    const fixture = args.length === 3 && args[0] === '--organiser-review' ? organiserReviewIdentity
+        : args.length === 5 ? paidRehearsalIdentity(...args.slice(0, 3)) : null;
     if (!fixture) throw new Error(usage);
-    const target = adminReviewTarget(['--rehearsal', project], {
+    const target = adminReviewTarget(['--rehearsal', stagingProject], {
         VITE_SUPABASE_URL: env.VITE_SUPABASE_URL,
         VITE_SUPABASE_ANON_KEY: env.VITE_SUPABASE_ANON_KEY,
     });
-    const routes = paidRehearsalPaths(fixture);
+    const routes = publicRehearsalPaths(fixture);
     await mkdir(outputDir ? resolve(outputDir) : resolve(root, '.tmp'), { recursive: true });
-    const directory = outputDir ? resolve(outputDir) : await mkdtemp(resolve(root, '.tmp/paid-tournament-public-'));
+    const directory = outputDir ? resolve(outputDir) : await mkdtemp(resolve(root, '.tmp/tournament-public-'));
     if ((await readdir(directory)).length) throw new Error('Use an empty directory for the public rehearsal build.');
 
     const clientPath = resolve(root, 'src/lib/tournamentRehearsalSupabase.js');

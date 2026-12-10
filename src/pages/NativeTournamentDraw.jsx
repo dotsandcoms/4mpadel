@@ -28,7 +28,7 @@ async function publicRows(table, column, ids, fields = '*') {
     }
 }
 
-export default function NativeTournamentDraw({ event, preview = false, rehearsal = false, allowRankedin = true }) {
+export default function NativeTournamentDraw({ event, preview = false, rehearsal = false, allowRankedin = true, refreshInterval = 0 }) {
     const [searchParams, setSearchParams] = useSearchParams();
     const [draws, setDraws] = useState([]);
     const [data, setData] = useState(emptyData);
@@ -143,8 +143,12 @@ export default function NativeTournamentDraw({ event, preview = false, rehearsal
             if (document.visibilityState === 'visible') setRefreshTick(tick => tick + 1);
         };
         document.addEventListener('visibilitychange', onVisible);
-        return () => document.removeEventListener('visibilitychange', onVisible);
-    }, []);
+        const timer = refreshInterval ? window.setInterval(onVisible, refreshInterval) : null;
+        return () => {
+            document.removeEventListener('visibilitychange', onVisible);
+            if (timer !== null) window.clearInterval(timer);
+        };
+    }, [refreshInterval]);
 
     const entryById = useMemo(() => new Map([...data.entries, ...rotations.entries].map(entry => [entry.id, entry])), [data.entries, rotations.entries]);
     const drawById = useMemo(() => new Map(draws.map(draw => [draw.id, draw])), [draws]);
