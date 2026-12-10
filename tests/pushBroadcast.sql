@@ -44,6 +44,13 @@ COMMIT;
 \ir ../mobile/supabase/migrations/20261110091239_push_broadcast_home_and_paginated_history.sql
 \ir ../supabase/migrations/20261120065830_align_admin_push_broadcast_authority.sql
 \ir ../mobile/supabase/migrations/20261201140301_align_push_delivery_recipient_matching.sql
+ALTER TABLE public.calendar ADD COLUMN is_manual boolean, ADD COLUMN is_league boolean,
+  ADD COLUMN is_quick_event boolean, ADD COLUMN is_weekly boolean, ADD COLUMN end_date date,
+  ADD COLUMN organisation_id uuid, ADD COLUMN registration_access text;
+ALTER TABLE public.players ADD COLUMN approved boolean DEFAULT true, ADD COLUMN account_type text DEFAULT 'player';
+CREATE VIEW public.players_public AS SELECT id,name,approved,account_type FROM public.players WHERE approved;
+\ir ../supabase/migrations/20261201160000_native_team_league.sql
+\ir ../supabase/migrations/20261201160517_include_native_team_league_push_audience.sql
 
 BEGIN;
 CREATE FUNCTION pg_temp.expect(condition boolean, message text) RETURNS void LANGUAGE plpgsql AS $$
@@ -213,5 +220,57 @@ SELECT pg_temp.expect(
   (SELECT count(*)=2 FROM public.claim_push_deliveries()),
   'the existing unscoped claim still delivers other available jobs'
 );
+INSERT INTO public.calendar(id,event_name,is_visible,sanction_status,is_manual,is_league,registration_access) VALUES
+  (104,'Native league',true,'approved',true,true,'public'),
+  (105,'Restricted league',true,'approved',true,true,'code'),
+  (106,'Unpublished league',true,'approved',true,true,'public'),
+  (107,'Completed league',true,'approved',true,true,'public'),
+  (108,'Hidden league',false,'approved',true,true,'public'),
+  (109,'Unapproved league',true,'pending',true,true,'public');
+INSERT INTO public.players(id,name,email,approved,account_type)
+VALUES (199,'Fictional non-player account','league-staff@example.test',true,'staff');
+INSERT INTO private.native_team_leagues(event_id,revision,state,teams) VALUES
+  (104,12,'published','[{"players":[{"id":"1"},{"id":"2"},{"id":"3"},{"id":"6"},{"id":"7"},{"id":"199"}]}]'),
+  (105,12,'published','[{"players":[{"id":"4"}]}]'),
+  (106,3,'draft','[{"players":[{"id":"4"}]}]'),
+  (107,18,'completed','[{"players":[{"id":"2"}]}]'),
+  (108,12,'published','[{"players":[{"id":"4"}]}]'),
+  (109,12,'published','[{"players":[{"id":"4"}]}]');
+UPDATE public.players SET approved=false WHERE id=7;
+SELECT pg_temp.expect(
+  has_function_privilege('anon','public.get_public_native_team_league(bigint)','EXECUTE')
+  AND NOT has_function_privilege('anon','public.get_native_team_league(bigint)','EXECUTE')
+  AND NOT has_table_privilege('anon','private.native_team_leagues','SELECT')
+  AND NOT has_table_privilege('authenticated','private.native_team_leagues','SELECT')
+  AND NOT has_function_privilege('service_role','private.push_broadcast_audience(bigint[],bigint[],text,text,text[])','EXECUTE'),
+  'only the published native league reader opens to the public, with private rosters and audience resolution restricted'
+);
+DO $$ DECLARE
+  league_ids constant bigint[] := ARRAY[104,105,106,107,108,109];
+  campaign constant uuid := '10000000-0000-0000-0000-000000000002';
+  audience jsonb;
+  result jsonb;
+BEGIN
+  audience := public.preview_push_broadcast(p_event_ids=>league_ids,p_player_ids=>ARRAY[2]::bigint[]);
+  PERFORM pg_temp.expect((audience->>'total')::int=4 AND (audience->>'ready')::int=2
+    AND (audience->>'disabled')::int=1 AND (audience->>'no_device')::int=1,
+    'only approved roster members of published native leagues are included, once each');
+  PERFORM pg_temp.expect(NOT (audience->'recipients') @> '[{"email":"dana@example.test"}]'
+    AND NOT (audience->'recipients') @> '[{"email":"withdrawn@example.test"}]'
+    AND NOT (audience->'recipients') @> '[{"email":"league-staff@example.test"}]',
+    'hidden, restricted or unapproved leagues, draft rosters and ineligible accounts stay out');
+  PERFORM pg_temp.expect((public.preview_push_broadcast(p_event_ids=>league_ids,p_payment=>'paid')->>'total')::int=0
+    AND (public.preview_push_broadcast(p_event_ids=>league_ids,p_partner=>'has_partner')->>'total')::int=0,
+    'registration-only filters keep league rosters out');
+  UPDATE public.calendar SET is_visible=false WHERE id=104;
+  PERFORM pg_temp.rejects(
+    'SELECT public.send_push_broadcast('''||campaign||''',''League'',''Fixture reminder'',''/calendar'','''
+      ||(audience->>'fingerprint')||''',ARRAY[104,105,106,107,108,109]::bigint[],ARRAY[2]::bigint[])','Audience changed'
+  );
+  UPDATE public.calendar SET is_visible=true WHERE id=104;
+  result := public.send_push_broadcast(campaign,'League','Fixture reminder','/calendar',audience->>'fingerprint',league_ids,ARRAY[2]::bigint[]);
+  PERFORM pg_temp.expect((result->>'queued')::int=2
+    AND (SELECT count(*)=4 FROM public.push_outbox WHERE title='League'), 'league broadcast queues ready devices and writes all four inbox entries');
+END $$;
 SELECT 'Push broadcast integration checks passed' AS result;
 ROLLBACK;
