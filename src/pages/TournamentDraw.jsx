@@ -7,7 +7,8 @@ import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
 import { useRankedin } from '../hooks/useRankedin';
 import KnockoutBracket from '../components/KnockoutBracket';
-import { getDefaultEventBackground, getEventImage } from '../utils/imageUtils';
+import { getDefaultEventBackground } from '../utils/imageUtils';
+import { getPublicEventImage } from '../utils/publicEventImage.js';
 import NativeTournamentDraw from './NativeTournamentDraw';
 import { requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { loadPublicDrawSection, loadPublicDrawSource, nativeCompetitionPath, rankedInPublicEventsEnabled, unarchivedEventMessage } from '../utils/publicEventArchive.js';
@@ -283,7 +284,7 @@ function TournamentDrawPage({ idOrSlug, pathname, search }) {
                 {/* Hero */}
                 <div className="relative h-[20vh] md:h-[30vh] min-h-[250px] w-full overflow-hidden bg-slate-900 flex items-center justify-center">
                     {!lookupLoading && <img
-                        src={archive ? getDefaultEventBackground(dbEvent) : dbEvent ? getEventImage(dbEvent) : `https://rankedin-prod-cdn-adavg8d3dwfegkbd.z01.azurefd.net/images/upload/tournament/${resolvedId}.png`}
+                        src={archive ? getDefaultEventBackground(dbEvent) : dbEvent ? getPublicEventImage(dbEvent) : `https://rankedin-prod-cdn-adavg8d3dwfegkbd.z01.azurefd.net/images/upload/tournament/${resolvedId}.png`}
                         alt="Tournament Hero"
                         className="absolute inset-0 w-full h-full object-cover opacity-60 contrast-125 saturate-50"
                         onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1554068865-c7211fa4d4ab?q=80&w=1470&auto=format&fit=crop'; }}

@@ -1,18 +1,3 @@
-export const rankedInPublicEventsEnabled = import.meta.env?.VITE_PUBLIC_RANKEDIN_EVENTS !== 'false';
-
-export function isRankedinHostedImage(image) {
-    try {
-        const host = new URL(image, 'https://4mpadel.co.za').hostname.replace(/\.+$/, '');
-        return /(?:^|\.)rankedin\.com$|^rankedin[^.]*\.(?:[^.]+\.)*azurefd\.net$|^rankedin\.ladesk\.com$/i.test(host);
-    } catch {
-        return false;
-    }
-}
-
-export function publicEventAsset(url) {
-    return url && (rankedInPublicEventsEnabled || !isRankedinHostedImage(url)) ? url : undefined;
-}
-
 const tournamentHero = 'https://images.unsplash.com/photo-1554068865-24cecd4e34b8?auto=format&fit=crop&q=80';
 
 /** Tier default hero backgrounds (B&W) keyed by normalised SAPA status. */
@@ -68,10 +53,9 @@ export const getDefaultEventBackground = (event) => {
     return SAPA_TIER_DEFAULT_BACKGROUNDS.social;
 };
 
-export const getEventImage = (event, { hideRankedin = false } = {}) => {
+export const getEventImage = (event, allowsImage = Boolean) => {
     if (!event) return tournamentHero;
-    const allowRankedin = rankedInPublicEventsEnabled && !hideRankedin;
     const image = [event.image, event.custom_image_url, event.poster_image_url, event.image_url]
-        .find(url => url && (allowRankedin || !isRankedinHostedImage(url)));
+        .find(url => url && allowsImage(url));
     return image || getDefaultEventBackground(event);
 };

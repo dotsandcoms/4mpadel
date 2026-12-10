@@ -7,7 +7,7 @@ import { fetchAllRows } from '../utils/fetchAllRows';
 import { Link, useNavigate } from 'react-router-dom';
 import { useRankedin } from '../hooks/useRankedin';
 import { rankedInPublicRankingsEnabled, unpublishedRankingMessage } from '../utils/publicRankingSource.js';
-import { getEventImage } from '../utils/imageUtils';
+import { getPublicEventImage } from '../utils/publicEventImage.js';
 import { createRankingProfileIndex, formatSapaRankingEdition, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
 import { SAPA_MAIN_RANKING_LIMIT } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import brollLogo from '../assets/BrollLogo.png';
@@ -825,8 +825,8 @@ const Broll = () => {
                                                 >
                                                     <div className="flex flex-row">
                                                         <div className="w-[110px] sm:w-[140px] lg:w-1/5 aspect-[3/4] lg:aspect-auto relative overflow-hidden bg-slate-100 flex-shrink-0">
-                                                            {getEventImage(event) ? (
-                                                                <img src={getEventImage(event)} alt={event.event_name} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" />
+                                                            {getPublicEventImage(event) ? (
+                                                                <img src={getPublicEventImage(event)} alt={event.event_name} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" />
                                                             ) : (
                                                                 <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50">
                                                                     <CalendarIcon className="w-8 h-8 text-slate-200 mb-1" />

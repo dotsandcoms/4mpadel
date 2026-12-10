@@ -11,7 +11,7 @@ import {
 import { useRankedin } from '../hooks/useRankedin';
 import { unpublishedRankingMessage } from '../utils/publicRankingSource.js';
 import RankingDetailsModal from '../components/RankingDetailsModal';
-import { getEventImage } from '../utils/imageUtils';
+import { getPublicEventImage } from '../utils/publicEventImage.js';
 import { createRankingProfileIndex, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
 import {
     Landmark, ShieldCheck, BadgeCheck, Globe, Mail, Phone, MessageCircle,
@@ -633,7 +633,7 @@ const FederationPage = () => {
                                 >
                                     <div className="h-24 relative bg-gradient-to-br from-white/10 to-black">
                                         <img
-                                            src={getEventImage(ev)}
+                                            src={getPublicEventImage(ev)}
                                             alt=""
                                             className="absolute inset-0 w-full h-full object-cover"
                                         />

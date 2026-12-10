@@ -6,7 +6,8 @@ import { supabase } from '../supabaseClient';
 import { Calendar, ChevronLeft, ChevronRight, ChevronDown, Play, PlayCircle, Trophy, GitBranch, Users, X, MapPin, Shield, ArrowRight, BarChart2, Search, User, HelpCircle } from 'lucide-react';
 import VideoModal from './VideoModal';
 import { getYoutubeEmbedUrl } from '../utils/youtube';
-import { getEventImage, getDefaultEventBackground } from '../utils/imageUtils';
+import { getDefaultEventBackground } from '../utils/imageUtils';
+import { getPublicEventImage } from '../utils/publicEventImage.js';
 import CommunityCtaBanner from './CommunityCtaBanner';
 import { fetchEventEntryCounts } from '../utils/calendarEvents';
 import { areRankedinResultsPublished, hasVerifiedRankedinWinners } from '../utils/rankedinTournamentResults';
@@ -820,7 +821,7 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, recentResultsStatu
                             label={t.sapa_status || t.sapaStatus || 'Tournament'}
                             date={t.start_date ? formatTournamentDate(t.start_date, t.end_date) : t.date}
                             image={rankedInPublicEventsEnabled
-                                ? getEventImage(t) || t.image || `https://rankedin-prod-cdn-adavg8d3dwfegkbd.z01.azurefd.net/images/upload/tournament/${t.eventId}.png`
+                                ? getPublicEventImage(t) || t.image || `https://rankedin-prod-cdn-adavg8d3dwfegkbd.z01.azurefd.net/images/upload/tournament/${t.eventId}.png`
                                 : publicEventLandingImage(t, true)}
                             linkPath={t.customLink || (t.event_name ? `/calendar/${t.slug || t.id}` : `/draws/${t.eventId}`)}
                             drawPath={rankedInPublicEventsEnabled
@@ -885,7 +886,7 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, recentResultsStatu
             {/* Background Image — event poster if uploaded, otherwise the default event background */}
             <div className="absolute inset-0">
                 <FallbackImage
-                    src={getEventImage(data)}
+                    src={getPublicEventImage(data)}
                     alt=""
                     title={data.cardTitle || data.title}
                     className="w-full h-full object-cover"
@@ -1667,7 +1668,7 @@ const FeaturedSections = ({ session = null }) => {
                                     cardTitle: singleEvent.event_name,
                                     cardLabel: singleEvent.sapa_status || 'Major Event',
                                     date: formatTournamentDate(singleEvent.start_date, singleEvent.end_date),
-                                    image: getEventImage(singleEvent) || newData[featuredIndex].image,
+                                    image: getPublicEventImage(singleEvent) || newData[featuredIndex].image,
                                     linkPath: `/calendar/${singleEvent.slug || singleEvent.id}`,
                                     rankedin_url: singleEvent.rankedin_url,
                                     registeredPlayers: singleEvent.registered_players,
@@ -1718,7 +1719,7 @@ const FeaturedSections = ({ session = null }) => {
                                     cardLabel: singleEvent.sapa_status || 'Live Event',
                                     highlight: singleEvent.live_youtube_url ? 'Streaming Now' : 'Starting Soon',
                                     date: formatTournamentDate(singleEvent.start_date, singleEvent.end_date),
-                                    image: rankedInPublicEventsEnabled ? (getEventImage(singleEvent) || newData[liveIndex].image)
+                                    image: rankedInPublicEventsEnabled ? (getPublicEventImage(singleEvent) || newData[liveIndex].image)
                                         : publicEventLandingImage(singleEvent, true),
                                     linkPath: `/calendar/${singleEvent.slug || singleEvent.id}`,
                                     publishedDrawPath: singleEvent.publishedDrawPath,

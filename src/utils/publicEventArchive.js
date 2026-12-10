@@ -3,9 +3,9 @@ import { mayReadHistoricalEventArchive, rankedinEventReference, readRankedinEven
 import { isPublicMovedTournament, rankedinTournamentReference } from '../../mobile/src/lib/tournament-handovers.ts';
 import { readRankedinCompetitionHandover } from './rankedinLink.js';
 import { KIT_KAT_LEAGUE_ID, isKitKatCalendarEvent, readKitKatCalendarSeason } from './kitKatLeagueData.js';
-import { getEventImage, rankedInPublicEventsEnabled } from './imageUtils.js';
+import { getPublicEventImage, rankedInPublicEventsEnabled } from './publicEventImage.js';
 
-export { isRankedinHostedImage, publicEventAsset, rankedInPublicEventsEnabled } from './imageUtils.js';
+export { isRankedinHostedImage, publicEventAsset, rankedInPublicEventsEnabled } from './publicEventImage.js';
 export const unarchivedEventMessage = 'This event has no verified competition archive in 4M.';
 
 const calendarIdentity = '*,event_id_text:id::text';
@@ -106,7 +106,7 @@ export function hidesRankedinEventImages(event, competition) {
 }
 
 export function publicEventLandingImage(event, hideRankedinImages) {
-    return getEventImage(event, { hideRankedin: hideRankedinImages });
+    return getPublicEventImage(event, { hideRankedin: hideRankedinImages });
 }
 
 export function nativeCompetitionPath(event, tab = 'draws') {

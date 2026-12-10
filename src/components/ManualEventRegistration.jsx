@@ -25,7 +25,7 @@ import {
     formatPercent,
     licenseQuote,
 } from '../utils/commerce';
-import { getEventImage } from '../utils/imageUtils';
+import { getPublicEventImage } from '../utils/publicEventImage.js';
 
 import { isPaystackConfigured, isPaystackTestMode } from '../utils/paystackConfig';
 import { buildPaystackCheckoutConfig, isInAppBrowser } from '../utils/paystackCheckout';
@@ -3766,7 +3766,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         setWizardStep((s) => Math.max(1, s - 1));
     };
 
-    const eventPoster = getEventImage(event);
+    const eventPoster = getPublicEventImage(event);
 
     const EventSummaryCard = ({ compact = false, variant = 'default' }) => {
         const accentClass = theme?.accentBg || 'bg-[#CCFF00]/10 border-[#CCFF00]/20';

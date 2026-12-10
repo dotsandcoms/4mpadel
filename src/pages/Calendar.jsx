@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar as CalendarIcon, MapPin, Filter, Search, ChevronRight, X, ChevronDown, Award, ArrowRight, Users, ChevronLeft, LayoutGrid, List, Loader, AlertCircle, Trophy, Layers, User, PlayCircle, Video, Shield, Check, Star, Globe, Plus, Bookmark, LockKeyhole } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
-import { getEventImage, publicEventAsset } from '../utils/imageUtils';
+import { getPublicEventImage, publicEventAsset } from '../utils/publicEventImage.js';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMembersOnly } from '../context/MembersOnlyContext';
 import { toast } from 'sonner';
@@ -204,16 +204,16 @@ const FeaturedEventCard = ({ event, index }) => {
 
                 {/* Right Image Container */}
                 <div className="relative w-[110px] sm:w-[320px] shrink-0 bg-black overflow-hidden rounded-r-[24px] z-0 flex items-center justify-center p-0">
-                    {getEventImage(event) ? (
+                    {getPublicEventImage(event) ? (
                         <>
                             <img
-                                src={getEventImage(event)}
+                                src={getPublicEventImage(event)}
                                 alt=""
                                 className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-40 scale-125"
                                 aria-hidden="true"
                             />
                             <img
-                                src={getEventImage(event)}
+                                src={getPublicEventImage(event)}
                                 alt={event.event_name || event.eventName}
                                 className="relative w-full h-full object-cover sm:object-contain drop-shadow-2xl"
                             />
@@ -407,9 +407,9 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
 
                     {/* Image Block */}
                     <div className="flex-shrink-0 w-16 h-20 sm:w-20 sm:h-24 rounded-lg sm:rounded-xl overflow-hidden bg-black/40 border border-white/5 relative shadow-xl">
-                        {getEventImage(event) ? (
+                        {getPublicEventImage(event) ? (
                             <img
-                                src={getEventImage(event)}
+                                src={getPublicEventImage(event)}
                                 alt={event.event_name || event.eventName}
                                 className="w-full h-full object-cover object-center group-hover:scale-110 transition-transform duration-500"
                             />
