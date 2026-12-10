@@ -300,6 +300,8 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             assert.deepEqual(args, { p_organisation:hostEvent.organisation_id, p_event:hostEvent.id, p_action:'confirm',
               p_payload:{ p_kind:'players', p_division:'one', p_expected:0,
                 p_payload:{ excluded:[], exceptions:{}, seeds:[] } } });
+            eventList.tournament = { ...eventList.tournament, confirmations:[{ division_id:'one', revision:1,
+              players_confirmed_at:'2034-10-03T10:00:00Z', players_valid:true, review:args.p_payload.p_payload }] };
             data = { organisationId:hostEvent.organisation_id, eventId:hostEvent.id, action:'confirm', divisionId:'one' };
             break;
           case '/rest/v1/rpc/tm_snapshot':
@@ -573,7 +575,13 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
       registrations:reviewDivisions.map(division => ({...pair,id:'entry-' + division.id,division_id:division.id})),
       players:[{ email:pair.email, event_license:{ event_id:event.id, full:false, temporary:false } }] };
     const record = '/admin-preview/event?event=77&action=host-draw&workspace=players&division=';
-    return withPage('owner',record + 'one',async (page,calls) => {
+    const seedReview = '/admin-preview/event?event=77&action=host-draw&workspace=divisions&division=one';
+    return withPage('owner',seedReview,async (page,calls) => {
+      await contains(page,'Player list required');
+      const canConfirmSeeds = () => page.$$eval('button', buttons => !buttons.find(button => button.textContent.trim() === 'Confirm seeds').disabled);
+      assert.equal(await canConfirmSeeds(),false);
+      await click(page,'Review player list');
+      await page.waitForSelector('.tm-tabs [aria-current="page"][href*="workspace=players"][href*="division=one"]');
       await contains(page,'Optional doubles');
       await contains(page,'Not required');
       await contains(page,'0 need review');
@@ -581,6 +589,10 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
       await click(page,'Confirm player list');
       await contains(page,'Player list confirmed');
       assert.equal(calls.filter(call => call.pathname.endsWith('/tm_host_draw_preparation')).length,1);
+      await click(page,'Review seeds');
+      await page.waitForSelector('.tm-tabs [aria-current="page"][href*="workspace=divisions"][href*="division=one"]');
+      await contains(page,'Confirm seeds');
+      assert.equal(await canConfirmSeeds(),true);
 
       await page.goto(fixture + record + 'two');
       await contains(page,'Required doubles');

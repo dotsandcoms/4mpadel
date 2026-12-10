@@ -100,6 +100,9 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const category = nativeSapaSeedCategory(config.ranking_source);
     const nativeSource = Boolean(category) && !rotationFormat;
     const playersConfirmed = Boolean(confirmation?.players_confirmed_at) && confirmation?.players_valid !== false;
+    const canReviewPlayers = hostPreparation || data.capabilities.includes('players');
+    const canReviewSeeds = !rotationFormat && !locked && data.capabilities.includes('seeds');
+    const playerListNeedsReview = Boolean(confirmation?.players_confirmed_at) && confirmation.players_valid === false;
     const currentEdition = nativeSource && (playersConfirmed || locked) && review.native_seeding?.category === category ? review.native_seeding : null;
     const editionIsWorkingCopy = Boolean(currentEdition?.reviewToken);
     const seedingSummary = !nativeSource ? null : currentEdition
@@ -185,7 +188,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
         || seededCount !== (confirmation?.configuration?.seeded_team_count ?? Math.min(8, entries.length));
     const exportList = seeded => downloadDivisionList({ event: data.event, division, entries, rows, review, seededCount, seeded, confirmedAt: seeded ? confirmation?.seeds_confirmed_at : confirmation?.players_confirmed_at, dirty: seeded ? seedDirty : JSON.stringify(review) !== JSON.stringify(confirmation?.review || { excluded: [], exceptions: {}, seeds: [] }) });
     const changeSeed = (from, to) => { const order = entries.map(e => e.source_registration_id); const [id] = order.splice(from, 1); order.splice(to, 0, id); setReview(r => ({ ...r, seeds: order })); };
-    const seedControlsDisabled = locked || busy || editionBusy || nativeSource && !editionIsWorkingCopy;
+    const seedControlsDisabled = locked || busy || !playersConfirmed || editionBusy || nativeSource && !editionIsWorkingCopy;
     const rankingCategories = listRankingCategories(data.players);
     const confirmSeeds = async () => {
         const configuration = { ...config, seeded_team_count: seededCount };
@@ -230,7 +233,12 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 {!filteredRows.length && <p className="muted">{rows.length ? 'No players match your filters.' : 'No registrations in this division yet.'}</p>}
                 <div className="tm-between tm-pagination"><small>Showing {filteredRows.length ? currentPage * pageSize + 1 : 0}–{Math.min((currentPage + 1) * pageSize, filteredRows.length)} of {filteredRows.length} entries</small><div className="tm-actions"><button className="tm-button quiet" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button><span>{currentPage + 1} / {Math.max(1, Math.ceil(filteredRows.length / pageSize))}</span><button className="tm-button quiet" disabled={(currentPage + 1) * pageSize >= filteredRows.length} onClick={() => setPage(currentPage + 1)}>Next</button><SearchableDropdown className="tm-input" aria-label="Entries per page" value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPage(0); }}>{[8, 20, 40].map(size => <option key={size} value={size}>{size} per page</option>)}</SearchableDropdown></div></div>
                 <div className="tm-between tm-player-summary"><div><h3>Division summary · {division.name}</h3><p className="muted">{rows.length} entries · {rows.filter(r => r.payment_status === 'paid').length} paid · {rows.filter(r => registrationIssues(r, profiles, data.event, division).length).length} need review</p><small>Exceptions allow participation; they never mark an entry paid.</small></div><button className="tm-button primary" disabled={busy || locked || !rows.length} onClick={() => act(() => client.confirm(data, division.id, 'players', review), 'Player list confirmed')}>Confirm player list</button></div>
-                {confirmation?.players_valid === false && <div className="tm-notice">Registrations changed after confirmation. Review this list again.</div>}
+                {playerListNeedsReview && <div className="tm-notice">Registrations changed after confirmation. Review this list again.</div>}
+                {canReviewSeeds && playersConfirmed && review === confirmation?.review && <div className="tm-actions">
+                    <button className="tm-button quiet" type="button" disabled={busy} onClick={() => go('divisions', division.id)}>
+                        Review seeds <ArrowRight size={14} aria-hidden="true" />
+                    </button>
+                </div>}
             </section>
         </>}
         {workspace === 'divisions' && <>
@@ -251,12 +259,23 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 <div className="tm-between">
                     <h3>Seed order</h3>
                     <span className={'tm-status ' + (seedsConfirmed && !seedDirty ? 'done' : '')}>
-                        {rotationFormat ? 'Not required' : seedDirty ? 'Unsaved changes' : seedsConfirmed ? 'Confirmed' : 'Needs confirmation'}
+                        {rotationFormat ? 'Not required' : !playersConfirmed && !locked ? 'Player list required'
+                            : seedDirty ? 'Unsaved changes' : seedsConfirmed ? 'Confirmed' : 'Needs confirmation'}
                     </span>
                 </div>
                 {rotationFormat ? <p className="muted">This format uses a rotation rather than knockout seeds.</p> : <>
+                    {!playersConfirmed && !locked && <div className="tm-notice tm-stack">
+                        <p>{playerListNeedsReview
+                            ? 'The player list changed. Confirm it again before seeding.'
+                            : 'Confirm the player list for this division before seeding.'}</p>
+                        {canReviewPlayers && <div className="tm-actions">
+                            <button className="tm-button primary" type="button" disabled={busy} onClick={() => go('players', division.id)}>
+                                Review player list <ArrowRight size={14} aria-hidden="true" />
+                            </button>
+                        </div>}
+                    </div>}
                     <label className="tm-field">Ranking source
-                        <SearchableDropdown className="tm-input" disabled={locked || busy} value={config.ranking_source}
+                        <SearchableDropdown className="tm-input" disabled={locked || busy || !playersConfirmed} value={config.ranking_source}
                             onChange={event => setField('ranking_source', event.target.value)}>
                             <option value="active">Active player profile ranking</option>
                             {Object.entries(NATIVE_SAPA_SEED_SOURCES).map(([source, category]) =>
@@ -309,9 +328,8 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                             </div></td>
                         </tr>)}</tbody>
                     </table></div>
-                    <button className="tm-button primary" disabled={seedControlsDisabled || !playersConfirmed || !qualificationReady}
+                    <button className="tm-button primary" disabled={seedControlsDisabled || !qualificationReady}
                         onClick={confirmSeeds}>Confirm seeds</button>
-                    {!playersConfirmed && <p className="muted">Confirm the player list before locking seeds.</p>}
                 </>}
             </section>
         </>}
