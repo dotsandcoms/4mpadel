@@ -94,7 +94,7 @@ export const GUIDES: Record<GuideId, Guide> = {
   ] },
   eventChat: { id: 'eventChat', title: 'Announcements & discussion', detail: 'Organiser updates and player conversation', icon: 'chatbubbles-outline', contextualOnly: true, steps: [
     { path: '/messages/events', target: 'eventChat.announcements', title: 'Updates from the organisers', body: 'Announcements is for official event updates. Only organisers post here, so important information stays easy to find.' },
-    { path: '/messages/events', target: 'eventChat.discussion', title: 'Join the courtside conversation', body: 'Discussion lets eligible players and organisers reply. If it’s locked, follow the setup or entry instructions shown on the card to get access.' },
+    { path: '/messages/events', target: 'eventChat.discussion', title: 'Join the courtside conversation', body: 'Eligible players and organisers can reply until the event ends. If the card asks you to set up messaging or confirm your entry, follow the steps shown.' },
   ] },
 };
 
