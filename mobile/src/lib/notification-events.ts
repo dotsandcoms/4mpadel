@@ -20,6 +20,7 @@ export const NOTIFICATION_TYPES = [
   'tournament_finished',
   'event_updated',
   'registration_complete',
+  'new_follower',
   'event_cancelled',
   'partner_assigned',
   'partner_entry_paid',
@@ -56,6 +57,7 @@ export const NOTIFICATION_PATHS: Record<NotificationType, string> = {
   tournament_finished: '/calendar',
   event_updated: '/calendar',
   registration_complete: '/(tabs)/profile',
+  new_follower: '/(tabs)/profile',
   event_cancelled: '/calendar',
   partner_assigned: '/calendar',
   partner_entry_paid: '/calendar',
@@ -191,10 +193,12 @@ export function pushCopy(
         title: 'Match coming up',
         body: `You’re on court soon at ${event}.`,
       };
+    case 'new_follower':
+      return { title: 'New follower', body: 'Someone started following you on 4M Padel.' };
     case 'ranking_change':
       return {
-        title: 'Ranking update',
-        body: 'Your ranking has changed. Open Rankings to see the new list.',
+        title: 'Your ranking points have been updated',
+        body: 'Open Rankings to see your latest points.',
       };
     case 'club_announcement':
       return {

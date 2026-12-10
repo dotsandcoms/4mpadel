@@ -25,7 +25,7 @@ const tierOptions = [
   { value: 'silver-bronze', label: 'Silver/Bronze' },
   { value: '', label: 'All' },
 ];
-const defaultFilters: EventFilters = { search: '', timing: 'upcoming', city: '', tier: 'sapa-pro-tour', status: 'active' };
+const defaultFilters: EventFilters = { search: '', timing: 'upcoming', city: '', tier: '', status: 'active' };
 const timings = [{ value: 'upcoming', label: 'Upcoming' }, { value: 'past', label: 'Past' }, { value: 'saved', label: 'My schedule' }];
 const fieldColors = { ...b, soft: b.glass, selection: '#38601833' };
 

@@ -152,6 +152,12 @@ test('round robin preserves standings, names and deduplicates mirrored pool matc
   assert.equal(match.winner, 2); assert.equal(match.summary, true);
   assert.deepEqual(Array.from(match.scores, s => Array.from(s)), [[2, 4]]);
 });
+test('draw photos match the same RankedIn ID with different case or whitespace', () => {
+  const profiles = [{ ...directory[0], rankedin_id: ' r000342302 ' }];
+  const match = rankedinDrawSections(fixture.draw, profiles)[0].rounds[0].matches[0];
+  assert.equal(match.one.players[0].id, '454');
+  assert.equal(match.one.players[0].photo, 'https://test.invalid/brett.jpg');
+});
 test('ambiguous profiles and mismatched RankedIn identities cannot acquire someone else’s picture', () => {
   const mismatch = [{ ...directory[0], rankedin_id: 'wrong' }, { ...directory[0], id: 999, rankedin_id: 'wrong' }];
   assert.equal(rankedinDrawSections(fixture.draw, mismatch)[0].rounds[0].matches[0].one.players[0].photo, null);
@@ -177,7 +183,10 @@ test('native finals and third-place playoffs sharing a round number stay separat
 function drawBoard(sections, matchId, results) {
   const hooks = { useState: initial => [initial, () => {}], useMemo: fn => fn(), useEffect() {} };
   const modules = {
-    './tournament-bracket': { TournamentBracket: 'TournamentBracket' },
+    './division-picker': { DivisionPicker: 'DivisionPicker' },
+    './zoomable-draw': { ZoomableDraw: 'ZoomableDraw' },
+    'react-native-gesture-handler': {}, 'react-native-safe-area-context': {},
+    '@/lib/event-pdf-export': {}, '@/lib/tournament-draw-export': {},
     react: hooks,
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' },
     'react-native': { ...Object.fromEntries(['ActivityIndicator', 'Pressable', 'ScrollView', 'Text', 'View'].map(name => [name, name])), StyleSheet: { create: value => value } },
@@ -210,9 +219,11 @@ test('Draws and Results show only the selected final or playoff and title each m
     }
   }
 });
-test('draw and results tabs render in-app rather than routing through a browser', () => {
+test('local event results open in Matches while the Draws tab stays in-app', () => {
   const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
-  assert.match(screen, /<TournamentDraw event=/); assert.doesNotMatch(screen, /View published draws|openSitePath\(eventDrawPath/);
+  assert.match(screen, /<TournamentDraw event=/);
+  assert.match(screen, /routeTab === 'results' \? 'Matches'/);
+  assert.doesNotMatch(screen, /const eventTabs = \[[^\]]*'Results'|View published draws|openSitePath\(eventDrawPath/);
 });
 test('website draw links route to the native tab and retain explicit native source and notification targets', async () => {
   const routes = [], browsers = [], module = { exports: {} };

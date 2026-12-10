@@ -87,8 +87,13 @@ export default function PlayerProfile() {
               <PlayerFollowerCount compact playerId={player.id} playerName={player.name} refreshKey={followerRefresh} onPress={() => router.push({ pathname: '/followers', params: { playerId: player.id, playerName: player.name } })} />
             </View>
             {team && <Pressable accessibilityRole="link" accessibilityLabel={`View Team ${playerTeamNames[team]} players`}
-              onPress={() => router.push({ pathname: '/player-teams/[team]', params: { team } })} style={{ alignSelf: 'flex-start' }}>
+              onPress={() => router.push({ pathname: '/player-teams/[team]', params: { team } })}
+              style={{ alignSelf: 'flex-start', alignItems: 'center', gap: 4 }}>
               <PlayerTeamLogo team={team} />
+              <View style={{ alignItems: 'center' }}>
+                <Text style={{ color: b.muted, fontSize: 11, lineHeight: 15 }}>Team</Text>
+                <Text style={{ color: b.premium, fontSize: 12, lineHeight: 16, fontWeight: '700' }}>{playerTeamNames[team]}</Text>
+              </View>
             </Pressable>}
           </View>
           <Text style={{ color: b.muted, fontSize: 12, lineHeight: 18 }}>{[localPlayerCountryFlag(player.nationality), player.home_club].filter(Boolean).join(' · ') || '4M Padel player'}</Text>

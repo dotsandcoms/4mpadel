@@ -44,13 +44,34 @@ function eventTime(value?: string | null): number {
   const text = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00+02:00` : /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value.replace(' ', 'T')}+02:00`;
   return Date.parse(text);
 }
-export function spotlightCountdown(event: Pick<CalendarEvent, 'registration_opens_at' | 'registration_closes_at' | 'start_date' | 'end_date'>, now: number) {
-  const opens = eventTime(event.registration_opens_at), closes = eventTime(event.registration_closes_at), starts = eventTime(event.start_date);
+type SpotlightDates = Pick<CalendarEvent, 'start_date' | 'end_date' | 'start_time' | 'end_time'>;
+
+function spotlightWindow(event: SpotlightDates) {
+  const start = event.start_date?.slice(0, 10);
+  const end = event.end_date?.slice(0, 10) || start;
+  const starts = eventTime(start && event.start_time ? start + 'T' + event.start_time : event.start_date);
+  let ends = event.end_time && end ? eventTime(end + 'T' + event.end_time) : eventTime(end) + 86400000;
+  if (start === end && ends <= starts) ends += 86400000;
+  return { starts, ends };
+}
+
+export function spotlightEventPhase(event: SpotlightDates, now = Date.now()) {
+  const { starts, ends } = spotlightWindow(event);
+  if (ends <= now) return 'finished';
+  if (starts <= now) return 'live';
+  return 'upcoming';
+}
+
+export function spotlightCountdown(event: SpotlightDates & Pick<CalendarEvent, 'registration_opens_at' | 'registration_closes_at'>, now: number) {
+  const phase = spotlightEventPhase(event, now);
+  if (phase === 'finished') return { label: 'Event finished', target: null };
+  if (phase === 'live') return { label: 'Event in progress', target: null };
+  const opens = eventTime(event.registration_opens_at), closes = eventTime(event.registration_closes_at);
   if (opens > now) return { label: 'Entries open in', target: opens };
   if (closes > now) return { label: 'Entries close in', target: closes };
+  const { starts } = spotlightWindow(event);
   if (starts > now) return { label: 'Event starts in', target: starts };
-  const ends = eventTime((event.end_date || event.start_date)?.slice(0, 10));
-  return { label: Number.isFinite(ends) && now < ends + 86400000 ? 'Event in progress' : Number.isFinite(closes) ? 'Entries closed' : 'View event details', target: null };
+  return { label: Number.isFinite(closes) ? 'Entries closed' : 'View event details', target: null };
 }
 
 export function homeOfficialFipEvents(events: ProTournament[], now = Date.now()) {

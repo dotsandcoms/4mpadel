@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateAmericano, americanoStandings, americanoPlayers, validateAmericanoScore } from '../src/utils/americano.js';
+import { americanoSitOuts, generateQuickAmericano } from '../mobile/src/lib/americano-core.js';
 import { generateGroupStageDraft } from '../src/utils/nativeDrawGenerator.js';
 const players = n => Array.from({length:n}, (_,i) => ({id:String(i), name:`Player ${i}`}));
 for (const n of [4,8,12,16,20,32,64]) test(`${n} players: everyone plays once per round and partners everyone once`, () => {
@@ -83,4 +84,61 @@ test('rescheduling preserves played waves and results while moving remaining mat
     const untimed = generateAmericano(players(8), {rounds:3,courts:2});
     untimed.fixtures[0].score = [14,10];
     assert.throws(() => scheduleAmericano(untimed, days), /Played rounds need/);
+});
+
+
+test('quick games fill every available match and rotate sit-outs evenly without repeat partners', () => {
+    for (let size = 4; size <= 64; size++) {
+        if (size % 4 === 0) continue;
+        const state = generateQuickAmericano(players(size));
+        const partners = new Set();
+        const rests = new Map(state.players.map(player => [player.id, 0]));
+        const matchesPerRound = Math.floor(size / 4);
+        assert.equal(state.courts, matchesPerRound);
+        assert.equal(state.rounds, size);
+        for (let round = 1; round <= state.rounds; round++) {
+            const fixtures = state.fixtures.slice((round - 1) * matchesPerRound, round * matchesPerRound);
+            assert.equal(fixtures.length, matchesPerRound);
+            assert.ok(fixtures.every((match, index) => match.round === round && match.court === index + 1 && match.wave === 1));
+            const playing = new Set(fixtures.flatMap(match => [...match.one, ...match.two]));
+            assert.equal(playing.size, 4 * matchesPerRound);
+            const sittingOut = americanoSitOuts(state.players, fixtures);
+            assert.equal(sittingOut.length, size % 4);
+            for (const player of sittingOut) rests.set(player.id, rests.get(player.id) + 1);
+            for (const pair of fixtures.flatMap(match => [match.one, match.two])) {
+                const key = [...pair].sort().join(':');
+                assert.ok(!partners.has(key), 'repeated partners for roster size ' + size);
+                partners.add(key);
+            }
+        }
+        assert.ok([...rests.values()].every(count => count === size % 4));
+    }
+});
+
+test('quick games from eight players use two courts and can use waves with fewer booked courts', () => {
+    const eight = generateQuickAmericano(players(8));
+    assert.equal(eight.courts, 2);
+    assert.equal(eight.rounds, 7);
+    assert.deepEqual(eight, generateAmericano(players(8)));
+    const thirteen = generateQuickAmericano(players(13), { rounds: 2, courts: 2 });
+    assert.deepEqual(thirteen.fixtures.slice(0, 3).map(match => [match.court, match.wave]), [[1, 1], [2, 1], [1, 2]]);
+    assert.equal(americanoSitOuts(thirteen.players, thirteen.fixtures.slice(0, 3)).length, 1);
+    assert.throws(() => generateQuickAmericano(players(3)));
+    assert.throws(() => generateQuickAmericano(players(5), { courts: 2 }));
+    assert.throws(() => generateQuickAmericano(players(5), { rounds: 6 }));
+});
+
+test('ranking by average points does not penalise a player for sitting out a scored round', () => {
+    const state = generateQuickAmericano(players(5));
+    state.fixtures[0].score = [12, 12];
+    const rests = americanoSitOuts(state.players, [state.fixtures[0]]);
+    assert.equal(americanoStandings(state, { rankByAverage: true }).at(-1).id, rests[0].id);
+    assert.equal(americanoStandings(state, { rankByAverage: true }).at(-1).averagePoints, null);
+    state.fixtures[1].score = [24, 0];
+    const ranked = americanoStandings(state, { rankByAverage: true });
+    assert.equal(ranked[0].id, rests[0].id);
+    assert.equal(ranked[0].averagePoints, 24);
+    assert.equal(ranked[0].points, 24);
+    assert.equal(ranked[1].points, 36);
+    assert.equal(ranked[1].averagePoints, 18);
 });
