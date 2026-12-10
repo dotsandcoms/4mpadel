@@ -589,7 +589,7 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
       await click(page,'Confirm player list');
       await contains(page,'Player list confirmed');
       assert.equal(calls.filter(call => call.pathname.endsWith('/tm_host_draw_preparation')).length,1);
-      await click(page,'Review seeds');
+      await click(page,'Review format and seeds');
       await page.waitForSelector('.tm-tabs [aria-current="page"][href*="workspace=divisions"][href*="division=one"]');
       await contains(page,'Confirm seeds');
       assert.equal(await canConfirmSeeds(),true);

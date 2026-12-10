@@ -101,7 +101,6 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const nativeSource = Boolean(category) && !rotationFormat;
     const playersConfirmed = Boolean(confirmation?.players_confirmed_at) && confirmation?.players_valid !== false;
     const canReviewPlayers = hostPreparation || data.capabilities.includes('players');
-    const canReviewSeeds = !rotationFormat && !locked && data.capabilities.includes('seeds');
     const playerListNeedsReview = Boolean(confirmation?.players_confirmed_at) && confirmation.players_valid === false;
     const currentEdition = nativeSource && (playersConfirmed || locked) && review.native_seeding?.category === category ? review.native_seeding : null;
     const editionIsWorkingCopy = Boolean(currentEdition?.reviewToken);
@@ -234,11 +233,6 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 <div className="tm-between tm-pagination"><small>Showing {filteredRows.length ? currentPage * pageSize + 1 : 0}–{Math.min((currentPage + 1) * pageSize, filteredRows.length)} of {filteredRows.length} entries</small><div className="tm-actions"><button className="tm-button quiet" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button><span>{currentPage + 1} / {Math.max(1, Math.ceil(filteredRows.length / pageSize))}</span><button className="tm-button quiet" disabled={(currentPage + 1) * pageSize >= filteredRows.length} onClick={() => setPage(currentPage + 1)}>Next</button><SearchableDropdown className="tm-input" aria-label="Entries per page" value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPage(0); }}>{[8, 20, 40].map(size => <option key={size} value={size}>{size} per page</option>)}</SearchableDropdown></div></div>
                 <div className="tm-between tm-player-summary"><div><h3>Division summary · {division.name}</h3><p className="muted">{rows.length} entries · {rows.filter(r => r.payment_status === 'paid').length} paid · {rows.filter(r => registrationIssues(r, profiles, data.event, division).length).length} need review</p><small>Exceptions allow participation; they never mark an entry paid.</small></div><button className="tm-button primary" disabled={busy || locked || !rows.length} onClick={() => act(() => client.confirm(data, division.id, 'players', review), 'Player list confirmed')}>Confirm player list</button></div>
                 {playerListNeedsReview && <div className="tm-notice">Registrations changed after confirmation. Review this list again.</div>}
-                {canReviewSeeds && playersConfirmed && review === confirmation?.review && <div className="tm-actions">
-                    <button className="tm-button quiet" type="button" disabled={busy} onClick={() => go('divisions', division.id)}>
-                        Review seeds <ArrowRight size={14} aria-hidden="true" />
-                    </button>
-                </div>}
             </section>
         </>}
         {workspace === 'divisions' && <>
@@ -341,7 +335,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
             ].map(([label, value, status], index) => <div className="tm-draw-setting" key={label}><span aria-hidden="true">{index + 1}</span><div><small>{label}</small><h3>{value}</h3><small className={status === 'Confirmed' ? 'tm-confirmed' : ''}>{status}</small></div></div>)}</section>
             <section className="tm-panel tm-stack"><div className="tm-between"><div><h3>{FORMATS[config.format] || FORMATS[draw?.format]}</h3><p className="muted">{draw ? 'Saved draw: ' + draw.status : 'Generate a preview when preparation is confirmed.'}</p></div><div className="tm-actions">{!locked && <button className="tm-button primary" disabled={busy || !ready} onClick={generate}>{draw ? 'Regenerate draw preview' : 'Generate draw preview'}</button>}{preview && <button className="tm-button" disabled={busy} onClick={() => act(() => client.saveDraw(data, division.id, preview), 'Private draw saved')}>Save draft</button>}</div></div>
                 {!ready && !locked && <div className="tm-notice tm-stack"><p>{!playersConfirmed ? 'Start by confirming who will play in this division.' : !formatConfirmed ? 'Confirm the competition format and match rules.' : 'Confirm the seed order to generate the draw.'}</p>
-                    <div className="tm-actions">{!playersConfirmed && (hostPreparation || data.capabilities.includes('players')) && <button className="tm-button quiet" onClick={() => go('players', division.id)}>Review player list <ArrowRight size={12} /></button>}{(!formatConfirmed || (!rotationFormat && !seedsConfirmed)) && data.capabilities.includes('seeds') && <button className={playersConfirmed ? 'tm-button primary' : 'tm-button quiet'} onClick={() => go('divisions', division.id)}>Review format and seeds <ArrowRight size={12} /></button>}</div></div>}
+                    <div className="tm-actions">{!playersConfirmed && canReviewPlayers && <button className="tm-button quiet" onClick={() => go('players', division.id)}>Review player list <ArrowRight size={12} /></button>}{(!formatConfirmed || (!rotationFormat && !seedsConfirmed)) && data.capabilities.includes('seeds') && <button className={playersConfirmed ? 'tm-button primary' : 'tm-button quiet'} onClick={() => go('divisions', division.id)}>Review format and seeds <ArrowRight size={12} /></button>}</div></div>}
                 {replacesPlannedMatches && <p className="tm-notice">This preview replaces scheduled fixtures. Rebuild the private court plan after saving the draw.</p>}
                 {preview?.format === 'knockout' && <EditOpeningPositions matches={previewMatches} busy={busy}
                     onSwap={(from, to) => updatePreview(swapDivisionPreviewPositions(preview, from, to))}
@@ -367,9 +361,11 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 </div>}
             </section>
         </>}
-        {workspace === 'players' && playersConfirmed && canOpenDraws && <div className="tm-actions">
+        {workspace === 'players' && playersConfirmed && review === confirmation?.review && canOpenDraws && <div className="tm-actions">
             {!locked && (!formatConfirmed || (!rotationFormat && !seedsConfirmed)) && data.capabilities.includes('seeds')
-                ? <button className="tm-button primary" onClick={() => go('divisions', division.id)}>Review format and seeds <ArrowRight size={14} /></button>
+                ? <button className="tm-button primary" onClick={() => go('divisions', division.id)}>
+                    {formatConfirmed ? 'Review seeds' : 'Review format and seeds'} <ArrowRight size={14} aria-hidden="true" />
+                </button>
                 : <button className="tm-button quiet" onClick={() => go('draws', division.id)}>Back to draw <ArrowRight size={14} /></button>}
         </div>}
         {workspace === 'divisions' && ready && canOpenDraws && <div><button className="tm-button primary" onClick={() => go('draws', division.id)}>Open draw <ArrowRight size={14} /></button></div>}
