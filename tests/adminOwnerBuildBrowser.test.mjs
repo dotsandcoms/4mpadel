@@ -83,12 +83,13 @@ let browser;
 async function withPage(role, route, run, schedule = null, eventList = null) {
   // Each page owns its fixture so a confirmed publication cannot alter another case.
   let timetable = schedule;
-  let currentSnapshot = scheduledSnapshot;
+  const roundPlanning = eventList?.roundPlanning;
+  let currentSnapshot = roundPlanning ?? scheduledSnapshot;
   if (eventList?.publishedBookingControls) {
     const booking = schedule.assignments[match.id];
     currentSnapshot = { ...scheduledSnapshot, matches:[{ ...match, ...booking, status:'scheduled', match_duration_minutes:60 }] };
   }
-  const tournamentSnapshot = () => timetable ? { ...currentSnapshot, schedule:timetable } : eventList?.tournament ?? snapshot;
+  const tournamentSnapshot = () => timetable ? { ...currentSnapshot, schedule:timetable } : roundPlanning ?? eventList?.tournament ?? snapshot;
   const page = await browser.newPage();
   const isPlatform = role === 'platform';
   const isOwner = ['owner', 'owner-with-transactions', 'owner-revoked'].includes(role);
@@ -114,7 +115,7 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
       localStorage.setItem(key, override ?? JSON.stringify(value));
     }, 'sb-abcdefghijklmnopqrst-auth-token', localSession, Boolean(workspaceFixture));
     await page.setRequestInterception(true);
-    if (timetable || imported) {
+    if (timetable || imported || roundPlanning) {
       const connection = await page.createCDPSession();
       await connection.send('Network.enable');
       await connection.send('Network.setBlockedURLs', { urls:['wss://*'] });
@@ -343,13 +344,20 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             assert.equal(String(args.p_event),String(hostEvent.id));
             if (args.p_action === 'publish_schedule') {
               assert.equal(timetable?.status,'draft');
-              assert.deepEqual(args.p_payload,{ p_expected:savedSchedule.revision,p_source:sourceFingerprint });
+              assert.deepEqual(args.p_payload,{ p_expected:timetable.revision,p_source:currentSnapshot.sourceFingerprint });
               const publishedFingerprint = 'c'.repeat(32);
-              const booking = timetable.assignments[match.id];
-              timetable = { ...timetable, status:'published', source_fingerprint:publishedFingerprint };
+              timetable = { ...timetable, status:'published', source_fingerprint:publishedFingerprint,
+                published_assignments:timetable.assignments, published_revision:timetable.revision };
               currentSnapshot = { ...currentSnapshot, sourceFingerprint:publishedFingerprint,
-                matches:[{ ...match, ...booking, status:'scheduled' }] };
+                matches:currentSnapshot.matches.map(row => ({ ...row, ...timetable.assignments[row.id], status:'scheduled' })) };
               data = { organisationId,eventId:event.id,action:'publish_schedule',status:'published',revision:timetable.revision };
+            } else if (roundPlanning && args.p_action === 'save_schedule') {
+              const { p_expected, p_source, p_assignments, p_settings } = args.p_payload;
+              assert.equal(p_expected,timetable?.revision ?? 0);
+              assert.equal(p_source,currentSnapshot.sourceFingerprint);
+              timetable = { status:'draft', revision:p_expected+1, source_fingerprint:p_source,
+                assignments:p_assignments, settings:p_settings, published_assignments:{}, published_revision:null };
+              data = { organisationId,eventId:event.id,action:'save_schedule',status:'draft',revision:timetable.revision };
             } else {
               assert.equal(args.p_action,'snapshot');
               data = { ...tournamentSnapshot(), event:hostEvent, organisationId:hostEvent.organisation_id, hostDrawPreparation:true, hostSchedule:true,
@@ -755,6 +763,80 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
       await contains(page,'All registered players · 4 eligible app accounts');
       assert(calls.every(call => !['send','publish'].includes(call.args?.p_action)));
     },{ ...savedSchedule,status:'draft' });
+  });
+  await t.test('an organiser can schedule one division’s round on a specific day before separately reviewing publication', async () => {
+    const otherDivision = { ...divisions[0], id:'two', name:'Second doubles' };
+    const otherDraw = { ...draw, id:'draw-two', division_id:otherDivision.id };
+    const brackets = [draw, otherDraw].map((main, index) => {
+      const teams = Array.from({ length:4 }, (_, i) => ({
+        id:main.id+'-pair-'+(i+1), draw_id:main.id, team_name:'Division '+(index+1)+' Pair '+(i+1),
+        player_one_id:100*index+2*i+1, player_two_id:100*index+2*i+2,
+      }));
+      const final = { ...match, id:main.id+'-final', draw_id:main.id, round_number:2, round_code:'final',
+        entry_one_id:null, entry_two_id:null };
+      const semifinals = [1,2].map(slot => ({
+        ...match, id:main.id+'-semi-'+slot, draw_id:main.id, round_label:'Semifinals', round_code:'semifinals',
+        entry_one_id:teams[(slot-1)*2].id, entry_two_id:teams[(slot-1)*2+1].id, bracket_position:slot,
+        winner_to_match_id:final.id, winner_to_slot:slot,
+      }));
+      return { teams, matches:[...semifinals,final] };
+    });
+    const matches = brackets.flatMap(bracket => bracket.matches);
+    const roundPlanning = { ...scheduledSnapshot, divisions:[...divisions,otherDivision], draws:[draw,otherDraw],
+      matches, entries:brackets.flatMap(bracket => bracket.teams),
+      playDays:[scheduledSnapshot.playDays[0],{ ...scheduledSnapshot.playDays[0],play_date:event.end_date }],
+    };
+    const scheduleWrites = calls => calls.filter(({ pathname,args }) =>
+      pathname.endsWith('/tm_host_schedule') && args?.p_action !== 'snapshot');
+    const route = '/admin-preview/event?event=77&action=host-draw&workspace=schedule&division=one';
+
+    await withPage('owner',route,async (page,calls) => {
+      await click(page,'Round planning','summary');
+      const round = await page.waitForFunction(name => [...document.querySelectorAll('fieldset')]
+        .find(group => group.querySelector('legend')?.textContent.trim() === name),{},'Open doubles · Semifinals');
+      const playingDay = await round.asElement().$('select');
+      await playingDay.select(event.end_date);
+      await round.asElement().$eval('input[type="time"]', input => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'10:30');
+        input.dispatchEvent(new Event('input',{ bubbles:true }));
+        input.dispatchEvent(new Event('change',{ bubbles:true }));
+      });
+      assert.deepEqual(scheduleWrites(calls),[]);
+
+      await click(page,'Generate private schedule');
+      await contains(page,'Private draft');
+      const [save] = scheduleWrites(calls);
+      const { p_expected, p_source, p_fixtures, p_assignments } = save.args.p_payload;
+      assert.deepEqual(scheduleWrites(calls).map(write => write.args.p_action),['save_schedule']);
+      assert.equal(save.args.p_event,event.id);
+      assert.equal(save.args.p_organisation,organisationId);
+      assert.equal(p_expected,0);
+      assert.equal(p_source,sourceFingerprint);
+      assert.deepEqual(p_fixtures.map(({ id,draw_id }) => [id,draw_id]),matches.map(({ id,draw_id }) => [id,draw_id]));
+      for (const [main,date,start,end] of [[draw,event.end_date,'08:30','09:30'],[otherDraw,event.start_date,'06:00','07:00']]) {
+        assert.deepEqual([1,2].map(slot => p_assignments[main.id+'-semi-'+slot]),[1,2].map(court => ({
+          court_name:'Court '+court, scheduled_start:date+'T'+start+':00.000Z', scheduled_end:date+'T'+end+':00.000Z',
+        })));
+      }
+      assert.equal(p_assignments[draw.id+'-final'].scheduled_start,event.end_date+'T09:40:00.000Z');
+      assert.equal(new URL(page.url()).searchParams.get('division'),draw.division_id);
+      assert(!await page.$('dialog[open]'));
+
+      await click(page,'Publish schedule');
+      await contains(page,'6 bookings across 2 playing days.');
+      assert.deepEqual(scheduleWrites(calls).map(write => write.args.p_action),['save_schedule']);
+      await click(page,'Keep private','dialog button');
+      await page.waitForSelector('dialog[open]',{ hidden:true });
+      assert.deepEqual(scheduleWrites(calls).map(write => write.args.p_action),['save_schedule']);
+
+      await click(page,'Publish schedule');
+      await click(page,'Publish timetable','dialog button');
+      await contains(page,'Schedule published to the public court calendar');
+      const [,publish] = scheduleWrites(calls);
+      assert.deepEqual(scheduleWrites(calls).map(write => write.args.p_action),['save_schedule','publish_schedule']);
+      assert.deepEqual(publish.args,{ p_organisation:organisationId,p_event:event.id,p_action:'publish_schedule',
+        p_payload:{ p_expected:1,p_source:sourceFingerprint } });
+    },null,{ events:[event],completions:[],roundPlanning });
   });
   await t.test('an organiser can review, remove and rebook one published match', async () => {
     const route = '/admin-preview/event?event=77&action=host-draw&workspace=schedule&division=one';

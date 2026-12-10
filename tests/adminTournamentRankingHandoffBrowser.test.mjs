@@ -25,7 +25,8 @@ const division = { id: divisionId, name: 'Men Open', is_active: true };
 const draw = { id: drawId, event_id: eventId, division_id: divisionId, draw_kind: 'main', format: 'knockout',
     status: 'completed' };
 const snapshot = { event, divisions: [division], draws: [draw], matches: [], entries: [], sets: [],
-    standings: [], confirmations: [], finalisations: [{ division_id: divisionId, valid: true, fingerprint: 'f'.repeat(32) }],
+    standings: [], confirmations: [], audit: [], players: [], registrations: [], playDays: [], settings: {},
+    finalisations: [{ division_id: divisionId, valid: true, fingerprint: 'f'.repeat(32) }],
     tournamentFinish: { finishedAt }, hostDrawPreparation: isHost, organisationId,
     capabilities: isHost ? ['draws'] : isPlatform ? ['results','corrections'] : ['results'] };
 if (window.flowPhase) {
@@ -72,6 +73,22 @@ if (window.flowPhase) {
     }
     event.event_status = phase === 'finished' ? 'finished' : 'active';
     event.is_visible = phase !== 'private-event';
+}
+if (window.rankingSetupScenario) {
+    const rankingTierId = '20999999-0000-4000-8000-000000000009';
+    const missing = ['missing', 'unranked'].includes(window.rankingSetupScenario);
+    event.event_status = 'active';
+    event.sapa_status = window.rankingSetupScenario === 'unranked' ? '' : 'Gold';
+    snapshot.tournamentFinish = { finishedAt: null };
+    snapshot.draws = window.rankingSetupScenario === 'rotation' ? [{ ...draw, format: 'americano', status: 'draft' }] : [];
+    Object.assign(division, { ranking_tier_id: missing || window.rankingSetupScenario === 'rotation' ? null : rankingTierId,
+        ranking_category: missing ? 1 : window.rankingSetupScenario === 'rotation' ? null : 2 });
+    if (missing) snapshot.divisions.push(
+        { id: 'late-category', name: 'Ladies Open', ranking_tier_id: rankingTierId, ranking_category: null },
+        { id: 'ready-pair', name: 'Mixed Open', ranking_tier_id: rankingTierId, ranking_category: 2 },
+        { id: 'cancelled-pair', name: 'Cancelled Open', cancelled_at: finishedAt, ranking_tier_id: null, ranking_category: null },
+    );
+    if (isPlatform) snapshot.capabilities.push('settings', 'seeds');
 }
 const session = { user: actor, access_token: 'fake.' + btoa(JSON.stringify({ session_id: sessionId })) + '.fake' };
 const reviewToken = '20999999-0000-4000-8000-000000000004';
@@ -132,7 +149,9 @@ const client = {
 
 createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={[window.testRoute]}>
     <TournamentWorkspace client={client} session={session} scopeId={isHost ? 'org:' + organisationId : 'all'}
-        hostEvent={isHost ? { id: eventId, organisationId } : undefined} returnHref="/event" canAwardRankingPoints={isPlatform} />
+        hostEvent={isHost ? { id: eventId, organisationId } : undefined} returnHref="/event" canAwardRankingPoints={isPlatform}
+        canBuildEvents={isPlatform && Boolean(window.rankingSetupScenario)}
+        onEditEvent={chosen => { window.rankingEditorEvent = chosen.id; }} />
 </MemoryRouter>);
 `;
 
@@ -174,6 +193,41 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
         } finally { await page.close(); }
     }
 
+    await t.test('setup shows exactly which divisions need ranking settings before play', async () => {
+        const options = { rankingSetupScenario: 'missing', testRoute: testEventPath.replace('workspace=results', 'workspace=overview') };
+        const section = 'section[aria-labelledby]:has(> div > h2)';
+        for (const role of ['organiser', 'platform']) {
+            await withRole(role, options, async page => {
+                await waitForText(page, 'Review ranking points setup');
+                const panel = await page.$$eval(section, sections => {
+                    const notice = sections.find(s => s.querySelector('h2')?.textContent === 'Review ranking points setup');
+                    return { text: notice.innerText, divisions: [...notice.querySelectorAll('li')].map(row =>
+                        [...row.children].map(part => part.textContent)) };
+                });
+                assert.deepEqual(panel.divisions, [
+                    ['Men Open', 'Missing ranking tier'],
+                    ['Ladies Open', 'Missing ranking category'],
+                ]);
+                if (role === 'platform') {
+                    await click(page, 'Open event editor');
+                    assert.equal(await page.evaluate(() => window.rankingEditorEvent), 899123457);
+                } else {
+                    assert.match(panel.text, /Ask a platform admin to review these divisions before play/);
+                    assert.doesNotMatch(panel.text, /Open event editor/);
+                }
+                assert(!(await requests(page)).some(([name]) => name.startsWith('review_admin_') || name.startsWith('confirm_admin_')));
+            });
+        }
+        await withRole('organiser', { ...options, testRoute: options.testRoute.replace('workspace=overview', 'workspace=draws') },
+            page => waitForText(page, 'Review ranking points setup'));
+        for (const [role, scenario] of [['scorer', 'missing'], ['organiser', 'configured'], ['organiser', 'rotation'], ['organiser', 'unranked']]) {
+            await withRole(role, { ...options, rankingSetupScenario: scenario }, async page => {
+                await waitForText(page, 'Fictional ranking tournament');
+                assert(!(await page.evaluate(() => document.body.innerText)).includes('Review ranking points setup'));
+            });
+        }
+    });
+
     await t.test('the organiser sees a missing points profile before publishing a ranked draw', () =>
         withRole('organiser', { flowPhase: 'publish-draw', missingDraftProfile: true,
             testRoute: testEventPath.replace('workspace=results', 'workspace=draws') }, async page => {
@@ -213,7 +267,7 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
                 assert.equal(new URLSearchParams(destination).get('workspace'), workspace);
                 assert.equal(new URLSearchParams(destination).get('division') !== null, Boolean(divisionScoped));
                 if (['players', 'finish', 'finished'].includes(state)) {
-                    await page.click(guide + ' a');
+                    await page.$eval(guide + ' a', link => link.click());
                     await page.waitForFunction(workspace => document.querySelector('.tm-tabs [aria-current="page"]')?.href
                         && new URL(document.querySelector('.tm-tabs [aria-current="page"]').getAttribute('href'), 'https://fixture.example.test').searchParams.get('workspace') === workspace, {}, workspace);
                     assert.equal(await page.$(guide + ' a'), null);
@@ -280,7 +334,7 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
                     await click(page, 'View published points');
                     await waitForText(page, 'No ranking points are currently published for this event.');
                 }
-                await page.click(review);
+                await page.$eval(review, button => { button.focus(); button.click(); });
                 await waitForText(page, 'Review points to award');
                 await click(page, 'Close');
                 await page.waitForSelector('dialog', { hidden: true });
@@ -288,7 +342,7 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
                 assert.equal(idleRequests.filter(([name]) => name === 'tm_rankings_handoff_status').length, 1);
                 assert.equal(idleRequests.filter(([name]) => name === 'get_event_points_sheet').length, Number(open));
 
-                await page.click(review);
+                await page.$eval(review, button => { button.focus(); button.click(); });
                 await waitForText(page, 'Review points to award');
                 await click(page, 'Review points to award');
                 await click(page, 'Award ranking points');

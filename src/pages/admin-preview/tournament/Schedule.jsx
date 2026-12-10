@@ -2,10 +2,11 @@ import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarDays, LockKeyhole, MessageSquare, Send, CalendarX } from 'lucide-react';
-import { canMoveBooking, canShiftPublishedBookings, generateTournamentSchedule, publishedBookingEvidence, reviewBookingShift, tournamentFixtures, tournamentRestMinutes, scheduleIssues, localDay, localTime, localStamp } from './utils/tournament/scheduling';
+import { canMoveBooking, canShiftPublishedBookings, generateTournamentSchedule, publishedBookingEvidence, reviewBookingShift, tournamentFixtures, tournamentPlanningRounds, tournamentRestMinutes, scheduleIssues, localDay, localTime, localStamp } from './utils/tournament/scheduling';
 import { defaultSettings, tournamentWorkflow } from './utils/tournament/workflow';
 import { tournamentDivisionColors as divisionColorMap, divisionTextColor } from './utils/tournament/colors';
 import { canEditCourtAvailability } from './utils/tournament/permissions';
+import RoundPlanning from './RoundPlanning.jsx';
 
 const dateLabel = date => new Date(`${date}T12:00:00`).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' });
 const courtNames = day => Array.from({ length: day?.courts_count || 0 }, (_, index) => `Court ${index + 1}`);
@@ -15,6 +16,18 @@ function savedScheduleSettings(data) {
     return { ...defaultSettings(data.divisions), ...data.settings, ...saved,
         finalsTime: (saved ? saved.finalsTime : data.settings?.finalsTime) ?? '' };
 }
+function mergeRoundPlan(rounds, plan) {
+    const available = new Map(rounds.map(round => [round.key, { ...round, playDate: '', earliestTime: '' }]));
+    const ordered = [];
+    for (const choice of plan) {
+        const round = available.get(choice.key);
+        if (!round) continue;
+        ordered.push({ ...round, ...choice });
+        available.delete(choice.key);
+    }
+    return [...ordered, ...available.values()];
+}
+const roundChoices = rounds => rounds.map(({ key, playDate, earliestTime }) => ({ key, playDate, earliestTime }));
 const scheduleMatchesSource = data => data.schedule.source_fingerprint === data.sourceFingerprint;
 const eventAllowsPublication = data => data.hostSchedule ? data.event.is_visible === true : data.event.is_visible !== false;
 const canReviewPublication = data => data?.schedule?.status === 'draft' && Number.isSafeInteger(data.schedule.revision)
@@ -248,6 +261,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const [dirty, setDirty] = useState(false);
     const [notice, setNotice] = useState(null);
     const [advanced, setAdvanced] = useState(false);
+    const [roundPlan, setRoundPlan] = useState([]);
     const [shiftScope, setShiftScope] = useState(null);
     const [moveReview, setMoveReview] = useState(null);
     const [publication, setPublication] = useState(null);
@@ -271,6 +285,15 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const fixtures = workflow.canPlanSchedule ? tournamentFixtures(data) : [];
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
     const days = data.playDays.filter(d => d.is_active);
+    const pinnedBookings = Object.fromEntries(Object.entries(assignments).filter(([, booking]) => booking.pinned));
+    const initialBookings = data.schedule ? {} : Object.fromEntries(fixtures.filter(f => f.scheduled_start && f.scheduled_end)
+        .map(f => [f.id, { court_name: f.court_name, scheduled_start: f.scheduled_start, scheduled_end: f.scheduled_end, pinned: true }]));
+    const canPlanRounds = workflow.canPlanSchedule && data.capabilities.includes('schedule')
+        && (!data.schedule || data.schedule.status === 'draft') && !data.tournamentFinish?.finishedAt;
+    const planningRounds = canPlanRounds ? tournamentPlanningRounds(fixtures, data.divisions, data.schedule ? pinnedBookings : initialBookings) : [];
+    const plannedRounds = mergeRoundPlan(planningRounds, roundPlan);
+    const hasRoundPlan = plannedRounds.some((round, index) => round.key !== planningRounds[index].key || round.playDate || round.earliestTime);
+    const generationRoundPlan = hasRoundPlan ? roundChoices(plannedRounds) : [];
     const day = days.find(d => d.play_date === date) || days[0];
     const shiftDay = workflow.canPlanSchedule && days.find(d => d.play_date === shiftScope?.playDate);
     if (shiftScope && !shiftDay) setShiftScope(null);
@@ -365,13 +388,12 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     };
     const generateInitial = () => {
         if (!workflow.canPlanSchedule || data.schedule || !days.length || busy) return;
-        return act(async () => {
-            const baseline = Object.fromEntries(fixtures.filter(f => f.scheduled_start && f.scheduled_end).map(f => [f.id, { court_name: f.court_name, scheduled_start: f.scheduled_start, scheduled_end: f.scheduled_end, pinned: true }]));
-            const plan = generateTournamentSchedule(data, data.settings, baseline);
-            await client.saveSchedule(data, plan);
-        }, 'Private schedule saved for review.');
+        let plan;
+        try { plan = generateTournamentSchedule(data, data.settings, initialBookings, generationRoundPlan); }
+        catch (error) { setNotice({ message: error.message, error: true }); return; }
+        setNotice(null);
+        return act(() => client.saveSchedule(data, plan), 'Private schedule saved for review.');
     };
-    const pinnedBookings = () => Object.fromEntries(Object.entries(assignments).filter(([, booking]) => booking.pinned));
     const setPin = (id, pinned) => {
         setAssignments(current => ({ ...current, [id]: { ...current[id], pinned } }));
         setDirty(true);
@@ -381,7 +403,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         let plan;
         const { finalsTime, divisionFinalTimes, divisionRoles } = savedScheduleSettings(data);
         const rebuildSettings = { ...data.settings, finalsTime, divisionFinalTimes, divisionRoles };
-        try { plan = generateTournamentSchedule(data, rebuildSettings, pinnedBookings()); }
+        try { plan = generateTournamentSchedule(data, rebuildSettings, pinnedBookings, generationRoundPlan); }
         catch (error) { setNotice({ message: error.message, error: true }); return; }
         if (!window.confirm('Rebuild the private draft around its existing pinned bookings?')) return;
         setNotice(null);
@@ -431,16 +453,18 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     };
     const regenerate = () => {
         if (data.schedule && !window.confirm('Rebuild unpinned bookings with these settings? Manually pinned and started matches will stay in place.')) return;
-        return act(async () => {
         const updatedDays = data.playDays.map(d => ({ ...d, match_duration_minutes: Number(settings.duration), minimum_break_minutes: Number(settings.rest) }));
-        const pins = pinnedBookings();
-        generateTournamentSchedule({ ...data, playDays: updatedDays }, settings, pins);
-        await client.saveSettings(data, { ...settings, divisionColors: data.settings.divisionColors }, updatedDays);
-        try {
-            const fresh = await client.load(data.event.id);
-            await client.saveSchedule(fresh, generateTournamentSchedule(fresh, settings, pins));
-        } catch (error) { throw new Error('Availability settings were saved, but the schedule was not regenerated. Refresh and review before retrying. ' + error.message); }
-    }, 'Schedule regenerated. Review the private draft before publishing.');
+        const pins = data.schedule ? pinnedBookings : initialBookings;
+        try { generateTournamentSchedule({ ...data, playDays: updatedDays }, settings, pins, generationRoundPlan); }
+        catch (error) { setNotice({ message: error.message, error: true }); return; }
+        setNotice(null);
+        return act(async () => {
+            await client.saveSettings(data, { ...settings, divisionColors: data.settings.divisionColors }, updatedDays);
+            try {
+                const fresh = await client.load(data.event.id);
+                await client.saveSchedule(fresh, generateTournamentSchedule(fresh, settings, pins, generationRoundPlan));
+            } catch (error) { throw new Error('Availability settings were saved, but the schedule was not regenerated. Refresh and review before retrying. ' + error.message); }
+        }, 'Schedule regenerated. Review the private draft before publishing.');
     };
     if (!workflow.canPlanSchedule) return <section className="tm-panel tm-stack">
         <h2>Waiting for division draws</h2>
@@ -510,6 +534,9 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         </div>}
         {notice && <div className={'tm-notice' + (notice.error ? '' : ' info')} role={notice.error ? 'alert' : 'status'}>{notice.message}</div>}
         {issues.length > 0 && <div className="tm-notice" role="alert">{issues[0]}</div>}
+        {!!plannedRounds.length && <RoundPlanning rounds={plannedRounds} days={[...days].sort((a, b) => a.play_date.localeCompare(b.play_date))}
+            busy={busy} onChange={rounds => setRoundPlan(roundChoices(rounds))}
+            onRegenerate={data.schedule ? rebuild : undefined} canRegenerate={hasRoundPlan} />}
         <div className="tm-between"><div className="tm-actions">{days.map(d => <button key={d.play_date} aria-pressed={d.play_date === day.play_date} className={'tm-button ' + (d.play_date === day.play_date ? 'primary' : 'quiet')} onClick={() => setDate(d.play_date)}><CalendarDays size={13} />{dateLabel(d.play_date)}</button>)}</div><label className="tm-field">Show division<SearchableDropdown className="tm-input" value={selectedDivision == null ? 'all' : String(selectedDivision)} onChange={e => go('schedule', e.target.value === 'all' ? null : e.target.value)}><option value="all">All divisions</option>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label></div>
         {!data.schedule && <div className="tm-notice tm-stack"><p>No private schedule has been saved. Generate one to review court bookings before publication.</p><button className="tm-button primary" disabled={busy} onClick={generateInitial}>Generate private schedule</button></div>}
         {data.schedule && <section className="tm-panel tm-stack" aria-label="Court booking">

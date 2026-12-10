@@ -16,6 +16,8 @@ import { canScoreNativeDraw } from '../nativeDrawOperations.js';
 import './TournamentWorkspace.css';
 
 const PHASES = ['Setup', 'Prepare', 'Schedule', 'Live', 'Results', 'Complete'];
+const rankedEventTiers = new Set(['bronze', 'silver', 'gold', 'super gold', 'major']);
+const pointsDrawFormats = new Set(['knockout', 'group_knockout']);
 let contextGeneration = 0;
 const missingClient = { list: async () => { throw new Error('Tournament connection is unavailable.'); }, load: async () => { throw new Error('Tournament connection is unavailable.'); } };
 
@@ -233,6 +235,9 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                 {hostEvent && requested === 'results' && !hostResults && <p className="tm-notice" role="status">Publish a draw before entering results.</p>}
                 {loading ? <p role="status">Loading tournament…</p> : <>
                     {hostNext && !needsRefresh && <OrganiserNextAction next={hostNext} href={href} workspace={workspace} selectedDivision={selectedDivision} />}
+                    {['overview', 'details', 'divisions', 'draws'].includes(workspace) && (caps.includes('seeds') || caps.includes('draws') || caps.includes('settings'))
+                        && <RankingSetupNotice event={data.event} rows={workflow.rows} disabled={busy || needsRefresh}
+                            onEdit={canBuildEvents && onEditEvent ? () => onEditEvent(data.event, load) : undefined} />}
                     {workspace === 'overview' && <Overview data={resultData} workflow={workflow} go={go}
                         canAwardPoints={Boolean(rankingAccess)} host={Boolean(hostEvent)} tabs={tabs} />}
                     {workspace === 'details' && canBuildEvents && onEditEvent && <button className="tm-button" disabled={busy || needsRefresh} onClick={() => onEditEvent(data.event, load)}>Edit event, entry fees & ranking settings</button>}
@@ -330,6 +335,43 @@ function OrganiserNextAction({ next, href, workspace, selectedDivision }) {
         {target && !alreadyOpen && <Link className="tm-button primary" to={target}>
             {next.action}<ArrowRight size={15} aria-hidden="true" />
         </Link>}
+    </section>;
+}
+
+function RankingSetupNotice({ event, rows, onEdit, disabled }) {
+    const heading = useId();
+    const tier = String(event.sapa_status ?? '').trim().toLowerCase().replace(/[_-]/g, ' ');
+    if (event.is_manual !== true || event.is_league || event.is_weekly || event.is_quick_event || event.cancelled_at
+        || ['cancelled', 'canceled', 'withdrawn', 'archived'].includes(String(event.event_status).trim().toLowerCase())
+        || (event.registration_access && event.registration_access !== 'public') || !rankedEventTiers.has(tier)) return null;
+
+    const incomplete = rows.flatMap(({ division, main, confirmation, format }) => {
+        const drawFormat = main?.format ?? (format ? confirmation?.configuration?.format : undefined);
+        if (division.cancelled_at || (drawFormat && !pointsDrawFormats.has(drawFormat))
+            || !Object.hasOwn(division, 'ranking_tier_id') || !Object.hasOwn(division, 'ranking_category')) return [];
+
+        const missing = [
+            !division.ranking_tier_id && 'ranking tier',
+            division.ranking_category == null && 'ranking category',
+        ].filter(Boolean);
+        return missing.length ? [{ division, missing }] : [];
+    });
+    if (!incomplete.length) return null;
+
+    return <section className="tm-panel tm-stack tm-ranking-setup" aria-labelledby={heading}>
+        <div className="tm-between">
+            <h2 id={heading}>Review ranking points setup</h2>
+            {onEdit && <button type="button" className="tm-button" disabled={disabled} onClick={onEdit}>Open event editor</button>}
+        </div>
+        <p className="tm-notice">
+            {onEdit ? 'Open Divisions in Event Builder to complete the settings for divisions awarding 4M points.'
+                : 'Ask a platform admin to review these divisions before play if they award 4M points.'}
+        </p>
+        <ul className="tm-stack">
+            {incomplete.map(({ division, missing }) => <li className="tm-list-item" key={division.id}>
+                <strong>{division.name}</strong><span>Missing {missing.join(' and ')}</span>
+            </li>)}
+        </ul>
     </section>;
 }
 
