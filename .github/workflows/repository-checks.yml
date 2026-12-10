@@ -121,6 +121,10 @@ jobs:
       - run: npm run test:data-api
       - run: npm run test:data-api:db
       - run: psql -X -q -v ON_ERROR_STOP=1 -d fourm_data_api_grant_test -f tests/refundReadAuthorization.sql
+      - name: Verify lower-fee division moves and refund settlement
+        run: |
+          createdb fourm_paid_division_switch_refund_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_paid_division_switch_refund_test -f tests/paidDivisionSwitchRefund.sql
       - name: Verify Rankedin player claims and repairs
         run: psql -X -q -d fourm_data_api_grant_test -f tests/rankedinPlayerIdentity.sql
       - name: Verify native checkout reference compatibility
