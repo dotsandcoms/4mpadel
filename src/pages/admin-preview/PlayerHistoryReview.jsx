@@ -3,7 +3,7 @@ import { ChevronDown, RefreshCw } from 'lucide-react';
 import { Dialog } from './PlayersWorkspace.jsx';
 import RecordLoading from './RecordLoading.jsx';
 import {
-  canQueuePlayerParticipation, loadPlayerHistoryReview, loadPlayerParticipationArchive,
+  canQueuePlayerParticipation, loadPlayerHistoryReview, loadPlayerParticipationArchive, loadPlayerTournamentCoverage,
   playerHistoryPageSize, playerHistoryStatuses, queueReviewedPlayerHistory, queueReviewedPlayerParticipation,
 } from './playerHistoryReview.js';
 import './EventMigrationReview.css';
@@ -126,6 +126,37 @@ function ParticipationArchive({ client, row, refresh, confirmed, busy, onReview,
   </section>;
 }
 
+function TournamentArchiveCoverage({ client, playerId, rankedinId, refresh }) {
+  const [reply, setReply] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const publish = value => setReply({ ...value, client, playerId, rankedinId, refresh });
+    const timeout = setTimeout(() => {
+      controller.abort();
+      publish({ error: 'Checking tournament results timed out.' });
+    }, 20000);
+    loadPlayerTournamentCoverage({ client, playerId, rankedinId, signal: controller.signal })
+      .then(coverage => { if (!controller.signal.aborted) publish({ coverage }); })
+      .catch(error => { if (!controller.signal.aborted) publish({ error: error.message }); })
+      .finally(() => clearTimeout(timeout));
+    return () => { controller.abort(); clearTimeout(timeout); };
+  }, [client, playerId, rankedinId, refresh]);
+  const current = reply?.client === client && reply.playerId === playerId
+    && reply.rankedinId === rankedinId && reply.refresh === refresh ? reply : null;
+  const coverage = current?.coverage;
+  return <section className="emr-player-archive" aria-label="Saved tournament results">
+    <div className="emr-detail-context" role="status">
+      {!current ? <p>Checking saved tournament results…</p>
+        : current.error ? <p>{current.error}</p>
+          : !coverage ? <p>Saved tournament coverage is unavailable for this profile.</p>
+            : coverage.total === 0 ? <p>No published tournament matches are saved for this profile.</p>
+              : <><p>{number.format(coverage.total)} verified {coverage.total === 1 ? 'match' : 'matches'} from published tournaments</p>
+                <span>Latest saved match · {coverage.latestEvent}</span>
+                <span>Coverage includes published tournament results only.</span></>}
+    </div>
+  </section>;
+}
+
 function PlayerHistoryRow({ client, row, open, confirmed, busy, refresh, onToggle, onReview, onCancel, onQueue }) {
   const detailId = useId();
   const { label, tone } = playerHistoryStatuses[row.status];
@@ -133,6 +164,7 @@ function PlayerHistoryRow({ client, row, open, confirmed, busy, refresh, onToggl
   const hasEvidence = row.status === 'verified';
   const matches = row.verifiedMatches;
   const cached = row.legacyMatches;
+  const hasLinkedArchive = row.rankedinId && ['verified', 'unavailable'].includes(row.status);
 
   return <li className="emr-row">
     <button type="button" className="emr-row-toggle" aria-expanded={open} aria-controls={detailId} disabled={busy} onClick={onToggle}>
@@ -149,6 +181,7 @@ function PlayerHistoryRow({ client, row, open, confirmed, busy, refresh, onToggl
             : <p>{evidenceNotes[row.unavailableReason || row.status]}</p>}
           {row.captureAt && <span>Last capture <CaptureTime value={row.captureAt} /></span>}
         </div>
+        {hasLinkedArchive && <TournamentArchiveCoverage client={client} playerId={row.playerId} rankedinId={row.rankedinId} refresh={refresh} />}
         {cached !== null && <div className="emr-detail-context emr-cached-history">
           <p>{number.format(cached)} cached {cached === 1 ? 'match' : 'matches'}</p>
           {row.legacyPastUpdatedAt && <span>Last past refresh <CaptureTime value={row.legacyPastUpdatedAt} /></span>}
@@ -159,7 +192,7 @@ function PlayerHistoryRow({ client, row, open, confirmed, busy, refresh, onToggl
           <p>4M will {row.captureStage === 'profile' ? 'check the linked profile' : 'capture the match history'} for RankedIn {row.rankedinId} in the background.</p>
           {hasEvidence && <p>The verified history stays available while the capture runs.</p>}
         </CaptureAction>}
-        {row.rankedinId && ['verified', 'unavailable'].includes(row.status) && <ParticipationArchive
+        {hasLinkedArchive && <ParticipationArchive
           key={row.rankedinId} client={client} row={row} refresh={refresh} confirmed={confirmed === 'participation'}
           busy={busy} onReview={() => onReview('participation')} onCancel={onCancel} onQueue={onQueue} />}
       </>}

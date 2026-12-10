@@ -96,6 +96,34 @@ export async function loadPlayerHistoryReview({ client, search, status, page, si
   return { total: expectedTotal, summary, evidence: decodeEvidence(data.evidence, summary), rows };
 }
 
+export async function loadPlayerTournamentCoverage({ client, playerId, rankedinId, signal }) {
+  if (!exactId(playerId) || !providerId(rankedinId)) return null;
+  signal?.throwIfAborted();
+  const request = client.rpc('get_public_player_archived_tournament_results', {
+    p_player_id: playerId, p_rankedin_id: rankedinId, p_offset: 0, p_limit: 1,
+  });
+  const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);
+  signal?.throwIfAborted();
+  if (missing(error) || (!error && data === null)) return null;
+  if (error || data?.source !== 'archive' || data.coverage !== 'published-tournament-results'
+    || data.playerId !== playerId || data.rankedinId !== rankedinId || !/^[a-f0-9]{32}$/.test(data.revision ?? '')
+    || !count(data.total) || data.total > 10000 || !Array.isArray(data.matches)
+    || data.matches.length !== Math.min(1, data.total)) {
+    throw new Error('The saved tournament results could not be verified.');
+  }
+  if (!data.total) return { total: 0, latestEvent: null };
+  const [sample] = data.matches;
+  const title = sample?.Info?.EventName;
+  const latestEvent = typeof title === 'string' ? title.trim() : '';
+  if (!exactId(sample?.MatchId) || !exactId(sample?.Info?.ArchivedCalendarEventId)
+    || !latestEvent || latestEvent === 'EventName'
+    || typeof sample?.Score?.IsSummary !== 'boolean' || !Array.isArray(sample.Score.Score) || !sample.Score.Score.length
+    || !sample.Score.Score.every(set => count(set?.Score1) && count(set?.Score2))) {
+    throw new Error('The saved tournament results could not be verified.');
+  }
+  return { total: data.total, latestEvent };
+}
+
 async function loadPlayerParticipationEvidence({ client, playerId, rankedinId, signal }) {
   if (!exactId(playerId) || !providerId(rankedinId) || signal?.aborted) return null;
   try {

@@ -138,6 +138,23 @@ const fixture = `
     },
     async rpc(name,args={}) {
       window.calls.push([name,args]);
+      if(window.mode==='player-history'&&name==='admin_preview_rankedin_player_history'){
+        return {data:{page:1,pageSize:25,total:1,
+          summary:{total:1,verified:0,unavailable:1,sharedLink:0,invalidLink:0,missingLink:0},
+          rows:[{playerId:'9007199254740995',displayName:'Fictional archive player',rankedinId:'R000000042',
+            status:'unavailable',verifiedMatches:null,verifiedAt:null,captureStatus:'gap',captureStage:'matches',
+            unavailableReason:'archive_missing',captureAt:null,captureIssue:'player_match_feed_placeholder',reviewToken:null}]}};
+      }
+      if(window.mode==='player-history'&&name==='get_public_player_archived_tournament_results'){
+        return {data:{source:'archive',coverage:'published-tournament-results',
+          playerId:window.foreignArchive?'9007199254740996':'9007199254740995',rankedinId:'R000000042',
+          revision:'f'.repeat(32),total:7,matches:[{MatchId:'9007199254741995',
+            Info:{EventName:'Fictional Archived Open',ArchivedCalendarEventId:'101'},
+            Score:{IsSummary:true,Score:[{Score1:6,Score2:3}]}}]}};
+      }
+      if(window.mode==='player-history' && ['review_admin_player_participation_capture','get_public_player_rankedin_participation'].includes(name)){
+        return {error:{code:'PGRST202'}};
+      }
       if(name==='account_is_active')return {data:!window.revoked};
       if(name==='is_super_admin')return {data:!tenant};
       if(name==='review_admin_event_competition_handover'){
@@ -331,7 +348,7 @@ const fixture = `
   }
   const initialRoute = window.mode === 'tenant-approval-route'
     ? '/admin-preview/calendar?calView=approvals&reviewEvent=101'
-    : window.mode === 'admin-approval-route' ? '/admin-preview/calendar' : '/admin-preview/calendar?calView=list&calendarEvent=101';
+    : ['admin-approval-route','player-history'].includes(window.mode) ? '/admin-preview/calendar' : '/admin-preview/calendar?calView=list&calendarEvent=101';
   createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={[initialRoute]}>
     <CurrentRoute />
     <main className="ap-root"><div className="ap-app"><div className="ap-main">
@@ -431,6 +448,25 @@ test('Calendar competition handover uses an exact reviewed source', async t => {
         '/admin-preview/calendar');
     }, { openSource: false });
   });
+
+  await t.test('shows verified tournament coverage without claiming complete career history', () =>
+    withPage('player-history', 390, async page => {
+      const coverage = 'dialog [aria-label="Saved tournament results"]';
+      await click(page,'Player history review');
+      await wait(page,'dialog .emr-row-toggle','Fictional archive player');
+      assert.deepEqual(await calls(page,'get_public_player_archived_tournament_results'),[]);
+      await page.click('dialog .emr-row-toggle');
+      await wait(page,coverage,'7 verified matches from published tournaments');
+      await wait(page,coverage,'Fictional Archived Open');
+      await wait(page,'dialog .emr-detail','Its complete match history still needs to be captured');
+      assert.deepEqual(await calls(page,'get_public_player_archived_tournament_results'),[
+        {p_player_id:'9007199254740995',p_rankedin_id:'R000000042',p_offset:0,p_limit:1},
+      ]);
+      await page.evaluate(() => { window.foreignArchive = true; });
+      await click(page,'Refresh history status','dialog');
+      await wait(page,coverage,'The saved tournament results could not be verified');
+      assert(!(await page.$eval(coverage,node=>node.textContent.includes('7 verified matches'))));
+    }, {openSource:false}));
 
   await t.test('reviews without writing, confirms once and displays only a historical link on the refreshed Source tab', () => withPage('admin', 390, async page => {
     await wait(page, '.cw-record-body', 'RankedIn linked');
