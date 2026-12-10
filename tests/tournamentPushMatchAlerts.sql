@@ -23,7 +23,8 @@ ALTER TABLE players ADD COLUMN approved boolean DEFAULT true, ADD COLUMN bio tex
   ADD COLUMN points integer;
 ALTER TABLE event_registrations ADD COLUMN created_at timestamptz DEFAULT now(), ADD COLUMN is_test boolean;
 ALTER TABLE draw_entries ADD COLUMN player_one_name text, ADD COLUMN player_two_name text;
-ALTER TABLE draw_matches ADD COLUMN actual_finish timestamptz, ADD COLUMN updated_at timestamptz DEFAULT now();
+ALTER TABLE draw_matches ADD COLUMN actual_finish timestamptz, ADD COLUMN updated_at timestamptz DEFAULT now(),
+  ADD COLUMN result_summary smallint[];
 ALTER TABLE tournament_schedules ADD COLUMN status text, ADD COLUMN published_revision integer;
 
 \ir ../supabase/migrations/20260814_player_push_notifications.sql
@@ -34,6 +35,7 @@ ALTER TABLE tournament_schedules ADD COLUMN status text, ADD COLUMN published_re
 \ir ../mobile/supabase/migrations/20260928140000_followed_registration_closed.sql
 \ir ../mobile/supabase/migrations/20261007130000_following_activity.sql
 \ir ../mobile/supabase/migrations/20261008065214_following_important_tournament_updates.sql
+\ir ../mobile/supabase/migrations/20261210065539_track_summary_only_match_notification_revisions.sql
 \ir ../mobile/supabase/migrations/20261210070433_notify_players_when_match_booking_is_removed.sql
 \ir ../mobile/supabase/migrations/20261210090217_deliver_urgent_match_alerts.sql
 
@@ -320,5 +322,19 @@ SELECT pg_temp.assert((
   SELECT count(*) = 4 AND bool_and(context ? 'skip')
   FROM match_outbox WHERE type = 'tournament_live' AND data->>'scheduled' IS DISTINCT FROM 'true'
 ), 'The worker must reject a start alert after the match finishes');
+
+-- A completed match may store just its set totals, with no individual games.
+DELETE FROM draw_match_sets WHERE match_id=:'match_id';
+UPDATE draw_matches SET result_summary='{2,0}' WHERE id=:'match_id';
+SELECT refresh_tournament_notifications();
+SELECT pg_temp.assert((
+  SELECT state->'scores'='[[2,0]]'::jsonb FROM notification_match_snapshots WHERE match_id=:'match_id'
+), 'The first scored result must include its saved set totals in the match snapshot');
+UPDATE draw_matches SET result_summary='{2,1}' WHERE id=:'match_id';
+SELECT refresh_tournament_notifications();
+SELECT pg_temp.assert((
+  SELECT count(*)=4 AND bool_and(type='result_corrected' AND revision=md5(notification_match_state(:'match_id')::text))
+  FROM tournament_notification_jobs WHERE topic='match-update:'||:'match_id'
+), 'A changed set total must create a new score revision for the same four players');
 
 ROLLBACK;
