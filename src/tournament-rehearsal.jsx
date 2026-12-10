@@ -19,6 +19,7 @@ function RehearsalStatus({ loading = false }) {
 
 function PublicRehearsalDraw() {
     const [record, setRecord] = useState({ loading: true });
+    const [rehearsalRevision, setRehearsalRevision] = useState(0);
     useEffect(() => {
         const controller = new AbortController();
         async function load() {
@@ -33,7 +34,14 @@ function PublicRehearsalDraw() {
         load();
         return () => controller.abort();
     }, []);
-    return record.event ? <NativeTournamentDraw event={{ ...record.event, venue_name: record.event.venue }} rehearsal refreshInterval={fixture.kind === 'organiser-review' ? 15000 : 0} />
+    useEffect(() => {
+        if (!record.event || fixture.kind !== 'organiser-review') return;
+        const timer = window.setInterval(() => {
+            if (document.visibilityState === 'visible') setRehearsalRevision(revision => revision + 1);
+        }, 15000);
+        return () => window.clearInterval(timer);
+    }, [record.event]);
+    return record.event ? <NativeTournamentDraw event={{ ...record.event, venue_name: record.event.venue }} rehearsal rehearsalRevision={rehearsalRevision} />
         : <RehearsalStatus loading={record.loading} />;
 }
 

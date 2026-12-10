@@ -28,7 +28,7 @@ async function publicRows(table, column, ids, fields = '*') {
     }
 }
 
-export default function NativeTournamentDraw({ event, preview = false, rehearsal = false, allowRankedin = true, refreshInterval = 0 }) {
+export default function NativeTournamentDraw({ event, preview = false, rehearsal = false, allowRankedin = true, rehearsalRevision = 0 }) {
     const [searchParams, setSearchParams] = useSearchParams();
     const [draws, setDraws] = useState([]);
     const [data, setData] = useState(emptyData);
@@ -76,7 +76,7 @@ export default function NativeTournamentDraw({ event, preview = false, rehearsal
         }
         load();
         return () => { active = false; };
-    }, [event.id, preview, rehearsal, refreshTick]);
+    }, [event.id, preview, rehearsal, refreshTick, rehearsalRevision]);
 
     useEffect(() => {
         let active = true;
@@ -84,7 +84,7 @@ export default function NativeTournamentDraw({ event, preview = false, rehearsal
             if (active) setAnnouncements(failure ? [] : next || []);
         });
         return () => { active = false; };
-    }, [event.id, refreshTick]);
+    }, [event.id, refreshTick, rehearsalRevision]);
 
     useEffect(() => {
         let active = true;
@@ -114,7 +114,7 @@ export default function NativeTournamentDraw({ event, preview = false, rehearsal
         }
         load();
         return () => { active = false; };
-    }, [drawIds, rehearsal, refreshTick]);
+    }, [drawIds, rehearsal, refreshTick, rehearsalRevision]);
 
     useEffect(() => {
         setActiveRoundIndex(0);
@@ -145,12 +145,8 @@ export default function NativeTournamentDraw({ event, preview = false, rehearsal
             if (document.visibilityState === 'visible') setRefreshTick(tick => tick + 1);
         };
         document.addEventListener('visibilitychange', onVisible);
-        const timer = refreshInterval ? window.setInterval(onVisible, refreshInterval) : null;
-        return () => {
-            document.removeEventListener('visibilitychange', onVisible);
-            if (timer !== null) window.clearInterval(timer);
-        };
-    }, [refreshInterval]);
+        return () => document.removeEventListener('visibilitychange', onVisible);
+    }, []);
 
     const entryById = useMemo(() => new Map([...data.entries, ...rotations.entries].map(entry => [entry.id, entry])), [data.entries, rotations.entries]);
     const drawById = useMemo(() => new Map(draws.map(draw => [draw.id, draw])), [draws]);
