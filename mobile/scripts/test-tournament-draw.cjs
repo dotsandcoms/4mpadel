@@ -314,6 +314,124 @@ test('native Order of Play reads published rows across divisions with paginated 
   assert.equal((await fetchNativeOrderOfPlay({ ...event, is_manual: false, rankedin_id: '75512' }, [])).length, 0);
   assert.equal(requests.length, seen);
 });
+test('phone Draws and Results use the saved public Americano and Team Americano match rows', async () => {
+  const { createClient } = require('@supabase/supabase-js');
+  const event = { id: 41, is_manual: true, is_visible: true, registration_access: 'public' };
+  const personKey = sequence => '00000000-0000-4000-8000-' + String(sequence).padStart(12, '0');
+  const [a, b, c, d] = [31, 32, 33, 34].map(personKey);
+  const partners = [a, a + ':partner', c, c + ':partner'];
+  const names = ['Fictional Alpha', 'Fictional Bravo', 'Fictional Charlie', 'Fictional Delta'];
+  const publicRoster = ids => ids.map((id, index) => ({ id, name: names[index] }));
+  const matchRow = (draw, key, id, round, status, scheduledStart) => ({
+    id, draw_id: draw, americano_fixture_key: key, group_id: null, stage: 'group', round_number: round,
+    round_label: (draw === 'fixed-rotation' ? 'Team Americano' : 'Americano') + ' · Round ' + round,
+    bracket_position: 1, entry_one_id: null, entry_two_id: null, winner_entry_id: null, result_summary: null,
+    status, scheduled_start: scheduledStart, court_name: 'Court 2',
+  });
+  const [tied, future, unknown, fixed, missingDrawMatch] = [51, 52, 53, 54, 55].map(personKey);
+  const records = {
+    rotating: [
+      matchRow('rotating', 'r1-m1', tied, 1, 'completed', '2026-12-10T06:00:00Z'),
+      matchRow('rotating', 'r2-m1', future, 2, 'pending', null),
+      matchRow('rotating', 'r3-m1', unknown, 3, 'pending', '2026-12-10T06:40:00Z'),
+    ],
+    'fixed-rotation': [matchRow('fixed-rotation', 'r1-m1', fixed, 1, 'completed', '2026-12-10T07:00:00Z')],
+    'missing-draw': [matchRow('missing-draw', 'r1-m1', missingDrawMatch, 1, 'pending', null)],
+  };
+  const fixture = (id, round, one, two, score, scheduledStart) => ({
+    id, round, court: 2, wave: 1, one, two, score, scheduled_start: scheduledStart, scheduled_end: null,
+  });
+  const rotations = {
+    rotating: {
+      rounds: 3, points: 24, courts: 2, players: publicRoster([a, b, c, d]),
+      fixtures: [
+        fixture('r1-m1', 1, [a, b], [c, d], [12, 12], '2026-12-10T06:00:00Z'),
+        fixture('r2-m1', 2, [a, c], [b, d], null, null),
+        fixture('r4-m1', 4, [a, d], [b, c], null, null),
+      ],
+    },
+    'fixed-rotation': {
+      variant: 'team', rounds: 1, points: 24, courts: 2, players: publicRoster(partners), rests: [],
+      teams: [
+        { id: 'team-1', name: names.slice(0, 2).join(' / '), players: partners.slice(0, 2) },
+        { id: 'team-2', name: names.slice(2).join(' / '), players: partners.slice(2) },
+      ],
+      fixtures: [fixture('r1-m1', 1, partners.slice(0, 2), partners.slice(2), [8, 16], '2026-12-10T07:00:00Z')],
+    },
+  };
+  const client = createClient('https://4m-published-rotation.example.test', 'fictional-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: async input => {
+      const url = new URL(input);
+      const query = url.searchParams;
+      let rows = [];
+      switch (url.pathname) {
+        case '/rest/v1/draw_matches': {
+          assert.match(query.get('select'), /americano_fixture_key,draws!inner\(event_id,status\)/);
+          assert.equal(query.get('draws.event_id'), 'eq.41');
+          assert.equal(query.get('draws.status'), 'in.(published,in_progress,completed)');
+          rows = records[query.get('draw_id')?.slice(3)] ?? [];
+          break;
+        }
+        case '/rest/v1/draws': {
+          assert.equal(query.get('event_id'), 'eq.41');
+          assert.equal(query.get('status'), 'in.(published,in_progress,completed)');
+          assert.equal(query.get('select'), 'id,scoring_rules');
+          const drawId = query.get('id').slice(4, -1);
+          if (rotations[drawId]) rows = [{ id: drawId, scoring_rules: { americano: rotations[drawId] } }];
+          break;
+        }
+        case '/rest/v1/draw_entries':
+        case '/rest/v1/draw_groups':
+        case '/rest/v1/draw_standings':
+        case '/rest/v1/draw_match_sets':
+          break;
+        default:
+          assert.fail('Unexpected request outside the public draw reader: ' + url.pathname);
+      }
+      return new Response(JSON.stringify(rows), { headers: { 'Content-Type': 'application/json' } });
+    } },
+  });
+  const { fetchTournamentDraw } = loadDrawModule('tournament-draw-data', {
+    './supabase': { supabase: client }, './event-draws': loadDrawModule('event-draws'), './tournament-draw': mod.exports,
+  });
+  const read = id => fetchTournamentDraw(event, 'native', { id, classId: 'mixed', name: 'Mixed', stage: 0, strength: 0 }, []);
+  const [rotating, team, missing] = await Promise.all([read('rotating'), read('fixed-rotation'), read('missing-draw')]);
+  const matchesFrom = result => result.sections[0].rounds.flatMap(round => round.matches);
+  const [tiedCard, futureCard, unknownCard] = matchesFrom(rotating);
+  assert.deepEqual(Array.from(matchesFrom(rotating), match => match.id), [tied, future, unknown]);
+  assert.equal(rotating.sections[0].kind, 'rotation');
+  assert.equal(team.sections[0].kind, 'rotation');
+  assert.deepEqual(Array.from(tiedCard.one.players, player => player.name), names.slice(0, 2));
+  assert.deepEqual(Array.from(tiedCard.two.players, player => player.name), names.slice(2));
+  assert.equal(tiedCard.completed, true);
+  assert.equal(tiedCard.winner, null);
+  assert.equal(tiedCard.scoreUnit, 'points');
+  assert.deepEqual(JSON.parse(JSON.stringify(tiedCard.scores)), [[12, 12]]);
+
+  assert.deepEqual(Array.from(futureCard.one.players, player => player.name), [names[0], names[2]]);
+  assert.equal(futureCard.completed, false);
+  assert.equal(futureCard.start, null);
+  assert.equal(futureCard.scores.length, 0);
+  assert.equal(unknownCard.one.players.length, 0);
+  assert.equal(unknownCard.two.players.length, 0);
+  assert.equal(unknownCard.scores.length, 0);
+  assert.equal(matchesFrom(missing)[0].one.players.length, 0);
+
+  const [fixedCard] = matchesFrom(team);
+  assert.equal(fixedCard.id, fixed);
+  assert.deepEqual(Array.from(fixedCard.one.players, player => player.name), names.slice(0, 2));
+  assert.deepEqual(Array.from(fixedCard.two.players, player => player.name), names.slice(2));
+  assert.equal(fixedCard.winner, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(fixedCard.scores)), [[8, 16]]);
+  assert.equal(fixedCard.one.players[1].id, null);
+  assert.doesNotMatch(JSON.stringify([rotating, team]), /:partner|@|source_players/);
+
+  const resultBoard = drawBoard(rotating.sections, tied, true);
+  assert.deepEqual(resultBoard.cards.map(card => card.match.id), [tied]);
+  assert.match(JSON.stringify(resultBoard.renderCard(resultBoard.cards[0])), /POINT TOTAL/);
+});
+
 test('Order of Play uses SAST dates, court order, divisions and accent-insensitive player search', () => {
   const { orderOfPlayBookings, orderOfPlayCourts } = loadDrawModule('tournament-order-of-play');
   const sample = (id, start, court, divisionId = 'open', status = 'Upcoming match') => ({ divisionId, division: 'Open', round: 'Final',

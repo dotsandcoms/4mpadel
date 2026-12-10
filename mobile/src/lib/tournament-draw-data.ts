@@ -82,15 +82,19 @@ export async function fetchTournamentDraw(event: EventDetail, source: EventDrawS
   // Published-only table policies are the same ones used by the website's native draw.
   const [entries, matches, groups, standings] = await Promise.all([
     allRows((from, to) => supabase.from('draw_entries').select(entryFields).eq('draw_id', choice.id).order('id').range(from, to)),
-    allRows((from, to) => supabase.from('draw_matches').select(matchFields).eq('draw_id', choice.id).order('round_number').order('bracket_position').order('id').range(from, to)),
+    allRows((from, to) => supabase.from('draw_matches')
+      .select(`${matchFields},draw_id,americano_fixture_key,draws!inner(event_id,status)`)
+      .eq('draw_id', choice.id).eq('draws.event_id', event.id).in('draws.status', publishedStatuses)
+      .order('round_number').order('bracket_position').order('id').range(from, to)),
     allRows((from, to) => supabase.from('draw_groups').select('id,name,display_order').eq('draw_id', choice.id).order('display_order').order('id').range(from, to)),
     allRows((from, to) => supabase.from('draw_standings').select('entry_id,group_id,position,played,won,lost,standings_points').eq('draw_id', choice.id).order('id').range(from, to)),
   ]);
-  const sets: any[] = [];
-  for (let offset = 0; offset < matches.length; offset += 200) {
-    sets.push(...await allRows((from, to) => supabase.from('draw_match_sets').select(setFields).in('match_id', matches.slice(offset, offset + 200).map(m => m.id)).order('id').range(from, to)));
-  }
-  return { sections: nativeDrawSections(matches, entries, sets, groups, standings, directory), updatedAt: new Date().toISOString(), stale: false };
+  const [sets, rotations] = await Promise.all([
+    relatedRows(matches.map(match => match.id), (ids, from, to) => supabase.from('draw_match_sets').select(setFields).in('match_id', ids).order('id').range(from, to)),
+    readPublishedRotations(event.id, matches),
+  ]);
+  const display = applyPublishedRotations(matches, entries, rotations);
+  return { sections: nativeDrawSections(display.matches, display.entries, sets, groups, standings, directory), updatedAt: new Date().toISOString(), stale: false };
 }
 
 async function relatedRows(ids: string[], read: (keys: string[], from: number, to: number) => PromiseLike<{ data: any[] | null; error: unknown }>) {
@@ -108,22 +112,16 @@ type Rotation = {
   fixtures: { id: string; one: string[]; two: string[]; score?: [number, number] | null }[];
 };
 
-export async function fetchNativeOrderOfPlay(event: EventDetail, directory: RankedPlayer[]): Promise<OrderOfPlayMatch[]> {
-  if (!event.is_manual || !isPublicDrawEvent(event)) return [];
-  const rows = await allRows((from, to) => supabase.from('draw_matches')
-    .select(`${matchFields},draw_id,americano_fixture_key,draws!inner(division_id,tournament_divisions(name))`)
-    .eq('draws.event_id', event.id).in('draws.status', publishedStatuses).neq('status', 'cancelled')
-    .not('scheduled_start', 'is', null).order('id').range(from, to));
-  const entryIds = [...new Set<string>(rows.flatMap(row => [row.entry_one_id, row.entry_two_id]).filter(Boolean))];
-  const rotationIds = [...new Set<string>(rows.filter(row => row.americano_fixture_key).map(row => row.draw_id))];
-  const [entries, sets, rotations] = await Promise.all([
-    relatedRows(entryIds, (ids, from, to) => supabase.from('draw_entries').select(entryFields).in('id', ids).order('id').range(from, to)),
-    relatedRows(rows.map(row => row.id), (ids, from, to) => supabase.from('draw_match_sets').select(setFields).in('match_id', ids).order('id').range(from, to)),
-    relatedRows(rotationIds, (ids, from, to) => supabase.from('draws').select('id,scoring_rules').eq('event_id', event.id)
-      .in('status', publishedStatuses).in('id', ids).order('id').range(from, to)),
-  ]);
+async function readPublishedRotations(eventId: number, matches: { draw_id: string; americano_fixture_key?: string | null }[]) {
+  const ids = [...new Set(matches.filter(row => row.americano_fixture_key).map(row => row.draw_id))];
+  return relatedRows(ids, (drawIds, from, to) => supabase.from('draws').select('id,scoring_rules').eq('event_id', eventId)
+    .in('status', publishedStatuses).in('id', drawIds).order('id').range(from, to));
+}
+
+function applyPublishedRotations(rows: any[], entries: any[], rotations: { id: string; scoring_rules?: { americano?: Rotation } }[]) {
+  const displayEntries = [...entries];
   const rotationsByDraw = new Map(rotations.flatMap(draw => {
-    const rotation: Rotation | undefined = draw.scoring_rules?.americano;
+    const rotation = draw.scoring_rules?.americano;
     if (!Array.isArray(rotation?.players) || !Array.isArray(rotation.fixtures)) return [];
     return [[draw.id, {
       players: new Map(rotation.players.map(player => [player.id, player.name])),
@@ -133,20 +131,41 @@ export async function fetchNativeOrderOfPlay(event: EventDetail, directory: Rank
   const matches = rows.map(row => {
     const rotation = rotationsByDraw.get(row.draw_id);
     const fixture = rotation?.fixtures.get(row.americano_fixture_key);
-    if (!rotation || !fixture || !Array.isArray(fixture.one) || !Array.isArray(fixture.two)) return row;
-    const [one, two] = [fixture.one, fixture.two].map((players, index) => {
-      const id = `${row.id}:${index}`;
-      entries.push({ id, player_one_name: rotation.players.get(players[0]), player_two_name: rotation.players.get(players[1]) });
-      return id;
-    });
+    if (!rotation || !fixture || fixture.one?.length !== 2 || fixture.two?.length !== 2
+      || !Array.isArray(fixture.one) || !Array.isArray(fixture.two)) return row;
+    const roster = [...fixture.one, ...fixture.two];
+    const names = roster.map(id => rotation.players.get(id));
+    if (new Set(roster).size !== 4 || names.some(name => typeof name !== 'string' || !name.trim())) return row;
+    // Saved roster keys identify registrations. They are not public player profile IDs.
+    const one = `${row.id}:0`;
+    const two = `${row.id}:1`;
+    displayEntries.push({ id: one, player_one_name: names[0], player_two_name: names[1] },
+      { id: two, player_one_name: names[2], player_two_name: names[3] });
     const score = fixture.score;
-    const hasScore = Array.isArray(score) && score.length === 2 && score.every(value => Number.isInteger(value) && value >= 0);
+    const hasScore = row.status !== 'cancelled' && Array.isArray(score) && score.length === 2
+      && score.every(value => Number.isInteger(value) && value >= 0);
     const winner = !hasScore || score[0] === score[1] ? null : score[0] > score[1] ? one : two;
-    return { ...row, entry_one_id: one, entry_two_id: two, winner_entry_id: winner, status: hasScore ? 'completed' : row.status,
-      result_summary: hasScore ? score : null };
+    return { ...row, entry_one_id: one, entry_two_id: two, winner_entry_id: winner,
+      status: hasScore ? 'completed' : row.status, result_summary: hasScore ? score : null };
   });
-  const reader = nativeDrawMatchReader(entries, sets, directory);
-  return matches.flatMap(row => {
+  return { matches, entries: displayEntries };
+}
+
+export async function fetchNativeOrderOfPlay(event: EventDetail, directory: RankedPlayer[]): Promise<OrderOfPlayMatch[]> {
+  if (!event.is_manual || !isPublicDrawEvent(event)) return [];
+  const rows = await allRows((from, to) => supabase.from('draw_matches')
+    .select(`${matchFields},draw_id,americano_fixture_key,draws!inner(division_id,tournament_divisions(name))`)
+    .eq('draws.event_id', event.id).in('draws.status', publishedStatuses).neq('status', 'cancelled')
+    .not('scheduled_start', 'is', null).order('id').range(from, to));
+  const entryIds = [...new Set<string>(rows.flatMap(row => [row.entry_one_id, row.entry_two_id]).filter(Boolean))];
+  const [entries, sets, rotations] = await Promise.all([
+    relatedRows(entryIds, (ids, from, to) => supabase.from('draw_entries').select(entryFields).in('id', ids).order('id').range(from, to)),
+    relatedRows(rows.map(row => row.id), (ids, from, to) => supabase.from('draw_match_sets').select(setFields).in('match_id', ids).order('id').range(from, to)),
+    readPublishedRotations(event.id, rows),
+  ]);
+  const display = applyPublishedRotations(rows, entries, rotations);
+  const reader = nativeDrawMatchReader(display.entries, sets, directory);
+  return display.matches.flatMap(row => {
     const draw = Array.isArray(row.draws) ? row.draws[0] : row.draws;
     const division = Array.isArray(draw?.tournament_divisions) ? draw.tournament_divisions[0] : draw?.tournament_divisions;
     return draw?.division_id ? [{ divisionId: draw.division_id, division: division?.name || 'Tournament draw', round: row.round_label, match: reader.match(row) }] : [];

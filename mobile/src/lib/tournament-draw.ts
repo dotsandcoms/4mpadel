@@ -4,10 +4,10 @@ type Row = Record<string, any>;
 export type DrawPerson = { name: string; id: string | null; photo: string | null; country: string | null };
 export type DrawTeam = { players: DrawPerson[]; seed: string | null; placeholder: string | null };
 export type DrawMatch = { id: string; round: number; order: number; one: DrawTeam; two: DrawTeam; start: string | null; court: string | null;
-  status: string; completed: boolean; scores: number[][]; summary: boolean; winner: 1 | 2 | null };
+  status: string; completed: boolean; scores: number[][]; summary: boolean; scoreUnit?: 'points'; winner: 1 | 2 | null };
 export type DrawRound = { id: string; name: string; matches: DrawMatch[] };
 export type DrawStanding = { id: string; position: number; team: DrawTeam; played: number; won: number; lost: number; points: number };
-export type DrawSection = { id: string; name: string; kind: 'knockout' | 'group'; rounds: DrawRound[]; standings: DrawStanding[] };
+export type DrawSection = { id: string; name: string; kind: 'knockout' | 'group' | 'rotation'; rounds: DrawRound[]; standings: DrawStanding[] };
 export type DrawChoice = { id: string; classId: string; name: string; stage: number; strength: number; archived?: true; drawKind?: string };
 
 /** Results run from the final backwards. Draw/bracket source order is untouched. */
@@ -146,6 +146,7 @@ export function nativeDrawMatchReader(entries: Row[], sets: Row[], directory: Ra
       one: entryTeam(m.entry_one_id), two: entryTeam(m.entry_two_id), start: m.scheduled_start, court: m.court_name,
       completed: ['completed', 'walkover', 'retired', 'bye'].includes(m.status), status: ({ completed: 'Final score', walkover: 'Walkover', retired: 'Retired', bye: 'Bye', in_progress: 'Live', cancelled: 'Cancelled' } as Record<string, string>)[m.status] || 'Upcoming match',
       scores: summary ? [setTotals] : setScores, summary,
+      ...(m.americano_fixture_key ? { scoreUnit: 'points' as const } : {}),
       winner: m.winner_entry_id && m.winner_entry_id === m.entry_one_id ? 1 : m.winner_entry_id && m.winner_entry_id === m.entry_two_id ? 2 : null,
     };
   };
@@ -160,12 +161,11 @@ export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], 
     sections.push({ id: g.id, name: g.name, kind: 'group', rounds: groupMatches.length ? [{ id: 'group', name: 'Group matches', matches: groupMatches }] : [],
       standings: standings.filter(s => s.group_id === g.id).sort((a, b) => a.position - b.position).map(s => ({ id: s.entry_id, position: s.position, team: entryTeam(s.entry_id), played: s.played, won: s.won, lost: s.lost, points: s.standings_points })) });
   }
-  const knockout = matches.filter(m => !m.group_id);
-  if (knockout.length) {
-    const byMatch = new Map(knockout.map(m => [m.id, m]));
+  const namedRounds = (roundMatches: Row[]) => {
+    const byMatch = new Map(roundMatches.map(m => [m.id, m]));
     // A final and its third-place playoff can share a round number.
     // Keep their published labels separate instead of assigning both the first match's label.
-    const rounds = groupedRounds(knockout.map(normalized)).flatMap(round => {
+    return groupedRounds(roundMatches.map(normalized)).flatMap(round => {
       const labels = new Map<string, DrawMatch[]>();
       for (const match of round.matches) {
         const label = byMatch.get(match.id)?.round_label || round.name;
@@ -173,8 +173,11 @@ export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], 
       }
       return [...labels].map(([name, matches], i) => ({ id: i ? `${round.id}:${i}` : round.id, name, matches }));
     });
-    sections.push({ id: 'knockout', name: 'Tournament draw', kind: 'knockout', rounds, standings: [] });
-  }
+  };
+  const knockout = matches.filter(m => !m.group_id && !m.americano_fixture_key);
+  if (knockout.length) sections.push({ id: 'knockout', name: 'Tournament draw', kind: 'knockout', rounds: namedRounds(knockout), standings: [] });
+  const rotations = matches.filter(m => m.americano_fixture_key);
+  if (rotations.length) sections.push({ id: 'americano', name: 'Round pairings', kind: 'rotation', rounds: namedRounds(rotations), standings: [] });
   return sections;
 }
 
