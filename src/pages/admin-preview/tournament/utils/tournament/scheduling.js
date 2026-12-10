@@ -12,6 +12,33 @@ const intersect = (a, b) => a.some(key => b.includes(key));
 const bookingMoveStates = ['pending', 'scheduled'];
 export const canMoveBooking = match => bookingMoveStates.includes(match?.status)
     && !match.actual_start && !match.actual_finish && !match.automatic_placement;
+export function publishedBookingEvidence(data, matchId) {
+    const schedule = data?.schedule;
+    if (schedule?.status !== 'published' || !Number.isSafeInteger(schedule.revision) || schedule.revision < 1
+        || schedule.published_revision !== schedule.revision || data.event?.is_visible !== true
+        || data.event.cancelled_at || data.tournamentFinish?.finishedAt || !data.capabilities?.includes('schedule')) return null;
+    const match = data.matches.find(row => row.id === matchId);
+    if (!canMoveBooking(match) || !match.entry_one_id || !match.entry_two_id || match.entry_one_id === match.entry_two_id
+        || match.americano_fixture_key || match.winner_entry_id || match.result_type
+        || !Number.isFinite(Date.parse(match.updated_at))) return null;
+    const draw = data.draws.find(row => row.id === match.draw_id);
+    if (!draw || String(draw.event_id) !== String(data.event.id) || !['published', 'in_progress'].includes(draw.status)
+        || !['knockout', 'group_only', 'group_knockout'].includes(draw.format) || !Number.isFinite(Date.parse(draw.updated_at))) return null;
+    const booking = schedule.assignments?.[matchId];
+    const published = schedule.published_assignments?.[matchId];
+    if (booking || published) {
+        const start = Date.parse(match.scheduled_start), end = Date.parse(match.scheduled_end);
+        if (!booking || !published || !match.court_name || !Number.isFinite(start) || !Number.isFinite(end) || end <= start
+            || [booking, published].some(slot => slot.court_name !== match.court_name
+                || Date.parse(slot.scheduled_start) !== start || Date.parse(slot.scheduled_end) !== end)) return null;
+    } else if (match.court_name || match.scheduled_start || match.scheduled_end) return null;
+    return {
+        eventId: String(data.event.id), organisationId: data.organisationId ?? null, scheduleRevision: schedule.revision,
+        drawId: draw.id, drawVersion: draw.updated_at, matchId, matchVersion: match.updated_at,
+        booking: published ? { court_name: published.court_name, scheduled_start: published.scheduled_start, scheduled_end: published.scheduled_end } : null,
+    };
+}
+
 export const tournamentRestMinutes = (playDays, settings) => Math.max(Number(settings.rest ?? 10),
     ...playDays.filter(day => day.is_active).map(day => Number(day.minimum_break_minutes || 0)));
 

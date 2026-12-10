@@ -84,6 +84,10 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
   // Each page owns its fixture so a confirmed publication cannot alter another case.
   let timetable = schedule;
   let currentSnapshot = scheduledSnapshot;
+  if (eventList?.publishedBookingControls) {
+    const booking = schedule.assignments[match.id];
+    currentSnapshot = { ...scheduledSnapshot, matches:[{ ...match, ...booking, status:'scheduled', match_duration_minutes:60 }] };
+  }
   const tournamentSnapshot = () => timetable ? { ...currentSnapshot, schedule:timetable } : eventList?.tournament ?? snapshot;
   const page = await browser.newPage();
   const isPlatform = role === 'platform';
@@ -274,6 +278,33 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
               settlement:{ basis:'current_registrations_v1', activeEntries:5, grossEntryFees:750, totalAmountBilled:750,
                 pendingAmount:150, paid4M:4, paidClub:0, compedEntries:0, commission:20, interimPaid:0,
                 organiserRetained:0, entryFeesRefunded:0, dueToOrg:580, issues:[] } })) }; break;
+          case '/rest/v1/rpc/native_can_remove_reviewed_match_booking':
+            data = false;
+            if (eventList?.publishedBookingControls && isOwner && timetable?.status === 'published') {
+              assert.deepEqual(args,{ p_event_id:77,p_organisation_id:organisationId });
+              data = true;
+            }
+            break;
+          case '/rest/v1/rpc/native_remove_reviewed_match_booking':
+          case '/rest/v1/rpc/native_rebook_reviewed_match_booking': {
+            assert(isOwner && eventList?.publishedBookingControls);
+            const removing = pathname.endsWith('remove_reviewed_match_booking');
+            const [prior] = currentSnapshot.matches;
+            assert.deepEqual(args,{ p_event_id:77,p_organisation_id:organisationId,p_draw_id:draw.id,
+              p_expected_draw:draw.updated_at,p_match_id:match.id,p_expected_match:prior.updated_at,
+              p_expected_schedule:timetable.revision,...(removing ? {} : { p_booking:{
+                court_name:'Court 2',scheduled_start:'2034-10-03T06:00:00.000Z',scheduled_end:'2034-10-03T07:00:00.000Z',
+              } }) });
+            const timings = args.p_booking || { court_name:null,scheduled_start:null,scheduled_end:null };
+            const updatedAt = removing ? '2034-10-03T10:02:00Z' : '2034-10-03T10:03:00Z';
+            const assignments = removing ? {} : { [match.id]:args.p_booking };
+            timetable = { ...timetable, revision:timetable.revision+1, published_revision:timetable.revision+1,
+              assignments, published_assignments:assignments };
+            currentSnapshot = { ...currentSnapshot, matches:[{ ...prior,...timings,updated_at:updatedAt,status:removing ? 'pending' : 'scheduled' }] };
+            data = { eventId:'77',drawId:draw.id,matchId:match.id,updatedAt,scheduleRevision:timetable.revision,
+              publishedRevision:timetable.published_revision,status:removing ? 'removed' : 'rebooked' };
+            break;
+          }
           case '/rest/v1/rpc/tm_host_schedule':
             assert.equal(role,'owner');
             assert(allowedOrganisation(args.p_organisation));
@@ -693,6 +724,38 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
       await contains(page,'All registered players · 4 eligible app accounts');
       assert(calls.every(call => !['send','publish'].includes(call.args?.p_action)));
     },{ ...savedSchedule,status:'draft' });
+  });
+  await t.test('an organiser can review, remove and rebook one published match', async () => {
+    const route = '/admin-preview/event?event=77&action=host-draw&workspace=schedule&division=one';
+    const schedule = { ...savedSchedule,status:'published',published_revision:savedSchedule.revision,
+      published_assignments:savedSchedule.assignments };
+    const writes = calls => calls.filter(call => /native_(remove|rebook)_reviewed_match_booking$/.test(call.pathname));
+    await withPage('owner',route,async (page,calls) => {
+      await contains(page,'Find a match');
+      await clickSelector(page,'.tm-match-card');
+      await click(page,'Remove published booking');
+      await contains(page,'The match stays in the draw.');
+      assert.equal(writes(calls).length,0);
+      await click(page,'Cancel','dialog button');
+      assert.equal(writes(calls).length,0);
+      await click(page,'Remove published booking');
+      await click(page,'Remove booking','dialog button');
+      await contains(page,'Booking removed from the public timetable');
+      assert.equal(writes(calls).length,1);
+      assert.equal(await page.$('.tm-match-card'),null);
+
+      await clickSelector(page,'section[aria-label="Court booking"] .ap-select-trigger');
+      await click(page,'Pair A vs Pair B · Open doubles · Court and time pending','[role="option"]');
+      await contains(page,'Court and time to be confirmed');
+      await page.select('section[aria-label="Court booking"] form label:nth-child(2) select','Court 2');
+      await click(page,'Review new booking');
+      await contains(page,'The new court and time will be published immediately.');
+      assert.equal(writes(calls).length,1);
+      await click(page,'Publish new booking','dialog button');
+      await contains(page,'New court booking published');
+      assert.equal(writes(calls).length,2);
+      assert.match(await page.$eval('.tm-match-card',card=>card.getAttribute('aria-label')),/08:00/);
+    },schedule,{ events:[event],completions:[],publishedBookingControls:true });
   });
   await t.test('the schedule shortcut requires fresh publication and existing event messaging access', async () => {
     for (const [role,route,schedule] of [

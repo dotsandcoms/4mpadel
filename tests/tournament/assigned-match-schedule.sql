@@ -3,13 +3,17 @@ do $$ begin
   assert current_database()='fourm_prod_finish_fixture' and to_regnamespace('test_fixture') is not null;
 end $$;
 \ir ../../supabase/migrations/20261210053303_reviewed_assigned_match_schedule.sql
+\ir ../../supabase/migrations/20261210071849_reviewed_published_match_booking_changes.sql
 
 do $$ declare signature text;
 begin
   foreach signature in array array[
     'public.native_assigned_match_play_days(bigint,uuid)',
     'public.native_save_assigned_match_schedule(bigint,uuid,timestamptz,uuid,timestamptz,jsonb)',
-    'public.native_save_reviewed_match_schedule(uuid,bigint,uuid,timestamptz,uuid,timestamptz,jsonb)'
+    'public.native_save_reviewed_match_schedule(uuid,bigint,uuid,timestamptz,uuid,timestamptz,jsonb)',
+    'public.native_can_remove_reviewed_match_booking(uuid,bigint)',
+    'public.native_remove_reviewed_match_booking(uuid,bigint,uuid,timestamptz,uuid,timestamptz,integer)',
+    'public.native_rebook_reviewed_match_booking(uuid,bigint,uuid,timestamptz,uuid,timestamptz,integer,jsonb)'
   ] loop
     assert has_function_privilege('authenticated',signature,'EXECUTE');
     assert not has_function_privilege('anon',signature,'EXECUTE');
@@ -17,6 +21,8 @@ begin
   end loop;
   assert not has_function_privilege('authenticated',
     'private.tm_save_reviewed_native_match_schedule(uuid,bigint,uuid,timestamptz,uuid,timestamptz,jsonb,boolean)','EXECUTE');
+  assert not has_function_privilege('authenticated',
+    'private.tm_change_reviewed_published_match_booking(uuid,bigint,uuid,timestamptz,uuid,timestamptz,integer,jsonb)','EXECUTE');
 end $$;
 
 savepoint assigned_match_schedule_fixture;
@@ -170,6 +176,8 @@ do $$ begin
     and (published_assignments->test_fixture.court_object(501)::text->>'scheduled_start')::timestamptz=test_fixture.court_time('09:50')
     from public.tournament_schedules where event_id=943001);
 end $$;
+
+\ir reviewed-published-booking-changes.sql
 
 set role authenticated;
 do $$ declare receipt jsonb:=test_fixture.save_court(943001,311,505,test_fixture.court_booking(3,'12:00','12:45'));

@@ -6,6 +6,7 @@ import { canEnableSilverPlate, prepareLinkedPlate } from '../nativeLinkedPlate.j
 import { isSapaRankingDate, nativeSapaSeedCategory } from '../competition/sapa-main-ranking-edition.ts';
 import { canOpenGroupQualification, needsReviewedGroupQualification } from './utils/tournament/draws.js';
 import { tournamentWorkflow } from './utils/tournament/workflow.js';
+import { publishedBookingEvidence } from './utils/tournament/scheduling.js';
 import { createHostScoringAccess } from './hostScoringAccess.js';
 import { readPublishedEventPoints } from '../../../utils/publicEventPoints.js';
 import { readEventRankingHandoff, readRankingHandoffPage } from './rankingHandoff.js';
@@ -121,6 +122,49 @@ async function verifyFinishSession() {
 async function verifyFinishActor() {
     await verifyActor();
     await verifyFinishSession();
+}
+
+function publishedBookingScope(data) {
+    const organisationId = hostEvent?.organisationId ?? null;
+    if (!userId || !data?.event?.id || data.event.is_visible !== true || !data.capabilities?.includes('schedule')
+        || (hostEvent ? !organisationId || data.organisationId !== organisationId || scopeId !== `org:${organisationId}`
+            || String(data.event.id) !== String(hostEvent.id) || data.hostSchedule !== true : scopeId !== 'all')) return null;
+    return { p_event_id: data.event.id, p_organisation_id: organisationId };
+}
+
+async function discoverPublishedBookingChanges(data) {
+    const scope = publishedBookingScope(data);
+    if (!scope) return false;
+    await verifyFinishActor();
+    const { data: available, error } = await supabase.rpc('native_can_remove_reviewed_match_booking', scope);
+    if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+    if (missingRpc(error)) return false;
+    if (error) throw new Error(error.message);
+    return available === true;
+}
+
+async function changePublishedBooking(data, reviewed, booking = null) {
+    const scope = publishedBookingScope(data);
+    const current = publishedBookingEvidence(data, reviewed.matchId);
+    if (!scope || !current || JSON.stringify(current) !== JSON.stringify(reviewed) || Boolean(booking) === Boolean(current.booking)) {
+        throw new Error('The booking changed. Refresh and review the current timetable.');
+    }
+    const payload = {
+        ...scope, p_draw_id: current.drawId, p_expected_draw: current.drawVersion, p_match_id: current.matchId,
+        p_expected_match: current.matchVersion, p_expected_schedule: current.scheduleRevision,
+        ...(booking ? { p_booking: booking } : {}),
+    };
+    await verifyFinishActor();
+    const { data: receipt, error } = await supabase.rpc(booking ? 'native_rebook_reviewed_match_booking' : 'native_remove_reviewed_match_booking', payload);
+    if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+    if (error) throw new Error(missingRpc(error) ? 'Published booking changes are unavailable on this connection.' : error.message);
+    if (receipt?.eventId !== current.eventId || receipt.drawId !== current.drawId || receipt.matchId !== current.matchId
+        || receipt.status !== (booking ? 'rebooked' : 'removed') || receipt.scheduleRevision !== current.scheduleRevision + 1
+        || receipt.publishedRevision !== receipt.scheduleRevision || !Number.isFinite(Date.parse(receipt.updatedAt))
+        || receipt.updatedAt === current.matchVersion) {
+        throw new Error('The saved booking response did not match this review.');
+    }
+    return receipt;
 }
 
 function finishScope(data, discover = false) {
@@ -642,6 +686,8 @@ return {
         p_assignments: plan.assignments, p_fixtures: plan.fixtures,
         p_settings: hostEvent ? hostScheduleSettings(plan.settings) : plan.settings,
     }),
+    discoverPublishedBookingChanges,
+    changePublishedBooking,
     publishSchedule: data => tournamentRpc('publish_schedule', {
         p_event: data.event.id, p_expected: data.schedule.revision,
         ...(hostEvent ? { p_source: data.sourceFingerprint } : {}),

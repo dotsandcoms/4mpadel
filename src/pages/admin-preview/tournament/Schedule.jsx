@@ -1,8 +1,8 @@
 import SearchableDropdown from '../../../components/SearchableDropdown';
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarDays, LockKeyhole, MessageSquare, Send } from 'lucide-react';
-import { canMoveBooking, canShiftPublishedBookings, generateTournamentSchedule, reviewBookingShift, tournamentFixtures, tournamentRestMinutes, scheduleIssues, localDay, localTime, localStamp } from './utils/tournament/scheduling';
+import { CalendarDays, LockKeyhole, MessageSquare, Send, CalendarX } from 'lucide-react';
+import { canMoveBooking, canShiftPublishedBookings, generateTournamentSchedule, publishedBookingEvidence, reviewBookingShift, tournamentFixtures, tournamentRestMinutes, scheduleIssues, localDay, localTime, localStamp } from './utils/tournament/scheduling';
 import { defaultSettings, tournamentWorkflow } from './utils/tournament/workflow';
 import { tournamentDivisionColors as divisionColorMap, divisionTextColor } from './utils/tournament/colors';
 import { canEditCourtAvailability } from './utils/tournament/permissions';
@@ -80,6 +80,40 @@ function planReviewedBookingMove(data, fixtures, scope) {
         settings: savedScheduleSettings(data) }, scope);
     if (plan) validateAgainstCurrentTimetable(data, fixtures, plan.assignments);
     return plan;
+}
+
+function PublishedBookingDialog({ review, current, busy, onClose, onConfirm }) {
+    const dialog = useRef(null);
+    const id = useId();
+    useEffect(() => {
+        const node = dialog.current;
+        const previous = document.activeElement;
+        node.showModal();
+        return () => { node.close(); previous?.isConnected && previous.focus(); };
+    }, []);
+    const removing = review.booking === null;
+    const slot = removing ? review.evidence.booking : review.booking;
+    return <dialog ref={dialog} className="tm-dialog" aria-labelledby={id} onCancel={event => {
+        event.preventDefault();
+        if (!busy) onClose();
+    }}>
+        <form className="tm-stack" onSubmit={event => {
+            event.preventDefault();
+            if (current && !busy) onConfirm();
+        }}>
+            <h3 id={id}>{removing ? 'Remove published booking?' : 'Review new court booking'}</h3>
+            <p><strong>{review.label}</strong><br />{slot.court_name} · {dateLabel(localDay(slot.scheduled_start))} · {localTime(slot.scheduled_start)}–{localTime(slot.scheduled_end)} SAST</p>
+            <p>{removing ? 'The match stays in the draw. Its time and court will be marked as pending.'
+                : 'The new court and time will be published immediately.'} Players with schedule alerts enabled receive an update.</p>
+            {!current && <p role="alert" className="tm-notice">The timetable changed. Close this review and select the match again.</p>}
+            <div className="tm-actions">
+                <button type="button" className="tm-button quiet" autoFocus disabled={busy} onClick={onClose}>Cancel</button>
+                <button className={removing ? 'ap-danger-button' : 'tm-button primary'} disabled={busy || !current}>
+                    {busy ? 'Saving…' : removing ? 'Remove booking' : 'Publish new booking'}
+                </button>
+            </div>
+        </form>
+    </dialog>;
 }
 
 function MoveBookingDialog({ review, current, busy, onClose, onSave }) {
@@ -217,6 +251,22 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const [shiftScope, setShiftScope] = useState(null);
     const [moveReview, setMoveReview] = useState(null);
     const [publication, setPublication] = useState(null);
+    const [publishedReview, setPublishedReview] = useState(null);
+    const [bookingChanges, setBookingChanges] = useState({ key: null, allowed: false });
+    const bookingChangesKey = data.schedule?.status === 'published' && !data.tournamentFinish?.finishedAt
+        && data.capabilities?.includes('schedule') && data.event.is_visible === true
+        ? JSON.stringify([data.event.id, data.organisationId ?? null]) : null;
+    const readBookingChanges = useEffectEvent(() => client.discoverPublishedBookingChanges(data));
+    useEffect(() => {
+        if (!bookingChangesKey || typeof client.discoverPublishedBookingChanges !== 'function') return;
+        let active = true;
+        readBookingChanges().then(allowed => {
+            if (active) setBookingChanges({ key: bookingChangesKey, allowed });
+        }).catch(() => { if (active) setBookingChanges({ key: bookingChangesKey, allowed: false }); });
+        return () => { active = false; };
+    }, [bookingChangesKey, client]);
+    const canChangePublishedBooking = bookingChanges.key === bookingChangesKey && bookingChanges.allowed;
+
     const workflow = tournamentWorkflow(data);
     const fixtures = workflow.canPlanSchedule ? tournamentFixtures(data) : [];
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
@@ -240,6 +290,13 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         && canMoveBooking(match) && Boolean(assignments[match.id]);
     const inSelectedDivision = fixture => selectedDivision == null || String(fixture.division_id) === String(selectedDivision);
     const canMoveSelection = canMove(selectedMatch) && inSelectedDivision(selectedMatch);
+    const selectedEvidence = canChangePublishedBooking && selectedMatch && inSelectedDivision(selectedMatch)
+        ? publishedBookingEvidence(data, selected) : null;
+    const canRebookSelection = Boolean(selectedEvidence && !selectedEvidence.booking && !selectedBooking);
+    const editableSelection = canMoveSelection || canRebookSelection && !busy && !dirty;
+    const currentPublishedReview = Boolean(publishedReview && !dirty && canChangePublishedBooking
+        && JSON.stringify(publishedBookingEvidence(data, publishedReview.evidence.matchId)) === JSON.stringify(publishedReview.evidence));
+
     const editDay = days.find(d => d.play_date === bookingEdit?.day);
     const reviewPublication = event => {
         const bookings = Object.values(data.schedule.assignments || {});
@@ -281,6 +338,31 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         await saveReviewedBooking(moveReview, planReviewedBookingMove, 'Booking moved in the private draft.');
         setMoveReview(null);
     };
+    const reviewPublishedBooking = (remove = false) => {
+        if (!selectedEvidence || dirty || busy) return;
+        let booking = null;
+        if (!remove) {
+            const start = localStamp(bookingEdit.day, bookingEdit.time);
+            const duration = Number(selectedMatch.match_duration_minutes || editDay?.match_duration_minutes);
+            if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(bookingEdit.time) || !Number.isFinite(start)
+                || !courtNames(editDay).includes(bookingEdit.court) || !Number.isInteger(duration) || duration < 1) {
+                setNotice({ error: true, message: 'Choose an available playing day, court and start time.' });
+                return;
+            }
+            booking = { court_name: bookingEdit.court, scheduled_start: new Date(start).toISOString(),
+                scheduled_end: new Date(start + duration * 60000).toISOString() };
+        }
+        setPublishedReview({ label: selectedMatch.label, evidence: selectedEvidence, booking });
+    };
+    const changePublishedBooking = async () => {
+        if (!currentPublishedReview || busy) return;
+        const { evidence, booking } = publishedReview;
+        await act(async () => {
+            const fresh = await client.load(evidence.eventId);
+            await client.changePublishedBooking(fresh, evidence, booking);
+        }, booking ? 'New court booking published' : 'Booking removed from the public timetable');
+        setPublishedReview(null);
+    };
     const generateInitial = () => {
         if (!workflow.canPlanSchedule || data.schedule || !days.length || busy) return;
         return act(async () => {
@@ -314,12 +396,18 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     }, [dirty]);
     const selectBooking = id => {
         const saved = assignments[id];
-        setSelected(saved ? id : '');
+        const unscheduled = !saved && canChangePublishedBooking && publishedBookingEvidence(data, id);
+        setSelected(saved || unscheduled ? id : '');
         setNotice(null);
-        if (!saved) { setBookingEdit(null); return; }
-        const day = localDay(saved.scheduled_start);
-        setBookingEdit({ day, court: saved.court_name, time: localTime(saved.scheduled_start) });
-        setDate(day);
+        if (saved) {
+            const playDate = localDay(saved.scheduled_start);
+            setBookingEdit({ day: playDate, court: saved.court_name, time: localTime(saved.scheduled_start) });
+            setDate(playDate);
+        } else if (unscheduled && day) {
+            setBookingEdit({ day: day.play_date, court: '', time: String(day.start_time).slice(0, 5) });
+        } else {
+            setBookingEdit(null);
+        }
     };
     const move = (id, playDate, court, time) => {
         const match = fixtures.find(f => f.id === id);
@@ -394,6 +482,8 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
             onClose={() => setPublication(null)} onPublish={publish} />}
         {shiftScope && shiftDay && <ShiftBookingsDialog {...{data, fixtures, busy}} day={shiftDay} divisionId={shiftScope.divisionId}
             onClose={() => setShiftScope(null)} onSave={saveShift} />}
+        {publishedReview && <PublishedBookingDialog review={publishedReview} current={currentPublishedReview} busy={busy}
+            onClose={() => setPublishedReview(null)} onConfirm={changePublishedBooking} />}
         {moveReview && <MoveBookingDialog review={moveReview} busy={busy}
             current={matchesShiftReview(data, fixtures, moveReview) && canMoveBooking(fixtures.find(f => f.id === moveReview.scope.id))}
             onClose={() => setMoveReview(null)} onSave={saveMove} />}
@@ -423,32 +513,44 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         <div className="tm-between"><div className="tm-actions">{days.map(d => <button key={d.play_date} aria-pressed={d.play_date === day.play_date} className={'tm-button ' + (d.play_date === day.play_date ? 'primary' : 'quiet')} onClick={() => setDate(d.play_date)}><CalendarDays size={13} />{dateLabel(d.play_date)}</button>)}</div><label className="tm-field">Show division<SearchableDropdown className="tm-input" value={selectedDivision == null ? 'all' : String(selectedDivision)} onChange={e => go('schedule', e.target.value === 'all' ? null : e.target.value)}><option value="all">All divisions</option>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label></div>
         {!data.schedule && <div className="tm-notice tm-stack"><p>No private schedule has been saved. Generate one to review court bookings before publication.</p><button className="tm-button primary" disabled={busy} onClick={generateInitial}>Generate private schedule</button></div>}
         {data.schedule && <section className="tm-panel tm-stack" aria-label="Court booking">
-            <label className="tm-field">Find a scheduled match<SearchableDropdown className="tm-input" value={selectedMatch && inSelectedDivision(selectedMatch) ? selected : ''}
+            <label className="tm-field">{canChangePublishedBooking ? 'Find a match' : 'Find a scheduled match'}<SearchableDropdown className="tm-input" value={selectedMatch && inSelectedDivision(selectedMatch) ? selected : ''}
                 onChange={e => selectBooking(e.target.value)}>
-                <option value="">Choose a booking</option>
-                {fixtures.filter(f => assignments[f.id] && inSelectedDivision(f)).map(f => <option key={f.id} value={f.id}>
-                    {f.label} · {data.divisions.find(d => d.id === f.division_id)?.name} · {dateLabel(localDay(assignments[f.id].scheduled_start))} {localTime(assignments[f.id].scheduled_start)} · {assignments[f.id].court_name}
-                </option>)}
+                <option value="">{canChangePublishedBooking ? 'Choose a match' : 'Choose a booking'}</option>
+                {fixtures.filter(f => inSelectedDivision(f) && (assignments[f.id]
+                    || canChangePublishedBooking && publishedBookingEvidence(data, f.id))).map(f => {
+                    const slot = assignments[f.id];
+                    const timing = slot ? `${dateLabel(localDay(slot.scheduled_start))} ${localTime(slot.scheduled_start)} · ${slot.court_name}`
+                        : 'Court and time pending';
+                    return <option key={f.id} value={f.id}>{f.label} · {data.divisions.find(d => d.id === f.division_id)?.name} · {timing}</option>;
+                })}
             </SearchableDropdown></label>
-            {selectedMatch && selectedBooking && bookingEdit && inSelectedDivision(selectedMatch) && <>
-                <div><h3>{selectedMatch.label}</h3><p className="muted">{selectedBooking.court_name} · {dateLabel(localDay(selectedBooking.scheduled_start))} · {localTime(selectedBooking.scheduled_start)}–{localTime(selectedBooking.scheduled_end)} SAST</p></div>
+            {selectedMatch && (selectedBooking || canRebookSelection) && bookingEdit && inSelectedDivision(selectedMatch) && <>
+                <div><h3>{selectedMatch.label}</h3><p className="muted">{selectedBooking
+                    ? `${selectedBooking.court_name} · ${dateLabel(localDay(selectedBooking.scheduled_start))} · ${localTime(selectedBooking.scheduled_start)}–${localTime(selectedBooking.scheduled_end)} SAST`
+                    : 'Court and time to be confirmed'}</p></div>
                 {!canMoveBooking(selectedMatch) ? <p className="muted">This booking is locked because the match has started, been resolved or advances automatically.</p>
-                    : <form className="tm-stack" onSubmit={e => { e.preventDefault(); move(selected, bookingEdit.day, bookingEdit.court, bookingEdit.time); }}>
+                    : <form className="tm-stack" onSubmit={e => {
+                        e.preventDefault();
+                        if (canRebookSelection) reviewPublishedBooking();
+                        else move(selected, bookingEdit.day, bookingEdit.court, bookingEdit.time);
+                    }}>
                         <div className="tm-field-row">
-                            <label className="tm-field">Playing day<select required className="tm-input" value={bookingEdit.day} disabled={!canMoveSelection} onChange={e => {
+                            <label className="tm-field">Playing day<select required className="tm-input" value={bookingEdit.day} disabled={!editableSelection} onChange={e => {
                                 const playDate = e.target.value;
                                 const courts = courtNames(days.find(d => d.play_date === playDate));
                                 setBookingEdit(current => ({ ...current, day: playDate, court: courts.includes(current.court) ? current.court : '' }));
                             }}>{days.map(d => <option key={d.play_date} value={d.play_date}>{dateLabel(d.play_date)}</option>)}</select></label>
-                            <label className="tm-field">Court<select required className="tm-input" value={bookingEdit.court} disabled={!canMoveSelection}
+                            <label className="tm-field">Court<select required className="tm-input" value={bookingEdit.court} disabled={!editableSelection}
                                 onChange={e => setBookingEdit({ ...bookingEdit, court: e.target.value })}>
                                 <option value="" disabled>Choose a court</option>{courtNames(editDay).map(court => <option key={court}>{court}</option>)}
                             </select></label>
-                            <label className="tm-field">Start time (SAST)<input required className="tm-input" type="time" step="60" value={bookingEdit.time} disabled={!canMoveSelection}
+                            <label className="tm-field">Start time (SAST)<input required className="tm-input" type="time" step="60" value={bookingEdit.time} disabled={!editableSelection}
                                 onChange={e => setBookingEdit({ ...bookingEdit, time: e.target.value })} /></label>
                         </div>
-                        <div className="tm-actions"><button type="submit" className="tm-button primary" disabled={!canMoveSelection}>{stale && canShift ? 'Review booking move' : 'Move booking in draft'}</button>
-                            {selectedBooking.pinned && !stale && <button type="button" className="tm-button" disabled={!canMoveSelection} onClick={() => setPin(selected, false)}><LockKeyhole size={13} />Unpin booking</button>}
+                        <div className="tm-actions"><button type="submit" className="tm-button primary" disabled={!editableSelection}>{canRebookSelection ? 'Review new booking' : stale && canShift ? 'Review booking move' : 'Move booking in draft'}</button>
+                            {selectedBooking?.pinned && !stale && <button type="button" className="tm-button" disabled={!canMoveSelection} onClick={() => setPin(selected, false)}><LockKeyhole size={13} />Unpin booking</button>}
+                            {selectedEvidence?.booking && <button type="button" className="tm-button quiet" disabled={busy || dirty}
+                                onClick={() => reviewPublishedBooking(true)}><CalendarX size={14} />Remove published booking</button>}
                         </div>
                     </form>}
             </>}
