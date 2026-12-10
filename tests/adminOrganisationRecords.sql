@@ -1,5 +1,7 @@
 \set ON_ERROR_STOP on
 -- Run against a fresh disposable organisation records test database.
+-- Keep fixture roles transactional because subsequent test databases share this cluster.
+begin;
 do $$
 begin
   if current_database()<>'fourm_admin_organisation_records_test'
@@ -63,7 +65,7 @@ select pg_temp.expect(
 );
 \ir ../supabase/migrations/20261210054243_adopt_reviewed_organisation_records.sql
 create temporary table adopted_organisation_records as
-select p.oid,p.xmin::text as row_version,p.prosrc,p.proacl
+select p.oid,p.xmin::text as row_version,p.ctid as row_location,p.prosrc,p.proacl
 from pg_proc p
 where p.oid in (
   'public.admin_organisation_records(text,uuid,jsonb,jsonb)'::regprocedure,
@@ -71,39 +73,42 @@ where p.oid in (
 );
 \ir ../supabase/migrations/20261210054243_adopt_reviewed_organisation_records.sql
 select pg_temp.expect(
-  (select count(*)=2 and bool_and(p.xmin::text=a.row_version and p.prosrc=a.prosrc and p.proacl=a.proacl)
+  (select count(*)=2 and bool_and(p.xmin::text=a.row_version and p.ctid=a.row_location and p.prosrc=a.prosrc and p.proacl=a.proacl)
    from adopted_organisation_records a join pg_proc p on p.oid=a.oid),
   'the exact rerun does not rewrite either installed routine'
 );
 
-begin;
+savepoint mixed_install;
 drop function public.admin_organisation_records(text,uuid,jsonb,jsonb);
 \set ON_ERROR_STOP off
 \ir ../supabase/migrations/20261210054243_adopt_reviewed_organisation_records.sql
 \set mixed_install_state :SQLSTATE
 \set ON_ERROR_STOP on
-rollback;
+rollback to savepoint mixed_install;
+release savepoint mixed_install;
 select pg_temp.expect(:'mixed_install_state'='55000','a partial installation is rejected');
 
-begin;
+savepoint wrong_options;
 alter function private.admin_organisation_records(text,uuid,jsonb,jsonb) set search_path='public';
 \set ON_ERROR_STOP off
 \ir ../supabase/migrations/20261210054243_adopt_reviewed_organisation_records.sql
 \set wrong_options_state :SQLSTATE
 \set ON_ERROR_STOP on
-rollback;
+rollback to savepoint wrong_options;
+release savepoint wrong_options;
 select pg_temp.expect(:'wrong_options_state'='55000','unexpected function options are rejected');
 
-begin;
+savepoint wrong_grants;
 grant execute on function public.admin_organisation_records(text,uuid,jsonb,jsonb) to anon;
 \set ON_ERROR_STOP off
 \ir ../supabase/migrations/20261210054243_adopt_reviewed_organisation_records.sql
 \set wrong_grants_state :SQLSTATE
 \set ON_ERROR_STOP on
-rollback;
+rollback to savepoint wrong_grants;
+release savepoint wrong_grants;
 select pg_temp.expect(:'wrong_grants_state'='55000','unexpected execute grants are rejected');
 
-begin;
+savepoint drifted_body;
 create or replace function public.admin_organisation_records(
   p_action text, p_organisation_id uuid default null, p_expected jsonb default '{}'::jsonb, p_data jsonb default '{}'::jsonb
 ) returns jsonb language sql security invoker set search_path='' as $$
@@ -113,7 +118,8 @@ $$;
 \ir ../supabase/migrations/20261210054243_adopt_reviewed_organisation_records.sql
 \set drifted_body_state :SQLSTATE
 \set ON_ERROR_STOP on
-rollback;
+rollback to savepoint drifted_body;
+release savepoint drifted_body;
 select pg_temp.expect(:'drifted_body_state'='55000','a different function body is rejected');
 
 insert into public.players values(7,'owner@example.invalid'),(8,'teammate@example.invalid'),(9,'blocked-owner@example.invalid');
@@ -179,3 +185,5 @@ begin
   perform pg_temp.expect(not exists(select 1 from public.organisation_members),'memberships removed');
 end
 $test$;
+
+rollback;
