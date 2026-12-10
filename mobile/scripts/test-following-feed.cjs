@@ -227,6 +227,79 @@ test('background collection releases failed leases and still saves another sourc
   assert.equal(calls.find(c => c.args?.p_key === 'pro_match:77').args.p_items[0].kind, 'result');
 });
 
+test('4M-only background activity refreshes native activity and keeps Pro results and retries', async () => {
+  const worker = load('supabase/functions/deliver-push/following-activity.ts', () => model);
+  const calls = [], requests = [];
+  const lease = '00000000-0000-4000-8000-000000000001';
+  const local = { source: 'local', target_id: '9', source_key: 'local:9', lease_id: lease };
+  const pro = { source: 'pro_match', target_id: '77', source_key: 'pro_match:77', lease_id: lease };
+  const failingPro = { ...pro, target_id: '78', source_key: 'pro_match:78' };
+  const mislabelled = { ...local, source: 'pro_match' };
+  const db = { rpc: async (name, args) => {
+    calls.push({ name, args });
+    return { data: name === 'claim_pro_following_sources' ? [local, pro, mislabelled, failingPro] : null, error: null };
+  } };
+  const result = await worker.refreshFollowingActivity(db, 'server-token', async url => {
+    requests.push(url);
+    if (url.endsWith('/78')) throw new Error('Unavailable');
+    return { ok: true, headers: new Headers(), json: async () => ({ data: { ...match, status: 'finished' } }) };
+  }, { includeRankedin: false });
+  assert.equal(result.processed, 1);
+  assert.equal(result.failed, 3);
+  assert.deepEqual(calls.map(call => call.name), [
+    'refresh_following_activity', 'claim_pro_following_sources', 'finish_following_source', 'finish_following_source',
+  ]);
+  assert.equal(calls[1].args.p_limit, 6);
+  assert.ok(requests.length > 0 && requests.every(url => new URL(url).hostname === 'padelapi.org'));
+  assert.equal(calls.find(call => call.args?.p_key === pro.source_key).args.p_items[0].kind, 'result');
+  assert.equal(calls.find(call => call.args?.p_key === failingPro.source_key).args.p_snapshot, null);
+  assert.ok(calls.every(call => call.args?.p_key !== local.source_key));
+});
+
+test('4M-only activity fails closed if the filtered claim is unavailable or malformed', async () => {
+  const worker = load('supabase/functions/deliver-push/following-activity.ts', () => model);
+  for (const claim of [{ data: null, error: { code: 'PGRST202' } }, { data: {}, error: null }]) {
+    const calls = [];
+    const db = { rpc: async name => {
+      calls.push(name);
+      return name === 'claim_pro_following_sources' ? claim : { data: null, error: null };
+    } };
+    let networkRequests = 0;
+    await assert.rejects(worker.refreshFollowingActivity(db, 'server-token', async () => { networkRequests++; }, { includeRankedin: false }));
+    assert.equal(networkRequests, 0);
+    assert.deepEqual(calls, ['refresh_following_activity', 'claim_pro_following_sources']);
+  }
+});
+
+test('default activity still uses the legacy claim and its local result fallback', async () => {
+  const worker = load('supabase/functions/deliver-push/following-activity.ts', () => model);
+  const calls = [], requests = [];
+  const cached = { ...row, Info: { ...row.Info, Date: new Date(Date.now() - 60000).toISOString(),
+    Challenger: { ...row.Info.Challenger, Name: 'Synthetic Local' },
+  } };
+  const db = { rpc: async (name, args) => {
+    calls.push({ name, args });
+    return { data: name === 'claim_following_sources' ? [
+      { source: 'local', target_id: '9', source_key: 'local:9', lease_id: 'old-lease', rankedin_id: 'R000000009', name: 'Synthetic Local' },
+    ] : null, error: null };
+  }, from(table) {
+    assert.equal(table, 'player_matches');
+    return { select() { return this; }, eq() { return this; }, maybeSingle: async () => ({ data: { past_matches: [cached] }, error: null }) };
+  } };
+  const result = await worker.refreshFollowingActivity(db, undefined, async url => {
+    requests.push(url);
+    throw new Error('Legacy provider unavailable');
+  });
+  assert.equal(result.processed, 1);
+  assert.equal(result.failed, 0);
+  assert.equal(requests.length, 1);
+  assert.equal(new URL(requests[0]).hostname, 'api.rankedin.com');
+  assert.deepEqual(calls.map(call => call.name), [
+    'refresh_following_activity', 'claim_following_sources', 'finish_following_source',
+  ]);
+  assert.equal(calls[2].args.p_items[0].kind, 'result');
+});
+
 test('published tournament results keep the authoritative individual score and exclude other matches', () => {
   const event={Id:5,Name:'SA Nationals',StartDate:'2026-10-06'};
   const fixture={Id:7,Date:'06/10/2026 14:00',Challenger:{Player1Id:407,Name:'Mark',Player2Name:'Paul'},Challenged:{Player1Id:9,Name:'Brad',Player2Name:'Jason'},MatchResult:{IsPlayed:true,IsFirstParticipantWinner:false,Score:{IsFirstParticipantWinner:true,FirstParticipantScore:2,SecondParticipantScore:0,DetailedScoring:[{FirstParticipantScore:6,SecondParticipantScore:0},{FirstParticipantScore:6,SecondParticipantScore:0}]}}};

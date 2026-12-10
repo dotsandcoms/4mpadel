@@ -166,6 +166,10 @@ jobs:
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_roster_identity_candidates_test -f tests/adminEventRosterIdentityCandidates.sql
           createdb fourm_admin_event_roster_guest_decisions_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_event_roster_guest_decisions_test -f tests/adminEventRosterGuestDecisions.sql
+      - name: Verify 4M Following without RankedIn feeds
+        run: |
+          createdb fourm_following_provider_cutover_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_following_provider_cutover_test -f mobile/scripts/test-following-provider-cutover.sql
       - name: Verify native checkout reference compatibility
         run: |
           createdb fourm_native_checkout_test

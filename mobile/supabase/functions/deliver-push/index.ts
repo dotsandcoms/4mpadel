@@ -105,7 +105,9 @@ Deno.serve(async request => {
     for (let i = 0; i < (jobs?.length ?? 0); i += 5) {
       await Promise.all(jobs!.slice(i, i + 5).map(processJob));
     }
-    await refreshFollowingActivity(client, Deno.env.get('PADEL_API_TOKEN'), providerFetch).catch(() => console.warn('Following activity refresh failed'));
+    await refreshFollowingActivity(client, providerToken, providerFetch, {
+      includeRankedin: Deno.env.get('FOURM_ONLY_RANKEDIN_FEEDS')?.toLowerCase() !== 'true',
+    }).catch(() => console.warn('Following activity refresh failed'));
     const liveScores = Promise.all([
       refreshPinnedScores(client, providerFetch, providerToken, expo)
         .catch(() => console.warn('Pinned Pro Padel scores could not refresh')),
