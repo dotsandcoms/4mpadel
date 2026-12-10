@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { Dialog } from './PlayersWorkspace';
 import { PUSH_DESTINATIONS, PUSH_EVENT_SECTIONS, pushAudience, pushMessage, pushHistoryDate, pushBroadcastRead, previewPushAudience, searchPushPlayers, pushBroadcastHistory, reviewPushTest, queuePushBroadcast } from './pushBroadcastData.js';
+import { eventContext } from './communicationEvent.js';
 import './PushBroadcastWorkspace.css';
 
 // Remount the controller for client/identity/scope changes: old async work cannot
@@ -85,20 +87,27 @@ function PushHistory({ history, page, onPage, onRefresh }) {
 }
 
 export default function PushBroadcastWorkspace(props) {
+  const { search } = useLocation();
+  const hasEventContext = new URLSearchParams(search).has('event');
+  const initialEventId = eventContext(search);
   const context=useMemo(()=>({key:++generation,client:props.client,userId:props.session?.user?.id,email:props.session?.user?.email,scopeId:props.scopeId}),[props.client,props.session?.user?.id,props.session?.user?.email,props.scopeId]);
-  return <PushController key={context.key} {...props}/>;
+  return <PushController key={[context.key, hasEventContext, initialEventId].join(":")} {...props} hasEventContext={hasEventContext} initialEventId={initialEventId}/>;
 }
-function PushController({client,session,scopeId='all',refreshRevision=0}) {
+function PushController({client,session,scopeId='all',refreshRevision=0,hasEventContext,initialEventId}) {
   const [catalog,setCatalog]=useState({loading:true}),[history,setHistory]=useState({loading:true});
   const [historyPage,setHistoryPage]=useState(1),[busy,setBusy]=useState(false),[status,setStatus]=useState('');
   const pending=useRef(null),request=useRef(null);
   useEffect(() => () => pending.current?.abort(), []);
-  const [eventIds,setEventIds]=useState([]),[players,setPlayers]=useState([]),[payment,setPayment]=useState('all'),[partner,setPartner]=useState('all'),[excluded,setExcluded]=useState([]);
+  const [chosenEventIds,setChosenEventIds]=useState(null),[players,setPlayers]=useState([]),[payment,setPayment]=useState('all'),[partner,setPartner]=useState('all'),[excluded,setExcluded]=useState([]);
+  const linkedEventId = catalog.rows?.find(event => String(event.id) === initialEventId)?.id;
+  // An explicit selection, including clearing the list, takes precedence over the incoming link.
+  const eventIds = useMemo(() => chosenEventIds ?? (linkedEventId ? [linkedEventId] : []), [chosenEventIds, linkedEventId]);
+  const eventHandoffUnresolved = hasEventContext && chosenEventIds === null && !linkedEventId;
   const [query,setQuery]=useState(''),[results,setResults]=useState({rows:[]}),[audience,setAudience]=useState({}),[revision,setRevision]=useState(0);
   const [title,setTitle]=useState(''),[body,setBody]=useState(''),[path,setPath]=useState('/calendar'),[review,setReview]=useState(null),[error,setError]=useState(''),[recipientSearch,setRecipientSearch]=useState('');
   const options=useMemo(()=>({client,userId:session?.user?.id,expectedEmail:session?.user?.email,scopeId}),[client,session?.user?.id,session?.user?.email,scopeId]);
   const selection=useMemo(()=>pushAudience({eventIds,playerIds:players.map(p=>p.id),payment,partner,excluded}),[eventIds,players,payment,partner,excluded]);
-  const key=JSON.stringify(selection), current=audience.key===key?audience.data:null;
+  const key=JSON.stringify(selection), current=!eventHandoffUnresolved&&audience.key===key?audience.data:null;
   useEffect(()=>{
     const abort=new AbortController(); const opts={...options,signal:abort.signal};
     queueMicrotask(()=>{if(!abort.signal.aborted){setCatalog({loading:true});}});
@@ -132,11 +141,12 @@ function PushController({client,session,scopeId='all',refreshRevision=0}) {
     return()=>{abort.abort();clearTimeout(timer);clearTimeout(timeout);};
   },[options,query]);
   useEffect(()=>{
+    if (eventHandoffUnresolved) return;
     const abort=new AbortController();queueMicrotask(()=>{if(!abort.signal.aborted){setAudience({loading:true});setReview(null);}});
     const timer=setTimeout(()=>{abort.abort();setAudience({error:'Audience loading timed out. Refresh to retry.'});},20000);
     previewPushAudience({...options,signal:abort.signal},selection).then(data=>{if(!abort.signal.aborted)setAudience({key,data});}).catch(e=>{if(!abort.signal.aborted)setAudience({error:e.message});}).finally(()=>clearTimeout(timer));
     return()=>{abort.abort();clearTimeout(timer);};
-  },[options,selection,key,revision,refreshRevision]);
+  },[options,selection,key,revision,refreshRevision,eventHandoffUnresolved]);
   const events=catalog.rows||[], visible=(current?.recipients||[]).filter(p=>`${p.name} ${p.email}`.toLowerCase().includes(recipientSearch.toLowerCase()));
   const [destination,queryView]=path.split('?tab=');
   const changeDestination=value=>{setPath(value);setReview(null);};
@@ -156,7 +166,7 @@ function PushController({client,session,scopeId='all',refreshRevision=0}) {
     finally{if(!abort.signal.aborted)setBusy(false);pending.current=null;}
   };
   const send=async()=>{
-    if(!review||pending.current)return;
+    if(!review||pending.current||eventHandoffUnresolved)return;
     const snapshot=review, signature=JSON.stringify([snapshot.kind,snapshot.message,snapshot.selection]);
     if(request.current?.signature!==signature)request.current={signature,id:crypto.randomUUID()};
     const abort=new AbortController();
@@ -179,9 +189,13 @@ function PushController({client,session,scopeId='all',refreshRevision=0}) {
         {query.trim().length>=2&&!results.loading&&!results.error&&!results.rows.length&&<p>No matching players.</p>}
         <ul className="ap-push-list">{results.rows.map(player=><li key={player.id}><span><b>{player.name||'Player'}</b><small>{player.email}</small></span><button className="ap-secondary" disabled={players.some(p=>p.id===player.id)||players.length>=1000} onClick={()=>setPlayers(old=>[...old,player])}>Add</button></li>)}</ul>
         {players.length>0&&<ul className="ap-push-selected">{players.map(player=><li key={player.id}>{player.name||player.email}<button aria-label={`Remove ${player.name||player.email}`} onClick={()=>setPlayers(old=>old.filter(p=>p.id!==player.id))}>×</button></li>)}</ul>}
-        <label>Add an event list<SearchableDropdown value="" disabled={catalog.loading||!!catalog.error||eventIds.length>=100} onChange={e=>{const id=Number(e.target.value);if(id&&!eventIds.includes(id))setEventIds(old=>[...old,id]);}}><option value="">Search and select an event</option>{events.map(event=><option key={event.id} value={event.id} disabled={eventIds.includes(Number(event.id))}>{event.event_name} · {event.start_date||'Date not set'}</option>)}</SearchableDropdown></label>
+        <label>Add an event list<SearchableDropdown value="" disabled={catalog.loading||!!catalog.error||eventIds.length>=100} onChange={e=>{const id=Number(e.target.value);if(events.some(event => event.id === id)&&!eventIds.includes(id))setChosenEventIds([...eventIds,id]);}}><option value="">Search and select an event</option>{events.map(event=><option key={event.id} value={event.id} disabled={eventIds.includes(Number(event.id))}>{event.event_name} · {event.start_date||'Date not set'}</option>)}</SearchableDropdown></label>
         {catalog.loading&&<p role="status">Loading events…</p>}{catalog.error&&<p role="alert">{catalog.error}</p>}
-        <ul className="ap-push-selected">{eventIds.map(id=><li key={id}>{events.find(e=>Number(e.id)===id)?.event_name||`Event ${id}`}<button aria-label={`Remove event ${id}`} onClick={()=>setEventIds(old=>old.filter(value=>value!==id))}>×</button></li>)}</ul>
+        {eventHandoffUnresolved && (!initialEventId || !catalog.loading) && <>
+          <p role="alert">The linked event is unavailable for push broadcasts.</p>
+          <button className="ap-secondary" type="button" onClick={() => setChosenEventIds([])}>Choose other recipients</button>
+        </>}
+        <ul className="ap-push-selected">{eventIds.map(id=><li key={id}>{events.find(e=>Number(e.id)===id)?.event_name||`Event ${id}`}<button aria-label={`Remove event ${id}`} onClick={()=>setChosenEventIds(eventIds.filter(value=>value!==id))}>×</button></li>)}</ul>
         <div className="ap-push-fields"><label>Payment status<SearchableDropdown value={payment} onChange={e=>setPayment(e.target.value)}><option value="all">All payments</option><option value="paid">Paid</option><option value="pending">Pending / unpaid</option></SearchableDropdown></label><label>Partner status<SearchableDropdown value={partner} onChange={e=>setPartner(e.target.value)}><option value="all">All entries</option><option value="has_partner">Has a partner</option><option value="solo">Solo / no partner</option></SearchableDropdown></label></div>
         {(payment!=='all'||partner!=='all')&&<p>Payment and partner filters cover site registrations. For league rosters and RankedIn lists, select All payments and All entries. Individual selections are always included.</p>}
       </section>
@@ -192,14 +206,14 @@ function PushController({client,session,scopeId='all',refreshRevision=0}) {
         </SearchableDropdown></label>}
         <p>Choose a published event that players can open in the app.</p>
       </section>
-    </div><aside><section><h2>Notification preview</h2><div className="ap-push-notification"><small>4M Padel · now</small><h3>{title||'Your notification title'}</h3><p>{body||'Your message will appear here.'}</p></div><button type="button" className="ap-secondary" disabled={busy||!title.trim()||!body.trim()} onClick={buildTestReview}>Review test to me</button></section>
+    </div><aside><section><h2>Notification preview</h2><div className="ap-push-notification"><small>4M Padel · now</small><h3>{title||'Your notification title'}</h3><p>{body||'Your message will appear here.'}</p></div><button type="button" className="ap-secondary" disabled={busy||eventHandoffUnresolved||!title.trim()||!body.trim()} onClick={buildTestReview}>Review test to me</button></section>
       <section><h2>Audience preview</h2>{audience.loading&&<p role="status">Updating audience…</p>}{audience.error&&<p role="alert">{audience.error}</p>}{current&&<><dl>{[['ready','Can receive push'],['total','Selected players'],['disabled','Push disabled'],['no_device','No app device']].map(([name,label])=><div key={name}><dt>{label}</dt><dd>{current[name]}</dd></div>)}</dl><details><summary>Review all recipients</summary><label>Find a recipient<input value={recipientSearch} onChange={e=>setRecipientSearch(e.target.value)} placeholder="Name or email…"/></label><ul className="ap-push-list ap-push-recipients">{visible.map(person=><li key={person.email}><span><b>{person.name}</b><small>{person.email}</small><small>{({ready:'Push available',disabled:'Push disabled',no_device:'No app device'})[person.availability]}</small></span><button className="ap-secondary" onClick={()=>setExcluded(old=>[...old,person.email])}>Exclude</button></li>)}</ul></details></>}
         {excluded.length>0&&<button className="ap-secondary" onClick={()=>setExcluded([])}>Restore {excluded.length} excluded recipients</button>}
         <p>Push respects notification preferences and quiet hours. Selected recipients also receive an app-inbox entry.</p>
         {error&&!review&&<p role="alert">{error}</p>}{status&&<p role="status">{status}</p>}<button className="ap-primary" disabled={!current?.ready||audience.loading||busy} onClick={buildReview}>Review broadcast</button>
       </section></aside></fieldset>
     <PushHistory history={history} page={historyPage} onPage={setHistoryPage} onRefresh={() => setRevision(value => value + 1)} />
-    {review&&<Dialog title={review.kind==='test'?'Review test notification':'Review push broadcast'} kicker="Push broadcasts" busy={busy} onClose={()=>{if(!busy)setReview(null);}}>
+    {review&&!eventHandoffUnresolved&&<Dialog title={review.kind==='test'?'Review test notification':'Review push broadcast'} kicker="Push broadcasts" busy={busy} onClose={()=>{if(!busy)setReview(null);}}>
       <div className="ap-push-review">
         <h3>{review.message.p_title}</h3><p>{review.message.p_body}</p>
         <dl><div><dt>Destination</dt><dd>{review.message.p_path}</dd></div><div><dt>Push recipients</dt><dd>{review.audience.ready}</dd></div><div><dt>App inbox recipients</dt><dd>{review.audience.total}</dd></div></dl>

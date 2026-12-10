@@ -11,6 +11,8 @@ const historyMessage = 'Court allocations have changed. Check the tournament sch
   + 'Bring your player pass and arrive 20 minutes before your match.';
 const fixture = `
   import { createRoot } from 'react-dom/client';
+  import { MemoryRouter, Route, Routes } from 'react-router-dom';
+  import MessagingWorkspace from './src/pages/admin-preview/MessagingWorkspace.jsx';
   import PushBroadcastWorkspace from './src/pages/admin-preview/PushBroadcastWorkspace.jsx';
   import EmailBroadcastWorkspace from './src/pages/admin-preview/EmailBroadcastWorkspace.jsx';
   const actor = { id: 'fixture-admin', email: 'authorised-operator@example.test' };
@@ -97,10 +99,15 @@ const fixture = `
       if (name === 'account_is_active') return result(window.active !== false);
       if (name === 'is_super_admin') return result(window.emailPlatform === true);
       if (name === 'can_manage_event') return result(String(args.p_event_id) === window.emailManagedEvent);
-      if (name === 'admin_push_broadcast_events') return result([{ id: 61, event_name: 'Synthetic event', start_date: null }]);
+      if (name === 'admin_push_broadcast_events') return window.denyPushCatalog
+        ? { data: null, error: new Error('Push broadcast access is required.') }
+        : result([
+          { id: 61, event_name: 'Synthetic event', start_date: null },
+          { id: 74, event_name: 'Fictional past open', start_date: '2024-03-16' },
+        ]);
       if (name === 'admin_push_broadcast_players') return result([player]);
       if (name === 'preview_push_broadcast') {
-        const ready = args.p_player_ids.includes(player.id) ? 1 : 0;
+        const ready = args.p_player_ids.includes(player.id) || args.p_event_ids.includes(74) ? 1 : 0;
         return result({ total: ready, ready, disabled: 0, no_device: 0, fingerprint, recipients: ready ? [{ ...player, availability: 'ready' }] : [] });
       }
       if (name === 'list_push_broadcasts_page') {
@@ -122,10 +129,17 @@ const fixture = `
       throw new Error('Unexpected fixture call ' + name);
     },
   };
-  createRoot(document.getElementById('root')).render(window.useEmail
-    ? <EmailBroadcastWorkspace client={client} session={{ user: actor }} scopeId="all" permissions={{ role: window.emailPlatform ? 'super_admin' : 'custom', allowed_tabs: ['email-broadcast'],
-        orgs: window.emailTenant ? [{ id: 'own-only', member_role: 'admin' }] : [] }} />
-    : <PushBroadcastWorkspace client={client} session={{ user: actor }} scopeId="all" />);
+  const session = { user: actor };
+  createRoot(document.getElementById('root')).render(
+    <MemoryRouter initialEntries={[window.broadcastFixtureRoute || '/admin-preview/push']}>
+      <Routes>
+        <Route path="/admin-preview/messaging" element={<MessagingWorkspace session={session} canOpenPushBroadcasts={!window.organiserMessaging} />} />
+        <Route path="/admin-preview/push" element={window.useEmail
+          ? <EmailBroadcastWorkspace client={client} session={session} scopeId="all" permissions={{ role: window.emailPlatform ? 'super_admin' : 'custom', allowed_tabs: ['email-broadcast'],
+              orgs: window.emailTenant ? [{ id: 'own-only', member_role: 'admin' }] : [] }} />
+          : <PushBroadcastWorkspace client={client} session={session} scopeId="all" />} />
+      </Routes>
+    </MemoryRouter>);
 `;
 
 before(async () => {
@@ -137,7 +151,16 @@ before(async () => {
       name: 'no-real-broadcasts',
       setup(builder) {
         builder.onResolve({ filter: /supabaseClient(?:\.js)?$/ }, () => ({ path: 'no-network', namespace: 'fixture' }));
-        builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export const supabase = null;'}));
+        builder.onResolve({ filter: /useEventMessaging(?:\.js)?$/ }, () => ({ path: 'messaging', namespace: 'fixture' }));
+        builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
+          contents: path === 'messaging' ? `
+            export function useEventMessaging({ initialEventId }) {
+              const selected = initialEventId ? { id: initialEventId, title: 'Fictional past open', postingOpen: false } : null;
+              return { status: { enabled: true, rulesAccepted: true }, workspace: 'events',
+                eventPanel: { events: [], selected, eventQuery: '', channels: [], kind: 'event_announcements',
+                  body: '', reports: [], entrants: [] } };
+            }` : 'export const supabase = null;',
+        }));
       },
     }],
   });
@@ -227,6 +250,64 @@ test('Broadcast history and messages collapse independently with visible deliver
     assert.equal(await page.evaluate(() => window.calls.some(call => call.name === 'send_push_broadcast')), false);
   } finally { await page.close(); }
 });
+
+async function openPushHandoff(t, path, flags = {}) {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  page.setDefaultTimeout(7000);
+  await page.setRequestInterception(true);
+  page.on('request', request => /^https?:/.test(request.url()) ? request.abort() : request.continue());
+  await page.setContent('<div id="root"></div>');
+  await page.evaluate(options => Object.assign(window, options), { broadcastFixtureRoute: path, ...flags });
+  await page.addScriptTag({ path: bundle });
+  return page;
+}
+
+test('Messaging carries the exact past event into a reviewed Push audience', async t => {
+  const page = await openPushHandoff(t, '/admin-preview/messaging?event=74');
+  const link = await page.waitForSelector('a[href="/admin-preview/push?event=74"]');
+  assert.equal(await link.evaluate(anchor => anchor.textContent), 'Open Push broadcasts');
+  await link.click();
+  await page.waitForSelector('button[aria-label="Remove event 74"]');
+  await page.waitForFunction(() => window.calls.some(call => call.name === 'preview_push_broadcast'));
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(call => call.name === 'preview_push_broadcast').map(call => call.args.p_event_ids)), [[74]]);
+  await enter(page, 'input[maxlength="80"]', 'Fictional tournament notice');
+  await enter(page, 'textarea[maxlength="500"]', 'Fictional announcement');
+  await click(page, 'Review broadcast');
+  await page.waitForSelector('dialog[open]');
+  assert.equal(await page.evaluate(() => window.calls.some(call => call.name === 'send_push_broadcast')), false);
+  await click(page, 'Back to draft');
+  await page.click('button[aria-label="Remove event 74"]');
+  await page.waitForFunction(() => window.calls.some(call => call.name === 'preview_push_broadcast' && call.args.p_event_ids.length === 0));
+  await click(page, 'Refresh');
+  await page.waitForFunction(() => window.calls.filter(call => call.name === 'admin_push_broadcast_events').length === 2);
+  assert.equal(await page.$('button[aria-label="Remove event 74"]'), null);
+});
+
+test('organiser messaging access does not expose the platform Push handoff', async t => {
+  const page = await openPushHandoff(t, '/admin-preview/messaging?event=74', { organiserMessaging: true });
+  await page.waitForSelector('[aria-label="Event selection"]');
+  assert.equal(await page.$('a[href*="/admin-preview/push"]'), null);
+});
+
+for (const [label, search, flags] of [
+  ['an unknown event', '?event=999', {}],
+  ['duplicate event parameters', '?event=74&event=61', {}],
+  ['a denied event catalogue', '?event=74', { denyPushCatalog: true }],
+]) {
+  test('Push blocks the linked audience for ' + label, async t => {
+    const page = await openPushHandoff(t, '/admin-preview/push' + search, flags);
+    await page.waitForFunction(() => document.body.textContent.includes('The linked event is unavailable for push broadcasts.'));
+    await enter(page, 'input[autocomplete="off"]', 'fictional');
+    await click(page, 'Add');
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(call => ['preview_push_broadcast', 'send_push_broadcast'].includes(call.name))), []);
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Review broadcast').disabled), true);
+    await click(page, 'Choose other recipients');
+    await page.waitForFunction(() => window.calls.some(call => call.name === 'preview_push_broadcast'));
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(call => call.name === 'preview_push_broadcast').map(call => call.args.p_event_ids)), [[]]);
+    assert.equal(await page.evaluate(() => window.calls.some(call => call.name === 'send_push_broadcast')), false);
+  });
+}
 
 test('New Admin Push retains history paging, self-test confirmation and idempotent broadcast retry', async () => {
   const page = await browser.newPage();

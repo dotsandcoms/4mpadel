@@ -154,7 +154,9 @@ function EventMessages({ view, accountPreview, canOpenPushBroadcasts, canOpenEma
         {noOpenEvents && !closedEvent && <p role="status">{query ? `No events open for announcements match “${query}”.` : 'You have no events open for announcements.'}</p>}
         <p>Event announcements are open through the final event day, South Africa time.</p>
         {(canOpenPushBroadcasts || canOpenEmailBroadcast) && <div className="ap-comms-actions">
-          {canOpenPushBroadcasts && <Link className="ap-secondary" to="/admin-preview/push">Open Push broadcasts</Link>}
+          {canOpenPushBroadcasts && <Link className="ap-secondary" to={activeId
+            ? { pathname: '/admin-preview/push', search: new URLSearchParams({ event: activeId }).toString() }
+            : '/admin-preview/push'}>Open Push broadcasts</Link>}
           {canOpenEmailBroadcast && <Link className="ap-secondary" to="/admin-preview/email">Open Email broadcast</Link>}
         </div>}
       </div>}
