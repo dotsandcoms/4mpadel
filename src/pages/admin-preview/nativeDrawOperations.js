@@ -23,19 +23,31 @@ const mainScoreStages = {
 };
 const optionalSchema = new Set(['42P01', '42703', 'PGRST204', 'PGRST205']);
 
-async function verifyNativeEvent({ client, event, expectedUserId, scopeId, isCurrent, signal }) {
+export async function readAssignedDrawScoringAccess({ client, eventId, userId, signal }) {
+  if (!userId || !Number.isSafeInteger(Number(eventId)) || Number(eventId) < 1 || signal?.aborted) return false;
+  let request = client.rpc('can_record_assigned_draw_result', { p_event_id: Number(eventId) });
+  if (signal) request = request.abortSignal(signal);
+  const { data, error } = await request;
+  return !signal?.aborted && !error && data === true;
+}
+
+async function verifyNativeEvent({ client, event, expectedUserId, scopeId, isCurrent, signal, assigned = false }) {
   const host = organisationDrawScope(scopeId);
-  if (!host) await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
+  if (assigned && scopeId !== 'all') throw new Error('Open the assigned event in your account workspace.');
+  if (!host && !assigned) await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
   const access = await verifyEventOperationAccess({ client, eventId: event.id, expectedUserId, scopeId, signal });
   if (!access.event.is_manual || access.event.event_status === 'cancelled' || !isCurrent()) {
     throw new Error('Choose an active 4M-hosted event.');
+  }
+  if (assigned && !await readAssignedDrawScoringAccess({ client, eventId: event.id, userId: access.user.id, signal })) {
+    throw new Error('Your score entry access for this event could not be confirmed.');
   }
   if (host) await verifyOrganisationDrawScope({ client, event: access.event, expectedUserId, scopeId, isCurrent });
   return access.user;
 }
 
 async function verifyPlatformNativeEvent(context) {
-  if (context.scopeId !== 'all') throw new Error('This draw operation requires the platform workspace.');
+  if (context.scopeId !== 'all' || context.assigned) throw new Error('This draw operation requires the platform workspace.');
   return verifyNativeEvent(context);
 }
 
@@ -45,7 +57,8 @@ function nativeDrawSelect(client, event) {
 
 export async function listNativeDrawOperations({ client, event, signal, ...access }) {
   await verifyNativeEvent({ client, event, signal, ...access });
-  return readAll(() => nativeDrawSelect(client, event).order('id'), signal);
+  const draws = await readAll(() => nativeDrawSelect(client, event).order('id'), signal);
+  return access.assigned ? draws.filter(canReadAssignedNativeDraw) : draws;
 }
 
 async function readNativeDraw(client, event, drawId) {
@@ -101,13 +114,14 @@ export async function loadNativeDrawOperations({ client, event, drawId, signal, 
   await verifyNativeEvent({ client, event, signal, ...access });
   const draw = await readNativeDraw(client, event, drawId);
   if (!access.isCurrent()) throw new Error('The draw workspace changed.');
-  const platform = access.scopeId === 'all';
+  if (access.assigned && !canReadAssignedNativeDraw(draw)) throw new Error('Choose an active published draw.');
+  const platform = access.scopeId === 'all' && !access.assigned;
   const [matches, entries, featured, announcements, courtSetup] = await Promise.all([
     nativeMatches(client, draw, signal),
     readAll(() => client.from('draw_entries').select('id,team_name,status').eq('draw_id', draw.id).order('id'), signal),
-    featuredMatches(client, draw, signal),
+    access.assigned ? null : featuredMatches(client, draw, signal),
     platform ? eventAnnouncements(client, event, signal) : null,
-    nativeCourtSetupDays({ client, event, draw, scopeId: access.scopeId, signal })
+    (access.assigned ? Promise.resolve(null) : nativeCourtSetupDays({ client, event, draw, scopeId: access.scopeId, signal }))
       .then(playDays => ({ playDays, courtSetupAvailable: playDays !== null }))
       .catch(error => {
         if (platform) throw error;
@@ -136,6 +150,7 @@ function nativeScoreStages(draw) {
 }
 export const canScoreNativeDraw = draw => draw?.tournament_divisions?.is_active !== false
   && Boolean(draw && canReadPublishedNativeDraw(draw) && nativeScoreStages(draw).length);
+export const canReadAssignedNativeDraw = draw => canScoreNativeDraw(draw) && canUpdateNativeMatches(draw);
 export const hasNativeMatchResult = match => recordedStatuses.includes(match?.status);
 export const canScoreNativeMatch = (draw, match) => canScoreNativeDraw(draw) && match?.draw_id === draw.id
   && nativeScoreStages(draw).includes(match.stage) && Boolean(match.entry_one_id && match.entry_two_id)
@@ -323,10 +338,12 @@ export async function saveReviewedPlate({ client, event, draw, operation, onAtte
 }
 
 export async function saveNativeDrawOperation({ client, event, draw, operation, onAttempt, ...access }) {
+  if (access.assigned && operation.type !== 'match-result') throw new Error('This assignment allows match scores only.');
   const context = { client, event, ...access };
   await verifyNativeEvent(context);
   const fresh = await readNativeDraw(client, event, draw.id);
   if (fresh.updated_at !== draw.updated_at || !access.isCurrent()) throw new Error('The draw changed. Reopen it before continuing.');
+  if (access.assigned && !canReadAssignedNativeDraw(fresh)) throw new Error('Choose an active published draw.');
   if (operation.type === 'enable-silver' || operation.type === 'plate') {
     return saveReviewedPlate({ client, event, draw: fresh, operation, onAttempt, ...access });
   }
@@ -406,17 +423,19 @@ export async function saveNativeDrawOperation({ client, event, draw, operation, 
 
 export const validNativeLiveMatch = match => Boolean(match?.entry_one_id && match.entry_two_id && liveStatuses.includes(match.status));
 
-export async function saveNativeMatchResult({ client, event, draw, operation, onAttempt, scopeId, isCurrent }) {
+export async function saveNativeMatchResult({ client, event, draw, operation, onAttempt, scopeId, isCurrent, assigned = false }) {
   const { match, score } = operation;
-  if (!isCurrent() || !canScoreNativeMatch(draw, match)) throw new Error('Choose a match in this published draw.');
+  if (!isCurrent() || !canScoreNativeMatch(draw, match) || (assigned && (scopeId !== 'all' || !canReadAssignedNativeDraw(draw)))) throw new Error('Choose a match in this published draw.');
   const organisationId = organisationDrawScope(scopeId);
   const main = draw.draw_kind === 'main';
-  const action = main ? 'native_record_reviewed_main_result' : 'native_record_reviewed_plate_result';
+  const action = assigned ? 'native_record_assigned_draw_result' : main ? 'native_record_reviewed_main_result' : 'native_record_reviewed_plate_result';
   onAttempt?.();
   const { data, error } = await client.rpc(action, {
-    p_organisation_id: organisationId, p_event_id: event.id, p_draw_id: draw.id, p_expected_draw: draw.updated_at,
+    p_event_id: event.id, p_draw_id: draw.id, p_expected_draw: draw.updated_at,
     p_match_id: match.id, p_expected_match: match.updated_at, p_result: score,
+    ...(assigned ? { p_is_plate: !main } : { p_organisation_id: organisationId }),
   });
+  if (assigned && ['PGRST202', '42883'].includes(error?.code)) throw new Error('Assigned score entry is unavailable on this connection.');
   if (error) throw error;
   const expectedStatus = { live: 'in_progress', played: 'completed', walkover: 'walkover', withdrawal: 'walkover', retirement: 'retired' }[score.kind];
   if (!isCurrent() || data?.organisation_id !== organisationId || String(data.event_id) !== String(event.id)

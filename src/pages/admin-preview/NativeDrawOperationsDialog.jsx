@@ -11,27 +11,29 @@ import NativeDrawCourtSetup, { NativeDrawCourtReview } from './NativeDrawCourtSe
 import NativeMatchResult, { NativeMatchResultReview } from './NativeMatchResult.jsx';
 import { useEventOperation } from './useEventOperation.js';
 import {
-  canReadPublishedNativeDraw, canReopenNativeDraw, canScheduleNativeDraw, canScoreNativeDraw, canScoreNativeMatch,
+  canReadAssignedNativeDraw, canReadPublishedNativeDraw, canReopenNativeDraw, canScheduleNativeDraw, canScoreNativeDraw, canScoreNativeMatch,
   canUpdateNativeMatches, hasNativeMatchResult, listNativeDrawOperations, loadNativeDrawOperations,
   saveNativeDrawOperation, saveNativeDrawRanking, saveNativeEventCalendarPlan, validNativeLiveMatch,
 } from './nativeDrawOperations.js';
 import './EventPaymentDialog.css';
 
 const planActions = ['play-days', 'remove-day', 'division-plan', 'automatic-courts'];
+const visibleDraw = (draw, platform, assigned) => assigned ? canReadAssignedNativeDraw(draw)
+  : platform ? draw.status !== 'archived' : canReadPublishedNativeDraw(draw);
 const blankAnnouncement = { scope: 'draw', title: '', message: '', pinned: false };
 const drawLabel = draw => {
   const kind = { main: 'Main draw', silver: 'Silver plate', bronze: 'Bronze plate' }[draw.draw_kind] || 'Draw';
   return (draw.tournament_divisions?.name || 'Division') + ' · ' + kind + ' · ' + draw.status;
 };
 
-export default function NativeDrawOperationsDialog({ client, session, scopeId, event, divisions, onClose }) {
+export default function NativeDrawOperationsDialog({ client, session, scopeId, event, divisions, onClose, assigned = false }) {
   const title = useId();
   const userId = session?.user?.id;
-  const platform = scopeId === 'all';
-  const canManagePlates = platform || Boolean(organisationDrawScope(scopeId));
+  const platform = scopeId === 'all' && !assigned;
+  const canManagePlates = !assigned && (platform || Boolean(organisationDrawScope(scopeId)));
   const { bindDialog, busy, error, result, close, run } = useEventOperation({ client, event, session, scopeId, onClose });
   const [eventDraws, setEventDraws] = useState(null);
-  const draws = eventDraws?.filter(draw => platform ? draw.status !== 'archived' : canReadPublishedNativeDraw(draw));
+  const draws = eventDraws?.filter(draw => visibleDraw(draw, platform, assigned));
   const [drawId, setDrawId] = useState('');
   const [stored, setStored] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -47,25 +49,24 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
 
   useEffect(() => {
     const controller = new AbortController();
-    setEventDraws(null);
-    listNativeDrawOperations({ client, event, expectedUserId: userId, scopeId, signal: controller.signal, isCurrent: () => !controller.signal.aborted })
+    listNativeDrawOperations({ client, event, expectedUserId: userId, scopeId, assigned, signal: controller.signal, isCurrent: () => !controller.signal.aborted })
       .then(rows => {
         if (controller.signal.aborted) return;
         setEventDraws(rows);
-        setDrawId(rows.find(draw => platform ? draw.status !== 'archived' : canReadPublishedNativeDraw(draw))?.id || '');
+        setDrawId(rows.find(draw => visibleDraw(draw, platform, assigned))?.id || '');
       })
       .catch(issue => { if (!controller.signal.aborted) setLoadError(issue.message); });
     return () => controller.abort();
-  }, [client, event.id, scopeId, userId]);
+  }, [client, event, scopeId, userId, assigned, platform]);
 
   useEffect(() => {
     if (!drawId) return;
     const controller = new AbortController();
-    loadNativeDrawOperations({ client, event, drawId, expectedUserId: userId, scopeId, signal: controller.signal, isCurrent: () => !controller.signal.aborted })
+    loadNativeDrawOperations({ client, event, drawId, expectedUserId: userId, scopeId, assigned, signal: controller.signal, isCurrent: () => !controller.signal.aborted })
       .then(snapshot => { if (!controller.signal.aborted) setStored(snapshot); })
       .catch(issue => { if (!controller.signal.aborted) setLoadError(issue.message); });
     return () => controller.abort();
-  }, [client, event.id, drawId, scopeId, userId]);
+  }, [client, event, drawId, scopeId, userId, assigned]);
 
   const selected = stored?.draw.id === drawId ? stored : null;
   const match = selected?.matches.find(row => row.id === matchId);
@@ -90,7 +91,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
   };
   const confirm = formEvent => {
     formEvent.preventDefault();
-    if (!review) return;
+    if (!review || (assigned && review.type !== 'match-result')) return;
     if (planActions.includes(review.type)) {
       run(checks => saveNativeEventCalendarPlan({ client, event, operation: review, expectedUserId: userId, scopeId, ...checks }));
       return;
@@ -104,7 +105,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
       return;
     }
     run(checks => saveNativeDrawOperation({
-      client, event, draw: selected.draw, operation: review, expectedUserId: userId, scopeId, ...checks,
+      client, event, draw: selected.draw, operation: review, expectedUserId: userId, scopeId, assigned, ...checks,
     }));
   };
   const changeMatch = id => {
@@ -127,7 +128,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
   const announcementScope = { event: 'Whole event', division: 'This division', draw: 'This draw only' };
 
   return <dialog ref={bindDialog} className="ap-payment-dialog" aria-labelledby={title} onCancel={event => { event.preventDefault(); close(); }}>
-    <header><div><p>{event.event_name}</p><h2 id={title}>Native draw operations</h2></div><button type="button" className="ap-icon-button" disabled={busy} aria-label="Close native draw operations" onClick={close}>×</button></header>
+    <header><div><p>{event.event_name}</p><h2 id={title}>{assigned ? 'Enter match scores' : 'Native draw operations'}</h2></div><button type="button" className="ap-icon-button" disabled={busy} aria-label={assigned ? 'Close score entry' : 'Close native draw operations'} onClick={close}>×</button></header>
     <form onSubmit={confirm}>
       {result ? result.type === 'rank' ? <NativeDrawAwardsSaved receipt={result} /> : <p role="status">{result}</p> : review ? <>
         <h3>{review.heading}</h3><p>{review.summary}</p>
@@ -160,7 +161,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
             <label>Match<SearchableDropdown value={matchId} onChange={event => changeMatch(event.target.value)}><option value="">Choose a match</option>
               {selected.matches.map(row => <option key={row.id} value={row.id}>{row.round_label} · {row.label}{row.is_featured ? ' · Featured' : ''}</option>)}
             </SearchableDropdown></label>
-            {canUpdateNativeMatches(selected.draw) && match && <div className="ap-modal-actions">
+            {!assigned && canUpdateNativeMatches(selected.draw) && match && <div className="ap-modal-actions">
               {validNativeLiveMatch(match) && <button type="button" className="ap-secondary" onClick={() => reviewMatch('live', matchLive ? 'Clear live status' : 'Mark match live')}>{matchLive ? 'Clear live status' : 'Mark match live'}</button>}
               {selected.featuredAvailable && <button type="button" className="ap-secondary" onClick={() => reviewMatch('feature', match.is_featured ? 'Remove featured match' : 'Feature match')}>{match.is_featured ? 'Remove featured match' : 'Feature match'}</button>}
             </div>}
@@ -171,7 +172,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
               : <button type="button" className="ap-secondary" onClick={() => setScoreDraft({})}>
                 {hasNativeMatchResult(match) ? 'Correct result' : 'Enter result'}
               </button>)}
-            {canUpdateNativeMatches(selected.draw) && !selected.featuredAvailable && <p>Featured-match controls are unavailable on this connection.</p>}
+            {!assigned && canUpdateNativeMatches(selected.draw) && !selected.featuredAvailable && <p>Featured-match controls are unavailable on this connection.</p>}
           </>}
           {canManagePlates && enableSilver && <button type="button" className="ap-secondary" onClick={() => setReview({
             type: 'enable-silver', heading: 'Enable Silver plate', summary: drawLabel(selected.draw),
@@ -179,7 +180,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
           {canManagePlates && plate && (plate.issue ? <p>{plateName} · {plate.issue}</p> : <button type="button" className="ap-secondary" onClick={() => setReview({
             type: 'plate', plate, heading: 'Create ' + plateName, summary: plate.teams.length + ' teams from the source draw’s opening round.',
           })}>Create {plateName}</button>)}
-          {canCompleteNativeDraw(selected.draw, selected.matches) && <button type="button" className="ap-secondary" onClick={() => setReview({
+          {!assigned && canCompleteNativeDraw(selected.draw, selected.matches) && <button type="button" className="ap-secondary" onClick={() => setReview({
             type: 'complete', matches: nativeCompletionReview(selected.matches), heading: 'Review draw completion', summary: drawLabel(selected.draw),
           })}>Mark draw complete</button>}
           {platform && canReviewNativeRanking(selected.draw) && (rankingOpen ? <NativeDrawRankingReview

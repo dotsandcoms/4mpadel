@@ -106,6 +106,13 @@ export function canOpenPreviewEventRecord(permissions, scope, event) {
   return String(event[kind === 'org' ? 'organisation_id' : 'club_id']) === owner;
 }
 
+export function canRequestAssignedDrawScoring(permissions, scope, event) {
+  const assignments = permissions?.module_permissions?.['event-mgmt']?.allowedEvents;
+  return permissions?.role === 'custom' && scope?.id === 'all' && event?.is_manual === true
+    && Array.isArray(assignments) && assignments.includes(Number(event.id))
+    && canOpenPreviewEventRecord(permissions, scope, event);
+}
+
 export function restrictPreviewEvents(query, permissions, scope) {
   if (!canReadPreviewEvents(permissions, scope)) throw new Error('Event Manager access is required.');
   const workspace = resolveEventWorkspace(permissions, scope.id, 'event-mgmt');

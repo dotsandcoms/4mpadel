@@ -13,7 +13,7 @@ import { verifyEventOperationAccess } from "./admin-preview/eventOperationAccess
 import { canOpenHostTournamentEditor } from './admin-preview/organisationHostEvents.js';
 import EventRankedinDialog from "./admin-preview/EventRankedinDialog.jsx";
 import NativeDrawOperationsDialog from './admin-preview/NativeDrawOperationsDialog.jsx';
-import { canReadPublishedNativeDraw, canScoreNativeDraw } from './admin-preview/nativeDrawOperations.js';
+import { canReadAssignedNativeDraw, canReadPublishedNativeDraw, canScoreNativeDraw, readAssignedDrawScoringAccess } from './admin-preview/nativeDrawOperations.js';
 import EventDrawWorkspace, { currentDrawForDivision } from './admin-preview/EventDrawWorkspace.jsx';
 import NativeTeamLeagueWorkspace from './admin-preview/NativeTeamLeagueWorkspace.jsx';
 import NativeClubLeagueWorkspace from './admin-preview/NativeClubLeagueWorkspace.jsx';
@@ -63,7 +63,7 @@ import { supabase, isSupabaseConfigured } from '../supabaseClient';
 import { useAdminPermissions } from '../hooks/useAdminPermissions';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import { adminPublicEventUrl } from '../utils/adminPublicLinks.js';
-import { canOpenReviewPage, canReadPreviewEvents, restrictPreviewEvents, previewScopes } from './admin-preview/access';
+import { canOpenReviewPage, canReadPreviewEvents, canRequestAssignedDrawScoring, restrictPreviewEvents, previewScopes } from './admin-preview/access';
 import {
   getRegistrationEntryFeePaid,
   isExplicitAdminMarkedPayment, isLicensePaymentRow, hasBlockingProcessedRefund, normalizePaymentMetadata,
@@ -694,7 +694,7 @@ export function EventDemoModal({ action, event, divisions, onClose, onExport, on
   </Motion.div>;
 }
 
-export function LiveEventCommandCentre({ event, registrations, payments, divisions, activity, draws = [], refunds = [], go, financeRestricted = false, canReadEventStatement = false, canManagePayments = false, canEditHostEvent = false, canCancelHostEvent = false, canOperateHostDraw = false, canManageTeamLeague = false, session, scopeId = 'all', client = supabase, canRehearse = false, onOpenMessages, onOpenHelp, onOpenTournament, tournamentWorkspaces = [], onOpenPayouts, onOpenFinance, initialTab, initialAction, initialRegistrationId, initialDivisionId, onOpenRegistrationSettings, onRefresh }) {
+export function LiveEventCommandCentre({ event, registrations, payments, divisions, activity, draws = [], refunds = [], go, financeRestricted = false, canReadEventStatement = false, canManagePayments = false, canEditHostEvent = false, canCancelHostEvent = false, canOperateHostDraw = false, assignedDrawScoring = false, canManageTeamLeague = false, session, scopeId = 'all', client = supabase, canRehearse = false, onOpenMessages, onOpenHelp, onOpenTournament, tournamentWorkspaces = [], onOpenPayouts, onOpenFinance, initialTab, initialAction, initialRegistrationId, initialDivisionId, onOpenRegistrationSettings, onRefresh }) {
   const canManageLeague = Boolean(canManageTeamLeague && session?.user?.id && event.is_manual && event.is_league
     && !event.is_weekly && !event.is_quick_event && event.event_status !== 'cancelled');
   const [requestedTab, setTab] = useState(({ statement: 'Income statement', teams: 'Teams', draws: 'Draws', registrations: 'Registrations', league: 'League',
@@ -781,7 +781,22 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
     scopeId, canEdit: canUpdateTeamGroup });
   const canSyncRankedin = canManagePayments && Boolean(eventRankedinId(event));
   const hasPublishedNativeDraw = draws.some(canReadPublishedNativeDraw);
-  const canOperateNativeDraw = (canManagePayments || canOperateHostDraw && hasPublishedNativeDraw) && canAddEntry && event.is_manual;
+  const checkAssignedScore = assignedDrawScoring && canAddEntry && draws.some(canReadAssignedNativeDraw);
+  const assignedScoreContext = useMemo(() => checkAssignedScore ? {
+    client, eventId: event.id, userId: session?.user?.id,
+  } : null, [checkAssignedScore, client, event.id, session?.user?.id]);
+  const [assignedScoreReceipt, setAssignedScoreReceipt] = useState(null);
+  useEffect(() => {
+    if (!assignedScoreContext) return;
+    const controller = new AbortController();
+    readAssignedDrawScoringAccess({ ...assignedScoreContext, signal: controller.signal }).then(allowed => {
+      if (!controller.signal.aborted && allowed) setAssignedScoreReceipt(assignedScoreContext);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [assignedScoreContext]);
+  const canScoreAssignedDraw = Boolean(assignedScoreContext && assignedScoreReceipt === assignedScoreContext);
+  const canOperateNativeDraw = (canManagePayments || canOperateHostDraw && hasPublishedNativeDraw || canScoreAssignedDraw)
+    && canAddEntry && event.is_manual;
   const openRehearsal = canRehearse && event.is_manual ? () => { setAction(null); setRehearsing(true); } : undefined;
   const [detailsSection, setDetailsSection] = useState(null);
   const [cancelScope, setCancelScope] = useState(null);
@@ -1218,6 +1233,7 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
     onOpenTournament={onOpenTournament} onDrawDetails={(division, draw) => setAction({ type: 'draw', division, draw })}
     onGroupDraw={canAddEntry ? (division, draw) => setGroupDraw({ division, draw }) : undefined}
     onNativeOperations={canOperateNativeDraw ? () => setDrawOperations(true) : undefined}
+    nativeOperationsLabel={canScoreAssignedDraw ? 'Enter match scores' : undefined}
     onRehearsal={openRehearsal} onRankedinSync={canSyncRankedin ? () => setAction({ type: 'sync' }) : undefined} />;
 
   const incomeStatement = canReadEventStatement ? <>
@@ -1268,7 +1284,7 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
     removeLabel={canManagePayments ? undefined : action.team?.length === 2 ? 'Withdraw team' : 'Withdraw player'}
     canRecordHostPayment={canHostRecordPayment ? paymentDivisionFor : undefined} hostPaymentChange={hostPaymentChange} onRecordHostPayment={openHostPayment} onMerge={operationAccess && action?.registration && eligibleRegistrationTeamPartners(action.registration, activeRegistrations, divisions).length ? row => { setAction(null); setTeamOperation({ action: 'merge', registration: row }); } : undefined} onSplit={operationAccess && action?.registration && findRegistrationTeammate(action.registration, activeRegistrations, divisions) ? row => { setAction(null); setTeamOperation({ action: 'split', registration: row }); } : undefined} onPair={canManagePayments && action?.registration && isAvailableSolo(action.registration, activeRegistrations)
       ? row => { setAction(null); setPairTarget(row); } : inviteDivisionFor(action.registration) ? openHostInvite : undefined}
-    onViewPartnerInvitation={currentSavedInvitation ? openSavedHostInvite : undefined} onEditDetails={canManagePayments || canEditOrganisationEvent ? () => openEventDetails('Details') : undefined} onCancelScope={openCancellation} leagueCancellation={leagueCancellation} onReturnToTournamentPlayers={action.divisionId ? returnToTournamentPlayers : undefined} onSaveEntry={canAddEntry ? draft => saveEventEntry(event, draft, { client, session, scopeId }) : undefined} onReplace={canAddEntry ? (team, registration) => { setAction(null); setReplacement({ team, registration }); } : undefined} onMessages={onOpenMessages} onHelp={onOpenHelp} onRehearsal={openRehearsal} onOpenDraw={openDivisionDraw} onExport={exportEvent} onPaymentAction={canManagePayments ? (member, type) => { setAction(null); setPaymentAction({ registration: member, type }); } : null} />}</AnimatePresence>{canAddEntry && replacement && <EventReplacementDialog client={client} session={session} scopeId={scopeId} event={event} team={replacement.team} initialRegistrationId={replacement.registration.id} onClose={result => { setReplacement(null); if (result?.refresh) onRefresh?.(); }} />}{rehearsing && <EventRehearsal client={client} session={session} event={event} onClose={() => setRehearsing(false)} />}{canOperateNativeDraw && drawOperations && <NativeDrawOperationsDialog client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} onClose={result => { setDrawOperations(false); if (result?.refresh) onRefresh?.(); }} />}{canAddEntry && groupDraw && <EventGroupDrawDialog client={client} session={session} scopeId={scopeId} event={event} division={groupDraw.division} draw={groupDraw.draw} onClose={result => { setGroupDraw(null); if (result?.refresh) onRefresh?.(); }} />}{canManagePayments && paymentAction && <EventPaymentDialog key={String(paymentAction.registration.id) + paymentAction.type} action={paymentAction} client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} onClose={result => { setPaymentAction(null); if (result?.refresh) onRefresh?.(); }}/>}
+    onViewPartnerInvitation={currentSavedInvitation ? openSavedHostInvite : undefined} onEditDetails={canManagePayments || canEditOrganisationEvent ? () => openEventDetails('Details') : undefined} onCancelScope={openCancellation} leagueCancellation={leagueCancellation} onReturnToTournamentPlayers={action.divisionId ? returnToTournamentPlayers : undefined} onSaveEntry={canAddEntry ? draft => saveEventEntry(event, draft, { client, session, scopeId }) : undefined} onReplace={canAddEntry ? (team, registration) => { setAction(null); setReplacement({ team, registration }); } : undefined} onMessages={onOpenMessages} onHelp={onOpenHelp} onRehearsal={openRehearsal} onOpenDraw={openDivisionDraw} onExport={exportEvent} onPaymentAction={canManagePayments ? (member, type) => { setAction(null); setPaymentAction({ registration: member, type }); } : null} />}</AnimatePresence>{canAddEntry && replacement && <EventReplacementDialog client={client} session={session} scopeId={scopeId} event={event} team={replacement.team} initialRegistrationId={replacement.registration.id} onClose={result => { setReplacement(null); if (result?.refresh) onRefresh?.(); }} />}{rehearsing && <EventRehearsal client={client} session={session} event={event} onClose={() => setRehearsing(false)} />}{canOperateNativeDraw && drawOperations && <NativeDrawOperationsDialog key={`${event.id}:${scopeId}:${session?.user?.id}:${canScoreAssignedDraw}`} client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} assigned={canScoreAssignedDraw} onClose={result => { setDrawOperations(false); if (result?.refresh) onRefresh?.(); }} />}{canAddEntry && groupDraw && <EventGroupDrawDialog client={client} session={session} scopeId={scopeId} event={event} division={groupDraw.division} draw={groupDraw.draw} onClose={result => { setGroupDraw(null); if (result?.refresh) onRefresh?.(); }} />}{canManagePayments && paymentAction && <EventPaymentDialog key={String(paymentAction.registration.id) + paymentAction.type} action={paymentAction} client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} onClose={result => { setPaymentAction(null); if (result?.refresh) onRefresh?.(); }}/>}
   {canHostRecordPayment && hostPaymentAction?.context === hostEntryContext
     && (!hostPaymentAction.previousMethod || canChangeHostPayment) && <HostEntryPaymentDialog
     key={hostPaymentAction.registration.id} action={hostPaymentAction} client={client} session={session} scopeId={scopeId}
@@ -1531,6 +1547,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     canEditHostEvent={isScopedHostEvent && scopedHost.status === 'approved'}
     canCancelHostEvent={isScopedHostEvent && scopedHost.status === 'approved'}
     canOperateHostDraw={canPrepareHostDraw}
+    assignedDrawScoring={Boolean(session) && !localFixture && canRequestAssignedDrawScoring(permissions, scope, activeEvent)}
     canManageTeamLeague={String(activeEvent.id) === String(focusEventId) && (canPrepareHostDraw || Boolean(session && !localFixture && scope.id === 'all' && canOpen('calendar')))}
     canRehearse={permissions?.role === 'super_admin' && scope.id === 'all'}
     onOpenMessages={onOpenEventMessages ? () => onOpenEventMessages(activeEvent) : undefined}

@@ -9,7 +9,7 @@ export function currentDrawForDivision(draws, division) {
 
 export default function EventDrawWorkspace({
   event, divisions, draws, registrationCount, tournamentWorkspaces = [], onOpenTournament, onDrawDetails,
-  onGroupDraw, onNativeOperations, onRehearsal, onRankedinSync,
+  onGroupDraw, onNativeOperations, nativeOperationsLabel = 'Manage native draw', onRehearsal, onRankedinSync,
 }) {
   const canOpen = workspace => onOpenTournament && tournamentWorkspaces.includes(workspace);
   const findDraw = division => currentDrawForDivision(draws, division);
@@ -26,7 +26,7 @@ export default function EventDrawWorkspace({
         {canOpen('draws') && <button className="ap-primary" onClick={() => onOpenTournament(firstPending, 'draws')}><Trophy size={16} /> Draw generator</button>}
         {canOpen('schedule') && <button className="ap-secondary" onClick={() => onOpenTournament(undefined, 'schedule')}>Open court schedule</button>}
         {canOpen('results') && <button className="ap-secondary" onClick={() => onOpenTournament(undefined, 'results')}>Open results</button>}
-        {onNativeOperations && <button className="ap-secondary" onClick={onNativeOperations}>Manage native draw</button>}
+        {onNativeOperations && <button className="ap-secondary" onClick={onNativeOperations}>{nativeOperationsLabel}</button>}
         {publicDrawUrl && <a className="ap-secondary" href={publicDrawUrl} target="_blank" rel="noreferrer">View public draw <ExternalLink size={15} /></a>}
         {onRehearsal && <button className="ap-secondary" onClick={onRehearsal}>Private rehearsal</button>}
       </div>
