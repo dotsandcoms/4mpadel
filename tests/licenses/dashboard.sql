@@ -28,6 +28,7 @@ update public.calendar set start_date=current_date+4,end_date=current_date+6 whe
 \ir ../../supabase/migrations/20261103083238_license_year_purchase_reporting.sql
 \ir ../../supabase/migrations/20261103091854_license_federation_sales_export.sql
 \ir ../../supabase/migrations/20261103093446_license_export_partner_payment_review.sql
+\ir ../../supabase/migrations/20261207082153_sapa_license_payment_reconciliation.sql
 
 begin;
 create function pg_temp.expect(condition boolean,label text) returns void language plpgsql as $$begin if condition is distinct from true then raise exception 'FAIL: %',label;end if;end$$;
@@ -90,6 +91,7 @@ select pg_temp.expect((license_federation_sales_export('2026-01-01','2026-12-31'
 select pg_temp.expect((license_federation_sales_export('2026-01-01','2026-12-31')->>'net_amount')::numeric=1150,'federation net reconciles to known sale prices less completed refunds');
 select pg_temp.expect((license_federation_sales_export('2026-01-01','2026-12-31',2027,'full')->>'total_sold')::int=2,'federation purchase period and license year are independent');
 select pg_temp.expect((select (r->>'price')::numeric=120 and (r->>'refund_amount')::numeric=120 and (r->>'purchased_at')::timestamptz='2026-03-10T23:00:00Z'::timestamptz from jsonb_array_elements(license_federation_sales_export('2026-03-11','2026-03-11',null,'temporary')->'rows') r),'original checkout time and South African purchase date survive a later split');
+\ir sapa-payment-reconciliation.sql
 select pg_temp.expect(not has_function_privilege('anon','public.license_federation_sales_export(date,date,integer,text)','execute'),'anonymous clients cannot export billing data');
 select pg_temp.expect(not has_table_privilege('authenticated','private.license_federation_sales','select'),'billing source remains private');
 savepoint export_price_review;

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, BarChart3, ChevronLeft, ChevronRight, Download, LayoutDashboard, List, Plus, RefreshCw, Search, Settings2, ShieldCheck, Ticket, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, BarChart3, ChevronLeft, ChevronRight, Download, LayoutDashboard, List, Plus, Receipt, RefreshCw, Search, Settings2, ShieldCheck, Ticket, X } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import { licenseRpc, licenseLabel } from '../../utils/licenses';
 import { licenseStartDate } from '../../utils/licenseDates';
@@ -7,6 +7,7 @@ import { grantTemporaryLicense } from '../../utils/temporaryLicenseAssignment';
 import TemporaryLicenseSales from './TemporaryLicenseSales';
 import LicenseOverview from './LicenseOverview';
 import LicenseFederationExport from './LicenseFederationExport';
+import SapaLicenseReconciliation from './SapaLicenseReconciliation';
 import { coverageStatus, groupLicensePayments } from '../../utils/licenseReporting';
 import './license-dashboard.css';
 
@@ -265,9 +266,9 @@ export default function LicenseManager() {
   return <div className="license-workspace">
     <header className="license-page-heading"><div><h1>Licenses</h1><p>License years, purchases and player coverage</p></div><div className="flex flex-wrap gap-2">{tab === 'register' && <><button type="button" disabled={loading} onClick={refresh} className={secondary} aria-label="Refresh register and active counts"><RefreshCw size={15} /><span>Refresh</span></button><button type="button" disabled={exporting || !result} onClick={download} className={secondary}><Download size={15} /><span>{exporting ? 'Exporting…' : 'Register CSV'}</span></button></>}<button type="button" className={secondary} aria-expanded={showExport} onClick={() => setShowExport(value => !value)}><Download size={16} />Export Excel</button></div></header>
     {showExport && <LicenseFederationExport year={salesYear} seasons={seasons} onClose={() => setShowExport(false)} />}
-    <nav aria-label="License management" className="license-tabs">{[['overview', 'Overview', LayoutDashboard], ['register', 'Register', List], ['sales', 'Temporary sales', BarChart3], ['settings', 'Prices & availability', Settings2]].map(([value, label, Icon]) => <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{React.createElement(Icon, { size: 15 })}{label}</button>)}</nav>
+    <nav aria-label="License management" className="license-tabs">{[['overview', 'Overview', LayoutDashboard], ['register', 'Register', List], ['sapa', 'SAPA reconciliation', Receipt], ['sales', 'Temporary sales', BarChart3], ['settings', 'Prices & availability', Settings2]].map(([value, label, Icon]) => <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{React.createElement(Icon, { size: 15 })}{label}</button>)}</nav>
     {error && <p role="alert" className="license-error">{error}</p>}
-    {tab === 'overview' ? <LicenseOverview year={salesYear} onYearChange={setSalesYear} years={salesYears} refreshKey={refreshKey} onRegister={values => { patch({ year: '', purchase_year: '', renewed_from_year: '', type: '', status: '', source: '', search: '', ...values }); setTab('register'); }} onTemporary={() => setTab('sales')} /> : tab === 'settings' ? <SeasonSettings onSaved={refresh} /> : tab === 'sales' ? <TemporaryLicenseSales /> : <>
+    {tab === 'overview' ? <LicenseOverview year={salesYear} onYearChange={setSalesYear} years={salesYears} refreshKey={refreshKey} onRegister={values => { patch({ year: '', purchase_year: '', renewed_from_year: '', type: '', status: '', source: '', search: '', ...values }); setTab('register'); }} onTemporary={() => setTab('sales')} /> : tab === 'sapa' ? <SapaLicenseReconciliation /> : tab === 'settings' ? <SeasonSettings onSaved={refresh} /> : tab === 'sales' ? <TemporaryLicenseSales /> : <>
       <section ref={registerRef} className="license-surface scroll-mt-6" aria-label="Player license register" aria-busy={loading}>
         <div className="license-register-heading"><div><h2>Player register</h2><p>{filters.year ? `${filters.year} license year` : 'All coverage years'} · {Number(result?.total || 0).toLocaleString('en-ZA')} licenses{filters.search || filters.type || filters.status || filters.source || filters.purchase_year || filters.renewed_from_year ? ' matching your filters' : ' on file'}</p></div><div className="license-coverage-counts" role="status">{['upcoming', 'expired', 'revoked'].map(key => <span key={key}><strong>{result?.counts?.[key] ?? '—'}</strong>{key.charAt(0).toUpperCase() + key.slice(1)}</span>)}</div></div>
         <div className="license-active-summary" aria-label="Current license breakdown">
