@@ -3,17 +3,18 @@ import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { build } from 'vite';
-import { organiserReviewIdentity, paidRehearsalIdentity, publicRehearsalPaths } from '../src/utils/publicRehearsalEvent.js';
+import { freeOrganiserRehearsalIdentity, organiserReviewIdentity, paidRehearsalIdentity, publicRehearsalPaths } from '../src/utils/publicRehearsalEvent.js';
 import { adminReviewTarget, rehearsalHostingConfig, verifyReviewArtifacts } from './build-admin-review.mjs';
 import { stagingProject } from '../src/utils/adminRehearsalTarget.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const entry = 'tournament-rehearsal.html';
-const usage = `Usage: npm run build:paid-rehearsal-public -- RUN YYYY-MM-DD EVENT_ID --project ${stagingProject}\n       npm run build:paid-rehearsal-public -- --organiser-review --project ${stagingProject}`;
+const usage = `Usage: npm run build:paid-rehearsal-public -- RUN YYYY-MM-DD EVENT_ID --project ${stagingProject}\n       npm run build:paid-rehearsal-public -- --organiser-review --project ${stagingProject}\n       npm run build:paid-rehearsal-public -- --free-organiser-rehearsal RUN START_DATE END_DATE EVENT_ID --project ${stagingProject}`;
 
 export async function buildPublicTournamentRehearsal(args, env, { outputDir } = {}) {
     if (args.at(-2) !== '--project' || args.at(-1) !== stagingProject) throw new Error(usage);
     const fixture = args.length === 3 && args[0] === '--organiser-review' ? organiserReviewIdentity
+        : args.length === 7 && args[0] === '--free-organiser-rehearsal' ? freeOrganiserRehearsalIdentity(...args.slice(1, 5))
         : args.length === 5 ? paidRehearsalIdentity(...args.slice(0, 3)) : null;
     if (!fixture) throw new Error(usage);
     const target = adminReviewTarget(['--rehearsal', stagingProject], {

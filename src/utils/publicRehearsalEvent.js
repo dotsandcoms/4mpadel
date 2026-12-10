@@ -10,22 +10,36 @@ const identityFields = [
     'is_manual', 'is_visible', 'event_status', 'cancelled_at',
 ];
 
-const paidRehearsalFields = [
+const controlledRehearsalFields = [
     ...identityFields, 'registration_access',
     'registration_closes_at', 'sanction_status', 'allow_payments', 'allow_payments_after_close',
     'payment_method', 'weekly_payment_policy', 'rankedin_id', 'rankedin_url', 'is_league',
     'is_weekly', 'is_quick_event', 'series_id', 'paystack_subaccount_checkout',
-].join(',');
+];
+
+function isRehearsalDay(day) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day ?? '')) return false;
+    const date = new Date(day + 'T00:00:00Z');
+    return Number.isFinite(date.getTime()) && date.getUTCFullYear() >= 2026 && date.getUTCFullYear() <= 2200
+        && date.toISOString().slice(0, 10) === day;
+}
+
+const isRehearsalRun = run => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(run ?? '') && run.length <= 24;
 
 export function paidRehearsalIdentity(run, day, eventId) {
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(run ?? '') || run.length > 24
-        || !/^\d{4}-\d{2}-\d{2}$/.test(day ?? '') || !isFictionalRehearsalEventId(eventId)) return null;
-    const date = new Date(day + 'T00:00:00Z');
-    if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() < 2026 || date.getUTCFullYear() > 2200
-        || date.toISOString().slice(0, 10) !== day) return null;
+    if (!isRehearsalRun(run) || !isRehearsalDay(day) || !isFictionalRehearsalEventId(eventId)) return null;
     return {
         eventId, slug: 'paid-rehearsal-' + run + '-' + day, day,
         title: 'Fictional paid tournament rehearsal', venue: 'Fictional paid rehearsal courts',
+    };
+}
+
+export function freeOrganiserRehearsalIdentity(run, day, endDay, eventId) {
+    if (!isRehearsalRun(run) || !isRehearsalDay(day) || !isRehearsalDay(endDay) || endDay < day
+        || !isFictionalRehearsalEventId(eventId)) return null;
+    return {
+        kind: 'free-organiser-rehearsal', eventId, slug: 'free-rehearsal-' + run + '-' + day, day, endDay,
+        title: 'Fictional Organiser Rehearsal', venue: 'Fictional Review Courts',
     };
 }
 
@@ -34,7 +48,8 @@ export function publicRehearsalPaths({ slug }) {
 }
 
 export function publicRehearsalEventFields(fixture) {
-    return fixture.kind === 'organiser-review' ? [...identityFields, 'rankedin_id', 'rankedin_url'].join(',') : paidRehearsalFields;
+    if (fixture.kind === 'organiser-review') return [...identityFields, 'rankedin_id', 'rankedin_url'].join(',');
+    return [...controlledRehearsalFields, ...(fixture.kind === 'free-organiser-rehearsal' ? ['entry_fee'] : [])].join(',');
 }
 
 export function isExactPublicRehearsalEvent(event, fixture) {
@@ -42,7 +57,7 @@ export function isExactPublicRehearsalEvent(event, fixture) {
     const identity = organiser ? organiserReviewIdentity : fixture;
     const matchesIdentity = event && String(event.id) === identity.eventId && event.slug === identity.slug
         && event.event_name === identity.title && event.venue === identity.venue
-        && event.start_date === identity.day && event.end_date === identity.day && event.sapa_status === 'Gold'
+        && event.start_date === identity.day && event.end_date === (identity.endDay ?? identity.day) && event.sapa_status === 'Gold'
         && event.is_manual === true && event.is_visible === true
         && ['active', 'finished', 'completed'].includes(event.event_status) && event.cancelled_at === null
         && event.rankedin_id === null && event.rankedin_url === null;
@@ -50,7 +65,10 @@ export function isExactPublicRehearsalEvent(event, fixture) {
     if (organiser) return true;
 
     const deadline = Date.parse(event.registration_closes_at);
-    return event.allow_payments === true
+    const expectedPayments = fixture.kind === 'free-organiser-rehearsal'
+        ? event.allow_payments === false && event.entry_fee != null && Number(event.entry_fee) === 0
+        : event.allow_payments === true;
+    return expectedPayments
         && event.is_league === false && event.is_weekly === false && event.is_quick_event === false && event.series_id === null
         && event.sanction_status === 'approved' && event.registration_access === 'public'
         && Number.isFinite(deadline) && deadline <= Date.now() && event.allow_payments_after_close === false

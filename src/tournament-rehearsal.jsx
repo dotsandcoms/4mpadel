@@ -35,7 +35,7 @@ function PublicRehearsalDraw() {
         return () => controller.abort();
     }, []);
     useEffect(() => {
-        if (!record.event || fixture.kind !== 'organiser-review') return;
+        if (!record.event || !['organiser-review', 'free-organiser-rehearsal'].includes(fixture.kind)) return;
         const timer = window.setInterval(() => {
             if (document.visibilityState === 'visible') setRehearsalRevision(revision => revision + 1);
         }, 15000);

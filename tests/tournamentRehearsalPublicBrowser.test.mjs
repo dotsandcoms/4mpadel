@@ -403,3 +403,77 @@ test('the organiser spectator link follows saved scores and only reads the ficti
         assert.deepEqual(calls.map(call => call.resource), ['calendar']);
     });
 });
+
+test('the two-day organiser spectator link shows both playing days and requires a free fixture', { timeout: 120000 }, async t => {
+    const temporary = await mkdtemp(join(tmpdir(), 'fourm-round-planning-spectator-'));
+    t.after(() => rm(temporary, { recursive: true, force: true }));
+    const firstDay = '2026-12-09';
+    const lastDay = '2026-12-10';
+    const fixtureId = 900120912;
+    const fixtureSlug = 'free-rehearsal-round-planning-2026-12-09';
+    const fixturePath = '/native-draws/' + fixtureSlug;
+    const calendarPath = '/calendar/' + fixtureSlug;
+    const built = await buildPublicTournamentRehearsal([
+        '--free-organiser-rehearsal', 'round-planning', firstDay, lastDay, String(fixtureId), '--project', project,
+    ], { VITE_SUPABASE_URL: backend, VITE_SUPABASE_ANON_KEY: anonKey }, { outputDir: join(temporary, 'dist') });
+    assert.equal(built.path, fixturePath);
+    const hosting = JSON.parse(await readFile(join(built.directory, 'vercel.json'), 'utf8'));
+    assert.deepEqual(hosting.rewrites.map(route => route.source), [fixturePath, calendarPath]);
+    const server = await serveCompiledPage(built.directory);
+    t.after(() => server.close());
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-background-networking',
+        '--disable-component-update', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+    t.after(() => browser.close());
+
+    const rehearsal = {
+        ...calendar, id: fixtureId, slug: fixtureSlug, event_name: 'Fictional Organiser Rehearsal', venue: 'Fictional Review Courts',
+        start_date: firstDay, end_date: lastDay, event_status: 'active', allow_payments: false, entry_fee: 0,
+    };
+    const fixtures = venueRows.draw_matches.map((match, index) => ({
+        ...match, status: 'scheduled', result_type: null, result_summary: null, winner_entry_id: null, loser_entry_id: null,
+        scheduled_start: index === 0 ? firstDay + 'T06:00:00Z' : lastDay + 'T08:30:00Z',
+        scheduled_end: index === 0 ? firstDay + 'T07:00:00Z' : lastDay + 'T09:30:00Z',
+    }));
+    const tables = { ...venueRows, draws: venueRows.draws.map(draw => ({ ...draw, status: 'published' })),
+        draw_matches: fixtures, draw_match_sets: [] };
+
+    await t.test('shows the exact public timetable across both days', async () => {
+        await withInterceptedPage(browser, server.origin, {
+            path: fixturePath + '?tab=order-of-play&day=' + firstDay, calendar: [rehearsal], tables,
+        }, async (page, calls) => {
+            const schedule = '#tournament-panel-order-of-play';
+            await containsText(page, 'h1', rehearsal.event_name);
+            await containsText(page, '.pt-event-meta', '9 Dec 2026 – 10 Dec 2026');
+            await containsText(page, schedule + ' .pt-courts', 'Fictional Court 3');
+            assert.equal(await page.$eval(schedule + ' .pt-court-fixture > time', time => time.textContent), '08:00');
+            await page.$$eval('[aria-label="Play day"] button', buttons => {
+                buttons.find(button => button.textContent.includes('10 Dec')).click();
+            });
+            await containsText(page, schedule + ' .pt-courts', 'Fictional Court 10');
+            assert.equal(await page.$eval(schedule + ' .pt-court-fixture > time', time => time.textContent), '10:30');
+            assert.equal(new URL(page.url()).searchParams.get('day'), lastDay);
+            assert.equal(calls[0].query.get('id'), 'eq.' + fixtureId);
+            assert.equal(calls[0].query.get('slug'), 'eq.' + fixtureSlug);
+            assert.equal(calls[0].query.get('select'), calendarFields + ',entry_fee');
+            const draws = calls.filter(call => call.resource === 'draws');
+            assert.ok(draws.length > 0);
+            assert.ok(draws.every(call => call.query.get('event_id') === 'eq.' + fixtureId));
+        });
+    });
+
+    for (const [description, fields] of [
+        ['payments enabled', { allow_payments: true }],
+        ['a nonzero entry fee', { entry_fee: 100 }],
+        ['a mismatched end date', { end_date: firstDay }],
+    ]) {
+        await t.test('refuses a matching route with ' + description, async () => {
+            await withInterceptedPage(browser, server.origin, {
+                path: calendarPath, calendar: [{ ...rehearsal, ...fields }], tables,
+            }, async (page, calls) => {
+                await containsText(page, 'h1', 'Tournament rehearsal unavailable');
+                assert.deepEqual(calls.map(call => call.resource), ['calendar']);
+                assert.equal(await page.$('[role="tablist"]'), null);
+            });
+        });
+    }
+});
