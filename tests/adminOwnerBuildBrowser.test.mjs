@@ -93,6 +93,8 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
   const isPlatform = role === 'platform';
   const isOwner = ['owner', 'owner-with-transactions', 'owner-revoked'].includes(role);
   const imported = eventList?.imported;
+  const profileReview = eventList?.profileReview;
+  let registration = profileReview?.registration;
   const workspaceFixture = eventList?.workspace;
   const hostEvent = workspaceFixture?.event ?? event;
   const organisations = () => workspaceFixture?.organisations ?? [{ id:organisationId,status:'approved',name:'Fictional Organisation' }];
@@ -201,10 +203,39 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             break;
           }
           case '/rest/v1/rpc/can_manage_event':
+            if (profileReview) {
+              assert(isOwner);
+              assert.deepEqual(args, { p_event_id:event.id });
+              data = role !== 'owner-revoked';
+              break;
+            }
             if (!imported) { data = []; break; }
             assert(isOwner || isPlatform);
             assert.deepEqual(args,{ p_event_id:imported.id });
             data = role !== 'owner-revoked'; break;
+          case '/rest/v1/event_registrations':
+            if (!profileReview) { data = []; break; }
+            assert.equal(searchParams.get('event_id'), 'in.(77)');
+            data = [registration];
+            break;
+          case '/rest/v1/players':
+            data = profileReview ? [profileReview.player] : [];
+            break;
+          case '/rest/v1/rpc/event_license_status':
+            assert(profileReview);
+            assert.deepEqual(args,{ p_event_id:event.id,p_player_ids:[profileReview.player.id] });
+            data = [{ player_id:profileReview.player.id,eligibility:{ full:true,temporary:false } }];
+            break;
+          case '/rest/v1/rpc/admin_align_registration_profile_name':
+            assert(profileReview && role === 'owner');
+            assert.deepEqual(args,{
+              p_event:event.id,p_registration:registration.id,p_player:profileReview.player.id,p_scope:'org:' + organisationId,
+              p_expected:{ entry_name:registration.full_name,entry_email:registration.email,profile_name:profileReview.player.name,
+                profile_email:profileReview.player.email,division:registration.division,division_id:registration.division_id },
+            });
+            registration = { ...registration,full_name:profileReview.player.name };
+            data = { event_id:event.id,registration_id:registration.id,player_id:profileReview.player.id,full_name:registration.full_name };
+            break;
           case '/rest/v1/tournament_participants':
             assert(canReadTestMessages());
             assert.equal(searchParams.get('event_id'),'eq.' + imported.id);
@@ -262,7 +293,7 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             assert.equal(args.event_id,77);
             data = { receipts:[], unresolved:[], next_offset:null }; break;
           case '/rest/v1/tournament_divisions': data = divisions; break;
-          case '/rest/v1/draws': data = [draw]; break;
+          case '/rest/v1/draws': data = profileReview ? [] : [draw]; break;
           case '/rest/v1/blogs':
             assert.equal(role, 'platform');
             data = [{ id:88, title:'Fictional club news', slug:'fictional-club-news', status:'Draft', date:'2034-10-03' }];
@@ -779,6 +810,45 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     assert(!calls.some(call => call.pathname.endsWith('/tm_host_schedule')));
   });
   console.log('A foreign event cannot trigger a tournament snapshot.');
+  await t.test('Event Manager reviews and saves an exact player name match for its organiser', async () => {
+    const player = { id:501,name:'Fictional Padel Player',email:'player@fixture.invalid' };
+    const registration = { id:'f1234567-1111-4111-8111-111111111111',event_id:event.id,division:'Open doubles',division_id:'one',
+      full_name:'Fictional Booking Name',email:player.email,status:'registered',payment_status:'paid',created_at:'2034-10-01T09:00:00Z',
+    };
+    const listing = { events:[event],completions:[],profileReview:{ player,registration } };
+    const route = '/admin-preview/event?event=77&tab=registrations';
+    const button = 'button[aria-label="Match profile name for Fictional Booking Name"]';
+    const openRegistration = async page => {
+      await contains(page,'Registrations list');
+      await clickSelector(page,'button.ap-registration-demo-row');
+      await contains(page,'Team details');
+    };
+    await withPage('owner',route,async (page,calls) => {
+      const saves = () => calls.filter(call => call.pathname.endsWith('/admin_align_registration_profile_name'));
+      await openRegistration(page);
+      await page.waitForSelector(button);
+      await page.focus(button);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('dialog[open]');
+      assert.match(await page.$eval('dialog[open]', dialog => dialog.innerText), /Fictional Booking Name.*Fictional Padel Player/s);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('dialog[open]',{ hidden:true });
+      await page.waitForFunction(selector => document.activeElement?.matches(selector),{},button);
+      assert.equal(saves().length,0);
+      await page.keyboard.press('Enter');
+      await click(page,'Confirm profile name','dialog[open] button');
+      await contains(page,'The registration now uses Fictional Padel Player.');
+      await click(page,'Done','dialog[open] button');
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('button.ap-registration-demo-row'))
+        .some(row => row.innerText.includes('Fictional Padel Player')));
+      assert.equal(saves().length,1);
+    },null,listing);
+    await withPage('owner-revoked',route,async (page,calls) => {
+      await openRegistration(page);
+      assert.equal(await page.$(button),null);
+      assert(!calls.some(call => call.pathname.endsWith('/admin_align_registration_profile_name')));
+    },null,listing);
+  });
   await t.test('imported Event Manager records open messaging and help for the same authorised event', async () => {
     const imported = { ...event, id:91,event_name:'Fictional imported tournament',is_manual:false,rankedin_id:'74440003' };
     const foreign = { ...imported, id:92,organisation_id:'f9999999-9999-4999-8999-999999999999' };

@@ -33,6 +33,35 @@ function reviewedDivisionTransferMatches(transfer, reg) {
   return Boolean(transfer.registration_id && reg?.id === transfer.registration_id && eventKey(reg.event_id) === eventKey(transfer.event_id) && reg.division_id === transfer.division_id && (reg.division || reg.class_name) === transfer.division);
 }
 
+// src/utils/checkoutEntryPrice.js
+var normaliseCheckoutText = (value) => String(value || "").trim().toLowerCase();
+var parseCheckoutEntryAmount = (value) => {
+  if (typeof value !== "number" && typeof value !== "string" || String(value).trim() === "") return void 0;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric >= 0 ? numeric : void 0;
+};
+function exactCheckoutEntryPrice({ payment, metadata, registration, covers, entryItems, registrationRows }) {
+  const division = registration.division || registration.class_name;
+  const email = normaliseCheckoutText(registration.email);
+  if (!division || !email || !reviewedReceiptMatchesEvent(payment, registration)) return void 0;
+  const matchesEntry = (row) => row && normaliseCheckoutText(row.email) === email && row.division === division && (row.event_id == null || reviewedReceiptMatchesEvent(row, registration)) && (row.division_id == null || registration.division_id == null || row.division_id === registration.division_id) && (row.registration_id == null || row.registration_id === registration.id);
+  if (!covers.some(matchesEntry)) return void 0;
+  const names = new Set(registrationRows.filter(matchesEntry).map((row) => normaliseCheckoutText(row.full_name)).filter(Boolean));
+  if (names.size === 0 && normaliseCheckoutText(metadata.registrant_email) === email && normaliseCheckoutText(metadata.registrant_name)) {
+    names.add(normaliseCheckoutText(metadata.registrant_name));
+  }
+  if (names.size === 1) {
+    const [name] = names;
+    const labels = new Set([" \u2014 ", " - "].flatMap((separator) => [
+      name + separator + normaliseCheckoutText(division),
+      normaliseCheckoutText(division) + separator + name
+    ]));
+    const lines = entryItems.filter((item) => labels.has(normaliseCheckoutText(item?.label))).map((item) => parseCheckoutEntryAmount(item.amount));
+    if (lines.length > 0 && lines.every((value) => value !== void 0 && value === lines[0])) return lines[0];
+  }
+  return parseCheckoutEntryAmount(metadata.division_entry_fees?.[division]);
+}
+
 // src/utils/paymentRegistrationMatch.js
 var norm = (value) => String(value || "").toLowerCase().trim();
 function normalizePaymentMetadata(metadata) {
@@ -245,6 +274,17 @@ function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
     const entryItems = meta.line_items.filter((item) => !isLicenseLineItem(item));
     const transferredItem = transfer && entryItems[transfer.cover_position - 1];
     if (transferredItem?.amount != null) return Number(transferredItem.amount) || 0;
+    if (!transfer) {
+      const exactPrice = exactCheckoutEntryPrice({
+        payment,
+        metadata: meta,
+        registration: reg,
+        covers: entryCovers.filter((cover) => !cover[transferredEntry]),
+        entryItems,
+        registrationRows: paymentRegistrationRows(meta)
+      });
+      if (exactPrice !== void 0) return exactPrice;
+    }
     const nameMatch = entryItems.find((item) => {
       const label = String(item.label || "");
       const namePart = label.split("\u2014")[0].split(" - ")[0].trim().toLowerCase();

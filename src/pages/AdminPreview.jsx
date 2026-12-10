@@ -34,6 +34,8 @@ import { resolveRegistrationDivision, registrationsShareDivision, registrationMa
 import { saveEventEntry } from './admin-preview/saveEventEntry';
 import EventEntryForm, { EventEntryPaymentLinks } from './admin-preview/EventEntryForm.jsx';
 import EventReplacementDialog from './admin-preview/EventReplacementDialog.jsx';
+import RegistrationProfileNameDialog from './admin-preview/RegistrationProfileNameDialog.jsx';
+import { canAlignRegistrationProfile } from './admin-preview/registrationProfileName.js';
 import EventRehearsal, { EventRehearsalWorkspace } from './admin-preview/EventRehearsal.jsx';
 import EventGroupDrawDialog from './admin-preview/EventGroupDrawDialog.jsx';
 import { registrationPaymentLink } from '../utils/provisionalEntry.js';
@@ -651,7 +653,7 @@ function EventCommandCentre({ event, registrations, go }) {
   return <><EventHeader event={event} registrations={registrations} activeTab={tab} setActiveTab={setTab} go={go} /><AnimatePresence mode="wait" initial={false}><Motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: .16 }}>{sections[tab]}</Motion.div></AnimatePresence></>;
 }
 
-export function EventDemoModal({ action, event, divisions, onClose, onExport, onPaymentAction, onSaveEntry, onMove, onMovePlayer, onRemove, removeLabel = 'Remove whole team', canRecordHostPayment, hostPaymentChange, onRecordHostPayment, onPair, onViewPartnerInvitation, onMerge, onSplit, onReplace, onRehearsal, onMessages, onHelp, onEditDetails, onCancelScope, leagueCancellation, onOpenDraw, onReturnToTournamentPlayers, canExportFinance = true, teamSeeding }) {
+export function EventDemoModal({ action, event, divisions, onClose, onExport, onPaymentAction, onSaveEntry, onMove, onMovePlayer, onRemove, removeLabel = 'Remove whole team', canRecordHostPayment, hostPaymentChange, onRecordHostPayment, onPair, onViewPartnerInvitation, onMerge, onSplit, onReplace, onMatchProfileName, profileNameReviewOpen = false, onRehearsal, onMessages, onHelp, onEditDetails, onCancelScope, leagueCancellation, onOpenDraw, onReturnToTournamentPlayers, canExportFinance = true, teamSeeding }) {
   const closeRef = useRef(null);
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
@@ -662,11 +664,11 @@ export function EventDemoModal({ action, event, divisions, onClose, onExport, on
   const closeEntry = () => { if (!entryBusy) onClose({ refresh: entrySaveAttempted.current }); };
   useEffect(() => { closeRef.current?.focus(); }, []);
   useEffect(() => {
-    if (!isPresent) return;
+    if (!isPresent || profileNameReviewOpen) return;
     const onKey = (e) => e.key === 'Escape' && !entryBusy && onClose({ refresh: entrySaveAttempted.current });
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, entryBusy, isPresent]);
+  }, [onClose, entryBusy, isPresent, profileNameReviewOpen]);
   const registration = action?.registration;
   const publishedSeeding = action?.type === 'team'
     ? teamSeeding ?? nativeTeamSeeding(action.team, resolveRegistrationDivision(registration, divisions)) : null;
@@ -704,6 +706,10 @@ export function EventDemoModal({ action, event, divisions, onClose, onExport, on
               {onMovePlayer && <div className="ap-player-payment-actions">
                 <button type="button" className="ap-secondary" aria-label={`Move ${personName(member)}`}
                   onClick={() => onMovePlayer(member, action.team[1 - index])}><Shuffle size={15} aria-hidden="true" /> Move this player</button>
+              </div>}
+              {onMatchProfileName && canAlignRegistrationProfile(member) && <div className="ap-player-payment-actions">
+                <button type="button" className="ap-secondary" aria-label={`Match profile name for ${member.full_name || member.email}`}
+                  onClick={() => onMatchProfileName(member)}>Match profile name</button>
               </div>}
             </article>;
           })}</div>
@@ -778,6 +784,7 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
   const [savedHostInvitation, setSavedHostInvitation] = useState(null);
   const [teamOperation, setTeamOperation] = useState(null);
   const [replacement, setReplacement] = useState(null);
+  const [profileNameReview, setProfileNameReview] = useState(null);
   const [rehearsing, setRehearsing] = useState(false);
   const [groupDraw, setGroupDraw] = useState(null);
   const [drawOperations, setDrawOperations] = useState(false);
@@ -794,6 +801,7 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
   }, [client, event.id, session?.user?.id, scopeId]);
   const managedEvent = { ...event, management_completed_at: completion.value || null };
   const canAddEntry = operationAccess && event.event_status !== 'cancelled';
+  const canMatchProfileName = canAddEntry && event.is_manual === true && !event.cancelled_at;
   const fromTournamentPlayers = initialAction === addTournamentEntryAction;
   const managingTournamentEntry = initialAction === manageTournamentEntryAction;
   const tournamentEntryDivision = (fromTournamentPlayers || managingTournamentEntry) && canEditHostEvent && canOperateHostDraw && initialDivisionId
@@ -1310,7 +1318,18 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
     removeLabel={canManagePayments ? undefined : action.team?.length === 2 ? 'Withdraw team' : 'Withdraw player'}
     canRecordHostPayment={canHostRecordPayment ? paymentDivisionFor : undefined} hostPaymentChange={hostPaymentChange} onRecordHostPayment={openHostPayment} onMerge={operationAccess && action?.registration && eligibleRegistrationTeamPartners(action.registration, activeRegistrations, divisions).length ? row => { setAction(null); setTeamOperation({ action: 'merge', registration: row }); } : undefined} onSplit={operationAccess && action?.registration && findRegistrationTeammate(action.registration, activeRegistrations, divisions) ? row => { setAction(null); setTeamOperation({ action: 'split', registration: row }); } : undefined} onPair={canManagePayments && action?.registration && isAvailableSolo(action.registration, activeRegistrations)
       ? row => { setAction(null); setPairTarget(row); } : inviteDivisionFor(action.registration) ? openHostInvite : undefined}
-    onViewPartnerInvitation={currentSavedInvitation ? openSavedHostInvite : undefined} onEditDetails={canManagePayments || canEditOrganisationEvent ? () => openEventDetails('Details') : undefined} onCancelScope={openCancellation} leagueCancellation={leagueCancellation} onReturnToTournamentPlayers={action.divisionId ? returnToTournamentPlayers : undefined} onSaveEntry={canAddEntry ? draft => saveEventEntry(event, draft, { client, session, scopeId }) : undefined} onReplace={canAddEntry ? (team, registration) => { setAction(null); setReplacement({ team, registration }); } : undefined} onMessages={onOpenMessages} onHelp={onOpenHelp} onRehearsal={openRehearsal} onOpenDraw={openDivisionDraw} onExport={exportEvent} onPaymentAction={canManagePayments ? (member, type) => { setAction(null); setPaymentAction({ registration: member, type }); } : null} />}</AnimatePresence>{canAddEntry && replacement && <EventReplacementDialog client={client} session={session} scopeId={scopeId} event={event} team={replacement.team} initialRegistrationId={replacement.registration.id} onClose={result => { setReplacement(null); if (result?.refresh) onRefresh?.(); }} />}{rehearsing && <EventRehearsal client={client} session={session} event={event} onClose={() => setRehearsing(false)} />}{canOperateNativeDraw && drawOperations && <NativeDrawOperationsDialog key={`${event.id}:${scopeId}:${session?.user?.id}:${canScoreAssignedDraw}`} client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} assigned={canScoreAssignedDraw} onClose={result => { setDrawOperations(false); if (result?.refresh) onRefresh?.(); }} />}{canAddEntry && groupDraw && <EventGroupDrawDialog client={client} session={session} scopeId={scopeId} event={event} division={groupDraw.division} draw={groupDraw.draw} onClose={result => { setGroupDraw(null); if (result?.refresh) onRefresh?.(); }} />}{canManagePayments && paymentAction && <EventPaymentDialog key={String(paymentAction.registration.id) + paymentAction.type} action={paymentAction} client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} onClose={result => { setPaymentAction(null); if (result?.refresh) onRefresh?.(); }}/>}
+    onMatchProfileName={canMatchProfileName ? setProfileNameReview : undefined} profileNameReviewOpen={Boolean(profileNameReview)}
+    onViewPartnerInvitation={currentSavedInvitation ? openSavedHostInvite : undefined} onEditDetails={canManagePayments || canEditOrganisationEvent ? () => openEventDetails('Details') : undefined} onCancelScope={openCancellation} leagueCancellation={leagueCancellation} onReturnToTournamentPlayers={action.divisionId ? returnToTournamentPlayers : undefined} onSaveEntry={canAddEntry ? draft => saveEventEntry(event, draft, { client, session, scopeId }) : undefined} onReplace={canAddEntry ? (team, registration) => { setAction(null); setReplacement({ team, registration }); } : undefined} onMessages={onOpenMessages} onHelp={onOpenHelp} onRehearsal={openRehearsal} onOpenDraw={openDivisionDraw} onExport={exportEvent} onPaymentAction={canManagePayments ? (member, type) => { setAction(null); setPaymentAction({ registration: member, type }); } : null} />}</AnimatePresence>{canAddEntry && replacement && <EventReplacementDialog client={client} session={session} scopeId={scopeId} event={event} team={replacement.team} initialRegistrationId={replacement.registration.id} onClose={result => { setReplacement(null); if (result?.refresh) onRefresh?.(); }} />}
+    {canMatchProfileName && profileNameReview && <RegistrationProfileNameDialog
+      client={client} session={session} scopeId={scopeId} event={event} registration={profileNameReview}
+      onClose={result => {
+        setProfileNameReview(null);
+        if (result?.refresh) {
+          setAction(null);
+          onRefresh?.();
+        }
+      }} />}
+    {rehearsing && <EventRehearsal client={client} session={session} event={event} onClose={() => setRehearsing(false)} />}{canOperateNativeDraw && drawOperations && <NativeDrawOperationsDialog key={`${event.id}:${scopeId}:${session?.user?.id}:${canScoreAssignedDraw}`} client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} assigned={canScoreAssignedDraw} onClose={result => { setDrawOperations(false); if (result?.refresh) onRefresh?.(); }} />}{canAddEntry && groupDraw && <EventGroupDrawDialog client={client} session={session} scopeId={scopeId} event={event} division={groupDraw.division} draw={groupDraw.draw} onClose={result => { setGroupDraw(null); if (result?.refresh) onRefresh?.(); }} />}{canManagePayments && paymentAction && <EventPaymentDialog key={String(paymentAction.registration.id) + paymentAction.type} action={paymentAction} client={client} session={session} scopeId={scopeId} event={event} divisions={divisions} onClose={result => { setPaymentAction(null); if (result?.refresh) onRefresh?.(); }}/>}
   {canHostRecordPayment && hostPaymentAction?.context === hostEntryContext
     && (!hostPaymentAction.previousMethod || canChangeHostPayment) && <HostEntryPaymentDialog
     key={hostPaymentAction.registration.id} action={hostPaymentAction} client={client} session={session} scopeId={scopeId}

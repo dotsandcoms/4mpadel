@@ -28,6 +28,8 @@ create function test_fixture.composed_group_draft() returns jsonb language sql s
       'entry_one_id',test_fixture.draw_object(10100+2*n-1),'entry_two_id',test_fixture.draw_object(10100+2*n)) order by n)
       from generate_series(1,2) n));
 $$;
+\ir reviewed-registration-profile-name-alignment.sql
+
 create function test_fixture.composed_schedule(p_action text,p_input jsonb default '{}') returns jsonb language sql as $$
   select public.tm_host_schedule(test_fixture.draw_object(101),940051,p_action,p_input)
 $$;
