@@ -12,6 +12,7 @@ async function rpc(action, data = {}) {
 }
 export function useEventMessaging({ initialEventId = '', initialActorId = null } = {}) {
     const [workspace, setWorkspace] = useState('events');
+    const [chosenEvent, setChosenEvent] = useState(null);
     const [events, setEvents] = useState([]), [eventId, setEventId] = useState(initialEventId), [channels, setChannels] = useState([]), [kind, setKind] = useState('event_announcements');
     const [page, setPage] = useState(null), [body, setBody] = useState(''), [review, setReview] = useState(false), [status, setStatus] = useState(null);
     const [error, setError] = useState(''), [busy, setBusy] = useState(false), [feedback, setFeedback] = useState('');
@@ -28,7 +29,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
     // Event selection clears the previous conversation, while account changes
     // and backgrounding also clear private support evidence.
     const clearEvent = useCallback(() => { version.current++; audienceEpoch.current++; setAudience(null); setTargetDivisions(null); setAnalytics(null); setPage(null); setBody(''); setReply(null); setReports([]); setEntrants([]); setChannels([]); setReview(false); setError(''); setFeedback(''); retry.current = null; }, []);
-    const clear = useCallback(() => { authEpoch.current++; directoryEpoch.current++; clearEvent(); setSupport([]); setStatus(null); setBusy(false); setDirectoryLoading(true); setDirectoryError(''); }, [clearEvent]);
+    const clear = useCallback(() => { authEpoch.current++; directoryEpoch.current++; clearEvent(); setChosenEvent(null); setSupport([]); setStatus(null); setBusy(false); setDirectoryLoading(true); setDirectoryError(''); }, [clearEvent]);
     const load = useCallback(async () => {
         if (document.hidden) return;
         const epoch = ++authEpoch.current;
@@ -47,7 +48,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
     useEffect(() => {
         alive.current = true;
         const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-            if (owner.current !== session?.user.id) { owner.current = session?.user.id; clear(); setEvents([]); setStatus(null); setEventId(''); setWorkspace('events'); }
+            if (owner.current !== session?.user.id) { owner.current = session?.user.id; clear(); setEvents([]); setStatus(null); setEventId(''); setEventQuery(''); setWorkspace('events'); }
             setTimeout(() => { if (alive.current) void load(); }, 0);
         });
         void load();
@@ -62,6 +63,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
             const event = Number(eventId);
             const stats = await rpc('event_analytics', { eventId: event });
             if (!alive.current || epoch !== version.current) return;
+            if (String(stats?.event?.id) !== eventId) throw new Error('This event is unavailable for messaging.');
             // The shared open RPC also serves players. Admin only opens a manager channel.
             const next = (await rpc('open_event', { eventId: event })).filter(channel => channel.manager === true);
             if (!alive.current || epoch !== version.current) return;
@@ -71,7 +73,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
             if (!alive.current || epoch !== version.current) return;
             setChannels(next); setPage(result); setAnalytics(stats); setError('');
             if (selected && result?.messages?.length) await rpc('mark_read', { conversationId: selected.id, seq: result.messages.at(-1).seq });
-        } catch (e) { if (alive.current && epoch === version.current) { clearEvent(); setError(e.message); } }
+        } catch (e) { if (alive.current && epoch === version.current) { clearEvent(); setChosenEvent(null); setError(e.message); } }
     }, [clearEvent, eventId, kind, eventReady]);
     useEffect(() => { audienceEpoch.current++; setTargetDivisions(null); setAudience(null); setPage(null); setChannels([]); setBody(''); setReply(null); setReview(false); setReports([]); setEntrants([]); void open(); }, [open]);
     useEffect(() => {
@@ -81,6 +83,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         setDirectoryError('');
         const timer = setTimeout(() => {
             void rpc('event_directory', { query: eventQuery }).then(rows => {
+                if (!Array.isArray(rows)) throw new Error('Could not load your events. Search again to retry.');
                 if (alive.current && epoch === directoryEpoch.current) setEvents(rows);
             }).catch(e => { if (alive.current && epoch === directoryEpoch.current) { setEvents([]); setDirectoryError(e.message); } })
                 .finally(() => { if (alive.current && epoch === directoryEpoch.current) setDirectoryLoading(false); });
@@ -142,7 +145,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         finally { sending.current = false; if (alive.current) setBusy(false); }
     };
     const publish = async () => {
-        if (!conversation || sending.current || !body.trim() || (kind === 'event_announcements' && (audienceLoading || !audience || targetDivisions?.length === 0))) return;
+        if (!conversation?.canSend || sending.current || !body.trim() || (kind === 'event_announcements' && (audienceLoading || !audience || targetDivisions?.length === 0))) return;
         const key = retry.current?.body === body && retry.current?.conversationId === conversation.id && retry.current?.replyId === reply?.id && retry.current?.targetKey === targetKey ? retry.current.key : crypto.randomUUID();
         retry.current = { body, key, conversationId: conversation.id, replyId: reply?.id, targetKey };
         if (sending.current) return; sending.current = true; setBusy(true); setError(''); setFeedback('');
@@ -157,7 +160,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
     const loadReports = async () => { if (!conversation) return; const epoch = version.current; try { const rows = await rpc('reports', { conversationId: conversation.id }); if (alive.current && epoch === version.current) setReports(rows); } catch (e) { if (alive.current && epoch === version.current) setError(e.message); } };
     const loadEntrants = async () => { if (!conversation) return; const epoch = version.current; try { const rows = await rpc('entrants', { conversationId: conversation.id }); if (alive.current && epoch === version.current) setEntrants(rows); } catch (e) { if (alive.current && epoch === version.current) setError(e.message); } };
     const eventPanel = {
-        events, selected: analytics?.event || events.find(event => String(event.id) === eventId),
+        events, selected: analytics?.event || chosenEvent || events.find(event => String(event.id) === eventId),
         eventQuery, directoryLoading, directoryError, analytics, page, channels, kind, audience, targetDivisions, audienceLoading,
         onSearch: query => {
             if (query === eventQuery) return;
@@ -166,7 +169,13 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
             setDirectoryError('');
             setEventQuery(query);
         },
-        onSelect: id => { clearEvent(); setEventId(String(id)); },
+        onSelect: id => {
+            const event = events.find(item => String(item.id) === id);
+            if (!event || id === eventId || directoryLoading) return;
+            clearEvent();
+            setChosenEvent(event);
+            setEventId(id);
+        },
         onTargetDivisions: value => { audienceEpoch.current++; setTargetDivisions(value); setReview(false); setAudienceLoading(true); retry.current = null; },
         onKind: setKind, reply,
         onReply: message => { setReply(message); setReview(false); },

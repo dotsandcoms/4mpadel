@@ -12,6 +12,12 @@ import { eventContext } from './communicationEvent.js';
 import EventMessagingAccessPreview from './EventMessagingAccessPreview.jsx';
 
 const count = value => Number(value || 0).toLocaleString('en-ZA');
+const eventDateFormatter = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeZone: 'Africa/Johannesburg' });
+
+function eventDateLabel(value) {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.getTime()) ? eventDateFormatter.format(date) : '';
+}
 const pushDeliveryStates = [
   ['pushFailed', 'failed', 'danger'],
   ['pushQueued', 'queued', 'warning'],
@@ -85,6 +91,7 @@ function EventComposer({ view, conversation, announcement }) {
   useEffect(() => { if (reply) composer.current?.focus(); }, [reply]);
   return <section className="ap-section ap-comms-panel" aria-label="Compose event message">
     <h3>{announcement ? 'New announcement' : reply ? 'Reply to a message' : 'Join the discussion'}</h3>
+    {announcement && <p className="ap-comms-subtext">Announcements appear in the 4M app Messages inbox for eligible registered players. Players may also receive a push alert based on their notification settings.</p>}
     {announcement ? <Audience audience={audience} selected={targetDivisions} loading={audienceLoading} onChange={onTargetDivisions} busy={busy} />
       : <p className="ap-comms-subtext">{count(summary.discussionAudience)} confirmed discussion participants</p>}
     {conversation?.pinned && <div className="ap-comms-review"><strong>Pinned announcement</strong><p>{conversation.pinned.body}</p>
@@ -93,7 +100,7 @@ function EventComposer({ view, conversation, announcement }) {
     {!announcement && <ReplyDraft reply={reply} onCancel={onCancelReply} />}
     {selected.accessMode === 'super_admin' && <p className="ap-comms-subtext">Your Admin role is visible to players. This action is recorded.</p>}
     <label className="ap-comms-field"><span>{reply ? 'Your reply' : 'Message'}</span>
-      <textarea id="em-message" ref={composer} rows={5} maxLength={4000} value={body} onChange={event => onBody(event.target.value)} />
+      <textarea id="em-message" ref={composer} disabled={conversation?.canSend === false} rows={5} maxLength={4000} value={body} onChange={event => onBody(event.target.value)} />
     </label>
     <p className="ap-comms-subtext">{Array.from(body).length}/4,000 · Push alerts keep your message text private.</p>
     {review && <div className="ap-comms-review"><strong>Review · {selected.title}</strong><p>{body}</p>
@@ -133,36 +140,44 @@ function EventModeration({ view, conversation }) {
 function EventMessages({ view, accountPreview, canOpenPushBroadcasts, canOpenEmailBroadcast }) {
   const { events, selected, eventQuery, directoryLoading, directoryError, onSearch, onSelect, analytics, page, channels, kind, onKind, onRefresh, onEarlier, onAction, onReply, busy } = view;
   const activeId = selected ? String(selected.id) : '';
-  const options = activeId && !events.some(event => String(event.id) === activeId) ? [selected, ...events] : events;
+  const selectedOutsideResults = activeId && !events.some(event => String(event.id) === activeId);
   const summary = analytics?.summary;
   const announcements = kind === 'event_announcements';
   const conversation = channels.find(channel => channel.kind === kind);
   const query = eventQuery.trim();
-  const noOpenEvents = !directoryLoading && !directoryError && events.length === 0;
-  const closedEvent = selected?.postingOpen === false;
+  const noEvents = !directoryLoading && !directoryError && !query && events.length === 0;
+  const announcementOpen = selected?.announcementOpen ?? selected?.postingOpen;
+  const discussionClosed = selected?.postingOpen === false;
+  const eventLabel = event => [event.title, eventDateLabel(event.date), event.organisation, event.venue].filter(Boolean).join(' · ');
+  const searchMessage = directoryLoading ? 'Searching your events…' : directoryError
+    || (query ? 'No matching events. Try another name, organiser or venue.' : 'No events are available in your workspace.');
   return <>
     <section className="ap-section ap-comms-panel" aria-label="Event selection">
       {accountPreview && <div className="ap-comms-actions">{accountPreview}</div>}
-      <div className="ap-comms-filter">
-        <label className="ap-comms-field"><span>Find a managed event</span><input type="search" maxLength={120} value={eventQuery} onChange={event => onSearch(event.target.value)} placeholder="Event, organiser or venue" /></label>
-        <label className="ap-comms-field"><span>Event</span><SearchableDropdown value={activeId} disabled={directoryLoading || !options.length} onChange={event => onSelect(event.target.value)}>
-          <option value="">Choose an event</option>{options.map(event => <option key={event.id} value={String(event.id)}>{event.title}</option>)}
-        </SearchableDropdown></label>
-      </div>
-      {directoryLoading && <p className="ap-comms-subtext" role="status">Searching your events…</p>}
-      {(closedEvent || noOpenEvents) && <div className="ap-comms-notice">
-        {noOpenEvents && !closedEvent && <p role="status">{query ? `No events open for announcements match “${query}”.` : 'You have no events open for announcements.'}</p>}
-        <p>Event announcements are open through the final event day, South Africa time.</p>
-        {(canOpenPushBroadcasts || canOpenEmailBroadcast) && <div className="ap-comms-actions">
-          {canOpenPushBroadcasts && <Link className="ap-secondary" to={activeId
-            ? { pathname: '/admin-preview/push', search: new URLSearchParams({ event: activeId }).toString() }
-            : '/admin-preview/push'}>Open Push broadcasts</Link>}
-          {canOpenEmailBroadcast && <Link className="ap-secondary" to="/admin-preview/email">Open Email broadcast</Link>}
-        </div>}
-      </div>}
+      <label className="ap-comms-field ap-comms-event-picker">
+        <span>Event</span>
+        <SearchableDropdown value={activeId} onChange={event => onSelect(event.target.value)} remoteSearch={{
+          onQueryChange: onSearch, loading: directoryLoading, maxLength: 120, placeholder: 'Event, organiser or venue', message: searchMessage,
+        }}>
+          <option value="" hidden>Choose an event</option>
+          {selectedOutsideResults && <option value={activeId} hidden>{eventLabel(selected)}</option>}
+          {events.map(event => <option key={event.id} value={String(event.id)}>{eventLabel(event)}</option>)}
+        </SearchableDropdown>
+      </label>
+      {noEvents && !selected && <p className="ap-comms-subtext">Search by event name, organiser or venue.</p>}
       {selected && <div className="ap-comms-inline-row">
-        <div className="ap-comms-title"><h2>{selected.title}</h2><p className="ap-comms-subtext">{selected.organisation || selected.venue || 'Event team'}</p></div>
-        <span className={`ap-status ap-status--${selected.postingOpen ? 'positive' : 'neutral'}`}>{selected.postingOpen ? 'Messaging open' : 'Read only'}</span>
+        <div className="ap-comms-title"><h2>{selected.title}</h2><p className="ap-comms-subtext">
+          {[eventDateLabel(selected.date), selected.organisation || selected.venue, selected.past ? 'Past event' : ''].filter(Boolean).join(' · ')}
+        </p></div>
+        {announcementOpen != null && <span className={`ap-status ap-status--${announcementOpen ? 'positive' : 'neutral'}`}>
+          {announcementOpen ? 'Announcements available' : 'Announcements read only'}
+        </span>}
+      </div>}
+      {(discussionClosed || noEvents) && (canOpenPushBroadcasts || canOpenEmailBroadcast) && <div className="ap-comms-actions">
+        {canOpenPushBroadcasts && <Link className="ap-secondary" to={activeId
+          ? { pathname: '/admin-preview/push', search: new URLSearchParams({ event: activeId }).toString() }
+          : '/admin-preview/push'}>Open Push broadcasts</Link>}
+        {canOpenEmailBroadcast && <Link className="ap-secondary" to="/admin-preview/email">Open Email broadcast</Link>}
       </div>}
       {summary && <dl className="ap-comms-definition">
         <div><dt>App audience</dt><dd>{count(summary.audience)}</dd></div><div><dt>Announcements</dt><dd>{count(summary.announcements)}</dd></div>
@@ -183,8 +198,11 @@ function EventMessages({ view, accountPreview, canOpenPushBroadcasts, canOpenEma
           </div>
           {announcements ? analytics?.announcements?.length ? analytics.announcements.map(row => <Announcement key={row.id} row={row} pinned={conversation?.pinned} busy={busy} act={onAction} />)
             : <p className="ap-comms-notice">No announcements yet.</p>
-            : <CommunicationThread messages={page?.messages} earlier={page?.next ? onEarlier : undefined} busy={busy}
-                onReply={conversation?.canSend ? onReply : undefined} onRemove={message => void onAction('remove', { messageId: message.id }, 'Message removed.')} />}
+            : <>
+              {discussionClosed && <p className="ap-comms-subtext">{selected.past ? 'Event discussions are read only after the final event day.' : 'Event discussion is read only.'}</p>}
+              <CommunicationThread messages={page?.messages} earlier={page?.next ? onEarlier : undefined} busy={busy}
+                onReply={conversation?.canSend ? onReply : undefined} onRemove={message => void onAction('remove', { messageId: message.id }, 'Message removed.')} />
+            </>}
           {announcements && analytics?.announcements?.length > 0 && <p className="ap-comms-subtext">Expo acceptance comes before provider confirmation. Reads are recorded separately in the app.</p>}
         </section>
         <EventComposer view={view} conversation={conversation} announcement={announcements} />

@@ -29,6 +29,7 @@
   background: var(--ap-surface);
   color: var(--ap-ink);
 }
+.ap-comms-event-picker { max-width: 640px; }
 .ap-comms-field > textarea { resize: vertical; }
 .ap-comms-field > input::placeholder, .ap-comms-field > textarea::placeholder { color: var(--ap-muted); opacity: 1; }
 .ap-comms-field > select { min-height: 40px; }

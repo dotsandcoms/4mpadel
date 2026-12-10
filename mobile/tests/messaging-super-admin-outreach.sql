@@ -47,16 +47,19 @@ insert into public.calendar(id,event_name,start_date,end_date) values
  (3202,'Upcoming event',current_date+1,current_date+2);
 set local role authenticated;
 select pg_temp.login(4,'aal2');
-select pg_temp.expect(jsonb_array_length(public.messaging_event_directory('Ended yesterday'))=0,'past events do not appear in the send picker');
+select pg_temp.expect((public.messaging_event_directory('Ended yesterday')->0) @> '{"id":3200,"past":true,"postingOpen":false,"announcementOpen":true}','ended events are available for announcements');
 select pg_temp.expect(jsonb_array_length(public.messaging_event_directory('Last event day'))=1,'multi-day event stays available on its final day');
 select public.messaging_api('open_event','{"eventId":3201}') as last_day_channels \gset
-select (select value->>'id' from jsonb_array_elements(:'last_day_channels'::jsonb) where value->>'kind'='event_announcements') as last_day_announcements \gset
+select max(value->>'id') filter (where value->>'kind'='event_announcements') as last_day_announcements,
+  max(value->>'id') filter (where value->>'kind'='event_discussion') as last_day_discussion
+from jsonb_array_elements(:'last_day_channels'::jsonb) \gset
 select pg_temp.expect((public.messaging_api('read',jsonb_build_object('conversationId',:'last_day_announcements'))->'conversation'->>'canSend')::boolean,'final day can send');
 reset role;
 update public.calendar set end_date=current_date-1 where id=3201;
 set local role authenticated;
-select pg_temp.expect(not (public.messaging_api('read',jsonb_build_object('conversationId',:'last_day_announcements'))->'conversation'->>'canSend')::boolean,'already-open event becomes read-only after its final day');
-select pg_temp.reject(format('select public.messaging_api(''send'',%L)',jsonb_build_object('conversationId',:'last_day_announcements','body','Stale event selection','clientId',gen_random_uuid())),'read-only');
+select pg_temp.expect((public.messaging_api('read',jsonb_build_object('conversationId',:'last_day_announcements'))->'conversation'->>'canSend')::boolean,'announcement channel can send after an event ends');
+select pg_temp.expect(not (public.messaging_api('read',jsonb_build_object('conversationId',:'last_day_discussion'))->'conversation'->>'canSend')::boolean,'already-open discussion becomes read-only after its final day');
+select pg_temp.reject(format('select public.messaging_api(''send'',%L)',jsonb_build_object('conversationId',:'last_day_discussion','body','Stale discussion selection','clientId',gen_random_uuid())),'read-only');
 select pg_temp.expect(not exists(select 1 from jsonb_array_elements(public.messaging_api('admin_scopes')) s where s->>'id'='event:3200'),'past event is not offered as a player-message sender');
 select pg_temp.reject($q$select public.messaging_api('admin_send','{"scope":"event:3200","playerIds":[56],"body":"Stale event sender","clientId":"90000000-0000-0000-0000-000000000009"}')$q$,'read-only');
 reset role;

@@ -9,15 +9,19 @@ const SearchableDropdown = forwardRef(function SearchableDropdown({ searchable =
   return <SingleDropdown {...props} nativeRef={ref}/>;
 });
 
-function SingleDropdown({ children, className = '', style, nativeRef, onChange, onInvalid, onFocus, onBlur, onKeyDown, onClick, autoFocus, ...props }) {
+function SingleDropdown({ children, className = '', style, nativeRef, onChange, onInvalid, onFocus, onBlur, onKeyDown, onClick, autoFocus, remoteSearch, ...props }) {
   const select = useRef(null), trigger = useRef(null), popup = useRef(null), search = useRef(null), wrapper = useRef(null);
   const uid = useId(), listId = `${uid}-options`, errorId = `${uid}-error`;
   const [open, setOpen] = useState(false), [query, setQuery] = useState(''), [active, setActive] = useState(-1);
   const [options, setOptions] = useState([]), [selected, setSelected] = useState(''), [label, setLabel] = useState('');
   const [validation, setValidation] = useState('');
   const actualValue = props.value !== undefined ? String(props.value ?? '') : selected;
-  const shown = options.filter(option => !option.hidden && `${option.label} ${option.group}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  const shown = remoteSearch?.loading ? [] : options.filter(option => !option.hidden && (
+    remoteSearch || `${option.label} ${option.group}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())
+  ));
   const enabled = shown.filter(option => !option.disabled);
+  const activeIndex = remoteSearch && !enabled.some(option => option.index === active)
+    ? (enabled[0]?.index ?? -1) : active;
   const chosen = options.find(option => option.value === actualValue);
   const name = props['aria-label'] || label || props.title || props.name || 'Select an option';
   const setNative = node => { select.current = node; if (typeof nativeRef === 'function') nativeRef(node); else if (nativeRef) nativeRef.current = node; };
@@ -51,6 +55,7 @@ function SingleDropdown({ children, className = '', style, nativeRef, onChange, 
   const show = last => {
     if (select.current?.matches(':disabled')) return;
     setQuery('');
+    remoteSearch?.onQueryChange?.('');
     const available = options.filter(option => !option.hidden && !option.disabled);
     const selectedOption = available.find(option => option.value === actualValue);
     setActive((last ? available.at(-1) : selectedOption || available[0])?.index ?? -1);
@@ -61,6 +66,17 @@ function SingleDropdown({ children, className = '', style, nativeRef, onChange, 
     select.current.value = option.value;
     select.current.dispatchEvent(new Event('change', { bubbles: true }));
     setValidation(''); close();
+  };
+  const changeQuery = event => {
+    const value = event.target.value;
+    setQuery(value);
+    if (remoteSearch) {
+      remoteSearch.onQueryChange?.(value);
+      setActive(-1);
+    } else {
+      setActive(options.find(option => !option.hidden && !option.disabled
+        && `${option.label} ${option.group}`.toLocaleLowerCase().includes(value.toLocaleLowerCase()))?.index ?? -1);
+    }
   };
   useLayoutEffect(() => {
     if (!open) { if (popup.current?.hidePopover && popup.current.matches(':popover-open')) popup.current.hidePopover(); return; }
@@ -82,16 +98,16 @@ function SingleDropdown({ children, className = '', style, nativeRef, onChange, 
     window.addEventListener('resize', position); window.addEventListener('scroll', position, true);
     return () => { document.removeEventListener('pointerdown', outside); window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true); };
   }, [open]);
-  useEffect(() => { if (open) popup.current?.querySelector(`[data-option-index="${active}"]`)?.scrollIntoView({ block: 'nearest' }); }, [active, open]);
+  useEffect(() => { if (open) popup.current?.querySelector(`[data-option-index="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' }); }, [activeIndex, open]);
   useEffect(() => { if (props.disabled) setOpen(false); }, [props.disabled]);
 
   const navigate = event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
     else if (event.key === 'Tab') { close(); /* Default Tab then moves past the trigger. */ }
-    else if (event.key === 'Enter') { event.preventDefault(); choose(shown.find(option => option.index === active)); }
+    else if (event.key === 'Enter') { event.preventDefault(); choose(enabled.find(option => option.index === activeIndex)); }
     else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
-      const index = enabled.findIndex(option => option.index === active);
+      const index = enabled.findIndex(option => option.index === activeIndex);
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? enabled.length - 1 : event.key === 'ArrowDown' ? (index + 1) % enabled.length : (index - 1 + enabled.length) % enabled.length;
       setActive(enabled[next]?.index ?? -1);
     }
@@ -102,8 +118,9 @@ function SingleDropdown({ children, className = '', style, nativeRef, onChange, 
       <span>{chosen?.label || props.placeholder || 'Select an option'}</span><ChevronDown className="ap-select-chevron" size={16} strokeWidth={1.8} aria-hidden="true" />
     </button>
     <div ref={popup} popover="auto" className={`ap-select-popover${open ? ' is-open' : ''}`} onToggle={event => { if (event.newState === 'closed') setOpen(false); }} onClick={event => event.stopPropagation()} onKeyDown={navigate}>
-      <div className="ap-select-search"><input ref={search} type="search" role="combobox" aria-label={`Search ${name}`} aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-activedescendant={active >= 0 && shown.some(option => option.index === active) ? `${uid}-option-${active}` : undefined} value={query} placeholder="Search options…" autoComplete="off" onChange={event => { const value = event.target.value; setQuery(value); setActive(options.find(option => !option.hidden && !option.disabled && `${option.label} ${option.group}`.toLocaleLowerCase().includes(value.toLocaleLowerCase()))?.index ?? -1); }}/></div>
-      <div id={listId} role="listbox" aria-label={name} className="ap-select-options">{shown.map((option, index) => <React.Fragment key={option.index}>{option.group && (index === 0 || shown[index - 1].group !== option.group) && <div className="ap-select-group" aria-hidden="true">{option.group}</div>}<div id={`${uid}-option-${option.index}`} role="option" aria-selected={option.value === actualValue} aria-disabled={option.disabled || undefined} aria-label={option.group ? `${option.group}: ${option.label}` : undefined} data-option-index={option.index} className={`ap-select-option${active === option.index ? ' is-active' : ''}`} onPointerMove={() => { if (!option.disabled) setActive(option.index); }} onPointerDown={event => event.preventDefault()} onClick={event => { event.preventDefault(); choose(option); }}><span>{option.label || 'None'}</span>{option.value === actualValue && <span aria-hidden="true">✓</span>}</div></React.Fragment>)}{!shown.length && <p className="ap-select-empty" role="status">No matching options</p>}</div>
+      <div className="ap-select-search"><input ref={search} type="search" role="combobox" aria-label={`Search ${name}`} aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeIndex >= 0 && shown.some(option => option.index === activeIndex) ? `${uid}-option-${activeIndex}` : undefined} value={query} placeholder={remoteSearch?.placeholder || 'Search options…'} maxLength={remoteSearch?.maxLength} autoComplete="off" onChange={changeQuery}/></div>
+      <div id={listId} role="listbox" aria-label={name} aria-busy={remoteSearch?.loading} className="ap-select-options">{shown.map((option, index) => <React.Fragment key={option.index}>{option.group && (index === 0 || shown[index - 1].group !== option.group) && <div className="ap-select-group" aria-hidden="true">{option.group}</div>}<div id={`${uid}-option-${option.index}`} role="option" aria-selected={option.value === actualValue} aria-disabled={option.disabled || undefined} aria-label={option.group ? `${option.group}: ${option.label}` : undefined} data-option-index={option.index} className={`ap-select-option${activeIndex === option.index ? ' is-active' : ''}`} onPointerMove={() => { if (!option.disabled) setActive(option.index); }} onPointerDown={event => event.preventDefault()} onClick={event => { event.preventDefault(); choose(option); }}><span>{option.label || 'None'}</span>{option.value === actualValue && <span aria-hidden="true">✓</span>}</div></React.Fragment>)}</div>
+      {!shown.length && <p className="ap-select-empty" role="status">{remoteSearch?.message || 'No matching options'}</p>}
     </div>
     {validation && <span id={errorId} className="ap-select-error" role="alert">{validation}</span>}
   </span>;
