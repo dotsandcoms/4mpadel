@@ -6,6 +6,12 @@ on:
     paths:
       - '.github/workflows/staging-paid-replay.yml'
       - 'tests/tournament/staging-paid-full/**'
+      - 'src/pages/admin-preview/tournament/utils/tournament/scheduling.js'
+      - 'src/pages/admin-preview/tournament/utils/tournament/workflow.js'
+      - 'src/pages/admin-preview/tournament/utils/drawPlanning.js'
+      - 'src/utils/nativeDrawGenerator.js'
+      - 'src/utils/drawBackplates.js'
+      - 'src/utils/drawQualification.js'
       - 'scripts/tournament-rehearsal/**'
       - 'scripts/prepare-paid-staging-*.mjs'
       - 'tests/paidStaging*.test.mjs'

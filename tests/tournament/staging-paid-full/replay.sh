@@ -147,6 +147,16 @@ capture competition -v fixture_event_id="$fixture_event_id" -v fixture_division_
   -v fixture_org_id="$fixture_org_id" -v fixture_owner_id="$fixture_owner_id" -v fixture_scorer_id="$fixture_scorer_id" \
   -v fixture_platform_id="$fixture_platform_id" -f "$fixture/competition.sql"
 cat "$workspace/competition.log"
+capture two-day-snapshot -v source_event_id="$fixture_event_id" -v fixture_org_id="$fixture_org_id" \
+  -v fixture_owner_id="$fixture_owner_id" -f "$fixture/two-day-draws.sql"
+node "$fixture/two-day-plan.mjs" "$workspace/two-day-snapshot.log" >"$workspace/two-day-plan.json"
+capture two-day-schedule -v fixture_org_id="$fixture_org_id" -v fixture_owner_id="$fixture_owner_id" \
+  -v fixture_plan="$(cat "$workspace/two-day-plan.json")" -f "$fixture/two-day-schedule.sql"
+cat "$workspace/two-day-schedule.log"
+capture two-day-awards -v fixture_event_id=900120913 -v fixture_org_id="$fixture_org_id" \
+  -v fixture_owner_id="$fixture_owner_id" -v fixture_scorer_id="$fixture_scorer_id" \
+  -v fixture_platform_id="$fixture_platform_id" -f "$fixture/two-day-awards.sql"
+cat "$workspace/two-day-awards.log"
 capture nationals-remaining-awards -f "$fixture/nationals-remaining-awards.sql"
 cat "$workspace/nationals-remaining-awards.log"
 capture preserved -v fixture_event_id="$fixture_event_id" -f "$fixture/preservation.sql"
