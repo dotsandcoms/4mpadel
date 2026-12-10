@@ -64,7 +64,8 @@ returns jsonb language sql as $$
   where m.id=test_fixture.draw_object(21400+fixture) and d.event_id=940053
 $$;
 
-create function pg_temp.group_tie_fixture_qualify() returns jsonb language sql as $$
+create function pg_temp.group_tie_fixture_qualify(first_pair integer default 3, fixture integer default 7)
+returns jsonb language sql as $$
   select public.tm_host_group_qualification(test_fixture.draw_object(101),940053,'qualify',
     jsonb_build_object('p_draw',d.id,'p_expected',d.updated_at,
       'p_group_versions',(select jsonb_object_agg(m.id,m.updated_at)
@@ -78,9 +79,9 @@ create function pg_temp.group_tie_fixture_qualify() returns jsonb language sql a
       'p_group_booking_token',public.tm_host_schedule(test_fixture.draw_object(101),940053,'snapshot','{}')
         ->'groupPlacementReservations'->(d.id::text)->'token',
       'p_matches',jsonb_build_array(jsonb_build_object(
-        'id',test_fixture.draw_object(21407),'key','r1-m1','stage','knockout','round_code','r1','round_label','Final',
+        'id',test_fixture.draw_object(21400+fixture),'key','r1-m1','stage','knockout','round_code','r1','round_label','Final',
         'round_number',1,'bracket_position',1,
-        'entry_one_id',test_fixture.draw_object(21303),'entry_two_id',test_fixture.draw_object(21304)))))
+        'entry_one_id',test_fixture.draw_object(21300+first_pair),'entry_two_id',test_fixture.draw_object(21304)))))
   from public.draws d where d.id=test_fixture.draw_object(21100) and d.event_id=940053
 $$;
 
@@ -246,6 +247,8 @@ do $$ begin
       from public.draw_standings s where s.group_id=test_fixture.draw_object(21202))
       from group_tie_fixture_receipts where label='other-group');
 end $$;
+
+\ir reviewed-group-reopening.sql
 
 set local role authenticated;
 select test_fixture.claims(1,1) as claims \gset

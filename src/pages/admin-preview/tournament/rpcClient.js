@@ -555,6 +555,42 @@ function groupTieScope(data, draw) {
 }
 
 return {
+    canReviewGroupReopening: (data, draw) => groupTieScope(data, draw) !== null,
+    reviewGroupReopening: async (data, draw) => {
+        const scope = groupTieScope(data, draw);
+        if (!scope) throw new Error('Tournament owner or corrections access is required.');
+        await verifyFinishActor();
+        const { data: review, error } = await supabase.rpc('tm_review_group_reopening', scope);
+        if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+        if (error) throw new Error(missingRpc(error) ? 'Group qualification reopening is unavailable on this connection.' : error.message);
+        if (review?.eventId !== String(scope.p_event) || review.drawId !== scope.p_draw
+            || !Number.isSafeInteger(review.matchCount) || review.matchCount < 1
+            || !Number.isSafeInteger(review.publishedBookingCount) || review.publishedBookingCount < 0
+            || review.publishedBookingCount > review.matchCount
+            || typeof review.reviewToken !== 'string' || !review.reviewToken.trim()) {
+            throw new Error('The elimination match review did not match this draw.');
+        }
+        return review;
+    },
+    reopenGroupQualification: async (data, draw, review, reason) => {
+        const scope = groupTieScope(data, draw);
+        const note = typeof reason === 'string' ? reason.trim() : '';
+        if (!scope || review?.eventId !== String(scope.p_event) || review.drawId !== scope.p_draw
+            || typeof review.reviewToken !== 'string' || !review.reviewToken.trim() || !note || note.length > 500) {
+            throw new Error('Review the current elimination matches and enter a reason before reopening.');
+        }
+        await verifyFinishActor();
+        const { data: receipt, error } = await supabase.rpc('tm_reopen_group_qualification', {
+            ...scope, p_token: review.reviewToken, p_reason: note,
+        });
+        if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+        if (error) throw new Error(error.message);
+        if (receipt?.eventId !== review.eventId || receipt.drawId !== review.drawId
+            || receipt.reopened !== true || receipt.matchCount !== review.matchCount) {
+            throw new Error('The reopening response did not match the reviewed elimination matches.');
+        }
+        return receipt;
+    },
     reviewGroupTies: async (data, draw) => {
         const scope = groupTieScope(data, draw);
         if (!scope) throw new Error('Tournament owner or corrections access is required.');

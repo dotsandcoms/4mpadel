@@ -8,6 +8,7 @@ import { americanoStandings } from './utils/americano';
 import { canOpenGroupQualification, generateElimination, needsReviewedGroupQualification } from './utils/tournament/draws';
 import HostGroupQualification from './HostGroupQualification';
 import { GroupTieReview } from './GroupTieReview.jsx';
+import { GroupReopening } from './GroupReopening.jsx';
 import HostRotationResults from './HostRotationResults';
 import TournamentPublishedPoints from './TournamentPublishedPoints.jsx';
 import TournamentRankingHandoff from './TournamentRankingHandoff.jsx';
@@ -242,6 +243,8 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 return standings.length > 0 && <section key={draw.id} className="tm-panel"><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3><div className="tm-table-wrap"><table><thead><tr><th>Position</th><th>Player / team</th><th>Played</th><th>Points</th></tr></thead><tbody>{standings.map(s => <tr key={s.id || s.entry_id}><td>{s.position}{s.requires_manual_resolution ? ' · Review tie' : ''}</td><td>{s.name || data.entries.find(e => e.id === s.entry_id)?.team_name}</td><td>{s.played}</td><td>{s.points ?? s.standings_points}</td></tr>)}</tbody></table></div></section>;
             })}
             {canFinalise && divisionDraws.map(draw => <GroupTieReview key={draw.id} {...{ data, draw, client, act, busy }}
+                divisionName={data.divisions.find(division => division.id === draw.division_id)?.name} />)}
+            {divisionDraws.map(draw => <GroupReopening key={draw.id} {...{ data, draw, client, act, busy }}
                 divisionName={data.divisions.find(division => division.id === draw.division_id)?.name} />)}
             {divisionDraws.filter(draw => canOpenGroupQualification(data, draw, host)).map(draw => {
                 const divisionName = data.divisions.find(division => division.id === draw.division_id)?.name;

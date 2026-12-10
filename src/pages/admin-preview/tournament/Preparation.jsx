@@ -7,6 +7,7 @@ import HostRotationSchedule from './HostRotationSchedule';
 import HostRotationResults from './HostRotationResults';
 import HostGroupQualification from './HostGroupQualification';
 import { GroupTieReview } from './GroupTieReview.jsx';
+import { GroupReopening } from './GroupReopening.jsx';
 import DrawBracketPreview from './DrawBracketPreview';
 import AdminPlayerProfileModal from './PlayerProfile';
 import RegistrationLicenseBadge from './RegistrationLicenseBadge';
@@ -375,6 +376,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
         {workspace === 'draws' && hostRotation && <HostRotationResults {...{ data, draw, client, act, busy, saving, error }} />}
         {workspace === 'draws' && (hostPreparation || data.capabilities.includes('corrections'))
             && <GroupTieReview {...{ data, draw, client, act, busy }} />}
+        {workspace === 'draws' && <GroupReopening {...{ data, draw, client, act, busy }} />}
         {workspace === 'draws' && canOpenGroupQualification(data, draw) && <HostGroupQualification {...{ data, draw, client, act, busy }} />}
         {profile && <AdminPlayerProfileModal registration={profile} initialProfile={profiles.get(profile.email?.trim().toLowerCase())} eventId={data.event.id} eventRegistrations={data.registrations} onClose={() => setProfile(null)} />}
         {editing && <RegistrationDialog registration={editing} busy={busy} saving={saving} error={error} onClose={() => setEditing(null)} onSave={async payload => { const ok = await act(() => client.saveRegistration(data, division.id, editing, payload), 'Registration saved; player list needs reconfirmation'); if (ok) setEditing(null); return ok; }} />}
