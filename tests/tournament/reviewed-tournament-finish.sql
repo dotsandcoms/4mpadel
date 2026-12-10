@@ -368,6 +368,7 @@ reset role;
 \ir ../../supabase/migrations/20261208123022_scoped_organiser_fixed_pair_court_scheduling.sql
 \ir ../../supabase/migrations/20261208123634_reviewed_native_ranking_awards.sql
 \ir ../../supabase/migrations/20261208125112_scoped_organiser_group_advancement.sql
+\ir ../../supabase/migrations/20261210095906_keep_published_timetable_current_after_group_qualification.sql
 \ir ../../supabase/migrations/20261208125511_scoped_direct_organiser_scoring.sql
 \ir ../../supabase/migrations/20261208132946_reviewed_saved_opening_pairings.sql
 \ir ../../supabase/migrations/20261208133702_reviewed_organiser_linked_plates.sql

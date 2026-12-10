@@ -115,6 +115,17 @@ reset role;
 -- handoff can be verified at any real time of day.
 update public.draw_matches set actual_start=scheduled_start,actual_finish=scheduled_end
 where draw_id=:'combined_draw'::uuid and stage='group';
+create temp table published_qualifier_reservations as
+select schedule.published_revision, jsonb_object_agg(coalesce(concrete.match_id,booking.key),booking.value) assignments
+from public.tournament_schedules schedule
+cross join lateral jsonb_each(schedule.published_assignments) booking
+left join (values
+  (:'combined_draw'||':future:r1-m1',test_fixture.draw_object(10203)::text),
+  (:'combined_draw'||':future:r1-m2',test_fixture.draw_object(10204)::text),
+  (:'combined_draw'||':future:r2-m1',test_fixture.draw_object(10205)::text)
+) concrete(virtual_id,match_id) on concrete.virtual_id=booking.key
+where schedule.event_id=940051 group by schedule.published_revision;
+
 set local role authenticated;
 select test_fixture.claims(1,1) as claims \gset
 select public.tm_host_group_qualification(test_fixture.draw_object(101),940051,'qualify',jsonb_build_object(
@@ -136,7 +147,12 @@ select public.tm_host_group_qualification(test_fixture.draw_object(101),940051,'
     jsonb_build_object('id',test_fixture.draw_object(10205),'key','r2-m1','stage','knockout','round_number',2,
       'bracket_position',1,'round_code','r1','round_label','Final'))))
 from public.draws d where d.id=:'combined_draw'::uuid;
+reset role;
 
+\ir reviewed-qualified-schedule-revisions.sql
+
+set local role authenticated;
+select test_fixture.claims(1,1) as claims \gset
 select test_fixture.composed_score(test_fixture.draw_object(10203),'host');
 select test_fixture.composed_score(test_fixture.draw_object(10204),'host');
 select public.native_manage_organisation_draw_plate(test_fixture.draw_object(101),940051,d.id,d.updated_at,'enable-silver',null)

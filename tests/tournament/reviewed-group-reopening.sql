@@ -209,6 +209,9 @@ set local role authenticated;
 select test_fixture.claims(1,1) as claims \gset
 select pg_temp.group_tie_fixture_score(2,1,'[{"games":[6,4]},{"games":[6,3]}]','Signed scorecard had the opposite winner');
 select pg_temp.group_tie_fixture_qualify(1,8);
+do $$ begin
+  assert not public.native_can_remove_reviewed_match_booking(test_fixture.draw_object(101),940053);
+end $$;
 reset role;
 
 do $$ begin
@@ -218,6 +221,7 @@ do $$ begin
     from public.draw_matches m cross join current_group_reopening_bookings b where m.id=test_fixture.draw_object(21408));
   assert (select schedule.assignments=jsonb_build_object(test_fixture.draw_object(21408)::text,b.draft,b.group_key,b.group_booking)
     and schedule.published_assignments=jsonb_build_object(test_fixture.draw_object(21408)::text,b.published,b.group_key,b.group_booking)
+    and schedule.status='draft' and schedule.revision=4 and schedule.published_revision=1
     from public.tournament_schedules schedule cross join current_group_reopening_bookings b where schedule.event_id=940053);
 end $$;
 
