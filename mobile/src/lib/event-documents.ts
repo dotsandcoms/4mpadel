@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { fetchDivisions, fetchEvent, fetchEventPlayerRankings, fetchPublicEntries, type EventDetail } from './events';
 import { buildEventTeams, type RankedPlayer } from './event-teams';
+import { readRankedinEventArchive } from './rankedin-event-archive';
 import { rankedinEventId } from './event-draws';
 import { resolveSapaMainRanking } from './sapa-main-ranking';
 
@@ -71,12 +72,20 @@ export async function fetchEventEntrySheet(eventId: number, now = new Date()): P
   } else {
     const id = rankedinEventId(event);
     if (!id) throw new Error('The player list has not been published for this event.');
-    const classes = await publishedRankedin(`GetPlayersTabAsync?id=${id}&language=en`);
-    if (!Array.isArray(classes)) throw new Error('The published divisions could not load.');
-    divisions = [];
-    for (const division of classes) {
-      if (!positiveId(division.Id) || !text(division.Name)) continue;
-      divisions.push({ name: text(division.Name), teams: rankedinEntryTeams(await publishedRankedin(`GetPlayersForClassAsync?tournamentId=${id}&tournamentClassId=${division.Id}&language=en`), profiles) });
+    const archive = await readRankedinEventArchive(supabase, event, id, 'roster');
+    if (archive) {
+      divisions = archive.payload.map(division => ({ name: division.name, teams: division.teams.map(team => {
+        const players = team.players.map(player => sheetPlayer(player.name, player.rankedinId ? profiles : [], player));
+        return { position: team.position, players, total: total(players) };
+      }) }));
+    } else {
+      const classes = await publishedRankedin(`GetPlayersTabAsync?id=${id}&language=en`);
+      if (!Array.isArray(classes)) throw new Error('The published divisions could not load.');
+      divisions = [];
+      for (const division of classes) {
+        if (!positiveId(division.Id) || !text(division.Name)) continue;
+        divisions.push({ name: text(division.Name), teams: rankedinEntryTeams(await publishedRankedin(`GetPlayersForClassAsync?tournamentId=${id}&tournamentClassId=${division.Id}&language=en`), profiles) });
+      }
     }
   }
   divisions = divisions.filter(division => division.teams.length > 0);
@@ -105,6 +114,10 @@ export function fetchEventPointsSheet(event: EventDetail, fresh = false): Promis
   const request = (async (): Promise<PointsSheet | null> => {
     const id = rankedinEventId(event);
     if (id) {
+      const archive = await readRankedinEventArchive(supabase, event, id, 'points');
+      if (archive) return archive.payload?.divisions.length
+        ? { eventName: event.event_name || 'SAPA event', updatedAt: archive.updatedAt, divisions: archive.payload.divisions }
+        : null;
       const publication = record(await publishedRankedin(`GetStandingsAsync?id=${id}`));
       if (publication.IsFinished !== true || !Array.isArray(publication.Classes) || !Array.isArray(publication.Rankings)
         || !publication.Rankings.some((ranking: Record<string, any>) => Number(ranking.Id) === 15809)) return null;
