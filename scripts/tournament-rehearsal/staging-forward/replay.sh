@@ -27,7 +27,7 @@ printf 'Local replay files and log %s\n' "$audit"
     cd "$package"
     shasum -a 256 -c SHA256SUMS
 )
-python3 "$package/assemble.py" "$audit/reviewed"
+python3 "$package/assemble.py" "$audit/reviewed" --group-qualification
 
 mkdir "$audit/source" "$audit/socket"
 git -C "$repository" archive "$baseline" | tar -xf - -C "$audit/source"

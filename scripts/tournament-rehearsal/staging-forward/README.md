@@ -25,7 +25,39 @@ The fixture first completes the 113-match Nationals reference and confirms
 court booking, grants and revokes a scorer, records a result, and confirms the
 owner's finish. The existing Staging points functions publish four Major
 awards on the enrolled event. The preceding Nationals score and award evidence
-stays intact.
+stays intact. A second fictional event verifies an exact Stage 08 reservation
+review, qualifier creation, published court times and the distinction between a
+fully published timetable and one with unpublished changes. An assigned scorer
+records the three elimination results, the organiser finishes the tournament,
+and a platform reviewer confirms eight fictional awards. The signed-out check
+verifies those points and the unchanged Nationals points. The fixture starts
+with paid registration rows and does not contact a payment provider.
+
+## Reviewed group qualification overlay
+
+The draw/schedule bridge and Stage 08 qualifier must already be installed.
+Build the separate overlay from a checked revision and record the printed
+SHA-256 before requesting a hosted release.
+
+~~~sh
+python3 scripts/tournament-rehearsal/staging-forward/assemble.py /tmp/fourm-stage-group-review --group-qualification
+~~~
+
+Use only `staging-group-qualification-release.sql` for an approved
+installation. The standalone transaction requires the exact 4M Staging
+project `cefmzkwabdqqoagxhekc`, an isolated database operator connection
+over TLS with certificate and hostname verification, the exact installed
+Stage 08 qualifier, and the checked fixed-pair reader. It performs no
+installation-time event, timetable, score or award writes. The separate
+body file is for the disposable replay. Existing Staging installers keep
+their original contents.
+
+After installation, an enrolled organiser's fixed-pair timetable token is
+accepted by the existing Stage 08 qualifier. The timetable moves both
+revisions together when its published reservations become real matches and
+it was fully published before qualification. A separate draft keeps its
+earlier published revision. The existing qualifier token and other events
+keep their existing behavior.
 
 ## Source and Staging status
 

@@ -255,5 +255,6 @@ rollback to rechecked_finish;
 \set staging_scorer_finish_migration ../reviewed/staging-scorer-finish.sql
 \i ../fixtures/staging-scorer-finish-fixture.sql
 \i ../fixtures/enrolled-public-points.sql
+\i ../fixtures/group-qualification-connector.sql
 rollback;
 \echo 'Staging organiser finalisation and same-day public points fixture passed'

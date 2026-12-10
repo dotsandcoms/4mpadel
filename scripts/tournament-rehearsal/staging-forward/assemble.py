@@ -18,6 +18,10 @@ SOURCE_DIGESTS = {
 }
 DRAW_BRIDGE_DIGEST = "f283d40a039381dba8f243cce8ec82553078109ab9a9fcae972e51da8f44707f"
 SCORER_BRIDGE_DIGEST = "e2ce6ae731b37355984b142b1bcf02ba81a95fa69666d26868b65df845144c65"
+STAGING_BASELINE = "3c9c59a189e36bd4b92f93aadf983745f7c82d98"
+GROUP_QUALIFICATION_PREDECESSOR_DIGEST = "b6e419d1d28d3e23cb86f1400f4fe7fb8a6cbacf6a05da55bae9934b36fad893"
+GROUP_QUALIFICATION_CONNECTOR_DIGEST = "7169429e071e3ebd9e2d45845ffab5bc29cae0d6e1ae5d248d37e2245ad48156"
+GROUP_QUALIFICATION_GUARD_DIGEST = "7f47063459ba78b92e5d9c7d237894bea8ab18fb4038ce99cedaa022b1352282"
 
 
 def verified(data, expected_digest, name):
@@ -51,9 +55,33 @@ def convert_gateway(source, old, new, action_anchor):
     )
 
 
+def write_group_qualification_overlay(output):
+    predecessor = f"{STAGING_BASELINE}:scripts/tournament-rehearsal/08-group-qualification.sql"
+    try:
+        source = subprocess.check_output(["git", "-C", str(REPOSITORY), "show", predecessor], stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"Cannot read the checked Stage 08 predecessor {predecessor}. Fetch the Staging baseline.") from error
+    verified(source, GROUP_QUALIFICATION_PREDECESSOR_DIGEST, "Stage 08 predecessor")
+    connector = verified(
+        (PACKAGE / "staging-group-qualification.sql").read_bytes(),
+        GROUP_QUALIFICATION_CONNECTOR_DIGEST, "Staging group qualification connector",
+    )
+    guard = verified(
+        (PACKAGE / "group-qualification-release-guard.sql").read_bytes(),
+        GROUP_QUALIFICATION_GUARD_DIGEST, "Staging group qualification guard",
+    )
+    (output / "staging-group-qualification-body.sql").write_bytes(connector)
+    release = guard + b"\n" + connector + b"\ncommit;\n"
+    path = output / "staging-group-qualification-release.sql"
+    path.write_bytes(release)
+    print(f"{sha256(release).hexdigest()}  {path}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New directory for verified SQL")
+    parser.add_argument("--group-qualification", action="store_true",
+                        help="Also assemble the separately reviewed Stage 08 connector")
     args = parser.parse_args()
     draw = convert_gateway(
         read_migration(DRAW_MIGRATION),
@@ -74,6 +102,8 @@ def main():
     args.output.mkdir()
     (args.output / "staging-fixed-draw-forward.sql").write_bytes(draw_bridge)
     (args.output / "staging-scorer-finish.sql").write_bytes(scorer_bridge)
+    if args.group_qualification:
+        write_group_qualification_overlay(args.output)
 
 
 if __name__ == "__main__":
