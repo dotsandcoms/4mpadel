@@ -17,6 +17,20 @@ const proposal = { ...identity, state: 'ready', issue: null, existing: [], revie
     players: [{ id: '5501', name: 'Example Player' }], placement: '1st', roundCode: 'win', selectedRoundCode: 'win',
     requiresManualPlacement: false, pointsRule, overrideRules: [],
 }] };
+const linkSlot = { entryId: '83000000-0000-4000-8000-000000000657', side: 2,
+    playerName: ' Example Player ', teamName: 'Local Fixture Pair' };
+const linkCandidate = { id: '5501', name: 'Example Player', displayDetail: '4M player #5501 · e•••@fixture.invalid' };
+const linkReviewToken = 'b'.repeat(64);
+const linkReason = 'Verified against the signed match sheet';
+const linkScope = { eventId, divisionId, drawId };
+const linkRequest = { ...awardScope, p_entry: linkSlot.entryId, p_side: 2 };
+const missingProfile = { ...proposal, state: 'blocked', reviewToken: null, expiresAt: null,
+    issue: 'Link the 4M profiles before awarding points for Example Player.',
+    rows: [{ ...proposal.rows[0], entry_id: linkSlot.entryId, entry: { id: linkSlot.entryId, team_name: linkSlot.teamName },
+        players: [{ id: null, name: linkSlot.playerName.trim() }], roundCode: null, selectedRoundCode: '',
+        requiresManualPlacement: true, pointsRule: null, overrideRules: [pointsRule] }] };
+const repairedProposal = { ...proposal, rows: [{ ...missingProfile.rows[0], players: [linkCandidate],
+    selectedRoundCode: 'win', pointsRule }] };
 const receipt = { ...identity, reviewToken, confirmedAt: finishedAt, awardCount: 1,
     awards: [{ id: 'fictional-ledger-entry', playerId: '5501', points: 650, roundCode: 'win' }] };
 const awaitingRow = { ...identity, eventName: 'Fixture Nationals', divisionName: 'Mixed Open',
@@ -38,6 +52,8 @@ const fixture = `
     const reads = window.reads = [];
     let awarded = false;
     let failed = false;
+    let linked = false;
+    const linking = window.scenario.startsWith('profile-');
     const expectedEvent = ${JSON.stringify(eventId)};
     const reply = envelope => Object.assign(Promise.resolve(envelope), { abortSignal: signal => {
         if (!(signal instanceof AbortSignal)) throw new Error('Missing cancellation signal');
@@ -72,8 +88,31 @@ const fixture = `
                     nextCursor: ${JSON.stringify(cursor)},
                 });
             }
-            if (['is_super_admin', 'account_is_active', 'can_manage_event'].includes(name)) return authorised(true);
-            if (name === 'review_admin_native_ranking_awards') return authorised(${JSON.stringify(proposal)});
+            if (name === 'is_super_admin') return authorised(!window.roleRemoved);
+            if (['account_is_active', 'can_manage_event'].includes(name)) return authorised(true);
+            if (name === 'review_admin_native_ranking_awards') {
+                if (!linking) return authorised(${JSON.stringify(proposal)});
+                return authorised(linked ? ${JSON.stringify(repairedProposal)} : ${JSON.stringify(missingProfile)});
+            }
+            if (name === 'list_admin_native_award_profile_slots') {
+                return window.scenario === 'profile-unavailable' ? reply({ error: { code: 'PGRST202' } })
+                    : authorised({ ...${JSON.stringify(linkScope)}, slots: [${JSON.stringify(linkSlot)}] });
+            }
+            if (name === 'search_admin_native_award_profile_players') {
+                return authorised({ ...${JSON.stringify(linkScope)}, entryId: '${linkSlot.entryId}', side: 2,
+                    ...(window.scenario === 'profile-mismatch' ? { drawId: 'another-draw' } : {}),
+                    players: [{ ...${JSON.stringify(linkCandidate)}, email: 'hidden@fixture.invalid' }] });
+            }
+            if (name === 'review_admin_native_award_profile_link') {
+                return authorised({ ...${JSON.stringify(linkScope)}, ...${JSON.stringify(linkSlot)},
+                    player: ${JSON.stringify(linkCandidate)}, reason: ${JSON.stringify(linkReason)}, reviewToken: '${linkReviewToken}' });
+            }
+            if (name === 'confirm_admin_native_award_profile_link') {
+                if (linked) throw new Error('Duplicate profile link attempt');
+                linked = true;
+                return authorised({ ...${JSON.stringify(linkScope)}, entryId: '${linkSlot.entryId}', side: 2,
+                    playerId: '${linkCandidate.id}', linked: true });
+            }
             if (name === 'confirm_admin_native_ranking_awards') {
                 if (awarded) throw new Error('Duplicate award attempt');
                 awarded = true;
@@ -90,7 +129,7 @@ const fixture = `
 `;
 
 const contains = (page, selector, phrase) => page.waitForFunction((selector, phrase) =>
-    [...document.querySelectorAll(selector)].some(node => node.innerText.includes(phrase)), {}, selector, phrase);
+    [...document.querySelectorAll(selector)].some(node => node.innerText.includes(phrase)), { polling: 50 }, selector, phrase);
 const button = label => `button[aria-label="${label}"]`;
 const reviewButton = button('Review points for Mixed Open at Fixture Nationals');
 const readLog = page => page.evaluate(() => window.reads);
@@ -98,10 +137,11 @@ const queueRequest = (before = null) => ({
     p_limit: 20, p_before_at: before?.finishedAt ?? null, p_before_division: before?.divisionId ?? null,
 });
 const awardLog = page => page.evaluate(() => window.calls.filter(([method]) => /native_ranking_awards/.test(method)));
+const linkLog = page => page.evaluate(() => window.calls.filter(([method]) => /native_award_profile/.test(method)));
 
 async function activate(page, label, container = '') {
     await page.waitForFunction((label, container) => [...document.querySelectorAll(`${container} button`)]
-        .some(control => control.innerText.trim() === label && !control.disabled), {}, label, container);
+        .some(control => control.innerText.trim() === label && !control.disabled), { polling: 50 }, label, container);
     await page.evaluate((label, container) => [...document.querySelectorAll(`${container} button`)]
         .find(control => control.innerText.trim() === label && !control.disabled).click(), label, container);
 }
@@ -110,6 +150,12 @@ test('platform ranking queue uses the existing exact award review', async t => {
     const { outputFiles } = await build({
         stdin: { contents: fixture, loader: 'jsx', resolveDir: process.cwd() }, bundle: true, write: false,
         outdir: 'fixture', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+        plugins: [{ name: 'ranking-queue-fixture', setup(builder) {
+            builder.onResolve({ filter: /\/supabaseClient(?:\.js)?$/ }, () => ({ path: 'blocked', namespace: 'fixture' }));
+            builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
+                contents: 'export const supabase = new Proxy({}, { get() { throw new Error("Use the isolated ranking queue client"); } });',
+            }));
+        } }],
     });
     const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
     t.after(() => browser.close());
@@ -125,9 +171,13 @@ test('platform ranking queue uses the existing exact award review', async t => {
             await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
             await page.evaluate(scenario => { window.scenario = scenario; }, scenario);
             await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
-            await page.waitForSelector('main');
-            await verify(page);
-            assert.deepEqual(errors, []);
+            try {
+                await page.waitForFunction(() => !!document.querySelector('main'), { polling: 50, timeout: 8000 });
+                await verify(page);
+                assert.deepEqual(errors, []);
+            } catch (error) {
+                throw new Error(error.message + ' ' + JSON.stringify(errors), { cause: error });
+            }
         } finally { await page.close(); }
     }
 
@@ -140,6 +190,7 @@ test('platform ranking queue uses the existing exact award review', async t => {
         await page.focus(reviewButton);
         await page.keyboard.press('Enter');
         await contains(page, 'dialog[open]', 'Local Fixture Pair');
+        assert.deepEqual(await linkLog(page), []);
         await page.keyboard.press('Escape');
         await page.waitForSelector('dialog[open]', { hidden: true });
         await page.waitForFunction(selector => document.activeElement.matches(selector), {}, reviewButton);
@@ -172,6 +223,76 @@ test('platform ranking queue uses the existing exact award review', async t => {
         await activate(page, 'Back to tournaments');
         assert.equal(await page.evaluate(() => window.back), true);
     }));
+
+    const searchForProfile = page => page.$eval('dialog[open] .ap-event-player-search input', input => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '5501');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    async function openProfileRepair(page) {
+        await page.waitForSelector(reviewButton);
+        await page.focus(reviewButton);
+        await page.keyboard.press('Enter');
+        await contains(page, 'dialog[open]', 'Profiles needed for points');
+        await activate(page, 'Link profile', 'dialog[open]');
+        await page.waitForSelector('dialog[open] .ap-event-player-search input[type="search"]');
+    }
+
+    await t.test('a platform admin links the exact missing slot and returns to points with the selected rule', () => withPage('profile-link', async page => {
+        await openProfileRepair(page);
+        assert.equal(await page.$$eval('dialog[open] form', forms => forms.length), 1);
+        await page.select('dialog[open] select', 'win');
+        await searchForProfile(page);
+        await contains(page, 'dialog[open] .ap-event-player-search li', '4M player #5501');
+        assert.doesNotMatch(await page.$eval('dialog[open]', dialog => dialog.innerText), /hidden@fixture/);
+        const candidate = button('Select Example Player, ' + linkCandidate.displayDetail);
+        await page.focus(candidate);
+        await page.keyboard.press('Enter');
+        await page.type('dialog[open] textarea', linkReason);
+        await activate(page, 'Review profile link', 'dialog[open]');
+        await contains(page, 'dialog[open]', linkReason);
+        await contains(page, 'dialog[open]', 'You’ll review the points afterwards.');
+        assert.deepEqual(await linkLog(page), [
+            ['list_admin_native_award_profile_slots', awardScope],
+            ['search_admin_native_award_profile_players', { ...linkRequest, p_query: '5501' }],
+            ['review_admin_native_award_profile_link', { ...linkRequest, p_player: linkCandidate.id, p_reason: linkReason }],
+        ]);
+        const before = await awardLog(page);
+        assert.equal(before.length, 1);
+        await activate(page, 'Confirm profile link', 'dialog[open]');
+        await contains(page, 'dialog[open] [role="status"]', 'Profile linked.');
+        await contains(page, 'dialog[open]', 'Review points to award');
+        assert.deepEqual((await linkLog(page)).at(-1), ['confirm_admin_native_award_profile_link',
+            { ...linkRequest, p_player: linkCandidate.id, p_reason: linkReason, p_token: linkReviewToken }]);
+        assert.deepEqual(await awardLog(page), [...before, ['review_admin_native_ranking_awards',
+            { ...awardScope, p_overrides: { [linkSlot.entryId]: 'win' } }]]);
+        assert.equal(await page.$('dialog[open] .ap-event-player-search'), null);
+        const fits = await page.$eval('dialog[open]', dialog => dialog.scrollWidth <= dialog.clientWidth);
+        assert.equal(fits, true);
+        await activate(page, 'Review points to award', 'dialog[open]');
+        await contains(page, 'dialog[open]', '650 points');
+        assert.equal((await awardLog(page)).some(([method]) => method.startsWith('confirm_')), false);
+    }));
+
+    await t.test('a missing link service, foreign response or lost super-admin role prevents a profile link', async () => {
+        await withPage('profile-unavailable', async page => {
+            await page.waitForSelector(reviewButton);
+            await page.focus(reviewButton);
+            await page.keyboard.press('Enter');
+            await contains(page, 'dialog[open] [role="alert"]', 'Profile linking is unavailable');
+            assert.deepEqual(await linkLog(page), [['list_admin_native_award_profile_slots', awardScope]]);
+        });
+        for (const mode of ['profile-mismatch', 'profile-revoked']) await withPage(mode, async page => {
+            await openProfileRepair(page);
+            if (mode === 'profile-revoked') await page.evaluate(() => { window.roleRemoved = true; });
+            await searchForProfile(page);
+            await contains(page, 'dialog[open] .ap-event-player-search [role="status"]',
+                mode === 'profile-revoked' ? 'verified super-admin' : 'different draw');
+            assert.equal(await page.$('dialog[open] .ap-event-player-search li'), null);
+            assert.equal((await linkLog(page)).length, mode === 'profile-revoked' ? 1 : 2);
+            assert.equal((await awardLog(page)).some(([method]) => method.startsWith('confirm_')), false);
+        });
+    });
 
     await t.test('a failed queue read can retry and a tenant scope does not load it', async () => {
         await withPage('error', async page => {

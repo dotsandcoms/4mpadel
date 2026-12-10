@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
+import NativeAwardProfileLink from './NativeAwardProfileLink.jsx';
+import { missingNativeAwardProfiles } from './nativeAwardProfileLink.js';
 import { loadNativeDrawRanking, saveNativeDrawRanking } from './nativeDrawOperations.js';
 import { groupUnselectedAwardRules, reviewedAwardDetails } from './nativeDrawRanking.js';
 import { useEventOperation } from './useEventOperation.js';
@@ -9,7 +11,7 @@ const countAwards = count => `${count} ${count === 1 ? 'player' : 'players'}`;
 const sameChoices = (left, right) => Object.keys(left).length === Object.keys(right).length
   && Object.entries(left).every(([entryId, rule]) => right[entryId] === rule);
 
-export default function NativeDrawRankingReview({ client, event, draw, session, scopeId, overrides, setOverrides, onReview }) {
+export default function NativeDrawRankingReview({ client, event, draw, session, scopeId, overrides, setOverrides, onReview, onProfileLinked }) {
   const [stored, setStored] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
@@ -51,12 +53,14 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
   }, [initialOverrides, load]);
 
   const proposal = stored?.proposal;
+  const missingProfiles = useMemo(() => missingNativeAwardProfiles(proposal?.rows), [proposal?.rows]);
+  const canLinkProfiles = scopeId === 'all' && Boolean(userId) && missingProfiles.length > 0;
   const manual = proposal?.rows.filter(row => row.requiresManualPlacement) || [];
   const choices = Object.fromEntries(manual.filter(row => row.overrideRules.some(rule => rule.round_code === overrides[row.entry_id]))
     .map(row => [row.entry_id, overrides[row.entry_id]]));
   const groups = groupUnselectedAwardRules(manual, choices);
   const manualChoicesComplete = Object.keys(choices).length === manual.length;
-  const canReview = manualChoicesComplete && (proposal?.state === 'ready'
+  const canReview = missingProfiles.length === 0 && manualChoicesComplete && (proposal?.state === 'ready'
     || manual.length > 0 && !sameChoices(choices, stored.choices));
   const openReview = proposal => {
     const count = reviewedAwardDetails(proposal.rows).length;
@@ -72,6 +76,13 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
     setOverrides({});
     setGroupNotice('');
     void load({});
+  };
+  const refreshAfterLink = linked => {
+    setStored(null);
+    setGroupNotice(linked ? 'Profile linked. Review the points for this division.' : '');
+    if (linked) onProfileLinked?.();
+    heading.current?.focus();
+    void load(choices);
   };
   const applyGroup = group => {
     setOverrides(current => ({ ...current, ...Object.fromEntries(group.entries.map(id => [id, group.rule.round_code])) }));
@@ -122,6 +133,10 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
       })}
     </ol>}
     {proposal?.issue && <p role="status">{proposal.issue}</p>}
+    {canLinkProfiles && !error && !busy && <NativeAwardProfileLink key={JSON.stringify([event.id, draw.id, draw.division_id, userId, missingProfiles])}
+      client={client} event={event} draw={draw} userId={userId} scopeId={scopeId} missing={missingProfiles}
+      onLinked={() => refreshAfterLink(true)} onReload={() => refreshAfterLink(false)} />}
+
     {proposal?.state === 'recorded' && <p>Points for these players are already recorded.</p>}
     {canReview && <button type="button" ref={reviewButton} className="ap-secondary" disabled={busy || Boolean(error)} onClick={review}>Review points to award</button>}
   </section>;
@@ -132,7 +147,10 @@ export function NativeDrawRankingDialog({ client, event, draw, division, session
   const [overrides, setOverrides] = useState({});
   const [review, setReview] = useState(null);
   const [stale, setStale] = useState('');
-  const { bindDialog, close, run, busy, result, error } = useEventOperation({ client, event, session, scopeId, onClose });
+  const profileChanged = useRef(false);
+  const { bindDialog, close, run, busy, result, error } = useEventOperation({
+    client, event, session, scopeId, onClose: outcome => onClose?.({ refresh: outcome.refresh || profileChanged.current }),
+  });
 
   const award = formEvent => {
     formEvent.preventDefault();
@@ -160,7 +178,8 @@ export function NativeDrawRankingDialog({ client, event, draw, division, session
         <NativeDrawAwardReceiptReview rows={reviewedAwardDetails(review.proposal.rows)} />
         {(stale || error) && <p role="alert">{stale || error}</p>}
       </section> : <NativeDrawRankingReview client={client} event={event} draw={draw} session={session} scopeId={scopeId}
-        overrides={overrides} setOverrides={setOverrides} onReview={setReview} />}
+        overrides={overrides} setOverrides={setOverrides} onReview={setReview}
+        onProfileLinked={() => { profileChanged.current = true; }} />}
       <footer>
         {review && !result && <button type="button" className="ap-secondary" disabled={busy || Boolean(error)} onClick={back}>{stale ? 'Reload points review' : 'Back'}</button>}
         <button type="button" className="ap-secondary" onClick={close} disabled={busy}>{result ? 'Done' : 'Close'}</button>

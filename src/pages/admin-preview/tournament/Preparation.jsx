@@ -142,6 +142,12 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
         }
     };
     const ownEntries = preview?.entries || data.entries.filter(e => e.draw_id === draw?.id);
+    const playersWithoutProfiles = !preview && draw?.status === 'draft' && division.ranking_tier_id
+        && ['knockout', 'group_knockout'].includes(draw.format)
+        ? ownEntries.flatMap(entry => [
+            { key: entry.id + ':1', id: entry.player_one_id, name: entry.player_one_name },
+            { key: entry.id + ':2', id: entry.player_two_id, name: entry.player_two_name },
+        ].filter(player => !player.id && player.name)) : [];
     const matchRows = preview?.matches || data.matches.filter(m => m.draw_id === draw?.id);
     const previewMatches = (rotationFormat ? [] : matchRows).map(m => ({ ...m, key: m.key || m.id, entry_one: ownEntries.find(e => e.id === m.entry_one_id), entry_two: ownEntries.find(e => e.id === m.entry_two_id) }));
     const generate = () => { try { setPreview(generateDivisionDraw(data, division.id, config, review)); setLocalError(''); setReviewed(false); } catch (e) { setLocalError(e.message); } };
@@ -349,6 +355,12 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 {!hostRotation && (preview?.rotation || draw?.scoring_rules?.americano) && <RotationPreview state={preview?.rotation || draw.scoring_rules.americano} />}
                 {draw?.status === 'draft' && !preview && (!ready || needsFreshDraft) && <p className="muted">Save a fresh preview after confirming the current setup to publish this draw.</p>}
                 {draw?.status === 'draft' && !preview && ready && !needsFreshDraft && <>
+                    {playersWithoutProfiles.length > 0 && <details className="tm-notice">
+                        <summary>{playersWithoutProfiles.length} {playersWithoutProfiles.length === 1 ? 'player needs' : 'players need'} a 4M profile link before points can be awarded</summary>
+                        <ul>{playersWithoutProfiles.map(player => <li key={player.key}>{player.name}</li>)}</ul>
+                        {canReviewPlayers && <button type="button" className="tm-button quiet" disabled={busy}
+                            onClick={() => go('players', division.id)}>Review player list</button>}
+                    </details>}
                     <label className="tm-check"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />{rotationFormat ? 'I have checked the players and rotation.' : 'I have checked the entrants, byes and matchups.'}</label>
                     <div className="tm-actions">
                         <button className="tm-button primary" disabled={busy || !reviewed || (hostPreparation && !data.event.is_visible)} onClick={() => act(() => client.publishDraw(data, draw), 'Draw published')}>Publish draw</button>

@@ -58,6 +58,11 @@ if (window.flowPhase) {
         privateSchedulePlanning: ['private-schedule', 'publish-draw'].includes(phase),
         privateScheduleBlockers: [],
     });
+    if (window.missingDraftProfile) {
+        division.ranking_tier_id = '20999999-0000-4000-8000-000000000009';
+        snapshot.entries = [{ id: 'entry-one', draw_id: draw.id, player_one_id: 101,
+            player_one_name: 'Linked Fixture Player', player_two_name: 'Unlinked Fixture Player' }];
+    }
     if (phase === 'empty') snapshot.divisions = [];
     if (phase === 'live') {
         window.resolveLastMatch = () => {
@@ -168,6 +173,20 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
             await verify(page);
         } finally { await page.close(); }
     }
+
+    await t.test('the organiser sees a missing points profile before publishing a ranked draw', () =>
+        withRole('organiser', { flowPhase: 'publish-draw', missingDraftProfile: true,
+            testRoute: testEventPath.replace('workspace=results', 'workspace=draws') }, async page => {
+            const warning = '1 player needs a 4M profile link before points can be awarded';
+            await waitForText(page, warning);
+            await page.evaluate(text => [...document.querySelectorAll('summary')]
+                .find(node => node.textContent.trim() === text).click(), warning);
+            await waitForText(page, 'Unlinked Fixture Player');
+            assert.equal(await page.$eval('details[open].tm-notice ul', element => element.textContent.trim()), 'Unlinked Fixture Player');
+            await click(page, 'Review player list');
+            await page.waitForFunction(() => document.querySelector('.tm-tabs [aria-current="page"]')?.href.includes('workspace=players'));
+            assert(!(await requests(page)).some(([name]) => name.includes('native_award_profile')));
+        }));
 
     await t.test('organiser next steps follow the saved tournament from setup through results and finish', async t => {
         const overview = testEventPath.replace('workspace=results', 'workspace=overview');

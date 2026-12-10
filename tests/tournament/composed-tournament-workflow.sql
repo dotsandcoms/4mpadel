@@ -154,7 +154,11 @@ select public.tm_host_division_finalisation(test_fixture.draw_object(101),940051
 select public.tm_host_division_finalisation(test_fixture.draw_object(101),940051,test_fixture.draw_object(251),:'combined_finalisation');
 select public.tm_review_tournament_finish(940051,test_fixture.draw_object(101))->>'reviewToken' as combined_finish \gset
 select public.tm_finish_reviewed_tournament(940051,test_fixture.draw_object(101),:'combined_finish');
+reset role;
 
+\ir reviewed-native-award-profile-links.sql
+
+set local role authenticated;
 select test_fixture.claims(6,6) as claims \gset
 select public.review_admin_native_ranking_awards(940051,test_fixture.draw_object(251),:'combined_draw'::uuid)
   as combined_awards \gset
