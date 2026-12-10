@@ -3,10 +3,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
-const mod = { exports: {} };
-vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/home.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-  { module: mod, exports: mod.exports, require: () => ({}), Date, Map, Set });
-const { registrationStates, resolveFeaturedCta, selectSpotlightEvents } = mod.exports;
+function load(file, dependencies = {}, globals = {}) {
+  const mod = { exports: {} };
+  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: name => dependencies[name] ?? {}, Date, Map, Set, ...globals });
+  return mod.exports;
+}
+const publication = load('src/lib/event-publication.ts');
+const home = load('src/lib/home.ts', { './event-publication': publication });
+const { registrationStates, resolveFeaturedCta, selectSpotlightEvents, eventCardTags } = home;
 const base = { id: 1, start_date: '2099-10-10', registrationKnown: true, allow_payments: true };
 const cta = patch => resolveFeaturedCta({ ...base, ...patch });
 const own = (extra = {}) => ({ event_id: 1, email: 'me@example.com', payment_status: 'paid', partner_payment_status: 'pending', ...extra });
@@ -68,4 +73,46 @@ test('spotlight stays below five when fewer eligible events exist', () => {
 test('spotlight supports up to five featured cards', () => {
   const curated = Array.from({ length: 7 }, (_, index) => ({ id: index + 1, featured_event: true, start_date: '2099-10-01' }));
   assert.deepEqual(Array.from(selectSpotlightEvents(curated), row => row.id), [1, 2, 3, 4, 5]);
+});
+
+test('both promotion flags expire at the end of the second South African day after the event', () => {
+  const featured = { id: 11, start_date: '2026-12-03', end_date: '2026-12-05', featured_event: true };
+  const spotlight = { id: 12, start_date: '2026-12-05', is_spotlight: true };
+  const older = { id: 13, start_date: '2026-12-04', featured_event: true, is_spotlight: true };
+  const next = { id: 14, start_date: '2026-12-11', featured_event: true };
+  const undated = { id: 15, featured_event: true };
+  const before = publication.eventPromotionCutoff(Date.parse('2026-12-07T21:59:59.999Z'));
+  const after = publication.eventPromotionCutoff(Date.parse('2026-12-07T22:00:00.000Z'));
+  assert.equal(before, '2026-12-05');
+  assert.equal(after, '2026-12-06');
+  assert.deepEqual(Array.from(selectSpotlightEvents([featured, older, spotlight, next, undated], before), event => event.id), [12, 11, 14]);
+  assert.deepEqual(Array.from(selectSpotlightEvents([featured, spotlight, older, next, undated], after), event => event.id), [14]);
+});
+
+test('an open promotion list updates at South African midnight and cancels its timer on close', () => {
+  let now = Date.parse('2026-12-07T21:59:59.000Z');
+  let scheduled, notificationCount = 0;
+  const timers = {
+    Date: class extends Date { static now() { return now; } },
+    setTimeout(callback, delay) { scheduled = { callback, delay }; return scheduled; },
+    clearTimeout(timer) { assert.equal(timer, scheduled); scheduled = undefined; },
+  };
+  const { subscribeToEventPromotionCutoff } = load('src/lib/event-publication.ts', {}, timers);
+  const unsubscribe = subscribeToEventPromotionCutoff(() => { notificationCount++; });
+  assert.equal(scheduled.delay, 1000);
+  now += 1000;
+  scheduled.callback();
+  assert.equal(notificationCount, 1);
+  assert.equal(scheduled.delay, 24 * 60 * 60 * 1000);
+  unsubscribe();
+  assert.equal(scheduled, undefined);
+});
+
+test('spotlight tags show active division ages and the configured series once', () => {
+  const division = (age_category, is_active = true) => ({ age_category, is_active });
+  assert.deepEqual(Array.from(eventCardTags({
+    tournament_tag: 'SA Grand',
+    tournament_divisions: [division('40+'), division(' 40+ '), division('Open'), division('50+', false)],
+  })), ['40+', 'SA Grand']);
+  assert.deepEqual(Array.from(eventCardTags({ tournament_tag: 'SAPA', sapa_status: 'Gold' })), []);
 });

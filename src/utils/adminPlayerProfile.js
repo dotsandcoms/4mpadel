@@ -18,7 +18,7 @@ export function adminPlayerForm(player = {}) {
         sponsors: sponsors.length ? sponsors.join(', ') : (typeof player.sponsors === 'string' && !player.sponsors.startsWith('[') ? player.sponsors : ''),
         contact_number: player.contact_number || '', email: player.email || '', gender: player.gender || '',
         approved: player.approved !== false, paid_registration: player.paid_registration === true,
-        license_type: player.license_type || 'none', region: player.region || '', racket_brand: player.racket_brand || '',
+        player_team: player.player_team || '', license_type: player.license_type || 'none', region: player.region || '', racket_brand: player.racket_brand || '',
         id_number: player.id_number || '', instagram_link: player.instagram_link || '',
         playing_hand: player.playing_hand || '', court_side: player.court_side || '',
         additional_images: list(player.additional_images).filter(value => typeof value === 'string'),

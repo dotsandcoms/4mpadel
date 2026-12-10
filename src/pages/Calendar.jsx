@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { eventPromotionCutoff, isEventPromotionCurrent, subscribeToEventPromotionCutoff } from '../../mobile/src/lib/event-publication.ts';
+import React, { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar as CalendarIcon, MapPin, Filter, Search, ChevronRight, X, ChevronDown, Award, ArrowRight, Users, ChevronLeft, LayoutGrid, List, Loader, AlertCircle, Trophy, Layers, User, PlayCircle, Video, Shield, Check, Star, Globe, Plus, Bookmark, LockKeyhole } from 'lucide-react';
 import Navbar from '../components/Navbar';
@@ -814,9 +815,10 @@ const Calendar = () => {
         });
     }, [events, personalEvents, activeTab, searchTerm, statusFilters, cityFilter, leagueFilter, timingFilter, scheduleOnly, scheduledEventIds, eventStateFilter]);
 
+    const promotionCutoff = useSyncExternalStore(subscribeToEventPromotionCutoff, eventPromotionCutoff, eventPromotionCutoff);
     const spotlightEvents = useMemo(() => {
-        return events.filter(event => event.is_spotlight === true);
-    }, [events]);
+        return events.filter(event => event.is_spotlight === true && isEventPromotionCurrent(event, promotionCutoff));
+    }, [events, promotionCutoff]);
 
     // Count scheduled events in the selected time period.
     const scheduleCount = useMemo(() => {

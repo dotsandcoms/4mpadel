@@ -3,7 +3,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 const norm = (v: unknown) => String(v || '').trim().toLowerCase();
-const checked = async (q: any) => { const { data, error } = await q; if (error) throw error; return data; };
+const checked = async (q: any) => { const { data, error } = await q; if (error) throw new Error(error.message); return data; };
 const fail = (s: string): never => { throw new Error(s); };
 const cents = (v: unknown) => Math.round(Number(v) * 100);
 const referenceOK = (v: string) => /^MSWITCH-[a-f0-9]{48}$/.test(v);
