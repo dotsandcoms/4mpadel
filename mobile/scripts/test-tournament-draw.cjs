@@ -161,6 +161,38 @@ test('native draws preserve groups, round labels, scores, winners and local play
   const match = sections[0].rounds[0].matches[0]; assert.equal(match.winner, 2); assert.equal(match.one.players[0].id, '454'); assert.equal(match.scores[0][1], 6);
   assert.equal(sections[0].rounds[0].name, 'Quarterfinal');
 });
+test('native fixed-pair scores show saved set totals when game scores were not recorded', () => {
+  const base = { round_number: 1, round_label: 'Final', entry_one_id: 'a', entry_two_id: 'b' };
+  const matches = [
+    { ...base, id: 'total', bracket_position: 1, status: 'completed', winner_entry_id: 'b', result_summary: [1, 2] },
+    { ...base, id: 'detailed', bracket_position: 2, status: 'completed', winner_entry_id: 'a', result_summary: [2, 0] },
+    { ...base, id: 'live', bracket_position: 3, status: 'in_progress', result_summary: [0, 0] },
+    { ...base, id: 'retirement', bracket_position: 4, status: 'retired', winner_entry_id: 'b', result_summary: [1, 0] },
+    { ...base, id: 'unscored', bracket_position: 5, status: 'retired', winner_entry_id: 'a', result_summary: null },
+    { ...base, id: 'invalid', bracket_position: 6, status: 'completed', winner_entry_id: 'a', result_summary: [2, null] },
+  ];
+  const entries = ['a', 'b'].map(id => ({ id, player_one_name: id }));
+  const sets = [
+    { match_id: 'detailed', set_number: 2, entry_one_games: 6, entry_two_games: 4 },
+    { match_id: 'detailed', set_number: 1, entry_one_games: 6, entry_two_games: 2 },
+  ];
+  const [section] = nativeDrawSections(matches, entries, sets, [], []);
+  const [total, detailed, live, retirement, unscored, invalid] = section.rounds[0].matches;
+  const scores = match => Array.from(match.scores, pair => Array.from(pair));
+  assert.deepEqual(scores(total), [[1, 2]]);
+  assert.equal(total.summary, true);
+  assert.equal(total.winner, 2);
+  assert.deepEqual(scores(detailed), [[6, 2], [6, 4]]);
+  assert.equal(detailed.summary, false);
+  assert.equal(live.status, 'Live');
+  assert.deepEqual(scores(live), []);
+  assert.deepEqual(scores(retirement), [[1, 0]]);
+  assert.equal(retirement.winner, 2);
+  assert.deepEqual(scores(unscored), []);
+  assert.deepEqual(scores(invalid), []);
+  const board = drawBoard([section], total.id, true);
+  assert.match(JSON.stringify(board.renderCard(board.cards[0])), /MATCH TOTAL/);
+});
 test('native finals and third-place playoffs sharing a round number stay separate in either input order', () => {
   const matches = [
     { id: 'final', stage: 'knockout', round_number: 3, round_label: 'Final', bracket_position: 1, entry_one_id: 'a', entry_two_id: 'b', winner_entry_id: 'a', status: 'completed' },
@@ -175,7 +207,7 @@ test('native finals and third-place playoffs sharing a round number stay separat
   }
 });
 function drawBoard(sections, matchId, results) {
-  const hooks = { useState: initial => [initial, () => {}], useMemo: fn => fn(), useEffect() {} };
+  const hooks = { useState: initial => [initial, () => {}], useMemo: fn => fn(), useEffect() {}, useRef: value => ({ current: value }) };
   const modules = {
     './tournament-bracket': { TournamentBracket: 'TournamentBracket' },
     react: hooks,

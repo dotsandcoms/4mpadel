@@ -127,6 +127,10 @@ jobs:
         run: |
           createdb fourm_native_checkout_test
           psql -X -q -d fourm_native_checkout_test -f tests/nativeCheckoutReferences.sql
+      - name: Verify tournament booking and live start alerts
+        run: |
+          createdb fourm_tournament_push_match_alerts_test
+          psql -X -q -d fourm_tournament_push_match_alerts_test -f tests/tournamentPushMatchAlerts.sql
       - name: Verify organisation Paystack settlement and refunds
         run: |
           createdb fourm_paystack_routing_test

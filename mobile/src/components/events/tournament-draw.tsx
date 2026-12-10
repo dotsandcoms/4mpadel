@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -37,12 +37,15 @@ function Team({ team, scores, winner, winnerLabel, completed, summary }: { team:
     </View>
   </View>;
 }
-export function TournamentDrawMatch({ match, roundLabel, highlighted = false }: { match: DrawMatch; roundLabel?: string; highlighted?: boolean }) {
+export function TournamentDrawMatch({ match, roundLabel, highlighted = false, onReveal }: { match: DrawMatch; roundLabel?: string; highlighted?: boolean; onReveal?: (card: View) => void }) {
+  const card = useRef<View>(null);
   const when = drawMatchWhen(match.start);
   const winner = match.completed ? match.winner : null;
   const order = winner === 2 ? [2, 1] : [1, 2];
   const winnerLabel = match.status === 'Walkover' ? 'ADVANCED BY WALKOVER' : match.status === 'Bye' ? 'ADVANCED' : 'WINNERS';
-  return <View style={[s.match, highlighted && s.highlighted]}>
+  return <View ref={onReveal ? card : undefined} collapsable={onReveal ? false : undefined}
+    onLayout={onReveal ? () => { if (card.current) onReveal(card.current); } : undefined}
+    style={[s.match, highlighted && s.highlighted]}>
     {!!roundLabel && <Text accessibilityRole="header" style={s.matchRound}>{roundLabel}</Text>}
     <View style={s.matchHeader}><Text style={[s.status, match.completed && s.final, match.status === 'Live' && { color: '#BB342A' }]}>{match.status.toUpperCase()}</Text>{match.summary && <Text style={s.summary}>MATCH TOTAL</Text>}</View>
     {order.map((side, index) => <View key={side}>
@@ -53,7 +56,7 @@ export function TournamentDrawMatch({ match, roundLabel, highlighted = false }: 
     {!!match.court && <View style={s.courtRow}><Ionicons name="location-outline" size={14} color={b.muted} /><Text style={s.court}>{match.court}</Text></View>}
   </View>;
 }
-export function TournamentDrawBoard({ sections, results = false, matchId }: { sections: DrawSection[]; results?: boolean; matchId?: string }) {
+export function TournamentDrawBoard({ sections, results = false, matchId, onRevealMatch }: { sections: DrawSection[]; results?: boolean; matchId?: string; onRevealMatch?: (card: View) => void }) {
   const [sectionId, setSectionId] = useState(''), [roundId, setRoundId] = useState(''), [visible, setVisible] = useState(24);
   const [showPending, setShowPending] = useState(false);
   const [view, setView] = useState<'list' | 'bracket'>('list'), [selectedMatch, setSelectedMatch] = useState('');
@@ -61,7 +64,12 @@ export function TournamentDrawBoard({ sections, results = false, matchId }: { se
   const available = useMemo(() => results ? sections.map(section => ({ ...section, rounds: orderedResultRounds(section.rounds.map(round => ({ ...round, matches: round.matches.filter(m => m.completed) })).filter(round => round.matches.length)) })).filter(section => section.rounds.length || section.standings.length) : sections, [sections, results]);
   const section = available.find(x => x.id === sectionId) || available.find(x => x.rounds.some(r => r.matches.some(m => m.id === focusMatch))) || available[0];
   const round = section?.rounds.find(x => x.id === roundId) || section?.rounds.find(r => r.matches.some(m => m.id === focusMatch)) || section?.rounds[0];
-  useEffect(() => { setSectionId(''); setRoundId(''); }, [matchId]);
+  useEffect(() => {
+    setSectionId('');
+    setRoundId('');
+    setSelectedMatch('');
+    setView('list');
+  }, [matchId]);
   useEffect(() => {
     setSectionId(previous => available.some(item => item.id === previous) ? previous : '');
     setRoundId(previous => section?.rounds.some(item => item.id === previous) ? previous : '');
@@ -82,12 +90,31 @@ export function TournamentDrawBoard({ sections, results = false, matchId }: { se
         return <Pressable key={direction} disabled={disabled} accessibilityRole="button" accessibilityLabel={results ? direction < 0 ? 'Later round' : 'Earlier round' : direction < 0 ? 'Previous round' : 'Next round'} onPress={() => setRoundId(section.rounds[next].id)} style={[s.arrow, disabled && { opacity: .3 }]}><Ionicons name={direction < 0 ? 'chevron-back' : 'chevron-forward'} size={19} color={b.accent} /></Pressable>;
       })}</View></View>
       {!!pending.length && <Pressable accessibilityRole="button" accessibilityState={{ expanded: showPending }} onPress={() => setShowPending(value => !value)} style={{ padding: 16, backgroundColor: b.panel, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}><Ionicons name={showPending ? 'chevron-up' : 'chevron-down'} size={18} color={b.accent} /><Text style={{ flex: 1, color: b.accent, fontSize: 13, fontWeight: '700' }}>{pending.length} {pending.length === 1 ? 'match awaiting players' : 'matches awaiting players'}</Text></Pressable>}
-      <View style={{ gap: 12 }}>{displayed.slice(0, Math.max(visible, displayed.findIndex(m => m.id === focusMatch) + 1)).map(item => <TournamentDrawMatch key={item.id} match={item} roundLabel={round.name} highlighted={item.id === focusMatch} />)}</View>
+      <View style={{ gap: 12 }}>{displayed.slice(0, Math.max(visible, displayed.findIndex(m => m.id === focusMatch) + 1)).map(item => <TournamentDrawMatch key={item.id} match={item} roundLabel={round.name} highlighted={item.id === focusMatch}
+        onReveal={item.id === matchId && item.id === focusMatch ? onRevealMatch : undefined} />)}</View>
       {displayed.length > visible && <Pressable accessibilityRole="button" onPress={() => setVisible(n => n + 24)} style={s.retry}><Text style={s.retryText}>Show more matches</Text></Pressable>}
     </>}
   </View>;
 }
-export function TournamentDraw({ event, source, directory, results = false, divisionId, choiceId, matchId, refreshKey }: { event: EventDetail; source: EventDrawStatus['source']; directory: RankedPlayer[]; results?: boolean; divisionId?: string; choiceId?: string; matchId?: string; refreshKey: number }) {
+type TournamentDrawProps = {
+  event: EventDetail;
+  source: EventDrawStatus['source'];
+  directory: RankedPlayer[];
+  results?: boolean;
+  divisionId?: string;
+  choiceId?: string;
+  matchId?: string;
+  refreshKey: number;
+  onRevealMatch?: (card: View) => void;
+};
+
+export function TournamentDraw(props: TournamentDrawProps) {
+  const { event, source, divisionId, choiceId, matchId } = props;
+  // A new route starts a fresh draw selection. Data refreshes keep the player's current view.
+  return <TournamentDrawContent key={JSON.stringify([event.id, source, divisionId, choiceId, matchId])} {...props} />;
+}
+
+function TournamentDrawContent({ event, source, directory, results = false, divisionId, choiceId, matchId, refreshKey, onRevealMatch }: TournamentDrawProps) {
   const [choices, setChoices] = useState<DrawChoice[]>([]), [selected, setSelected] = useState(''), [sections, setSections] = useState<DrawSection[]>([]);
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [retry, setRetry] = useState(0), [stale, setStale] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
@@ -98,16 +125,38 @@ export function TournamentDraw({ event, source, directory, results = false, divi
     if (source === 'native' && results) void supabase.rpc('get_tournament_notification_points', { p_event: event.id, p_division: divisionId ?? null }).then(({ data, error }) => { if (active && !error) setPoints(data || []); });
     return () => { active = false; };
   }, [event.id, source, results, divisionId, refreshKey]);
-  useEffect(() => {
-    setChoices([]); setSections([]); setSelected(''); setUpdatedAt(null);
-  }, [event.id, source]);
+  const revealedMatch = useRef(false);
+  const revealMatch = (card: View) => {
+    if (revealedMatch.current || !onRevealMatch) return;
+    revealedMatch.current = true;
+    onRevealMatch(card);
+  };
   useEffect(() => {
     let active = true;
     setLoading(true); setError('');
-    void fetchTournamentDrawChoices(event, source, matchId).then(list => { if (active) { setChoices(list); setSelected(previous => list.find(c => c.id === choiceId)?.id || list.find(c => c.classId === divisionId)?.id || (list.some(c => c.id === previous) ? previous : list[0]?.id || '')); if (!list.length) setLoading(false); } }).catch(() => { if (active) { setError('Draws could not load. Please try again.'); setLoading(false); } });
+    void fetchTournamentDrawChoices(event, source, matchId).then(list => {
+      if (!active) return;
+      setChoices(list);
+      setSelected(previous => list.find(choice => choice.id === previous)?.id
+        ?? list.find(choice => matchId && choice.targetMatchId === matchId)?.id
+        ?? list.find(choice => choice.id === choiceId)?.id
+        ?? list.find(choice => choice.classId === divisionId)?.id
+        ?? list[0]?.id
+        ?? '');
+      if (!list.length) {
+        setSections([]);
+        setLoading(false);
+      }
+    }).catch(() => {
+      if (active) {
+        setError('Draws could not load. Please try again.');
+        setLoading(false);
+      }
+    });
     return () => { active = false; };
   }, [event.id, source, divisionId, choiceId, matchId, refreshKey, retry]);
   const choice = choices.find(c => c.id === selected);
+  const visibleMatchId = source === 'native' ? choice?.targetMatchId : matchId;
   const load = useCallback(() => {
     if (!choice) return () => {};
     let active = true;
@@ -117,16 +166,17 @@ export function TournamentDraw({ event, source, directory, results = false, divi
   }, [event.id, source, choice, directory]);
   useEffect(load, [load]);
   useEffect(() => {
-    const listener = AppState.addEventListener('change', state => { if (state === 'active') setRetry(n => n + 1); });
+    // The event screen revalidates the source on focus and foreground changes.
     const timer = setInterval(() => { if (AppState.currentState === 'active') setRetry(n => n + 1); }, 60000);
-    return () => { listener.remove(); clearInterval(timer); };
+    return () => clearInterval(timer);
   }, []);
   return <View style={{ gap: 16 }}>
     {points.map(award => <View key={award.division} style={s.points}><Text style={s.sectionTitle}>Your points · {award.division}</Text><Text style={s.retryText}>{award.points} points · {award.round.replaceAll('_', ' ')}</Text></View>)}
     <View style={s.heading}><Ionicons name={results ? 'trophy-outline' : 'git-branch-outline'} size={22} color={b.accent} /><Text accessibilityRole="header" style={s.headingText}>{results ? 'Tournament results' : 'Tournament draws'}</Text><Pressable disabled={loading} accessibilityRole="button" accessibilityLabel="Refresh tournament draws" onPress={() => setRetry(n => n + 1)} style={s.arrow}>{loading ? <ActivityIndicator color={loadingBlue} /> : <Ionicons name="refresh-outline" size={20} color={b.accent} />}</Pressable></View>
-    {!!choices.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>{choices.map(c => <Pressable key={c.id} accessibilityRole="button" accessibilityState={{ selected: c.id === selected }} onPress={() => { setSelected(c.id); setSections([]); }} style={[s.divisionChip, c.id === selected && s.activeDivision]}><Text style={[s.divisionText, c.id === selected && { color: '#FFF' }]}>{c.name}</Text></Pressable>)}</ScrollView>}
+    {!!choices.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>{choices.map(c => <Pressable key={c.id} accessibilityRole="button" accessibilityState={{ selected: c.id === selected }} onPress={() => { if (c.id !== selected) { setSelected(c.id); setSections([]); } }} style={[s.divisionChip, c.id === selected && s.activeDivision]}><Text style={[s.divisionText, c.id === selected && { color: '#FFF' }]}>{c.name}</Text></Pressable>)}</ScrollView>}
     {!!error && <View style={s.error}><Text accessibilityRole="alert" style={s.emptyCopy}>{error}</Text><Pressable accessibilityRole="button" onPress={() => setRetry(n => n + 1)} style={s.retry}><Text style={s.retryText}>Retry</Text></Pressable></View>}
-    {loading && !sections.length ? <ActivityIndicator accessibilityLabel="Loading tournament draw" color={loadingBlue} style={{ paddingVertical: 40 }} /> : !error && <TournamentDrawBoard key={choice?.id} sections={sections} results={results} matchId={matchId} />}
+    {loading && !sections.length ? <ActivityIndicator accessibilityLabel="Loading tournament draw" color={loadingBlue} style={{ paddingVertical: 40 }} /> : !error && <TournamentDrawBoard key={choice?.id} sections={sections} results={results}
+      matchId={visibleMatchId} onRevealMatch={onRevealMatch ? revealMatch : undefined} />}
     {!loading && !!updatedAt && <Text style={s.updated}>{stale ? 'Showing last available draw · ' : 'Updated '}{new Intl.DateTimeFormat('en-ZA', { timeZone: 'Africa/Johannesburg', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(updatedAt))} SAST</Text>}
   </View>;
 }

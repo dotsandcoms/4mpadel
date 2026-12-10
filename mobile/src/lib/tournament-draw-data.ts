@@ -32,9 +32,12 @@ export async function fetchTournamentDrawChoices(event: EventDetail, source: Eve
     const division = Array.isArray(d.tournament_divisions) ? d.tournament_divisions[0] : d.tournament_divisions;
     return { id: d.id, classId: d.division_id, name: `${division?.name || 'Tournament draw'}${d.draw_kind === 'consolation' ? ' · Consolation' : ''}`, stage: 0, strength: 0 };
   });
-  if (matchId) {
-    const { data: match } = await supabase.from('draw_matches').select('draw_id').eq('id', matchId).maybeSingle();
-    choices.sort((a, b) => Number(b.id === match?.draw_id) - Number(a.id === match?.draw_id));
+  if (matchId && choices.length) {
+    const { data: match, error: matchError } = await supabase.from('draw_matches').select('draw_id').eq('id', matchId).maybeSingle();
+    if (matchError) throw matchError;
+    // A link may refer to a match belonging to another event or an unpublished draw.
+    const target = choices.find(choice => choice.id === match?.draw_id);
+    if (target) return [{ ...target, targetMatchId: matchId }, ...choices.filter(choice => choice.id !== target.id)];
   }
   return choices;
 }
@@ -55,7 +58,7 @@ export async function fetchTournamentDraw(event: EventDetail, source: EventDrawS
   // Published-only table policies are the same ones used by the website's native draw.
   const [entries, matches, groups, standings] = await Promise.all([
     allRows((from, to) => supabase.from('draw_entries').select('id,player_one_id,player_two_id,player_one_name,player_two_name,team_name,seed_number').eq('draw_id', choice.id).order('id').range(from, to)),
-    allRows((from, to) => supabase.from('draw_matches').select('id,group_id,stage,round_number,round_label,bracket_position,entry_one_id,entry_two_id,winner_entry_id,status,scheduled_start,court_name').eq('draw_id', choice.id).order('round_number').order('bracket_position').order('id').range(from, to)),
+    allRows((from, to) => supabase.from('draw_matches').select('id,group_id,stage,round_number,round_label,bracket_position,entry_one_id,entry_two_id,winner_entry_id,status,scheduled_start,court_name,result_summary').eq('draw_id', choice.id).order('round_number').order('bracket_position').order('id').range(from, to)),
     allRows((from, to) => supabase.from('draw_groups').select('id,name,display_order').eq('draw_id', choice.id).order('display_order').order('id').range(from, to)),
     allRows((from, to) => supabase.from('draw_standings').select('entry_id,group_id,position,played,won,lost,standings_points').eq('draw_id', choice.id).order('id').range(from, to)),
   ]);
