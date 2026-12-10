@@ -38,6 +38,8 @@ begin
   end loop;
 end $$;
 
+\ir ../../supabase/migrations/20261210064531_prevent_completed_match_retirement.sql
+
 savepoint assigned_event_score_fixture;
 
 create function test_fixture.score_object(p_value integer) returns uuid language sql immutable as $$
@@ -143,13 +145,58 @@ select test_fixture.expect_state($$select test_fixture.assigned_score(942001,311
 reset role;
 update auth.users set banned_until=null where id=test_fixture.actor(7);
 
+-- Exercise the Current Admin RPC without changing the later assigned fixture.
+savepoint legacy_retirement_fixture;
+do $$
+declare
+  match_id uuid:=test_fixture.score_object(502);
+  match_version timestamptz;
+  winner uuid:=test_fixture.score_object(406);
+begin
+  select updated_at into match_version from public.draw_matches where id=match_id;
+  begin
+    perform public.native_record_draw_result(match_id,match_version,
+      jsonb_build_object('kind','retirement','winner',winner,'sets','[]'::jsonb,'summary','[2,0]'::jsonb));
+    raise exception 'The Current Admin RPC accepted retirement after a decisive set total';
+  exception when invalid_parameter_value then
+    assert sqlerrm='These scores already decide the match. Choose Played to save the result.';
+  end;
+  assert (select status='scheduled' and winner_entry_id is null and updated_at=match_version
+    from public.draw_matches where id=match_id);
+  perform public.native_record_draw_result(match_id,match_version,
+    jsonb_build_object('kind','retirement','winner',winner,'sets','[]'::jsonb));
+  assert (select status='retired' and winner_entry_id=winner and result_summary is null
+    from public.draw_matches where id=match_id);
+end $$;
+rollback to savepoint legacy_retirement_fixture;
+release savepoint legacy_retirement_fixture;
+
 set role authenticated;
 do $$ declare live jsonb; result jsonb; plate jsonb;
 begin
   live:=test_fixture.assigned_score(942001,311,501,'{"kind":"live","winner":null,"sets":[{"games":[4,3]}]}');
   assert live @> jsonb_build_object('organisation_id',null,'event_id',942001,'draw_id',test_fixture.score_object(311),
     'match_id',test_fixture.score_object(501),'status','in_progress','winner_entry_id',null);
-  result:=test_fixture.assigned_score(942001,311,501,test_fixture.assigned_played(403));
+  begin
+    perform test_fixture.assigned_score(942001,311,501,jsonb_build_object('kind','retirement',
+      'winner',test_fixture.score_object(403),'sets','[{"games":[6,7]},{"games":[5,7]}]'::jsonb));
+    raise exception 'An assigned scorer could advance the losing pair by retirement after a decisive score';
+  exception when invalid_parameter_value then
+    assert sqlerrm='These scores already decide the match. Choose Played to save the result.';
+  end;
+  result:=test_fixture.assigned_score(942001,311,501,jsonb_build_object('kind','retirement',
+    'winner',test_fixture.score_object(403),'sets','[{"games":[1,6]},{"games":[2,3]}]'::jsonb));
+  assert result @> jsonb_build_object('status','retired','winner_entry_id',test_fixture.score_object(403));
+  begin
+    perform test_fixture.assigned_score(942001,311,501,jsonb_build_object('kind','retirement',
+      'winner',test_fixture.score_object(403),'sets','[{"games":[6,1]},{"games":[6,2]}]'::jsonb,
+      'reason','Fictional correction with completed scores'));
+    raise exception 'A correction kept Retirement even though its scores recorded a completed match';
+  exception when invalid_parameter_value then
+    assert sqlerrm='These scores already decide the match. Choose Played to save the result.';
+  end;
+  result:=test_fixture.assigned_score(942001,311,501,test_fixture.assigned_played(403)
+    || '{"reason":"Fictional score verified as played"}'::jsonb);
   assert result @> jsonb_build_object('organisation_id',null,'event_id',942001,'draw_id',test_fixture.score_object(311),
     'match_id',test_fixture.score_object(501),'status','completed','winner_entry_id',test_fixture.score_object(403));
   assert (result->>'updated_at')::timestamptz>(live->>'updated_at')::timestamptz;
@@ -174,6 +221,8 @@ reset role;
 do $$ begin
   assert (select count(*)=2 from public.draw_match_sets where match_id=test_fixture.score_object(501));
   assert (select count(*)=2 from public.tournament_audit where event_id=942001 and action='result.recorded'
+    and actor=test_fixture.actor(7));
+  assert (select count(*)=1 from public.tournament_audit where event_id=942001 and action='result.corrected'
     and actor=test_fixture.actor(7));
   assert (select count(*)=1 from public.tournament_audit where event_id=942001 and action='match.live_score'
     and actor=test_fixture.actor(7));

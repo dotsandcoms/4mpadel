@@ -15,6 +15,7 @@ end $$;
 \ir ../../supabase/migrations/20260916110000_tournament_schedule.sql
 \ir ../../supabase/migrations/20260916120000_tournament_operations.sql
 \ir ../../supabase/migrations/20261019101901_native_match_result_scoring.sql
+\ir ../../supabase/migrations/20261019104418_native_partial_set_validation.sql
 grant execute on function public.tm_record_result(bigint,uuid,timestamptz,jsonb) to service_role;
 
 alter table public.calendar rename column organization_id to organisation_id;
