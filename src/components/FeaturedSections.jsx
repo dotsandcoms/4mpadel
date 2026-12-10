@@ -885,7 +885,7 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, recentResultsStatu
             {/* Background Image — event poster if uploaded, otherwise the default event background */}
             <div className="absolute inset-0">
                 <FallbackImage
-                    src={data.image || getEventImage(data)}
+                    src={getEventImage(data)}
                     alt=""
                     title={data.cardTitle || data.title}
                     className="w-full h-full object-cover"

@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar as CalendarIcon, MapPin, Filter, Search, ChevronRight, X, ChevronDown, Award, ArrowRight, Users, ChevronLeft, LayoutGrid, List, Loader, AlertCircle, Trophy, Layers, User, PlayCircle, Video, Shield, Check, Star, Globe, Plus, Bookmark, LockKeyhole } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
-import { getEventImage } from '../utils/imageUtils';
+import { getEventImage, publicEventAsset } from '../utils/imageUtils';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMembersOnly } from '../context/MembersOnlyContext';
 import { toast } from 'sonner';
@@ -69,7 +69,7 @@ const FeaturedTournamentSpotlight = ({ event }) => {
     const location = [event.venue || event.clubName, event.city].filter(Boolean).join(', ');
     const locationWords = location.split(' ');
     const locationShort = locationWords.length > 3 ? `${locationWords.slice(0, 3).join(' ')}…` : location;
-    const posterImage = event.image || event.custom_image_url;
+    const posterImage = publicEventAsset(event.image) || publicEventAsset(event.custom_image_url);
     const linkPath = `/calendar/${event.slug || event.id}`;
 
     return (

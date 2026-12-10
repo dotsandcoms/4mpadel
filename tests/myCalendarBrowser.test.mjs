@@ -4,25 +4,28 @@ import test from 'node:test';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 
+const providerPoster = 'https://api.rankedin.com/provider-poster.png';
+const providerOnlyPoster = 'https://rankedin-poster.azurefd.net/provider-only.png';
 const events = [
-    { id: 101, slug: 'saved', event_name: 'Booked for Player One' },
-    { id: 102, slug: 'partners', event_name: 'Partner Tournament' },
+    { id: 101, slug: 'saved', event_name: 'Booked for Player One', is_spotlight: true,
+        image: providerPoster, custom_image_url: '/poster.gif' },
+    { id: 102, slug: 'partners', event_name: 'Partner Tournament', image_url: providerOnlyPoster },
     { id: 103, slug: 'unrelated', event_name: 'Public Only Tournament' },
     { id: 104, slug: 'account-two', event_name: 'Player Two Tournament' },
     { id: 105, slug: 'saved-past', event_name: 'Archived Tournament', start_date: '2024-11-01', end_date: '2024-11-02' },
     { id: 106, slug: 'same-name', event_name: 'Archived Tournament', start_date: '2024-11-01', end_date: '2024-11-02' },
 ].map(event => ({ start_date: '2099-05-01', end_date: '2099-05-02', ...event,
-    calendar_id_text: String(event.id), is_manual: true, is_visible: true, sapa_status: 'Silver', image_url: '/poster.gif' }));
+    calendar_id_text: String(event.id), is_manual: true, is_visible: true, sapa_status: 'Silver', image_url: event.image_url || '/poster.gif' }));
 
 test('My Calendar scopes saved events, registrations and a verified past match to the signed-in account', async t => {
-    const bundle = await build({
+    const buildCalendar = env => build({
         stdin: { contents: `
             import React from 'react'; import { createRoot } from 'react-dom/client';
             import { BrowserRouter } from 'react-router-dom'; import Calendar from './src/pages/Calendar.jsx';
             createRoot(document.getElementById('root')).render(<BrowserRouter><Calendar /></BrowserRouter>);`,
             resolveDir: process.cwd(), loader: 'jsx' },
         bundle: true, write: false, loader: { '.png': 'dataurl', '.jpeg': 'dataurl', '.css': 'empty' },
-        define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+        define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': JSON.stringify(env) },
         plugins: [{ name: 'isolated-calendar', setup(build) {
             build.onResolve({ filter: /(^@burkcorp\/reactmath$|components\/Navbar$|supabaseClient$|useRankedin$)/ },
                 args => ({ path: args.path, namespace: 'fixture' }));
@@ -96,15 +99,20 @@ test('My Calendar scopes saved events, registrations and a verified past match t
         } }],
     });
 
+    const [bundle, cutoverBundle] = await Promise.all([
+        buildCalendar({}), buildCalendar({ VITE_PUBLIC_RANKEDIN_EVENTS: 'false' }),
+    ]);
     const server = createServer((request, response) => {
-        if (request.url === '/fixture.js') {
+        if (request.url === '/fixture.js' || request.url === '/cutover.js') {
             response.setHeader('Content-Type', 'application/javascript');
-            response.end(bundle.outputFiles[0].contents);
+            const selectedBundle = request.url === '/cutover.js' ? cutoverBundle : bundle;
+            response.end(selectedBundle.outputFiles[0].contents);
         } else if (request.url === '/poster.gif') {
             response.setHeader('Content-Type', 'image/gif');
             response.end(Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'));
         } else {
-            response.end('<div id="root"></div><script src="/fixture.js"></script>');
+            const entry = request.url === '/calendar?legacy' ? 'fixture.js' : 'cutover.js';
+            response.end(`<div id="root"></div><script src="/${entry}"></script>`);
         }
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -123,7 +131,15 @@ test('My Calendar scopes saved events, registrations and a verified past match t
         return request.abort();
     });
     try {
+        await page.goto(origin + '/calendar?legacy');
+        await page.waitForSelector(`img[src="${providerPoster}"]`);
+        await page.waitForSelector(`img[src="${providerOnlyPoster}"]`);
+        assert.ok(providerCalls.includes(providerPoster));
+        assert.ok(providerCalls.includes(providerOnlyPoster));
+
+        providerCalls.length = 0;
         await page.goto(origin + '/calendar');
+        await page.waitForSelector('img[alt="Booked for Player One"][src="/poster.gif"]');
         const clickMyCalendar = () => page.evaluate(() => {
             const button = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'My Calendar');
             if (!button) return false;
@@ -134,7 +150,8 @@ test('My Calendar scopes saved events, registrations and a verified past match t
         assert.equal(await clickMyCalendar(), true);
         const links = selector => page.$$eval(selector, anchors => anchors.map(anchor => anchor.getAttribute('href')));
         await page.waitForSelector('a[href="/calendar/saved"]');
-        await page.waitForSelector('a[href="/calendar/partners"]');
+        await page.waitForSelector('a[href="/calendar/partners"] img[src^="/images/events/silver_bg.jpg"]');
+        await page.waitForSelector('a[href="/calendar/saved"] img[src="/poster.gif"]');
         assert.deepEqual(await links('a[href="/calendar/unrelated"], a[href="/calendar/account-two"]'), []);
         assert.ok(!(await page.evaluate(() => window.personalCalls)).some(([name]) => name.startsWith('get_public_')));
 

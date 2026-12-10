@@ -3,9 +3,9 @@ import { mayReadHistoricalEventArchive, rankedinEventReference, readRankedinEven
 import { isPublicMovedTournament, rankedinTournamentReference } from '../../mobile/src/lib/tournament-handovers.ts';
 import { readRankedinCompetitionHandover } from './rankedinLink.js';
 import { KIT_KAT_LEAGUE_ID, isKitKatCalendarEvent, readKitKatCalendarSeason } from './kitKatLeagueData.js';
-import { getDefaultEventBackground, getEventImage } from './imageUtils.js';
+import { getEventImage, rankedInPublicEventsEnabled } from './imageUtils.js';
 
-export const rankedInPublicEventsEnabled = import.meta.env?.VITE_PUBLIC_RANKEDIN_EVENTS !== 'false';
+export { isRankedinHostedImage, publicEventAsset, rankedInPublicEventsEnabled } from './imageUtils.js';
 export const unarchivedEventMessage = 'This event has no verified competition archive in 4M.';
 
 const calendarIdentity = '*,event_id_text:id::text';
@@ -105,24 +105,8 @@ export function hidesRankedinEventImages(event, competition) {
         || (!competition && !!event && mayReadHistoricalEventArchive(withExactEventId(event), rankedinEventReference(event)));
 }
 
-export function isRankedinHostedImage(image) {
-    try {
-        const host = new URL(image, 'https://4mpadel.co.za').hostname.replace(/\.+$/, '');
-        return /(?:^|\.)rankedin\.com$|^rankedin[^.]*\..+\.azurefd\.net$|^rankedin\.ladesk\.com$/i.test(host);
-    } catch {
-        return false;
-    }
-}
-
-export function publicEventAsset(url) {
-    return url && (rankedInPublicEventsEnabled || !isRankedinHostedImage(url)) ? url : undefined;
-}
-
 export function publicEventLandingImage(event, hideRankedinImages) {
-    const image = getEventImage(event);
-    if (!hideRankedinImages || !isRankedinHostedImage(image)) return image;
-    return [event.custom_image_url, event.poster_image_url, event.image_url]
-        .find(candidate => candidate && !isRankedinHostedImage(candidate)) ?? getDefaultEventBackground(event);
+    return getEventImage(event, { hideRankedin: hideRankedinImages });
 }
 
 export function nativeCompetitionPath(event, tab = 'draws') {
