@@ -419,8 +419,11 @@ update private.security_release_state set integrity_enabled=true;
 \ir ../../supabase/migrations/20261117101743_paid_registration_checkout_holds.sql
 \ir ../../supabase/migrations/20261130053942_verified_checkout_partner_entries.sql
 \ir ../../supabase/migrations/20261130130840_pay_for_registered_partner.sql
+\ir ../../supabase/migrations/20261209064613_respect_tournament_division_licences.sql
 \ir composed-tournament-workflow.sql
+\ir ../../supabase/migrations/20261210102450_support_platform_frozen_sapa_seeding.sql
 \ir composed-tournament-rankings.sql
+\ir reviewed-platform-frozen-sapa-seeding.sql
 \ir reviewed-group-tie-resolution.sql
 do $$ begin
   assert (select public.tm_result_fingerprint(test_fixture.draw_object(202))=result_fingerprint

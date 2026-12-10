@@ -301,13 +301,15 @@ async function nativeSeeding(snapshot, divisionId, source, expected, confirmatio
         throw new Error('Review the 4M seed order again before confirming.');
     }
 
-    await verifyActor();
+    if (hostEvent) await verifyActor();
+    else await verifyFinishActor();
+
     const payload = { p_event: eventId, p_division: divisionId, p_expected: expected, p_organisation: organisationId };
     const { data, error } = await (confirmation ? supabase.rpc('tm_confirm_native_sapa_seeding', {
         ...payload, p_configuration: confirmation.configuration, p_seeds: confirmation.seeds, p_review_token: confirmation.reviewToken,
     }) : supabase.rpc('tm_review_native_sapa_seeding', { ...payload, p_source: source }));
     if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
-    if (error) throw new Error(missingRpc(error) ? '4M ranking seeding is unavailable on this connection.' : error.message);
+    if (error) throw new Error(missingRpc(error) ? '4M ranking seeding is unavailable on this connection.' : error.message, { cause: error });
     if (!confirmation && !reviewedSapaSeeds(data, category, eligible)) {
         throw new Error('The 4M rankings did not match the reviewed division. Reload the tournament and try again.');
     }

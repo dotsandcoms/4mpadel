@@ -37,6 +37,15 @@ const nativeEditionDate = new Intl.DateTimeFormat('en-ZA', { day: 'numeric', mon
 const formatSeedEditionDate = date => nativeEditionDate.format(new Date(date));
 const nativeEditionLabel = category => category === 'women' ? '4M SAPA Main · Women' : '4M SAPA Main · Men';
 const nativeEntryLabels = { unranked: 'Unranked', unmatched: 'Profile not matched', ambiguous: 'Multiple profile matches' };
+const platformPlayersNeedReview = error => error?.cause?.details === 'TM_NATIVE_SEED_PLAYER_REVIEW_REQUIRED';
+const reviewPlayersMessage = canReviewPlayers => canReviewPlayers
+    ? 'Confirm the player list again so the 4M edition uses the current entries and licence checks.'
+    : 'An operator with Players access must confirm the current entries and licence checks.';
+
+function clearNativeSeeding(review) {
+    const { native_seeding: _nativeSeeding, ...working } = review;
+    return { ...working, seeds: [] };
+}
 
 export default function Preparation({ data, workspace, selectedDivision, client, act, busy, saving, error, go, hostEvent }) {
     const divisionId = selectedDivision || data.divisions[0]?.id || '';
@@ -82,7 +91,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const [page, setPage] = useState(0);
     const [pageSize, setPageSize] = useState(8);
     const [editionBusy, setEditionBusy] = useState(false);
-    const [editionIssue, setEditionIssue] = useState('');
+    const [editionIssue, setEditionIssue] = useState(null);
     const editionRequest = useRef(null);
     useEffect(() => () => { editionRequest.current = null; }, []);
     const profiles = new Map(data.players.map(p => [p.email?.trim().toLowerCase(), p]));
@@ -116,8 +125,8 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const clearEdition = () => {
         editionRequest.current = null;
         setEditionBusy(false);
-        setEditionIssue('');
-        setReview(({ native_seeding, ...current }) => ({ ...current, seeds: [] }));
+        setEditionIssue(null);
+        setReview(clearNativeSeeding);
     };
     const setField = (key, value) => {
         if (key === 'ranking_source' || key === 'format' && (category || review.native_seeding)) clearEdition();
@@ -128,12 +137,15 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
         const request = {};
         editionRequest.current = request;
         setEditionBusy(true);
-        setEditionIssue('');
+        setEditionIssue(null);
         try {
             const result = await client.reviewNativeSeeding(data, division.id, config.ranking_source, confirmation.revision);
             if (editionRequest.current === request) setReview(current => ({ ...current, seeds: [], native_seeding: result }));
         } catch (issue) {
-            if (editionRequest.current === request) setEditionIssue(issue.message || 'The 4M edition could not be reviewed.');
+            if (editionRequest.current === request) {
+                const playerReview = !hostPreparation && platformPlayersNeedReview(issue);
+                setEditionIssue({ playerReview, message: issue.message || 'The 4M edition could not be reviewed.' });
+            }
         } finally {
             if (editionRequest.current === request) {
                 editionRequest.current = null;
@@ -155,7 +167,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const formatConfirmed = Boolean(confirmation?.format_confirmed_at);
     const nativeSourceChanged = (nativeSource || nativeSapaSeedCategory(savedSource)) && config.ranking_source !== savedSource;
     const seedsConfirmed = Boolean(confirmation?.seeds_confirmed_at) && confirmation?.seeds_valid !== false && !nativeSourceChanged
-        && (!nativeSource || Boolean(currentEdition && !editionIsWorkingCopy && review.seeds?.length === entries.length));
+        && (!nativeSource || Boolean(currentEdition && !editionIssue?.playerReview && !editionIsWorkingCopy && review.seeds?.length === entries.length));
     const canOpenDraws = data.capabilities.includes('draws');
     const canPlanCourts = data.capabilities.includes('schedule') && tournamentWorkflow(data).canPlanSchedule;
     const ready = playersConfirmed && formatConfirmed && (rotationFormat || seedsConfirmed);
@@ -200,9 +212,15 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const confirmSeeds = async () => {
         const configuration = { ...config, seeded_team_count: seededCount };
         const seeds = entries.map(entry => entry.source_registration_id);
+        let playerReview = false;
         const saved = await act(async () => {
             if (nativeSource) {
-                await client.confirmNativeSeeding(data, division.id, configuration, seeds, confirmation.revision, currentEdition.reviewToken);
+                try {
+                    await client.confirmNativeSeeding(data, division.id, configuration, seeds, confirmation.revision, currentEdition.reviewToken);
+                } catch (issue) {
+                    playerReview = !hostPreparation && platformPlayersNeedReview(issue);
+                    throw issue;
+                }
                 return;
             }
             if (hostPreparation) { await client.confirmFormatAndSeeds(data, division.id, configuration, seeds); return; }
@@ -214,10 +232,9 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
             setReview(current => {
                 if (config.ranking_source === savedSource && confirmation?.configuration?.format === config.format
                     && confirmation.review?.native_seeding) return confirmation.review;
-                const { native_seeding, ...working } = current;
-                return { ...working, seeds: [] };
+                return clearNativeSeeding(current);
             });
-            setEditionIssue('Refresh the tournament and review the 4M edition again before confirming.');
+            setEditionIssue({ playerReview, message: 'Refresh the tournament and review the 4M edition again before confirming.' });
         }
     };
     return <div className="tm-stack">
@@ -289,7 +306,8 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                     </label>
                     {nativeSource && <NativeSeedEditionReview edition={currentEdition} issue={editionIssue} working={editionIsWorkingCopy}
                         busy={busy || editionBusy} loading={editionBusy} canReview={playersConfirmed && nativeControlsAvailable}
-                        locked={locked} onReview={loadEdition} />}
+                        locked={locked} onReview={loadEdition} onReviewPlayers={editionIssue?.playerReview && canReviewPlayers
+                            ? () => go('players', division.id) : undefined} />}
                     <label className="tm-field">Number of seeded teams
                         <SearchableDropdown className="tm-input" disabled={seedControlsDisabled} value={seededCount}
                             onChange={event => setField('seeded_team_count', Number(event.target.value))}>
@@ -442,7 +460,7 @@ function GroupQualificationFields({ mode, places, extras, result, groupSizes, ru
     </fieldset>;
 }
 
-function NativeSeedEditionReview({ edition, working, issue, busy, loading, canReview, locked, onReview }) {
+function NativeSeedEditionReview({ edition, working, issue, busy, loading, canReview, locked, onReview, onReviewPlayers }) {
     const playerIssues = edition?.entries.some(entry => entry.players.some(player => ['unmatched', 'ambiguous'].includes(player.status)));
     return <div className="tm-notice info tm-stack" aria-label="SAPA Main edition review">
         <p role="status">{loading ? 'Loading the 4M edition…' : edition ? <>
@@ -450,11 +468,13 @@ function NativeSeedEditionReview({ edition, working, issue, busy, loading, canRe
             <time dateTime={edition.edition}>{formatSeedEditionDate(edition.edition)}</time>
         </> : 'Review the published 4M edition to load ranking points.'}</p>
         {playerIssues && <p>Unmatched players and multiple profile matches contribute zero points. Check the player list or adjust the seed order before confirming.</p>}
-        {issue && <p role="alert">{issue}</p>}
+        {issue && <p role="alert">{issue.playerReview ? reviewPlayersMessage(Boolean(onReviewPlayers)) : issue.message}</p>}
         {edition && !working && !locked && <p>Review the latest edition to change the seed order or seeded-team count.</p>}
-        {!locked && <div><button type="button" className="tm-button" disabled={busy || !canReview} onClick={onReview}>
+        {!locked && <div>{onReviewPlayers ? <button type="button" className="tm-button" onClick={onReviewPlayers}>
+            Review player list <ArrowRight size={14} aria-hidden="true" />
+        </button> : <button type="button" className="tm-button" disabled={busy || !canReview} onClick={onReview}>
             {edition ? 'Review latest 4M edition' : 'Review 4M edition'}
-        </button></div>}
+        </button>}</div>}
     </div>;
 }
 
