@@ -39,6 +39,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     const [selected, setSelected] = useState(null);
     const [matchControls, setMatchControls] = useState(null);
     const [ranking, setRanking] = useState(null);
+    const [rankingReadbackRevision, setRankingReadbackRevision] = useState(0);
     const [finalisation, setFinalisation] = useState(null);
     const [tournamentFinish, setTournamentFinish] = useState(null);
     const [rotationSelection, setRotationSelection] = useState(null);
@@ -62,6 +63,12 @@ export default function Results({ data, client, act, busy, saving, error, rankin
         const trigger = rotationSelection?.trigger;
         setRotationSelection(null);
         (trigger?.isConnected ? trigger : resultsHeading.current)?.focus();
+    };
+    const closeRanking = ({ refresh }) => {
+        if (refresh && String(ranking.event.id) === String(data.event.id)) {
+            setRankingReadbackRevision(revision => revision + 1);
+        }
+        setRanking(null);
     };
     const changeMode = next => {
         if (next === mode) return;
@@ -215,10 +222,10 @@ export default function Results({ data, client, act, busy, saving, error, rankin
         {mode === 'results' && canFinish && finished && <TournamentRankingHandoff
             key={JSON.stringify([data.event.id, data.tournamentFinish.finishedAt,
                 data.finalisations?.map(row => [row.division_id, row.valid, row.fingerprint]).sort()])}
-            data={data} client={client} selectedDivision={selectedDivision} />}
+            data={data} client={client} selectedDivision={selectedDivision} readbackRevision={rankingReadbackRevision} />}
         {mode === 'results' && canFinish && finished && <TournamentPublishedPoints
-            key={JSON.stringify(data.finalisations?.map(row => [row.division_id, row.valid, row.fingerprint]).sort())}
-            data={data} client={client} />}
+            key={JSON.stringify([data.event.id, data.finalisations?.map(row => [row.division_id, row.valid, row.fingerprint]).sort()])}
+            data={data} client={client} readbackRevision={rankingReadbackRevision} />}
         {canFindMatch && mode === 'find' && <MatchFinder key={selectedDivision || 'all'} matches={playable}
             draws={divisionDraws} divisions={data.divisions} entries={data.entries} renderMatch={row} />}
         {mode === 'live' && <div className="tm-grid"><section className="tm-panel tm-stack"><h3>Now playing · {fixtures.filter(f => f.status === 'in_progress').length}</h3>{fixtures.filter(f => f.status === 'in_progress').map(row)}{!fixtures.some(f => f.status === 'in_progress') && <p className="muted">No matches are marked live.</p>}</section><section className="tm-panel tm-stack"><h3>Next up</h3>{upcoming.map(row)}{!upcoming.length && <p className="muted">No matches are ready to start.</p>}</section></div>}
@@ -256,7 +263,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 if (saved) setTournamentFinish(null);
                 return saved;
             }} />}
-        {rankingAccess && ranking && <NativeDrawRankingDialog {...rankingAccess} {...ranking} onClose={() => setRanking(null)} />}
+        {rankingAccess && ranking && <NativeDrawRankingDialog {...rankingAccess} {...ranking} onClose={closeRanking} />}
         {host && matchControls && <HostMatchControls {...matchControls}
             division={data.divisions.find(division => division.id === matchControls.draw.division_id)?.name}
             featuredCount={data.matches.filter(match => match.draw_id === matchControls.draw.id && match.is_featured === true).length}

@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { canShowPublicEventCompetition } from '../competition/public-event-competition.ts';
 
-export default function TournamentPublishedPoints({ data, client }) {
+export default function TournamentPublishedPoints({ data, client, readbackRevision }) {
     const [result, setResult] = useState(null);
     const request = useRef(null);
     const panelId = useId();
@@ -11,8 +11,8 @@ export default function TournamentPublishedPoints({ data, client }) {
     // The scoped finish receipt is issued only for public native events. The
     // reduced organiser snapshot can omit the event's registration and tier fields.
     const tier = data.event.sapa_status?.trim().toLowerCase();
-    if (tier === '' || tier === 'none' || data.event.is_manual === false || !canShowPublicEventCompetition(data.event)
-        || typeof client.readPublishedPoints !== 'function') return null;
+    const canRead = tier !== '' && tier !== 'none' && data.event.is_manual !== false
+        && canShowPublicEventCompetition(data.event) && typeof client.readPublishedPoints === 'function';
 
     const load = async () => {
         request.current?.abort();
@@ -26,6 +26,15 @@ export default function TournamentPublishedPoints({ data, client }) {
             if (!abort.signal.aborted) setResult({ failed: true });
         }
     };
+    const refreshOpenPanel = useEffectEvent(() => {
+        if (result && canRead) void load();
+    });
+    useEffect(() => {
+        if (readbackRevision) refreshOpenPanel();
+    }, [readbackRevision]);
+
+    if (!canRead) return null;
+
     const toggle = () => {
         if (!result) return load();
         request.current?.abort();

@@ -1,35 +1,35 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useState } from 'react';
 import { rankingHandoffStates } from './rankingHandoff.js';
 
-export default function TournamentRankingHandoff({ client, data, selectedDivision }) {
-    const [request, setRequest] = useState(() => ({ snapshot: data }));
+export default function TournamentRankingHandoff({ client, data, selectedDivision, readbackRevision }) {
+    const [retry, setRetry] = useState(0);
     const [result, setResult] = useState({ loading: true });
     const heading = useId();
 
+    const readStatus = useEffectEvent(async signal => {
+        setResult({ loading: true });
+        try {
+            const rows = await client.readRankingHandoff(data, signal);
+            if (!signal.aborted) setResult({ rows });
+        } catch (error) {
+            if (!signal.aborted) setResult({ error: error.message });
+        }
+    });
     useEffect(() => {
         if (typeof client.readRankingHandoff !== 'function') return;
         const abort = new AbortController();
-        client.readRankingHandoff(request.snapshot, abort.signal).then(rows => {
-            if (!abort.signal.aborted) setResult({ rows });
-        }).catch(error => {
-            if (!abort.signal.aborted) setResult({ error: error.message });
-        });
+        void readStatus(abort.signal);
         return () => abort.abort();
-    }, [client, request]);
+    }, [client, readbackRevision, retry]);
 
     if (typeof client.readRankingHandoff !== 'function' || result.rows === null) return null;
     const rows = result.rows?.filter(row => !selectedDivision || row.divisionId === String(selectedDivision));
     if (rows?.length === 0) return null;
 
-    const refresh = () => {
-        setResult({ loading: true });
-        setRequest({ snapshot: data });
-    };
-
     return <section className="tm-panel tm-stack" aria-labelledby={heading}>
         <div className="tm-between">
             <h3 id={heading}>Ranking points review</h3>
-            <button type="button" className="tm-button quiet" disabled={result.loading} onClick={refresh}>
+            <button type="button" className="tm-button quiet" disabled={result.loading} onClick={() => setRetry(attempt => attempt + 1)}>
                 {result.error ? 'Retry ranking status' : 'Refresh ranking status'}
             </button>
         </div>

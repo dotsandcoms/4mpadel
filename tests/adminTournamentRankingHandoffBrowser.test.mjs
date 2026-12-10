@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import TournamentWorkspace from './src/pages/admin-preview/tournament/TournamentWorkspace.jsx';
 
-const actor = { id: 'fictional-operator' };
+const actor = { id: 'fictional-operator', email: 'fictional-operator@example.test' };
 const sessionId = 'fixture-tournament-session';
 const eventId = 899123457;
 const organisationId = '20999999-0000-4000-8000-000000000001';
@@ -69,25 +69,56 @@ if (window.flowPhase) {
     event.is_visible = phase !== 'private-event';
 }
 const session = { user: actor, access_token: 'fake.' + btoa(JSON.stringify({ session_id: sessionId })) + '.fake' };
+const reviewToken = '20999999-0000-4000-8000-000000000004';
+const awardIdentity = { version: 1, eventId: String(eventId), divisionId, drawId, reviewToken };
+const player = { id: '101', name: 'Player One' };
+const rule = { round_code: 'win', round_label: 'Winner', points: 900 };
+let awarded = false;
+const reply = data => Object.assign(Promise.resolve({ data }), { abortSignal: () => Promise.resolve({ data }) });
 const client = {
-    from() { throw new Error('Unexpected table request'); },
+    from(table) {
+        if (!isPlatform || table !== 'calendar') throw new Error('Unexpected table request');
+        const query = {
+            select: () => query, abortSignal: () => query, single: () => reply(event),
+            eq(field, value) {
+                if (field !== 'id' || value !== eventId) throw new Error('Unexpected award event');
+                return query;
+            },
+        };
+        return query;
+    },
     auth: {
         getUser: async () => ({ data: { user: actor } }),
         getClaims: async () => ({ data: { claims: { sub: actor.id, session_id: sessionId, role: 'authenticated' } } }),
     },
-    async rpc(name, args) {
+    rpc(name, args) {
         window.calls.push([name, args]);
         if (name === 'tm_host_schedule' || name === 'tm_snapshot') return { data: snapshot };
         if (name === 'tm_list_events') return { data: [] };
         if (name === 'list_admin_rankings_handoffs' && isPlatform) return { data: { rows: [], nextCursor: null } };
-        if (name === 'tm_rankings_handoff_status' && isHost) {
+        if (isPlatform && ['account_is_active', 'is_super_admin', 'can_manage_event'].includes(name)) return reply(true);
+        if (isPlatform && name === 'review_admin_native_ranking_awards') return reply({
+            ...awardIdentity, state: 'ready', issue: null, existing: [], expiresAt: '2036-01-01T12:00:00Z',
+            rows: [{ entry_id: 'one', entry: { id: 'one', team_name: 'Fixture Pair' }, players: [player],
+                placement: '1st', roundCode: 'win', selectedRoundCode: 'win', requiresManualPlacement: false,
+                pointsRule: rule, overrideRules: [] }],
+        });
+        if (isPlatform && name === 'confirm_admin_native_ranking_awards') {
+            if (awarded) throw new Error('Duplicate confirmation');
+            awarded = true;
+            return reply({
+                ...awardIdentity, confirmedAt: finishedAt, awardCount: 1,
+                awards: [{ id: 'award-one', playerId: player.id, points: rule.points, roundCode: rule.round_code }],
+            });
+        }
+        if (name === 'tm_rankings_handoff_status' && (isHost || isPlatform)) {
             if (window.handoffMissing) return { error: { code: 'PGRST202' } };
             return { data: { eventId: String(eventId), rows: [{
                 eventId: String(eventId), divisionId, drawId, eventName: event.event_name, divisionName: division.name,
-                finishedAt, format: draw.format, state: window.pointsState,
+                finishedAt, format: draw.format, state: awarded ? 'recorded' : window.pointsState,
             }] } };
         }
-        if (name === 'get_event_points_sheet') return { data: { divisions: [{
+        if (name === 'get_event_points_sheet') return { data: { divisions: isPlatform && !awarded ? [] : [{
             name: division.name, rows: [{ position: 'Winner', players: ['Player One'], points: 900 }],
         }] } };
         throw new Error('Unexpected request: ' + name);
@@ -220,6 +251,49 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
             && args.p_organisation === '20999999-0000-4000-8000-000000000001'));
         assert.equal(seen.some(([name]) => name.startsWith('confirm_admin_') || name.startsWith('review_admin_')), false);
     }));
+
+    for (const open of [true, false]) {
+        await t.test('closing a confirmed award refreshes ranking status with the published sheet ' + (open ? 'open' : 'closed'),
+            () => withRole('platform', {}, async page => {
+                const review = 'button[aria-label="Review ranking points for Men Open"]';
+                await waitForText(page, 'Awaiting ranking review');
+                if (open) {
+                    await click(page, 'View published points');
+                    await waitForText(page, 'No ranking points are currently published for this event.');
+                }
+                await page.click(review);
+                await waitForText(page, 'Review points to award');
+                await click(page, 'Close');
+                await page.waitForSelector('dialog', { hidden: true });
+                const idleRequests = await requests(page);
+                assert.equal(idleRequests.filter(([name]) => name === 'tm_rankings_handoff_status').length, 1);
+                assert.equal(idleRequests.filter(([name]) => name === 'get_event_points_sheet').length, Number(open));
+
+                await page.click(review);
+                await waitForText(page, 'Review points to award');
+                await click(page, 'Review points to award');
+                await click(page, 'Award ranking points');
+                await waitForText(page, '1 player award recorded.');
+                await click(page, 'Done');
+                await waitForText(page, 'Points recorded');
+                assert.ok(await page.$eval(review, button => document.activeElement === button));
+                if (open) {
+                    await waitForText(page, 'Player One');
+                    assert.equal(await page.$eval('button[aria-expanded=true]', button => button.textContent.trim()), 'Hide published points');
+                } else {
+                    assert.equal(await page.$eval('.tm-published-points-content', sheet => sheet.hidden), true);
+                }
+                await click(page, 'Refresh');
+                await waitForText(page, 'Tournament refreshed');
+                const seen = await requests(page);
+                assert.deepEqual(seen.filter(([name]) => name === 'tm_rankings_handoff_status').map(([, args]) => args), [
+                    { p_event: 899123457, p_organisation: null }, { p_event: 899123457, p_organisation: null },
+                ]);
+                assert.deepEqual(seen.filter(([name]) => name === 'get_event_points_sheet').map(([, args]) => args),
+                    open ? [{ p_event: 899123457 }, { p_event: 899123457 }] : []);
+                assert.equal(seen.filter(([name]) => name === 'confirm_admin_native_ranking_awards').length, 1);
+            }));
+    }
 
     await t.test('an older server keeps the published sheet available', () => withRole('organiser', { handoffMissing: true }, async page => {
         await waitForText(page, 'Tournament finished');
