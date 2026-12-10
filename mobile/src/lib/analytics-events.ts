@@ -37,7 +37,7 @@ const SCREENS: Record<string, string> = {
   'events/switch-division': 'switch_division', 'events/points': 'event_points',
   'event-winners': 'event_winners', followers: 'followers', following: 'following',
   notifications: 'notifications', 'notification-settings': 'notification_settings',
-  players: 'players', 'players/[id]': 'player_profile',
+  players: 'players', 'players/[id]': 'player_profile', 'player-teams/[team]': 'player_team',
   clubs: 'clubs', 'clubs/[slug]': 'club', 'claim-club': 'claim_club', 'club-groups/[slug]': 'club_group',
   coaches: 'coaches', 'coaches/[id]': 'coach_profile',
   'pro-padel': 'pro_padel', 'pro/live': 'pro_live', 'pro/match/[id]': 'pro_match',

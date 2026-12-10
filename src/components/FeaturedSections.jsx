@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useRef } from 'react';
+import { eventPromotionCutoff, eventPromotionFilter, isEventPromotionCurrent, southAfricanEventDay, subscribeToEventPromotionCutoff } from '../../mobile/src/lib/event-publication.ts';
+import React, { useEffect, useState, useRef, useMemo, useSyncExternalStore } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate, Link } from 'react-router-dom';
 import { useRankedin } from '../hooks/useRankedin';
@@ -1296,6 +1297,7 @@ const FeaturedTournamentHero = ({ events = [], session = null }) => {
 
     const list = Array.isArray(events) ? events.filter(Boolean) : [];
     const eventKey = list.map((e) => e.id).join(',');
+    const today = southAfricanEventDay();
 
     useEffect(() => {
         setActiveIndex(0);
@@ -1464,9 +1466,9 @@ const FeaturedTournamentHero = ({ events = [], session = null }) => {
                                         <div key={event.id} className="w-full min-w-full">
                                             <FeaturedEventSlide
                                                 event={event}
-                                                cta={!rankedInPublicEventsEnabled && !event.is_manual
-                                                    ? { label: 'View', action: 'view' }
-                                                    : ctaByEventId[event.id] || { label: 'Register', action: 'register' }}
+                                                cta={isEventPromotionCurrent(event, today) && (rankedInPublicEventsEnabled || event.is_manual)
+                                                    ? ctaByEventId[event.id] || { label: 'Register', action: 'register' }
+                                                    : { label: 'View', action: 'view' }}
                                                 onCta={handleCta}
                                             />
                                         </div>
@@ -1513,10 +1515,15 @@ const FeaturedTournamentHero = ({ events = [], session = null }) => {
 };
 
 const FeaturedSections = ({ session = null }) => {
+    const promotionCutoff = useSyncExternalStore(subscribeToEventPromotionCutoff, eventPromotionCutoff, eventPromotionCutoff);
     const { getRecentTournaments, getTournamentStandings, getTournamentWinners } = useRankedin();
     const [liveTournaments, setLiveTournaments] = useState([]);
     const [recentResultsStatus, setRecentResultsStatus] = useState('loading');
     const [featuredTournaments, setFeaturedTournaments] = useState([]);
+    const visibleFeaturedTournaments = useMemo(
+        () => featuredTournaments.filter(event => isEventPromotionCurrent(event, promotionCutoff)),
+        [featuredTournaments, promotionCutoff]
+    );
     const [liveFeaturedTournaments, setLiveFeaturedTournaments] = useState([]);
     const [featuredData, setFeaturedData] = useState(featuredDataTemplate);
     const [videoModal, setVideoModal] = useState({ isOpen: false, url: '', title: '' });
@@ -1624,13 +1631,13 @@ const FeaturedSections = ({ session = null }) => {
 
         const fetchFeaturedEvents = async () => {
             try {
-                const today = new Date().toISOString().split('T')[0];
+                const cutoff = eventPromotionCutoff();
                 const { data, error } = await supabase
                     .from('calendar')
                     .select('*, registered_players, start_date, end_date')
                     .or('featured_event.eq.true,is_spotlight.eq.true')
                     .or('sanction_status.eq.approved,sanction_status.is.null')
-                    .gte('start_date', today)
+                    .or(eventPromotionFilter(cutoff))
                     .neq('is_visible', false)
                     .order('start_date', { ascending: true })
                     .limit(10);
@@ -1765,7 +1772,7 @@ const FeaturedSections = ({ session = null }) => {
     return (
         <div className="flex flex-col w-full">
             {loggedOutCta}
-            <FeaturedTournamentHero events={featuredTournaments} session={session} />
+            <FeaturedTournamentHero events={visibleFeaturedTournaments} session={session} />
             {sections.map((section, index) => (
                 <React.Fragment key={section.id}>
                     <FeaturedSectionBlock

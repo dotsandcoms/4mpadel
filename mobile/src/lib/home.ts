@@ -1,3 +1,4 @@
+import { eventPromotionCutoff, eventPromotionFilter, isEventPromotionCurrent } from './event-publication';
 import { withSapaMainRanking } from './sapa-main-ranking';
 import { fetchHomeRankingChange } from '@/lib/rankings';
 import { joinedOne } from './query-result';
@@ -16,6 +17,7 @@ const CALENDAR_FIELDS =
   'id, event_name, start_date, end_date, city, venue, sapa_status, slug, registered_players, featured_event, is_spotlight, is_manual, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
 
 const RECENT_RESULT_FIELDS = `${CALENDAR_FIELDS}, rankedin_id, is_visible, is_league, event_status, cancelled_at, registration_access, sanction_status`;
+const SPOTLIGHT_FIELDS = `${CALENDAR_FIELDS},tournament_tag,tournament_divisions(age_category,is_active)` as const;
 
 const RANKEDIN_PROFILE =
   'https://api.rankedin.com/v1/player/playerprofileinfoasync';
@@ -47,6 +49,8 @@ export type CalendarEvent = {
   sanction_status?: string | null;
   organiser_name: string | null;
   organiser_badge_text: string | null;
+  tournament_tag?: string | null;
+  tournament_divisions?: { age_category: string | null; is_active: boolean | null }[] | null;
   points: number | string | null;
   entry_fee?: number | string | null;
   category_fees?: Record<string, unknown> | null;
@@ -494,9 +498,9 @@ export async function fetchHappeningNow(strict = false): Promise<CalendarEvent[]
 }
 
 /** Show up to five featured events, with spotlight events first. */
-export function selectSpotlightEvents(featured: CalendarEvent[]): CalendarEvent[] {
+export function selectSpotlightEvents(featured: CalendarEvent[], cutoff = eventPromotionCutoff()): CalendarEvent[] {
   const byDate = (a: CalendarEvent, b: CalendarEvent) => (a.start_date || '').localeCompare(b.start_date || '');
-  const curated = featured.filter(event => event.featured_event || event.is_spotlight)
+  const curated = featured.filter(event => (event.featured_event || event.is_spotlight) && isEventPromotionCurrent(event, cutoff))
     .sort((a, b) => Number(!!b.is_spotlight) - Number(!!a.is_spotlight) || byDate(a, b));
   const unique = new Map<number, CalendarEvent>();
   for (const event of curated) {
@@ -505,22 +509,34 @@ export function selectSpotlightEvents(featured: CalendarEvent[]): CalendarEvent[
   return [...unique.values()].slice(0, 5);
 }
 
+export function eventCardTags(event: Pick<CalendarEvent, 'tournament_tag' | 'tournament_divisions' | 'sapa_status'>) {
+  const ages = event.tournament_divisions?.filter(division => division.is_active !== false)
+    .map(division => division.age_category?.trim())
+    .filter((category): category is string => !!category && !/^(none|open)$/i.test(category)) ?? [];
+  const series = event.tournament_tag?.trim();
+  const tags = [...ages];
+  if (series && !/^(none|internal)$/i.test(series) && !(series.toLowerCase() === 'sapa' && event.sapa_status)) {
+    tags.push(series);
+  }
+  return [...new Map(tags.map(tag => [tag.toLowerCase(), tag])).values()];
+}
+
 export async function fetchFeatured(strict = false): Promise<CalendarEvent[]> {
   try {
-    const today = isoDate(new Date());
+    const cutoff = eventPromotionCutoff();
     const { data, error } = await supabase
       .from('calendar')
-      .select(CALENDAR_FIELDS)
+      .select(SPOTLIGHT_FIELDS)
       .or('featured_event.eq.true,is_spotlight.eq.true')
       .or('sanction_status.eq.approved,sanction_status.is.null')
-      .or(`start_date.gte.${today},end_date.gte.${today}`)
+      .or(eventPromotionFilter(cutoff))
       .neq('is_visible', false)
       .order('is_spotlight', { ascending: false, nullsFirst: false })
       .order('start_date', { ascending: true })
       .limit(5);
     if (error && strict) throw error;
     if (error || !data) return [];
-    const rows = selectSpotlightEvents(data as CalendarEvent[]);
+    const rows = selectSpotlightEvents(data as CalendarEvent[], cutoff);
     return await enrichManualCounts(rows);
   } catch (error) {
     if (strict) throw error;

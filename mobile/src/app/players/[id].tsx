@@ -1,3 +1,4 @@
+import { PlayerTeamLogo } from '@/components/players/player-team-logo';
 import { PlayerMessageButton } from '@/components/messaging/entry-buttons';
 import { trackEvent } from '@/lib/analytics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -6,7 +7,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fetchPublicPlayer, publicRank, playerPoints, pointsGain, instagramUrl, sapaMainRanking, type PublicPlayer, type PublicRanking } from '@/lib/players';
+import { fetchPublicPlayer, playerTeamNames, publicRank, playerPoints, pointsGain, instagramUrl, sapaMainRanking, type PublicPlayer, type PublicRanking } from '@/lib/players';
 import { fetchPlayerRankingSnapshot, trophySeason } from '@/lib/player-results';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
 import { fetchPublicPlayerMatchLists, matchKey, type MatchLists, type PlayerMatch } from '@/lib/matches';
@@ -101,6 +102,7 @@ export default function PlayerProfile() {
   }, [savedSapaRanking, player?.rankedin_id, refreshKey]);
   const sapaRanking = liveRanking || savedSapaRanking;
   const displayedPlayer = useMemo(() => player && liveRanking ? { ...player, rankings: player.rankings.map(row => row === savedSapaRanking ? liveRanking : row) } : player, [player, liveRanking, savedSapaRanking]);
+  const team = player?.player_team;
   const currentFipRank = fipLive?.rank || officialFip?.rank || fipLink?.fip_rank || null;
   const share = async () => { if (!player) return; try { setShareError(''); const result = await Share.share({ title: player.name, message: `${player.name} on 4M Padel\n${siteUrl(`/players?id=${player.id}`)}` }); if (result.action === Share.sharedAction) void trackEvent('share', { content_type: 'local_player', method: 'native' }); } catch { setShareError('Could not open sharing. Please try again.'); } };
   return <View style={{ flex: 1, backgroundColor: b.page }}>
@@ -120,6 +122,10 @@ export default function PlayerProfile() {
               {!!player.category && <Text style={{ color: b.accent, fontSize: 12, lineHeight: 16, fontWeight: '500' }}>{player.category}</Text>}
               <PlayerFollowerCount compact playerId={player.id} playerName={player.name} refreshKey={followerRefresh} onPress={() => router.push({ pathname: '/followers', params: { playerId: player.id, playerName: player.name } })} />
             </View>
+            {team && <Pressable accessibilityRole="link" accessibilityLabel={`View Team ${playerTeamNames[team]} players`}
+              onPress={() => router.push({ pathname: '/player-teams/[team]', params: { team } })} style={{ alignSelf: 'flex-start' }}>
+              <PlayerTeamLogo team={team} />
+            </Pressable>}
           </View>
           <Text style={{ color: b.muted, fontSize: 12, lineHeight: 18 }}>{[localPlayerCountryFlag(player.nationality), player.home_club].filter(Boolean).join(' · ') || '4M Padel player'}</Text>
           <PlayerTrophyShelf key={player.id} playerName={player.name} season={trophySeason(new Date(refreshKey))} trophies={trophies} />
@@ -146,7 +152,7 @@ export default function PlayerProfile() {
           {!!fipLink.fip_profile_url && <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(fipLink.fip_profile_url!).catch(() => setShareError('Could not open FIP profile. Please try again.'))} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: '#2449D8', fontWeight: '700' }}>View official FIP profile ↗</Text></Pressable>}
           <Text style={{ color: '#425A93', fontSize: 12 }}>{fipLink.status === 'verified' ? 'The FIP record and player name were checked automatically. Account ownership was not checked.' : 'This FIP link has not yet passed the automatic source check.'}</Text>
         </View>}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>{['Overview', 'Form', 'Rankings', 'Results', 'Matches', 'Gallery'].map(label => <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: tab === label }} onPress={() => setTab(label)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 13, borderRadius: 22, backgroundColor: tab === label ? b.premium : b.elevated, borderWidth: 1, borderColor: b.edge }}><Text style={{ color: tab === label ? '#FFFFFF' : b.muted, fontSize: 13, fontWeight: '600' }}>{label}</Text></Pressable>)}</ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>{['Overview', 'Gallery', 'Form', 'Rankings', 'Results', 'Matches'].map(label => <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: tab === label }} onPress={() => setTab(label)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 13, borderRadius: 22, backgroundColor: tab === label ? b.premium : b.elevated, borderWidth: 1, borderColor: b.edge }}><Text style={{ color: tab === label ? '#FFFFFF' : b.muted, fontSize: 13, fontWeight: '600' }}>{label}</Text></Pressable>)}</ScrollView>
         {tab === 'Overview' && <PlayerOverview player={player} />}
         {tab === 'Form' && <PlayerForm player={player} />}
         {tab === 'Results' && displayedPlayer && <PlayerTournamentResults key={player.id} player={displayedPlayer} trophies={trophies} />}

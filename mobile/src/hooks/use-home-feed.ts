@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { eventPromotionCutoff, subscribeToEventPromotionCutoff } from '@/lib/event-publication';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { supabase } from '@/lib/supabase';
 import { fetchProfileDetails } from '@/lib/profile-details';
 import { homeFeedCache } from '@/lib/home-feed-cache';
@@ -97,7 +98,8 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
       : fetchPlayerMatches(profile.data?.rankedin_id, { includeHistory: false, requireUpcoming: true }),
     useSavedFixtures ? signedIn && !!fixturePlayerId : !!profile.data?.rankedin_id);
   const local = source === '4m';
-  const spotlight = useHomeResource(owner, active, 'spotlight', 90000, () => fetchFeatured(true), local);
+  const promotionCutoff = useSyncExternalStore(subscribeToEventPromotionCutoff, eventPromotionCutoff);
+  const spotlight = useHomeResource(owner, active, `spotlight:${promotionCutoff}`, 90000, () => fetchFeatured(true), local);
   const happening = useHomeResource(owner, active, 'happening', 60000, () => fetchHappeningNow(true), local);
   const results = useHomeResource(owner, active, 'results:all-divisions', 180000, () => fetchRecentResults(true), local);
   const media = useHomeResource(owner, active, 'media', 300000, () => fetchMediaAlbums(undefined, 6), local);
