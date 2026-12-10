@@ -7,6 +7,7 @@ import { tournamentDivisionColors as divisionColorMap } from './utils/tournament
 import { americanoStandings } from './utils/americano';
 import { canOpenGroupQualification, generateElimination, needsReviewedGroupQualification } from './utils/tournament/draws';
 import HostGroupQualification from './HostGroupQualification';
+import { GroupTieReview } from './GroupTieReview.jsx';
 import HostRotationResults from './HostRotationResults';
 import TournamentPublishedPoints from './TournamentPublishedPoints.jsx';
 import TournamentRankingHandoff from './TournamentRankingHandoff.jsx';
@@ -183,16 +184,19 @@ export default function Results({ data, client, act, busy, saving, error, rankin
             {workflow.rows.filter(row => includesDivision(row.division.id)).map(row => {
                 const { division, main, games, resolved, complete, published, finalised, rotationNeedsCompletion } = row;
                 const finishRotation = host && rotationNeedsCompletion;
+                const tiedStandings = main?.format === 'group_only'
+                    && data.standings.some(standing => standing.draw_id === main.id && standing.requires_manual_resolution);
                 const canAward = rankingAccess && published && finalised && main && canReviewNativeRanking(main);
                 const corrected = !finalised && data.finalisations?.some(item => item.division_id === division.id && item.valid === false);
                 return <div className="tm-list-item" key={division.id}>
                     <div><strong>{division.name}</strong><p className="muted">{published ? `${resolved} / ${games.length} matches resolved` : 'Publish this division’s draws before finalising.'}</p>
+                        {published && tiedStandings && <p className="muted">Resolve group ties before finalising this division.</p>}
                         {published && finishRotation && <p className="muted">Complete the rotation before finalising this division.</p>}
                         {corrected && <p className="muted">Results changed after finalisation. Review the division again before awarding points.</p>}</div>
                     <div className="tm-actions">
                         {published && rotationButton(main)}
                         {finalised ? <span className="tm-status done">Finalised</span> : published
-                            ? <button type="button" className="tm-button" disabled={busy || !complete || finishRotation}
+                            ? <button type="button" className="tm-button" disabled={busy || !complete || finishRotation || tiedStandings}
                                 onClick={event => setFinalisation({ division, resolved, snapshot: data, trigger: event.currentTarget })}>
                                 <Trophy size={13} />Finalise division</button>
                             : data.capabilities.includes('draws') && <button type="button" className="tm-button quiet" disabled={busy} aria-label={'Open draws for ' + division.name}
@@ -237,6 +241,8 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 const standings = rotation ? (rotation.variant === 'team' ? teamAmericanoStandings(rotation) : americanoStandings(rotation)) : data.standings.filter(s => s.draw_id === draw.id);
                 return standings.length > 0 && <section key={draw.id} className="tm-panel"><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3><div className="tm-table-wrap"><table><thead><tr><th>Position</th><th>Player / team</th><th>Played</th><th>Points</th></tr></thead><tbody>{standings.map(s => <tr key={s.id || s.entry_id}><td>{s.position}{s.requires_manual_resolution ? ' · Review tie' : ''}</td><td>{s.name || data.entries.find(e => e.id === s.entry_id)?.team_name}</td><td>{s.played}</td><td>{s.points ?? s.standings_points}</td></tr>)}</tbody></table></div></section>;
             })}
+            {canFinalise && divisionDraws.map(draw => <GroupTieReview key={draw.id} {...{ data, draw, client, act, busy }}
+                divisionName={data.divisions.find(division => division.id === draw.division_id)?.name} />)}
             {divisionDraws.filter(draw => canOpenGroupQualification(data, draw, host)).map(draw => {
                 const divisionName = data.divisions.find(division => division.id === draw.division_id)?.name;
                 if (host || needsReviewedGroupQualification(draw) || data.groupPlacementReservations?.[draw.id]?.token) {

@@ -543,7 +543,41 @@ async function reviewedFixedPairScore(data, draw, match, score, liveOnly) {
     return receipt;
 }
 
+function groupTieScope(data, draw) {
+    const organisationId = hostEvent?.organisationId ?? null;
+    if (!userId || !data?.event?.id || !data.draws.some(row => row.id === draw.id)
+        || String(draw.event_id) !== String(data.event.id)) return null;
+    if (hostEvent) {
+        if (!organisationId || data.organisationId !== organisationId || scopeId !== `org:${organisationId}`
+            || String(hostEvent.id) !== String(data.event.id) || data.hostDrawPreparation !== true) return null;
+    } else if (scopeId !== 'all' || !data.capabilities.includes('corrections')) return null;
+    return { p_event: data.event.id, p_draw: draw.id, p_organisation: organisationId };
+}
+
 return {
+    reviewGroupTies: async (data, draw) => {
+        const scope = groupTieScope(data, draw);
+        if (!scope) throw new Error('Tournament owner or corrections access is required.');
+        await verifyFinishActor();
+        const { data: review, error } = await supabase.rpc('tm_review_group_ties', scope);
+        if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+        if (error) throw new Error(missingRpc(error) ? 'Group tie review is unavailable on this connection.' : error.message);
+        if (!Array.isArray(review?.groups)) throw new Error('Could not check the current group ties.');
+        return review.groups;
+    },
+    resolveGroupTie: async (data, draw, choice, reason) => {
+        const scope = groupTieScope(data, draw);
+        if (!scope) throw new Error('Tournament owner or corrections access is required.');
+        await verifyFinishActor();
+        const { data: receipt, error } = await supabase.rpc('tm_resolve_group_tie', {
+            ...scope, p_group: choice.groupId, p_token: choice.token, p_order: choice.order, p_reason: reason,
+        });
+        if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+        if (error) throw new Error(error.message);
+        if (receipt?.groupId !== choice.groupId || JSON.stringify(receipt.entryIds) !== JSON.stringify(choice.order)) {
+            throw new Error('Could not verify the saved group order.');
+        }
+    },
     ...(hostEvent && { scoringStaff: createHostScoringAccess(supabase, { hostEvent, scopeId, verifyActor, isCurrent }) }),
     ...(sessionId && { discoverTournamentFinish: async data => {
         const review = await reviewTournamentFinish(data, true);

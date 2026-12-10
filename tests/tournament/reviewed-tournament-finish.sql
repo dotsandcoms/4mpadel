@@ -420,6 +420,7 @@ update private.security_release_state set integrity_enabled=true;
 \ir ../../supabase/migrations/20261130130840_pay_for_registered_partner.sql
 \ir composed-tournament-workflow.sql
 \ir composed-tournament-rankings.sql
+\ir reviewed-group-tie-resolution.sql
 do $$ begin
   assert (select public.tm_result_fingerprint(test_fixture.draw_object(202))=result_fingerprint
     and public.tm_source_fingerprint(940032)=source_fingerprint from historical_americano_baseline);
