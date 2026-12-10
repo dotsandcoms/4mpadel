@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { transform } from 'esbuild';
+import { emailStyles, escapeEmailHtml, renderEmail } from '../supabase/functions/_shared/email-layout.ts';
 import { hostDirectoryPartnerInviteScope, sendHostDirectoryPartnerInvite } from '../supabase/functions/send-email/host-directory-partner-invite.mjs';
 
 const source = (await readFile(new URL('../supabase/functions/send-email/index.ts', import.meta.url), 'utf8'))
@@ -68,12 +69,14 @@ function fixture({ project = live, deploymentId, isTest = false, free = false, m
     };
     // The callback is installed by the real index and only the factory/provider
     // are replaced. Other mail paths are deliberately unused in this fixture.
-    const run = new Function('exports', 'serve', 'createClient', 'Deno', 'hostDirectoryPartnerInviteScope', 'sendHostDirectoryPartnerInvite', edge);
+    const run = new Function('exports', 'serve', 'createClient', 'Deno', 'hostDirectoryPartnerInviteScope',
+        'sendHostDirectoryPartnerInvite', 'emailStyles', 'escapeEmailHtml', 'renderEmail', edge);
     run({}, callback => { handler = callback; }, (_url, key) => {
         assert.ok(['fixture-user', 'fixture-worker'].includes(key));
         return key === 'fixture-worker' ? service : { auth };
     }, { env: { get(key) { envReads.push(key); return env[key]; } } },
-    hostDirectoryPartnerInviteScope, args => sendHostDirectoryPartnerInvite({ ...args, send }));
+    hostDirectoryPartnerInviteScope, args => sendHostDirectoryPartnerInvite({ ...args, send }),
+    emailStyles, escapeEmailHtml, renderEmail);
     return {
         sends, rpcCalls, envReads,
         async invoke(body = input, authorization = jwt()) {
@@ -95,6 +98,7 @@ test('the actual Edge route sends once to the saved directory recipient with the
     assert.equal(send.key, `organiser-partner-invite/${noticeId}`);
     assert.deepEqual(send.body.to, ['directory-recipient@example.invalid']);
     assert.match(send.body.html, /&lt;Recipient&gt;.*Existing &amp; Partner/);
+    assert.match(send.body.html, /class="email-title".*Your partner invitation<\/h1>/);
     assert.match(send.body.html, new RegExp(`https://4mpadel\\.co\\.za/calendar/${eventId}\\?pay_token=${paymentToken}`));
     assert.doesNotMatch(JSON.stringify(response), /directory-recipient|pay_token|resend-accepted/);
 });
