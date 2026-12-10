@@ -129,12 +129,20 @@ export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], 
     const e = byEntry.get(id);
     return team(e ? { Seed: e.seed_number, FirstPlayer: { Name: e.player_one_name || e.team_name, profileId: e.player_one_id }, SecondPlayer: { Name: e.player_two_name, profileId: e.player_two_id } } : null, directory);
   };
-  const normalized = (m: Row): DrawMatch => ({ id: m.id, round: m.round_number, order: m.bracket_position,
-    one: entryTeam(m.entry_one_id), two: entryTeam(m.entry_two_id), start: m.scheduled_start, court: m.court_name,
-    completed: ['completed', 'walkover', 'retired', 'bye'].includes(m.status), status: ({ completed: 'Final score', walkover: 'Walkover', retired: 'Retired', bye: 'Bye', in_progress: 'Live', cancelled: 'Cancelled' } as Record<string, string>)[m.status] || 'Upcoming match',
-    scores: sets.filter(s => s.match_id === m.id).sort((a, b) => a.set_number - b.set_number).map(s => [s.entry_one_games, s.entry_two_games]), summary: false,
-    winner: m.winner_entry_id && m.winner_entry_id === m.entry_one_id ? 1 : m.winner_entry_id && m.winner_entry_id === m.entry_two_id ? 2 : null,
-  });
+  const normalized = (m: Row): DrawMatch => {
+    const setScores = sets.filter(s => s.match_id === m.id).sort((a, b) => a.set_number - b.set_number)
+      .map(s => [s.entry_one_games, s.entry_two_games]);
+    const setTotals = m.result_summary;
+    const summary = !setScores.length && ['completed', 'retired'].includes(m.status)
+      && Array.isArray(setTotals) && setTotals.length === 2
+      && setTotals.every(value => typeof value === 'number' && Number.isInteger(value) && value >= 0);
+    return { id: m.id, round: m.round_number, order: m.bracket_position,
+      one: entryTeam(m.entry_one_id), two: entryTeam(m.entry_two_id), start: m.scheduled_start, court: m.court_name,
+      completed: ['completed', 'walkover', 'retired', 'bye'].includes(m.status), status: ({ completed: 'Final score', walkover: 'Walkover', retired: 'Retired', bye: 'Bye', in_progress: 'Live', cancelled: 'Cancelled' } as Record<string, string>)[m.status] || 'Upcoming match',
+      scores: summary ? [setTotals] : setScores, summary,
+      winner: m.winner_entry_id && m.winner_entry_id === m.entry_one_id ? 1 : m.winner_entry_id && m.winner_entry_id === m.entry_two_id ? 2 : null,
+    };
+  };
   const sections: DrawSection[] = [];
   for (const g of groups) {
     const groupMatches = matches.filter(m => m.group_id === g.id).map(normalized);
