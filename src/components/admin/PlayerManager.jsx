@@ -50,7 +50,7 @@ const StatCard = ({ title, value, subtext, icon: Icon, color = 'padel-green', de
     );
 };
 
-const PlayerManager = ({ canManageLicenses = false }) => {
+const PlayerManager = ({ canManageLicenses = false, canAssignPlayerTeams = false }) => {
     const [players, setPlayers] = useState([]);
     const { clubs, loading: loadingClubs } = useClubs();
     const [loading, setLoading] = useState(true);
@@ -456,7 +456,7 @@ const PlayerManager = ({ canManageLicenses = false }) => {
                 setProfileDetails(details); privateSaved = true;
             }
             const payload = adminPlayerPayload(formData, clubs);
-            if ((formData.player_team || '') !== (currentPlayer?.player_team || '')) {
+            if (canAssignPlayerTeams && (formData.player_team || '') !== (currentPlayer?.player_team || '')) {
                 payload.player_team = formData.player_team || null;
             }
             const { error } = currentPlayer
@@ -1192,10 +1192,10 @@ const PlayerManager = ({ canManageLicenses = false }) => {
                                         </select>
                                     </div>
                                     <div>
-                                        <label htmlFor="admin-player-racket-brand" className="block text-gray-400 text-sm mb-1">Racket Brand</label>
-                                        <div>
                                         <label htmlFor="admin-player-team" className="block text-sm text-gray-400 mb-1">Player team</label>
                                         <select id="admin-player-team" name="player_team" value={formData.player_team || ''}
+                                            disabled={!canAssignPlayerTeams}
+                                            aria-describedby={canAssignPlayerTeams ? undefined : 'admin-player-team-permission'}
                                             onChange={e => setFormData({ ...formData, player_team: e.target.value })}
                                             className="w-full bg-black/50 border border-white/20 rounded-lg px-4 py-2 text-white focus:border-padel-green outline-none">
                                             <option value="">No team</option>
@@ -1203,8 +1203,11 @@ const PlayerManager = ({ canManageLicenses = false }) => {
                                             <option value="varlion">Varlion</option>
                                             <option value="babolat">Babolat</option>
                                         </select>
+                                        {!canAssignPlayerTeams && <p id="admin-player-team-permission" className="mt-1 text-xs text-gray-400">Only super admins can change the team.</p>}
                                     </div>
-                                    <div className="space-y-2">
+                                    <div>
+                                        <label htmlFor="admin-player-racket-brand" className="block text-gray-400 text-sm mb-1">Racket Brand</label>
+                                        <div className="space-y-2">
                                             <select id="admin-player-racket-brand" name="racket_brand"
                                                 value={['Adidas', 'Babolat', 'Bull Padel', 'Nox', 'Varlion', 'Oxdog', 'Wilson', 'Head', 'Siux'].includes(formData.racket_brand) ? formData.racket_brand : (formData.racket_brand ? 'Other' : '')} 
                                                 onChange={e => {
