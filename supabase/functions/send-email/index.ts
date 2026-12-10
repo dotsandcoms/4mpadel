@@ -1,4 +1,6 @@
+import { emailBadge, emailContentMarker, emailDetails, emailLink, emailStyles, escapeEmailHtml, renderEmail } from '../_shared/email-layout.ts';
 import { registrationEmailAllowed } from './registration-payment.ts';
+import { broadcastBatchSize, broadcastCapability, emailBroadcastAuthorized, reviewedBroadcastBatch } from './broadcast-authority.mjs';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -7,16 +9,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const SITE_URL = 'https://4mpadel.co.za';
-const EMAIL_LOGO_URL = `${SITE_URL}/images/4m-padel-event-management-logo.png`;
-const EMAIL_CLUBS_LOGO_URL = `${SITE_URL}/images/4m-padel-clubs-logo.png`;
 const fmtR = (n: number) => `R ${Number(n || 0).toLocaleString('en-ZA', { minimumFractionDigits: 0 })}`;
-const escapeEmailHtml = (value: unknown) => String(value ?? '')
-  .replace(/&/g, '&amp;')
-  .replace(/</g, '&lt;')
-  .replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;')
-  .replace(/'/g, '&#039;');
 
 const CLUB_EMAIL_TEMPLATES = new Set([
   'club_applied',
@@ -31,222 +24,66 @@ const CLUB_EMAIL_TEMPLATES = new Set([
   'club_claim_rejected',
 ]);
 
-// Unified Brand Wrapper for premium emails
-function wrapBrandTemplate(
-  contentHtml: string,
-  titleText: string,
-  actionUrl?: string,
-  actionLabel?: string,
-  options?: { logoUrl?: string; logoAlt?: string },
-) {
-  const logoUrl = options?.logoUrl || EMAIL_LOGO_URL;
-  const logoAlt = options?.logoAlt || '4M Padel Event Management';
-  const buttonHtml = actionUrl && actionLabel ? `
-    <div style="margin-top: 32px; margin-bottom: 20px; text-align: center;">
-      <a href="${actionUrl}" target="_blank" style="background-color: #9AE900; color: #000000; font-family: 'Outfit', 'Inter', Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 900; text-transform: uppercase; letter-spacing: 2.5px; text-decoration: none; padding: 18px 36px; border-radius: 14px; display: inline-block; box-shadow: 0 8px 25px rgba(154,233,0,0.25); border: 1px solid #B4F53C; transition: all 0.3s ease;">
-        ${actionLabel}
-      </a>
-    </div>
-  ` : '';
+type EventCardDetails = {
+  division?: string;
+  partnerName?: string;
+  formerPartnerName?: string;
+  amount?: string;
+  amountDue?: string;
+  paid?: boolean;
+  pendingPayment?: boolean;
+  payUrl?: string;
+  statusOverride?: string;
+  comped?: boolean;
+};
 
-  return `
-    <!DOCTYPE html>
-    <html>
-      <head>
-        <meta charset="utf-8">
-        <title>${titleText}</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <link rel="preconnect" href="https://fonts.googleapis.com">
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-      </head>
-      <body style="margin: 0; padding: 0; background-color: #0B0F19; font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #E2E8F0; -webkit-font-smoothing: antialiased;">
-        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #0B0F19; padding: 40px 10px;">
-          <tr>
-            <td align="center">
-              <table width="600" border="0" cellspacing="0" cellpadding="0" style="background-color: #111827; border: 1px solid rgba(154,233,0,0.12); border-top: 5px solid #9AE900; border-radius: 24px; overflow: hidden; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.75);">
-                <!-- Header Banner -->
-                <tr>
-                  <td style="background: linear-gradient(135deg, #111827, #0B0F19); padding: 32px 40px; text-align: center; border-bottom: 1px solid rgba(255,255,255,0.03);">
-                    <a href="${SITE_URL}" target="_blank" style="text-decoration: none; display: inline-block;">
-                      <img src="${logoUrl}" alt="${logoAlt}" width="280" style="max-width: 280px; width: 100%; height: auto; display: block; margin: 0 auto; border: 0;" />
-                    </a>
-                  </td>
-                </tr>
-                <!-- Content Body -->
-                <tr>
-                  <td style="padding: 40px; font-family: 'Outfit', 'Inter', Helvetica, Arial, sans-serif;">
-                    ${contentHtml}
-                    ${buttonHtml}
-                  </td>
-                </tr>
-                <!-- Footer -->
-                <tr>
-                  <td style="background-color: #0B0F19; padding: 30px 40px; text-align: center; border-top: 1px solid rgba(255,255,255,0.03); font-family: 'Outfit', 'Inter', sans-serif;">
-                    <p style="font-size: 11px; color: #64748B; margin: 0; line-height: 1.6; letter-spacing: 0.5px;">
-                      This email was sent by 4M Padel on behalf of SAPA (South African Padel Association).
-                    </p>
-                    <p style="font-size: 11px; color: #475569; margin-top: 8px; margin-bottom: 0; font-weight: 500;">
-                      &copy; ${new Date().getFullYear()} 4M Padel SA. All rights reserved.
-                    </p>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-        </table>
-      </body>
-    </html>
-  `;
-}
-
-// Generate a premium event information panel/card
-function generateEventCardHtml(
-  eventInfo: any,
-  vars: {
-    division?: string;
-    partnerName?: string;
-    formerPartnerName?: string;
-    amount?: string;
-    amountDue?: string;
-    paid?: boolean;
-    payUrl?: string;
-    statusOverride?: string;
-    comped?: boolean;
+function generateEventCardHtml(eventInfo: any, vars: EventCardDetails) {
+  const venue = [eventInfo.venue, eventInfo.city].filter(Boolean).join(', ');
+  const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(eventInfo.address + ' ' + (eventInfo.venue || ''))}`;
+  const rows: Array<[string, string]> = [];
+  if (eventInfo.event_dates) {
+    const starts = eventInfo.start_time ? `<br>Starts at ${escapeEmailHtml(eventInfo.start_time)}` : '';
+    rows.push(['Event dates', escapeEmailHtml(eventInfo.event_dates) + starts]);
   }
-) {
-  if (!eventInfo) return '';
+  if (venue) {
+    rows.push(['Venue', escapeEmailHtml(venue) + (eventInfo.address ? `<br>${emailLink(mapUrl, 'View location map')}` : '')]);
+  }
+  if (vars.division) rows.push(['Division', escapeEmailHtml(vars.division)]);
+  if (vars.formerPartnerName) {
+    rows.push(['Former partner (withdrawn)', escapeEmailHtml(vars.formerPartnerName)]);
+  } else if (vars.partnerName) {
+    rows.push(['Partner', escapeEmailHtml(vars.partnerName)]);
+  }
 
-  const venueString = [eventInfo.venue, eventInfo.city].filter(Boolean).join(', ');
-  const mapLink = eventInfo.address 
-    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(eventInfo.address + ' ' + (eventInfo.venue || ''))}`
-    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(venueString)}`;
-
-  // Determine payment status badge.
-  // "Payment Pending" must only appear when there is genuinely something to pay —
-  // an outstanding Amount Due, or a pay link. If nothing is owed (e.g. a fee-neutral
-  // division change, or a confirmed/paid entry), the card shows Paid instead of
-  // falsely warning about a pending payment.
-  let statusBadge = '';
   const isWithdrawn = vars.statusOverride?.toLowerCase() === 'withdrawn';
-  const amountDueRaw = String(vars.amountDue || '').replace(/\s/g, '').toUpperCase();
-  const hasOutstanding = !!amountDueRaw && amountDueRaw !== 'R0.00' && amountDueRaw !== 'R0';
-  const isPending = !isWithdrawn && vars.paid !== true && (hasOutstanding || Boolean(vars.payUrl));
-  const isPaid = !isWithdrawn && !isPending;
-  
+  const amountDue = String(vars.amountDue || '').replace(/\s/g, '').toUpperCase();
+  const hasOutstanding = Boolean(amountDue) && amountDue !== 'R0.00' && amountDue !== 'R0';
+  const isPending = vars.paid !== true && (hasOutstanding || Boolean(vars.payUrl) || vars.pendingPayment === true);
   if (isWithdrawn) {
-    statusBadge = `<span style="background-color: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); color: #FCA5A5; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; padding: 4px 12px; border-radius: 20px; display: inline-block;">Withdrawn</span>`;
+    rows.push(['Registration status', emailBadge('Withdrawn', 'danger')]);
+  } else if (isPending) {
+    const pending = emailBadge('Payment Pending', 'warning');
+    rows.push(hasOutstanding
+      ? ['Amount due', `${escapeEmailHtml(vars.amountDue)}<br>${pending}`]
+      : ['Payment status', pending]);
   } else if (vars.comped) {
-    statusBadge = `<span style="color: #A78BFA; font-weight: 800;">Complimentary Entry ✅</span>`;
-  } else if (isPaid) {
-    statusBadge = `<span style="background-color: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.25); color: #34D399; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; padding: 4px 12px; border-radius: 20px; display: inline-block;">Paid ✅</span>`;
-  } else {
-    statusBadge = `<span style="background-color: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.25); color: #FBBF24; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; padding: 4px 12px; border-radius: 20px; display: inline-block;">Payment Pending ⚠️</span>`;
+    rows.push(['Amount due', `R 0.00<br>${emailBadge('Complimentary Entry', 'complimentary')}`]);
+  } else if (vars.paid === true || vars.amount || vars.amountDue) {
+    rows.push(['Amount paid', `${escapeEmailHtml(vars.amount || 'R 0.00')}<br>${emailBadge('Paid', 'positive')}`]);
   }
 
-  const costLabel = vars.comped ? 'Amount Due:' : isPaid ? 'Amount Paid:' : 'Amount Due:';
-  const costValue = isPaid ? (vars.amount || 'R 0.00') : (vars.amountDue || vars.amount || 'R 0.00');
-
-  return `
-    <div style="background: linear-gradient(135deg, #1F2937, #111827); border: 1px solid rgba(154, 233, 0, 0.15); border-radius: 20px; padding: 28px; margin-top: 24px; margin-bottom: 28px; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3);">
-      <h3 style="font-family: 'Outfit', sans-serif; font-size: 18px; font-weight: 700; color: #FFFFFF; margin-top: 0; margin-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 12px; display: inline-block;">
-        <span style="color: #9AE900; margin-right: 8px;">🏆</span> ${eventInfo.event_name}
-      </h3>
-      
-      <table width="100%" border="0" cellspacing="0" cellpadding="0" style="font-family: 'Outfit', sans-serif; font-size: 13.5px; color: #94A3B8; border-collapse: collapse;">
-        <!-- Dates -->
-        ${eventInfo.event_dates ? `
-        <tr>
-          <td width="30" valign="top" style="padding: 10px 0; font-size: 18px;">📅</td>
-          <td valign="top" style="padding: 10px 0; color: #CBD5E1;">
-            <strong style="color: #FFFFFF;">Event Dates:</strong><br/>
-            <span style="font-size: 13px; color: #94A3B8;">${eventInfo.event_dates} ${eventInfo.start_time ? `| Starts at ${eventInfo.start_time}` : ''}</span>
-          </td>
-        </tr>
-        ` : ''}
-        
-        <!-- Venue -->
-        ${venueString ? `
-        <tr>
-          <td width="30" valign="top" style="padding: 10px 0; font-size: 18px;">📍</td>
-          <td valign="top" style="padding: 10px 0; color: #CBD5E1;">
-            <strong style="color: #FFFFFF;">Venue:</strong><br/>
-            <span style="font-size: 13px; color: #94A3B8;">${venueString}</span><br/>
-            ${eventInfo.address ? `<a href="${mapLink}" target="_blank" style="color: #9AE900; text-decoration: none; font-size: 12px; font-weight: 700; display: inline-block; margin-top: 4px;">🗺️ View Location Map</a>` : ''}
-          </td>
-        </tr>
-        ` : ''}
-        
-        <!-- Division -->
-        ${vars.division ? `
-        <tr>
-          <td width="30" valign="top" style="padding: 10px 0; font-size: 18px;">🎾</td>
-          <td valign="top" style="padding: 10px 0; color: #CBD5E1;">
-            <strong style="color: #FFFFFF;">Division:</strong><br/>
-            <span style="font-size: 13px; color: #94A3B8;">${vars.division}</span>
-          </td>
-        </tr>
-        ` : ''}
-        
-        <!-- Partner / former partner -->
-        ${vars.formerPartnerName ? `
-        <tr>
-          <td width="30" valign="top" style="padding: 10px 0; font-size: 18px;">👥</td>
-          <td valign="top" style="padding: 10px 0; color: #CBD5E1;">
-            <strong style="color: #FFFFFF;">Former partner (withdrawn):</strong><br/>
-            <span style="font-size: 13px; color: #94A3B8;">${vars.formerPartnerName}</span>
-          </td>
-        </tr>
-        ` : vars.partnerName ? `
-        <tr>
-          <td width="30" valign="top" style="padding: 10px 0; font-size: 18px;">👥</td>
-          <td valign="top" style="padding: 10px 0; color: #CBD5E1;">
-            <strong style="color: #FFFFFF;">Partner:</strong><br/>
-            <span style="font-size: 13px; color: #94A3B8;">${vars.partnerName}</span>
-          </td>
-        </tr>
-        ` : ''}
-        
-        <!-- Status / Cost -->
-        ${!isWithdrawn ? `
-        <tr>
-          <td width="30" valign="top" style="padding: 10px 0; font-size: 18px;">💵</td>
-          <td valign="top" style="padding: 10px 0; color: #CBD5E1;">
-            <strong style="color: #FFFFFF;">${costLabel}</strong><br/>
-            <span style="color: ${isPaid ? '#9AE900' : '#F59E0B'}; font-weight: 800; font-size: 15px;">${costValue}</span>
-            <div style="margin-top: 6px;">${statusBadge}</div>
-          </td>
-        </tr>
-        ` : `
-        <tr>
-          <td width="30" valign="top" style="padding: 10px 0; font-size: 18px;">💵</td>
-          <td valign="top" style="padding: 10px 0; color: #CBD5E1;">
-            <strong style="color: #FFFFFF;">Registration status:</strong><br/>
-            <div style="margin-top: 6px;">${statusBadge}</div>
-          </td>
-        </tr>
-        `}
-
-        <!-- Organizer -->
-        ${eventInfo.organiser_name ? `
-        <tr>
-          <td width="30" valign="top" style="padding: 12px 0 0 0; font-size: 18px; border-top: 1px solid rgba(255,255,255,0.05);">📞</td>
-          <td valign="top" style="padding: 12px 0 0 0; color: #CBD5E1; border-top: 1px solid rgba(255,255,255,0.05);">
-            <strong style="color: #FFFFFF;">Need help? Contact host:</strong><br/>
-            <span style="font-size: 12.5px; color: #94A3B8;">
-              ${eventInfo.organiser_name}
-              ${eventInfo.organiser_email ? `<br/>✉️ <a href="mailto:${eventInfo.organiser_email}" style="color: #9AE900; text-decoration: none;">${eventInfo.organiser_email}</a>` : ''}
-              ${eventInfo.organiser_phone ? `<br/>📞 ${eventInfo.organiser_phone}` : ''}
-            </span>
-          </td>
-        </tr>
-        ` : ''}
-      </table>
-    </div>
-  `;
+  if (eventInfo.organiser_name) {
+    const email = eventInfo.organiser_email;
+    const phone = eventInfo.organiser_phone;
+    rows.push(['Event host', [
+      escapeEmailHtml(eventInfo.organiser_name),
+      email ? emailLink(`mailto:${email}`, email) : '',
+      phone ? escapeEmailHtml(phone) : '',
+    ].filter(Boolean).join('<br>')]);
+  }
+  return rows.length ? emailDetails(eventInfo.event_name || 'Event details', rows) : '';
 }
 
-// Generate premium HTML layouts based on template parameters
 async function generateEmailBody(
   supabaseAdmin: any,
   template: string,
@@ -256,6 +93,7 @@ async function generateEmailBody(
   let contentHtml = '';
   let actionUrl = '';
   let actionLabel = '';
+  let section = CLUB_EMAIL_TEMPLATES.has(template) ? 'Clubs' : 'Events';
 
   // 1. Fetch calendar event details if eventId is provided to enrich variables
   let eventInfo: any = null;
@@ -290,20 +128,20 @@ async function generateEmailBody(
   const manualPaymentName = paymentMethod === 'eft' ? 'EFT' : 'the organiser’s external payment page';
   const externalPaymentUrl = String(vars.externalPaymentUrl || eventInfo?.external_payment_url || '');
   const eftDetailsHtml = paymentMethod === 'eft' ? `
-    <div style="background-color: rgba(245,158,11,0.08); border-left: 4px solid #F59E0B; border-radius: 12px; padding: 20px; margin: 20px 0;">
-      <h3 style="font-size: 12px; font-weight: 900; text-transform: uppercase; color: #FCD34D; margin: 0 0 12px; letter-spacing: 1px;">EFT payment details</h3>
-      <p style="font-size: 13.5px; line-height: 1.7; color: #E2E8F0; margin: 0;">
-        <strong style="color:#FFFFFF;">Bank:</strong> ${escapeEmailHtml(eventInfo?.payment_bank_name || 'Contact the organiser')}<br/>
-        <strong style="color:#FFFFFF;">Account:</strong> ${escapeEmailHtml(eventInfo?.payment_account_name || '—')}<br/>
-        <strong style="color:#FFFFFF;">Account number:</strong> ${escapeEmailHtml(eventInfo?.payment_account_number || '—')}<br/>
-        <strong style="color:#FFFFFF;">Branch code:</strong> ${escapeEmailHtml(eventInfo?.payment_branch_code || '—')}
-        ${eventInfo?.payment_reference_note ? `<br/><strong style="color:#FFFFFF;">Reference:</strong> ${escapeEmailHtml(eventInfo.payment_reference_note)}` : ''}
+    <div style="${emailStyles.notice}">
+      <h2 style="${emailStyles.subheading}">EFT payment details</h2>
+      <p style="font-size: 13.5px; line-height: 1.7; color: #171a17; margin: 0;">
+        <strong>Bank:</strong> ${escapeEmailHtml(eventInfo?.payment_bank_name || 'Contact the organiser')}<br/>
+        <strong>Account:</strong> ${escapeEmailHtml(eventInfo?.payment_account_name || '—')}<br/>
+        <strong>Account number:</strong> ${escapeEmailHtml(eventInfo?.payment_account_number || '—')}<br/>
+        <strong>Branch code:</strong> ${escapeEmailHtml(eventInfo?.payment_branch_code || '—')}
+        ${eventInfo?.payment_reference_note ? `<br/><strong>Reference:</strong> ${escapeEmailHtml(eventInfo.payment_reference_note)}` : ''}
       </p>
     </div>
   ` : '';
   const manualPaymentNoticeHtml = usesManualEntryPayment ? `
-    <div style="background-color: rgba(245,158,11,0.08); border-left: 4px solid #F59E0B; border-radius: 12px; padding: 20px; margin: 20px 0;">
-      <p style="font-size: 13.5px; line-height: 1.6; color: #FCD34D; margin: 0; font-weight: 600;">
+    <div style="${emailStyles.notice}">
+      <p style="font-size: 13.5px; line-height: 1.6; color: #765a00; margin: 0; font-weight: 600;">
         Your registration is recorded as <strong>payment pending</strong>. Complete payment via ${manualPaymentName}. The event organiser must verify it and mark your entry as paid in Event Manager before it is confirmed.
       </p>
     </div>
@@ -348,35 +186,40 @@ async function generateEmailBody(
     vars = { ...vars, comped: true, paid: true, amount: 'R 0.00', amountDue: 'R 0.00', payUrl: '', statusOverride: '' };
   }
 
-  const eventCardHtml = eventInfo ? generateEventCardHtml(eventInfo, vars) : '';
+  const cardVars = usesManualEntryPayment && !vars.paid && (
+    template === 'event_entry' || template === 'event_registration' || template === 'partner_invite'
+  ) ? { ...vars, pendingPayment: true } : vars;
+  const eventCardHtml = eventInfo ? generateEventCardHtml(eventInfo, cardVars) : '';
 
   switch (template) {
     case 'broadcast':
+      section = 'Announcements';
       subject = vars.subject || 'Important Update from 4M Padel';
       contentHtml = `
-        <h2 style="font-size: 22px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Important Announcement</h2>
-        <div style="font-size: 14.5px; line-height: 1.7; color: #E2E8F0; white-space: pre-wrap; font-family: 'Outfit', sans-serif;">${vars.message || ''}</div>
+        <h1 class="email-title" style="${emailStyles.title}">${escapeEmailHtml(subject)}</h1>
+        <div style="font-size:15px;line-height:1.6;white-space:pre-wrap;">${vars.message || ''}</div>
       `;
       if (vars.actionUrl) actionUrl = vars.actionUrl;
       if (vars.actionLabel) actionLabel = vars.actionLabel;
       break;
 
     case 'welcome':
+      section = 'Player profile';
       subject = 'Welcome to 4M Padel South Africa! 🎾';
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Welcome to the Court, ${vars.name || 'Player'}! 🏆</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px; font-family: 'Outfit', sans-serif;">
+        <h1 class="email-title" style="${emailStyles.title}">Welcome to the Court, ${escapeEmailHtml(vars.name || 'Player')}!</h1>
+        <p style="${emailStyles.body}">
           Your official SAPA-linked player profile is active and ready. With 4M Padel, you can easily discover sanctioned tournaments, register with partners, and track your rolling ranking points live.
         </p>
-        <div style="background-color: #1F2937; border-left: 4px solid #9AE900; border-radius: 12px; padding: 20px; margin-bottom: 24px;">
-          <h3 style="font-size: 13px; font-weight: 900; text-transform: uppercase; color: #9AE900; margin-top: 0; margin-bottom: 12px; letter-spacing: 1px;">⚡ Getting Started</h3>
-          <ul style="margin: 0; padding-left: 20px; font-size: 13.5px; color: #E2E8F0; line-height: 1.8;">
-            <li style="margin-bottom: 8px;"><strong style="color: #FFFFFF;">SAPA License:</strong> Verify your membership license in your profile to play in sanctioned events.</li>
-            <li style="margin-bottom: 8px;"><strong style="color: #FFFFFF;">Find Tournaments:</strong> Browse the active calendar to register for upcoming tiers.</li>
-            <li style="margin-bottom: 0;"><strong style="color: #FFFFFF;">Track Rankings:</strong> View your live rolling points as soon as matches are uploaded!</li>
+        <div style="${emailStyles.panel}">
+          <h2 style="${emailStyles.subheading}">Getting Started</h2>
+          <ul style="margin: 0; padding-left: 20px; font-size: 13.5px; color: #171a17; line-height: 1.8;">
+            <li style="margin-bottom: 8px;"><strong>SAPA License:</strong> Verify your membership license in your profile to play in sanctioned events.</li>
+            <li style="margin-bottom: 8px;"><strong>Find Tournaments:</strong> Browse the active calendar to register for upcoming tiers.</li>
+            <li style="margin-bottom: 0;"><strong>Track Rankings:</strong> View your live rolling points as soon as matches are uploaded!</li>
           </ul>
         </div>
-        <p style="font-size: 14px; line-height: 1.6; color: #64748B; margin-bottom: 0;">
+        <p style="font-size: 14px; line-height: 1.6; color: #626861; margin-bottom: 0;">
           To play in sanctioned tier events and earn official ranking points, make sure to verify your SAPA membership licence directly inside your profile.
         </p>
       `;
@@ -385,19 +228,20 @@ async function generateEmailBody(
       break;
 
     case 'event_entry':
+      section = 'Registrations';
       subject = usesManualEntryPayment
         ? `Registration received — payment pending: ${vars.eventName || 'Tournament'}`
         : `Registration Confirmed: ${vars.eventName || 'Tournament'}! 🏆`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">${usesManualEntryPayment ? 'Registration Received' : 'Your Spot is Reserved!'}</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, ${usesManualEntryPayment
-            ? `we recorded your registration for <strong style="color: #FFFFFF;">${vars.eventName || 'Tournament'}</strong>.`
-            : `your registration and payment for <strong style="color: #FFFFFF;">${vars.eventName || 'Tournament'}</strong> has been confirmed!`}
+        <h1 class="email-title" style="${emailStyles.title}">${usesManualEntryPayment ? 'Registration Received' : 'Your Spot is Reserved!'}</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, ${usesManualEntryPayment
+            ? `we recorded your registration for <strong>${escapeEmailHtml(vars.eventName || 'Tournament')}</strong>.`
+            : `your registration and payment for <strong>${escapeEmailHtml(vars.eventName || 'Tournament')}</strong> has been confirmed!`}
         </p>
         ${manualPaymentNoticeHtml}
         ${eventCardHtml}
-        <p style="font-size: 13.5px; line-height: 1.6; color: #64748B; margin-top: 24px; margin-bottom: 0;">
+        <p style="font-size: 13.5px; line-height: 1.6; color: #626861; margin-top: 24px; margin-bottom: 0;">
           Organisers will publish draws and schedules shortly. You will receive an immediate notification as soon as the bracket is live.
         </p>
       `;
@@ -406,71 +250,59 @@ async function generateEmailBody(
       break;
 
     case 'org_applied':
+      section = 'Organisations';
       subject = 'Organisation Application Received - 4M Padel 🏢';
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Application Under Review</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Thank you for applying to register <strong style="color: #FFFFFF;">${vars.orgName}</strong> as an approved tournament host on 4M Padel.
+        <h1 class="email-title" style="${emailStyles.title}">Application Under Review</h1>
+        <p style="${emailStyles.body}">
+          Thank you for applying to register <strong>${escapeEmailHtml(vars.orgName)}</strong> as an approved tournament host on 4M Padel.
         </p>
-        <div style="background: linear-gradient(135deg, #1F2937, #111827); border: 1px solid rgba(154, 233, 0, 0.15); border-radius: 16px; padding: 24px; margin-bottom: 24px; text-align: left;">
-          <div style="font-size: 10px; font-weight: 900; text-transform: uppercase; color: #F59E0B; letter-spacing: 1.5px; margin-bottom: 8px;">Status: Pending Review</div>
-          <p style="font-size: 13.5px; line-height: 1.6; color: #E2E8F0; margin: 0;">
+        <div style="${emailStyles.panel}">
+          <p style="margin:0 0 8px;">${emailBadge('Pending review', 'warning')}</p>
+          <p style="font-size: 13.5px; line-height: 1.6; color: #171a17; margin: 0;">
             Our administration panel is reviewing your application. This typically takes 24–48 hours.
           </p>
         </div>
         ${vars.createdLogin ? `
-        <p style="font-size: 13.5px; line-height: 1.6; color: #E2E8F0; margin-bottom: 16px;">
-          Your organisation login has been created for <strong style="color: #FFFFFF;">${vars.contactEmail}</strong>. Once approved, sign in with the email and password you set during registration to access your Organisation Dashboard.
+        <p style="font-size: 13.5px; line-height: 1.6; color: #171a17; margin-bottom: 16px;">
+          Your organisation login has been created for <strong>${escapeEmailHtml(vars.contactEmail)}</strong>. Once approved, sign in with the email and password you set during registration to access your Organisation Dashboard.
         </p>
         ` : ''}
-        <p style="font-size: 13.5px; line-height: 1.6; color: #64748B; margin-bottom: 0;">
+        <p style="font-size: 13.5px; line-height: 1.6; color: #626861; margin-bottom: 0;">
           You will receive another email as soon as your host account has been approved.
         </p>
       `;
       break;
 
     case 'admin_org_applied':
+      section = 'Admin · Organisations';
       subject = `⚠️ Action Required: New Organisation Pending Review!`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #F59E0B; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">New Organisation Application</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
+        <h1 class="email-title" style="${emailStyles.title}">New Organisation Application</h1>
+        <p style="${emailStyles.body}">
           A new host has applied to register an organisation. Review their credentials to approve or reject their portal access.
         </p>
-        <div style="background: linear-gradient(135deg, #1F2937, #111827); border: 1px solid rgba(255,255,255,0.05); padding: 24px; border-radius: 16px; margin-bottom: 24px;">
-          <h3 style="font-size: 12px; font-weight: 900; text-transform: uppercase; color: #9AE900; margin-top: 0; margin-bottom: 16px; letter-spacing: 1.5px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 8px;">Application Summary</h3>
-          <table width="100%" style="font-size: 13.5px; color: #E2E8F0; border-collapse: collapse;">
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Club Name:</td>
-              <td align="right" style="font-weight: bold; color: #FFFFFF;">${vars.orgName}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Applicant Name:</td>
-              <td align="right" style="font-weight: bold; color: #FFFFFF;">${vars.creatorName}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Contact Email:</td>
-              <td align="right" style="font-weight: bold; color: #9AE900;">${vars.contactEmail}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Contact Phone:</td>
-              <td align="right" style="font-weight: bold; color: #FFFFFF;">${vars.contactPhone || 'N/A'}</td>
-            </tr>
-          </table>
-        </div>
+        ${emailDetails('Application summary', [
+          ['Organisation', escapeEmailHtml(vars.orgName)],
+          ['Applicant', escapeEmailHtml(vars.creatorName)],
+          ['Contact email', escapeEmailHtml(vars.contactEmail)],
+          ['Contact phone', escapeEmailHtml(vars.contactPhone || 'N/A')],
+        ])}
       `;
       actionUrl = 'https://4mpadel.co.za/admin';
       actionLabel = 'Open Admin Panel';
       break;
 
     case 'org_approved':
+      section = 'Organisations';
       subject = 'Congratulations! Your Organisation is Approved! 🎉';
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Welcome to the Host Network!</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          We are thrilled to inform you that your application for <strong style="color: #FFFFFF;">${vars.orgName}</strong> has been <strong style="color: #9AE900;">APPROVED</strong> by the SAPA Federation!
+        <h1 class="email-title" style="${emailStyles.title}">Welcome to the Host Network!</h1>
+        <p style="${emailStyles.body}">
+          We are thrilled to inform you that your application for <strong>${escapeEmailHtml(vars.orgName)}</strong> has been <strong style="color: #27643f;">APPROVED</strong> by the SAPA Federation!
         </p>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #E2E8F0; margin-bottom: 24px;">
-          Your <strong style="color: #FFFFFF;">Organisation Dashboard</strong> is now unlocked. Sign in with your organisation contact email to create sanctioned tournaments, schedule match timelines, and manage live scorecards.
+        <p style="${emailStyles.body}">
+          Your <strong>Organisation Dashboard</strong> is now unlocked. Sign in with your organisation contact email to create sanctioned tournaments, schedule match timelines, and manage live scorecards.
         </p>
       `;
       actionUrl = 'https://4mpadel.co.za/admin?tab=organisations&view=host';
@@ -478,20 +310,21 @@ async function generateEmailBody(
       break;
 
     case 'org_rejected':
+      section = 'Organisations';
       subject = 'Update on your Organisation Application';
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #EF4444; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Application Feedback</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Thank you for applying to register <strong style="color: #FFFFFF;">${vars.orgName}</strong>. Unfortunately, our administration team has declined your application at this time.
+        <h1 class="email-title" style="${emailStyles.title}">Application Feedback</h1>
+        <p style="${emailStyles.body}">
+          Thank you for applying to register <strong>${escapeEmailHtml(vars.orgName)}</strong>. Unfortunately, our administration team has declined your application at this time.
         </p>
-        <div style="background-color: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.2); padding: 24px; border-radius: 16px; margin-bottom: 24px;">
-          <h3 style="font-size: 12px; font-weight: 900; text-transform: uppercase; color: #EF4444; margin-top: 0; margin-bottom: 10px; letter-spacing: 1px;">Reviewer Notes</h3>
-          <p style="font-size: 13.5px; line-height: 1.6; color: #FCA5A5; margin: 0;">
-            ${vars.notes || 'Please verify your contact details and club venue credentials before resubmitting.'}
+        <div style="${emailStyles.alert}">
+          <h2 style="${emailStyles.subheading}">Reviewer Notes</h2>
+          <p style="font-size: 13.5px; line-height: 1.6; color: #752d26; margin: 0;">
+            ${escapeEmailHtml(vars.notes || 'Please verify your contact details and club venue credentials before resubmitting.')}
           </p>
         </div>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 0;">
-          If you have resolved the items listed above, you can re-apply from the homepage via <strong style="color: #FFFFFF;">Register → Organisation</strong>.
+        <p style="font-size: 14.5px; line-height: 1.7; color: #626861; margin-bottom: 0;">
+          If you have resolved the items listed above, you can re-apply from the homepage via <strong>Register → Organisation</strong>.
         </p>
       `;
       actionUrl = 'https://4mpadel.co.za/';
@@ -501,50 +334,36 @@ async function generateEmailBody(
     case 'club_applied':
       subject = 'Club Application Received - 4M Padel 🏟️';
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Application Under Review</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Thank you for applying to register <strong style="color: #FFFFFF;">${vars.clubName}</strong> as a club on 4M Padel.
+        <h1 class="email-title" style="${emailStyles.title}">Application Under Review</h1>
+        <p style="${emailStyles.body}">
+          Thank you for applying to register <strong>${escapeEmailHtml(vars.clubName)}</strong> as a club on 4M Padel.
         </p>
-        <div style="background: linear-gradient(135deg, #1F2937, #111827); border: 1px solid rgba(154, 233, 0, 0.15); border-radius: 16px; padding: 24px; margin-bottom: 24px; text-align: left;">
-          <div style="font-size: 10px; font-weight: 900; text-transform: uppercase; color: #F59E0B; letter-spacing: 1.5px; margin-bottom: 8px;">Status: Pending Review</div>
-          <p style="font-size: 13.5px; line-height: 1.6; color: #E2E8F0; margin: 0;">
+        <div style="${emailStyles.panel}">
+          <p style="margin:0 0 8px;">${emailBadge('Pending review', 'warning')}</p>
+          <p style="font-size: 13.5px; line-height: 1.6; color: #171a17; margin: 0;">
             Our administration panel is reviewing your application. This typically takes 24–48 hours.
           </p>
         </div>
-        <p style="font-size: 13.5px; line-height: 1.6; color: #64748B; margin-bottom: 0;">
+        <p style="font-size: 13.5px; line-height: 1.6; color: #626861; margin-bottom: 0;">
           You will receive another email as soon as your club has been approved. After approval you'll get a Club Dashboard in your account menu.
         </p>
       `;
       break;
 
     case 'admin_club_applied':
+      section = 'Admin · Clubs';
       subject = `⚠️ Action Required: New Club Pending Review!`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #F59E0B; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">New Club Application</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
+        <h1 class="email-title" style="${emailStyles.title}">New Club Application</h1>
+        <p style="${emailStyles.body}">
           A new club has applied to join the platform. Review the application to approve or reject the listing.
         </p>
-        <div style="background: linear-gradient(135deg, #1F2937, #111827); border: 1px solid rgba(255,255,255,0.05); padding: 24px; border-radius: 16px; margin-bottom: 24px;">
-          <h3 style="font-size: 12px; font-weight: 900; text-transform: uppercase; color: #9AE900; margin-top: 0; margin-bottom: 16px; letter-spacing: 1.5px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 8px;">Application Summary</h3>
-          <table width="100%" style="font-size: 13.5px; color: #E2E8F0; border-collapse: collapse;">
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Club Name:</td>
-              <td align="right" style="font-weight: bold; color: #FFFFFF;">${vars.clubName}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Applicant Name:</td>
-              <td align="right" style="font-weight: bold; color: #FFFFFF;">${vars.creatorName}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Contact Email:</td>
-              <td align="right" style="font-weight: bold; color: #9AE900;">${vars.contactEmail}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Contact Phone:</td>
-              <td align="right" style="font-weight: bold; color: #FFFFFF;">${vars.contactPhone || 'N/A'}</td>
-            </tr>
-          </table>
-        </div>
+        ${emailDetails('Application summary', [
+          ['Club', escapeEmailHtml(vars.clubName)],
+          ['Applicant', escapeEmailHtml(vars.creatorName)],
+          ['Contact email', escapeEmailHtml(vars.contactEmail)],
+          ['Contact phone', escapeEmailHtml(vars.contactPhone || 'N/A')],
+        ])}
       `;
       actionUrl = 'https://4mpadel.co.za/admin?tab=clubs';
       actionLabel = 'Open Admin Panel';
@@ -553,12 +372,12 @@ async function generateEmailBody(
     case 'club_approved':
       subject = 'Congratulations! Your Club is Approved! 🎉';
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Welcome to the Club Network!</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          We are thrilled to inform you that <strong style="color: #FFFFFF;">${vars.clubName}</strong> has been <strong style="color: #9AE900;">APPROVED</strong> and is now live on 4M Padel!
+        <h1 class="email-title" style="${emailStyles.title}">Welcome to the Club Network!</h1>
+        <p style="${emailStyles.body}">
+          We are thrilled to inform you that <strong>${escapeEmailHtml(vars.clubName)}</strong> has been <strong style="color: #27643f;">APPROVED</strong> and is now live on 4M Padel!
         </p>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #E2E8F0; margin-bottom: 24px;">
-          Your <strong style="color: #FFFFFF;">Club Dashboard</strong> is now unlocked. Sign in with your club contact email to complete your public club page — courts, opening hours, gallery, sponsors and contacts.
+        <p style="${emailStyles.body}">
+          Your <strong>Club Dashboard</strong> is now unlocked. Sign in with your club contact email to complete your public club page — courts, opening hours, gallery, sponsors and contacts.
         </p>
       `;
       actionUrl = 'https://4mpadel.co.za/admin?tab=clubs';
@@ -568,17 +387,17 @@ async function generateEmailBody(
     case 'club_rejected':
       subject = 'Update on your Club Application';
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #EF4444; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Application Feedback</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Thank you for applying to register <strong style="color: #FFFFFF;">${vars.clubName}</strong>. Unfortunately, our administration team has declined your application at this time.
+        <h1 class="email-title" style="${emailStyles.title}">Application Feedback</h1>
+        <p style="${emailStyles.body}">
+          Thank you for applying to register <strong>${escapeEmailHtml(vars.clubName)}</strong>. Unfortunately, our administration team has declined your application at this time.
         </p>
-        <div style="background-color: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.2); padding: 24px; border-radius: 16px; margin-bottom: 24px;">
-          <h3 style="font-size: 12px; font-weight: 900; text-transform: uppercase; color: #EF4444; margin-top: 0; margin-bottom: 10px; letter-spacing: 1px;">Reviewer Notes</h3>
-          <p style="font-size: 13.5px; line-height: 1.6; color: #FCA5A5; margin: 0;">
-            ${vars.notes || 'Please verify your contact details and club venue credentials before resubmitting.'}
+        <div style="${emailStyles.alert}">
+          <h2 style="${emailStyles.subheading}">Reviewer Notes</h2>
+          <p style="font-size: 13.5px; line-height: 1.6; color: #752d26; margin: 0;">
+            ${escapeEmailHtml(vars.notes || 'Please verify your contact details and club venue credentials before resubmitting.')}
           </p>
         </div>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 0;">
+        <p style="font-size: 14.5px; line-height: 1.7; color: #626861; margin-bottom: 0;">
           If you have resolved the items listed above, you can re-apply from the clubs page.
         </p>
       `;
@@ -589,12 +408,12 @@ async function generateEmailBody(
     case 'club_member_added':
       subject = `You've been added to ${vars.clubName || 'a club'} on 4M Padel`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Club Dashboard Access</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          You have been added as <strong style="color: #FFFFFF;">${vars.role || 'admin'}</strong> for <strong style="color: #FFFFFF;">${vars.clubName || 'a club'}</strong> on 4M Padel.
+        <h1 class="email-title" style="${emailStyles.title}">Club Dashboard Access</h1>
+        <p style="${emailStyles.body}">
+          You have been added as <strong>${escapeEmailHtml(vars.role || 'admin')}</strong> for <strong>${escapeEmailHtml(vars.clubName || 'a club')}</strong> on 4M Padel.
         </p>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #E2E8F0; margin-bottom: 24px;">
-          Sign in with this email to open your <strong style="color: #FFFFFF;">Club Dashboard</strong> — update the public club page, courts, hours, gallery, sponsors and contacts.
+        <p style="${emailStyles.body}">
+          Sign in with this email to open your <strong>Club Dashboard</strong> — update the public club page, courts, hours, gallery, sponsors and contacts.
         </p>
       `;
       actionUrl = 'https://4mpadel.co.za/admin?tab=clubs';
@@ -604,11 +423,11 @@ async function generateEmailBody(
     case 'club_claim_applied':
       subject = `Club claim received: ${vars.clubName || 'Club'} — pending review`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Club Claim Submitted</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Thanks <strong style="color: #FFFFFF;">${vars.creatorName || ''}</strong> — we received your club claim for <strong style="color: #FFFFFF;">${vars.clubName}</strong>.
+        <h1 class="email-title" style="${emailStyles.title}">Club Claim Submitted</h1>
+        <p style="${emailStyles.body}">
+          Thanks <strong>${escapeEmailHtml(vars.creatorName || '')}</strong> — we received your club claim for <strong>${escapeEmailHtml(vars.clubName)}</strong>.
         </p>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #E2E8F0; margin-bottom: 0;">
+        <p style="font-size: 14.5px; line-height: 1.7; color: #171a17; margin-bottom: 0;">
           A 4M admin will review your request. Once approved, you&apos;ll get Club Dashboard access for this club.
         </p>
       `;
@@ -619,13 +438,13 @@ async function generateEmailBody(
     case 'club_claim_invite':
       subject = `You're invited to claim a club: ${vars.clubName || 'a club'} 🎾`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">You're Invited</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          <strong style="color: #FFFFFF;">${vars.inviterName || 'A 4M Padel admin'}</strong> has invited you to claim
-          <strong style="color: #FFFFFF;"> ${vars.clubName || 'a club'}</strong>.
+        <h1 class="email-title" style="${emailStyles.title}">You're Invited</h1>
+        <p style="${emailStyles.body}">
+          <strong>${escapeEmailHtml(vars.inviterName || 'A 4M Padel admin')}</strong> has invited you to claim
+          <strong> ${escapeEmailHtml(vars.clubName || 'a club')}</strong>.
         </p>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #E2E8F0; margin-bottom: 0;">
-          Accept this club claim invite to become the club owner and unlock access to the <strong style="color: #FFFFFF;">Club Dashboard</strong>.
+        <p style="font-size: 14.5px; line-height: 1.7; color: #171a17; margin-bottom: 0;">
+          Accept this club claim invite to become the club owner and unlock access to the <strong>Club Dashboard</strong>.
         </p>
       `;
       actionUrl = vars.accept_url || 'https://4mpadel.co.za/claim-club';
@@ -633,14 +452,15 @@ async function generateEmailBody(
       break;
 
     case 'admin_club_claim_applied':
+      section = 'Admin · Clubs';
       subject = `⚠️ Action Required: Club claim pending — ${vars.clubName || 'Club'}`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #F59E0B; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Club Claim Pending</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          <strong style="color: #FFFFFF;">${vars.creatorName || 'Someone'}</strong> (${vars.contactEmail || ''}) requested ownership of <strong style="color: #FFFFFF;">${vars.clubName}</strong>.
+        <h1 class="email-title" style="${emailStyles.title}">Club Claim Pending</h1>
+        <p style="${emailStyles.body}">
+          <strong>${escapeEmailHtml(vars.creatorName || 'Someone')}</strong> (${escapeEmailHtml(vars.contactEmail || '')}) requested ownership of <strong>${escapeEmailHtml(vars.clubName)}</strong>.
         </p>
-        <div style="background-color: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.2); padding: 20px; border-radius: 16px; margin-bottom: 8px;">
-          <p style="font-size: 13px; color: #FCD34D; margin: 0;">Role: ${vars.role || '—'} · Phone: ${vars.contactPhone || '—'}</p>
+        <div style="${emailStyles.notice}">
+          <p style="font-size: 13px; color: #765a00; margin: 0;">Role: ${escapeEmailHtml(vars.role || '—')} · Phone: ${escapeEmailHtml(vars.contactPhone || '—')}</p>
         </div>
       `;
       actionUrl = 'https://4mpadel.co.za/admin?tab=clubs';
@@ -650,12 +470,12 @@ async function generateEmailBody(
     case 'club_claim_approved':
       subject = `Club claim approved: ${vars.clubName || 'Club'} 🎉`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Club Claim Approved</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Great news — your club claim for <strong style="color: #FFFFFF;">${vars.clubName}</strong> has been <strong style="color: #9AE900;">APPROVED</strong>.
+        <h1 class="email-title" style="${emailStyles.title}">Club Claim Approved</h1>
+        <p style="${emailStyles.body}">
+          Great news — your club claim for <strong>${escapeEmailHtml(vars.clubName)}</strong> has been <strong style="color: #27643f;">APPROVED</strong>.
         </p>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #E2E8F0; margin-bottom: 0;">
-          Your <strong style="color: #FFFFFF;">Club Dashboard</strong> is now unlocked. Sign in with this email to manage the club page.
+        <p style="font-size: 14.5px; line-height: 1.7; color: #171a17; margin-bottom: 0;">
+          Your <strong>Club Dashboard</strong> is now unlocked. Sign in with this email to manage the club page.
         </p>
       `;
       actionUrl = 'https://4mpadel.co.za/admin?tab=clubs';
@@ -665,14 +485,14 @@ async function generateEmailBody(
     case 'club_claim_rejected':
       subject = `Update on your club claim: ${vars.clubName || 'Club'}`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #EF4444; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Club Claim Not Approved</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Thanks for requesting access to <strong style="color: #FFFFFF;">${vars.clubName}</strong>. Unfortunately this club claim was not approved at this time.
+        <h1 class="email-title" style="${emailStyles.title}">Club Claim Not Approved</h1>
+        <p style="${emailStyles.body}">
+          Thanks for requesting access to <strong>${escapeEmailHtml(vars.clubName)}</strong>. Unfortunately this club claim was not approved at this time.
         </p>
-        <div style="background-color: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.2); padding: 24px; border-radius: 16px; margin-bottom: 0;">
-          <h3 style="font-size: 12px; font-weight: 900; text-transform: uppercase; color: #EF4444; margin-top: 0; margin-bottom: 10px; letter-spacing: 1px;">Reviewer Notes</h3>
-          <p style="font-size: 13.5px; line-height: 1.6; color: #FCA5A5; margin: 0;">
-            ${vars.notes || 'Please contact 4M Padel if you believe this was in error.'}
+        <div style="${emailStyles.alert}">
+          <h2 style="${emailStyles.subheading}">Reviewer Notes</h2>
+          <p style="font-size: 13.5px; line-height: 1.6; color: #752d26; margin: 0;">
+            ${escapeEmailHtml(vars.notes || 'Please contact 4M Padel if you believe this was in error.')}
           </p>
         </div>
       `;
@@ -681,11 +501,12 @@ async function generateEmailBody(
       break;
 
     case 'event_pending_sanction':
+      section = 'Admin · Event approvals';
       subject = `🏆 Sanction Requested: ${vars.eventName || 'New Event'}`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Sanctioning Review Required</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          The approved host club <strong style="color: #FFFFFF;">${vars.orgName}</strong> has created a new tournament and requested official sanctioning status:
+        <h1 class="email-title" style="${emailStyles.title}">Sanctioning Review Required</h1>
+        <p style="${emailStyles.body}">
+          The approved host club <strong>${escapeEmailHtml(vars.orgName)}</strong> has created a new tournament and requested official sanctioning status:
         </p>
         ${eventCardHtml}
       `;
@@ -694,13 +515,14 @@ async function generateEmailBody(
       break;
 
     case 'event_sanctioned':
+      section = 'Event approvals';
       subject = `Tournament Sanctioned & Live: ${vars.eventName}! 🏆`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Your Event is Live!</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Great news! The SAPA Federation has officially <strong style="color: #9AE900;">SANCTIONED</strong> your event: <strong style="color: #FFFFFF;">${vars.eventName}</strong>.
+        <h1 class="email-title" style="${emailStyles.title}">Your Event is Live!</h1>
+        <p style="${emailStyles.body}">
+          Great news! The SAPA Federation has officially <strong style="color: #27643f;">SANCTIONED</strong> your event: <strong>${escapeEmailHtml(vars.eventName)}</strong>.
         </p>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #E2E8F0; margin-bottom: 24px;">
+        <p style="${emailStyles.body}">
           Your tournament is now live on the public Calendar and is fully open to accept player registrations and Paystack payments. Open your dashboard to monitor registered entries or configure seeds!
         </p>
         ${eventCardHtml}
@@ -710,16 +532,17 @@ async function generateEmailBody(
       break;
 
     case 'event_rejected':
+      section = 'Event approvals';
       subject = `Sanction Update: ${vars.eventName}`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #EF4444; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Sanction Status Update</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Our administration team has reviewed your tournament request for <strong style="color: #FFFFFF;">${vars.eventName}</strong> and declined sanctioning status at this time.
+        <h1 class="email-title" style="${emailStyles.title}">Sanction Status Update</h1>
+        <p style="${emailStyles.body}">
+          Our administration team has reviewed your tournament request for <strong>${escapeEmailHtml(vars.eventName)}</strong> and declined sanctioning status at this time.
         </p>
-        <div style="background-color: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.2); padding: 24px; border-radius: 16px; margin-bottom: 24px;">
-          <h3 style="font-size: 12px; font-weight: 900; text-transform: uppercase; color: #EF4444; margin-top: 0; margin-bottom: 10px; letter-spacing: 1px;">Reviewer Notes</h3>
-          <p style="font-size: 13.5px; line-height: 1.6; color: #FCA5A5; margin: 0;">
-            ${vars.notes || 'Please adjust the schedule times or venue maps to prevent overlaps with other regional Gold tournaments.'}
+        <div style="${emailStyles.alert}">
+          <h2 style="${emailStyles.subheading}">Reviewer Notes</h2>
+          <p style="font-size: 13.5px; line-height: 1.6; color: #752d26; margin: 0;">
+            ${escapeEmailHtml(vars.notes || 'Please adjust the schedule times or venue maps to prevent overlaps with other regional Gold tournaments.')}
           </p>
         </div>
         ${eventCardHtml}
@@ -729,29 +552,18 @@ async function generateEmailBody(
       break;
 
     case 'draws_ready':
+      section = 'Draws and schedules';
       subject = `Draws Published: ${vars.eventName}! 🎾`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Draw Bracket Published!</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, the tournament draws and brackets for <strong style="color: #FFFFFF;">${vars.eventName}</strong> are now live!
+        <h1 class="email-title" style="${emailStyles.title}">Draw Bracket Published!</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, the tournament draws and brackets for <strong>${escapeEmailHtml(vars.eventName)}</strong> are now live!
         </p>
-        <div style="background-color: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.05); padding: 24px; border-radius: 16px; margin-bottom: 28px; font-family: 'Outfit', sans-serif;">
-          <h3 style="font-size: 12px; font-weight: 900; text-transform: uppercase; color: #9AE900; margin-top: 0; margin-bottom: 16px; letter-spacing: 1px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 8px;">🎾 First Match Details</h3>
-          <table width="100%" style="font-size: 13.5px; color: #E2E8F0; border-collapse: collapse;">
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Opponent:</td>
-              <td align="right" style="font-weight: bold; color: #FFFFFF;">${vars.opponentName || 'TBD'}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Scheduled Time:</td>
-              <td align="right" style="font-weight: bold; color: #FFFFFF;">${vars.scheduledTime || 'TBD'}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: #64748B;">Court Assigned:</td>
-              <td align="right" style="font-weight: 900; color: #9AE900;">${vars.court || 'TBD'}</td>
-            </tr>
-          </table>
-        </div>
+        ${emailDetails('First match details', [
+          ['Opponent', escapeEmailHtml(vars.opponentName || 'TBD')],
+          ['Scheduled time', escapeEmailHtml(vars.scheduledTime || 'TBD')],
+          ['Court assigned', escapeEmailHtml(vars.court || 'TBD')],
+        ])}
         ${eventCardHtml}
       `;
       actionUrl = vars.eventUrl || 'https://4mpadel.co.za/calendar';
@@ -759,31 +571,32 @@ async function generateEmailBody(
       break;
 
     case 'registration_pending_payment':
+      section = 'Registrations';
       subject = `Complete payment: ${vars.eventName || 'Tournament'} — registration not confirmed`;
       contentHtml = vars.recipientRole === 'partner' ? `
-        <h2 style="font-size: 24px; font-weight: 800; color: #F59E0B; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Registration Not Yet Confirmed</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, <strong style="color: #FFFFFF;">${vars.inviterName || 'Your partner'}</strong> has started registering you for <strong style="color: #FFFFFF;">${vars.eventName}</strong>.
+        <h1 class="email-title" style="${emailStyles.title}">Registration Not Yet Confirmed</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, <strong>${escapeEmailHtml(vars.inviterName || 'Your partner')}</strong> has started registering you for <strong>${escapeEmailHtml(vars.eventName)}</strong>.
         </p>
-        <div style="background-color: rgba(245, 158, 11, 0.08); border-left: 4px solid #F59E0B; border-radius: 12px; padding: 20px; margin-bottom: 24px;">
-          <p style="font-size: 13.5px; line-height: 1.6; color: #FCD34D; margin: 0; font-weight: 600;">
+        <div style="${emailStyles.notice}">
+          <p style="font-size: 13.5px; line-height: 1.6; color: #765a00; margin: 0; font-weight: 600;">
             Your registration is <strong>not confirmed</strong> until payment is complete.
             ${vars.userPaysForPartner
-              ? ` ${vars.inviterName || 'Your partner'} is paying for your entry — you will be confirmed once their payment of <strong style="color:#FFFFFF;">${vars.registrantAmountDue || vars.amountDue || 'the entry fee'}</strong> is successful.`
-              : ` ${vars.inviterName || 'Your partner'} must complete their payment first. You will then receive a separate email with a link to pay your entry fee${vars.amountDue && vars.amountDue !== 'R 0.00' ? ` of <strong style="color:#FFFFFF;">${vars.amountDue}</strong>` : ''}.`}
+              ? ` ${escapeEmailHtml(vars.inviterName || 'Your partner')} is paying for your entry — you will be confirmed once their payment of <strong>${escapeEmailHtml(vars.registrantAmountDue || vars.amountDue || 'the entry fee')}</strong> is successful.`
+              : ` ${escapeEmailHtml(vars.inviterName || 'Your partner')} must complete their payment first. You will then receive a separate email with a link to pay your entry fee${vars.amountDue && vars.amountDue !== 'R 0.00' ? ` of <strong>${escapeEmailHtml(vars.amountDue)}</strong>` : ''}.`}
           </p>
         </div>
         ${manualPaymentNoticeHtml}
         ${eventCardHtml}
       ` : `
-        <h2 style="font-size: 24px; font-weight: 800; color: #F59E0B; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Registration Not Yet Confirmed</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, you started registering for <strong style="color: #FFFFFF;">${vars.eventName}</strong>.
-          ${vars.partnerName ? ` Your partner <strong style="color: #FFFFFF;">${vars.partnerName}</strong> has been notified.` : ''}
+        <h1 class="email-title" style="${emailStyles.title}">Registration Not Yet Confirmed</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, you started registering for <strong>${escapeEmailHtml(vars.eventName)}</strong>.
+          ${vars.partnerName ? ` Your partner <strong>${escapeEmailHtml(vars.partnerName)}</strong> has been notified.` : ''}
         </p>
-        <div style="background-color: rgba(245, 158, 11, 0.08); border-left: 4px solid #F59E0B; border-radius: 12px; padding: 20px; margin-bottom: 24px;">
-          <p style="font-size: 13.5px; line-height: 1.6; color: #FCD34D; margin: 0; font-weight: 600;">
-            Your registration is <strong>not confirmed</strong> until payment of <strong style="color:#FFFFFF;">${vars.amountDue || 'your entry fee'}</strong> is complete. If you leave before paying, you will not be entered in the tournament.
+        <div style="${emailStyles.notice}">
+          <p style="font-size: 13.5px; line-height: 1.6; color: #765a00; margin: 0; font-weight: 600;">
+            Your registration is <strong>not confirmed</strong> until payment of <strong>${escapeEmailHtml(vars.amountDue || 'your entry fee')}</strong> is complete. If you leave before paying, you will not be entered in the tournament.
           </p>
         </div>
         ${manualPaymentNoticeHtml}
@@ -798,11 +611,12 @@ async function generateEmailBody(
       break;
 
     case 'entry_comped':
+      section = 'Registrations';
       subject = `Complimentary Entry Confirmed: ${vars.eventName || 'Tournament'}`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px;">Your Entry Has Been Comped!</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, your entry for <strong style="color: #FFFFFF;">${escapeEmailHtml(vars.eventName || 'the tournament')}</strong>${vars.division ? ` in <strong style="color: #FFFFFF;">${escapeEmailHtml(vars.division)}</strong>` : ''} has been comped by 4M Padel.
+        <h1 class="email-title" style="${emailStyles.title}">Your Entry Has Been Comped!</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, your entry for <strong>${escapeEmailHtml(vars.eventName || 'the tournament')}</strong>${vars.division ? ` in <strong>${escapeEmailHtml(vars.division)}</strong>` : ''} has been comped by 4M Padel.
           <br/>Your complimentary entry is confirmed. Your entry fee for this division has been waived, so no entry fee payment is required for this registration.
           <br/>We look forward to seeing you on court!
         </p>
@@ -813,18 +627,19 @@ async function generateEmailBody(
       break;
 
     case 'event_registration':
+      section = 'Registrations';
       subject = usesManualEntryPayment && !vars.paid
         ? `Registration received — payment pending: ${vars.eventName || 'Tournament'}`
         : vars.paid
         ? `Registration Confirmed: ${vars.eventName || 'Tournament'}! ✅`
         : `You're Registered: ${vars.eventName || 'Tournament'}! 🎾`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: ${vars.paid ? '#9AE900' : '#FFFFFF'}; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">${vars.paid ? 'Registration Confirmed!' : 'Registration Received'}</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, ${vars.paid
-            ? `your registration for <strong style="color: #FFFFFF;">${vars.eventName}</strong> is now fully confirmed.`
-            : `we have recorded your registration for <strong style="color: #FFFFFF;">${vars.eventName}</strong>.`}
-          ${!vars.paid && vars.amountDue && vars.amountDue !== 'R 0.00' ? `<br/>There is an outstanding entry fee balance of <strong style="color:#F59E0B;">${vars.amountDue}</strong>. Your registration is not confirmed until payment is complete.` : ''}
+        <h1 class="email-title" style="${emailStyles.title}">${vars.paid ? 'Registration Confirmed!' : 'Registration Received'}</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, ${vars.paid
+            ? `your registration for <strong>${escapeEmailHtml(vars.eventName)}</strong> is now fully confirmed.`
+            : `we have recorded your registration for <strong>${escapeEmailHtml(vars.eventName)}</strong>.`}
+          ${!vars.paid && vars.amountDue && vars.amountDue !== 'R 0.00' ? `<br/>There is an outstanding entry fee balance of <strong style="color:#765a00;">${escapeEmailHtml(vars.amountDue)}</strong>. Your registration is not confirmed until payment is complete.` : ''}
         </p>
         ${!vars.paid ? manualPaymentNoticeHtml : ''}
         ${eventCardHtml}
@@ -838,26 +653,18 @@ async function generateEmailBody(
       break;
 
     case 'division_changed':
+      section = 'Registrations';
       subject = `Division Updated: ${vars.eventName || 'Tournament'} 🔄`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Division Changed</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, your entry for <strong style="color: #FFFFFF;">${vars.eventName}</strong> has been moved to a new division. Your spot is still fully confirmed — only the division has changed.
+        <h1 class="email-title" style="${emailStyles.title}">Division Changed</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, your entry for <strong>${escapeEmailHtml(vars.eventName)}</strong> has been moved to a new division.${vars.paid === true ? ' Your registration remains confirmed.' : ''}
         </p>
-        <div style="background-color: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); padding: 20px; border-radius: 16px; margin-bottom: 24px; font-family: 'Outfit', sans-serif;">
-          <table width="100%" style="border-collapse: collapse;">
-            <tr>
-              <td style="font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; color: #64748B; padding-bottom: 4px;">Previous division</td>
-              <td align="right" style="font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; color: #64748B; padding-bottom: 4px;">New division</td>
-            </tr>
-            <tr>
-              <td style="font-size: 15px; font-weight: 700; color: #F59E0B; text-decoration: line-through;">${vars.fromDivision || 'Previous'}</td>
-              <td align="center" style="font-size: 18px; color: #64748B;">→</td>
-              <td align="right" style="font-size: 16px; font-weight: 800; color: #9AE900;">${vars.toDivision || vars.division || 'New'}</td>
-            </tr>
-          </table>
-        </div>
-        ${vars.feeNote ? `<p style="font-size: 13.5px; line-height: 1.6; color: #CBD5E1; margin-bottom: 24px;">${vars.feeNote}</p>` : ''}
+        ${emailDetails('Division change', [
+          ['Previous division', escapeEmailHtml(vars.fromDivision || 'Previous')],
+          ['New division', escapeEmailHtml(vars.toDivision || vars.division || 'New')],
+        ])}
+        ${vars.feeNote ? `<p style="font-size: 13.5px; line-height: 1.6; color: #171a17; margin-bottom: 24px;">${escapeEmailHtml(vars.feeNote)}</p>` : ''}
         ${eventCardHtml}
       `;
       actionUrl = vars.eventUrl || 'https://4mpadel.co.za/calendar';
@@ -865,11 +672,12 @@ async function generateEmailBody(
       break;
 
     case 'partner_assigned':
+      section = 'Registrations';
       subject = `You've been paired up: ${vars.eventName || 'Tournament'} 🎾`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">You Have a Partner!</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, you've been paired with <strong style="color: #FFFFFF;">${vars.partnerName || 'your partner'}</strong> for <strong style="color: #FFFFFF;">${vars.eventName}</strong>${vars.division ? ` in the <strong style="color: #FFFFFF;">${vars.division}</strong> division` : ''}. Your team is confirmed — both entries are paid and locked in. See you on court!
+        <h1 class="email-title" style="${emailStyles.title}">You Have a Partner!</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, you've been paired with <strong>${escapeEmailHtml(vars.partnerName || 'your partner')}</strong> for <strong>${escapeEmailHtml(vars.eventName)}</strong>${vars.division ? ` in the <strong>${escapeEmailHtml(vars.division)}</strong> division` : ''}. Your team is confirmed — both entries are paid and locked in. See you on court!
         </p>
         ${eventCardHtml}
       `;
@@ -878,26 +686,27 @@ async function generateEmailBody(
       break;
 
     case 'payment_confirmation':
+      section = 'Payments';
       subject = `Payment Confirmed: ${vars.eventName || 'Tournament'} ✅`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Payment Received!</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, we've received your payment. Your registration is now fully confirmed. Thank you!
+        <h1 class="email-title" style="${emailStyles.title}">Payment Received!</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, we've received your payment. Your registration is now fully confirmed. Thank you!
         </p>
         ${eventCardHtml}
         ${vars.lineItems ? `
-        <div style="background-color: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); padding: 24px; border-radius: 16px; margin-bottom: 24px; font-family: 'Outfit', sans-serif;">
-          <h3 style="font-size: 12px; font-weight: 900; text-transform: uppercase; color: #9AE900; margin-top: 0; margin-bottom: 16px; letter-spacing: 1px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 8px;">🧾 Transaction Receipt</h3>
-          <div style="font-size: 13.5px; color: #CBD5E1; white-space: pre-wrap; line-height: 1.6;">${vars.lineItems}</div>
-          <table width="100%" style="font-size: 13.5px; color: #E2E8F0; border-collapse: collapse; margin-top: 16px; border-top: 1px solid rgba(255,255,255,0.08);">
+        <div style="${emailStyles.panel}">
+          <h2 style="${emailStyles.subheading}">Transaction Receipt</h2>
+          <div style="font-size:14px;line-height:1.6;">${escapeEmailHtml(vars.lineItems).replace(/\r?\n/g, '<br>')}</div>
+          <table width="100%" style="font-size: 13.5px; color: #171a17; border-collapse: collapse; margin-top: 16px; border-top: 1px solid #d8dcd5;">
             <tr>
-              <td style="padding: 12px 0 0; color: #64748B; font-weight: 600;">Total Paid:</td>
-              <td align="right" style="padding: 12px 0 0; color: #9AE900; font-weight: 900; font-size: 16px;">${vars.amount || 'R 0.00'}</td>
+              <td style="padding: 12px 0 0; color: #626861; font-weight: 600;">Total Paid:</td>
+              <td align="right" style="padding: 12px 0 0; color: #27643f; font-weight: 900; font-size: 16px;">${escapeEmailHtml(vars.amount || 'R 0.00')}</td>
             </tr>
             ${vars.reference ? `
             <tr>
-              <td style="padding: 6px 0 0; color: #64748B;">Reference:</td>
-              <td align="right" style="font-weight: 600; font-size: 11px; color: #94A3B8; font-family: monospace;">${vars.reference}</td>
+              <td style="padding: 6px 0 0; color: #626861;">Reference:</td>
+              <td align="right" style="font-weight: 600; font-size: 11px; color: #626861; font-family: monospace;">${escapeEmailHtml(vars.reference)}</td>
             </tr>` : ''}
           </table>
         </div>
@@ -908,13 +717,14 @@ async function generateEmailBody(
       break;
 
     case 'partner_entry_paid':
+      section = 'Payments';
       subject = vars.pendingPayment
         ? `You're entered: ${vars.eventName || 'Tournament'} 🎾`
         : `Entry paid: ${vars.eventName || 'Tournament'} ✅`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">${vars.pendingPayment ? "You've Been Entered!" : 'Your Entry is Confirmed!'}</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, <strong style="color: #FFFFFF;">${vars.payerName || 'Your partner'}</strong> has registered you for <strong style="color: #FFFFFF;">${vars.eventName}</strong>
+        <h1 class="email-title" style="${emailStyles.title}">${vars.pendingPayment ? "You've Been Entered!" : 'Your Entry is Confirmed!'}</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, <strong>${escapeEmailHtml(vars.payerName || 'Your partner')}</strong> has registered you for <strong>${escapeEmailHtml(vars.eventName)}</strong>
           ${vars.pendingPayment
             ? usesManualEntryPayment
               ? ` and will cover your entry fee via ${manualPaymentName}. The organiser will confirm the team after verifying payment.`
@@ -933,17 +743,17 @@ async function generateEmailBody(
       const divisionCancelled = template === 'division_cancelled';
       subject = divisionCancelled ? `Division cancelled: ${vars.division} — ${vars.eventName || 'Tournament'}` : `Event cancelled: ${vars.eventName || 'Tournament'}`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #EF4444; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">${divisionCancelled ? 'Division Cancelled' : 'Event Cancelled'}</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 20px;">
-          Hi ${vars.playerName || 'Player'}, <strong style="color: #FFFFFF;">${divisionCancelled ? vars.division : (vars.eventName || 'the event')}</strong> has been cancelled.${divisionCancelled ? ' The other divisions in the event will continue as scheduled.' : ''}
-          ${vars.division ? `Your entry in <strong style="color: #FFFFFF;">${vars.division}</strong> has been withdrawn automatically.` : ''}
+        <h1 class="email-title" style="${emailStyles.title}">${divisionCancelled ? 'Division Cancelled' : 'Event Cancelled'}</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, <strong>${escapeEmailHtml(divisionCancelled ? vars.division : vars.eventName || 'the event')}</strong> has been cancelled.${divisionCancelled ? ' The other divisions in the event will continue as scheduled.' : ''}
+          ${vars.division ? `Your entry in <strong>${escapeEmailHtml(vars.division)}</strong> has been withdrawn automatically.` : ''}
         </p>
-        ${vars.cancellationReason ? `<p style="font-size: 14px; line-height: 1.6; color: #CBD5E1; margin-bottom: 20px;"><strong style="color:#FFFFFF;">Reason:</strong> ${vars.cancellationReason}</p>` : ''}
-        <p style="font-size: 14px; line-height: 1.6; color: #94A3B8; margin-bottom: 24px;">
+        ${vars.cancellationReason ? `<p style="${emailStyles.body}"><strong>Reason:</strong> ${escapeEmailHtml(vars.cancellationReason)}</p>` : ''}
+        <p style="${emailStyles.body}">
           ${vars.refundStatus === 'needs_attention' || String(vars.refundStatus || '').startsWith('skipped:')
             ? 'We could not confirm the refund automatically. The payment has been flagged for administrator review and support will follow up.'
             : vars.refundAmount
-            ? `A refund of <strong style="color:#9AE900;">${vars.refundAmount}</strong> has been initiated to the original payment method. Refunds normally appear within 3–10 business days.`
+            ? `A refund of <strong style="color:#27643f;">${escapeEmailHtml(vars.refundAmount)}</strong> has been initiated to the original payment method. Refunds normally appear within 3–10 business days.`
             : 'If no payment was collected for your entry, no refund is required.'}
         </p>
       `;
@@ -953,6 +763,7 @@ async function generateEmailBody(
     }
 
     case 'entry_withdrawn': {
+      section = 'Registrations';
       const isPartnerRole = vars.recipientRole === 'partner';
       subject = isPartnerRole
         ? `${vars.withdrawnPlayerName || 'Your partner'} withdrew from ${vars.eventName || 'Tournament'}`
@@ -1000,24 +811,24 @@ async function generateEmailBody(
       const partnerPaymentNote = partnerPaid
         ? 'Your entry fee is paid and your registration remains active.'
         : entryFee > 0
-          ? `Your entry fee of <strong style="color:#F59E0B;">${fmtR(entryFee)}</strong> is still outstanding. Complete payment to secure your spot.`
+          ? `Your entry fee of <strong style="color:#765a00;">${fmtR(entryFee)}</strong> is still outstanding. Complete payment to secure your spot.`
           : 'Your registration for this division remains active.';
 
       contentHtml = isPartnerRole ? `
-        <h2 style="font-size: 24px; font-weight: 800; color: #EF4444; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Partner Withdrawal</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, <strong style="color: #FFFFFF;">${vars.withdrawnPlayerName || 'Your partner'}</strong> has withdrawn from <strong style="color: #FFFFFF;">${vars.eventName}</strong> in the <strong style="color: #FFFFFF;">${vars.division || 'Open'}</strong> division.
+        <h1 class="email-title" style="${emailStyles.title}">Partner Withdrawal</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, <strong>${escapeEmailHtml(vars.withdrawnPlayerName || 'Your partner')}</strong> has withdrawn from <strong>${escapeEmailHtml(vars.eventName)}</strong> in the <strong>${escapeEmailHtml(vars.division || 'Open')}</strong> division.
         </p>
-        <p style="font-size: 14px; line-height: 1.6; color: #64748B; margin-bottom: 24px;">
+        <p style="${emailStyles.body}">
           Your registration for this division is still active. ${partnerPaymentNote} You can continue as a solo entry or register with a different partner if slots are available.
         </p>
         ${eventInfo ? generateEventCardHtml(eventInfo, partnerCardVars) : ''}
       ` : `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Withdrawal Confirmed</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, you have successfully withdrawn from <strong style="color: #FFFFFF;">${vars.eventName}</strong> in the <strong style="color: #FFFFFF;">${vars.division || 'Open'}</strong> division.
-          ${vars.partnerName ? `<br/>Your partner <strong style="color: #FFFFFF;">${vars.partnerName}</strong> has been notified. Their registration remains active.` : ''}
-          ${vars.refundAmount ? `<br/>A refund of <strong style="color:#9AE900;">${vars.refundAmount}</strong> has been initiated and will appear on your statement within 3–10 business days.` : ''}
+        <h1 class="email-title" style="${emailStyles.title}">Withdrawal Confirmed</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, you have successfully withdrawn from <strong>${escapeEmailHtml(vars.eventName)}</strong> in the <strong>${escapeEmailHtml(vars.division || 'Open')}</strong> division.
+          ${vars.partnerName ? `<br/>Your partner <strong>${escapeEmailHtml(vars.partnerName)}</strong> has been notified. Their registration remains active.` : ''}
+          ${vars.refundAmount ? `<br/>A refund of <strong style="color:#27643f;">${escapeEmailHtml(vars.refundAmount)}</strong> has been initiated and will appear on your statement within 3–10 business days.` : ''}
         </p>
         ${eventInfo ? generateEventCardHtml(eventInfo, {
           division: vars.division,
@@ -1031,13 +842,14 @@ async function generateEmailBody(
     }
 
     case 'entry_refunded':
+      section = 'Payments';
       subject = `Refund Initiated: ${vars.eventName || 'Tournament'} ✅`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #9AE900; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Refund Initiated</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, your entry fee of <strong style="color:#9AE900;">${vars.amount || 'R 0.00'}</strong> for <strong style="color: #FFFFFF;">${vars.eventName}</strong>${vars.division ? ` (${vars.division})` : ''} has been refunded.
+        <h1 class="email-title" style="${emailStyles.title}">Refund Initiated</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, your entry fee of <strong style="color:#27643f;">${escapeEmailHtml(vars.amount || 'R 0.00')}</strong> for <strong>${escapeEmailHtml(vars.eventName)}</strong>${vars.division ? ` (${escapeEmailHtml(vars.division)})` : ''} has been refunded.
         </p>
-        <p style="font-size: 14px; line-height: 1.6; color: #64748B; margin-bottom: 24px;">
+        <p style="${emailStyles.body}">
           Refunds typically take 3–10 business days to appear on your statement, back to the original payment method.
         </p>
         ${eventInfo ? generateEventCardHtml(eventInfo, {
@@ -1046,48 +858,44 @@ async function generateEmailBody(
           amount: vars.amount,
           statusOverride: 'withdrawn',
         }) : ''}
-        ${vars.reference ? `
-        <div style="background-color: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); padding: 16px 24px; border-radius: 16px; margin-bottom: 24px; font-family: 'Outfit', sans-serif;">
-          <table width="100%" style="font-size: 13.5px; color: #E2E8F0; border-collapse: collapse;">
-            <tr>
-              <td style="color: #64748B; font-weight: 600;">Refunded:</td>
-              <td align="right" style="color: #9AE900; font-weight: 900; font-size: 16px;">${vars.amount || 'R 0.00'}</td>
-            </tr>
-            <tr>
-              <td style="padding-top: 6px; color: #64748B;">Reference:</td>
-              <td align="right" style="padding-top: 6px; font-weight: 600; font-size: 11px; color: #94A3B8; font-family: monospace;">${vars.reference}</td>
-            </tr>
-          </table>
-        </div>` : ''}
+        ${vars.reference ? emailDetails('Refund details', [
+          ['Refunded', escapeEmailHtml(vars.amount || 'R 0.00')],
+          ['Reference', escapeEmailHtml(vars.reference)],
+        ]) : ''}
       `;
       actionUrl = vars.eventUrl || 'https://4mpadel.co.za/calendar';
       actionLabel = 'View Event Calendar';
       break;
 
     case 'organiser_payout_request':
+      section = 'Admin · Finance';
       // Variables for this template are loaded from the private request RPC.
       // Never accept caller-supplied banking, recipient, event or amount fields.
-      subject = `Manual payout requested: ${escapeEmailHtml(vars.eventName)} — ${fmtR(vars.amountRequested)}`;
+      subject = `Manual payout requested: ${vars.eventName} — ${fmtR(vars.amountRequested)}`;
       contentHtml = `
-        <h2 style="color:#FFFFFF;">Manual payout request</h2>
-        <p style="color:#CBD5E1;">${escapeEmailHtml(vars.organiserName)} requested a payout for ${escapeEmailHtml(vars.eventName)}.</p>
-        <p style="color:#9AE900;font-size:22px;font-weight:bold;">${fmtR(vars.amountRequested)}</p>
-        <p style="color:#94A3B8;">Request: ${escapeEmailHtml(vars.payoutRequestId)}<br>Requested: ${escapeEmailHtml(vars.requestedAt)}</p>
-        <p style="color:#CBD5E1;">Review event reconciliation before paying. Open the event's finance panel or the organisation's settings to view the saved request and securely reveal its banking details. Payments are made manually.</p>
-        <p style="color:#94A3B8;">Banking details are available only in the authenticated admin portal.</p>
+        <h1 class="email-title" style="${emailStyles.title}">Manual payout request</h1>
+        <p style="color:#171a17;">${escapeEmailHtml(vars.organiserName)} requested a payout for ${escapeEmailHtml(vars.eventName)}.</p>
+        ${emailDetails('Payout details', [
+          ['Amount requested', fmtR(vars.amountRequested)],
+          ['Request', escapeEmailHtml(vars.payoutRequestId)],
+          ['Requested', escapeEmailHtml(vars.requestedAt)],
+        ])}
+        <p style="${emailStyles.body}">Review event reconciliation before paying. Open the event's finance panel or the organisation's settings to view the saved request and securely reveal its banking details. Payments are made manually.</p>
+        <p style="${emailStyles.small}">Banking details are available only in the authenticated admin portal.</p>
       `;
       actionUrl = 'https://4mpadel.co.za/admin';
       actionLabel = 'Review manual payout';
       break;
 
     case 'partner_invite':
+      section = 'Invitations';
       subject = `${vars.inviterName || 'Your partner'} invited you to ${vars.eventName || 'a tournament'}! 🎾`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">You've Been Invited!</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, <strong style="color: #FFFFFF;">${vars.inviterName || 'Your partner'}</strong> has invited you to register as their partner for <strong style="color: #FFFFFF;">${vars.eventName}</strong> in the <strong style="color: #FFFFFF;">${vars.division || 'Open'}</strong> division.
+        <h1 class="email-title" style="${emailStyles.title}">You've Been Invited!</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, <strong>${escapeEmailHtml(vars.inviterName || 'Your partner')}</strong> has invited you to register as their partner for <strong>${escapeEmailHtml(vars.eventName)}</strong> in the <strong>${escapeEmailHtml(vars.division || 'Open')}</strong> division.
         </p>
-        <p style="font-size: 14px; line-height: 1.6; color: #E2E8F0; margin-bottom: 24px;">
+        <p style="${emailStyles.body}">
           ${usesManualEntryPayment
             ? `To secure your team's spot in the draw, complete your entry fee via ${manualPaymentName}. The organiser will confirm your entry after verifying payment.`
             : `To secure your team's spot in the draw, register and complete payment using the link below. Your registration is only confirmed once payment is successful.`}
@@ -1100,22 +908,23 @@ async function generateEmailBody(
       break;
 
     case 'profile_invite': {
-      const searchedFor = vars.searchName ? ` (they searched for “${vars.searchName}”)` : '';
+      section = 'Invitations';
+      const searchedFor = vars.searchName ? ` (they searched for “${escapeEmailHtml(vars.searchName)}”)` : '';
       const divisionLine = vars.division
-        ? `<p style="font-size: 14px; line-height: 1.6; color: #E2E8F0; margin-bottom: 16px;">Division: <strong style="color: #FFFFFF;">${vars.division}</strong></p>`
+        ? `<p style="${emailStyles.body}">Division: <strong>${escapeEmailHtml(vars.division)}</strong></p>`
         : '';
       subject = `${vars.inviterName || 'A 4M Padel player'} invited you to join 4M Padel 🎾`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">You're Invited to 4M Padel!</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi there, <strong style="color: #FFFFFF;">${vars.inviterName || 'A 4M Padel player'}</strong> would like you as their partner for <strong style="color: #FFFFFF;">${vars.eventName || 'an upcoming tournament'}</strong>${searchedFor}.
+        <h1 class="email-title" style="${emailStyles.title}">You're Invited to 4M Padel!</h1>
+        <p style="${emailStyles.body}">
+          Hi there, <strong>${escapeEmailHtml(vars.inviterName || 'A 4M Padel player')}</strong> would like you as their partner for <strong>${escapeEmailHtml(vars.eventName || 'an upcoming tournament')}</strong>${searchedFor}.
         </p>
         ${divisionLine}
-        <p style="font-size: 14px; line-height: 1.6; color: #E2E8F0; margin-bottom: 24px;">
+        <p style="${emailStyles.body}">
           To enter this event, you'll first need a free 4M Padel player profile. Registration takes just a few minutes — then you can view the event and complete your entry.
         </p>
         ${eventCardHtml}
-        <p style="font-size: 13.5px; line-height: 1.6; color: #64748B; margin-top: 24px; margin-bottom: 0;">
+        <p style="font-size: 13.5px; line-height: 1.6; color: #626861; margin-top: 24px; margin-bottom: 0;">
           Once your profile is created, visit the event page to register and link up with your partner.
         </p>
       `;
@@ -1125,16 +934,17 @@ async function generateEmailBody(
     }
 
     case 'payment_reminder_general':
+      section = 'Payments';
       subject = `Payment Reminder: ${vars.eventName || 'Tournament'} — ${vars.daysLeft || ''} day${vars.daysLeft === 1 ? '' : 's'} left`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #FFFFFF; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Complete Your Entry Payment</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, this is a friendly reminder that we have not received payment for your registration in <strong style="color: #FFFFFF;">${vars.eventName || 'Tournament'}</strong>.
+        <h1 class="email-title" style="${emailStyles.title}">Complete Your Entry Payment</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, this is a friendly reminder that we have not received payment for your registration in <strong>${escapeEmailHtml(vars.eventName || 'Tournament')}</strong>.
         </p>
-        <p style="font-size: 14px; line-height: 1.6; color: #E2E8F0; margin-bottom: 16px;">
-          Registration closes in about <strong style="color: #9AE900;">${vars.daysLeft || 'a few'} day${vars.daysLeft === 1 ? '' : 's'}</strong>${vars.registrationClosesAt ? ` (${vars.registrationClosesAt})` : ''}. ${usesManualEntryPayment ? `Complete ${manualPaymentName} so the organiser can verify your entry.` : 'Please pay now to keep your spot in the draw.'}
+        <p style="${emailStyles.body}">
+          Registration closes in about <strong style="color: #27643f;">${escapeEmailHtml(vars.daysLeft || 'a few')} day${vars.daysLeft === 1 ? '' : 's'}</strong>${vars.registrationClosesAt ? ` (${escapeEmailHtml(vars.registrationClosesAt)})` : ''}. ${usesManualEntryPayment ? `Complete ${manualPaymentName} so the organiser can verify your entry.` : 'Please pay now to keep your spot in the draw.'}
         </p>
-        <p style="font-size: 14px; line-height: 1.6; color: #E2E8F0; margin-bottom: 24px;">
+        <p style="${emailStyles.body}">
           ${usesManualEntryPayment ? 'Your entry remains pending until the organiser marks the payment as received.' : 'Please secure your spot in the bracket by selecting the button below to pay your entry fee.'}
         </p>
         ${manualPaymentNoticeHtml}
@@ -1145,14 +955,15 @@ async function generateEmailBody(
       break;
 
     case 'payment_reminder_deadline':
+      section = 'Payments';
       subject = `⚠️ URGENT: Registration Closes Tomorrow for ${vars.eventName || 'Tournament'}!`;
       contentHtml = `
-        <h2 style="font-size: 24px; font-weight: 800; color: #EF4444; margin-top: 0; margin-bottom: 16px; font-family: 'Outfit', sans-serif;">Action Required: Deadline Closing!</h2>
-        <p style="font-size: 14.5px; line-height: 1.7; color: #94A3B8; margin-bottom: 24px;">
-          Hi ${vars.playerName || 'Player'}, registration for <strong style="color: #FFFFFF;">${vars.eventName || 'Tournament'}</strong> closes in about <strong style="color: #EF4444;">1 day</strong>${vars.registrationClosesAt ? ` (${vars.registrationClosesAt})` : ''}!
+        <h1 class="email-title" style="${emailStyles.title}">Action Required: Deadline Closing!</h1>
+        <p style="${emailStyles.body}">
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, registration for <strong>${escapeEmailHtml(vars.eventName || 'Tournament')}</strong> closes in about <strong style="color: #a33a30;">1 day</strong>${vars.registrationClosesAt ? ` (${escapeEmailHtml(vars.registrationClosesAt)})` : ''}!
         </p>
-        <div style="background-color: rgba(239, 68, 68, 0.08); border-left: 4px solid #EF4444; border-radius: 12px; padding: 20px; margin-bottom: 24px;">
-          <p style="font-size: 13.5px; line-height: 1.6; color: #FCA5A5; margin: 0; font-weight: 600;">
+        <div style="${emailStyles.alert}">
+          <p style="font-size: 13.5px; line-height: 1.6; color: #752d26; margin: 0; font-weight: 600;">
             ⚠️ Unpaid registrations will not be seeded or included in the final tournament draw brackets. ${usesManualEntryPayment ? `Complete ${manualPaymentName}; the organiser must then verify and mark your payment as received.` : 'To avoid being removed, please complete your payment immediately.'}
           </p>
         </div>
@@ -1164,19 +975,15 @@ async function generateEmailBody(
       break;
 
     default:
+      section = '';
       subject = vars.subject || 'Notification from 4M Padel';
-      contentHtml = `<p style="font-size: 14.5px; line-height: 1.7; color: #E2E8F0; font-family: 'Outfit', sans-serif;">${vars.message || ''}</p>`;
+      contentHtml = `<p style="font-size: 14.5px; line-height: 1.7; color: #171a17;">${vars.message || ''}</p>`;
   }
 
-  const html = wrapBrandTemplate(
-    contentHtml,
-    subject,
-    actionUrl,
-    actionLabel,
-    CLUB_EMAIL_TEMPLATES.has(template)
-      ? { logoUrl: EMAIL_CLUBS_LOGO_URL, logoAlt: '4M Padel Clubs' }
-      : undefined,
-  );
+  const html = renderEmail({
+    subject, section, title: section ? undefined : subject, contentHtml, actionUrl, actionLabel,
+    footerHtml: 'Sent by 4M Padel on behalf of the South African Padel Association (SAPA).',
+  });
   return { subject, html };
 }
 
@@ -1197,7 +1004,6 @@ const SUPER_ADMINS = ['bradein@dotsandcoms.co.za', 'brad@dotsandcoms.co.za', 'ad
 
 const ADMIN_ONLY_TEMPLATES = new Set([
   'entry_comped',
-  'broadcast',
   'org_approved',
   'org_rejected',
   'club_approved',
@@ -1228,15 +1034,17 @@ function isTrustedServiceCaller(authHeader: string | null): boolean {
   return !!serviceKey && authHeader === `Bearer ${serviceKey}`;
 }
 
-async function getAuthenticatedUser(authHeader: string) {
-  const supabaseUserClient = createClient(
+function buildEmailCaller(authHeader: string) {
+  return createClient(
     Deno.env.get('SUPABASE_URL') ?? '',
     Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-    { global: { headers: { Authorization: authHeader } } },
+    { global: { headers: { Authorization: authHeader } }, auth: { persistSession: false } },
   );
-  const { data: { user }, error } = await supabaseUserClient.auth.getUser();
-  if (error || !user) return null;
-  return user;
+}
+
+async function getAuthenticatedUser(authHeader: string) {
+  const { data: { user }, error } = await buildEmailCaller(authHeader).auth.getUser();
+  return error || !user ? null : user;
 }
 
 async function isAdminCaller(supabaseAdmin: ReturnType<typeof createClient>, email: string | undefined): Promise<boolean> {
@@ -1266,14 +1074,8 @@ serve(async (req: Request) => {
       throw new Error('RESEND_API_KEY is not configured in Edge Function secrets');
     }
 
-    let { to, template, variables, bcc } = await req.json();
-
-    if (!to && !bcc) {
-      throw new Error('Missing recipient email (to or bcc)');
-    }
-    if (!template) {
-      throw new Error('Missing email template identifier');
-    }
+    const { action, broadcastRequestId, ...input } = await req.json();
+    let { to, template, variables, bcc } = input;
 
     // Initialize Supabase Admin Client
     supabaseAdmin = createClient(
@@ -1281,14 +1083,39 @@ serve(async (req: Request) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
 
+    const authHeader = req.headers.get('Authorization');
+    const trustedService = isTrustedServiceCaller(authHeader);
+    const isBroadcast = template === 'broadcast';
+    const verifiedSender = Deno.env.get('RESEND_VERIFIED_SENDER') || 'notifications.4mpadel.co.za';
+    if (action === 'broadcast_capability' || isBroadcast) {
+      const caller = authHeader && !trustedService ? buildEmailCaller(authHeader) : null;
+      const allowed = trustedService || await emailBroadcastAuthorized(caller, supabaseAdmin);
+      if (!allowed) {
+        return new Response(JSON.stringify({ error: 'Broadcast permission required' }), { status: 403, headers: corsHeaders });
+      }
+      if ((action === 'broadcast_capability' || broadcastRequestId !== undefined) && verifiedSender === 'onboarding@resend.dev') {
+        return new Response(JSON.stringify({ error: 'Broadcast delivery requires a verified sender domain' }), { status: 503, headers: corsHeaders });
+      }
+      if (action === 'broadcast_capability') {
+        return new Response(JSON.stringify({ version: broadcastCapability, batchSize: broadcastBatchSize }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+      if (broadcastRequestId !== undefined) {
+        if (!reviewedBroadcastBatch({ id: broadcastRequestId, to, bcc, subject: variables?.subject, message: variables?.message })) {
+          return new Response(JSON.stringify({ error: 'A valid reviewed BCC broadcast batch is required' }), { status: 400, headers: corsHeaders });
+        }
+        bcc = bcc.map((address: string) => address.trim().toLowerCase());
+      }
+    }
+    if (!to && !bcc) throw new Error('Missing recipient email (to or bcc)');
+    if (!template) throw new Error('Missing email template identifier');
+
     // --- Authorization -------------------------------------------------
     // Trusted server-to-server callers (service-role key) skip straight
     // through. Public application templates (org apply confirmation + admin
     // notify) may be sent by guests with the anon key. Everything else
     // requires a logged-in user; admin-only templates additionally need
     // an admin caller.
-    const authHeader = req.headers.get('Authorization');
-    if (!isTrustedServiceCaller(authHeader)) {
+    if (!trustedService && !isBroadcast) {
       const user = authHeader ? await getAuthenticatedUser(authHeader) : null;
       const isPublicApplication = PUBLIC_APPLICATION_TEMPLATES.has(template);
 
@@ -1340,11 +1167,10 @@ serve(async (req: Request) => {
       if (primaryTo) emailVars.recipientEmail = primaryTo;
     }
 
-    // Compile beautiful HTML body and subject (asynchronous for db lookup)
+    // Render the email after looking up any linked event and entry details.
     const { subject, html } = await generateEmailBody(supabaseAdmin, template, emailVars);
 
     // Check if verified sender domain exists, otherwise fallback to custom domain
-    const verifiedSender = Deno.env.get('RESEND_VERIFIED_SENDER') || 'notifications.4mpadel.co.za';
     const fromAddress = verifiedSender === 'onboarding@resend.dev' 
       ? '"4M Padel SA" <onboarding@resend.dev>' 
       : verifiedSender.includes('@')
@@ -1367,19 +1193,16 @@ serve(async (req: Request) => {
         finalTo = [sandboxOwner];
         finalBcc = undefined; // clear bcc when redirecting to owner
         
-        // Inject a premium glassmorphic sandbox warning banner at the top of the content
         const sandboxBanner = `
-          <div style="background-color: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.2); padding: 20px; border-radius: 16px; margin-bottom: 24px; font-family: 'Outfit', 'Inter', Helvetica, Arial, sans-serif; text-align: left;">
-            <div style="font-size: 10px; font-weight: 900; text-transform: uppercase; color: #F59E0B; letter-spacing: 1.5px; margin-bottom: 6px;">⚠️ Sandbox Environment Redirect</div>
-            <div style="font-size: 13px; color: #94A3B8; line-height: 1.6; margin: 0;">
-              This transactional email was originally destined for <strong style="color: #FFFFFF;">${originalRecipients}</strong>. 
-              Since you are using a Resend sandbox account, it has been automatically redirected to your verified email (<span style="color: #9AE900; font-weight: bold;">${sandboxOwner}</span>) so you can safely test the workflow and visual templates.
-            </div>
+          <div style="${emailStyles.notice}">
+            ${emailBadge('Sandbox redirect', 'warning')}
+            <p style="margin:8px 0 0;font-size:13px;line-height:1.55;">
+              Originally addressed to <strong>${escapeEmailHtml(originalRecipients)}</strong>.
+              This test message was redirected to <strong>${escapeEmailHtml(sandboxOwner)}</strong>.
+            </p>
           </div>
         `;
-        
-        // Inject banner right before the compiled email content body
-        finalHtml = html.replace('<!-- Content Body -->', `<!-- Content Body -->\n${sandboxBanner}`);
+        finalHtml = html.replace(emailContentMarker, () => sandboxBanner);
       }
     }
 
@@ -1424,6 +1247,7 @@ serve(async (req: Request) => {
       headers: {
         'Authorization': `Bearer ${resendApiKey}`,
         'Content-Type': 'application/json',
+        ...(isBroadcast && broadcastRequestId ? { 'Idempotency-Key': `reviewed-email-broadcast/${broadcastRequestId}` } : {}),
       },
       body: JSON.stringify(payload),
     });

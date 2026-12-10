@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { transform } from 'esbuild';
+import * as emailLayout from '../supabase/functions/_shared/email-layout.ts';
 
 const source = (await fs.readFile('supabase/functions/send-email/index.ts', 'utf8')).replace(/^import .*;\n/gm, '');
 const { code } = await transform(source, { loader: 'ts', format: 'cjs' });
@@ -26,7 +27,7 @@ function fixture({ allowed = true, signedIn = true } = {}) {
         }),
     });
     vm.runInNewContext(code, {
-        exports: {}, createClient, serve: fn => { handler = fn; }, Response, Request,
+        ...emailLayout, exports: {}, createClient, serve: fn => { handler = fn; }, Response, Request,
         registrationEmailAllowed: paymentModule.exports.registrationEmailAllowed,
         console: { info() {}, warn() {}, error() {} },
         Deno: { env: { get: name => ({ SUPABASE_URL: 'https://project.test', SUPABASE_ANON_KEY: 'public-key', SUPABASE_SERVICE_ROLE_KEY: 'server-key', RESEND_API_KEY: 'email-key' })[name] } },

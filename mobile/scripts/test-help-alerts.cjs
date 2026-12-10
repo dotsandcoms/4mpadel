@@ -4,7 +4,7 @@ function load(file, dependencies = {}, extra = {}) {
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: result.exports, module: result, require: name => dependencies[name], Response, Request, URL, AbortSignal, fetch, console, ...extra });
  return result.exports;
 }
-const template = load('supabase/functions/deliver-help-alerts/template.ts');
+const template = require('../supabase/functions/deliver-help-alerts/template.ts');
 const delivery = load('supabase/functions/deliver-help-alerts/delivery.ts', { './template.ts': template });
 const sample = { id: '10000000-0000-0000-0000-000000000001', leaseId: 'lease-1', kind: 'escalated', requestId: '20000000-0000-0000-0000-000000000001', reference: '4M-2000000000', event: '<Event & court>', topic: 'payment', payload: null };
 function fixture() {
