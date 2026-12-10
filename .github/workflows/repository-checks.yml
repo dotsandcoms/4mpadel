@@ -123,6 +123,14 @@ jobs:
       - run: psql -X -q -v ON_ERROR_STOP=1 -d fourm_data_api_grant_test -f tests/refundReadAuthorization.sql
       - name: Verify Rankedin player claims and repairs
         run: psql -X -q -d fourm_data_api_grant_test -f tests/rankedinPlayerIdentity.sql
+      - name: Verify Americano roster privacy against existing tournament contracts
+        run: |
+          createdb fourm_americano_privacy_test
+          node tests/americanoRosterPrivacyDb.mjs
+      - name: Verify both fixed-pair scoring, ranking and Americano privacy migration orders
+        run: |
+          createdb fourm_prod_finish_fixture
+          node tests/fixedPairMigrationOrderDb.mjs
       - name: Verify native checkout reference compatibility
         run: |
           createdb fourm_native_checkout_test
