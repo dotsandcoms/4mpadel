@@ -5,5 +5,9 @@
 @source "./components/tournament/PublicNativeEventResults.jsx";
 
 body {
-  background: #090d0e;
+  background: var(--ap-bg);
+}
+
+.pt-rehearsal-page {
+  padding-top: clamp(14px, 3vw, 36px);
 }

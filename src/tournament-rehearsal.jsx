@@ -11,7 +11,7 @@ const fixture = typeof __TOURNAMENT_REHEARSAL__ === 'undefined' ? null : __TOURN
 const fixturePaths = fixture ? publicRehearsalPaths(fixture) : [];
 
 function RehearsalStatus({ loading = false }) {
-    return <main className="pt-page"><div className="pt-shell">
+    return <main className="pt-page pt-rehearsal-page"><div className="pt-shell">
         <p className="pt-eyebrow">Fictional staging rehearsal</p>
         {loading ? <p role="status">Checking the tournament…</p> : <h1>Tournament rehearsal unavailable</h1>}
     </div></main>;

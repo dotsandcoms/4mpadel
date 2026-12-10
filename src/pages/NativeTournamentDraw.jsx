@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
-import { ArrowLeft, CalendarDays, Check, Loader2, MapPin, Megaphone, RefreshCw, Share2 } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Check, Loader2, MapPin, Megaphone, RefreshCw, Share2, Trophy } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '../supabaseClient';
 import PlayerModal from '../components/PlayerModal';
@@ -50,6 +50,8 @@ export default function NativeTournamentDraw({ event, preview = false, rehearsal
     const selectedDraw = draws.find(draw => draw.id === selectedDrawId);
     const division = divisions.find(item => item.draws.some(draw => draw.id === selectedDrawId));
     const title = event.title || event.event_name || event.name || 'Tournament';
+    const poster = !rehearsal && (allowRankedin || !isRankedinHostedImage(event.custom_image_url))
+        ? event.custom_image_url : null;
     const changeParams = (changes, options) => setSearchParams(tournamentParams(searchParams, changes), options);
 
     useEffect(() => {
@@ -230,9 +232,30 @@ export default function NativeTournamentDraw({ event, preview = false, rehearsal
         document.getElementById(`tournament-tab-${tournamentTabs[index].id}`)?.focus();
     };
 
-    return <main className="pt-page"><div className="pt-shell">
-        <div className="pt-breadcrumb">{rehearsal ? <span>Fictional Staging rehearsal</span> : <Link to={`/events/${event.slug}`}><ArrowLeft size={15} />Event details</Link>}<button type="button" onClick={share}><Share2 size={15} />Share</button></div>
-        <header className="pt-event-header"><div><p className="pt-eyebrow">4M PADEL · TOURNAMENT CENTRE</p><h1>{title}</h1><div className="pt-event-meta">{event.start_date && <span><CalendarDays size={15} />{dateLabel(event.start_date)}{event.end_date && event.end_date !== event.start_date && ` – ${dateLabel(event.end_date)}`}</span>}{(event.location || event.venue_name || event.city) && <span><MapPin size={15} />{event.location || event.venue_name || event.city}</span>}</div></div><span className={`pt-event-status ${preview ? 'pt-preview-status' : ''}`}>{preview ? 'Draft preview' : loading ? 'Loading' : !draws.length ? 'Draws pending' : completed ? <><Check size={14} />Completed</> : draws.some(draw => draw.status === 'in_progress') ? 'In progress' : 'Published draws'}</span></header>
+    return <main className={rehearsal ? 'pt-page pt-rehearsal-page' : 'pt-page'}>
+    <div className="pt-shell">
+        <div className="pt-breadcrumb">
+            {rehearsal ? <span>Fictional Staging rehearsal</span> : <Link to={`/events/${event.slug}`}><ArrowLeft size={16} aria-hidden="true" />Event details</Link>}
+            <button type="button" onClick={share}><Share2 size={16} aria-hidden="true" />Share</button>
+        </div>
+        <div className="pt-workspace">
+        <header className="pt-event-header">
+            <div className="pt-event-identity">
+                <span className="pt-event-art" aria-hidden="true">
+                    {poster ? <img src={poster} alt="" /> : <Trophy size={24} />}
+                </span>
+                <div>
+                    <h1>{title}</h1>
+                    <div className="pt-event-meta">
+                        {event.start_date && <span><CalendarDays size={15} aria-hidden="true" />{dateLabel(event.start_date)}{event.end_date && event.end_date !== event.start_date && ` – ${dateLabel(event.end_date)}`}</span>}
+                        {(event.location || event.venue_name || event.city) && <span><MapPin size={15} aria-hidden="true" />{event.location || event.venue_name || event.city}</span>}
+                    </div>
+                </div>
+            </div>
+            <span className={`pt-event-status ${preview ? 'pt-preview-status' : ''}`}>
+                {preview ? 'Draft preview' : loading ? 'Loading' : !draws.length ? 'Draws pending' : completed ? <><Check size={14} aria-hidden="true" />Completed</> : draws.some(draw => draw.status === 'in_progress') ? 'In progress' : 'Published draws'}
+            </span>
+        </header>
         <nav className="pt-tabs" role="tablist" aria-label="Tournament views" onKeyDown={tabKeys}>{tournamentTabs.map(item => <button type="button" role="tab" id={`tournament-tab-${item.id}`} key={item.id} aria-selected={tab === item.id} aria-controls={`tournament-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} onClick={() => switchTab(item.id)}>{item.label}</button>)}</nav>
         <section className="pt-panel" role="tabpanel" id={`tournament-panel-${tab}`} aria-labelledby={`tournament-tab-${tab}`} tabIndex="0">
             {!loading && !error && draws.length > 0 && tab !== 'order-of-play' && <div className="pt-division-toolbar"><div className="pt-division-selector"><i style={{ background: colors.get(division?.id)?.color }} /><label>Division<select value={division?.id || ''} onChange={e => chooseDraw(divisions.find(item => item.id === e.target.value)?.draws[0]?.id)}>{divisions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>{division?.draws.length > 1 && <label className="pt-filter-label">Draw<select value={selectedDrawId} onChange={e => chooseDraw(e.target.value)}>{division.draws.map(draw => <option key={draw.id} value={draw.id}>{drawKindLabel(draw.draw_kind)}</option>)}</select></label>}<label className={`pt-filter-label pt-bracket-filter ${tab !== 'draws' || !branches.length ? 'pt-hidden' : ''}`}>Bracket<select value={branch?.id || ''} onChange={e => { changeParams({ tab, bracket: e.target.value }); setActiveRoundIndex(0); }}>{branches.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><span className="pt-division-status">{selectedDraw?.status === 'completed' ? 'Completed' : selectedDraw?.status === 'in_progress' ? 'In progress' : preview ? 'Draft' : 'Published'}</span></div>}
@@ -248,9 +271,10 @@ export default function NativeTournamentDraw({ event, preview = false, rehearsal
                 {tab === 'players' && <PublicRoster key={selectedDrawId} entries={entries} renderPlayers={renderPlayers} rotation={rotation} />}
             </>}
         </section>
+        </div>
         {!busy && draws.length > 0 && <footer className="pt-page-footer"><span>4M Padel · {rehearsal ? 'Staging test data' : preview ? 'Unpublished preview' : 'Updates automatically'}</span><button type="button" onClick={() => setRefreshTick(tick => tick + 1)}><RefreshCw size={13} />Refresh{lastUpdated && <span> · {sastTime(lastUpdated)}</span>}</button></footer>}
     </div>
-    {selectedMatch && <DrawActionDialog open title={`${selectedMatch.round_label || 'Match'} · Match ${selectedMatch.bracket_position || '–'}`} onClose={() => changeParams({ match: null }, { replace: true })} wide><div className="pt-match-detail"><div className="pt-detail-meta"><span style={{ color: colors.get(selectedMatch.division_id)?.color }}>{colors.get(selectedMatch.division_id)?.name}</span><span>{matchStatusLabel(selectedMatch)}</span></div><div className="pt-detail-legend"><span>Players</span><span className="pt-score-numbers">{scoreColumns(selectedMatch, data.sets)[0].sets.map((_, index) => <span key={index}>Set {index + 1}</span>)}<strong>{selectedMatch.score_unit === 'points' ? 'Points' : 'Sets'}</strong></span></div><div className="pt-detail-score">{[1, 2].map((slot, index) => {
+    {selectedMatch && <DrawActionDialog open title={`${selectedMatch.round_label || 'Match'} · Match ${selectedMatch.bracket_position || '–'}`} onClose={() => changeParams({ match: null }, { replace: true })} wide workspace><div className="pt-match-detail"><div className="pt-detail-meta"><span className="pt-detail-division"><i style={{ background: colors.get(selectedMatch.division_id)?.color }} aria-hidden="true" />{colors.get(selectedMatch.division_id)?.name}</span><span>{matchStatusLabel(selectedMatch)}</span></div><div className="pt-detail-legend"><span>Players</span><span className="pt-score-numbers">{scoreColumns(selectedMatch, data.sets)[0].sets.map((_, index) => <span key={index}>Set {index + 1}</span>)}<strong>{selectedMatch.score_unit === 'points' ? 'Points' : 'Sets'}</strong></span></div><div className="pt-detail-score">{[1, 2].map((slot, index) => {
         const id = selectedMatch[slot === 1 ? 'entry_one_id' : 'entry_two_id'];
         const score = scoreColumns(selectedMatch, data.sets)[index];
         return <div key={slot} className={id && selectedMatch.winner_entry_id === id ? 'pt-detail-winner' : ''}><div>{entryById.has(id) ? renderPlayers(entryById.get(id)) : sideName(selectedMatch, slot)}{id && selectedMatch.winner_entry_id === id && <span className="pt-winner-label"><Check size={13} />Winner</span>}</div><div className="pt-score-numbers">{score.sets.map((set, i) => <span key={i} title={`Set ${i + 1}`}>{set.games}{set.tiebreak != null && <sup>{set.tiebreak}</sup>}</span>)}<strong title={selectedMatch.score_unit === 'points' ? 'Points' : 'Sets won'}>{score.total ?? '–'}</strong></div></div>;
