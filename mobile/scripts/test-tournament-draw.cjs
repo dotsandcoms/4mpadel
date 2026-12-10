@@ -175,7 +175,7 @@ test('native finals and third-place playoffs sharing a round number stay separat
   }
 });
 function drawBoard(sections, matchId, results) {
-  const hooks = { useState: initial => [initial, () => {}], useMemo: fn => fn(), useEffect() {} };
+  const hooks = { useState: initial => [initial, () => {}], useMemo: fn => fn(), useEffect() {}, useRef: value => ({ current: value }) };
   const modules = {
     './tournament-bracket': { TournamentBracket: 'TournamentBracket' },
     react: hooks,

@@ -9,7 +9,7 @@ import { addToCalendar } from '@/lib/device-calendar';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Share, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
@@ -53,6 +53,23 @@ function EventContent() {
   const insets = useSafeAreaInsets();
   const tabPadding = useTabScenePadding();
   const tourScroll = useRef<ScrollView>(null), tourContent = useRef<View>(null!);
+  const eventTabsHeight = useRef(0);
+  const matchScrollTarget = useMemo(() => matchId ? { id, matchId } : null, [id, matchId]);
+  const activeMatchScroll = useRef(matchScrollTarget);
+  useLayoutEffect(() => {
+    activeMatchScroll.current = matchScrollTarget;
+    return () => { activeMatchScroll.current = null; };
+  }, [matchScrollTarget]);
+  const revealDrawMatch = useCallback((card: View) => {
+    const content = tourContent.current;
+    if (!content || !matchScrollTarget || activeMatchScroll.current !== matchScrollTarget) return;
+    card.measureLayout(content, (_x, y) => {
+      // Native measurement can finish after another push has opened a different match.
+      if (activeMatchScroll.current === matchScrollTarget && tourContent.current === content) {
+        tourScroll.current?.scrollTo({ y: Math.max(0, y - eventTabsHeight.current - 16), animated: false });
+      }
+    }, () => {});
+  }, [matchScrollTarget]);
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [divisions, setDivisions] = useState<Division[]>([]);
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
@@ -221,7 +238,8 @@ function EventContent() {
           {state === 'cancelled' && <View style={{ marginTop: 12 }}><Notice title="Event cancelled">This event is no longer taking place.</Notice></View>}
         </View>
       </View> : <View style={{ backgroundColor: '#F5F6F3', padding: 30 }}>{loading ? <ActivityIndicator color={loadingBlue} /> : <Notice title="Event unavailable" onRetry={load}>{error}</Notice>}</View>}
-      {event && <TourTarget id="event.tabs"><View style={{ flexDirection: 'row', backgroundColor: '#fff', paddingHorizontal: 16, borderBottomColor: '#e5e7eb', borderBottomWidth: 1 }}>
+      {event && <TourTarget id="event.tabs"><View onLayout={({ nativeEvent }) => { eventTabsHeight.current = nativeEvent.layout.height; }}
+        style={{ flexDirection: 'row', backgroundColor: '#fff', paddingHorizontal: 16, borderBottomColor: '#e5e7eb', borderBottomWidth: 1 }}>
         {['Overview', 'Activity', 'Players', 'Draws', 'Results', 'Media'].map(label => <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: label === tab }} onPress={() => { void trackEvent('feature_interaction', { feature: 'event_details', action: 'tab', selection: label.toLowerCase() }); setTab(label); }} style={{ flex: 1, paddingVertical: 16, borderBottomWidth: 2, borderBottomColor: label === tab ? '#0a0a0a' : 'transparent', alignItems: 'center' }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: label === tab ? '#0a0a0a' : '#65726B', fontSize: 12, fontWeight: label === tab ? '500' : '400' }}>{label}</Text></Pressable>)}
       </View></TourTarget>}
       {event && <View style={{ paddingHorizontal: 16, paddingTop: 24, gap: 24, backgroundColor: '#f9fafb', minHeight: 300 }}>
@@ -251,7 +269,7 @@ function EventContent() {
         {tab === 'Players' && <>{publicError ? <LightEmpty title="Players could not load" text={publicError} /> : !event.is_manual ? <LightButton label="View entry list on website" onPress={() => void runAction(() => openSitePath(`/calendar/${event.slug || event.id}?tab=players`, { forceBrowser: true }))} /> : teams.length ? teams.map(group => <TeamDivisionCard key={group.division.id} group={group} />) : <LightEmpty title="No players yet" text="Registered players will appear here." />}</>}
         {(tab === 'Draws' || tab === 'Results') && <>
           {loading ? <ActivityIndicator accessibilityLabel="Loading published draws" color={loadingBlue} /> : drawError ? <LightEmpty title="Tournament draws unavailable" text={drawError} /> : <>
-            {drawStatus.source !== 'none' ? <TournamentDraw event={event} source={drawStatus.source} directory={profiles} divisionId={divisionId} choiceId={drawChoiceId} matchId={matchId} results={tab === 'Results'} refreshKey={request.current} /> : <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'} text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />}
+            {drawStatus.source !== 'none' ? <TournamentDraw event={event} source={drawStatus.source} directory={profiles} divisionId={divisionId} choiceId={drawChoiceId} matchId={matchId} results={tab === 'Results'} refreshKey={request.current} onRevealMatch={revealDrawMatch} /> : <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'} text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />}
           </>}
         </>}
         {tab === 'Media' && <EventMedia key={event.id} event={event} onAction={runAction} />}
