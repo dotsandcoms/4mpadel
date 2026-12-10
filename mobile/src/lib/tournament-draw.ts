@@ -123,14 +123,20 @@ export function rankedinDrawSections(payload: unknown, directory: RankedPlayer[]
   });
 }
 
-export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], groups: Row[], standings: Row[], directory: RankedPlayer[] = []): DrawSection[] {
+export function nativeDrawMatchReader(entries: Row[], sets: Row[], directory: RankedPlayer[] = []) {
   const byEntry = new Map(entries.map(e => [e.id, e]));
+  const byMatch = new Map<string, Row[]>();
+  for (const set of sets) {
+    const matchSets = byMatch.get(set.match_id) ?? [];
+    matchSets.push(set);
+    byMatch.set(set.match_id, matchSets);
+  }
   const entryTeam = (id: unknown) => {
     const e = byEntry.get(id);
     return team(e ? { Seed: e.seed_number, FirstPlayer: { Name: e.player_one_name || e.team_name, profileId: e.player_one_id }, SecondPlayer: { Name: e.player_two_name, profileId: e.player_two_id } } : null, directory);
   };
   const normalized = (m: Row): DrawMatch => {
-    const setScores = sets.filter(s => s.match_id === m.id).sort((a, b) => a.set_number - b.set_number)
+    const setScores = (byMatch.get(m.id) ?? []).sort((a, b) => a.set_number - b.set_number)
       .map(s => [s.entry_one_games, s.entry_two_games]);
     const setTotals = m.result_summary;
     const summary = !setScores.length && ['completed', 'retired'].includes(m.status)
@@ -143,6 +149,11 @@ export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], 
       winner: m.winner_entry_id && m.winner_entry_id === m.entry_one_id ? 1 : m.winner_entry_id && m.winner_entry_id === m.entry_two_id ? 2 : null,
     };
   };
+  return { match: normalized, team: entryTeam };
+}
+
+export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], groups: Row[], standings: Row[], directory: RankedPlayer[] = []): DrawSection[] {
+  const { match: normalized, team: entryTeam } = nativeDrawMatchReader(entries, sets, directory);
   const sections: DrawSection[] = [];
   for (const g of groups) {
     const groupMatches = matches.filter(m => m.group_id === g.id).map(normalized);

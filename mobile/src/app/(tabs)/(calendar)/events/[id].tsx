@@ -5,6 +5,7 @@ import { trackEvent } from '@/lib/analytics';
 import { requestPushPermission } from '@/lib/notifications';
 import { EventNotificationBell } from '@/components/events/follow-tournament';
 import { TournamentDraw } from '@/components/events/tournament-draw';
+import { TournamentOrderOfPlay } from '@/components/events/tournament-order-of-play';
 import { addToCalendar } from '@/lib/device-calendar';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -41,6 +42,9 @@ import { fetchEventEntrySheet, readSavedEventRoster } from '@/lib/event-document
 import { publicEventAsset, rankedInPublicEventsEnabled } from '@/lib/public-event-source';
 import type { ArchivedRosterDivision } from '@/lib/rankedin-event-archive';
 import { entrySheetHtml } from '@/lib/event-pdf-html';
+
+const standardTabs = ['Overview', 'Activity', 'Players', 'Draws', 'Results', 'Media'];
+const tournamentTabs = ['Overview', 'Activity', 'Players', 'Draws', 'Order of Play', 'Results', 'Media'];
 
 export default function EventScreen() { return <EventContent />; }
 function EventContent() {
@@ -80,7 +84,8 @@ function EventContent() {
   const playerDownloadLock = useRef(false);
   const [selectedVenue, setSelectedVenue] = useState('');
   const [tab, setTab] = useState('Overview');
-  useEffect(() => { setTab(['Overview', 'Activity', 'Players', 'Draws', 'Results', 'Media'].includes(initialTab || '') ? initialTab! : matchId || divisionId ? 'Draws' : 'Overview'); }, [id, initialTab, matchId, divisionId]);
+  useEffect(() => { setTab(initialTab && tournamentTabs.includes(initialTab) ? initialTab : matchId || divisionId ? 'Draws' : 'Overview'); }, [id, initialTab, matchId, divisionId]);
+  const eventTabs = drawStatus.source === 'native' || tab === 'Order of Play' ? tournamentTabs : standardTabs;
   const [gender, setGender] = useState('Men');
   const request = useRef(0);
   const load = useCallback(async () => {
@@ -236,8 +241,14 @@ function EventContent() {
           {state === 'cancelled' && <View style={{ marginTop: 12 }}><Notice title="Event cancelled">This event is no longer taking place.</Notice></View>}
         </View>
       </View> : <View style={{ backgroundColor: '#F5F6F3', padding: 30 }}>{loading ? <ActivityIndicator color={loadingBlue} /> : <Notice title="Event unavailable" onRetry={load}>{error}</Notice>}</View>}
-      {event && <TourTarget id="event.tabs"><View style={{ flexDirection: 'row', backgroundColor: '#fff', paddingHorizontal: 16, borderBottomColor: '#e5e7eb', borderBottomWidth: 1 }}>
-        {['Overview', 'Activity', 'Players', 'Draws', 'Results', 'Media'].map(label => <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: label === tab }} onPress={() => { void trackEvent('feature_interaction', { feature: 'event_details', action: 'tab', selection: label.toLowerCase() }); setTab(label); }} style={{ flex: 1, paddingVertical: 16, borderBottomWidth: 2, borderBottomColor: label === tab ? '#0a0a0a' : 'transparent', alignItems: 'center' }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: label === tab ? '#0a0a0a' : '#65726B', fontSize: 12, fontWeight: label === tab ? '500' : '400' }}>{label}</Text></Pressable>)}
+      {event && <TourTarget id="event.tabs"><View style={{ backgroundColor: '#fff', borderBottomColor: '#e5e7eb', borderBottomWidth: 1 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 8 }} accessibilityRole="tablist" accessibilityLabel="Event views">
+          {eventTabs.map(label => <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: label === tab }} onPress={() => {
+            void trackEvent('feature_interaction', { feature: 'event_details', action: 'tab', selection: label.toLowerCase() }); setTab(label);
+          }} style={{ flexGrow: 1, minWidth: 44, paddingVertical: 16, paddingHorizontal: 10, borderBottomWidth: 2, borderBottomColor: label === tab ? '#0a0a0a' : 'transparent', alignItems: 'center' }}>
+            <Text style={{ color: label === tab ? '#0a0a0a' : '#65726B', fontSize: 12, fontWeight: label === tab ? '600' : '400' }}>{label}</Text>
+          </Pressable>)}
+        </ScrollView>
       </View></TourTarget>}
       {event && <View style={{ paddingHorizontal: 16, paddingTop: 24, gap: 24, backgroundColor: '#f9fafb', minHeight: 300 }}>
         {tab === 'Overview' && <>
@@ -280,6 +291,10 @@ function EventContent() {
               : <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'} text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />}
           </>}
         </>}
+        {tab === 'Order of Play' && (drawStatus.source === 'native'
+          ? <TournamentOrderOfPlay key={event.id} event={event} directory={profiles} refreshKey={request.current} divisionId={divisionId} matchId={matchId} />
+          : loading ? <ActivityIndicator accessibilityLabel="Loading the order of play" color={loadingBlue} />
+          : <LightEmpty title="Order of Play unavailable" text={drawError || 'A 4M timetable is unavailable for this event.'} />)}
         {tab === 'Media' && <EventMedia key={event.id} event={event} onAction={runAction} />}
         {tab === 'Activity' && <EventActivity event={event} directory={profiles} refreshKey={request.current} />}
 

@@ -1,13 +1,18 @@
 import { supabase } from './supabase';
 import { readRankedinEventArchive } from './rankedin-event-archive';
-import { rankedinEventId, type EventDrawStatus } from './event-draws';
+import { isPublicDrawEvent, rankedinEventId, type EventDrawStatus } from './event-draws';
 import { rankedInPublicEventsEnabled } from './public-event-source';
-import { nativeDrawSections, publishedDrawChoices, rankedinDrawSections, type DrawChoice } from './tournament-draw';
+import { nativeDrawMatchReader, nativeDrawSections, publishedDrawChoices, rankedinDrawSections, type DrawChoice } from './tournament-draw';
+import type { OrderOfPlayMatch } from './tournament-order-of-play';
 import type { EventDetail } from './events';
 import type { RankedPlayer } from './event-teams';
 
 type Snapshot = { payload: unknown; updatedAt: string | null; stale: boolean };
 const API = 'https://api.rankedin.com/v1/tournament';
+const entryFields = 'id,player_one_id,player_two_id,player_one_name,player_two_name,team_name,seed_number';
+const matchFields = 'id,group_id,stage,round_number,round_label,bracket_position,entry_one_id,entry_two_id,winner_entry_id,status,scheduled_start,court_name,result_summary';
+const setFields = 'match_id,set_number,entry_one_games,entry_two_games';
+const publishedStatuses = ['published', 'in_progress', 'completed'];
 async function sharedRankedin(eventId: number, url: string, choice?: DrawChoice): Promise<Snapshot> {
   const cached = await supabase.from('rankedin_cache').select('payload,updated_at').eq('url', url).maybeSingle();
   const row = cached.error ? null : cached.data;
@@ -41,7 +46,7 @@ export async function fetchTournamentDrawChoices(
   }
   if (source !== 'native') return [];
   const { data, error } = await supabase.from('draws').select('id,division_id,draw_kind,tournament_divisions(name)')
-    .eq('event_id', event.id).in('status', ['published', 'in_progress', 'completed']).order('created_at');
+    .eq('event_id', event.id).in('status', publishedStatuses).order('created_at');
   if (error) throw error;
   const choices = (data || []).map(d => {
     const division = Array.isArray(d.tournament_divisions) ? d.tournament_divisions[0] : d.tournament_divisions;
@@ -76,14 +81,74 @@ export async function fetchTournamentDraw(event: EventDetail, source: EventDrawS
   }
   // Published-only table policies are the same ones used by the website's native draw.
   const [entries, matches, groups, standings] = await Promise.all([
-    allRows((from, to) => supabase.from('draw_entries').select('id,player_one_id,player_two_id,player_one_name,player_two_name,team_name,seed_number').eq('draw_id', choice.id).order('id').range(from, to)),
-    allRows((from, to) => supabase.from('draw_matches').select('id,group_id,stage,round_number,round_label,bracket_position,entry_one_id,entry_two_id,winner_entry_id,status,scheduled_start,court_name,result_summary').eq('draw_id', choice.id).order('round_number').order('bracket_position').order('id').range(from, to)),
+    allRows((from, to) => supabase.from('draw_entries').select(entryFields).eq('draw_id', choice.id).order('id').range(from, to)),
+    allRows((from, to) => supabase.from('draw_matches').select(matchFields).eq('draw_id', choice.id).order('round_number').order('bracket_position').order('id').range(from, to)),
     allRows((from, to) => supabase.from('draw_groups').select('id,name,display_order').eq('draw_id', choice.id).order('display_order').order('id').range(from, to)),
     allRows((from, to) => supabase.from('draw_standings').select('entry_id,group_id,position,played,won,lost,standings_points').eq('draw_id', choice.id).order('id').range(from, to)),
   ]);
   const sets: any[] = [];
   for (let offset = 0; offset < matches.length; offset += 200) {
-    sets.push(...await allRows((from, to) => supabase.from('draw_match_sets').select('match_id,set_number,entry_one_games,entry_two_games').in('match_id', matches.slice(offset, offset + 200).map(m => m.id)).order('id').range(from, to)));
+    sets.push(...await allRows((from, to) => supabase.from('draw_match_sets').select(setFields).in('match_id', matches.slice(offset, offset + 200).map(m => m.id)).order('id').range(from, to)));
   }
   return { sections: nativeDrawSections(matches, entries, sets, groups, standings, directory), updatedAt: new Date().toISOString(), stale: false };
+}
+
+async function relatedRows(ids: string[], read: (keys: string[], from: number, to: number) => PromiseLike<{ data: any[] | null; error: unknown }>) {
+  const rows: any[] = [];
+  // Bound each IN filter so large events fit within a request URL.
+  for (let offset = 0; offset < ids.length; offset += 100) {
+    const keys = ids.slice(offset, offset + 100);
+    rows.push(...await allRows((from, to) => read(keys, from, to)));
+  }
+  return rows;
+}
+
+type Rotation = {
+  players: { id: string; name: string }[];
+  fixtures: { id: string; one: string[]; two: string[]; score?: [number, number] | null }[];
+};
+
+export async function fetchNativeOrderOfPlay(event: EventDetail, directory: RankedPlayer[]): Promise<OrderOfPlayMatch[]> {
+  if (!event.is_manual || !isPublicDrawEvent(event)) return [];
+  const rows = await allRows((from, to) => supabase.from('draw_matches')
+    .select(`${matchFields},draw_id,americano_fixture_key,draws!inner(division_id,tournament_divisions(name))`)
+    .eq('draws.event_id', event.id).in('draws.status', publishedStatuses).neq('status', 'cancelled')
+    .not('scheduled_start', 'is', null).order('id').range(from, to));
+  const entryIds = [...new Set<string>(rows.flatMap(row => [row.entry_one_id, row.entry_two_id]).filter(Boolean))];
+  const rotationIds = [...new Set<string>(rows.filter(row => row.americano_fixture_key).map(row => row.draw_id))];
+  const [entries, sets, rotations] = await Promise.all([
+    relatedRows(entryIds, (ids, from, to) => supabase.from('draw_entries').select(entryFields).in('id', ids).order('id').range(from, to)),
+    relatedRows(rows.map(row => row.id), (ids, from, to) => supabase.from('draw_match_sets').select(setFields).in('match_id', ids).order('id').range(from, to)),
+    relatedRows(rotationIds, (ids, from, to) => supabase.from('draws').select('id,scoring_rules').eq('event_id', event.id)
+      .in('status', publishedStatuses).in('id', ids).order('id').range(from, to)),
+  ]);
+  const rotationsByDraw = new Map(rotations.flatMap(draw => {
+    const rotation: Rotation | undefined = draw.scoring_rules?.americano;
+    if (!Array.isArray(rotation?.players) || !Array.isArray(rotation.fixtures)) return [];
+    return [[draw.id, {
+      players: new Map(rotation.players.map(player => [player.id, player.name])),
+      fixtures: new Map(rotation.fixtures.map(fixture => [fixture.id, fixture])),
+    }] as const];
+  }));
+  const matches = rows.map(row => {
+    const rotation = rotationsByDraw.get(row.draw_id);
+    const fixture = rotation?.fixtures.get(row.americano_fixture_key);
+    if (!rotation || !fixture || !Array.isArray(fixture.one) || !Array.isArray(fixture.two)) return row;
+    const [one, two] = [fixture.one, fixture.two].map((players, index) => {
+      const id = `${row.id}:${index}`;
+      entries.push({ id, player_one_name: rotation.players.get(players[0]), player_two_name: rotation.players.get(players[1]) });
+      return id;
+    });
+    const score = fixture.score;
+    const hasScore = Array.isArray(score) && score.length === 2 && score.every(value => Number.isInteger(value) && value >= 0);
+    const winner = !hasScore || score[0] === score[1] ? null : score[0] > score[1] ? one : two;
+    return { ...row, entry_one_id: one, entry_two_id: two, winner_entry_id: winner, status: hasScore ? 'completed' : row.status,
+      result_summary: hasScore ? score : null };
+  });
+  const reader = nativeDrawMatchReader(entries, sets, directory);
+  return matches.flatMap(row => {
+    const draw = Array.isArray(row.draws) ? row.draws[0] : row.draws;
+    const division = Array.isArray(draw?.tournament_divisions) ? draw.tournament_divisions[0] : draw?.tournament_divisions;
+    return draw?.division_id ? [{ divisionId: draw.division_id, division: division?.name || 'Tournament draw', round: row.round_label, match: reader.match(row) }] : [];
+  });
 }

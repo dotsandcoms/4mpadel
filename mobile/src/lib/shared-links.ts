@@ -8,6 +8,7 @@ export function sharedCompetitionTab(tab: string | null) {
   const name = tab?.toLowerCase();
   if (name === 'draws') return 'Draws';
   if (name === 'results') return 'Results';
+  if (name === 'order-of-play' || name === 'order of play') return 'Order of Play';
 }
 
 export function sharedCalendarCompetitionParams(path: string) {
@@ -30,7 +31,7 @@ export function sharedCalendarCompetitionParams(path: string) {
   }
   const linkTab = tabs[0] ?? null;
   const tab = linkTab?.toLowerCase() === 'fixtures' ? 'Draws' : sharedCompetitionTab(linkTab);
-  const match = tab === 'Draws' && tabs.length === 1 && fixtures.length === 1 && fixtureIdPattern.test(fixtures[0])
+  const match = (tab === 'Draws' || tab === 'Order of Play') && tabs.length === 1 && fixtures.length === 1 && fixtureIdPattern.test(fixtures[0])
     ? fixtures[0].toLowerCase() : undefined;
   return { ...(tab ? { tab } : {}), ...(match ? { match } : {}) };
 }
@@ -55,7 +56,7 @@ export function sharedLinkDestination(path: string): SharedLinkDestination | nul
     const event = /^\/calendar\/([\w-]+)\/?$/.exec(url.pathname);
     if (event) {
       const { tab, match } = sharedCalendarCompetitionParams(path);
-      return `/events/${event[1]}${tab ? `?tab=${tab}` : ''}${match ? `&match=${match}` : ''}`;
+      return `/events/${event[1]}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}${match ? `&match=${match}` : ''}`;
     }
     const club = /^\/clubs\/([\w-]+)\/?$/.exec(url.pathname);
     if (club) return `/clubs/${club[1]}`;

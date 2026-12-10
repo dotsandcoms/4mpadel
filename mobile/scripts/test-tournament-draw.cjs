@@ -242,20 +242,108 @@ test('Draws and Results show only the selected final or playoff and title each m
     }
   }
 });
+test('native Order of Play reads published rows across divisions with paginated SDK requests', async () => {
+  const { createClient } = require('@supabase/supabase-js');
+  const requests = [];
+  const event = { id: 41, is_manual: true, is_visible: true, registration_access: 'public' };
+  const matches = Array.from({ length: 1001 }, (_, index) => ({
+    id: `m-${String(index).padStart(4, '0')}`, draw_id: 'fixed', stage: 'knockout', round_number: 1, round_label: 'Quarterfinals',
+    entry_one_id: 'pair-a', entry_two_id: 'pair-b', winner_entry_id: 'pair-a', status: 'completed',
+    scheduled_start: '2026-12-10T06:00:00Z', court_name: 'Court 2', result_summary: [2, 1],
+    draws: { event_id: event.id, status: 'published', division_id: 'men', tournament_divisions: { name: 'Men Open' } },
+  }));
+  const rotation = { ...matches[0], id: 'rotation', draw_id: 'mixed', status: 'scheduled',
+    americano_fixture_key: 'r1-m1', entry_one_id: null, entry_two_id: null, winner_entry_id: null, result_summary: null,
+    scheduled_start: '2026-12-10T22:05:00Z', court_name: 'Court 10',
+    draws: { event_id: event.id, status: 'in_progress', division_id: 'mixed', tournament_divisions: { name: 'Mixed' } },
+  };
+  const client = createClient('https://4m-order-of-play.example.test', 'fictional-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: async input => {
+      const url = new URL(input), query = url.searchParams;
+      requests.push(url);
+      const page = rows => rows.slice(Number(query.get('offset')), Number(query.get('offset')) + Number(query.get('limit')));
+      let rows;
+      switch (url.pathname) {
+        case '/rest/v1/draw_matches':
+          assert.match(query.get('select'), /result_summary.*draws!inner\(/);
+          assert.equal(query.get('draws.event_id'), `eq.${event.id}`);
+          assert.equal(query.get('draws.status'), 'in.(published,in_progress,completed)');
+          assert.equal(query.get('scheduled_start'), 'not.is.null');
+          assert.equal(query.get('status'), 'neq.cancelled');
+          assert.equal(query.get('order'), 'id.asc');
+          rows = page([...matches, rotation]);
+          break;
+        case '/rest/v1/draw_entries':
+          assert.equal(query.get('id'), 'in.(pair-a,pair-b)');
+          rows = [{ id: 'pair-a', player_one_name: 'Sébastien Fixture' }, { id: 'pair-b', player_one_name: 'Another Player' }];
+          break;
+        case '/rest/v1/draw_match_sets':
+          assert.ok(query.get('match_id').slice(4, -1).split(',').length <= 100);
+          rows = [];
+          break;
+        case '/rest/v1/draws':
+          assert.equal(query.get('id'), 'in.(mixed)');
+          assert.equal(query.get('event_id'), `eq.${event.id}`);
+          assert.equal(query.get('status'), 'in.(published,in_progress,completed)');
+          rows = [{ id: 'mixed', scoring_rules: { americano: {
+            players: ['Lucy', 'David', 'Sarah', 'Fabio'].map(name => ({ id: name.toLowerCase(), name })),
+            fixtures: [{ id: 'r1-m1', one: ['lucy', 'david'], two: ['sarah', 'fabio'], score: [15, 9] }],
+          } } }];
+          break;
+        default: assert.fail(`Unexpected request: ${url.pathname}`);
+      }
+      return new Response(JSON.stringify(rows), { headers: { 'Content-Type': 'application/json' } });
+    } },
+  });
+  const { fetchNativeOrderOfPlay } = loadDrawModule('tournament-draw-data', {
+    './supabase': { supabase: client }, './event-draws': loadDrawModule('event-draws'), './tournament-draw': mod.exports,
+  });
+  const items = await fetchNativeOrderOfPlay(event, []);
+  assert.equal(items.length, 1002);
+  const ranges = requests.filter(url => url.pathname === '/rest/v1/draw_matches').map(url => url.searchParams.get('offset'));
+  assert.deepEqual(ranges, ['0', '1000']);
+  assert.deepEqual(JSON.parse(JSON.stringify(items[0].match.scores)), [[2, 1]]);
+  const match = items.at(-1);
+  assert.equal(match.divisionId, 'mixed');
+  assert.equal(match.match.one.players[0].name, 'Lucy');
+  assert.equal(match.match.winner, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(match.match.scores)), [[15, 9]]);
+  const seen = requests.length;
+  assert.equal((await fetchNativeOrderOfPlay({ ...event, registration_access: 'code' }, [])).length, 0);
+  assert.equal((await fetchNativeOrderOfPlay({ ...event, is_manual: false, rankedin_id: '75512' }, [])).length, 0);
+  assert.equal(requests.length, seen);
+});
+test('Order of Play uses SAST dates, court order, divisions and accent-insensitive player search', () => {
+  const { orderOfPlayBookings, orderOfPlayCourts } = loadDrawModule('tournament-order-of-play');
+  const sample = (id, start, court, divisionId = 'open', status = 'Upcoming match') => ({ divisionId, division: 'Open', round: 'Final',
+    match: { id, status, start, court, one: { players: [{ name: 'Sébastien Fourie' }] }, two: { players: [] } } });
+  const bookings = orderOfPlayBookings([
+    sample('j', '2026-12-10T22:05:00Z', 'Court 10'), sample('i', '2026-12-10T22:00:00Z', 'Court 2', 'mixed'),
+    sample('h', '2026-12-10T21:55:00Z', 'Court 2'), sample('g', null, 'Court 2'),
+    sample('f', '2026-12-10T22:05:00Z', 'Court 10', 'open', 'Cancelled'),
+    sample('e', '2026-12-10T22:05:00Z', 'Court 10', 'open', 'Bye'),
+  ]);
+  assert.deepEqual(Array.from(bookings, item => [item.match.id, item.day]), [['h', '2026-12-10'], ['i', '2026-12-11'], ['j', '2026-12-11']]);
+  assert.deepEqual(Array.from(orderOfPlayCourts(bookings, '2026-12-11', '', 'fourie sebastien'), ([court, matches]) => [court, matches.length]), [['Court 2', 1], ['Court 10', 1]]);
+  assert.deepEqual(Array.from(orderOfPlayCourts(bookings, '2026-12-11', 'open', ''), ([court]) => court), ['Court 10']);
+  assert.equal(orderOfPlayCourts(bookings, '2026-12-11', '', 'Does not exist').length, 0);
+});
 test('draw and results tabs render in-app rather than routing through a browser', () => {
   const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
-  assert.match(screen, /<TournamentDraw event=/); assert.doesNotMatch(screen, /View published draws|openSitePath\(eventDrawPath/);
+  assert.match(screen, /<TournamentDraw event=/); assert.match(screen, /<TournamentOrderOfPlay key=/); assert.doesNotMatch(screen, /View published draws|openSitePath\(eventDrawPath/);
 });
+function loadDrawModule(name, modules = {}) {
+  const module = { exports: {} };
+  const code = ts.transpileModule(fs.readFileSync(`src/lib/${name}.ts`, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(code, { module, exports: module.exports, URL, AbortController, setTimeout, clearTimeout, require: key => modules[key] });
+  return module.exports;
+}
 function drawLinks({ receipt, event, rankedInPublicEventsEnabled = true } = {}) {
   const routes = [], browsers = [], requests = [];
-  const load = (name, modules = {}) => {
-    const module = { exports: {} };
-    const code = ts.transpileModule(fs.readFileSync(`src/lib/${name}.ts`, 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    }).outputText;
-    vm.runInNewContext(code, { module, exports: module.exports, URL, AbortController, setTimeout, clearTimeout, require: key => modules[key] });
-    return module.exports;
-  };
+  const load = loadDrawModule;
   const sharedLinks = load('shared-links');
   const { openSitePath } = load('site', {
     'expo-router': { router: { push: route => routes.push(JSON.parse(JSON.stringify(route))) } },
@@ -299,6 +387,8 @@ test('website draw and event links open the requested native tab and preserve na
   assert.deepEqual(routes[5], { pathname: '/events/[id]', params: { id: 'nationals', tab: 'Results' } });
   await openSitePath('/calendar/nationals?tab=unsupported');
   assert.deepEqual(routes[6], { pathname: '/events/[id]', params: { id: 'nationals' } });
+  await openSitePath(`/native-draws/470?tab=order-of-play&match=${match}`);
+  assert.deepEqual(routes[7], { pathname: '/events/[id]', params: { id: '470', tab: 'Order of Play', drawSource: 'native', match } });
   assert.deepEqual(requests, []);
 });
 
@@ -315,6 +405,7 @@ test('official Calendar fixture links keep one exact fixture in the native Draws
     ['?tab=fixtures&match=75218', { tab: 'Draws' }],
     [`?tab=fixtures&match=${match}=unexpected`, { tab: 'Draws' }],
     [`?tab=Results&match=${match}`, { tab: 'Results' }],
+    [`?tab=order-of-play&match=${match}`, { tab: 'Order of Play', match }],
     [`?match=${match}`, {}],
     [`#?tab=Draws&match=${match}`, {}],
   ];
@@ -322,7 +413,7 @@ test('official Calendar fixture links keep one exact fixture in the native Draws
     const path = `/calendar/club-league${query}`;
     await openSitePath(path);
     assert.deepEqual(routes.at(-1), { pathname: '/events/[id]', params: { id: 'club-league', ...params } });
-    const expected = `/events/club-league${params.tab ? `?tab=${params.tab}` : ''}${params.match ? `&match=${params.match}` : ''}`;
+    const expected = `/events/club-league${params.tab ? `?tab=${encodeURIComponent(params.tab)}` : ''}${params.match ? `&match=${params.match}` : ''}`;
     const destination = sharedLinkDestination(`${origin}${path}`);
     assert.equal(destination, expected);
     deferSharedLink(destination);
