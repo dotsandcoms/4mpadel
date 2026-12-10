@@ -258,7 +258,6 @@
 }
 .pt-schedule-filters {
     display:flex;
-    flex-wrap:wrap;
     align-items:end;
     gap:12px
 }
@@ -366,8 +365,10 @@
 }
 .pt-venue-grid th:first-child {
     inset-inline-start:0;
-    padding:12px 8px;
+    width:1%;
+    padding:12px;
     z-index:1;
+    white-space:nowrap;
     font-variant-numeric:tabular-nums
 }
 .pt-venue-grid thead th:first-child {
@@ -1179,6 +1180,9 @@
     }
     .pt-schedule-toolbar>.pt-day-list,.pt-schedule-filters {
         flex:1 1 100%
+    }
+    .pt-schedule-filters {
+        flex-wrap:wrap
     }
     .pt-schedule-filters>.pt-search,.pt-schedule-filters>.pt-filter-label {
         flex:1 1 130px;
