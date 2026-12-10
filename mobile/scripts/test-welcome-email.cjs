@@ -1,6 +1,6 @@
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
 function load(file, env = {}) { const mod = { exports: {} }; vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { module: mod, exports: mod.exports, ...env }); return mod.exports; }
-const template = load('supabase/functions/native-welcome-email/template.ts');
+const template = require('../supabase/functions/native-welcome-email/template.ts');
 function setup() {
   const state = { user: { id: 'u1', email: 'player@example.com', email_confirmed_at: '2026-01-01' }, player: { name: '<Brad>' }, row: null, sends: [], ok: true };
   let handler;

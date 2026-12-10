@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { transformSync } from 'esbuild';
+import { requiresAuth } from '../src/utils/routeAccess.js';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const readJson = (path) => JSON.parse(read(path));
@@ -60,4 +61,16 @@ test('the web association files match the native app identifiers and verified UR
   for (const path of ['/.well-known/apple-app-site-association', '/.well-known/assetlinks.json']) {
     assert.deepEqual(rewrites.slice(0, 2).find((entry) => entry.source === path), { source: path, destination: path });
   }
+});
+
+test('a shared Americano opens for guests and is excluded from indexing and outgoing referrers', () => {
+  assert.equal(requiresAuth('/americano/00000000-0000-4000-8000-000000000001'), false);
+  assert.equal(requiresAuth('/americano/games'), true);
+  const { headers, rewrites } = readJson('vercel.json');
+  const share = headers.find(entry => entry.source === '/americano/:id');
+  assert.deepEqual(share.headers, [
+    { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+    { key: 'Referrer-Policy', value: 'no-referrer' },
+  ]);
+  assert.ok(rewrites.some(entry => entry.source.includes('|americano|') && entry.destination === '/index.html'));
 });

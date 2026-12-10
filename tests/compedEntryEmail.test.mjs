@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { transform } from 'esbuild';
+import * as emailLayout from '../supabase/functions/_shared/email-layout.ts';
 
 // Exercise the actual edge template without starting its HTTP server or sending mail.
 const source = await readFile(new URL('../supabase/functions/send-email/index.ts', import.meta.url), 'utf8');
 const templateSource = source.slice(0, source.indexOf('serve(async (req: Request)'))
     .replace(/^import .*;\n/gm, '') + '\nexport { generateEmailBody, ADMIN_ONLY_TEMPLATES };';
 const { code } = await transform(templateSource, { loader: 'ts', format: 'esm' });
-const { generateEmailBody, ADMIN_ONLY_TEMPLATES } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { generateEmailBody, ADMIN_ONLY_TEMPLATES } = new Function(...Object.keys(emailLayout), code.replace(/export \{[^}]*\};?\s*$/, 'return { generateEmailBody, ADMIN_ONLY_TEMPLATES };'))(...Object.values(emailLayout));
 
 for (const payment_method of ['platform', 'eft', 'external']) {
     test(`comp confirmation waives fees and excludes payment instructions for ${payment_method}`, async () => {
