@@ -1,4 +1,5 @@
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
+import { emailStyles, emailTheme, renderEmail } from '../../../../supabase/functions/_shared/email-layout.ts';
+
 export function welcomePayload(email: string, name: string, sender: string) {
   const features = [
     ['Find your next tournament', 'Discover local events and register yourself and your partner from the app.'],
@@ -8,9 +9,22 @@ export function welcomePayload(email: string, name: string, sender: string) {
   ];
   const from = sender.includes('@') ? sender : `noreply@${sender}`;
   const greeting = `Welcome to 4M Padel, ${name.trim().split(/\s+/)[0] || 'Player'}!`;
+  const subject = 'Your 4M Padel profile is ready 🎾';
+  const contentHtml = `
+    <p style="${emailStyles.body}">Your player profile is ready. Your next match, your favourite players and your padel community are all in one place.</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-bottom:1px solid ${emailTheme.line};">
+      ${features.map(([title, body]) => `<tr><td style="padding:12px 0;border-top:1px solid ${emailTheme.line};">
+        <h2 style="${emailStyles.subheading}margin-bottom:3px;">${title}</h2>
+        <p style="${emailStyles.body}margin:0;">${body}</p>
+      </td></tr>`).join('')}
+    </table>
+    <p style="${emailStyles.body}margin:15px 0 0;">See you on court,<br>The 4M Padel team</p>`;
   return {
-    from: `4M Padel SA <${from}>`, to: [email], subject: 'Your 4M Padel profile is ready 🎾',
+    from: `4M Padel SA <${from}>`, to: [email], subject,
     text: `${greeting}\n\nYour player profile is ready. Here’s what you can do in the app:\n\n${features.map(([title, body]) => `${title}\n${body}`).join('\n\n')}\n\nOpen the 4M Padel app to get started.\nhttps://4mpadel.com\n\nSee you on court,\nThe 4M Padel team`,
-    html: `<!doctype html><html><body style="margin:0;background:#F5F6F3;font-family:Arial,sans-serif;color:#16251F"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:32px 16px"><table role="presentation" width="100%" style="max-width:580px;background:#FFFFFF;border-radius:20px" cellspacing="0" cellpadding="0"><tr><td style="padding:32px"><p style="color:#2449D8;font-weight:800;letter-spacing:2px">4M PADEL</p><h1 style="font-size:28px;line-height:1.2">${escapeHtml(greeting)}</h1><p style="line-height:1.6;color:#52625A">Your player profile is ready. Your next match, your favourite players and your padel community are all in one place.</p>${features.map(([title, body]) => `<div style="padding:18px 0;border-bottom:1px solid #E5EAE2"><h2 style="font-size:18px;margin:0 0 8px;color:#2449D8">${title}</h2><p style="font-size:15px;line-height:1.6;margin:0;color:#52625A">${body}</p></div>`).join('')}<p style="font-weight:bold;margin-top:28px">Open the 4M Padel app to get started.</p><p style="line-height:1.6">See you on court,<br>The 4M Padel team</p><a href="https://4mpadel.com" style="color:#2449D8">Visit 4M Padel</a></td></tr></table></td></tr></table></body></html>`,
+    html: renderEmail({
+      subject, title: greeting, section: 'Player profile', contentHtml,
+      actionUrl: 'https://4mpadel.com', actionLabel: 'Visit 4M Padel',
+    }),
   };
 }
