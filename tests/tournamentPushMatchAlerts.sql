@@ -34,6 +34,7 @@ ALTER TABLE tournament_schedules ADD COLUMN status text, ADD COLUMN published_re
 \ir ../mobile/supabase/migrations/20260928140000_followed_registration_closed.sql
 \ir ../mobile/supabase/migrations/20261007130000_following_activity.sql
 \ir ../mobile/supabase/migrations/20261008065214_following_important_tournament_updates.sql
+\ir ../mobile/supabase/migrations/20261210070433_notify_players_when_match_booking_is_removed.sql
 \ir ../mobile/supabase/migrations/20261210090217_deliver_urgent_match_alerts.sql
 
 BEGIN;
@@ -195,6 +196,93 @@ UPDATE players SET notification_prefs = '{}' WHERE email = 'alice@example.test';
 SAVEPOINT booking_queue_load;
 SELECT pg_temp.assert_urgent_claim('schedule_changed', :'match_id');
 ROLLBACK TO SAVEPOINT booking_queue_load;
+
+SAVEPOINT near_booking_removal;
+
+-- Leave over 500 ordinary notification jobs waiting before the outbox and device limits.
+INSERT INTO tournament_notification_jobs(event_id,email,topic,revision,type,title,body,path,data,fire_at,expires_at)
+SELECT 101,'alice@example.test','producer-backlog:'||n,'v1','club_announcement','Routine job','Fixture only',
+  '/events/101','{}',now()-interval '10 minutes',now()+interval '1 hour'
+FROM generate_series(1,510) n;
+
+-- Match the published fields written together by the Admin removal RPC.
+UPDATE draw_matches SET status='pending' WHERE id=:'match_id';
+UPDATE tournament_schedules SET published_assignments=published_assignments-:'match_id', published_revision=4 WHERE event_id=101;
+SELECT pg_temp.assert((
+  SELECT count(*)=4 AND bool_and(context ? 'skip')
+  FROM match_outbox WHERE type='match_reminder' AND NOT obsolete
+), 'A cleared booking must invalidate its reminders before the next refresh');
+SELECT refresh_tournament_notifications();
+SELECT pg_temp.assert((
+  SELECT array_agg(email ORDER BY email)=ARRAY['alice@example.test','bob@example.test','charlie@example.test','diana@example.test']
+    AND bool_and(data->>'urgent_match_alert'='true' AND expires_at=now()+interval '5 minutes')
+    AND bool_and(body LIKE '%was removed.%new time and court are to be confirmed.%')
+    AND bool_and(path='/events/101?division='||:'division_id'||'&match='||:'match_id' AND NOT (context ? 'skip'))
+  FROM match_outbox WHERE type='schedule_changed' AND NOT obsolete
+), 'Near-start booking removals must reach the outbox ahead of older jobs and address only current entrants');
+SELECT pg_temp.assert((
+  SELECT count(*) FILTER (WHERE fired_revision IS NOT NULL)=496
+    AND count(*) FILTER (WHERE fired_revision IS NULL)=14
+  FROM tournament_notification_jobs WHERE topic LIKE 'producer-backlog:%'
+), 'Urgent materialisation must leave room for ordinary notifications in the same batch');
+
+UPDATE players SET notification_prefs='{"schedule_changed":false}' WHERE email='bob@example.test';
+SELECT pg_temp.assert((
+  SELECT count(*)=1 AND bool_and(context#>>'{preferences,schedule_changed}'='false') FROM match_outbox
+  WHERE email='bob@example.test' AND type='schedule_changed' AND NOT obsolete
+), 'The delivery worker must receive the current opt-out for an urgent booking removal');
+UPDATE players SET notification_prefs='{}' WHERE email='bob@example.test';
+
+SELECT pg_temp.assert_urgent_claim('schedule_changed', :'match_id');
+
+UPDATE draw_matches SET status='scheduled' WHERE id=:'match_id';
+SELECT pg_temp.publish_booking(now()+interval '30 seconds','Court 4',5);
+SELECT pg_temp.assert((
+  SELECT count(*)=4 AND bool_and(context ? 'skip')
+  FROM match_outbox WHERE type='schedule_changed' AND body LIKE '%was removed.%'
+), 'A rebooked match must make a queued removal message stale before the next refresh');
+SELECT refresh_tournament_notifications();
+SELECT pg_temp.assert((
+  SELECT count(*)=4 AND bool_and(data->>'urgent_match_alert'='true'
+    AND body LIKE '%on Court 4.%' AND NOT (context ? 'skip'))
+  FROM match_outbox WHERE type='schedule_published' AND NOT obsolete
+), 'Rebooking must deliver the exact new court to the same players');
+SELECT pg_temp.assert((
+  SELECT count(*)=4 AND bool_and(obsolete) FROM match_outbox
+  WHERE type='schedule_changed' AND body LIKE '%was removed.%'
+), 'Rebooking must obsolete any unsent removal notifications');
+ROLLBACK TO SAVEPOINT near_booking_removal;
+
+SAVEPOINT move_away_from_old_start;
+SELECT pg_temp.publish_booking(now()+interval '2 hours','Court 4',4);
+SELECT refresh_tournament_notifications();
+SELECT pg_temp.assert((
+  SELECT count(*)=4 AND bool_and(data->>'urgent_match_alert'='true'
+    AND body LIKE '%on Court 3 → %on Court 4.%' AND NOT (context ? 'skip'))
+  FROM match_outbox WHERE type='schedule_changed' AND NOT obsolete
+), 'Moving a match away from a near start must warn the players urgently about the old slot');
+
+-- Once the last published start is far away, a removal settles normally.
+UPDATE draw_matches SET status='pending' WHERE id=:'match_id';
+UPDATE tournament_schedules SET published_assignments=published_assignments-:'match_id', published_revision=5 WHERE event_id=101;
+SELECT refresh_tournament_notifications();
+SELECT pg_temp.assert((
+  SELECT count(*)=4 AND bool_and(fire_at=now()+interval '60 seconds'
+    AND data->>'urgent_match_alert' IS DISTINCT FROM 'true')
+  FROM tournament_notification_jobs WHERE topic='match-update:'||:'match_id' AND body LIKE '%was removed.%'
+), 'Removing a routine future booking must retain the normal delay');
+ROLLBACK TO SAVEPOINT move_away_from_old_start;
+
+SAVEPOINT cancel_near_start;
+UPDATE draw_matches SET status='cancelled' WHERE id=:'match_id';
+UPDATE tournament_schedules SET published_assignments=published_assignments-:'match_id', published_revision=4 WHERE event_id=101;
+SELECT refresh_tournament_notifications();
+SELECT pg_temp.assert((
+  SELECT count(*)=4 AND bool_and(data->>'urgent_match_alert'='true' AND body LIKE '%has been cancelled.%'
+    AND body NOT LIKE '%new time and court%' AND NOT (context ? 'skip'))
+  FROM match_outbox WHERE type='schedule_changed' AND NOT obsolete
+), 'A real cancellation must be urgent near the previous start and use cancellation wording');
+ROLLBACK TO SAVEPOINT cancel_near_start;
 
 UPDATE draw_matches SET status = 'in_progress' WHERE id = :'match_id';
 SELECT refresh_tournament_notifications();

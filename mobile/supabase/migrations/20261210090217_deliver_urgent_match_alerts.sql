@@ -1,7 +1,19 @@
 begin;
 
--- A last-minute booking change must be eligible before the match starts. Keep
--- the ordinary settling delay for future bookings and the existing job key.
+-- Use the reviewed planner so a later deployment cannot replace a newer worker contract.
+do $match_alert_planner_predecessor$
+begin
+    if not exists (select from pg_proc p
+        where p.oid=to_regprocedure('public.plan_tournament_push(bigint,text,text,text,text,text,text,text,jsonb,timestamptz,timestamptz)')
+          and p.prosecdef and p.proconfig=array['search_path=public']
+          and md5(regexp_replace(p.prosrc,'[[:space:]]+','','g'))='9c1f39285566deef4a6917fbb6c719dc') then
+        raise exception 'Could not identify the reviewed tournament notification planner' using errcode='55000';
+    end if;
+end;
+$match_alert_planner_predecessor$;
+
+-- A last-minute booking change must be eligible even if the old slot is the
+-- time players know. Keep the ordinary delay for other bookings and the same job key.
 create or replace function public.plan_tournament_push(
     p_event bigint, p_email text, p_topic text, p_revision text, p_type text,
     p_title text, p_body text, p_path text, p_data jsonb,
@@ -12,6 +24,7 @@ declare
     previous public.tournament_notification_jobs;
     match_state jsonb;
     scheduled_start timestamptz;
+    previous_start timestamptz;
     fire_at timestamptz := p_fire;
     expires_at timestamptz := p_expire;
     job_data jsonb := p_data;
@@ -33,9 +46,17 @@ begin
                 end if;
                 fire_at := now();
                 expires_at := least(p_expire,now()+interval '5 minutes');
-            elsif p_type in ('schedule_published','schedule_changed') and match_state->>'status' in ('pending','scheduled') then
+            elsif p_type in ('schedule_published','schedule_changed')
+                and match_state->>'status' in ('pending','scheduled','cancelled') then
                 scheduled_start := nullif(match_state->>'start','')::timestamptz;
-                if scheduled_start between now()-interval '2 minutes' and now()+interval '2 minutes' then
+                if p_type='schedule_changed' then
+                    -- Refresh plans announcements before replacing the previous published snapshot.
+                    select nullif(s.state->>'start','')::timestamptz into previous_start
+                    from public.notification_match_snapshots s
+                    where s.match_id=(p_data->>'match_id')::uuid and s.state->>'event_id'=p_event::text;
+                end if;
+                if scheduled_start between now()-interval '2 minutes' and now()+interval '2 minutes'
+                    or previous_start between now()-interval '2 minutes' and now()+interval '2 minutes' then
                     job_data := p_data || jsonb_build_object('urgent_match_alert',true);
                     fire_at := now();
                     expires_at := now()+interval '5 minutes';
@@ -81,6 +102,23 @@ revoke all on function public.plan_tournament_push(bigint,text,text,text,text,te
     from public,anon,authenticated;
 grant execute on function public.plan_tournament_push(bigint,text,text,text,text,text,text,text,jsonb,timestamptz,timestamptz)
     to service_role;
+
+-- Materialise urgent jobs before the producer's 500-job cap. Delivery and
+-- recipient eligibility are rechecked by the existing worker afterwards.
+do $urgent_match_producer$
+declare
+    target regprocedure := to_regprocedure('public.refresh_tournament_notifications()');
+    definition text := pg_get_functiondef(target);
+    original constant text := 'ORDER BY fire_at LIMIT 500 FOR UPDATE SKIP LOCKED';
+    replacement constant text := $new$ORDER BY CASE WHEN data->>'urgent_match_alert'='true' THEN 0 ELSE 1 END,
+        fire_at,id LIMIT 500 FOR UPDATE SKIP LOCKED$new$;
+begin
+    if definition is null or length(definition)-length(replace(definition,original,''))<>length(original) then
+        raise exception 'Could not identify the installed tournament job queue ordering' using errcode='55000';
+    end if;
+    execute replace(definition,original,replacement);
+end;
+$urgent_match_producer$;
 
 -- Expand and claim time-sensitive first sends before older routine work and
 -- provider receipts. Preserve the installed recipient scope and token matching.

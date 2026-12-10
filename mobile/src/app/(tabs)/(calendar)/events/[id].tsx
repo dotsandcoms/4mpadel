@@ -25,7 +25,7 @@ import { fetchEventFederationBranding, type FederationBranding } from '@/lib/fed
 import { supabase } from '@/lib/supabase';
 import { eventLocation, eventWebUrl, formatEventRange } from '@/lib/home';
 import { openSitePath } from '@/lib/site';
-import { type EventDrawStatus } from '@/lib/event-draws';
+import { eventDrawSource, rankedinEventId, type EventDrawStatus } from '@/lib/event-draws';
 import { buildEventTeams, type RankedPlayer } from '@/lib/event-teams';
 import { TeamDivisionCard, TopSeedRows } from '@/components/events/event-teams';
 import { EventRichText } from '@/components/events/event-rich-text';
@@ -40,9 +40,34 @@ import { lightSapaTone as sapaTone } from '@/theme/sapa';
 import { fetchEventEntrySheet } from '@/lib/event-documents';
 import { entrySheetHtml } from '@/lib/event-pdf-html';
 
-export default function EventScreen() { return <EventContent />; }
-function EventContent() {
-  const { id, division, match, tab: initialTab, drawSource, drawChoice } = useLocalSearchParams<{ id: string; division?: string; match?: string; tab?: string; drawSource?: string; drawChoice?: string }>();
+type EventRoute = { id: string; division?: string; match?: string; tab?: string; drawSource?: string; drawChoice?: string };
+
+function eventDrawKey(event: EventDetail, preferNativeDraw: boolean) {
+  const source = eventDrawSource(event, preferNativeDraw);
+  return JSON.stringify([event.id, source, source === 'rankedin' ? rankedinEventId(event) : null]);
+}
+
+export default function EventScreen() {
+  const route = useLocalSearchParams<EventRoute>();
+  const [owner, setOwner] = useState<string | null>();
+  useEffect(() => {
+    let active = true, received = false;
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      received = true;
+      if (active) setOwner(session?.user.id ?? null);
+    });
+    void supabase.auth.getSession().then(({ data }) => {
+      if (active && !received) setOwner(data.session?.user.id ?? null);
+    }).catch(() => {
+      if (active && !received) setOwner(null);
+    });
+    return () => { active = false; data.subscription.unsubscribe(); };
+  }, []);
+  if (owner === undefined) return <ActivityIndicator accessibilityLabel="Loading event" color={loadingBlue} />;
+  return <EventContent key={JSON.stringify([route.id, owner])} {...route} />;
+}
+
+function EventContent({ id, division, match, tab: initialTab, drawSource, drawChoice }: EventRoute) {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const rankedinChoice = /^[1-9]\d*(?::[1-9]\d*)?$/;
   const divisionId = division && (uuid.test(division) || drawSource === 'rankedin' && rankedinChoice.test(division)) ? division : undefined;
@@ -54,22 +79,6 @@ function EventContent() {
   const tabPadding = useTabScenePadding();
   const tourScroll = useRef<ScrollView>(null), tourContent = useRef<View>(null!);
   const eventTabsHeight = useRef(0);
-  const matchScrollTarget = useMemo(() => matchId ? { id, matchId } : null, [id, matchId]);
-  const activeMatchScroll = useRef(matchScrollTarget);
-  useLayoutEffect(() => {
-    activeMatchScroll.current = matchScrollTarget;
-    return () => { activeMatchScroll.current = null; };
-  }, [matchScrollTarget]);
-  const revealDrawMatch = useCallback((card: View) => {
-    const content = tourContent.current;
-    if (!content || !matchScrollTarget || activeMatchScroll.current !== matchScrollTarget) return;
-    card.measureLayout(content, (_x, y) => {
-      // Native measurement can finish after another push has opened a different match.
-      if (activeMatchScroll.current === matchScrollTarget && tourContent.current === content) {
-        tourScroll.current?.scrollTo({ y: Math.max(0, y - eventTabsHeight.current - 16), animated: false });
-      }
-    }, () => {});
-  }, [matchScrollTarget]);
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [divisions, setDivisions] = useState<Division[]>([]);
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
@@ -77,11 +86,14 @@ function EventContent() {
   const [profiles, setProfiles] = useState<RankedPlayer[]>([]);
   const [organisation, setOrganisation] = useState<EventOrganisation | null>(null);
   const [eventFederation, setEventFederation] = useState<{ eventId: EventDetail['id']; branding: FederationBranding | null } | null>(null);
-  const [drawStatus, setDrawStatus] = useState<EventDrawStatus>({ source: 'none', hasDraw: false, hasResults: false, isFinished: false, isLive: false });
+  const [drawSnapshot, setDrawSnapshot] = useState<{ key: string; status: EventDrawStatus; revision: number } | null>(null);
+  const currentDraw = event && drawSnapshot?.key === eventDrawKey(event, preferNativeDraw) ? drawSnapshot : null;
+  const drawStatus = currentDraw?.status;
   const [drawError, setDrawError] = useState('');
   const [publicError, setPublicError] = useState('');
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -93,10 +105,31 @@ function EventContent() {
   const [selectedVenue, setSelectedVenue] = useState('');
   const [tab, setTab] = useState('Overview');
   useEffect(() => { setTab(['Overview', 'Activity', 'Players', 'Draws', 'Results', 'Media'].includes(initialTab || '') ? initialTab! : matchId || divisionId ? 'Draws' : 'Overview'); }, [id, initialTab, matchId, divisionId]);
+  const drawViewKey = currentDraw && currentDraw.status.source !== 'none'
+    ? JSON.stringify([currentDraw.key, currentDraw.status.hasDraw]) : null;
+  const matchScrollTarget = useMemo(() => (
+    matchId && drawViewKey && (tab === 'Draws' || tab === 'Results') ? { drawViewKey, matchId, tab, divisionId, drawChoiceId } : null
+  ), [drawViewKey, matchId, tab, divisionId, drawChoiceId]);
+  const activeMatchScroll = useRef(matchScrollTarget);
+  useLayoutEffect(() => {
+    activeMatchScroll.current = matchScrollTarget;
+    return () => { activeMatchScroll.current = null; };
+  }, [matchScrollTarget]);
+  const revealDrawMatch = useCallback((card: View) => {
+    const content = tourContent.current;
+    if (!content || !matchScrollTarget || activeMatchScroll.current !== matchScrollTarget) return;
+    card.measureLayout(content, (_x, y) => {
+      // Ignore a measurement that returns after the player leaves this match view.
+      if (activeMatchScroll.current === matchScrollTarget && tourContent.current === content) {
+        tourScroll.current?.scrollTo({ y: Math.max(0, y - eventTabsHeight.current - 16), animated: false });
+      }
+    }, () => {});
+  }, [matchScrollTarget]);
   const [gender, setGender] = useState('Men');
   const request = useRef(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (showRefresh = false) => {
     const current = ++request.current;
+    if (showRefresh) setRefreshing(true);
     setLoading(true); setError(''); setActionError(''); setAccountError(''); setPublicError(''); setDrawError('');
     try {
       const row = await fetchEvent(id);
@@ -110,8 +143,9 @@ function EventContent() {
       if (current !== request.current) return;
       if (publicResults[0].status === 'fulfilled') setEntries(publicResults[0].value);
       if (publicResults[1].status === 'fulfilled') setOrganisation(publicResults[1].value);
-      if (publicResults[2].status === 'fulfilled') setDrawStatus(publicResults[2].value);
-      else setDrawError('Published draws could not load. Pull down to retry.');
+      if (publicResults[2].status === 'fulfilled') {
+        setDrawSnapshot({ key: eventDrawKey(row, preferNativeDraw), status: publicResults[2].value, revision: current });
+      } else setDrawError('Published draws could not load. Pull down to retry.');
       if (publicResults[3].status === 'fulfilled') setProfiles(publicResults[3].value);
       if (publicResults.some(result => result.status === 'rejected')) setPublicError('Some event information could not load. Pull down to retry.');
       try {
@@ -125,9 +159,16 @@ function EventContent() {
           catch { if (current === request.current) setAccountError('Could not check your entry balance. Pull down to retry.'); }
         }
       } catch { if (current === request.current) setAccountError('Could not refresh your schedule and entries. Pull down to retry.'); }
-    } catch (e) { if (current === request.current) setError(e instanceof Error ? e.message : 'Could not load this event.'); }
-    finally { if (current === request.current) setLoading(false); }
-  }, [id, divisionId, matchId, drawSource]);
+    } catch (e) {
+      if (current === request.current) {
+        setEvent(null);
+        setDrawSnapshot(null);
+        setError(e instanceof Error ? e.message : 'Could not load this event.');
+      }
+    } finally {
+      if (current === request.current) { setLoading(false); setRefreshing(false); }
+    }
+  }, [id, preferNativeDraw]);
   useFocusEffect(useCallback(() => {
     void load();
     const sub = AppState.addEventListener('change', state => { if (state === 'active') void load(); });
@@ -183,7 +224,7 @@ function EventContent() {
   return <EventAccent value={accent}><View style={{ flex: 1, backgroundColor: '#F5F6F3', paddingTop: insets.top }}>
     <WebsiteHeader />
     {event && <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><TourTarget id="event.messages"><EventMessagesButton eventId={event.id} /></TourTarget></View>}
-    <TourScrollScope scroll={tourScroll} content={tourContent}><ScrollView ref={tourScroll} innerViewRef={tourContent} stickyHeaderIndices={event ? [1] : []} refreshControl={<RefreshControl colors={[loadingBlue]} refreshing={loading && !!event} onRefresh={load} tintColor={loadingBlue} />} contentContainerStyle={{ paddingBottom: tabPadding, backgroundColor: '#f9fafb' }}>
+    <TourScrollScope scroll={tourScroll} content={tourContent}><ScrollView ref={tourScroll} innerViewRef={tourContent} stickyHeaderIndices={event ? [1] : []} refreshControl={<RefreshControl colors={[loadingBlue]} refreshing={refreshing} onRefresh={() => void load(true)} tintColor={loadingBlue} />} contentContainerStyle={{ paddingBottom: tabPadding, backgroundColor: '#f9fafb' }}>
       {event ? <View style={{ backgroundColor: '#F5F6F3' }}>
         <View style={{ paddingHorizontal: 20, paddingTop: 16, flexDirection: 'row', justifyContent: 'space-between' }}>
           <CircleAction name="arrow.left" label="Back to calendar" onPress={back} />
@@ -233,11 +274,11 @@ function EventContent() {
             {sponsors.length > 0 && <View style={{ flex: 1, padding: 12, gap: 8, alignItems: 'center' }}><Text style={{ fontSize: 9, color: "#386018" }}>SPONSORS</Text><ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} style={{ alignSelf: 'stretch' }} contentContainerStyle={{ alignItems: 'center', justifyContent: sponsors.length <= 3 ? 'space-evenly' : 'flex-start', flexGrow: 1, gap: 8 }}>{sponsors.map(url => <Image key={url} source={{ uri: url }} style={{ width: 40, height: 32 }} contentFit="contain" />)}</ScrollView></View>}
           </View>}
           <TourTarget id="event.registration"><RegistrationCountdown event={event} onRegister={() => { if (registrations.length) { setTab('Overview'); setManageRequested(true); } else register(); }} label={registrations.length ? 'Manage Entry' : state === 'open' ? 'Register' : null} onDownloadPlayers={() => void downloadPlayers()} downloadingPlayers={downloadingPlayers} /></TourTarget>
-          <TourTarget id="event.progress"><EventTimeline event={event} hasDraw={drawStatus.hasDraw} /></TourTarget>
-          {!!(actionError || accountError || publicError) && <View style={{ marginTop: 12 }}><Notice title="Please try again" onRetry={load}>{actionError || accountError || publicError}</Notice></View>}
+          <TourTarget id="event.progress"><EventTimeline event={event} hasDraw={drawStatus?.hasDraw ?? false} /></TourTarget>
+          {!!(actionError || accountError || publicError) && <View style={{ marginTop: 12 }}><Notice title="Please try again" onRetry={() => load()}>{actionError || accountError || publicError}</Notice></View>}
           {state === 'cancelled' && <View style={{ marginTop: 12 }}><Notice title="Event cancelled">This event is no longer taking place.</Notice></View>}
         </View>
-      </View> : <View style={{ backgroundColor: '#F5F6F3', padding: 30 }}>{loading ? <ActivityIndicator color={loadingBlue} /> : <Notice title="Event unavailable" onRetry={load}>{error}</Notice>}</View>}
+      </View> : <View style={{ backgroundColor: '#F5F6F3', padding: 30 }}>{loading ? <ActivityIndicator color={loadingBlue} /> : <Notice title="Event unavailable" onRetry={() => load()}>{error}</Notice>}</View>}
       {event && <TourTarget id="event.tabs"><View onLayout={({ nativeEvent }) => { eventTabsHeight.current = nativeEvent.layout.height; }}
         style={{ flexDirection: 'row', backgroundColor: '#fff', paddingHorizontal: 16, borderBottomColor: '#e5e7eb', borderBottomWidth: 1 }}>
         {['Overview', 'Activity', 'Players', 'Draws', 'Results', 'Media'].map(label => <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: label === tab }} onPress={() => { void trackEvent('feature_interaction', { feature: 'event_details', action: 'tab', selection: label.toLowerCase() }); setTab(label); }} style={{ flex: 1, paddingVertical: 16, borderBottomWidth: 2, borderBottomColor: label === tab ? '#0a0a0a' : 'transparent', alignItems: 'center' }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: label === tab ? '#0a0a0a' : '#65726B', fontSize: 12, fontWeight: label === tab ? '500' : '400' }}>{label}</Text></Pressable>)}
@@ -248,7 +289,7 @@ function EventContent() {
             <View style={{ flexDirection: 'row', gap: 12 }}><View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#ffedd5', alignItems: 'center', justifyContent: 'center' }}><EventIcon name="lock" size={20} color="#c2410c" /></View><View style={{ flex: 1, gap: 6 }}><Text style={{ fontSize: 16, fontWeight: '400', color: '#020617' }}>Access code required</Text><Text style={{ fontSize: 14, lineHeight: 20, color: '#475569' }}>This is a private event. Enter the code supplied by the organiser to register.</Text></View></View>
             <Pressable accessibilityRole="button" onPress={() => register()} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ff5900', borderRadius: 12 }}><Text style={{ fontSize: 14, fontWeight: '400' }}>Unlock registration</Text></Pressable>
           </View>}
-          {registrations.length > 0 ? <RegistrationEntries manageRequested={manageRequested} onManageOpened={() => setManageRequested(false)} event={event} divisions={divisions} registrations={registrations} profiles={profiles} onManage={register} onRefresh={load} /> : (<Accordion title="Divisions" icon="trophy">{divisions.length ? divisions.map(d => <View key={d.id} style={{ gap: 6 }}><Text style={{ color: '#0f172a', fontSize: 15, fontWeight: '400' }}>{d.name}</Text><Text style={{ color: '#64748b', fontSize: 13 }}>{[d.gender, d.format].filter(Boolean).join(' · ')} · {formatMoney(entryFee(event, d))} per player</Text><Text style={{ color: '#64748b', fontSize: 13 }}>{plainText(d.details)}</Text></View>) : <Text style={{ fontSize: 14, color: '#64748b' }}>{event.is_weekly ? 'Open entries' : 'No divisions setup yet'}</Text>}<LightButton label="View players" onPress={() => setTab('Players')} /></Accordion>)}
+          {registrations.length > 0 ? <RegistrationEntries manageRequested={manageRequested} onManageOpened={() => setManageRequested(false)} event={event} divisions={divisions} registrations={registrations} profiles={profiles} onManage={register} onRefresh={() => load()} /> : (<Accordion title="Divisions" icon="trophy">{divisions.length ? divisions.map(d => <View key={d.id} style={{ gap: 6 }}><Text style={{ color: '#0f172a', fontSize: 15, fontWeight: '400' }}>{d.name}</Text><Text style={{ color: '#64748b', fontSize: 13 }}>{[d.gender, d.format].filter(Boolean).join(' · ')} · {formatMoney(entryFee(event, d))} per player</Text><Text style={{ color: '#64748b', fontSize: 13 }}>{plainText(d.details)}</Text></View>) : <Text style={{ fontSize: 14, color: '#64748b' }}>{event.is_weekly ? 'Open entries' : 'No divisions setup yet'}</Text>}<LightButton label="View players" onPress={() => setTab('Players')} /></Accordion>)}
           <Accordion title="Event Information" icon="doc.text"><EventInformation event={event} /></Accordion>
           <Accordion title="Top Seeds" icon="crown" accessory={<View style={{ flexDirection: 'row', backgroundColor: '#f3f4f6', borderRadius: 20, padding: 2 }}>{['Men', 'Women'].map(g => <Pressable key={g} accessibilityRole="button" accessibilityState={{ selected: g === gender }} onPress={() => setGender(g)} hitSlop={{ top: 10, bottom: 10 }} style={{ paddingHorizontal: 9, paddingVertical: 7, borderRadius: 18, backgroundColor: gender === g ? accent : 'transparent' }}><Text style={{ fontSize: 10, fontWeight: '400', color: gender === g ? '#000' : '#6b7280' }}>{g.toUpperCase()}</Text></Pressable>)}</View>}>
             <TopSeedRows groups={teams} gender={gender} />
@@ -268,8 +309,12 @@ function EventContent() {
         </>}
         {tab === 'Players' && <>{publicError ? <LightEmpty title="Players could not load" text={publicError} /> : !event.is_manual ? <LightButton label="View entry list on website" onPress={() => void runAction(() => openSitePath(`/calendar/${event.slug || event.id}?tab=players`, { forceBrowser: true }))} /> : teams.length ? teams.map(group => <TeamDivisionCard key={group.division.id} group={group} />) : <LightEmpty title="No players yet" text="Registered players will appear here." />}</>}
         {(tab === 'Draws' || tab === 'Results') && <>
-          {loading ? <ActivityIndicator accessibilityLabel="Loading published draws" color={loadingBlue} /> : drawError ? <LightEmpty title="Tournament draws unavailable" text={drawError} /> : <>
-            {drawStatus.source !== 'none' ? <TournamentDraw event={event} source={drawStatus.source} directory={profiles} divisionId={divisionId} choiceId={drawChoiceId} matchId={matchId} results={tab === 'Results'} refreshKey={request.current} onRevealMatch={revealDrawMatch} /> : <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'} text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />}
+          {!!drawError && <Notice title="Could not refresh published draws" onRetry={() => load()}>{drawError}</Notice>}
+          {drawViewKey && currentDraw ? <TournamentDraw event={event} key={drawViewKey} source={currentDraw.status.source} directory={profiles}
+            divisionId={divisionId} choiceId={drawChoiceId} matchId={matchId} results={tab === 'Results'}
+            refreshKey={currentDraw.revision} onRevealMatch={revealDrawMatch} /> : !drawStatus && loading ? <ActivityIndicator accessibilityLabel="Loading published draws" color={loadingBlue} /> : !drawError && <>
+            <LightEmpty icon={tab === 'Draws' ? 'point.3.connected.trianglepath.dotted' : 'trophy'} title={tab === 'Draws' ? 'Draws Coming Soon' : 'No Results Yet'}
+              text={tab === 'Draws' ? 'Draws will be released shortly before the tournament begins.' : 'Tournament results will appear here once matches are completed.'} />
           </>}
         </>}
         {tab === 'Media' && <EventMedia key={event.id} event={event} onAction={runAction} />}

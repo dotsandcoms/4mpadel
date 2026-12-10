@@ -166,9 +166,9 @@ function TournamentDrawContent({ event, source, directory, results = false, divi
   }, [event.id, source, choice, directory]);
   useEffect(load, [load]);
   useEffect(() => {
-    const listener = AppState.addEventListener('change', state => { if (state === 'active') setRetry(n => n + 1); });
+    // The event screen revalidates the source on focus and foreground changes.
     const timer = setInterval(() => { if (AppState.currentState === 'active') setRetry(n => n + 1); }, 60000);
-    return () => { listener.remove(); clearInterval(timer); };
+    return () => clearInterval(timer);
   }, []);
   return <View style={{ gap: 16 }}>
     {points.map(award => <View key={award.division} style={s.points}><Text style={s.sectionTitle}>Your points · {award.division}</Text><Text style={s.retryText}>{award.points} points · {award.round.replaceAll('_', ' ')}</Text></View>)}
