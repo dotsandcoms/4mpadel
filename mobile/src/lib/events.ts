@@ -224,7 +224,7 @@ export async function fetchEventPlayerRankings(): Promise<import('./event-teams'
       .select('id, name, image_url, nationality, rankedin_id, rankings, points, rank_label, preferred_ranking, active_ranking_label, category, gender')
       .order('id').range(offset, offset + 999);
     if (error) throw error;
-    players.push(...data);
+    players.push(...data.map(profile => ({ ...profile, image_url: publicEventAsset(profile.image_url) })));
     if (data.length < 1000) return players;
   }
 }

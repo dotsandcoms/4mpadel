@@ -1,13 +1,30 @@
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
 const crypto = require('node:crypto').webcrypto;
-function load(file, requireFn = () => ({})) {
+function load(file, requireFn = () => ({}), env = {}) {
   const mod = { exports: {} };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { module: mod, exports: mod.exports, require: requireFn, URL, URLSearchParams, Date, Map, Set, crypto, TextEncoder, Uint8Array, AbortSignal });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { module: mod, exports: mod.exports, require: name => name === './public-event-source' ? load('src/lib/public-event-source.ts', undefined, env) : requireFn(name), process: { env }, URL, URLSearchParams, Date, Map, Set, crypto, TextEncoder, Uint8Array, AbortSignal });
   return mod.exports;
 }
 const model = load('supabase/functions/deliver-push/following-model.ts');
 const routing = load('src/lib/notification-routing.ts', () => ({ NOTIFICATION_PATHS: {} }));
 const feed = load('src/lib/following-feed.ts', () => routing);
+test('saved-only Following displays archived text without fetching RankedIn images', () => {
+  const archived = load('src/lib/following-feed.ts', () => routing, { EXPO_PUBLIC_RANKEDIN_EVENTS: 'false' });
+  const provider = 'https://rankedin-cdn.azurefd.net/portrait.jpg';
+  const local = 'https://4mpadel.co.za/player.jpg';
+  const page = { has_more: false, items: [{ id: '00000000-0000-4000-8000-000000000001', kind: 'profile', title: 'Saved player update',
+    path: '/players/7', occurred_at: '2026-12-10T08:00:00Z', photo_url: provider }], followed_players: [
+    { name: 'Fixture player', id: 7, source: 'local', photo_url: provider },
+    { name: 'Another player', id: 8, source: 'local', photo_url: local },
+  ] };
+  const safe = archived.parseFeedPage(page);
+  assert.equal(safe.items[0].title, 'Saved player update');
+  assert.equal(safe.items[0].photo, null);
+  assert.equal(safe.followedPlayers[0].photo, null);
+  assert.equal(safe.followedPlayers[1].photo, local);
+  assert.equal(feed.parseFeedPage(page).items[0].photo, provider);
+});
+
 const now = Date.parse('2026-10-07T12:00:00Z');
 const mainScope = { ranking_source: 'sapa_main_v1', org: 'SAPA', ranking_id: 15809, age_group_id: 82, ranking_type: 3, age_group: 'Men-Main', match_type: 'Men-Doubles', ranking_scope: 'sapa:15809:3:82' };
 

@@ -226,3 +226,29 @@ test('saved-only events skip RankedIn poster and CDN URLs and keep 4M artwork', 
   assert.equal(sharedWeb.rankedInPublicEventsEnabled, true);
   assert.equal(sharedWeb.publicEventAsset(provider, preserved), provider);
 });
+
+
+test('4M-only tournament, ranking and directory readers retain profile identities and strip provider photos', async () => {
+  const provider = 'https://players.rankedin.com/portrait.jpg';
+  const cdn = 'https://rankedin-cdn.azurefd.net/portrait.jpg';
+  const local = '/players/media/fourm.jpg';
+  const rows = [{ id: '7', name: 'Fixture player', rankedin_id: 'R000000007', image_url: cdn,
+    additional_images: [provider, 'https://4mpadel.co.za/player.jpg'] }, { id: '8', name: 'Another player', image_url: local }];
+  const query = { select() { return this; }, order() { return this; }, eq() { return this; },
+    async range() { return { data: rows }; }, async maybeSingle() { return { data: rows[0] }; } };
+  const supabase = { from(table) { assert.equal(table, 'players_public'); return query; } };
+  for (const flag of ['false', undefined]) {
+    const env = { URL, process: { env: { EXPO_PUBLIC_RANKEDIN_EVENTS: flag } } };
+    const modules = { './public-event-source': load('public-event-source', {}, env), './supabase': { supabase }, '@/lib/supabase': { supabase },
+      './sapa-main-ranking': { rankingRows: () => [], withSapaMainRanking: row => row } };
+    const events = load('events', modules, env), rankings = load('rankings', modules, env), players = load('players', modules, env);
+    for (const profiles of await Promise.all([events.fetchEventPlayerRankings(), rankings.fetchRankingProfiles(), players.fetchDirectory()])) {
+      assert.equal(profiles[0].rankedin_id, 'R000000007');
+      assert.equal(profiles[0].image_url, flag === 'false' ? null : cdn);
+      assert.equal(profiles[1].image_url, local);
+    }
+    const profile = await players.fetchPublicPlayer('7');
+    assert.deepEqual(Array.from(profile.additional_images), flag === 'false' ? ['https://4mpadel.co.za/player.jpg'] : [provider, 'https://4mpadel.co.za/player.jpg']);
+    assert.equal(rows[0].image_url, cdn);
+  }
+});

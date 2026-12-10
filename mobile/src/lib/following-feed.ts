@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { publicEventAsset } from './public-event-source';
 import { pathFromNotificationData } from './notification-routing';
 
 export const FEED_FILTERS = ['all', 'players', 'matches', 'tournaments'] as const;
@@ -49,7 +50,7 @@ export function feedRankingChange(item: Pick<FeedItem, 'kind' | 'path' | 'payloa
   const main = item.payload.ranking_source === 'sapa_main_v1' ? mainRanking(item.payload) : null;
   return main ? { ...movement, label: `SAPA ${main.label}`, points: main.points, scope: main.scope } : null;
 }
-function photo(v: unknown) { try { const url = new URL(text(v)); return url.protocol === 'https:' ? url.href : null; } catch { return null; } }
+function photo(v: unknown) { try { const url = new URL(text(v)); return url.protocol === 'https:' ? publicEventAsset(url.href) : null; } catch { return null; } }
 export function feedPath(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   if (value === '/match-result') return value;

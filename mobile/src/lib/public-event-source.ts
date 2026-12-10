@@ -15,7 +15,7 @@ export function publicEventAsset(...urls: (string | null | undefined)[]) {
     if (rankedInPublicEventsEnabled) return true;
     try {
       const hostname = new URL(url, 'https://4mpadel.co.za').hostname.replace(/\.+$/, '');
-      return !/(?:^|\.)rankedin\.com$|^rankedin[^.]*\..+\.azurefd\.net$|^rankedin\.ladesk\.com$/i.test(hostname);
+      return !/(?:^|\.)rankedin\.com$|^rankedin[^.]*\.(?:[^.]+\.)*azurefd\.net$|^rankedin\.ladesk\.com$/i.test(hostname);
     } catch {
       return false;
     }

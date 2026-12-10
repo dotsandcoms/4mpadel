@@ -40,7 +40,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
   const native = Object.fromEntries(['ActivityIndicator', 'Pressable', 'ScrollView', 'Switch', 'Text', 'TextInput', 'View'].map(k => [k, k]));
   const modules = {
     '@/lib/entry-balance-contract': balanceContract,
-    '@/lib/public-event-source': { rankedInPublicEventsEnabled: eventOptions.rankedInPublicEventsEnabled !== false },
+    '@/lib/public-event-source': { rankedInPublicEventsEnabled: eventOptions.rankedInPublicEventsEnabled !== false, publicEventAsset: uri => uri },
     '@/lib/sapa-main-ranking': mainRankings,
     '@/lib/analytics': { trackEvent: (name, properties) => analytics.push([name, { ...properties }]), recordAnalyticsCheckout() {}, trackConfirmedPurchase() {} },
     '@/components/events/entry-saved-banner': { EntrySavedBanner: 'EntrySavedBanner' },

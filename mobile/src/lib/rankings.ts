@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { publicEventAsset } from './public-event-source';
 import { nativeCircuitRankingCategory, readNativeCircuitRankingEdition, readPreferredSapaMainRankingEdition,
  SAPA_MAIN_RANKING_LIMIT, sapaMainRankingCategory } from './sapa-main-ranking-edition';
 import type { NativeRankingCategory } from './native-player-ranking-results';
@@ -10,7 +11,7 @@ export type RankingPlayer = { rankedinId?:string; localPlayerId?:string; id:stri
 type RankingBoard = { rows: RankingPlayer[]; edition: string | null; source: '4m' | 'verified' | 'rankedin' | 'unpublished';
  category?: NativeRankingCategory; revision?: number };
 export type ResultRanking = {org?:string;ranking_id?:number;ranking_participant_id?:number|string;ranking_type?:number;age_group_id?:number;age_group?:string;match_type?:string;details?:PointResult[]};
-type PlayerProfile = {id:string;name:string;rankedin_id?:string|null;image_url?:string;home_club?:string;nationality?:string;rankings?:ResultRanking[]};
+type PlayerProfile = {id:string;name:string;rankedin_id?:string|null;image_url?: string | null;home_club?:string;nationality?:string;rankings?:ResultRanking[]};
 export type PointResult = {date:string;name:string;class:string;place:string;event_type:string;points:number;eventId?:string};
 async function rankedin(path:string, acceptsCache: (payload: any) => boolean = () => true) {
  const url=`https://api.rankedin.com/v1/${path}`;
@@ -58,10 +59,15 @@ export async function fetchRankingBoard(org:number, category:ReturnType<typeof c
  return { rows, edition: null, source: 'rankedin' };
 }
 
-export async function fetchRankingProfiles(){
- const profiles:PlayerProfile[]=[];
- for(let start=0;;start+=1000){const {data,error}=await supabase.from('players_public').select('id::text,name,rankedin_id,image_url,home_club,nationality,rankings').order('id').range(start,start+999);if(error)throw error;profiles.push(...data);if(data.length<1000)break;}
- return profiles;
+export async function fetchRankingProfiles() {
+ const profiles: PlayerProfile[] = [];
+ for (let start = 0; ; start += 1000) {
+  const { data, error } = await supabase.from('players_public')
+   .select('id::text,name,rankedin_id,image_url,home_club,nationality,rankings').order('id').range(start, start + 999);
+  if (error) throw error;
+  profiles.push(...data.map(profile => ({ ...profile, image_url: publicEventAsset(profile.image_url) })));
+  if (data.length < 1000) return profiles;
+ }
 }
 
 /** A photo or follow action must belong to the exact published player. */

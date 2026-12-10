@@ -26,7 +26,7 @@ import { openSitePath } from '@/lib/site';
 import { supabase } from '@/lib/supabase';
 import { parsePaymentReturn } from '@/lib/payment-return';
 import { loadingBlue, lightBrand as brand } from '@/theme/tokens';
-import { rankedInPublicEventsEnabled } from '@/lib/public-event-source';
+import { publicEventAsset, rankedInPublicEventsEnabled } from '@/lib/public-event-source';
 import { requestPushPermission } from '@/lib/notifications';
 import { fetchProfileDetails } from '@/lib/profile-details';
 
@@ -141,6 +141,7 @@ function RegistrationFlow() {
       .finally(() => { if (active) setRefreshingProfile(false); });
     return () => { active = false; };
   }, [id]));
+  const profilePhoto = publicEventAsset(profile?.image_url);
   const missingProfileFields = [!profile?.name?.trim() && 'name', !profile?.contact_number?.trim() && 'mobile number'].filter(Boolean);
   const input: CheckoutInput = { paymentIntent: reserving ? 'reserve' : 'pay', ...(payOnly ? { mode: 'pay' as const } : {}), eventId: checkoutEventId, divisionIds: selected, partnerEmail: partnerEmail.trim().toLowerCase(),
     selections: event?.is_weekly ? undefined : selected.map(divisionId => ({ divisionId, ...partners[divisionId], ...(payOnly ? { payForSelf: paymentChoices[divisionId]?.self ?? false, payForPartner: paymentChoices[divisionId]?.partner ?? false } : {}) })), licenseChoice,
@@ -433,7 +434,7 @@ function RegistrationFlow() {
           <Text style={{ color: brand.premium, fontSize: 19, fontWeight: '600' }}>Entries</Text>
           
           {quote.entries?.length ? quote.entries.map(entry => <View key={entry.id} style={{ gap: 8, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: brand.edge }}>
-            <View style={{ flexDirection: 'row' }}><Image source={profile?.image_url ? { uri: profile.image_url } : undefined} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: '#374151' }} />{entry.partnerName && <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: '#374151', marginLeft: -6, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: brand.elevated }}><Ionicons name="person-outline" size={20} color={brand.muted} /></View>}</View>
+            <View style={{ flexDirection: 'row' }}><Image source={profilePhoto ? { uri: profilePhoto } : undefined} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: '#374151' }} />{entry.partnerName && <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: '#374151', marginLeft: -6, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: brand.elevated }}><Ionicons name="person-outline" size={20} color={brand.muted} /></View>}</View>
             <Text style={{ color: brand.premium, fontWeight: '600' }}>{entry.division}</Text>
             <Text style={{ color: brand.muted }}>{entry.playerName}{entry.partnerName ? `, ${entry.partnerName}` : ' · Partner not selected yet'}</Text>
             <Text style={{ color: '#fb923c', fontSize: 12 }}>{entry.payForPartner && !entry.payForSelf ? 'You are paying your partner’s entry' : (entry.playerCount || 0) > 1 ? 'You are paying both entries' : 'You are paying your entry'}</Text>
@@ -493,7 +494,7 @@ function RegistrationFlow() {
             </View>
             <View style={{ padding: 18, gap: 14, backgroundColor: brand.elevated, borderRadius: 16, borderWidth: 1, borderColor: brand.edge }}>
               <Text style={{ color: brand.premium, fontSize: 18, fontWeight: '600' }}>My 4M Profile</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Image source={profile?.image_url ? { uri: profile.image_url } : undefined} style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: brand.edge }} /><View style={{ flex: 1, gap: 5 }}><Text style={{ color: brand.premium }}>{profile?.name || 'Complete your profile'}</Text><Text style={{ color: brand.muted, fontSize: 12 }}>SAPA Points</Text></View><Text style={{ color: brand.accent, fontSize: 21, fontWeight: '600' }}>{profile?.points == null ? '—' : profile.points.toLocaleString('en-ZA')}</Text></View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Image source={profilePhoto ? { uri: profilePhoto } : undefined} style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: brand.edge }} /><View style={{ flex: 1, gap: 5 }}><Text style={{ color: brand.premium }}>{profile?.name || 'Complete your profile'}</Text><Text style={{ color: brand.muted, fontSize: 12 }}>SAPA Points</Text></View><Text style={{ color: brand.accent, fontSize: 21, fontWeight: '600' }}>{profile?.points == null ? '—' : profile.points.toLocaleString('en-ZA')}</Text></View>
             </View>
             <View style={{ gap: 8 }}>
               <Field label="Playtomic level" value={playtomic} onChangeText={setPlaytomic} editable={false} />

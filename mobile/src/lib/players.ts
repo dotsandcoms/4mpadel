@@ -1,5 +1,6 @@
 import { resolveSapaMainRanking, rankingRows, withSapaMainRanking } from './sapa-main-ranking';
 import { supabase } from '@/lib/supabase';
+import { publicEventAsset } from './public-event-source';
 
 export type PublicRanking = { org?: string; ranking_id?: number; ranking_participant_id?: number | string; age_group_id?: number; ranking_type?: number; age_group?: string; division?: string; match_type?: string; rank?: string | number; points?: number | string; details?: { name?: string; date?: string; class?: string; event_type?: string; place?: string | number; points?: number | string }[] };
 export type DirectoryPlayer = { gender?: string | null; rankedin_id?: string; id: string; name: string; image_url: string | null; nationality?: string | null; home_club: string | null; category: string | null; rank_label: string | null; points: number | null };
@@ -32,7 +33,7 @@ export async function fetchDirectory(): Promise<DirectoryPlayer[]> {
     const { data, error } = await supabase.from('players_public').select(columns).order('name').order('id').range(from, from + 999);
     if (error) throw error;
     const rows = data || [];
-    players.push(...rows.map(p => ({ ...p, id: String(p.id), name: p.name || 'Player' })));
+    players.push(...rows.map(p => ({ ...p, id: String(p.id), name: p.name || 'Player', image_url: publicEventAsset(p.image_url) })));
     if (rows.length < 1000) return players;
   }
 }
@@ -41,7 +42,7 @@ export async function fetchPublicPlayer(id: string): Promise<PublicPlayer> {
   const { data, error } = await supabase.from('players_public').select(`${columns},bio,region,racket_brand,court_side,playing_hand,skill_rating,rankings,sponsors,additional_images,instagram_link,match_form`).eq('id', id).maybeSingle();
   if (error) throw error;
   if (!data) throw new Error('This player profile is no longer available.');
-  return { ...withSapaMainRanking(data), id: String(data.id), name: data.name || 'Player', rankings: rankingRows(data.rankings) as PublicRanking[], sponsors: stringList(data.sponsors), additional_images: stringList(data.additional_images).filter(url => /^https:\/\//i.test(url)) };
+  return { ...withSapaMainRanking(data), id: String(data.id), name: data.name || 'Player', image_url: publicEventAsset(data.image_url), rankings: rankingRows(data.rankings) as PublicRanking[], sponsors: stringList(data.sponsors), additional_images: stringList(data.additional_images).filter(url => /^https:\/\//i.test(url) && publicEventAsset(url)) };
 }
 
 export function pointsGain(value: unknown): string {
