@@ -13,6 +13,7 @@ import { loadManagedEventCompletions, managedEventStage } from './eventManagemen
 import { bulkImportedRosterEvents } from './importedParticipantBulkSync.js';
 import ImportedParticipantBulkSyncDialog from './ImportedParticipantBulkSyncDialog.jsx';
 import CalendarRecordAction from './CalendarRecordAction.jsx';
+import { readRecent, remember, rememberEventSummary } from './eventManagerCache.js';
 
 const OPEN_EVENTS = 'Open events';
 const OPEN_STAGE_ORDER = { 'In progress': 0, Upcoming: 1, 'Awaiting completion': 2, Active: 3 };
@@ -29,7 +30,8 @@ function compareOpenEvents(left, right) {
 
 const Badge = ({ tone = 'neutral', children }) => <span className={`ap-status ap-status--${tone}`}>{children}</span>;
 export default function EventManagerDashboard({ events, registrations, go, canOpenCalendar = false, canReadSnapshots = false, client = supabase,
-  session, scopeId = 'all', canBulkSyncRankedin = false, canRemoveEvents = false, showBronzeEvents, onShowBronzeEvents, onRefresh }) {
+  session, scopeId = 'all', canBulkSyncRankedin = false, canRemoveEvents = false, showBronzeEvents, onShowBronzeEvents, onRefresh,
+  cache, refreshingEvents = false }) {
   const [query, setQuery] = useState('');
   const [phase, setPhase] = useState(OPEN_EVENTS);
   const [localBronze, setLocalBronze] = useState(false);
@@ -45,29 +47,35 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
   const listedEvents = useMemo(() => canReadSnapshots ? events.filter(event => eventManagerListed(event, showBronze)) : events, [canReadSnapshots, events, showBronze]);
   const userId = session?.user?.id;
   const accessToken = session?.access_token;
-  const completionKey = JSON.stringify([userId, scopeId, statusRetry]);
+  const listedEventIds = JSON.stringify(listedEvents.map(event => Number(event.id)));
+  const completionKey = JSON.stringify([userId, scopeId, statusRetry, listedEventIds]);
   const currentCompletion = canReadSnapshots && completionState?.key === completionKey
-    && completionState.client === client && completionState.events === listedEvents ? completionState : null;
-  const completionKnown = !canReadSnapshots || Boolean(currentCompletion?.map);
-  const checkingCompletion = canReadSnapshots && !currentCompletion;
+    && completionState.client === client && completionState.events === listedEvents && completionState.cache === cache ? completionState : null;
+  const cachedCompletion = canReadSnapshots && readRecent(cache?.completions);
+  const completionMap = currentCompletion
+    ? currentCompletion.map : cachedCompletion?.ids === listedEventIds ? cachedCompletion.map : null;
+  const completionKnown = !canReadSnapshots || Boolean(completionMap);
+  const checkingCompletion = canReadSnapshots && !currentCompletion && !completionMap;
   useEffect(() => {
-    if (!canReadSnapshots || !listedEvents.length) return;
+    if (!canReadSnapshots || !listedEvents.length || refreshingEvents) return;
     let active = true;
     const publish = (map, error) => {
-      if (active) setCompletionState({ key: completionKey, client, events: listedEvents, map, error });
+      if (!active) return;
+      if (cache) cache.completions = map ? remember({ ids: listedEventIds, map }) : null;
+      setCompletionState({ key: completionKey, client, events: listedEvents, cache, map, error });
     };
     (async () => {
-      const { data, error } = await client.auth.getUser();
+      const { data, error } = await client.auth.getUser(accessToken);
       if (!active) return;
       if (error || !userId || data?.user?.id !== userId) throw new Error('Sign in again to load completion status.');
-      const map = await loadManagedEventCompletions(client, listedEvents.map(event => event.id));
+      const map = await loadManagedEventCompletions(client, JSON.parse(listedEventIds));
       publish(map, null);
     })().catch(error => publish(null, error.message));
     return () => { active = false; };
-  }, [client, userId, completionKey, canReadSnapshots, listedEvents]);
+  }, [client, userId, completionKey, canReadSnapshots, listedEvents, listedEventIds, accessToken, cache, refreshingEvents]);
   const now = new Date();
   const managedEvents = listedEvents.map(event => {
-    const record = { ...event, management_completed_at: currentCompletion?.map?.get(Number(event.id)) || null };
+    const record = { ...event, management_completed_at: completionMap?.get(Number(event.id)) || null };
     return { ...record, managerStage: managedEventStage(record, now) };
   });
   const entries = useMemo(() => {
@@ -96,28 +104,39 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
   const pageEvents = filtered.slice((current - 1) * 50, current * 50);
   const pageKey = JSON.stringify(pageEvents.map(event => Number(event.id)));
   const snapshotKey = JSON.stringify([userId, scopeId, pageKey, summaryRetry]);
-  const currentSnapshot = canReadSnapshots && snapshotState?.key === snapshotKey && snapshotState.client === client && snapshotState.events === listedEvents
-    ? snapshotState : null;
-  const loadedSummaries = currentSnapshot?.data.size || 0;
+  const currentSnapshot = canReadSnapshots && snapshotState?.key === snapshotKey && snapshotState.client === client
+    && snapshotState.events === listedEvents && snapshotState.cache === cache ? snapshotState : null;
+  const snapshotFor = id => currentSnapshot?.data.get(id)
+    || (!currentSnapshot?.error && readRecent(cache?.summaries.get(id)));
+  const loadedSummaries = canReadSnapshots ? pageEvents.filter(event => snapshotFor(Number(event.id))).length : 0;
   const loadingSummaries = canReadSnapshots && loadedSummaries < pageEvents.length && !currentSnapshot?.error;
   useEffect(() => {
     const eventIds = JSON.parse(pageKey);
-    if (!canReadSnapshots || !eventIds.length) return;
+    if (!canReadSnapshots || !eventIds.length || refreshingEvents) return;
     const controller = new AbortController();
     const summaries = new Map();
     const publish = error => {
-      if (!controller.signal.aborted) setSnapshotState({ key: snapshotKey, client, events: listedEvents, data: new Map(summaries), error });
+      if (!controller.signal.aborted) setSnapshotState({ key: snapshotKey, client, events: listedEvents, cache, data: new Map(summaries), error });
     };
     (async () => {
       const { data, error } = await client.auth.getUser(accessToken);
       if (error || !userId || data?.user?.id !== userId) throw new Error('Sign in again to load event summaries.');
       await loadFinanceOverviewSummaries(client, eventIds, rows => {
-        rows.forEach(row => summaries.set(Number(row.id), row.stats));
+        rows.forEach(row => {
+          const id = Number(row.id);
+          summaries.set(id, row.stats);
+          rememberEventSummary(cache, id, row.stats);
+        });
         publish(null);
       }, { signal: controller.signal, accessToken });
-    })().catch(error => publish(error.message));
+    })().catch(error => {
+      if (!controller.signal.aborted) {
+        eventIds.filter(id => !summaries.has(id)).forEach(id => cache?.summaries.delete(id));
+        publish(error.message);
+      }
+    });
     return () => controller.abort();
-  }, [snapshotKey, pageKey, client, listedEvents, canReadSnapshots, userId, accessToken]);
+  }, [snapshotKey, pageKey, client, listedEvents, canReadSnapshots, userId, accessToken, cache, refreshingEvents]);
   const filter = value => { setPhase(value); setPage(1); if (list.current) list.current.scrollTop = 0; };
   const stats = [OPEN_EVENTS, 'In progress', 'Upcoming', 'Completed'].map(label => [label,
     completionKnown ? managedEvents.filter(event => matchesPhase(event, label)).length : null]);
@@ -130,6 +149,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     <section className="ap-section em-guide"><div><h2>Inside each event</h2><p>Open an event to review its overview, players and teams, registrations, draws, income statement and activity log.</p></div><small>Completed is an explicit Event Manager status, independent of calendar dates.</small></section>
     <div className="ap-filter-bar"><label className="ap-filter-search"><Search size={17} /><span className="ap-visually-hidden">Search events</span><input value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="Search event, organiser, venue or city" /></label><label className="em-status-filter">Event status <SearchableDropdown value={phase} onChange={e => filter(e.target.value)}><option>{OPEN_EVENTS}</option><option value="">All statuses</option>{['Upcoming', 'In progress', 'Awaiting completion', 'Completed', 'Active'].map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label></div>
     {canReadSnapshots && <label className="em-bronze-filter"><input type="checkbox" role="switch" checked={showBronze} onChange={event => { (onShowBronzeEvents || setLocalBronze)(event.target.checked); setPage(1); }} /> Show Bronze events</label>}
+    {refreshingEvents && <p role="status" className="em-note">Refreshing event records…</p>}
     {checkingCompletion && listedEvents.length > 0 && <p role="status" className="em-note">Checking event status…{phase && (useProvisionalRows || phase === OPEN_EVENTS
       ? ' Showing all matching events until completion is verified.' : ' Showing date matches until completion is verified.')}</p>}
     {currentCompletion?.error && <p role="alert">Completion status unavailable. {currentCompletion.error} <button className="ap-text-button" onClick={() => setStatusRetry(value => value + 1)}>Retry status</button></p>}
@@ -141,7 +161,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     <div ref={list} className="ap-section pp-table-wrap"><table className="pp-table em-table"><thead><tr>{['Event / organiser', 'Dates / host club', 'Event tier', 'Registration closes in', 'Entries', 'Collected / billed', 'Licence status', 'Event status', ''].map((name, i) => <th key={i} scope="col">{name}</th>)}</tr></thead><tbody>{pageEvents.map(event => {
       const status = completionKnown ? event.managerStage : checkingCompletion ? 'Checking status…' : 'Status unavailable';
       const deadline = registrationCloseState(event.registration_closes_at);
-      const snapshot = canReadSnapshots ? currentSnapshot?.data?.get(Number(event.id)) : null;
+      const snapshot = canReadSnapshots ? snapshotFor(Number(event.id)) : null;
       const pending = !canReadSnapshots ? 'Sign in to view' : currentSnapshot?.error ? 'Unavailable' : 'Loading…';
       const money = amount => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 }).format(amount);
       return <tr key={event.id} className="pp-player-row" onClick={e => { if (!e.target.closest('button,a') && !globalThis.getSelection()?.toString()) go('event', { event }); }}>

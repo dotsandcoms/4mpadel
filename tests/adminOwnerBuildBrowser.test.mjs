@@ -181,6 +181,7 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             break;
           case '/rest/v1/calendar': {
             const requestedOrg = searchParams.get('organisation_id')?.slice(3);
+            if (!searchParams.has('id')) await eventList?.waitForIndex?.(requestedOrg);
             if (!isPlatform) {
               if (role === 'assigned-finance') assert.equal(searchParams.get('id'), 'in.(77)');
               else {
@@ -263,11 +264,13 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             data = [{ id:88, title:'Fictional club news', slug:'fictional-club-news', status:'Draft', date:'2034-10-03' }];
             break;
           case '/functions/v1/event-finance-summary':
+            if (eventList?.summaryDenied) return request.respond({ status:403, contentType:'application/json', headers:cors,
+              body:JSON.stringify({ error:'Event finance access has changed.' }) });
             if (eventList) assert(args.event_ids.every(id => eventList.events.some(row =>
               row.id === id && (isPlatform || allowedOrganisation(row.organisation_id)))));
             else assert.deepEqual(args, { event_ids:[77] });
             data = { summaries:args.event_ids.map(id => ({ id, stats:{ entries:5, billed:750, collected:600, outstanding:150,
-              paidCount:4, compedCount:0, uniquePlayersCount:10, licenses:{ full:8,temp:2,none:0 } },
+              paidCount:eventList?.paidCount ?? 4, compedCount:0, uniquePlayersCount:10, licenses:{ full:8,temp:2,none:0 } },
               settlement:{ basis:'current_registrations_v1', activeEntries:5, grossEntryFees:750, totalAmountBilled:750,
                 pendingAmount:150, paid4M:4, paidClub:0, compedEntries:0, commission:20, interimPaid:0,
                 organiserRetained:0, entryFeesRefunded:0, dueToOrg:580, issues:[] } })) }; break;
@@ -447,6 +450,51 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     assert.equal(await page.$eval('.ap-event-title h1', title => title.textContent), event.event_name);
   });
   console.log('Event Manager retains the Bronze filter, closing and entry columns, progressive totals and scoped record link.');
+  await t.test('Event Manager restores same-workspace totals and replaces them after revalidation', async () => {
+    const firstOrg = { id:organisationId, name:'First fixture organisation', status:'approved' };
+    const secondOrg = { id:'f9876543-1111-4111-8111-111111111111', name:'Second fixture organisation', status:'approved' };
+    const secondEvent = { ...event, id:78, organisation_id:secondOrg.id, event_name:'Second fixture tournament' };
+    const listing = { events:[event,secondEvent], completions:[], workspace:{ organisations:[firstOrg,secondOrg], event, session:localSession } };
+    const holdIndex = org => {
+      const { promise, resolve } = Promise.withResolvers();
+      listing.waitForIndex = id => id === org ? promise : null;
+      return resolve;
+    };
+    await withPage('owner','/admin-preview/events',async page => {
+      const open = async title => {
+        await click(page,title,'.em-table button');
+        await page.waitForSelector('.ap-event-title h1');
+      };
+      await contains(page,'4 paid');
+      await open(event.event_name);
+      listing.events[0] = { ...event, event_name:'Updated fixture tournament' };
+      listing.paidCount = 5;
+      const warm = holdIndex(firstOrg.id);
+      try {
+        await click(page,'Events','.ap-back-button');
+        await contains(page,'Refreshing event records');
+        assert.equal(await page.$eval('.em-table tbody td:first-child button', button => button.textContent),event.event_name);
+        assert.equal(await page.$eval('.em-table .em-paid', label => label.textContent),'4 paid');
+      } finally { warm(); }
+      await contains(page,'Updated fixture tournament');
+      await contains(page,'5 paid');
+
+      const other = holdIndex(secondOrg.id);
+      try {
+        await clickSelector(page,'.ap-scope-trigger');
+        await click(page,secondOrg.name + 'Organisation','.ap-scope-menu [role="option"]');
+        await contains(page,'Loading Event Manager records');
+        assert.equal(await page.$('.em-table'),null);
+      } finally { other(); }
+      await contains(page,secondEvent.event_name);
+      await contains(page,'5 paid');
+      await open(secondEvent.event_name);
+      listing.summaryDenied = true;
+      await click(page,'Events','.ap-back-button');
+      await contains(page,'Event finance access has changed.');
+      assert.equal(await page.$('.em-table .em-paid'),null);
+    },null,listing);
+  });
   await t.test('Event Manager opens on live, upcoming and ended events with unfinished operations', async () => {
     const date = offset => new Intl.DateTimeFormat('en-CA', { timeZone:'Africa/Johannesburg' })
       .format(new Date(Date.now() + offset * 86_400_000));

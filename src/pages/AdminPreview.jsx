@@ -82,6 +82,7 @@ import './AdminPreview.css';
 import './admin-preview/TeamDetails.css';
 import { tierTone } from './admin-preview/calendarData';
 import EventManagerDashboard from './admin-preview/EventManagerDashboard';
+import { clearEventManagerCache, createEventManagerCache, readRecent, remember } from './admin-preview/eventManagerCache.js';
 import { readAll } from './admin-preview/playersData';
 import { activeEventEntries, loadRegistrationShortcuts } from './admin-preview/eventManagerData';
 import AdminLogin from '../components/admin/AdminLogin';
@@ -256,23 +257,32 @@ const EVENT_INDEX_FIELDS = [
   EVENT_RELATIONS,
 ].join(',');
 
-function usePreviewData(session, permissions, forceFixture, focusEventId, scope, mode) {
+const EMPTY_PREVIEW_DATA = { events: [], registrations: [], players: [], ...EMPTY_RELATED, loading: true, error: null };
+
+function usePreviewData(session, permissions, forceFixture, focusEventId, scope, mode, eventManagerCache) {
   const identity = sessionIdentity(session);
   const request = useRef(null);
   const accessKey = `${identity}|${JSON.stringify(permissions)}|${scope?.id}|${focusEventId}|${forceFixture}|${mode}`;
-  const [state, setState] = useState({ events: [], registrations: [], players: [], ...EMPTY_RELATED, loading: true, error: null, source: 'live' });
+  const eventListCache = mode === 'events' && !focusEventId && !forceFixture && identity && canReadPreviewEvents(permissions, scope)
+    ? eventManagerCache : null;
+  const [state, setState] = useState(null);
+  const cachedEvents = readRecent(eventListCache?.index);
+  const pendingState = cachedEvents
+    ? { ...EMPTY_PREVIEW_DATA, events: cachedEvents, loading: false, refreshingEvents: true }
+    : EMPTY_PREVIEW_DATA;
   const load = useCallback(async () => {
     request.current?.abort();
     if (!identity || !permissions) return;
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
-    const publish = next => { if (!signal.aborted) setState({ ...next, accessKey }); };
+    const publish = next => { if (!signal.aborted) setState({ ...next, accessKey, eventListCache }); };
     if (forceFixture) {
       publish({ events: PREVIEW_EVENTS, registrations: PREVIEW_REGISTRATIONS, players: [], ...EMPTY_RELATED, loading: false, error: null, source: 'preview' });
       return;
     }
-    publish({ events: [], registrations: [], players: [], ...EMPTY_RELATED, loading: true, error: null });
+    const cached = readRecent(eventListCache?.index);
+    publish(cached ? { ...EMPTY_PREVIEW_DATA, events: cached, loading: false, refreshingEvents: true } : EMPTY_PREVIEW_DATA);
     try {
       if (!canReadPreviewEvents(permissions, scope)) throw new Error('Event Manager access is required.');
       if (!isSupabaseConfigured()) throw new Error('Supabase is not configured for this local preview.');
@@ -282,6 +292,16 @@ function usePreviewData(session, permissions, forceFixture, focusEventId, scope,
         if (focusEventId) query = query.eq('id', focusEventId);
         return restrictPreviewEvents(query, permissions, scope);
       }, signal);
+      signal.throwIfAborted();
+      if (eventListCache) {
+        const currentIds = new Set(events.map(event => Number(event.id)));
+        for (const id of eventListCache.summaries.keys()) {
+          if (!currentIds.has(id)) eventListCache.summaries.delete(id);
+        }
+        eventListCache.index = remember(events);
+        publish({ ...EMPTY_PREVIEW_DATA, events, loading: false, source: 'live' });
+        return;
+      }
       if (focusEventId && !events?.length) throw new Error('This event is not available in your admin scope.');
       const eventIds = (events || []).map((event) => event.id);
       // Imported and host-draw workspaces load their own exact-event records.
@@ -337,12 +357,18 @@ function usePreviewData(session, permissions, forceFixture, focusEventId, scope,
     } catch (error) {
       if (signal.aborted) return;
       controller.abort();
+      if (eventListCache) clearEventManagerCache(eventListCache);
       console.warn('Admin preview data load failed:', error);
-      setState({ events: [], registrations: [], players: [], ...EMPTY_RELATED, loading: false, error: error.message, source: 'error', accessKey });
+      setState({ ...EMPTY_PREVIEW_DATA, loading: false, error: error.message, source: 'error', accessKey, eventListCache });
     }
-  }, [identity, permissions, forceFixture, focusEventId, scope, accessKey, mode]);
+  }, [identity, permissions, forceFixture, focusEventId, scope, accessKey, mode, eventListCache]);
   useEffect(() => { load(); return () => request.current?.abort(); }, [load]);
-  return { ...(state.accessKey === accessKey ? state : { events: [], registrations: [], players: [], ...EMPTY_RELATED, loading: true, error: null }), reload: load };
+  const reload = useCallback(() => {
+    clearEventManagerCache(eventManagerCache);
+    return load();
+  }, [eventManagerCache, load]);
+  const current = state?.accessKey === accessKey && state.eventListCache === eventListCache ? state : pendingState;
+  return { ...current, reload };
 }
 
 const ScreenReaderStatus = ({ children }) => <div className="ap-sr-status" role="status" aria-live="polite">{children}</div>;
@@ -1399,8 +1425,12 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const mayLoadEvents = ['home', 'events', 'event', 'registrations', 'payment'].includes(page)
     && canOpen(page) && canReadPreviewEvents(fixturePermissions, scope);
   const dataMode = page === 'event' && queryParams.get('action') === 'host-draw' ? 'host-draw' : page;
+  const scopeId = scope?.id;
+  const accessToken = session?.access_token;
+  const eventManagerCache = useMemo(() => userId && accessToken && scopeId && fixturePermissions
+    ? createEventManagerCache() : null, [userId, accessToken, fixturePermissions, scopeId]);
   const data = usePreviewData(!mayLoadEvents || permissionsLoading ? null : effectiveSession, fixturePermissions, localFixture,
-    page === 'registrations' ? null : focusEventId, scope, dataMode);
+    page === 'registrations' ? null : focusEventId, scope, dataMode, eventManagerCache);
   const activeWorkspace = workspaces.find(workspace => workspace.items.some(item => (item.activePages || [item.page]).includes(page)))?.id || 'operate';
   const setActiveWorkspace = (id) => { const first = workspaces.find(workspace => workspace.id === id)?.items[0]; if (first) go(first.page); };
   const go = useCallback((target, payload = {}) => {
@@ -1527,6 +1557,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'events' && data.loading) content = <section className="ap-section"><RecordLoading label="Loading Event Manager records…" detail="Reading events in your current workspace."/></section>;
   else if (page === 'events' && data.error) content = <section className="ap-section ap-live-loading"><h2>Event Manager could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'events') content = <EventManagerDashboard key={eventListKey} events={data.events} registrations={data.registrations} go={go} session={session} scopeId={scope.id} canOpenCalendar={canOpen('calendar')} canReadSnapshots={Boolean(session) && !localFixture}
+    cache={eventManagerCache} refreshingEvents={data.refreshingEvents}
     showBronzeEvents={bronzePreference?.key === eventListKey && bronzePreference.value} onShowBronzeEvents={value => setBronzePreference({ key: eventListKey, value })}
     canBulkSyncRankedin={Boolean(session) && !localFixture && permissions?.role === 'super_admin'} canRemoveEvents={Boolean(session) && !localFixture && canCreateEvents} onRefresh={data.reload} />;
   else if (page === 'event' && focusEventId && data.loading) content = <section className="ap-section ap-live-loading"><LoaderCircle className="ap-spin" /><h2>Loading the live event</h2><p>Reading the event, registrations, payments, divisions and activity available to your admin account.</p></section>;
