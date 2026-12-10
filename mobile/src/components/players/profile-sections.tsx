@@ -1,3 +1,4 @@
+import { archivedTournamentDateLabel } from '@/lib/player-match-archive';
 import { SkillRing } from './skill-ring';
 import { Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -56,7 +57,7 @@ export function PlayerMatchCard({ match, upcoming = false }: { match: PlayerMatc
     {first?.IsWinner === true && <Text style={{ color: b.accent, fontSize: 11, fontWeight: '700' }}>WINNER</Text>}
   </View>;
   return <View style={profileCard}>
-    <View style={{ gap: 6 }}><Text style={labelStyle}>{info.Date || 'DATE TO BE CONFIRMED'}</Text><Text style={{ color: b.accent, fontSize: 14, fontWeight: '800', lineHeight: 20 }}>{info.EventName || 'Match'}</Text></View>
+    <View style={{ gap: 6 }}><Text style={labelStyle}>{archivedTournamentDateLabel(info) || (upcoming ? 'DATE TO BE CONFIRMED' : 'DATE UNAVAILABLE')}</Text><Text style={{ color: b.accent, fontSize: 14, fontWeight: '800', lineHeight: 20 }}>{info.EventName || 'Match'}</Text></View>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>{team(info.Challenger, info.Challenger1)}<View style={{ backgroundColor: b.surface, padding: 8, borderRadius: 8 }}><Text style={{ color: b.premium, fontSize: 11, fontWeight: '800' }}>VS</Text></View>{team(info.Challenged, info.Challenged1, true)}</View>
     <View style={{ borderTopWidth: 1, borderColor: b.edge, paddingTop: 14, flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8 }}>
       {scores.length ? scores.map((set, i) => <View key={i} accessibilityLabel={`${match.Score?.IsSummary ? 'Result' : `Set ${i + 1}`}: ${set.Score1} to ${set.Score2}`} style={{ backgroundColor: b.surface, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9 }}><Text style={{ color: b.premium, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{set.Score1}–{set.Score2}</Text></View>) : <Text style={{ color: b.muted, fontSize: 12 }}>{upcoming ? 'Upcoming match' : 'Score not published'}</Text>}

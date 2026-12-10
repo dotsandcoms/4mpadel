@@ -10,12 +10,13 @@ function resultsApi({ points = async () => [], trophies = async () => [], snapsh
   const rankings = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/rankings.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, { module: rankings, exports: rankings.exports, require: () => ({ supabase: {} }) });
+  }).outputText, { module: rankings, exports: rankings.exports, require: () => ({ supabase: {}, rankedInPublicRankingsEnabled: true }) });
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/player-results.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, {
     exports,
     require: () => ({
+      rankedInPublicRankingsEnabled: true,
       fetchPoints: (...args) => { calls.push(args); return points(...args); },
       fetchTournamentWins: trophies,
       resolveResultIdentity: rankings.exports.resolveResultIdentity,

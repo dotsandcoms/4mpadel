@@ -46,7 +46,7 @@ export async function fetchDirectory(team?: PlayerTeam, signal?: AbortSignal): P
 }
 export async function fetchPublicPlayer(id: string): Promise<PublicPlayer> {
   if (!/^\d+$/.test(id)) throw new Error('Player not found.');
-  const profileFields = `${columns},bio,region,racket_brand,court_side,playing_hand,skill_rating,rankings,sponsors,additional_images,instagram_link,match_form` as const;
+  const profileFields = `${columns},player_id_text:id::text,bio,region,racket_brand,court_side,playing_hand,skill_rating,rankings,sponsors,additional_images,instagram_link,match_form` as const;
   const result = await supabase.from('players_public').select(`${profileFields},player_team`).eq('id', id).maybeSingle();
   const response = result.error?.code === '42703'
     ? await supabase.from('players_public').select(profileFields).eq('id', id).maybeSingle()
@@ -55,7 +55,7 @@ export async function fetchPublicPlayer(id: string): Promise<PublicPlayer> {
   if (error) throw error;
   if (!data) throw new Error('This player profile is no longer available.');
   const team = 'player_team' in data && isPlayerTeam(data.player_team) ? data.player_team : null;
-  return { ...withSapaMainRanking(data), player_team: team, id: String(data.id), name: data.name || 'Player', rankings: rankingRows(data.rankings) as PublicRanking[], sponsors: stringList(data.sponsors), additional_images: stringList(data.additional_images).filter(url => /^https:\/\//i.test(url)) };
+  return { ...withSapaMainRanking(data), player_team: team, id: typeof data.player_id_text === 'string' ? data.player_id_text : String(data.id), name: data.name || 'Player', rankings: rankingRows(data.rankings) as PublicRanking[], sponsors: stringList(data.sponsors), additional_images: stringList(data.additional_images).filter(url => /^https:\/\//i.test(url)) };
 }
 
 export function pointsGain(value: unknown): string {

@@ -1,3 +1,4 @@
+import { rankedInPublicRankingsEnabled } from './public-ranking-source';
 import type { PublicPlayer, PublicRanking } from './players';
 import { fetchPoints, fetchPointSnapshot, fetchTournamentWins, resolveResultIdentity, type PointResult, type RankingPlayer, type TrophyGroup } from './rankings';
 
@@ -33,6 +34,7 @@ export function savedRankingResults(ranking: PublicRanking): PointResult[] {
 
 /** A ranking participant ID identifies this player within this exact organisation. */
 export async function fetchPlayerTournamentResults(ranking: PublicRanking, rankedinId?: string) {
+  if (!rankedInPublicRankingsEnabled) return { counted: savedRankingResults(ranking), all: [] };
   const { participant, age } = await resolveResultIdentity(ranking as Parameters<typeof resolveResultIdentity>[0], rankedinId);
   const [counted, all] = await Promise.all([
     fetchPoints(participant, age, false),
@@ -45,6 +47,7 @@ export async function fetchPlayerTournamentResults(ranking: PublicRanking, ranke
 
 /** Keep the profile summary and saved ranking expansion on the same provider edition. */
 export async function fetchPlayerRankingSnapshot(ranking: PublicRanking, rankedinId?: string): Promise<PublicRanking> {
+  if (!rankedInPublicRankingsEnabled) return ranking;
   const { participant, age } = await resolveResultIdentity(ranking as Parameters<typeof resolveResultIdentity>[0], rankedinId);
   const snapshot = await fetchPointSnapshot(participant, age, false);
   return { ...ranking, ranking_participant_id: participant, age_group_id: age,

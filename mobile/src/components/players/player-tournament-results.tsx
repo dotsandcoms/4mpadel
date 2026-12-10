@@ -1,3 +1,4 @@
+import { rankedInPublicRankingsEnabled } from '@/lib/public-ranking-source';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -60,7 +61,7 @@ function TournamentResults({ ranking, rankedinId, refreshKey }: { ranking: Publi
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
       <Text accessibilityRole="header" style={{ color: b.accent, fontSize: 11, fontWeight: '700', letterSpacing: 0.5 }}>POINTS BREAKDOWN</Text>
       <View style={{ flexDirection: 'row', padding: 3, borderRadius: 10, backgroundColor: b.panel }}>
-        {['Best 8', 'All'].map((label, index) => <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: best === (index === 0) }}
+        {(rankedInPublicRankingsEnabled ? ['Best 8', 'All'] : ['Saved results']).map((label, index) => <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: best === (index === 0) }}
           onPress={() => { setBest(index === 0); setLimit(12); }}
           style={{ minHeight: 44, minWidth: 48, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: best === (index === 0) ? '#2449D8' : 'transparent' }}>
           <Text style={{ color: best === (index === 0) ? '#FFF' : b.muted, fontSize: 12, fontWeight: '600' }}>{label}</Text>

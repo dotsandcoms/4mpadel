@@ -1,3 +1,4 @@
+import { rankedInPublicRankingsEnabled } from '../utils/publicHistoryMode.js';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Trophy, Target, TrendingUp, Star, ChevronDown, CheckCircle2, Users, Search, ChevronLeft, ChevronRight, X, MapPin, Download, Share2, Instagram, User } from 'lucide-react';
@@ -823,7 +824,7 @@ const Rankings = () => {
       while (hasMore) {
         const { data, error } = await supabase
           .from('players_public')
-          .select('*')
+          .select('*,player_id_text:id::text')
           .range(page * pageSize, (page + 1) * pageSize - 1);
         
         if (error) {
@@ -858,10 +859,14 @@ const Rankings = () => {
               }
             }
 
-            map[p.name.trim().toLowerCase()] = {
+            const record = {
               ...p,
               sponsors: sponsorsList
             };
+            map[p.name.trim().toLowerCase()] = record;
+            if (p.player_id_text) map['4m:' + p.player_id_text] = record;
+            const provider = p.rankedin_id?.trim().toUpperCase();
+            if (provider) map['provider:' + provider] = Object.hasOwn(map, 'provider:' + provider) ? null : record;
           }
         });
         setLocalProfileMap(map);
@@ -874,7 +879,9 @@ const Rankings = () => {
   const formatRankings = (data, profileMap, ageGroup) => {
     if (!data) return [];
     return data.map(item => {
-      const playerRecord = profileMap[item.Name?.trim().toLowerCase()];
+      const playerRecord = rankedInPublicRankingsEnabled
+        ? profileMap[item.Name?.trim().toLowerCase()]
+        : item.LocalPlayerId ? profileMap['4m:' + item.LocalPlayerId] : profileMap['provider:' + item.RankedinId];
       const localImage = playerRecord?.image_url;
 
       return {
@@ -889,7 +896,10 @@ const Rankings = () => {
         hasLocalProfile: !!playerRecord,
         playerRecord: playerRecord || null,
         points: item.ParticipantPoints?.Points || 0,
-        rankedinProfile: `https://www.rankedin.com${item.ParticipantUrl}`,
+        rankedinProfile: rankedInPublicRankingsEnabled ? `https://www.rankedin.com${item.ParticipantUrl}` : null,
+        edition: item.EditionDate,
+        coverage: item.Coverage,
+        sourceCount: item.SourceCount,
       };
     });
   };
@@ -1194,7 +1204,7 @@ const Rankings = () => {
                       </span>{" "}
                       Top Players
                     </h2>
-                    <p className="text-gray-400 text-sm">Live rankings of the current top performers across {selectedOrgId === 15809 ? "South Africa" : (ORG_LABELS[selectedOrgId] || "South Africa")}.</p>
+                    {rankedInPublicRankingsEnabled && <p className="text-gray-400 text-sm">Live rankings of the current top performers across {selectedOrgId === 15809 ? "South Africa" : (ORG_LABELS[selectedOrgId] || "South Africa")}.</p>}
                   </div>
                 </div>
                 <div className="hidden md:block">
@@ -1212,6 +1222,14 @@ const Rankings = () => {
 
                 {/* Full Ranking Table added under Leaderboards */}
                 <div className="mt-4 md:mt-16">
+                  {!rankedInPublicRankingsEnabled && (() => {
+                    const rows = formattedRankings[activeTab] ?? [];
+                    const first = rows[0];
+                    const label = !first ? 'No saved ranking edition is available for this category.'
+                      : first.coverage === 'partial' ? `Partial edition · ${rows.length} of ${first.sourceCount} saved · ${first.edition}`
+                      : `Saved edition · ${first.edition}`;
+                    return <p className="mx-6 text-sm text-gray-300">{label}</p>;
+                  })()}
                   <FullRankingsTable
                     activeTab={activeTab}
                     setActiveTab={setActiveTab}

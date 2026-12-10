@@ -8,7 +8,7 @@ const old = { Info: { EventName: 'Pretoria Major', Date: '14/08/2026', Challenge
 function setup(row, live = {}) {
  const module = { exports: {} }; const calls = [];
  const query = { select(){return this}, eq(){return this}, async maybeSingle(){return {data:row}} };
- vm.runInNewContext(source, { module, exports: module.exports, require: name => name.includes('supabase') ? {supabase:{from:()=>query}} : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
+ vm.runInNewContext(source, { module, exports: module.exports, require: name => name.includes('supabase') ? {supabase:{from:()=>query}} : name === './public-event-source' ? {rankedInPublicEventsEnabled:true} : {LIVE_AFTER_MS:0}, Date, URL, AbortController, setTimeout, clearTimeout,
  fetch: async (url, options) => { calls.push(url); if(live.fail)throw Error('offline');
  let data = url.includes('playerprofileinfo') ? (live.profile || {Id:123,Statistics:{CareerWinLossDoubles:'0-1',CareerWinLossSingles:'0-0'}}) : url.includes('getlayoutinfo') ? {AnonymousToken:'test-token'} : live.respond ? live.respond(new URL(url)) : url.includes('takehistory=true') ? live.past : live.upcoming;
  if(url.includes('GetPlayerMatches'))assert.equal(options.headers['x-anonymous-token'], 'test-token');

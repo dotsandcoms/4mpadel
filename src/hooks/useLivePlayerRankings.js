@@ -1,8 +1,10 @@
+import { rankedInPublicRankingsEnabled } from '../utils/publicHistoryMode.js';
 import { useEffect, useState } from 'react';
 import { refreshResultRanking } from '../utils/rankedinResults';
 import useVisibleRefresh from './useVisibleRefresh';
 
 export default function useLivePlayerRankings(player, enabled) {
+  enabled = enabled && rankedInPublicRankingsEnabled;
   const key = JSON.stringify({ rankedinId: player?.rankedin_id, rankings: Array.isArray(player?.rankings) ? player.rankings : [] });
   const [refresh] = useVisibleRefresh(enabled);
   const [state, setState] = useState({ key: '', rankings: [], error: false });

@@ -132,6 +132,13 @@ jobs:
           createdb fourm_paystack_routing_test
           psql -X -q -d fourm_paystack_routing_test -f tests/paystackSubaccounts.sql
 
+      - name: Verify offline public player history
+        run: |
+          createdb fourm_saved_player_history_test
+          psql -X -q -d fourm_saved_player_history_test -f tests/publicSavedPlayerHistory.sql
+          createdb fourm_archived_player_tournament_results_test
+          psql -X -q -d fourm_archived_player_tournament_results_test -f tests/archivedPlayerTournamentResults.sql
+
       - name: Verify annual licence confirmations
         run: |
           createdb fourm_license_dashboard_test
