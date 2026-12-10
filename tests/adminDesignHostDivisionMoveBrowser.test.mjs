@@ -31,7 +31,8 @@ const fixture = `
 
   const mode = window.mode;
   const org = '${organisation}';
-  const scopeId = 'org:' + (mode === 'foreign-host' ? '${uuid(99)}' : org);
+  const assigned = mode.startsWith('assigned-');
+  const scopeId = assigned ? 'all' : 'org:' + (mode === 'foreign-host' ? '${uuid(99)}' : org);
   const event = { id: 742, event_name: 'Reviewed tournament', organisation_id: org, is_manual: true,
     is_league: mode === 'league', is_quick_event: mode.startsWith('quick'), is_weekly: mode === 'weekly',
     is_visible: true, start_date: '2026-12-10', end_date: '2026-12-12',
@@ -73,21 +74,51 @@ const fixture = `
       amountCents: 40000, reviewToken: '${invitationToken}', invitedRegistrationId: '${invitationId}', invited: true };
     invitationEmailState = 'sent';
   }
+  const assignedDraw = { id: '${uuid(20)}', event_id: 742, division_id: '${source}', draw_kind: 'main', format: 'knockout',
+    status: 'published', updated_at: '2026-12-10T08:30:00Z', tournament_divisions: { name: 'Open', is_active: true } };
+  const assignedMatch = { id: '${uuid(21)}', draw_id: assignedDraw.id, round_label: 'Semifinal', stage: 'knockout',
+    entry_one_id: '${player}', entry_two_id: '${partner}', status: 'scheduled', court_name: 'Court 1',
+    scheduled_start: '2026-12-10T11:00:00Z', scheduled_end: '2026-12-10T11:45:00Z', updated_at: '2026-12-10T08:31:00Z' };
+  const assignedEntries = [{ id: '${player}', team_name: 'Pair Alpha' }, { id: '${partner}', team_name: 'Pair Bravo' }];
+  const assignedPins = [];
   const client = {
     auth: { getUser: async () => ({ data: { user: window.revoke ? { ...user, id: 'changed-user' } : user } }) },
     from(table) {
       if (table === 'payments' || table === 'payment_refunds' || table === 'admin_sidebar_permissions') {
         window.forbidden.push(table); throw Error('A host requested private Finance data');
       }
+      const assignedRows = assigned && { draws: [assignedDraw], draw_matches: [assignedMatch], draw_entries: assignedEntries }[table];
+      if (assigned && ['event_play_days', 'native_draw_announcements'].includes(table)) {
+        window.forbidden.push(table); throw Error('Assigned staff requested direct admin reads');
+      }
+      let page = assignedRows || [];
       const query = {
-        select: () => query, eq: () => query, in: () => query, order: () => query, range: () => query, abortSignal: () => query,
-        single: () => read({ data: table === 'calendar' ? event : null }), then: resolve => read({ data: [] }).then(resolve),
+        select: () => query, eq: () => query, in: () => query, order: () => query, abortSignal: () => query,
+        range: (start, end) => { page = (assignedRows || []).slice(start, end + 1); return query; },
+        single: () => read({ data: table === 'calendar' ? event : assignedRows?.[0] ?? null }),
+        then: resolve => read({ data: page }).then(resolve),
       };
       return query;
     },
     rpc(name, args) {
       window.calls.push([name, args]);
       if (name === 'can_manage_event' || name === 'account_is_active') return read({ data: true });
+      if (name === 'can_record_assigned_draw_result') return read({ data: mode === 'assigned-court' });
+      if (name === 'native_assigned_match_play_days') {
+        if (args.p_event_id !== 742 || args.p_draw_id !== assignedDraw.id) throw Error('Wrong assigned court read');
+        return read({ data: { eventId: '742', drawId: assignedDraw.id, pinnedBookings: assignedPins, playDays: [
+          { play_date: '2026-12-10', start_time: '08:00', end_time: '18:00', courts_count: 2, match_duration_minutes: 45, is_active: true },
+        ] } });
+      }
+      if (name === 'native_save_assigned_match_schedule') {
+        if (args.p_event_id !== 742 || args.p_draw_id !== assignedDraw.id || args.p_match_id !== assignedMatch.id
+          || args.p_expected_draw !== assignedDraw.updated_at || args.p_expected_match !== assignedMatch.updated_at
+          || Object.keys(args.p_changes).join(',') !== 'court_name' || args.p_changes.court_name !== 'Court 2') throw Error('Wrong reviewed booking');
+        assignedPins.push({ match_id: assignedMatch.id, court_name: 'Court 2', scheduled_start: assignedMatch.scheduled_start,
+          scheduled_end: assignedMatch.scheduled_end });
+        assignedMatch.updated_at = '2026-12-10T08:35:00Z';
+        return read({ data: { eventId: '742', drawId: assignedDraw.id, matchId: assignedMatch.id, updatedAt: assignedMatch.updated_at, needsSchedulePublication: true } });
+      }
       if (name === 'admin_organisation_host_builder') return read({ data: { organisation: { id: org, status: 'approved' }, event_id: 742, platform: false } });
       if (name === 'host_directory_invites_available') {
         return read({ data: mode.startsWith('invite-') && !['invite-denied', 'invite-saved-and-closed'].includes(mode) });
@@ -231,10 +262,10 @@ const fixture = `
     return <MemoryRouter><main className="ap-root"><div className="ap-app"><div className="ap-main">
     <LiveEventCommandCentre client={client} event={event} session={{ user }} scopeId={scopeId} financeRestricted
       registrations={currentEntries} divisions={divisions} payments={[]} activity={[]} go={() => {}}
-      draws={['published', 'payment-published', 'invite-published'].includes(mode) ? [{ id: '${uuid(20)}', event_id: event.id, division_id: '${source}', status: 'published' }] : []}
-      canCancelHostEvent={mode !== 'staff'} onRefresh={refresh}
-      canOperateHostDraw canEditHostEvent onOpenTournament={(division, workspace) => { window.returnedTo = [division.id, workspace]; }}
-      initialTab={mode.startsWith('payment-') || mode.startsWith('invite-') ? 'registrations' : null}
+      draws={assigned ? [assignedDraw] : ['published', 'payment-published', 'invite-published'].includes(mode) ? [{ id: '${uuid(20)}', event_id: event.id, division_id: '${source}', status: 'published' }] : []}
+      canCancelHostEvent={!assigned && mode !== 'staff'} onRefresh={refresh}
+      assignedDrawScoring={assigned} canOperateHostDraw={!assigned} canEditHostEvent={!assigned} onOpenTournament={assigned ? undefined : (division, workspace) => { window.returnedTo = [division.id, workspace]; }}
+      initialTab={assigned ? 'draws' : mode.startsWith('payment-') || mode.startsWith('invite-') ? 'registrations' : null}
       initialAction={mode.startsWith('payment-') || mode.startsWith('invite-') ? 'manage-tournament-entry' : null}
       initialDivisionId={mode.startsWith('payment-') || mode.startsWith('invite-') ? (mode === 'payment-wrong-route' ? '${target}' : '${source}') : null}
       initialRegistrationId={mode.startsWith('payment-') || mode.startsWith('invite-') || mode === 'drawer' ? '${solo}' : null} />
@@ -279,7 +310,7 @@ test('reviewed host division moves use exact entries without Finance access', as
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => errors.push(error.message));
     try {
-      await page.setViewport({ width: ['host', 'payment-published', 'payment-change', 'payment-remove', 'invite-paid'].includes(mode) ? 390 : 1080, height: 830 });
+      await page.setViewport({ width: ['host', 'payment-published', 'payment-change', 'payment-remove', 'invite-paid', 'assigned-court'].includes(mode) ? 390 : 1080, height: 830 });
       await page.setRequestInterception(true);
       page.on('request', request => request.url() === url
         ? request.respond({ contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div>' })
@@ -608,6 +639,38 @@ test('reviewed host division moves use exact entries without Finance access', as
       await waitText(page, dialog, 'Review division and fees');
       assert.deepEqual((await calls(page, reviewAction))[0].p_entries, [player, partner]);
       assert.deepEqual(await calls(page, confirmAction), []);
+    });
+  });
+
+  await t.test('staff with an exact tournament assignment can review and save a single court booking on a phone', async () => {
+    await withPage('assigned-court', async page => {
+      await click(page, '.ap-heading-actions button', 'Manage matches');
+      await waitText(page, paymentDialog, 'Match');
+      await click(page, `${paymentDialog} button`, 'Choose a match');
+      await click(page, '[role=option]', 'Semifinal');
+      await click(page, `${paymentDialog} button`, 'Match court setup');
+      const court = `${paymentDialog} input[placeholder="Court 1"]`;
+      await page.$eval(court, input => input.select());
+      await page.type(court, 'Court 2');
+      await click(page, `${paymentDialog} button`, 'Review court changes');
+      await waitText(page, paymentDialog, 'Court 2');
+      assert.deepEqual(await calls(page, 'native_save_assigned_match_schedule'), []);
+      await click(page, `${paymentDialog} button`, 'Confirm draw action');
+      await waitText(page, paymentDialog, 'The organiser can publish the updated schedule.');
+      assert.equal((await calls(page, 'native_save_assigned_match_schedule')).length, 1);
+      assert.deepEqual(await calls(page, 'native_save_reviewed_match_schedule'), []);
+      await click(page, `${paymentDialog} button`, 'Done');
+      await click(page, '.ap-heading-actions button', 'Manage matches');
+      await click(page, `${paymentDialog} button`, 'Choose a match');
+      await click(page, '[role=option]', 'Semifinal');
+      await waitText(page, paymentDialog, 'This booking is in the schedule draft.');
+      await click(page, `${paymentDialog} button`, 'Match court setup');
+      assert.equal(await page.$eval(court, input => input.value), 'Court 2');
+    });
+    await withPage('assigned-denied', async page => {
+      await waitText(page, 'h2', 'Competition draws');
+      assert.equal(await page.$$eval('.ap-heading-actions button', buttons => buttons.some(button => button.textContent.trim() === 'Manage matches')), false);
+      assert.deepEqual(await calls(page, 'native_assigned_match_play_days'), []);
     });
   });
 

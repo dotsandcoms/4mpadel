@@ -1233,7 +1233,7 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
     onOpenTournament={onOpenTournament} onDrawDetails={(division, draw) => setAction({ type: 'draw', division, draw })}
     onGroupDraw={canAddEntry ? (division, draw) => setGroupDraw({ division, draw }) : undefined}
     onNativeOperations={canOperateNativeDraw ? () => setDrawOperations(true) : undefined}
-    nativeOperationsLabel={canScoreAssignedDraw ? 'Enter match scores' : undefined}
+    nativeOperationsLabel={canScoreAssignedDraw ? 'Manage matches' : undefined}
     onRehearsal={openRehearsal} onRankedinSync={canSyncRankedin ? () => setAction({ type: 'sync' }) : undefined} />;
 
   const incomeStatement = canReadEventStatement ? <>

@@ -95,8 +95,19 @@ async function nativeEventPlayDays(client, event, signal) {
   return mergeEventPlayDays(buildEventPlayDays(event), days);
 }
 
-async function nativeCourtSetupDays({ client, event, draw, scopeId, signal }) {
-  if (scopeId === 'all') return canScheduleNativeDraw(draw) ? nativeEventPlayDays(client, event, signal) : null;
+async function readNativeCourtSetup({ client, event, draw, scopeId, signal, assigned = false }) {
+  if (assigned) {
+    const request = client.rpc('native_assigned_match_play_days', { p_event_id: event.id, p_draw_id: draw.id });
+    const { data, error } = await (signal ? request.abortSignal(signal) : request);
+    if (['PGRST202', '42883'].includes(error?.code)) return null;
+    if (error) throw error;
+    if (String(data?.eventId) !== String(event.id) || data.drawId !== draw.id
+        || !Array.isArray(data.playDays) || !Array.isArray(data.pinnedBookings)) {
+      throw new Error('Could not verify court availability for this assigned draw.');
+    }
+    return { playDays: data.playDays.filter(day => day.is_active && !day.is_removed), pinnedBookings: data.pinnedBookings };
+  }
+  if (scopeId === 'all') return canScheduleNativeDraw(draw) ? { playDays: await nativeEventPlayDays(client, event, signal) } : null;
   const organisationId = organisationDrawScope(scopeId);
   if (!organisationId || !canUpdateNativeMatches(draw) || !canScoreNativeDraw(draw)) return null;
   const request = client.rpc('tm_host_schedule', { p_organisation: organisationId, p_event: event.id, p_action: 'snapshot' });
@@ -107,7 +118,17 @@ async function nativeCourtSetupDays({ client, event, draw, scopeId, signal }) {
     throw new Error('Could not verify court availability for the selected organisation and event.');
   }
   if (!data.divisions.some(division => division.id === draw.division_id && division.is_active === true)) return null;
-  return data.playDays.filter(day => day.is_active);
+  return { playDays: data.playDays.filter(day => day.is_active) };
+}
+
+function applyDraftPins(matches, pins) {
+  if (!pins?.length) return matches;
+  const byMatch = new Map(pins.map(pin => [pin.match_id, pin]));
+  return matches.map(match => {
+    const pin = byMatch.get(match.id);
+    return pin ? { ...match, court_name: pin.court_name, scheduled_start: pin.scheduled_start,
+      scheduled_end: pin.scheduled_end, private_booking: true } : match;
+  });
 }
 
 export async function loadNativeDrawOperations({ client, event, drawId, signal, ...access }) {
@@ -121,8 +142,8 @@ export async function loadNativeDrawOperations({ client, event, drawId, signal, 
     readAll(() => client.from('draw_entries').select('id,team_name,status').eq('draw_id', draw.id).order('id'), signal),
     access.assigned ? null : featuredMatches(client, draw, signal),
     platform ? eventAnnouncements(client, event, signal) : null,
-    (access.assigned ? Promise.resolve(null) : nativeCourtSetupDays({ client, event, draw, scopeId: access.scopeId, signal }))
-      .then(playDays => ({ playDays, courtSetupAvailable: playDays !== null }))
+    readNativeCourtSetup({ client, event, draw, scopeId: access.scopeId, signal, assigned: access.assigned })
+      .then(setup => ({ ...setup, courtSetupAvailable: setup !== null }))
       .catch(error => {
         if (platform) throw error;
         return { courtSetupUnavailable: true };
@@ -131,7 +152,7 @@ export async function loadNativeDrawOperations({ client, event, drawId, signal, 
   const names = new Map(entries.map(entry => [entry.id, entry.team_name]));
   return {
     draw,
-    matches: matches.map(match => ({
+    matches: applyDraftPins(matches, courtSetup.pinnedBookings).map(match => ({
       ...match, label: [names.get(match.entry_one_id), names.get(match.entry_two_id)].filter(Boolean).join(' vs ') || match.round_label || 'Match',
       is_featured: featured?.some(item => item.id === match.id),
     })),
@@ -164,16 +185,18 @@ async function updateNativeMatch(client, draw, match, fields) {
   if (error || data?.id !== match.id) throw error || new Error('The match changed before the update was saved.');
 }
 
-async function applyNativeMatchSchedule({ client, event, draw, operation, scopeId, isCurrent, onAttempt, signal }) {
+async function applyNativeMatchSchedule({ client, event, draw, operation, scopeId, isCurrent, onAttempt, signal, assigned = false }) {
   const organisationId = organisationDrawScope(scopeId);
-  if (organisationId && operation.mode !== 'individual') throw new Error('Choose an individual match to update.');
-  const [matches, playDays] = await Promise.all([
-    nativeMatches(client, draw, signal), nativeCourtSetupDays({ client, event, draw, scopeId, signal }),
+  const individualOnly = Boolean(organisationId) || assigned;
+  if (individualOnly && operation.mode !== 'individual') throw new Error('Choose an individual match to update.');
+  const [storedMatches, setup] = await Promise.all([
+    nativeMatches(client, draw, signal), readNativeCourtSetup({ client, event, draw, scopeId, signal, assigned }),
   ]);
-  if (!playDays) throw new Error('Court setup is unavailable for this draw.');
-  const plan = planNativeMatchSchedule(matches, playDays, operation.mode, operation.form, { host: Boolean(organisationId) });
+  if (!setup) throw new Error('Court setup is unavailable for this draw.');
+  const matches = applyDraftPins(storedMatches, setup.pinnedBookings);
+  const plan = planNativeMatchSchedule(matches, setup.playDays, operation.mode, operation.form, { host: individualOnly });
   if (!plan.length || !sameReviewedSchedule(operation.plan, plan)) throw new Error('The bookings changed after review. Reload before continuing.');
-  if (!organisationId && plan.some(({ match, fields }) => 'match_duration_minutes' in fields || 'not_before' in fields
+  if (!individualOnly && plan.some(({ match, fields }) => 'match_duration_minutes' in fields || 'not_before' in fields
       || 'scheduled_start' in fields && (match.match_duration_minutes != null || match.not_before))) {
     const calendar = await readNativeAutoCourtPlan(client, event, signal);
     const current = new Map(calendar.matches.map(match => [match.id, match]));
@@ -192,12 +215,14 @@ async function applyNativeMatchSchedule({ client, event, draw, operation, scopeI
   if (operation.mode === 'individual') {
     const [{ match, fields }] = plan;
     onAttempt();
-    if (!organisationId && match.status === 'in_progress' && Object.keys(fields).length === 1 && 'court_name' in fields) {
+    if (!individualOnly && match.status === 'in_progress' && Object.keys(fields).length === 1 && 'court_name' in fields) {
       await updateNativeMatch(client, draw, match, fields);
     } else {
-      const { data, error } = await client.rpc('native_save_reviewed_match_schedule', {
-        p_organisation_id: organisationId, p_event_id: event.id, p_draw_id: draw.id, p_expected_draw: draw.updated_at,
+      const saveSchedule = assigned ? 'native_save_assigned_match_schedule' : 'native_save_reviewed_match_schedule';
+      const { data, error } = await client.rpc(saveSchedule, {
+        p_event_id: event.id, p_draw_id: draw.id, p_expected_draw: draw.updated_at,
         p_match_id: match.id, p_expected_match: match.updated_at, p_changes: fields,
+        ...(!assigned && { p_organisation_id: organisationId }),
       });
       if (['PGRST202', '42883'].includes(error?.code)) throw new Error('Match timing is unavailable on this connection.');
       if (error) throw error;
@@ -207,7 +232,8 @@ async function applyNativeMatchSchedule({ client, event, draw, operation, scopeI
         throw new Error('Could not verify the reviewed match timing change.');
       }
       if (data.needsSchedulePublication) {
-        return 'Match court setup saved. Open Schedule, rebuild the draft and publish it to share this booking.';
+        return assigned ? 'Match court setup saved to the draft. The organiser can publish the updated schedule.'
+          : 'Match court setup saved. Open Schedule, rebuild the draft and publish it to share this booking.';
       }
     }
     return 'Match court setup saved.';
@@ -338,7 +364,12 @@ export async function saveReviewedPlate({ client, event, draw, operation, onAtte
 }
 
 export async function saveNativeDrawOperation({ client, event, draw, operation, onAttempt, ...access }) {
-  if (access.assigned && operation.type !== 'match-result') throw new Error('This assignment allows match scores only.');
+  if (access.assigned && !['match-result', 'schedule'].includes(operation.type)) {
+    throw new Error('This assignment allows match scores and individual court bookings.');
+  }
+  if (access.assigned && operation.type === 'schedule' && operation.mode !== 'individual') {
+    throw new Error('Choose an individual match to update.');
+  }
   const context = { client, event, ...access };
   await verifyNativeEvent(context);
   const fresh = await readNativeDraw(client, event, draw.id);

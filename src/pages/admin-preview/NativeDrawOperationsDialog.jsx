@@ -91,7 +91,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
   };
   const confirm = formEvent => {
     formEvent.preventDefault();
-    if (!review || (assigned && review.type !== 'match-result')) return;
+    if (!review || (assigned && !['match-result', 'schedule'].includes(review.type))) return;
     if (planActions.includes(review.type)) {
       run(checks => saveNativeEventCalendarPlan({ client, event, operation: review, expectedUserId: userId, scopeId, ...checks }));
       return;
@@ -128,7 +128,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
   const announcementScope = { event: 'Whole event', division: 'This division', draw: 'This draw only' };
 
   return <dialog ref={bindDialog} className="ap-payment-dialog" aria-labelledby={title} onCancel={event => { event.preventDefault(); close(); }}>
-    <header><div><p>{event.event_name}</p><h2 id={title}>{assigned ? 'Enter match scores' : 'Native draw operations'}</h2></div><button type="button" className="ap-icon-button" disabled={busy} aria-label={assigned ? 'Close score entry' : 'Close native draw operations'} onClick={close}>×</button></header>
+    <header><div><p>{event.event_name}</p><h2 id={title}>{assigned ? 'Manage matches' : 'Native draw operations'}</h2></div><button type="button" className="ap-icon-button" disabled={busy} aria-label={assigned ? 'Close match management' : 'Close native draw operations'} onClick={close}>×</button></header>
     <form onSubmit={confirm}>
       {result ? result.type === 'rank' ? <NativeDrawAwardsSaved receipt={result} /> : <p role="status">{result}</p> : review ? <>
         <h3>{review.heading}</h3><p>{review.summary}</p>

@@ -39,6 +39,7 @@ export default function NativeDrawCourtSetup({ match, snapshot, previousReview, 
   };
 
   return <section className="ap-native-court-setup" aria-label="Court setup">
+    {match?.private_booking && <p>This booking is in the schedule draft.</p>}
     <div className="ap-modal-actions">
       {canEditMatch && <button type="button" className="ap-secondary" onClick={() => enter('individual')}>Match court setup</button>}
       {allowBulk && <button type="button" className="ap-secondary" onClick={() => enter('bulk')}>Bulk court setup</button>}

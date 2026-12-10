@@ -374,6 +374,7 @@ reset role;
 \ir ../../supabase/migrations/20261208134153_scoped_host_frozen_sapa_seeding.sql
 \ir ../../supabase/migrations/20261208135745_reviewed_public_sapa_rankings.sql
 \ir assigned-event-scoring.sql
+\ir assigned-match-schedule.sql
 \endif
 set role authenticated;
 select test_fixture.claims(4,4) as claims \gset
