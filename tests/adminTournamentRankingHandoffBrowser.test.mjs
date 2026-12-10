@@ -151,7 +151,7 @@ createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries=
     <TournamentWorkspace client={client} session={session} scopeId={isHost ? 'org:' + organisationId : 'all'}
         hostEvent={isHost ? { id: eventId, organisationId } : undefined} returnHref="/event" canAwardRankingPoints={isPlatform}
         canBuildEvents={isPlatform && Boolean(window.rankingSetupScenario)}
-        onEditEvent={chosen => { window.rankingEditorEvent = chosen.id; }} />
+        onEditEvent={(chosen, options) => { window.rankingEditorEvent = { id: chosen.id, ...options }; }} />
 </MemoryRouter>);
 `;
 
@@ -209,11 +209,13 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
                     ['Ladies Open', 'Missing ranking category'],
                 ]);
                 if (role === 'platform') {
-                    await click(page, 'Open event editor');
-                    assert.equal(await page.evaluate(() => window.rankingEditorEvent), 899123457);
+                    await click(page, 'Set division ranking points');
+                    assert.deepEqual(await page.evaluate(() => window.rankingEditorEvent), {
+                        id: 899123457, section: 'Divisions', divisionId: '20999999-0000-4000-8000-000000000002',
+                    });
                 } else {
                     assert.match(panel.text, /Ask a platform admin to review these divisions before play/);
-                    assert.doesNotMatch(panel.text, /Open event editor/);
+                    assert.doesNotMatch(panel.text, /Set division ranking points/);
                 }
                 assert(!(await requests(page)).some(([name]) => name.startsWith('review_admin_') || name.startsWith('confirm_admin_')));
             });

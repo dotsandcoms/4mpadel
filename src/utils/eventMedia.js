@@ -53,20 +53,22 @@ export const uploadToGallery = async (file, prefix, beforeWrite = async () => {}
     return publicUrl;
 };
 
-export const uploadEventAsset = async (file, prefix, maxBytes = 10 * 1024 * 1024, beforeWrite = async () => {}) => {
+export const uploadEventAsset = async (file, prefix, maxBytes = 10 * 1024 * 1024, beforeWrite = async () => {}, {
+    bucket = 'gallery', folder = prefix, contentType = file?.type || undefined,
+} = {}) => {
     if (!file) throw new Error('Choose a file to upload');
     if (file.size > maxBytes) throw new Error(`File must be smaller than ${Math.round(maxBytes / (1024 * 1024))} MB`);
     const safeName = String(file.name || 'asset')
         .toLowerCase()
         .replace(/[^a-z0-9._-]+/g, '-')
         .replace(/^-+|-+$/g, '');
-    const filePath = `${prefix}/${Date.now()}_${Math.random().toString(36).slice(2)}_${safeName}`;
+    const filePath = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2)}_${safeName}`;
     await beforeWrite();
-    const { error } = await supabase.storage.from('gallery').upload(filePath, file, {
-        contentType: file.type || undefined,
+    const { error } = await supabase.storage.from(bucket).upload(filePath, file, {
+        contentType,
         upsert: false,
     });
     if (error) throw error;
-    const { data: { publicUrl } } = supabase.storage.from('gallery').getPublicUrl(filePath);
+    const { data: { publicUrl } } = supabase.storage.from(bucket).getPublicUrl(filePath);
     return publicUrl;
 };

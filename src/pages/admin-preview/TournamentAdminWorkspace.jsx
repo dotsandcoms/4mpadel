@@ -16,8 +16,8 @@ export default function TournamentAdminWorkspace({ client, session, scopeId, ref
       canBuildEvents={canBuildEvents} canAwardRankingPoints={canBuildEvents} hostEvent={hostEvent} returnHref={returnHref}
       verifiedEventList={verifiedEventList} onOpenEventMessages={onOpenEventMessages}
       onCreateEvent={canBuildEvents ? () => setEditor({ mode: 'create' }) : undefined}
-      onEditEvent={canBuildEvents ? event => setEditor({ mode: 'edit', event }) : undefined}/>
+      onEditEvent={canBuildEvents ? (event, options) => setEditor({ mode: 'edit', event, ...options }) : undefined}/>
     {canBuildEvents && editor?.mode === 'create' && <CreateEventDialog client={client} session={session} scopeId={scopeId} onClose={close}/>}
-    {canBuildEvents && editor?.mode === 'edit' && <AdvancedEventDetailsDialog client={client} session={session} scopeId={scopeId} event={editor.event} onClose={close}/>}
+    {canBuildEvents && editor?.mode === 'edit' && <AdvancedEventDetailsDialog client={client} session={session} scopeId={scopeId} event={editor.event} initialSection={editor.section} initialDivisionId={editor.divisionId} onClose={close}/>}
   </>;
 }

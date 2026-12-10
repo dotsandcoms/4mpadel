@@ -237,10 +237,10 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                     {hostNext && !needsRefresh && <OrganiserNextAction next={hostNext} href={href} workspace={workspace} selectedDivision={selectedDivision} />}
                     {['overview', 'details', 'divisions', 'draws'].includes(workspace) && (caps.includes('seeds') || caps.includes('draws') || caps.includes('settings'))
                         && <RankingSetupNotice event={data.event} rows={workflow.rows} disabled={busy || needsRefresh}
-                            onEdit={canBuildEvents && onEditEvent ? () => onEditEvent(data.event, load) : undefined} />}
+                            onEdit={canBuildEvents && onEditEvent ? divisionId => onEditEvent(data.event, { section: 'Divisions', divisionId }) : undefined} />}
                     {workspace === 'overview' && <Overview data={resultData} workflow={workflow} go={go}
                         canAwardPoints={Boolean(rankingAccess)} host={Boolean(hostEvent)} tabs={tabs} />}
-                    {workspace === 'details' && canBuildEvents && onEditEvent && <button className="tm-button" disabled={busy || needsRefresh} onClick={() => onEditEvent(data.event, load)}>Edit event, entry fees & ranking settings</button>}
+                    {workspace === 'details' && canBuildEvents && onEditEvent && <button className="tm-button" disabled={busy || needsRefresh} onClick={() => onEditEvent(data.event)}>Edit event, entry fees & ranking settings</button>}
                     {workspace === 'details' && (hostEvent
                         ? <CourtAvailability key={`${data.settingsRevision}:${data.sourceFingerprint}`} data={data} client={client} act={act} busy={busy || needsRefresh} onSchedule={() => go('schedule')} />
                         : <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />)}
@@ -361,10 +361,10 @@ function RankingSetupNotice({ event, rows, onEdit, disabled }) {
     return <section className="tm-panel tm-stack tm-ranking-setup" aria-labelledby={heading}>
         <div className="tm-between">
             <h2 id={heading}>Review ranking points setup</h2>
-            {onEdit && <button type="button" className="tm-button" disabled={disabled} onClick={onEdit}>Open event editor</button>}
+            {onEdit && <button type="button" className="tm-button" disabled={disabled} onClick={() => onEdit(incomplete[0].division.id)}>Set division ranking points</button>}
         </div>
         <p className="tm-notice">
-            {onEdit ? 'Open Divisions in Event Builder to complete the settings for divisions awarding 4M points.'
+            {onEdit ? 'Set the tier and category before play for each division that awards 4M points.'
                 : 'Ask a platform admin to review these divisions before play if they award 4M points.'}
         </p>
         <ul className="tm-stack">

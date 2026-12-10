@@ -10,7 +10,7 @@ import { isLinkedWeeklyEvent, verifyWeeklyOwnerUnchanged } from '../../utils/cal
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
 
 // The exact live tabs, fields and workflow, presented with the preview theme.
-export default function AdvancedEventDetailsDialog({ event, onClose, client = supabase, session, scopeId = 'all', initialSection, load = loadEventAdvancedSnapshot, verify = verifyEventAdvancedAccess, Builder = EventBuilder }) {
+export default function AdvancedEventDetailsDialog({ event, onClose, client = supabase, session, scopeId = 'all', initialSection, initialDivisionId, load = loadEventAdvancedSnapshot, verify = verifyEventAdvancedAccess, Builder = EventBuilder }) {
   const [snapshot, setSnapshot] = useState(null), [error, setError] = useState('');
   const attempted = useRef(false);
   const live = useRef(null);
@@ -64,7 +64,7 @@ export default function AdvancedEventDetailsDialog({ event, onClose, client = su
       </> : <p>A host organisation or federation is required to review this amendment.</p>}
     </EditorFrame>;
   }
-  return <Builder isOpen theme="preview" editingEvent={snapshot.event} initialSection={initialSection} reviewedWeeklySeries={isLinkedWeeklyEvent(snapshot.event) ? snapshot.siblings : undefined} beforeSave={beforeSave}
+  return <Builder isOpen theme="preview" editingEvent={snapshot.event} initialSection={initialSection} initialDivisionId={initialDivisionId} reviewedWeeklySeries={isLinkedWeeklyEvent(snapshot.event) ? snapshot.siblings : undefined} beforeSave={beforeSave}
     onClose={() => onClose({ refresh: attempted.current })}
     onSaved={async () => { attempted.current = true; try { const next = await load(client, event.id); if (live.current === snapshot.contextToken) setSnapshot({ ...next, actorId: snapshot.actorId, contextToken: snapshot.contextToken }); } catch { if (live.current === snapshot.contextToken) onClose({ refresh: true }); } }}/ >;
 }
