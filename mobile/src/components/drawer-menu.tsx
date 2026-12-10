@@ -1,3 +1,4 @@
+import { useCoachProfile } from '@/components/coach-profile-provider';
 import { useHelpInbox } from '@/components/help-inbox-provider';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
@@ -13,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PressableScale } from '@/components/pressable-scale';
 import { TourTarget, TourScrollView, ContextualTip } from '@/components/guided-tour';
 import { hapticLight } from '@/lib/haptics';
+import { fetchMyOrganisations, type OrganisationWorkspace } from '@/lib/organisation-workspace';
 import { nameFromUser } from '@/lib/profile';
 import { openSitePath } from '@/lib/site';
 import { supabase } from '@/lib/supabase';
@@ -120,12 +122,35 @@ export function DrawerMenu({
 }) {
   const insets = useSafeAreaInsets();
   const help = useHelpInbox();
+  const { coach, viewingCoach, refresh: refreshCoach, switchProfile } = useCoachProfile();
   const router = useRouter();
   const pathname = usePathname();
   const [player, setPlayer] = useState<PlayerCard | null>(null);
   const [email, setEmail] = useState('');
   const [openMenus, setOpenMenus] = useState<string[]>([]);
+  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [organisationProfiles, setOrganisationProfiles] = useState<{ email: string; items: OrganisationWorkspace[] } | null>(null);
+  const organisations = organisationProfiles?.email === email ? organisationProfiles.items : [];
   const signedIn = Boolean(email);
+
+  useEffect(() => {
+    if (!visible) {
+      setProfilesOpen(false);
+      return;
+    }
+    if (!email) return;
+    const controller = new AbortController();
+    void fetchMyOrganisations(email, controller.signal).then(items => {
+      if (!controller.signal.aborted) setOrganisationProfiles({ email, items });
+    }).catch(() => {
+      if (!controller.signal.aborted) setOrganisationProfiles(null);
+    });
+    return () => controller.abort();
+  }, [email, visible]);
+
+  useEffect(() => {
+    if (visible) refreshCoach();
+  }, [refreshCoach, visible]);
 
   useEffect(() => {
     let cancelled = false;
@@ -292,6 +317,45 @@ export function DrawerMenu({
         className="flex-1"
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12 }}
         keyboardShouldPersistTaps="handled">
+        {(coach || organisations.length > 0) && <View className="mb-3">
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: profilesOpen }}
+            onPress={() => setProfilesOpen(current => !current)}
+            className="min-h-12 flex-row items-center gap-3 rounded-xl border border-court-edge bg-court-surface px-4 py-2">
+            <SymbolView name={{ ios: 'arrow.left.arrow.right', android: 'swap_horiz', web: 'swap_horiz' }}
+              size={17} tintColor={brand.accent} accessibilityElementsHidden />
+            <Text className="flex-1 text-sm font-bold text-court-ink">Switch profile</Text>
+            <SymbolView name={{ ios: profilesOpen ? 'chevron.up' : 'chevron.down', android: profilesOpen ? 'expand_less' : 'expand_more',
+              web: profilesOpen ? 'expand_less' : 'expand_more' }} size={15} tintColor={brand.accent} accessibilityElementsHidden />
+          </Pressable>
+          {profilesOpen && <View className="mt-1 rounded-xl border border-court-edge bg-court-surface px-3">
+            {(['Player', ...(coach ? ['Coach'] : [])]).map(profile => {
+              const current = (profile === 'Coach') === viewingCoach;
+              return <Pressable key={profile} accessibilityRole="button" accessibilityState={{ selected: current }} onPress={() => {
+                hapticLight();
+                if (!current) switchProfile();
+                onClose();
+                router.navigate('/(tabs)/profile');
+              }} className="min-h-11 flex-row items-center gap-3 px-1 py-2">
+                <Text className="flex-1 text-sm font-semibold text-court-ink">{profile} profile</Text>
+                {current && <SymbolView name={{ ios: 'checkmark', android: 'check', web: 'check' }}
+                  size={15} tintColor={brand.accent} accessibilityElementsHidden />}
+              </Pressable>;
+            })}
+            {organisations.map(org => <Pressable key={org.id} accessibilityRole="button"
+              accessibilityLabel={org.name + ', organisation profile'} onPress={() => {
+                hapticLight();
+                onClose();
+                router.push({ pathname: '/organisation-workspace/[id]', params: { id: org.id } });
+              }} className="min-h-12 flex-row items-center gap-3 border-t border-court-edge px-1 py-2">
+              <View className="flex-1">
+                <Text className="text-sm font-semibold text-court-ink">{org.name}</Text>
+                <Text className="text-xs text-court-muted">Organisation</Text>
+              </View>
+              <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                size={15} tintColor={brand.accent} accessibilityElementsHidden />
+            </Pressable>)}
+          </View>}
+        </View>}
         <ContextualTip chapter="menu" ready={visible} matchPath={false} style={{ marginBottom: 12 }} />
         <TourTarget id="menu.items" enabled={visible}>
         {NAV.filter((item) => !item.hidden).map((item) => {

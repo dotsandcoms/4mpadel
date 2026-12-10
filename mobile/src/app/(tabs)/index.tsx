@@ -5,12 +5,12 @@ import { HomeShortcuts } from '@/components/home-shortcuts';
 import { type Href, useNavigation, useRouter } from 'expo-router';
 import type { NavigationProp } from 'expo-router/react-navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, type FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorBanner } from '@/components/error-banner';
 import { HomeAction } from '@/components/home-action';
 import { HomeHeader } from '@/components/home-header';
-import { HomeSky } from '@/components/home-sky';
+import { HomeUpdateBanner } from '@/components/home-update-banner';
 import { PremierNewsRail } from '@/components/home-premier-news';
 import { TourTarget, ContextualTip, useGuidedTour } from '@/components/guided-tour';
 import { HomeSourcePicker, type HomeFeedTab } from '@/components/home-source-picker';
@@ -47,11 +47,8 @@ export default function HomeScreen() {
   const feed = useHomeFeed(source, !following);
   const conditions = useHomeConditions(feed.signedIn, feed.profile.data?.region, feed.clubArea.data);
   const now = new Date(useForegroundClock(60_000));
-  const hour = now.getHours();
   const playerId = feed.profile.data?.id;
   const list = useRef<FlatList<Section>>(null), mounted = useRef(true);
-  const scrollY = useMemo(() => new Animated.Value(0), []);
-  const onHomeScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: Platform.OS !== 'web' }), [scrollY]);
   const local = source === '4m';
   const followedPlayers = (feed.following.data?.followedPlayers ?? []).filter(player => player.source === (local ? 'local' : 'pro'));
   const pending = useMemo(() => [...(feed.payments.data ?? []), ...profileGaps(feed.profile.data ?? null)], [feed.payments.data, feed.profile.data]);
@@ -80,9 +77,8 @@ export default function HomeScreen() {
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    scrollY.setValue(0);
     list.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [tab, scrollY]);
+  }, [tab]);
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -111,11 +107,15 @@ export default function HomeScreen() {
       navigation.navigate('rankings', { view: params.get('view') || 'Discover', source: params.get('source') || 'all', query: '', gender: 'all' });
     } else router.push(path as Href);
   };
-  const openEvent = (event: CalendarEvent, results = false) => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id), ...(results ? { tab: 'Results' } : {}) } });
+  const openEvent = (event: CalendarEvent, targetTab?: 'Matches' | 'Results') => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id), ...(targetTab ? { tab: targetTab } : {}) } });
   const openAction = (event: CalendarEvent, schedule = false) => {
+    const cta = schedule ? resolveScheduleEntryCta(event) : resolveFeaturedCta(event);
+    if (cta.action === 'matches' || cta.action === 'results') {
+      openEvent(event, cta.action === 'matches' ? 'Matches' : 'Results');
+      return;
+    }
     const balance = feed.payments.data?.find(action => action.eventId === event.id && (action.balanceDue ?? 0) > 0);
     if (event.hasEntryBalance && balance) { void openSitePath(balance.path); return; }
-    const cta = schedule ? resolveScheduleEntryCta(event) : resolveFeaturedCta(event);
     if (event.is_manual && (cta.action === 'register' || cta.action === 'pay')) {
       router.push({ pathname: '/events/register', params: { id: String(event.id), ...(cta.action === 'pay' ? { mode: 'pay' } : {}) } });
     } else openEvent(event);
@@ -135,7 +135,7 @@ export default function HomeScreen() {
     switch (section) {
       case 'spotlight':
         if (local) return <View style={{ marginBottom: 24 }}>
-          {spotlight.length ? <SpotlightRail events={spotlight} onOpen={openEvent} onAction={event => openAction(event)} /> : state(feed.spotlight, 'New spotlight events will appear here.')}
+          {spotlight.length ? <SpotlightRail events={spotlight} now={now.getTime()} active={feed.screenActive} onOpen={openEvent} onAction={event => openAction(event)} /> : state(feed.spotlight, 'New spotlight events will appear here.')}
         </View>;
         if (!comingUpEvents.length) return null;
         return <FeedSection title="Coming up" onMore={() => open('/calendar?circuit=pro')}>
@@ -166,7 +166,7 @@ export default function HomeScreen() {
         </FeedSection>;
       case 'results':
         return local ? <FeedSection title="Latest results" onMore={() => open('/calendar')}>
-          {feed.results.data?.length ? <LocalResults events={feed.results.data} onOpen={event => openEvent(event, true)} onWinners={event => router.push({ pathname: '/event-winners', params: { id: String(event.id) } })} /> : state(feed.results, 'Results will appear after events finish.')}
+          {feed.results.data?.length ? <LocalResults events={feed.results.data} onOpen={event => openEvent(event, 'Results')} onWinners={event => router.push({ pathname: '/event-winners', params: { id: String(event.id) } })} /> : state(feed.results, 'Results will appear after events finish.')}
         </FeedSection> : <FeedSection title="Latest results" onMore={() => open('/calendar?circuit=pro&timing=past')}>
           {internationalResults.length ? <TourResults matches={internationalResults} onOpen={match => open(`/pro/match/${match.id}`)} /> : state(feed.tour, 'Published tour results will appear here.')}
         </FeedSection>;
@@ -187,18 +187,20 @@ export default function HomeScreen() {
           missing={needsBasics ? ['First name', 'Surname', 'Date of birth', 'Mobile number'] : profileMissing}
           onEdit={openProfileCompletion}
         />}
+        <View style={{ marginBottom: 16 }}>
+          <HomeAction label="Quick Americano" kind="outline" fullWidth icon="people" onPress={() => open('/americano')} />
+        </View>
         <TourTarget id="home.feed" onReveal={() => { if (following) revealFollowing.current(); else list.current?.scrollToOffset({ offset: 0, animated: false }); }} style={{ marginBottom: 16, flexShrink: 0 }}><HomeSourcePicker following value={tab} onChange={setTab} /></TourTarget>
         <ContextualTip chapter="home" style={{ marginBottom: 12 }} />
         {!following && banner.ready && !banner.hidden && <HomeActionBanner actions={actionReminders} onReview={() => actionReminders.length > 1 ? open('/notifications') : openPending(actionReminders[0])} onDismiss={banner.dismiss} />}
       </View>;
 
   return <View style={s.page}>
+    <HomeUpdateBanner visible={!showProfilePrompt} top={insets.top + 8} />
     {showProfilePrompt && <ProfileCompletionPrompt onEdit={openProfileCompletion} />}
-    <HomeSky night={hour < 6 || hour >= 18} top={insets.top - 12} scrollY={scrollY} />
     <ObserveReady ready={following ? !feed.profile.loading : local ? !feed.spotlight.loading : !feed.tour.loading} />
     <View style={{ paddingTop: insets.top }}><HomeHeader transparent onSearch={() => open(local ? '/search' : '/search?source=international')} onNotifications={() => open('/notifications')} followers={playerId != null ? { playerId: String(playerId), onPress: () => router.push({ pathname: '/followers', params: { playerId: String(playerId) } }) } : undefined} /></View>
-    {following ? <FollowingFeedList onTourScrollReady={reveal => { revealFollowing.current = reveal; }} header={listHeader} horizontalPadding={20} bottomPadding={tabPadding} onScroll={onHomeScroll} /> : <Animated.FlatList ref={list} data={sections} extraData={feed} keyExtractor={section => `${source}:${section}`} renderItem={({ item }) => renderSection(item)}
-      onScroll={onHomeScroll} scrollEventThrottle={16}
+    {following ? <FollowingFeedList onTourScrollReady={reveal => { revealFollowing.current = reveal; }} header={listHeader} horizontalPadding={20} bottomPadding={tabPadding} /> : <FlatList ref={list} data={sections} extraData={feed} keyExtractor={section => `${source}:${section}`} renderItem={({ item }) => renderSection(item)}
       initialNumToRender={3} maxToRenderPerBatch={2} windowSize={5} showsVerticalScrollIndicator={false}
       contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: Platform.OS === 'ios' ? 32 : tabPadding }}
       refreshControl={<RefreshControl colors={[loadingBlue]} refreshing={refreshing} onRefresh={() => void refresh()} tintColor={loadingBlue} />}

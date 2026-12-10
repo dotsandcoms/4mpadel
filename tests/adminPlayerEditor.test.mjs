@@ -53,7 +53,7 @@ export const supabase={
 };`;
 
 before(async () => {
-    await build({ stdin: { contents: "import React from 'react';import{createRoot}from'react-dom/client';import Manager from './src/components/admin/PlayerManager.jsx';createRoot(document.getElementById('root')).render(<Manager/>);", resolveDir: root, loader: 'jsx' }, outfile: output, bundle: true, platform: 'browser', format: 'iife', define: { 'process.env.NODE_ENV': '"test"' },
+    await build({ stdin: { contents: "import React from 'react';import{createRoot}from'react-dom/client';import Manager from './src/components/admin/PlayerManager.jsx';createRoot(document.getElementById('root')).render(<Manager canAssignPlayerTeams={window.__mode==='super-admin'}/>);", resolveDir: root, loader: 'jsx' }, outfile: output, bundle: true, platform: 'browser', format: 'iife', define: { 'process.env.NODE_ENV': '"test"' },
         plugins: [{ name: 'admin-profile-fixture', setup(builder) {
             builder.onResolve({ filter: /supabaseClient$/ }, () => ({ path: 'supabase', namespace: 'fixture' }));
             builder.onResolve({ filter: /useClubs$/ }, () => ({ path: 'clubs', namespace: 'fixture' }));
@@ -100,6 +100,7 @@ test('admin editor loads all self-editable fields and saves public/private data 
         assert.equal(await value(page, 'date_of_birth'), '1990-02-01');
         assert.equal(await value(page, 'playtomic_level'), '3.25');
         assert.equal(await value(page, 'playing_hand'), 'left');
+        assert.equal(await page.$eval('[name=player_team]', select => select.disabled), true);
         assert.equal(await value(page, 'id_number'), '0012345678901');
         await fill(page, '[name="date_of_birth"]', '1991-04-05');
         await fill(page, '[name="playtomic_level"]', '0');
@@ -116,8 +117,20 @@ test('admin editor loads all self-editable fields and saves public/private data 
         assert.equal(writes[1].values.instagram_link, '@updated'); assert.equal(writes[1].values.court_side, 'either');
         assert.equal(writes[1].values.age, ageFromBirthDate('1991-04-05'));
         assert.equal(writes[1].values.club_id, 'club-1'); assert.equal(writes[1].values.home_club, 'Sample Club');
+        assert.equal('player_team' in writes[1].values, false);
         assert.equal('date_of_birth' in writes[1].values, false); assert.equal('playtomic_proof_path' in writes[1].values, false);
         assert.equal(await page.evaluate(() => window.__tables.players[1].instagram_link), '@sample');
+    } finally { await page.close(); }
+});
+
+test('a super admin can assign a player team from the editor', async () => {
+    const page = await open('super-admin');
+    try {
+        assert.equal(await page.$eval('[name=player_team]', select => select.disabled), false);
+        await page.select('[name=player_team]', 'varlion');
+        await save(page);
+        await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+        assert.equal(await page.evaluate(() => window.__tables.players[0].player_team), 'varlion');
     } finally { await page.close(); }
 });
 

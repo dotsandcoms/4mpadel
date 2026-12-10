@@ -33,8 +33,12 @@ export function formatMoney(value: number) {
 }
 
 export type EventFilters = { search: string; timing: 'upcoming' | 'past' | 'saved'; city: string; tier: string; status?: 'active' | 'cancelled' | 'all' };
+export const SAPA_PRO_TOUR_TIERS = ['Major', 'Super Gold', 'S Gold', 'Gold'];
+const sapaProTourTiers = new Set(SAPA_PRO_TOUR_TIERS.map(tier => tier.toLowerCase()));
+export const isSapaProTour = (tier?: string | null) => sapaProTourTiers.has(tier?.trim().toLowerCase() ?? '');
+
 const eventTierGroups = new Map([
-  ['sapa-pro-tour', new Set(['major', 'super gold', 's gold', 'gold'])],
+  ['sapa-pro-tour', sapaProTourTiers],
   ['silver-bronze', new Set(['silver', 'bronze'])],
 ]);
 

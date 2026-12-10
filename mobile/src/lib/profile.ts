@@ -210,6 +210,7 @@ export type PlayerRow = {
   bio: string | null;
   home_club: string | null;
   club_id: string | number | null;
+  player_team?: string | null;
   category: string | null;
   instagram_link: string | null;
   region: string | null;

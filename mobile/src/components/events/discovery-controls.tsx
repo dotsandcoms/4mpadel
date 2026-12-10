@@ -22,10 +22,10 @@ export function DiscoverySearch({ value, onChange, placeholder, filterCount = 0,
 }
 
 export function DiscoveryChoices({ label, value, options, onChange }: {
-  label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
+  label: string; value: string; options: { value: string; label: string; accentColor?: string }[]; onChange: (value: string) => void;
 }) {
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.choices} contentContainerStyle={s.choiceContent}>
-    {options.map(option => <HomeAction key={option.value} label={option.label} compact
+    {options.map(option => <HomeAction key={option.value} label={option.label} accentColor={option.accentColor} compact
       accessibilityLabel={`${label}: ${option.label}${value === option.value ? ', selected' : ''}`}
       kind={value === option.value ? 'primary' : 'link'} onPress={() => onChange(option.value)} />)}
   </ScrollView>;

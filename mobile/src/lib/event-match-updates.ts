@@ -8,10 +8,18 @@ export type MatchUpdateChoice = DrawChoice & { source: 'native' | 'rankedin'; ke
 export type EventMatchUpdate = { key: string; eventId: number; choice: MatchUpdateChoice; round: string; match: DrawMatch };
 export type MatchUpdateCatalog = { eventId: number; choices: MatchUpdateChoice[]; warning: string | null };
 export type MatchUpdateBatch = { items: EventMatchUpdate[]; next: number; warning: string | null; stale: boolean };
+export type EventMatchFilter = 'all' | 'upcoming' | 'results';
+export type EventMatchTarget = { matchId?: string; divisionId?: string; choiceId?: string; source?: MatchUpdateChoice['source'] };
 const BATCH = 2;
+
+export function canReadPublicMatchUpdates(event: EventDetail) {
+  return Number.isSafeInteger(event.id) && event.id > 0 && event.is_visible === true
+    && (!event.registration_access || event.registration_access === 'public')
+    && (!event.sanction_status || event.sanction_status === 'approved');
+}
+
 function requirePublicEvent(event: EventDetail) {
-  if (!Number.isSafeInteger(event.id) || event.id <= 0 || event.is_visible !== true || event.registration_access && event.registration_access !== 'public'
-    || event.sanction_status && event.sanction_status !== 'approved') throw new Error('Published match updates are unavailable for this event.');
+  if (!canReadPublicMatchUpdates(event)) throw new Error('Published match updates are unavailable for this event.');
 }
 const sourceLabel = (source: MatchUpdateChoice['source']) => source === 'native' ? '4M' : 'RankedIn';
 
@@ -58,8 +66,37 @@ export function sortMatchUpdates(items: EventMatchUpdate[]) {
   });
 }
 
+export function matchDivisionKey(choice: MatchUpdateChoice) {
+  return choice.divisionName?.trim().toLowerCase() || `${choice.source}:${choice.classId}`;
+}
+
+export function matchesDrawTarget(choice: MatchUpdateChoice, target: EventMatchTarget) {
+  return (!target.source || choice.source === target.source)
+    && (!target.choiceId || choice.id === target.choiceId)
+    && (!target.divisionId || choice.classId === target.divisionId);
+}
+
+function matchSearchText(value: string) {
+  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+    .replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function filterEventMatches(items: EventMatchUpdate[], division: string, status: EventMatchFilter, query = '') {
+  const terms = matchSearchText(query).split(' ').filter(Boolean);
+  return items.filter(({ choice, match, round }) => {
+    if (match.status === 'Bye' || (division && matchDivisionKey(choice) !== division)) return false;
+    if (status === 'results' && !match.completed) return false;
+    if (status === 'upcoming' && (match.completed || match.status === 'Live')) return false;
+    if (!terms.length) return true;
+
+    const names = [...match.one.players, ...match.two.players].map(player => player.name);
+    const searchable = matchSearchText([...names, choice.divisionName, choice.name, round, match.court, match.id].join(' '));
+    return terms.every(term => searchable.includes(term));
+  });
+}
+
 /** At most two draw requests at once, using the shared RankedIn gateway/cache. */
-export async function fetchMatchUpdateBatch(event: EventDetail, directory: RankedPlayer[], catalog: MatchUpdateCatalog, offset = 0): Promise<MatchUpdateBatch> {
+export async function fetchMatchUpdateBatch(event: EventDetail, directory: RankedPlayer[], catalog: MatchUpdateCatalog, offset = 0, continueOnFailure = false): Promise<MatchUpdateBatch> {
   requirePublicEvent(event);
   if (catalog.eventId !== event.id) throw new Error('Match updates belong to a different event.');
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > catalog.choices.length) throw new Error('Invalid match update page.');
@@ -72,7 +109,7 @@ export async function fetchMatchUpdateBatch(event: EventDetail, directory: Ranke
     stale ||= result.value.stale;
     items.push(...matchUpdatesFromDraw(event.id, choices[index], result.value.sections));
   });
-  if (choices.length && failed.length === choices.length) throw new Error('These published matches could not load. Please retry.');
+  if (!continueOnFailure && choices.length && failed.length === choices.length) throw new Error('These published matches could not load. Please retry.');
   return { items: sortMatchUpdates(items), next: offset + choices.length, stale,
     warning: failed.length ? 'Some draws could not refresh. View the full draws or retry for the remaining matches.' : catalog.warning };
 }

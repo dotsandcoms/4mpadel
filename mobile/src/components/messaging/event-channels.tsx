@@ -4,7 +4,7 @@ import type { ChatKind, Conversation, MessagingEvent } from '@/lib/messaging';
 import { lightBrand as b } from '@/theme/tokens';
 
 const announcement = { title: 'Announcements', icon: 'megaphone-outline' as const, ink: '#27517B', tint: '#E5EFFB', surface: '#EEF4FC', edge: '#CBDBEC', description: 'Only organisers post updates', action: 'Read announcements' };
-const discussion = { title: 'Discussion', icon: 'chatbubbles-outline' as const, ink: '#3D602C', tint: '#E4EED6', surface: '#F0F6E9', edge: '#C7D8B1', description: 'Players and organisers can reply', action: 'Open discussion' };
+const discussion = { title: 'Discussion', icon: 'chatbubbles-outline' as const, ink: '#3D602C', tint: '#E4EED6', surface: '#F0F6E9', edge: '#C7D8B1', description: 'Players and organisers can reply until the event ends', action: 'Open discussion' };
 export const eventChannelStyle = (kind: ChatKind) => kind === 'event_announcements' ? announcement : discussion;
 
 export function EventChannelIcon({ kind, size = 50 }: { kind: ChatKind; size?: number }) {
@@ -17,15 +17,17 @@ export function EventUnread({ count, color = b.accent }: { count: number; color?
 }
 export function EventChannelOption({ kind, conversation, eventTitle, onPress, setupDetail, actionLabel, busy }: { kind: 'event_announcements' | 'event_discussion'; conversation?: Conversation; eventTitle: string; onPress: () => void; setupDetail?: string; actionLabel?: string; busy?: boolean }) {
   const theme = eventChannelStyle(kind), locked = !conversation;
+  const discussionClosed = kind === 'event_discussion' && conversation?.reason === 'This event conversation is read-only.';
+  const description = discussionClosed ? 'Discussion is closed' : theme.description;
   const action = actionLabel || theme.action;
   // Keep structural styles static: NativeWind's Pressable interop can drop
   // callback styles here, which previously removed the entire card treatment.
-  return <Pressable accessibilityRole="button" accessibilityLabel={`${theme.title} for ${eventTitle}. ${setupDetail || theme.description}. ${conversation?.unread ? `${conversation.unread} unread. ` : ''}${busy ? 'Opening' : action}.`} accessibilityState={{ disabled: !!busy, busy: !!busy }} disabled={busy} onPress={onPress} android_ripple={{ color: theme.tint }} style={[styles.option, { backgroundColor: theme.surface, borderColor: theme.edge, borderLeftColor: theme.ink, opacity: busy ? 0.65 : 1 }]}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${theme.title} for ${eventTitle}. ${setupDetail || description}. ${conversation?.unread ? `${conversation.unread} unread. ` : ''}${busy ? 'Opening' : action}.`} accessibilityState={{ disabled: !!busy, busy: !!busy }} disabled={busy} onPress={onPress} android_ripple={{ color: theme.tint }} style={[styles.option, { backgroundColor: theme.surface, borderColor: theme.edge, borderLeftColor: theme.ink, opacity: busy ? 0.65 : 1 }]}>
     <View style={styles.optionRow}>
       <EventChannelIcon kind={kind} size={40} />
       <View style={styles.optionCopy}>
         <Text style={[styles.optionTitle, { color: theme.ink }]}>{theme.title}</Text>
-        <Text style={styles.optionDescription}>{theme.description}</Text>
+        <Text style={styles.optionDescription}>{description}</Text>
       </View>
       {locked ? <Ionicons name="lock-closed-outline" size={18} color={b.muted} /> : <EventUnread count={conversation.unread} color={theme.ink} />}
       <Ionicons name="chevron-forward" size={18} color={theme.ink} />
