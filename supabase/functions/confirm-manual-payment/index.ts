@@ -96,6 +96,8 @@ async function finalizeManualEventPayment(
     // entry in the User Ledger and reconciles per type. Idempotent.
     await recordLicensePaymentSplit(supabaseAdmin, payment, meta);
     if (!persisted) return { processed: false, alreadyProcessed: true };
+    // The stored receipt determines mode even when a test covers an older entry.
+    if (payment.is_test === true) return { processed: true };
 
     const lineItems = Array.isArray(meta.line_items)
         ? (meta.line_items as Array<{ label: string; amount: number }>)
