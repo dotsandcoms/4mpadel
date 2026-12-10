@@ -295,7 +295,7 @@ const CIRCUIT_RPC_UNAVAILABLE = Symbol();
 
 async function readCircuitRankingResponse(
  request: RankingRequest,
- routine: typeof CIRCUIT_EDITION_RPC | typeof CIRCUIT_PLAYER_RPC,
+ routine: typeof CIRCUIT_EDITION_RPC,
  signal?: AbortSignal,
 ) {
  const { data, error } = await (signal && request.abortSignal ? request.abortSignal(signal) : request);

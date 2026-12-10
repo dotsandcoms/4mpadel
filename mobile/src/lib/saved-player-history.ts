@@ -7,9 +7,9 @@ type HistoryClient = Parameters<typeof readArchivedPlayerHistory>[0];
 function playedTime(match: PlayerMatch) {
   const value = match.Info?.Date ?? match.Info?.EventStartDate;
   if (!value) return NaN;
-  const legacy = value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?: (\d{1,2}:\d{2}(?::\d{2})?))?$/);
+  const legacy = value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?: (\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
   const date = legacy
-    ? `${legacy[3]}-${legacy[2].padStart(2, '0')}-${legacy[1].padStart(2, '0')}T${(legacy[4] ?? '00:00').padStart(5, '0')}+02:00`
+    ? `${legacy[3]}-${legacy[2].padStart(2, '0')}-${legacy[1].padStart(2, '0')}T${(legacy[4] ?? '0').padStart(2, '0')}:${legacy[5] ?? '00'}:${legacy[6] ?? '00'}+02:00`
     : value;
   return Date.parse(date);
 }
@@ -37,9 +37,11 @@ export async function readSavedPublicPlayerHistory(
   const legacy = complete ? [] : await readSavedLegacyPlayerHistory(client, playerId, rankedinId, signal);
   if (signal?.aborted) return { upcoming: [], past: [] };
   const verified = mergePublishedTournamentResults(archived, reviewed.filter(eligible));
-  const historical = complete ? verified : [...verified, ...legacy.filter(match => eligible(match) && !verified.some(row =>
-    (row.MatchId != null && String(row.MatchId) === String(match.MatchId)) ||
-    (row.ChallengeId != null && String(row.ChallengeId) === String(match.ChallengeId))))];
+  const matchIds = new Set(verified.flatMap(row => row.MatchId == null ? [] : [String(row.MatchId)]));
+  const challengeIds = new Set(verified.flatMap(row => row.ChallengeId == null ? [] : [String(row.ChallengeId)]));
+  const historical = [...verified, ...legacy.filter(row => eligible(row)
+    && (row.MatchId == null || !matchIds.has(String(row.MatchId)))
+    && (row.ChallengeId == null || !challengeIds.has(String(row.ChallengeId))))];
   const nativeRows = native?.matches.map(playerCompletedMatchRow).filter(eligible) ?? [];
   const historyCoverage = complete && historical.length === archive.total ? 'verified'
     : historical.length ? 'partial' : rankedinId ? 'unavailable' : undefined;
