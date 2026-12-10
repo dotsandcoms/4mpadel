@@ -135,6 +135,10 @@ jobs:
         run: node tests/fixedPairMigrationOrderDb.mjs --licence-review
       - name: Verify complete 4M tournament backend release
         run: node tests/fixedPairMigrationOrderDb.mjs --composed
+      - name: Verify reviewed organisation records
+        run: |
+          createdb fourm_admin_organisation_records_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_organisation_records_test -f tests/adminOrganisationRecords.sql
       - name: Verify reviewed platform division moves
         run: |
           createdb fourm_admin_platform_division_move_test
