@@ -13,19 +13,20 @@ export const licenseMoney = (value,currency='ZAR') => new Intl.NumberFormat('en-
 export const licenseSource = value => ({legacy:'Legacy import',payment:'Payment',manual:'Manual payment',complimentary:'Complimentary'}[value] || value);
 const check = signal => { if(signal?.aborted)throw new DOMException('Cancelled','AbortError'); };
 async function result(query,signal){check(signal); const {data,error}=await query;check(signal);if(error)throw error;return data;}
+const readResult = (query, signal) => result(signal ? query.abortSignal(signal) : query, signal);
 export async function verifyLicenseAccess(client,session,scopeId,signal){
   check(signal);
   if(scopeId!=='all'||!session?.user?.id)throw Error('Open Licences in your signed-in account workspace.');
   const auth=await client.auth.getUser();check(signal);
   if(auth.error||auth.data?.user?.id!==session.user.id)throw Error('The signed-in account changed. Reopen Licences.');
-  if(await result(client.rpc('can_manage_licenses'),signal)!==true)throw Error('Current Licences permission is required.');
+  if(await readResult(client.rpc('can_manage_licenses'),signal)!==true)throw Error('Current Licences permission is required.');
 }
 export async function readLicenseRpc(client,session,scopeId,name,args={},signal){
   if (!READ_RPCS.includes(name) || (name === 'manage_license' && !['list', 'players'].includes(args.p_action))) {
     throw Error(LICENSE_RELEASE_HOLD);
   }
   await verifyLicenseAccess(client,session,scopeId,signal);
-  return result(client.rpc(name,args),signal);
+  return readResult(client.rpc(name,args),signal);
 }
 export async function writeLicenseReview(client, session, scopeId, value, signal) {
   const { p_action: action, p_input: input } = value || {};
@@ -49,14 +50,19 @@ export async function recordSapaLicensePayment(client, session, scopeId, args, s
 }
 
 export function listLicenseArgs(filters){return {p_action:'list',p_input:{...filters,year:filters.year?Number(filters.year):null}};}
-export async function loadLicenseOptions(client,session,scopeId,signal){
-  await verifyLicenseAccess(client,session,scopeId,signal);
-  const [seasons,config,events]=await Promise.all([
-    result(client.from('license_seasons').select('*').order('year',{ascending:false}),signal),
-    result(client.from('commerce_config').select('temp_license_price,temp_license_enabled').eq('id','default').maybeSingle(),signal),
-    result(client.from('calendar').select('id,event_name,start_date').order('start_date',{ascending:false}).limit(250),signal)
+export async function loadLicenseSeasons(client, session, scopeId, signal) {
+  await verifyLicenseAccess(client, session, scopeId, signal);
+  const seasons = await readResult(client.from('license_seasons').select('*').order('year', { ascending: false }), signal);
+  return seasons || [];
+}
+
+export async function loadTemporaryLicenseOptions(client, session, scopeId, signal, includeEvents = false) {
+  await verifyLicenseAccess(client, session, scopeId, signal);
+  const [config, events] = await Promise.all([
+    readResult(client.from('commerce_config').select('temp_license_price,temp_license_enabled').eq('id', 'default').maybeSingle(), signal),
+    includeEvents ? readResult(client.from('calendar').select('id,event_name,start_date').order('start_date', { ascending: false }).limit(250), signal) : [],
   ]);
-  return {seasons:seasons||[],config:config||{},events:events||[]};
+  return { config: config || {}, events: events || [] };
 }
 export function fullLicensePrice(licenses,seasons,year){const renewal=licenses.some(l=>l.license_type==='full'&&l.status!=='revoked'&&l.season_year<Number(year));const season=seasons.find(s=>Number(s.year)===Number(year));return Number((renewal?season?.renewal_price:season?.price)??(renewal?500:650));}
 export function licenseReviewPayload(action,form,playerId,row){

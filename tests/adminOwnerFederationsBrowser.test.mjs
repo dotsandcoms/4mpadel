@@ -77,7 +77,7 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
   const browser = await puppeteer.launch({ headless:true, args:['--no-sandbox'] });
   t.after(() => browser.close());
 
-  async function withPage(role, run, route = '/admin-preview/federations') {
+  async function withPage(role, run, route = '/admin-preview/federations', licenceFixture) {
     const page = await browser.newPage();
     const calls = [], failures = [];
     let coverageAvailable = false;
@@ -155,6 +155,11 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
               break;
             case '/rest/v1/calendar':
               if (role === 'federation-owner') assert.equal(query.get('federation_id'), 'eq.' + federation.id);
+              if (licenceFixture) {
+                assert(platform);
+                assert.equal(query.get('limit'), '250');
+                data = [{ id:91, event_name:'Fictional Temporary Licence Open', start_date:'2034-11-02' }];
+              }
               break;
             case rpc('get_admin_native_sapa_main_status'):
               assert(platform);
@@ -197,13 +202,38 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
             case rpc('can_manage_licenses'):
               data = platform;
               break;
+            case '/rest/v1/license_seasons':
+              assert(platform);
+              if (licenceFixture) {
+                await licenceFixture.waitForSeasons;
+                data = [{ year:2035, price:650, renewal_price:500, sales_open:true }];
+              }
+              break;
             case '/rest/v1/commerce_config':
-              data = {temp_license_price:120,temp_license_enabled:true};
+              data = {temp_license_price:123,temp_license_enabled:true};
               break;
             case rpc('manage_license'):
               assert(platform);
               assert.equal(args.p_action,'list');
+              if (args.p_input.search === 'slow name' && licenceFixture) {
+                licenceFixture.onSearchRequest();
+                await licenceFixture.waitForSearch;
+              }
               data = {rows:[],total:0,current_counts:{total:0,full:0,temporary:0,renewals:0}};
+              if (licenceFixture) {
+                data.rows = [{ id:'fixture-licence', player_id:501, name:args.p_input.search || 'Fictional Licence Player',
+                  license_type:'full', season_year:2035, status:'active', source:'manual', license_number:'FIXTURE-2035' }];
+                data.total = 1;
+              }
+              break;
+            case rpc('get_player_licenses'):
+              assert(platform && licenceFixture);
+              assert.deepEqual(args, { p_player_id:501 });
+              data = { player_id:501, name:'Fictional Licence Player', licenses:[], payments:[], history:[] };
+              break;
+            case rpc('temporary_license_sales_report'):
+              assert(platform && licenceFixture);
+              data = {series:[]};
               break;
           }
           if (query.has('offset') && Array.isArray(data)) data = data.slice(Number(query.get('offset')));
@@ -345,10 +375,58 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
     withPage('platform', async (page,calls) => {
       await page.waitForSelector('.of-table');
       await click(page,'Licences','a, button');
-      await page.waitForSelector('table[aria-label="Licence register"]');
+      await contains(page,'No licences match these filters.');
       assert(callsFor(calls, rpc('can_manage_licenses')).length > 0);
       assert(callsFor(calls, rpc('manage_license')).every(request => request.p_action === 'list'));
     }));
+
+  await t.test('the licence register and player details load while settings are pending', async () => {
+    const seasons = Promise.withResolvers();
+    const search = Promise.withResolvers();
+    const searchStarted = Promise.withResolvers();
+    try {
+      await withPage('platform', async (page, calls) => {
+        const table = 'table[aria-label="Licence register"]';
+        await contains(page,'Fictional Licence Player',table);
+        assert.equal(callsFor(calls,'/rest/v1/commerce_config').length,0);
+        assert.equal(callsFor(calls,'/rest/v1/calendar').length,0);
+
+        await page.$eval('input[placeholder="Name, email or licence number…"]', input => input.focus());
+        await page.keyboard.type('slow name');
+        const deadline = setTimeout(() => searchStarted.reject(new Error('The register search never reached the fixture')), 8000);
+        try { await searchStarted.promise; } finally { clearTimeout(deadline); }
+        await click(page,'Temporary sales history');
+        await contains(page,'Temporary licence sales over time');
+        search.resolve();
+        await page.waitForSelector('table[aria-label="Monthly temporary sales"]');
+        assert.equal(await page.$(table),null);
+        const listCalls = callsFor(calls,rpc('manage_license')).length;
+        await click(page,'Sales and prices');
+        await contains(page,'Loading licence settings');
+        assert.equal(callsFor(calls,rpc('manage_license')).length,listCalls);
+        assert.equal(callsFor(calls,'/rest/v1/calendar').length,0);
+
+        await page.goto(origin + '/admin-preview/licenses?license_player=501');
+        await contains(page,'Fictional Licence Player');
+        assert.equal(await page.$eval('.lw-root header button.ap-primary', button => button.disabled),true);
+        seasons.resolve();
+        await click(page,'Add licence — review');
+        assert.equal(callsFor(calls,'/rest/v1/calendar').length,0);
+        const type = await page.$eval('.lw-editor .ap-select-trigger', button => button.textContent.trim());
+        await click(page,type,'.lw-editor .ap-select-trigger');
+        await click(page,'Temporary event','[role="option"]');
+        await contains(page,'Select event','.lw-editor');
+        await click(page,'Select event','.lw-editor .ap-select-trigger');
+        await click(page,'Fictional Temporary Licence Open','[role="option"]');
+        assert.equal(await page.$eval('.lw-editor input[type="number"]', input => input.value),'123');
+        assert.equal(callsFor(calls,'/rest/v1/calendar').length,1);
+        assert(callsFor(calls,rpc('manage_license')).every(request => request.p_action === 'list'));
+      }, '/admin-preview/licenses', { waitForSeasons:seasons.promise, waitForSearch:search.promise, onSearchRequest:searchStarted.resolve });
+    } finally {
+      seasons.resolve();
+      search.resolve();
+    }
+  });
 
   await t.test('an earlier ranking connection can still display the federation and prepare editions', () =>
     withPage('older-platform', async (page,calls) => {
