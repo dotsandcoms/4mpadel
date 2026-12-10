@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Modal, Platform, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AmericanoPlayerIdentity } from '@/components/americano-player-identity';
 import { HomeAction } from '@/components/home-action';
@@ -160,9 +160,20 @@ export default function QuickAmericanoGame() {
             const canScore = game.host || (!match.score && game.my_slot != null && [...match.one, ...match.two].includes(game.my_slot));
             return <View key={match.id} style={s.card}>
               <Text style={s.subtle}>Court {match.court}{multiwave ? ' · Wave ' + match.wave : ''}</Text>
-              <View style={s.team}><PairIdentities slots={match.one} roster={roster} /><Text style={s.score}>{match.score?.[0] ?? '—'}</Text></View>
-              <View style={s.team}><PairIdentities slots={match.two} roster={roster} /><Text style={s.score}>{match.score?.[1] ?? '—'}</Text></View>
-              {canScore && <HomeAction label={match.score ? 'Edit score' : 'Enter score'} kind="outline" compact onPress={() => enterScore(match)} />}
+              {[match.one, match.two].map((slots, index) => {
+                const value = match.score?.[index];
+                const pair = index === 0 ? 'first pair' : 'second pair';
+                const court = multiwave ? `court ${match.court}, wave ${match.wave}` : `court ${match.court}`;
+                const action = value == null ? `Enter score, ${pair}` : `Edit score, ${pair} has ${value} points`;
+                return <View key={pair} style={s.team}>
+                  <PairIdentities slots={slots} roster={roster} />
+                  {canScore ? <Pressable accessibilityRole="button" accessibilityLabel={`${action}, ${court}`}
+                    onPress={() => enterScore(match)}
+                    className="active:opacity-70" style={s.scoreBox}>
+                    <Text style={s.score}>{value ?? '+'}</Text>
+                  </Pressable> : <View style={[s.scoreBox, s.scoreReadOnly]}><Text style={s.score}>{value ?? '—'}</Text></View>}
+                </View>;
+              })}
             </View>;
           })}
         </> : <View style={s.card}>
@@ -177,7 +188,8 @@ export default function QuickAmericanoGame() {
         </View>}
       </>}
     </ScrollView>
-    <Modal visible={!!editing} transparent animationType="fade" onRequestClose={() => { if (!saving) setEditing(null); }}>
+    <Modal visible={!!editing} transparent animationType="fade" onShow={() => scoreInput.current?.focus()}
+      onRequestClose={() => { if (!saving) setEditing(null); }}>
       <KeyboardAvoidingView style={s.modal} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {game && editing && <ScrollView accessibilityViewIsModal style={s.sheetScroll} contentContainerStyle={s.sheet}
           keyboardShouldPersistTaps="handled" bounces={false}>
@@ -297,7 +309,9 @@ const s = StyleSheet.create({
   card: { backgroundColor: b.elevated, borderColor: b.edge, borderWidth: 1, borderRadius: 13, padding: 14, gap: 8 },
   team: { flexDirection: 'row', gap: 12, alignItems: 'center', minHeight: 38 },
   pair: { flex: 1, minWidth: 0, gap: 4, paddingVertical: 3 },
-  score: { color: b.accent, backgroundColor: b.surface, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5, minWidth: 42, textAlign: 'center', fontVariant: ['tabular-nums'], fontSize: 18, fontWeight: '700' },
+  scoreBox: { minWidth: 48, minHeight: 44, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: b.accent, backgroundColor: b.glass, alignItems: 'center', justifyContent: 'center' },
+  scoreReadOnly: { borderColor: 'transparent', backgroundColor: b.surface },
+  score: { color: b.accent, textAlign: 'center', fontVariant: ['tabular-nums'], fontSize: 18, fontWeight: '700' },
   rankRow: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: b.edge },
   rank: { minWidth: 24, color: b.muted, fontVariant: ['tabular-nums'] },
   number: { minWidth: 47, textAlign: 'right', color: b.premium, fontVariant: ['tabular-nums'] },

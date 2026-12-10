@@ -108,3 +108,9 @@ export async function saveAmericanoScore(id: string, match: GameFixture, points:
   if (error) throw gameError(error, 'The score couldn’t save. Try again.');
   return data;
 }
+
+export async function deleteQuickAmericano(id: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('delete_quick_americano', { p_id: id });
+  if (error) throw gameError(error, 'The game couldn’t be deleted. Try again.');
+  return data === true;
+}
