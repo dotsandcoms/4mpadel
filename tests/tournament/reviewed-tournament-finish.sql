@@ -235,6 +235,52 @@ do $$ begin
   assert public.get_event_points_sheet(940031) is null;
 end $$;
 
+\if :{?tournament_live_release_order}
+select set_config('request.jwt.claims','{}',true) as claims \gset
+\i :checkout_integrity
+update private.security_release_state set integrity_enabled=true;
+\ir ../../supabase/migrations/20261117101743_paid_registration_checkout_holds.sql
+\ir ../../supabase/migrations/20261130053942_verified_checkout_partner_entries.sql
+\ir ../../supabase/migrations/20261130130840_pay_for_registered_partner.sql
+
+create function pg_temp.live_order_existing_records() returns jsonb language sql stable as $$
+  select jsonb_build_object(
+    'calendar',(select jsonb_agg(to_jsonb(c) order by c.id) from public.calendar c),
+    'divisions',(select jsonb_agg(to_jsonb(d) order by d.id) from public.tournament_divisions d),
+    'licences',(select jsonb_agg(to_jsonb(l) order by l.id) from public.annual_licenses l),
+    'registrations',(select jsonb_agg(to_jsonb(r) order by r.id) from public.event_registrations r),
+    'payments',(select jsonb_agg(to_jsonb(p) order by p.id) from public.payments p),
+    'draws',(select jsonb_agg(to_jsonb(d) order by d.id) from public.draws d),
+    'entries',(select jsonb_agg(to_jsonb(e) order by e.id) from public.draw_entries e),
+    'schedules',(select jsonb_agg(to_jsonb(s) order by s.event_id) from public.tournament_schedules s),
+    'finalisations',(select jsonb_agg(to_jsonb(f) order by f.division_id) from public.tournament_finalisations f),
+    'matches',(select jsonb_agg(to_jsonb(m) order by m.id) from public.draw_matches m),
+    'sets',(select jsonb_agg(to_jsonb(s) order by s.match_id,s.set_number) from public.draw_match_sets s),
+    'awards',(select jsonb_agg(to_jsonb(p) order by p.id) from public.player_ranking_points p)
+  )
+$$;
+create temp table live_order_before as select pg_temp.live_order_existing_records() as evidence;
+\i :tournament_live_release_order
+
+do $$ begin
+  assert (select evidence=pg_temp.live_order_existing_records() from live_order_before),
+    'Installing the fixed-pair wave changed existing tournament or finance records';
+  assert (select sheet=public.get_event_points_sheet(940032) from baseline_points);
+  assert exists(select from baseline_points_api b join pg_proc p using (oid)
+    where p.proowner=b.proowner and p.proacl is not distinct from b.proacl);
+  assert to_regclass('private.americano_saved_rosters') is null,
+    'The Americano roster backfill is a separately reviewed release';
+  assert to_regprocedure('private.registration_alignment_payment_metadata(jsonb)') is null,
+    'Paid entrant name alignment ships with its finance readers';
+  assert to_regprocedure('public.tm_host_draw_preparation(uuid,bigint,text,jsonb)') is not null;
+  assert to_regprocedure('public.tm_host_schedule(uuid,bigint,text,jsonb)') is not null;
+  assert to_regprocedure('public.tm_host_scoring_access(uuid,bigint,text,jsonb)') is not null;
+  assert to_regprocedure('public.tm_finish_reviewed_tournament(bigint,uuid,text)') is not null;
+  assert to_regprocedure('public.confirm_admin_native_ranking_awards(bigint,uuid,uuid,uuid)') is not null;
+  assert to_regprocedure('public.tm_review_unstarted_draw_reopening(bigint,uuid,uuid)') is not null;
+end $$;
+\echo Pending Live tournament migrations installed in order and preserved existing tournament and finance records.
+\else
 \if :{?fixed_pair_release_compatibility}
 \if :privacy_first
 \ir ../../supabase/migrations/20261208152547_native_americano_roster_privacy.sql
@@ -431,6 +477,8 @@ do $$ begin
   assert (select sheet=public.get_event_points_sheet(940032) from baseline_points);
 end $$;
 \endif
+\endif
+
 \endif
 
 rollback;

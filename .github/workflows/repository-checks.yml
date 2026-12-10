@@ -135,6 +135,8 @@ jobs:
         run: node tests/fixedPairMigrationOrderDb.mjs --licence-review
       - name: Verify complete 4M tournament backend release
         run: node tests/fixedPairMigrationOrderDb.mjs --composed
+      - name: Verify pending live tournament migrations in timestamp order
+        run: node tests/fixedPairMigrationOrderDb.mjs --live-order
       - name: Verify reviewed organisation records
         run: |
           createdb fourm_admin_organisation_records_test
