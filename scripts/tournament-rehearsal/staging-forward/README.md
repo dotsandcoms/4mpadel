@@ -32,6 +32,8 @@ records the three elimination results, the organiser finishes the tournament,
 and a platform reviewer confirms eight fictional awards. The signed-out check
 verifies those points and the unchanged Nationals points. The fixture starts
 with paid registration rows and does not contact a payment provider.
+The replay also checks a three-way group tie and a reopened bracket. It verifies
+the corrected score and the retained reservations after the bracket is rebuilt.
 
 ## Reviewed group qualification overlay
 
@@ -58,6 +60,27 @@ revisions together when its published reservations become real matches and
 it was fully published before qualification. A separate draft keeps its
 earlier published revision. The existing qualifier token and other events
 keep their existing behavior.
+
+## Reviewed ties and reopening overlays
+
+Assemble these after checking the same isolated Stage catalog. The reviewed
+tie overlay is required for reopening because both operations use the same
+enrolled organisation and active-session checks.
+
+```sh
+python3 scripts/tournament-rehearsal/staging-forward/group-ties/assemble.py /tmp/4m-stage-group-ties-release.sql
+python3 scripts/tournament-rehearsal/staging-forward/group-reopening/assemble.py /tmp/4m-stage-group-reopening-release.sql
+```
+
+Apply the separately approved standalone artifacts in order. The qualification
+connector goes first, then tie review, then reopening. Each artifact requires
+the verified Staging project over TLS and checks its installed predecessors.
+The assemblers print their SHA-256 digests for the release record.
+The local replay verifies that an enrolled organiser can review a three-way tie,
+reopen unstarted qualification, correct a group result and regenerate the
+knockout matches with the same court reservations. It includes rejection of
+stale reviews and already started matches. Installing these overlays creates
+no fixture and changes no existing tournament rows.
 
 ## Source and Staging status
 

@@ -244,6 +244,14 @@ $check_published_remap$;
 \echo PASS: Stage group qualification accepted the exact enrolled token and kept all bookings, old routes and draft revisions intact
 
 
+\if :{?staging_group_ties_fixture}
+\i :staging_group_ties_fixture
+\endif
+\if :{?staging_group_reopening_migration}
+\i :staging_group_reopening_migration
+\i :staging_group_reopening_fixture
+\endif
+
 -- Continue the same qualified draw through the deployed Stage scorer and award routes.
 set local role authenticated;
 select pg_temp.forward_claims(1,'organiser@example.test',1) as connector_owner \gset

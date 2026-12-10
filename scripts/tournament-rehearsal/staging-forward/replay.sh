@@ -28,10 +28,14 @@ printf 'Local replay files and log %s\n' "$audit"
     shasum -a 256 -c SHA256SUMS
 )
 python3 "$package/assemble.py" "$audit/reviewed" --group-qualification
+python3 "$package/group-ties/assemble.py" "$audit/reviewed/staging-group-ties-body.sql" --body-only
+python3 "$package/group-reopening/assemble.py" "$audit/reviewed/staging-group-reopening-body.sql" --body-only
 
 mkdir "$audit/source" "$audit/socket"
 git -C "$repository" archive "$baseline" | tar -xf - -C "$audit/source"
 cp -R "$package/fixtures" "$audit/fixtures"
+cp "$package/group-ties/fixture.sql" "$audit/fixtures/staging-group-ties.sql"
+cp "$package/group-reopening/rehearsal.sql" "$audit/fixtures/staging-group-reopening.sql"
 cp "$audit/fixtures/predecessors/event-manager-licence-readback.sql" "$audit/source/scripts/tournament-rehearsal/"
 cp "$audit/fixtures/predecessors/finish-tournament.sql" "$audit/source/scripts/tournament-rehearsal/"
 cp "$audit/fixtures/predecessors/organiser-scoring-access.sql"     "$audit/source/supabase/migrations/20261208074137_organiser_scoring_access.sql"
