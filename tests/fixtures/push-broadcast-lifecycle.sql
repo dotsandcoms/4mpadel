@@ -6,8 +6,8 @@ DO $$ BEGIN
   END IF;
 END $$;
 
-CREATE ROLE anon;
-CREATE ROLE service_role BYPASSRLS;
+DO $$ BEGIN CREATE ROLE anon; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE ROLE service_role BYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 \ir ../../mobile/tests/push-fixture.sql
 \ir ../../mobile/tests/tournament-push-fixture.sql
 
@@ -40,6 +40,8 @@ INSERT INTO auth.sessions(id,user_id) VALUES ('90000000-0000-4000-8000-000000000
 \ir ../../supabase/migrations/20260814_player_push_notifications.sql
 \ir ../../mobile/supabase/migrations/20260925100000_push_delivery.sql
 \ir ../../mobile/supabase/migrations/20260925120000_tournament_notifications.sql
+\ir ../../mobile/supabase/migrations/20260928120000_dynamic_event_update_copy.sql
+\ir ../../mobile/supabase/migrations/20260928140000_followed_registration_closed.sql
 \ir ../../mobile/supabase/migrations/20260928100000_scoped_push_testing.sql
 \ir ../../supabase/migrations/20261021101301_admin_push_broadcasts.sql
 \ir ../../mobile/supabase/migrations/20261110091239_push_broadcast_home_and_paginated_history.sql
@@ -78,3 +80,90 @@ VALUES (' READY@EXAMPLE.TEST ','ExponentPushToken[ready-ios]','ios','expo'),
   ('ready@example.test','direct-apns-token','ios','apns'),
   ('muted@example.test','ExponentPushToken[muted]','ios','expo'),
   ('outside@example.test','ExponentPushToken[outside]','ios','expo');
+
+-- Exercise the tournament scheduler in isolation from the broadcast replay.
+BEGIN;
+ALTER TABLE public.draw_matches ADD COLUMN result_summary smallint[], ADD COLUMN result_type text,
+  ADD COLUMN loser_entry_id uuid, ADD COLUMN updated_at timestamptz DEFAULT clock_timestamp(),
+  ADD COLUMN winner_to_match_id uuid, ADD COLUMN loser_to_match_id uuid,
+  ADD COLUMN winner_to_slot integer, ADD COLUMN loser_to_slot integer, ADD COLUMN stage text;
+ALTER TABLE public.draw_match_sets ADD COLUMN is_match_tiebreak boolean,
+  ADD COLUMN entry_one_tiebreak smallint, ADD COLUMN entry_two_tiebreak smallint, ADD COLUMN duration_minutes smallint;
+CREATE TABLE public.draw_match_audit(match_id uuid,action text,before_state jsonb,after_state jsonb,actor_email text);
+-- The correction is made by the local database operator. This fixture grants no manager access.
+CREATE FUNCTION public.can_manage_native_draw(bigint) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$;
+\ir ../../supabase/migrations/20261019104418_native_partial_set_validation.sql
+
+INSERT INTO public.calendar(id,event_name,start_date,end_date,is_manual)
+VALUES (103,'Fictional score corrections',current_date,current_date,true);
+INSERT INTO public.tournament_divisions(id,event_id,name) VALUES ('90000000-0000-4000-8000-000000000203',103,'Men Open');
+INSERT INTO public.players(id,email,name,notification_prefs) VALUES
+  (301,'pair-a1@example.test','Pair A1','{}'),(302,'pair-a2@example.test','Pair A2','{}'),
+  (303,'pair-b1@example.test','Pair B1','{}'),(304,'pair-b2@example.test','Pair B2','{"result_corrected":false}');
+INSERT INTO public.event_registrations(event_id,division_id,email,partner_email,status,payment_status) VALUES
+  (103,'90000000-0000-4000-8000-000000000203','pair-a1@example.test','pair-a2@example.test','registered','paid'),
+  (103,'90000000-0000-4000-8000-000000000203','pair-b1@example.test','pair-b2@example.test','registered','paid');
+INSERT INTO public.event_notification_follows(event_id,email) VALUES (103,'spectator@example.test');
+INSERT INTO public.draws(id,event_id,division_id,status,scoring_rules)
+VALUES ('90000000-0000-4000-8000-000000000303',103,'90000000-0000-4000-8000-000000000203','published','{"sets_to_win":2}');
+INSERT INTO public.draw_entries(id,draw_id,player_one_id,player_two_id,team_name) VALUES
+  ('90000000-0000-4000-8000-000000000401','90000000-0000-4000-8000-000000000303',301,302,'Pair A'),
+  ('90000000-0000-4000-8000-000000000402','90000000-0000-4000-8000-000000000303',303,304,'Pair B');
+INSERT INTO public.draw_matches(id,draw_id,entry_one_id,entry_two_id,status,stage,result_summary,winner_entry_id) VALUES
+  ('90000000-0000-4000-8000-000000000501','90000000-0000-4000-8000-000000000303',
+   '90000000-0000-4000-8000-000000000401','90000000-0000-4000-8000-000000000402','scheduled','knockout',null,null),
+  ('90000000-0000-4000-8000-000000000502','90000000-0000-4000-8000-000000000303',
+   '90000000-0000-4000-8000-000000000401','90000000-0000-4000-8000-000000000402','completed','knockout','{2,0}',
+   '90000000-0000-4000-8000-000000000401');
+INSERT INTO public.draw_match_sets(match_id,set_number,entry_one_games,entry_two_games) VALUES
+  ('90000000-0000-4000-8000-000000000502',1,6,3),('90000000-0000-4000-8000-000000000502',2,6,4);
+SELECT public.refresh_tournament_notifications();
+UPDATE public.draw_matches SET status='completed',result_type='played',result_summary='{2,0}',
+  winner_entry_id=entry_one_id,loser_entry_id=entry_two_id WHERE id='90000000-0000-4000-8000-000000000501';
+SELECT public.refresh_tournament_notifications();
+UPDATE public.tournament_notification_jobs SET fire_at=now() WHERE event_id=103 AND type='result_confirmed';
+SELECT public.refresh_tournament_notifications();
+UPDATE public.push_outbox SET status='sent' WHERE type='result_confirmed' AND email='pair-a1@example.test';
+CREATE TEMP TABLE prior_match_notifications AS
+SELECT o.id,o.email,o.status,o.data FROM public.push_outbox o WHERE o.type='result_confirmed' AND o.data->>'event_id'='103';
+CREATE TEMP TABLE prior_detailed_match_fingerprint AS
+SELECT public.notification_match_state('90000000-0000-4000-8000-000000000502') state;
+
+\ir ../../mobile/supabase/migrations/20261210065539_track_summary_only_match_notification_revisions.sql
+
+SELECT public.refresh_tournament_notifications();
+DO $$ BEGIN
+  ASSERT (SELECT count(*)=4 FROM prior_match_notifications);
+  ASSERT (SELECT public.notification_match_state('90000000-0000-4000-8000-000000000502')=state FROM prior_detailed_match_fingerprint);
+  ASSERT NOT EXISTS(SELECT 1 FROM public.tournament_notification_jobs WHERE event_id=103 AND type='result_corrected');
+  ASSERT (SELECT count(*)=4 FROM public.push_outbox WHERE type='result_confirmed' AND data->>'event_id'='103');
+  ASSERT (SELECT o.data=p.data FROM prior_match_notifications p JOIN public.push_outbox o USING(id) WHERE p.status='sent');
+  ASSERT (SELECT bool_and(NOT(public.push_delivery_context(id)?'skip')) FROM prior_match_notifications WHERE status='pending');
+END $$;
+
+SELECT public.native_record_draw_result(m.id,m.updated_at,
+  '{"kind":"played","sets":[],"summary":[2,1],"reason":"Fictional set total transcription correction"}')
+FROM public.draw_matches m WHERE m.id='90000000-0000-4000-8000-000000000501';
+DO $$ BEGIN
+  ASSERT (SELECT result_summary='{2,1}'::smallint[] AND winner_entry_id=entry_one_id FROM public.draw_matches
+    WHERE id='90000000-0000-4000-8000-000000000501');
+  ASSERT (SELECT bool_and(public.push_delivery_context(id)?'skip') FROM prior_match_notifications WHERE status='pending'),
+    'A queued confirmation remained deliverable after the same-winner set total changed';
+END $$;
+SELECT public.refresh_tournament_notifications();
+DO $$ BEGIN
+  ASSERT (SELECT array_agg(email ORDER BY email)=ARRAY['pair-a1@example.test','pair-a2@example.test','pair-b1@example.test','pair-b2@example.test']
+    FROM public.tournament_notification_jobs WHERE event_id=103 AND type='result_corrected');
+  ASSERT (SELECT bool_and(o.obsolete) FROM prior_match_notifications p JOIN public.push_outbox o USING(id) WHERE p.status='pending');
+  ASSERT (SELECT NOT o.obsolete AND o.data=p.data FROM prior_match_notifications p JOIN public.push_outbox o USING(id) WHERE p.status='sent');
+END $$;
+UPDATE public.tournament_notification_jobs SET fire_at=now() WHERE event_id=103 AND type='result_corrected';
+SELECT public.refresh_tournament_notifications();
+SELECT public.refresh_tournament_notifications();
+DO $$ BEGIN
+  ASSERT (SELECT count(*)=4 AND count(*) FILTER (WHERE status='pending')=3 AND count(*) FILTER (WHERE status='skipped')=1
+    FROM public.push_outbox WHERE type='result_corrected' AND data->>'event_id'='103' AND NOT obsolete);
+  ASSERT (SELECT bool_and(NOT(public.push_delivery_context(id)?'skip')) FROM public.push_outbox
+    WHERE type='result_corrected' AND data->>'event_id'='103' AND status='pending');
+END $$;
+ROLLBACK;
