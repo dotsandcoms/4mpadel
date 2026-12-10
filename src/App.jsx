@@ -5,6 +5,7 @@ import Navbar from './components/Navbar';
 const AppLanding = React.lazy(() => import('./features/app-landing/AppLanding.jsx'));
 import Reports from './pages/Reports';
 const Admin = React.lazy(() => import('./pages/Admin'));
+const QuickAmericanoShare = React.lazy(() => import('./pages/QuickAmericanoShare'));
 import Players from './pages/Players';
 import Calendar from './pages/Calendar';
 import EventDetails from './pages/EventDetails';
@@ -106,6 +107,7 @@ function AppContent() {
 
   const isAppLanding = location.pathname === '/';
   const isHeroRoute = isAppLanding || location.pathname === '/calendar' || location.pathname.startsWith('/calendar/') || location.pathname === '/players' || location.pathname === '/rankings' || location.pathname === '/federations' || location.pathname.startsWith('/federations/') || location.pathname === '/clubs' || location.pathname.startsWith('/clubs/') || location.pathname === '/groups' || location.pathname.startsWith('/groups/');
+  const isAmericanoShare = /^\/americano\//i.test(location.pathname);
   const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/reports');
   const routeRequiresAuth = requiresAuth(location.pathname);
   const showMembersOnly =
@@ -131,9 +133,7 @@ function AppContent() {
     <MembersOnlyProvider promptMembersOnly={() => setMembersOnlyPrompt(true)}>
     <div className={isAppLanding ? "min-h-screen" : "bg-[#0a0a0a] min-h-screen text-white font-sans overflow-x-hidden"}>
       <SearchPageMetadata />
-      <GoogleAnalytics />
-      <Analytics />
-      <SpeedInsights />
+      {!isAmericanoShare && <><GoogleAnalytics /><Analytics /><SpeedInsights /></>}
       {!isAppLanding && !isAdminRoute && <Navbar isDark={location.pathname === '/tournaments/broll'} />}
       <div id="site-content" className={`${isHeroRoute ? '' : 'max-md:pt-20'}`}>
         <MonitoredRoutes>
@@ -147,6 +147,7 @@ function AppContent() {
           {import.meta.env.DEV && <Route path="/admin/draw-lab" element={<React.Suspense fallback={<div className="min-h-screen bg-black p-8 text-white">Loading Draw Lab…</div>}><DrawLab /></React.Suspense>} />}
           <Route path="/players" element={<Players />} /> {/* Added route for Players */}
           <Route path="/calendar" element={<Calendar />} />
+          <Route path="/americano/:id" element={<React.Suspense fallback={<div role="status" className="p-8">Loading game…</div>}><QuickAmericanoShare /></React.Suspense>} />
           <Route path="/calendar/:slug" element={<EventDetails />} />
           <Route path="/rankings" element={<Rankings />} />
           <Route path="/pro" element={<React.Suspense fallback={<div className="p-24 text-center">Loading Pro Padel…</div>}><ProPadel /></React.Suspense>} />
