@@ -42,7 +42,7 @@ function PlayerGalleryReview({ photos, removed, files }) {
   </section>;
 }
 
-export default function PlayerProfileEditDialog({ player, client, onClose, onSaved, creating = false, userId, scopeId, canManageLicences, canManageIdentity = false, playerTeamsAvailable = false }) {
+export default function PlayerProfileEditDialog({ player, client, onClose, onSaved, creating = false, userId, scopeId, canManageLicences, canManageIdentity = false, canAssignPlayerTeams = false, playerTeamsAvailable = false }) {
   const [original, setOriginal] = useState(null), [draft, setDraft] = useState(null), [error, setError] = useState(''), [review, setReview] = useState(false), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false);
   const [clubs, setClubs] = useState([]), [clubError, setClubError] = useState(''), [uploading, setUploading] = useState(false), [photoNotice, setPhotoNotice] = useState('');
   const [removedGallery, setRemovedGallery] = useState([]);
@@ -102,6 +102,7 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
     if (!lock.current && operationContext.active) { setPrivateNotice(''); setPrivateView(view); }
   };
   const change = (key, value) => setDraft(current => ({ ...current, [key]: value }));
+  const canEditTeam = canAssignPlayerTeams && scopeId === 'all';
   const gallery = readPlayerGallery(original?.additional_images);
   const galleryCount = gallery.length - removedGallery.length + galleryFiles.length;
   const galleryChanges = { removed: removedGallery, files: galleryFiles };
@@ -131,6 +132,7 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
     try {
       const patch = creating ? playerCreationPayload(draft, clubs) : profilePatch(original, draft, clubs);
       const hasGalleryChanges = !creating && planPlayerGallery(original.additional_images, galleryChanges).changed;
+      if (Object.hasOwn(patch, 'player_team') && !canEditTeam) { setError('Only super admins can change the team.'); return; }
       if (!Object.keys(patch).length && !hasGalleryChanges) { setError('No profile changes to save.'); return; }
       if (!review) { setError(''); setReview(true); return; }
       lock.current = true; setBusy(true); setError('');
@@ -172,10 +174,12 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
         <label>Category<SearchableDropdown name="category" value={draft.category || ''} onChange={e => change('category', e.target.value)}><option value="">Select Category</option>{draft.category && !Object.values(CATEGORIES).flat().includes(draft.category) && <option>{draft.category}</option>}{Object.entries(CATEGORIES).map(([group, values]) => <optgroup label={group} key={group}>{values.map(value => <option key={value}>{value}</option>)}</optgroup>)}</SearchableDropdown></label>
         {select('region', REGIONS, 'Select Region')}{input('level')}
         {(creating ? playerTeamsAvailable : Object.hasOwn(original, 'player_team')) && (
-          <label>Player team<SearchableDropdown name="player_team" value={draft.player_team} onChange={event => change('player_team', event.target.value)}>
+          <label>Player team<SearchableDropdown name="player_team" aria-label="Player team" value={draft.player_team}
+            disabled={!canEditTeam} aria-describedby={canEditTeam ? undefined : 'preview-player-team-permission'}
+            onChange={event => { if (canEditTeam) change('player_team', event.target.value); }}>
             <option value="">No team</option>
             {Object.entries(ADMIN_PLAYER_TEAMS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </SearchableDropdown></label>
+          </SearchableDropdown>{!canEditTeam && <small id="preview-player-team-permission">Only super admins can change the team.</small>}</label>
         )}
         <label>Playing hand<SearchableDropdown value={draft.playing_hand || ''} onChange={e => change('playing_hand', e.target.value)}><option value="">Not set</option><option value="right">Right-handed</option><option value="left">Left-handed</option></SearchableDropdown></label>
         <label>Court side<SearchableDropdown value={draft.court_side || ''} onChange={e => change('court_side', e.target.value)}><option value="">Not set</option><option value="left">Left</option><option value="right">Right</option><option value="either">Either</option></SearchableDropdown></label>

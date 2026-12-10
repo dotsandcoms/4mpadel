@@ -65,17 +65,24 @@ test('preview player teams are optional on creation and can be set or cleared on
     assert.equal(playerCreationPayload({ name: 'New Player', player_team: 'babolat' }).player_team, 'babolat');
 });
 
-function playerTeamFixture({ legacy = false, readbackMismatch = false, rowTeam = 'nox', grant = true } = {}) {
-    const reads = [], writes = [];
+function playerTeamFixture({ legacy = false, readbackMismatch = false, rowTeam = 'nox', grant = true, role = 'super_admin', active = true, isSuperAdmin = role === 'super_admin' } = {}) {
+    const reads = [], writes = [], roleChecks = [];
     const actor = { id: 'authorised-reviewer', email: 'reviewer@example.test' };
     const row = { id: 42, name: 'Sample Player', player_team: rowTeam };
     const context = { userId: actor.id, scopeId: 'all', isCurrent: () => true };
     const client = {
         auth: { async getUser() { return { data: { user: actor } }; } },
+        async rpc(name, args) {
+            roleChecks.push(name);
+            if (name === 'account_is_active') return { data: active };
+            assert.equal(name, 'is_super_admin');
+            assert.deepEqual(args, { user_email: actor.email });
+            return { data: isSuperAdmin };
+        },
         from(table) {
             if (table === 'admin_sidebar_permissions') return {
                 select() { return this; }, ilike() { return this; },
-                async maybeSingle() { return { data: grant ? { allowed_tabs: ['players'] } : {} }; },
+                async maybeSingle() { return { data: grant ? { role, allowed_tabs: ['players'] } : {} }; },
             };
             let selection = '', values;
             const filters = [];
@@ -106,7 +113,7 @@ function playerTeamFixture({ legacy = false, readbackMismatch = false, rowTeam =
             };
         },
     };
-    return { client, context, reads, writes };
+    return { client, context, reads, writes, roleChecks };
 }
 
 test('older preview schemas keep profile editing available without writing a team field', async () => {
@@ -126,7 +133,7 @@ test('older preview schemas keep profile editing available without writing a tea
     assert.equal(reads.at(-1).includes('player_team'), false);
 });
 
-test('preview team changes require Players access and compare both the reviewed and saved team', async () => {
+test('preview team changes require active super-admin access and compare the reviewed and saved team', async () => {
     const { loadDirectory } = await import('../src/pages/admin-preview/playersData.js');
     const { savePlayerProfile } = await import('../src/pages/admin-preview/playerProfileEdit.js');
     const profile = { id: 42, name: 'Sample Player', player_team: 'nox' };
@@ -138,6 +145,7 @@ test('preview team changes require Players access and compare both the reviewed 
     const saved = await savePlayerProfile(fixture.client, profile, draft, [], fixture.context);
     assert.equal(saved.player_team, null);
     assert.deepEqual(fixture.writes, [{ values: { player_team: null }, filters: [['id', 42], ['player_team', 'nox']] }]);
+    assert.deepEqual(fixture.roleChecks, ['account_is_active', 'is_super_admin']);
 
     const stale = playerTeamFixture({ rowTeam: 'babolat' });
     await assert.rejects(savePlayerProfile(stale.client, profile, draft, [], stale.context), /profile changed/);
@@ -149,4 +157,22 @@ test('preview team changes require Players access and compare both the reviewed 
 
     const uncertain = playerTeamFixture({ readbackMismatch: true });
     await assert.rejects(savePlayerProfile(uncertain.client, profile, { ...draft, player_team: 'varlion' }, [], uncertain.context), /save could not be confirmed/);
+});
+
+
+test('ordinary profile edits remain available without team assignment permission', async () => {
+    const { savePlayerProfile } = await import('../src/pages/admin-preview/playerProfileEdit.js');
+    const profile = { id: 42, name: 'Sample Player', player_team: 'nox' };
+    const delegated = playerTeamFixture({ role: 'custom' });
+    await assert.rejects(savePlayerProfile(delegated.client, profile, { ...profile, player_team: 'varlion' }, [], delegated.context), /super admin/);
+    assert.equal(delegated.writes.length, 0);
+    await savePlayerProfile(delegated.client, profile, { ...profile, name: 'Updated name' }, [], delegated.context);
+    assert.deepEqual(delegated.writes[0].values, { name: 'Updated name' });
+    assert.deepEqual(delegated.roleChecks, ['account_is_active', 'is_super_admin']);
+
+    for (const restriction of [{ isSuperAdmin: false }, { active: false }]) {
+        const current = playerTeamFixture(restriction);
+        await assert.rejects(savePlayerProfile(current.client, profile, { ...profile, player_team: '' }, [], current.context), /super admin|active signed-in account/);
+        assert.equal(current.writes.length, 0);
+    }
 });

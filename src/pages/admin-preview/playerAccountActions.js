@@ -1,6 +1,9 @@
 import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
 import { PROFILE_FIELDS, profilePatch } from './playerProfileEdit.js';
 import { readAll } from './playersData.js';
+import { verifyPlayerAccountAccess } from './playerProfileAccess.js';
+
+export { verifyPlayerAccountAccess } from './playerProfileAccess.js';
 
 // Current PlayerManager creates a profile row, not an Auth account or invitation.
 export function playerCreationPayload(draft, clubs = []) {
@@ -8,24 +11,6 @@ export function playerCreationPayload(draft, clubs = []) {
   const fields = Object.hasOwn(payload, 'player_team') ? [...PROFILE_FIELDS, 'player_team'] : PROFILE_FIELDS;
   return Object.fromEntries(fields.map(key => [key, key in payload ? payload[key] : key === 'points' ? 0 : key === 'sponsors' ? '[]' : key === 'club_id' || ['playing_hand', 'court_side'].includes(key) ? null : key === 'approved' ? true : '']));
 }
-export async function verifyPlayerAccountAccess(client, { userId, scopeId, isCurrent = () => true }) {
-  const current = () => { if (!isCurrent()) throw new Error('The account context changed. Reopen this action.'); };
-  current();
-  if (!userId || scopeId !== 'all') throw new Error('Player account actions require All 4M Padel scope.');
-  const { data, error } = await client.auth.getUser();
-  current();
-  if (error || data?.user?.id !== userId || !data.user.email) throw new Error('Your signed-in account changed. Reopen this action.');
-  const { data: active, error: activeError } = await client.rpc('account_is_active');
-  current();
-  if (activeError || active !== true) throw new Error('An active signed-in account is required.');
-  const { data: allowed, error: accessError } = await client.rpc('is_super_admin', { user_email: data.user.email });
-  current();
-  if (accessError || allowed !== true) throw new Error('A currently authorised super admin is required.');
-  const { data: verified, error: verifyError } = await client.auth.getUser();
-  current();
-  if (verifyError || verified?.user?.id !== userId || verified.user.email !== data.user.email) throw new Error('Your signed-in account changed. Reopen this action.');
-}
-
 export async function createPlayerAccountProfile(client, draft, clubs, context) {
   const payload = playerCreationPayload(draft, clubs);
   await verifyPlayerAccountAccess(client, context);

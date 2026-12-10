@@ -1,6 +1,6 @@
 import { ADMIN_PLAYER_TEAMS } from '../../utils/adminPlayerProfile.js';
 import { MAX_PLAYER_GALLERY_PHOTOS } from '../../utils/playerGallery.js';
-import { verifyPlayerEditAccess } from './playerProfileAccess.js';
+import { verifyPlayerAccountAccess, verifyPlayerEditAccess } from './playerProfileAccess.js';
 import { resizeProfilePhoto, uploadPreparedPlayerPhoto } from './playerProfilePhoto.js';
 
 // Field mappings and conversions mirror CURRENT MAIN PlayerManager.handleEdit /
@@ -109,7 +109,8 @@ export async function savePlayerProfile(client, original, draft, clubs = [], con
   const fresh = await loadEditablePlayer(client, original.id, context);
   const keys = Object.keys(patch);
   const canSaveTeam = Object.hasOwn(original, 'player_team') && Object.hasOwn(fresh, 'player_team');
-  if (keys.includes('player_team') && !canSaveTeam) {
+  const editingTeam = Object.hasOwn(patch, 'player_team');
+  if (editingTeam && !canSaveTeam) {
     throw new Error('Player team editing is not available. Close and reopen the profile.');
   }
   if (gallery.changed) keys.push('additional_images');
@@ -125,6 +126,7 @@ export async function savePlayerProfile(client, original, draft, clubs = [], con
 
   const actor = await verifyPlayerEditAccess(client, context);
   const verifiedContext = context && { ...context, userEmail: actor.email, isCurrent: () => context.isCurrent() };
+  if (editingTeam) await verifyPlayerAccountAccess(client, verifiedContext);
   const uploaded = [];
   const storage = gallery.files.length ? client.storage.from('profile-pics') : null;
   let safeToRemove = true;
@@ -144,7 +146,7 @@ export async function savePlayerProfile(client, original, draft, clubs = [], con
       }
       // Existing web and app clients read both JSON arrays and JSON strings.
       patch.additional_images = typeof original.additional_images === 'string' ? JSON.stringify(next) : next;
-      await verifyPlayerEditAccess(client, verifiedContext);
+      await (editingTeam ? verifyPlayerAccountAccess : verifyPlayerEditAccess)(client, verifiedContext);
     }
     let query = client.from('players').update(patch).eq('id', original.id);
     for (const key of guardKeys) {

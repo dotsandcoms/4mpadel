@@ -27,3 +27,21 @@ export async function verifyPlayerEditAccess(client, context) {
   }
   return data.user;
 }
+
+export async function verifyPlayerAccountAccess(client, { userId, scopeId, isCurrent = () => true } = {}) {
+  const current = () => { if (!isCurrent()) throw new Error('The account context changed. Reopen this action.'); };
+  current();
+  if (!userId || scopeId !== 'all') throw new Error('Player account actions require All 4M Padel scope.');
+  const { data, error } = await client.auth.getUser();
+  current();
+  if (error || data?.user?.id !== userId || !data.user.email) throw new Error('Your signed-in account changed. Reopen this action.');
+  const { data: active, error: activeError } = await client.rpc('account_is_active');
+  current();
+  if (activeError || active !== true) throw new Error('An active signed-in account is required.');
+  const { data: allowed, error: accessError } = await client.rpc('is_super_admin', { user_email: data.user.email });
+  current();
+  if (accessError || allowed !== true) throw new Error('A currently authorised super admin is required.');
+  const { data: verified, error: verifyError } = await client.auth.getUser();
+  current();
+  if (verifyError || verified?.user?.id !== userId || verified.user.email !== data.user.email) throw new Error('Your signed-in account changed. Reopen this action.');
+}
