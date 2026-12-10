@@ -10,6 +10,7 @@ export function isPublicRoute(pathname) {
     if (isPrivacyPolicyRoute(pathname)) return true;
     if (pathname === '/') return true;
     if (pathname === '/pro' || /^\/pro\/(rankings|following|results|calendar|compare)$/.test(pathname) || /^\/pro\/players\/\d+(?:\/[a-z0-9-]+)?$/.test(pathname)) return true;
+    if (/^\/americano\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/?$/i.test(pathname)) return true;
     if (pathname === '/calendar' || pathname.startsWith('/calendar/')) return true;
     if (pathname === '/organisations' || pathname.startsWith('/organisations/')) return true;
     if (pathname === '/federations' || pathname.startsWith('/federations/')) return true;
