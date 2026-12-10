@@ -50,6 +50,23 @@ const tableRows = {
     ],
     draw_groups: [], draw_standings: [], native_draw_announcements: [],
 };
+const venueDrawId = '10000000-0000-4000-8000-000000000004';
+const venueDivisionId = '10000000-0000-4000-8000-000000000005';
+const venueMatchId = '10000000-0000-4000-8000-000000000006';
+const venueRows = {
+    draws: [...tableRows.draws, { ...tableRows.draws[0], id: venueDrawId, division_id: venueDivisionId, tournament_divisions: { name: 'Mixed Open' } }],
+    draw_entries: [
+        ...tableRows.draw_entries,
+        { id: 'mixed-one', draw_id: venueDrawId, player_one_name: 'Zoë Fictional', player_two_name: 'Elliot Fictional' },
+        { id: 'mixed-two', draw_id: venueDrawId, player_one_name: 'Finn Fictional', player_two_name: 'Gale Fictional' },
+    ],
+    draw_matches: [
+        ...tableRows.draw_matches,
+        { ...tableRows.draw_matches[0], id: venueMatchId, draw_id: venueDrawId, entry_one_id: 'mixed-one', entry_two_id: 'mixed-two',
+            status: 'walkover', winner_entry_id: 'mixed-one', loser_entry_id: 'mixed-two', result_type: 'walkover',
+            result_summary: null, court_name: 'Fictional Court 10' },
+    ],
+};
 const points = { divisions: [{ name: 'Men Open', rows: [
     { position: 'Winner', players: ['Avery Fixture'], points: 1000 },
     { position: 'Winner', players: ['Bailey Fixture'], points: 1000 },
@@ -126,7 +143,8 @@ async function withInterceptedPage(browser, origin, scenario, assertions) {
                 return request.respond({ status: 302, headers: { ...headers, location: `${backend}/rest/v1/calendar?redirected=1` } });
             }
             const payload = resource === 'calendar' ? scenario.calendar ?? [calendar]
-                : resource === 'rpc/get_event_points_sheet' ? (Object.hasOwn(scenario, 'points') ? scenario.points : points) : tableRows[resource];
+                : resource === 'rpc/get_event_points_sheet' ? (Object.hasOwn(scenario, 'points') ? scenario.points : points)
+                    : scenario.tables?.[resource] ?? tableRows[resource];
             if (payload === undefined || (resource.startsWith('rpc/') ? method !== 'POST' : method !== 'GET')) {
                 blocked.push(`${method} ${url.href}`);
                 return request.respond({ status: 404, headers });
@@ -224,6 +242,59 @@ test('compiled public rehearsal is anonymous and restricted to its exact tournam
                 assert.deepEqual(calls, []);
             });
         }
+    });
+
+    await t.test('searches public player names and opens a court grid with published results', async () => {
+        await withInterceptedPage(browser, server.origin, { tables: venueRows }, async (page, calls) => {
+            const schedule = '#tournament-panel-order-of-play';
+            const search = schedule + ' > .pt-schedule > .pt-schedule-toolbar input';
+            const open = schedule + ' > .pt-schedule > .pt-schedule-toolbar .pt-venue-toggle';
+            const dialog = '.pt-venue-dialog:modal';
+            await containsText(page, schedule, 'Fictional Court 10');
+            assert.equal(await page.$eval(schedule + ' .pt-schedule-outcome', outcome => outcome.textContent), 'Final score');
+            assert.equal(await page.$eval(schedule + ' .pt-schedule-no-play', outcome => outcome.textContent), 'Walkover');
+            await page.type(search, 'zoe');
+            await containsText(page, schedule + ' .pt-section-line', '1 match');
+            assert.equal(await page.$(schedule + ' button.pt-match[aria-label*="Avery"]'), null);
+            await page.select(schedule + ' .pt-schedule-toolbar select', divisionId);
+            await containsText(page, schedule + ' .pt-empty', 'No matches found for that player.');
+            await page.select(schedule + ' .pt-schedule-toolbar select', 'all');
+
+            await page.click(open);
+            await page.waitForSelector(dialog);
+            assert.equal(await page.$eval(dialog + ' input', input => input.value), 'zoe');
+            assert.equal(await page.$eval(dialog, element => {
+                const bounds = element.getBoundingClientRect();
+                return element.contains(document.activeElement) && bounds.width === innerWidth && bounds.height === innerHeight;
+            }), true);
+            await page.click(dialog + ' input');
+            await page.$eval(dialog + ' input', input => input.select());
+            await page.keyboard.press('Backspace');
+            await page.waitForFunction(selector => document.querySelectorAll(selector + ' thead th').length === 3, { timeout: 5000 }, dialog);
+            const displayed = await page.$eval(dialog + ' table', table => ({
+                courts: [...table.rows[0].cells].map(cell => cell.textContent),
+                time: table.rows[1].cells[0].textContent,
+                score: [...table.rows[1].cells[1].querySelectorAll('.pt-score-numbers')].map(row => [...row.children].map(cell => cell.textContent)),
+                walkover: table.rows[1].cells[2].querySelector('.pt-schedule-no-play')?.textContent,
+            }));
+            assert.deepEqual(displayed, {
+                courts: ['SAST', 'Fictional Court 3', 'Fictional Court 10'],
+                time: '10:30',
+                score: [['6', '6', '2'], ['2', '4', '0']],
+                walkover: 'Walkover',
+            });
+            await page.click(dialog + ' button.pt-match[aria-label*="Walkover"]');
+            await page.waitForSelector('.pt-match-detail');
+            await page.keyboard.press('Escape');
+            await page.waitForSelector('.pt-match-detail', { hidden: true });
+            assert.ok(await page.$(dialog));
+            await page.keyboard.press('Escape');
+            await page.waitForSelector(dialog, { hidden: true });
+            assert.equal(await page.$eval(open, button => button === document.activeElement), true);
+            assert.equal(await page.$eval(search, input => input.value), '');
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+            assert.equal(calls.filter(call => call.resource === 'draw_matches').length, 1);
+        });
     });
 
     await t.test('opens the exact Calendar alias in the same guarded tournament', async () => {

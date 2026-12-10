@@ -149,12 +149,12 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
             && draw.scoring_rules?.americano?.fixtures?.length > 0))));
     const hostScoring = Boolean(hostEvent && data?.hostDrawPreparation === true && client.scoringStaff
         && !data.event.is_quick_event && !data.event.is_weekly && !data.event.is_league);
-    const hostTabs = ['players', 'divisions', 'draws', ...(data?.hostSchedule ? ['schedule', 'details'] : []),
+    const hostTabs = ['overview', 'players', 'divisions', 'draws', ...(data?.hostSchedule ? ['schedule', 'details'] : []),
         ...(hostResults ? ['results'] : []), ...(hostScoring ? ['access'] : [])];
     const tabs = hostEvent
         ? visibleWorkspaces([...caps, ...(hostResults ? ['results'] : []), ...(hostScoring ? ['access'] : [])]).filter(([id]) => hostTabs.includes(id))
         : visibleWorkspaces(caps);
-    const fallback = hostEvent ? 'draws' : defaultWorkspace(caps);
+    const fallback = hostEvent ? 'overview' : defaultWorkspace(caps);
     const requested = params.get('workspace') || fallback;
     const workspace = tabs.some(([id]) => id === requested) ? requested : fallback;
     const selectedDivision = data ? tournamentDivisionForLink(data.divisions, params.get('division')) : undefined;
@@ -171,7 +171,12 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
     const finishStatus = discoveredFinish?.snapshot === data && discoveredFinish.client === client ? discoveredFinish.status : null;
     const resultData = useMemo(() => finishStatus ? { ...data, tournamentFinish: finishStatus } : data, [data, finishStatus]);
     const workflow = resultData ? tournamentWorkflow(resultData) : null;
-    const phaseStep = ['Finalise divisions', 'Review finish'].includes(workflow?.phase) ? 'Results' : workflow?.phase;
+    const hostNext = hostEvent && resultData ? organiserNextAction(resultData, workflow, new Set(tabs.map(([id]) => id)), returnHref) : null;
+    const phaseStep = hostNext?.phase
+        || (['Finalise divisions', 'Review finish'].includes(workflow?.phase) ? 'Results' : workflow?.phase);
+    const tournamentPhase = hostNext?.phase || workflow?.phase;
+    const hostResultsView = hostResults && ['Finalise divisions', 'Review finish', 'Results', 'Complete'].includes(workflow?.phase)
+        ? 'host-final-results' : 'live-results';
     useEffect(() => {
         if (workspace !== 'results' || busy || needsRefresh || !eventId) return;
         const timer = setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('dialog[open]')) load().catch(e => setError(e.message)); }, 15000);
@@ -214,9 +219,11 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
             </main>
         </> : <>
             <header className="tm-header">
-                <div className="tm-header-top"><Link className="tm-back" to={hostEvent ? returnHref : href(null, null, null)}><ArrowLeft size={13} style={{ display: 'inline', marginRight: 5 }} />{hostEvent ? 'Back to event draws' : 'All tournaments'}</Link><span className={'tm-status ' + (workflow.canPlanSchedule ? 'done' : '')}>{workflow.phase}</span></div>
+                <div className="tm-header-top"><Link className="tm-back" to={hostEvent ? returnHref : href(null, null, null)}><ArrowLeft size={13} style={{ display: 'inline', marginRight: 5 }} />{hostEvent ? 'Back to event draws' : 'All tournaments'}</Link><span className={'tm-status ' + (workflow.canPlanSchedule ? 'done' : '')}>{tournamentPhase}</span></div>
                 <div className="tm-between tm-event-heading"><div className="tm-event-identity"><span className="tm-event-art">{data.event.custom_image_url ? <img src={data.event.custom_image_url} alt="" /> : <Trophy size={24} />}</span><div><h1>{data.event.event_name}</h1><div className="tm-meta"><span><CalendarDays size={13} style={{ display: 'inline' }} /> {data.event.start_date} — {data.event.end_date}</span><span><MapPin size={13} style={{ display: 'inline' }} /> {data.event.venue || 'Venue to be confirmed'}</span></div></div></div><button className="tm-button quiet" disabled={busy} onClick={refresh}><RefreshCw size={14} />Refresh</button></div>
-                {!hostEvent && <div className="tm-phases" aria-label="Tournament phase">{PHASES.map((phase, i) => <div key={phase} className={'tm-phase ' + (phaseStep === phase ? 'current' : '')} aria-current={phaseStep === phase ? 'step' : undefined}><span>{i + 1}</span>{phase}</div>)}</div>}
+                <ol className="tm-phases" role="list" aria-label="Tournament phase">{PHASES.map((phase, i) => <li key={phase}
+                    className={'tm-phase ' + (phaseStep === phase ? 'current' : '')}
+                    aria-current={phaseStep === phase ? 'step' : undefined}><span aria-hidden="true">{i + 1}</span>{phase}</li>)}</ol>
             </header>
             <nav className="tm-tabs" aria-label="Tournament workspaces">{tabs.map(([id, label]) => <Link key={id} to={href(id, selectedDivision)} aria-current={workspace === id ? 'page' : undefined}>{hostEvent ? ({ details: 'Playing days & courts', access: 'Scoring staff' }[id] || label) : label}</Link>)}</nav>
             <main className="tm-body tm-stack">
@@ -225,14 +232,16 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                 {hostEvent && !data.hostSchedule && ['schedule', 'details'].includes(requested) && <p className="tm-notice" role="status">Court scheduling for this organisation requires the tournament scheduling update.</p>}
                 {hostEvent && requested === 'results' && !hostResults && <p className="tm-notice" role="status">Publish a draw before entering results.</p>}
                 {loading ? <p role="status">Loading tournament…</p> : <>
-                    {workspace === 'overview' && <Overview data={data} workflow={workflow} go={go} canAwardPoints={Boolean(rankingAccess)} />}
+                    {hostNext && !needsRefresh && <OrganiserNextAction next={hostNext} href={href} workspace={workspace} selectedDivision={selectedDivision} />}
+                    {workspace === 'overview' && <Overview data={resultData} workflow={workflow} go={go}
+                        canAwardPoints={Boolean(rankingAccess)} host={Boolean(hostEvent)} tabs={tabs} />}
                     {workspace === 'details' && canBuildEvents && onEditEvent && <button className="tm-button" disabled={busy || needsRefresh} onClick={() => onEditEvent(data.event, load)}>Edit event, entry fees & ranking settings</button>}
                     {workspace === 'details' && (hostEvent
                         ? <CourtAvailability key={`${data.settingsRevision}:${data.sourceFingerprint}`} data={data} client={client} act={act} busy={busy || needsRefresh} onSchedule={() => go('schedule')} />
                         : <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />)}
                     {['players', 'divisions', 'draws'].includes(workspace) && <Preparation key={`${workspace}:${selectedDivision || ''}`} workspace={workspace} selectedDivision={selectedDivision} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} go={go} hostEvent={hostEvent} />}
                     {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} selectedDivision={selectedDivision} hostResults={hostResults} onOpenEventMessages={onOpenEventMessages} />}
-                    {workspace === 'results' && <Results host={hostResults} rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={resultData} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
+                    {workspace === 'results' && <Results key={hostResultsView} host={hostResults} rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={resultData} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
                     {workspace === 'access' && (hostEvent
                         ? <TournamentScoringStaff eventName={data.event.event_name} client={client.scoringStaff} disabled={busy || needsRefresh} />
                         : <Access data={data} client={client} act={act} busy={busy || needsRefresh} />)}
@@ -243,12 +252,95 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
         </>}
     </div>;
 }
-function Overview({ data, workflow, go, canAwardPoints }) {
+function organiserNextAction(data, workflow, available, returnHref) {
+    const results = available.has('results');
+    const schedule = available.has('schedule');
+    const divisionAction = (row, workspace, title, action, message) => ({
+        phase: 'Prepare', workspace, title, action, message, divisionId: row.division.id, divisionName: row.division.name,
+    });
+    if (workflow.phase === 'Complete') return {
+        phase: 'Complete', workspace: results ? 'results' : undefined, action: 'Review results',
+        title: 'Tournament finished', message: results ? 'Review final standings and the ranking points status in Results.'
+            : 'Final results are available to the tournament administrator.',
+    };
+    if (results && workflow.phase === 'Review finish') return {
+        phase: 'Results', workspace: 'results', action: 'Open results', title: 'Finish the tournament',
+        message: 'Review the finalised divisions and confirm the tournament finish.',
+    };
+    if (results && workflow.phase === 'Finalise divisions') return {
+        phase: 'Results', workspace: 'results', action: 'Open results', title: 'Finalise the divisions',
+        message: 'Review the scores and final placements for each division.',
+    };
+    if (!workflow.rows.length) return {
+        phase: 'Setup', to: returnHref, action: 'Open Event Manager', title: 'Add a division',
+        message: 'Set up the first division in Event Manager before preparing the draw.',
+    };
+    if (available.has('details') && !data.playDays?.some(day => day.is_active && !day.is_removed && Number(day.courts_count) > 0)) return {
+        phase: 'Setup', workspace: 'details', action: 'Set court availability', title: 'Set playing days and courts',
+        message: 'Save the dates, hours and courts available for the tournament.',
+    };
+    if (schedule && workflow.canPlanSchedule && !data.schedule) return {
+        phase: 'Schedule', workspace: 'schedule', action: 'Open schedule', title: 'Plan the court schedule',
+        message: 'Generate a private schedule and review the court and time assignments.',
+    };
+    for (const row of workflow.rows.filter(row => !row.published)) {
+        const rotation = row.main?.format === 'americano' || ['americano', 'team_americano'].includes(row.confirmation?.configuration?.format);
+        if (available.has('players') && !row.players) {
+            const hasEntries = data.registrations?.some(entry => entry.division_id === row.division.id && entry.status !== 'withdrawn');
+            return divisionAction(row, 'players', 'Prepare the player list', 'Open players',
+                hasEntries ? 'Review and confirm the player list.' : 'Add entries or wait for players to register, then confirm the player list.');
+        }
+        if (available.has('divisions') && (!row.format || (!rotation && !row.seeds))) {
+            return divisionAction(row, 'divisions', rotation ? 'Review the format' : 'Review format and seeding', 'Open divisions',
+                rotation ? 'Confirm the tournament format.' : 'Confirm the tournament format and seeds.');
+        }
+        if (available.has('draws')) {
+            return divisionAction(row, 'draws', row.main ? 'Review the draw' : 'Create the draw', 'Open draws',
+                row.main ? 'Review and publish the saved draw.' : 'Generate and review a draft draw.');
+        }
+    }
+    if (schedule && workflow.ready && data.schedule?.status !== 'published' && data.event.is_visible !== true) return {
+        phase: 'Schedule', to: returnHref, action: 'Open Event Manager', title: 'Make the event public',
+        message: 'The event must be public before players can see its timetable.',
+    };
+    if (schedule && workflow.ready && data.schedule?.status !== 'published') return {
+        phase: 'Schedule', workspace: 'schedule', action: 'Open schedule', title: 'Publish the court schedule',
+        message: 'Review court bookings and publish the timetable for players.',
+    };
+    if (results) return {
+        phase: workflow.phase === 'Results' ? 'Results' : 'Live', workspace: 'results', action: 'Open results',
+        title: workflow.phase === 'Results' ? 'Review tournament results' : 'Run matches and enter scores',
+        message: workflow.phase === 'Results' ? 'Review the saved results and division standings.' : 'Start matches, record scores and review standings in Results.',
+    };
+    if (schedule && data.schedule?.status === 'published') return {
+        phase: 'Schedule', workspace: 'schedule', action: 'Open schedule', title: 'Schedule published',
+        message: 'Review the published court bookings.',
+    };
+    return null;
+}
+
+function OrganiserNextAction({ next, href, workspace, selectedDivision }) {
+    const target = next.to || (next.workspace && href(next.workspace, next.divisionId));
+    const alreadyOpen = workspace === next.workspace && String(selectedDivision ?? '') === String(next.divisionId ?? '');
+    return <section className="tm-panel tm-next tm-host-next tm-between" aria-label="Tournament next step">
+        <div>
+            <h2>{next.title}</h2>
+            <p className="muted">{next.divisionName && <strong>{next.divisionName} · </strong>}{next.message}</p>
+        </div>
+        {target && !alreadyOpen && <Link className="tm-button primary" to={target}>
+            {next.action}<ArrowRight size={15} aria-hidden="true" />
+        </Link>}
+    </section>;
+}
+
+function Overview({ data, workflow, go, canAwardPoints, host, tabs }) {
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
     const published = workflow.rows.filter(r => r.published).length;
     const progress = ['Players', 'Format', 'Seeds', 'Draw', 'Results'];
-    const available = new Set(visibleWorkspaces(data.capabilities).map(([id]) => id));
-    const canPrepare = ['players', 'divisions', 'draws'].some(id => available.has(id));
+    const available = new Set(tabs.map(([id]) => id));
+    const registrationRows = data.registrations || [];
+    const divisionWorkspace = ['players', 'divisions', 'draws'].find(id => available.has(id));
+    const canPrepare = Boolean(divisionWorkspace);
     const nextForDivision = row => {
         const divisionId = row.division.id;
         const rotation = row.main?.format === 'americano' || ['americano', 'team_americano'].includes(row.confirmation?.configuration?.format);
@@ -278,14 +370,14 @@ function Overview({ data, workflow, go, canAwardPoints }) {
         next = resultsStep;
     }
     return <div className="tm-stack">
-        {next && available.has(next.workspace) && <section className="tm-panel tm-next tm-between">
+        {!host && next && available.has(next.workspace) && <section className="tm-panel tm-next tm-between">
             <div><p className="eyebrow">Next action</p><h3>{next.message}</h3></div>
             <button className="tm-button primary" onClick={() => go(next.workspace, next.divisionId ?? null)}>{next.action} <ArrowRight size={15} /></button>
         </section>}
-        <div className="tm-stats">{[['Divisions', workflow.rows.length], ['Registered entries', canPrepare || data.capabilities.includes('finance') ? data.registrations.length : '—'], ['Draws published', published + ' / ' + workflow.rows.length], ['Matches resolved', workflow.rows.reduce((n, r) => n + r.resolved, 0)]].map(([label, value]) => <div key={label} className="tm-stat"><span>{label}</span><strong>{value}</strong></div>)}</div>
-        <section className="tm-panel"><div className="tm-panel-head"><h2>Division progress</h2><small>All divisions · one shared schedule</small></div><div className="tm-table-wrap"><table className="tm-progress-table"><thead><tr><th>Division</th><th>Entries</th>{progress.map(p => <th key={p}>{p}</th>)}<th><span className="tm-sr-only">Open division</span></th></tr></thead><tbody>{workflow.rows.map(row => <tr key={row.division.id}><td><span className="tm-dot" style={{ background: colours.get(row.division.id)?.color }} />{row.division.name}</td><td>{canPrepare ? data.registrations.filter(r => r.division_id === row.division.id && r.status !== 'withdrawn').length : '—'}</td>{[row.players, row.format, row.seeds, row.published, row.finalised].map((done, i) => <td key={i}><span className={'tm-progress-mark ' + (done ? 'done' : '')} title={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')} aria-label={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')}>{done ? <Check size={12} strokeWidth={3} /> : <Circle size={15} />}</span></td>)}<td>{canPrepare && <button className="tm-button tm-icon-button quiet" aria-label={'Open ' + row.division.name} onClick={() => go(data.capabilities.includes('players') ? 'players' : data.capabilities.includes('seeds') ? 'divisions' : 'draws', row.division.id)}><ChevronRight size={16} /></button>}</td></tr>)}</tbody></table></div></section>
+        <div className="tm-stats">{[['Divisions', workflow.rows.length], ['Registered entries', canPrepare || data.capabilities.includes('finance') ? registrationRows.length : '—'], ['Draws published', published + ' / ' + workflow.rows.length], ['Matches resolved', workflow.rows.reduce((n, r) => n + r.resolved, 0)]].map(([label, value]) => <div key={label} className="tm-stat"><span>{label}</span><strong>{value}</strong></div>)}</div>
+        <section className="tm-panel"><div className="tm-panel-head"><h2>Division progress</h2><small>All divisions · one shared schedule</small></div><div className="tm-table-wrap"><table className="tm-progress-table"><thead><tr><th>Division</th><th>Entries</th>{progress.map(p => <th key={p}>{p}</th>)}<th><span className="tm-sr-only">Open division</span></th></tr></thead><tbody>{workflow.rows.map(row => <tr key={row.division.id}><td><span className="tm-dot" style={{ background: colours.get(row.division.id)?.color }} />{row.division.name}</td><td>{canPrepare ? registrationRows.filter(r => r.division_id === row.division.id && r.status !== 'withdrawn').length : '—'}</td>{[row.players, row.format, row.seeds, row.published, row.finalised].map((done, i) => <td key={i}><span className={'tm-progress-mark ' + (done ? 'done' : '')} title={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')} aria-label={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')}>{done ? <Check size={12} strokeWidth={3} /> : <Circle size={15} />}</span></td>)}<td>{canPrepare && <button className="tm-button tm-icon-button quiet" aria-label={'Open ' + row.division.name} onClick={() => go(divisionWorkspace, row.division.id)}><ChevronRight size={16} /></button>}</td></tr>)}</tbody></table></div></section>
 
-        <Activity data={data} compact />
+        {!host && <Activity data={data} compact />}
     </div>;
 }
 function Details({ data, client, act, busy }) {

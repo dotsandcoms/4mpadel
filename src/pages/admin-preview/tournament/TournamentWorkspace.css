@@ -15,7 +15,7 @@
 .ap-tournament .tm-header-top,.ap-tournament .tm-between{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .ap-tournament .tm-header h1{margin-top:8px}
 .ap-tournament .tm-meta{display:flex;gap:18px;flex-wrap:wrap;color:var(--tm-muted);font-size:13px;margin-top:8px}
-.ap-tournament .tm-phases{display:flex;padding:18px 0 16px;gap:0;max-width:900px}
+.ap-tournament .tm-phases{display:flex;padding:18px 0 16px;gap:0;max-width:900px;margin:0;list-style:none}
 .ap-tournament .tm-phase{display:flex;gap:9px;align-items:center;flex:1;color:var(--tm-muted);font-size:12px}
 .ap-tournament .tm-phase:after{content:'';height:1px;flex:1;background:var(--tm-border);margin:0 12px}
 .ap-tournament .tm-phase:last-child:after{display:none}
@@ -150,6 +150,10 @@
 .ap-tournament .tm-next { border-color:#c4d4ad; background:#f0f5e7; }
 .ap-tournament .tm-next p { margin:3px 0; font-size:12px; }
 .ap-tournament .tm-next h3 { margin:5px 0; }
+.ap-tournament .tm-host-next > div { flex:1 1 250px; min-width:0; }
+.ap-tournament .tm-host-next h2 { overflow-wrap:anywhere; }
+.ap-tournament .tm-host-next p { margin:4px 0 0; font-size:14px; overflow-wrap:anywhere; }
+.ap-tournament .tm-host-next p strong { color:#36541e; }
 .ap-tournament .tm-demo { background:#eef3e5; border-color:#d7ddd5; color:#526449; font-size:10px; padding:5px 20px; }
 .ap-tournament .tm-division-cards { display:grid; gap:12px; }
 .ap-tournament .tm-division-card { display:grid; grid-template-columns:26px minmax(150px,1.5fr) minmax(125px,1fr) minmax(110px,1fr) auto; align-items:center; gap:18px; border:1px solid color-mix(in srgb,var(--division-color) 42%,#d7ddd5); border-left:4px solid var(--division-color); padding:17px 18px; border-radius:6px; background:linear-gradient(100deg,color-mix(in srgb,var(--division-color) 6%,#fafbf8),#fafbf8); }

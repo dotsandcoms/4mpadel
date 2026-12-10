@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 
@@ -27,6 +28,46 @@ const snapshot = { event, divisions: [division], draws: [draw], matches: [], ent
     standings: [], confirmations: [], finalisations: [{ division_id: divisionId, valid: true, fingerprint: 'f'.repeat(32) }],
     tournamentFinish: { finishedAt }, hostDrawPreparation: isHost, organisationId,
     capabilities: isHost ? ['draws'] : isPlatform ? ['results','corrections'] : ['results'] };
+if (window.flowPhase) {
+    const phase = window.flowPhase;
+    Object.assign(snapshot, {
+        hostSchedule: phase !== 'legacy',
+        capabilities: [
+            'host_players_review', 'seeds', 'draws', ...(phase === 'legacy' ? [] : ['host_schedule_settings', 'schedule']),
+        ],
+        playDays: phase === 'setup' ? [] : [{ play_date: '2026-12-09', is_active: true,
+            start_time: '09:00:00', end_time: '16:00:00', courts_count: 2 }],
+        settings: {},
+        registrations: phase === 'players' ? [] : [{ id: 'registration-one', division_id: divisionId,
+            full_name: 'Fictional Player', email: 'fictional@example.test', status: 'registered', payment_status: 'comped' }],
+        players: [],
+        draws: ['private-schedule', 'publish-draw'].includes(phase) ? [{ ...draw, status: 'draft' }]
+            : ['publish-schedule', 'live', 'finalise', 'finish', 'private-event', 'finished'].includes(phase)
+                ? [{ ...draw, status: phase === 'live' ? 'published' : draw.status }] : [],
+        schedule: ['publish-draw', 'publish-schedule', 'live', 'finalise', 'finish', 'private-event', 'finished'].includes(phase)
+            ? { status: ['publish-draw', 'publish-schedule', 'private-event'].includes(phase) ? 'draft' : 'published',
+                revision: 1, assignments: {} } : null,
+        confirmations: !['empty', 'setup', 'players', 'legacy'].includes(phase) ? [{
+            division_id: divisionId, players_confirmed_at: finishedAt, players_valid: true,
+            ...(phase !== 'format' && { format_confirmed_at: finishedAt, seeds_confirmed_at: finishedAt, seeds_valid: true }),
+        }] : [],
+        finalisations: ['finish', 'finished'].includes(phase) ? snapshot.finalisations : [],
+        matches: ['finalise', 'finish', 'finished'].includes(phase) ? [{ id: 'match-one', draw_id: draw.id,
+            entry_one_id: 'one', entry_two_id: 'two', stage: 'knockout', status: 'completed' }] : [],
+        tournamentFinish: { finishedAt: phase === 'finished' ? finishedAt : null },
+        privateSchedulePlanning: ['private-schedule', 'publish-draw'].includes(phase),
+        privateScheduleBlockers: [],
+    });
+    if (phase === 'empty') snapshot.divisions = [];
+    if (phase === 'live') {
+        window.resolveLastMatch = () => {
+            snapshot.matches = [{ id: 'match-one', draw_id: draw.id, entry_one_id: 'one', entry_two_id: 'two',
+                stage: 'knockout', status: 'completed' }];
+        };
+    }
+    event.event_status = phase === 'finished' ? 'finished' : 'active';
+    event.is_visible = phase !== 'private-event';
+}
 const session = { user: actor, access_token: 'fake.' + btoa(JSON.stringify({ session_id: sessionId })) + '.fake' };
 const client = {
     from() { throw new Error('Unexpected table request'); },
@@ -96,6 +137,75 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
             await verify(page);
         } finally { await page.close(); }
     }
+
+    await t.test('organiser next steps follow the saved tournament from setup through results and finish', async t => {
+        const overview = testEventPath.replace('workspace=results', 'workspace=overview');
+        for (const [state, phase, title, workspace, divisionScoped] of [
+            ['setup', 'Setup', 'Set playing days and courts', 'details'],
+            ['players', 'Prepare', 'Prepare the player list', 'players', true],
+            ['format', 'Prepare', 'Review format and seeding', 'divisions', true],
+            ['draw', 'Prepare', 'Create the draw', 'draws', true],
+            ['private-schedule', 'Schedule', 'Plan the court schedule', 'schedule'],
+            ['publish-draw', 'Prepare', 'Review the draw', 'draws', true],
+            ['publish-schedule', 'Schedule', 'Publish the court schedule', 'schedule'],
+            ['live', 'Live', 'Run matches and enter scores', 'results'],
+            ['finalise', 'Results', 'Finalise the divisions', 'results'],
+            ['finish', 'Results', 'Finish the tournament', 'results'],
+            ['finished', 'Complete', 'Tournament finished', 'results'],
+        ]) {
+            await t.test(state, () => withRole('organiser', { flowPhase: state, testRoute: overview }, async page => {
+                const guide = '[aria-label="Tournament next step"]';
+                await page.waitForSelector(guide + ' a');
+                assert.equal(await page.$eval('[aria-current="step"]', step => step.textContent.replace(/^\s*\d+/, '').trim()), phase);
+                assert.equal(await page.$eval(guide + ' h2', heading => heading.textContent.trim()), title);
+                const destination = await page.$eval(guide + ' a', link => new URL(link.getAttribute('href'), 'https://fixture.example.test').search);
+                assert.equal(new URLSearchParams(destination).get('event'), '899123457');
+                assert.equal(new URLSearchParams(destination).get('workspace'), workspace);
+                assert.equal(new URLSearchParams(destination).get('division') !== null, Boolean(divisionScoped));
+                if (['players', 'finish', 'finished'].includes(state)) {
+                    await page.click(guide + ' a');
+                    await page.waitForFunction(workspace => document.querySelector('.tm-tabs [aria-current="page"]')?.href
+                        && new URL(document.querySelector('.tm-tabs [aria-current="page"]').getAttribute('href'), 'https://fixture.example.test').searchParams.get('workspace') === workspace, {}, workspace);
+                    assert.equal(await page.$(guide + ' a'), null);
+                    if (state === 'finish') await waitForText(page, 'Tournament completion');
+                    if (state === 'finished') await waitForText(page, 'Awaiting ranking review');
+                }
+            }));
+        }
+        await t.test('after the last match resolves the same Results page opens finalisation', () =>
+            withRole('organiser', { flowPhase: 'live', testRoute: testEventPath }, async page => {
+                await waitForText(page, 'Next up');
+                await page.evaluate(() => window.resolveLastMatch());
+                await click(page, 'Refresh');
+                await waitForText(page, 'Review & finalise divisions');
+                await waitForText(page, 'Finalise the divisions');
+                assert.equal(await page.$('[aria-label="Tournament next step"] a'), null);
+            }));
+        await t.test('a direct player link shows the current step without a duplicate navigation action on mobile', () =>
+            withRole('organiser', { flowPhase: 'players', testRoute: testEventPath.replace('workspace=results', 'workspace=players&division=20999999-0000-4000-8000-000000000002') }, async page => {
+                await page.setViewport({ width: 390, height: 844 });
+                await page.addStyleTag({ content: await readFile(new URL('../src/pages/admin-preview/tournament/TournamentWorkspace.css', import.meta.url), 'utf8') });
+                await waitForText(page, 'Add entries or wait for players to register');
+                assert.equal(await page.$('[aria-label="Tournament next step"] a'), null);
+                assert.ok(await page.$eval('.tm-phases', bar => bar.scrollWidth <= bar.clientWidth));
+                assert.ok(await page.$eval('.tm-host-next', card => card.getBoundingClientRect().right <= window.innerWidth));
+            }));
+        await t.test('a legacy organiser connection never links to unavailable scheduling or results', () =>
+            withRole('organiser', { flowPhase: 'legacy', testRoute: overview }, async page => {
+                await waitForText(page, 'Prepare the player list');
+                const destinations = await page.$$eval('.tm-tabs a, [aria-label="Tournament next step"] a', links =>
+                    links.map(link => new URL(link.getAttribute('href'), 'https://fixture.example.test').searchParams.get('workspace')));
+                assert.ok(!destinations.some(target => ['details', 'schedule', 'results', 'finances', 'activity'].includes(target)));
+            }));
+        for (const [state, title] of [['empty', 'Add a division'], ['private-event', 'Make the event public']]) {
+            await t.test(state + ' uses the existing Event Manager destination', () =>
+                withRole('organiser', { flowPhase: state, testRoute: overview }, async page => {
+                    await page.waitForSelector('.tm-host-next a');
+                    assert.equal(await page.$eval('.tm-host-next h2', heading => heading.textContent.trim()), title);
+                    assert.equal(await page.$eval('.tm-host-next a', link => link.getAttribute('href')), '/event');
+                }));
+        }
+    });
 
     await t.test('organiser sees and refreshes the exact event status without a points award RPC', () => withRole('organiser', {}, async page => {
         await waitForText(page, 'Awaiting ranking review');
