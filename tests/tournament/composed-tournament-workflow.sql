@@ -100,6 +100,7 @@ select public.tm_host_scoring_access(test_fixture.draw_object(101),940051,'revie
   '{"email":"operator-10@example.invalid"}')->>'reviewToken' as combined_scorer \gset
 select public.tm_host_scoring_access(test_fixture.draw_object(101),940051,'grant',
   jsonb_build_object('email','operator-10@example.invalid','reviewToken',:'combined_scorer'));
+\ir reviewed-unstarted-main-draw-reopening.sql
 select test_fixture.claims(10,10) as claims \gset
 select test_fixture.expect_state($$select test_fixture.composed_schedule('snapshot')$$,'42501');
 do $$ begin

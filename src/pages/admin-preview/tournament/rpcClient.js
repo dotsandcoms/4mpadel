@@ -37,6 +37,57 @@ const exactPlayerId = value => typeof value === 'string' && /^[1-9]\d{0,18}$/.te
     && (value.length < 19 || value <= '9223372036854775807');
 const FINALISATION_CHANGED = 'Division results changed. Refresh and review the saved results again.';
 
+const recoverableDrawFormats = new Set(['knockout', 'group_only', 'group_knockout']);
+const drawReopeningUnavailable = 'Reviewed draw reopening is unavailable on this connection.';
+const reopeningCountKeys = ['matchCount', 'bookingCount', 'publishedBookingCount'];
+const validDrawReopeningToken = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+function canRecoverPublishedDraw(data, draw, allowProjectedEvent) {
+    const event = data?.event;
+    // The exact platform corrections snapshot omits these fields without Settings access.
+    const projectedPublicEvent = allowProjectedEvent && event
+        && !Object.hasOwn(event, 'is_manual') && !Object.hasOwn(event, 'is_visible')
+        && data.tournamentFinish?.finishedAt === null;
+    const publicEvent = projectedPublicEvent || (event?.is_manual === true && event.is_visible === true);
+    if (draw?.draw_kind !== 'main' || draw.status !== 'published' || !recoverableDrawFormats.has(draw.format)
+        || !draw.published_at || !draw.generated_at || draw.completed_at
+        || !publicEvent || event.cancelled_at
+        || ['draft', 'pending', 'private', 'cancelled', 'canceled', 'withdrawn', 'archived'].includes(event.event_status?.trim().toLowerCase())
+        || (event.registration_access?.trim() || 'public') !== 'public' || (event.sanction_status?.trim() || 'approved') !== 'approved'
+        || event.is_quick_event || event.is_league || event.is_weekly || data.tournamentFinish?.finishedAt
+        || !data.divisions.some(division => division.id === draw.division_id && division.is_active !== false && !division.cancelled_at)
+        || !data.draws.some(row => row.id === draw.id && row.updated_at === draw.updated_at && row.status === draw.status)
+        || data.finalisations?.some(row => row.division_id === draw.division_id)
+        || data.draws.some(row => row.id !== draw.id && (row.scoring_rules?.parent_draw_id === draw.id
+            || (row.division_id === draw.division_id && ['silver', 'bronze'].includes(row.draw_kind))))) return false;
+
+    const confirmation = data.confirmations.find(row => row.division_id === draw.division_id);
+    if (!confirmation || draw.scoring_rules?.preparation_revision == null
+        || String(confirmation.revision) !== String(draw.scoring_rules.preparation_revision)
+        || confirmation.configuration?.format !== draw.format
+        || data.entries.filter(entry => entry.draw_id === draw.id).length < 2
+        || data.standings?.some(standing => standing.draw_id === draw.id && Number(standing.played) > 0)) return false;
+
+    const matches = data.matches.filter(match => match.draw_id === draw.id);
+    const matchIds = new Set(matches.map(match => match.id));
+    return matches.length > 0 && !data.sets?.some(set => matchIds.has(set.match_id)) && matches.every(match => {
+        if ([match.actual_start, match.actual_finish, match.americano_fixture_key, match.result_summary, match.loser_entry_id]
+            .some(value => value != null) || (draw.format !== 'knockout' && match.stage !== 'group')) return false;
+        if (['pending', 'scheduled'].includes(match.status)) return match.result_type == null && match.winner_entry_id == null;
+        return draw.format === 'knockout' && match.stage === 'knockout' && match.round_number === 1
+            && match.status === 'walkover' && match.result_type === 'walkover'
+            && Boolean(match.entry_one_id) !== Boolean(match.entry_two_id)
+            && match.winner_entry_id === (match.entry_one_id || match.entry_two_id)
+            && [match.court_name, match.scheduled_start, match.scheduled_end].every(value => value == null);
+    });
+}
+
+function drawReopeningMatches(receipt, scope) {
+    return receipt?.eventId === String(scope.p_event) && receipt.drawId === scope.p_draw
+        && reopeningCountKeys.every(key => Number.isSafeInteger(receipt[key]) && receipt[key] >= 0)
+        && receipt.matchCount > 0 && receipt.publishedBookingCount <= receipt.bookingCount;
+}
+
 function divisionResultEvidence(data, divisionId, host) {
     if (!data?.event?.id || (!host && !data.capabilities?.includes('corrections'))) throw new Error(FINALISATION_CHANGED);
     const row = tournamentWorkflow(data).rows.find(item => String(item.division.id) === String(divisionId));
@@ -556,7 +607,39 @@ function groupTieScope(data, draw) {
     return { p_event: data.event.id, p_draw: draw.id, p_organisation: organisationId };
 }
 
+function unstartedDrawReopeningScope(data, draw) {
+    return sessionId && isCurrent() && canRecoverPublishedDraw(data, draw, !hostEvent) ? groupTieScope(data, draw) : null;
+}
+
+async function requestUnstartedDrawReopening(data, draw, confirmation = null) {
+    const scope = unstartedDrawReopeningScope(data, draw);
+    if (!scope) throw new Error('Open an unstarted published draw with tournament owner or corrections access.');
+    const review = confirmation?.review;
+    const reason = typeof confirmation?.reason === 'string' ? confirmation.reason.trim() : '';
+    if (confirmation && (!drawReopeningMatches(review, scope) || !validDrawReopeningToken(review.reviewToken)
+        || !reason || reason.length > 500)) {
+        throw new Error('Review this draw and its bookings, then enter a reason for reopening.');
+    }
+
+    await verifyFinishActor();
+    const { data: receipt, error } = await supabase.rpc(
+        confirmation ? 'tm_reopen_unstarted_draw' : 'tm_review_unstarted_draw_reopening',
+        confirmation ? { ...scope, p_token: review.reviewToken, p_reason: reason } : scope,
+    );
+    if (!isCurrent()) throw new Error(CONTEXT_CHANGED);
+    if (error) throw new Error(missingRpc(error) ? drawReopeningUnavailable : error.message);
+    if (!drawReopeningMatches(receipt, scope) || (confirmation
+        ? receipt.reopened !== true || reopeningCountKeys.some(key => receipt[key] !== review[key])
+        : !validDrawReopeningToken(receipt.reviewToken))) {
+        throw new Error('The reopening response did not match this draw and its reviewed bookings.');
+    }
+    return receipt;
+}
+
 return {
+    canReviewUnstartedDrawReopening: (data, draw) => unstartedDrawReopeningScope(data, draw) !== null,
+    reviewUnstartedDrawReopening: (data, draw) => requestUnstartedDrawReopening(data, draw),
+    reopenUnstartedDraw: (data, draw, review, reason) => requestUnstartedDrawReopening(data, draw, { review, reason }),
     canReviewGroupReopening: (data, draw) => groupTieScope(data, draw) !== null,
     reviewGroupReopening: async (data, draw) => {
         const scope = groupTieScope(data, draw);
