@@ -305,6 +305,8 @@ const PlayerProfile = () => {
     useEffect(() => {
         const checkUserAndFetchProfile = async () => {
             setLoading(true);
+            const invited = new URLSearchParams(window.location.search).get('new_invite') === 'true';
+            const authFlow = new URLSearchParams(window.location.hash.slice(1)).get('type');
             const { data: { session } } = await supabase.auth.getSession();
             setSignupUserId(session?.user?.id || '');
 
@@ -322,6 +324,8 @@ const PlayerProfile = () => {
                 setIsImpersonating(true);
             }
             const emailToFetch = testEmail || session.user.email;
+            // Keep activation pending while a new account finishes its profile.
+            setIsActivationRequired(!testEmail && (invited || ['recovery', 'invite', 'magiclink'].includes(authFlow)));
 
             const { data: playerData, error } = await supabase
                 .from('players')
@@ -361,12 +365,6 @@ const PlayerProfile = () => {
                     } else {
                         setTempLicenseDetails(null);
                     }
-                }
-
-                // Check for activation state
-                const isInvite = window.location.search.includes('new_invite=true') || window.location.hash.includes('type=recovery') || window.location.hash.includes('type=invite') || window.location.hash.includes('type=magiclink');
-                if (isInvite) {
-                    setIsActivationRequired(true);
                 }
 
                 // Update last_login timestamp

@@ -186,4 +186,29 @@ begin
 end
 $test$;
 
+do $onboarding$
+declare
+  target uuid := '10000000-0000-4000-8000-000000000003';
+  draft jsonb := '{"name":"New rehearsal organiser","slug":"new-rehearsal-organiser","player_id":10,"email":"new-owner@example.invalid"}';
+  create_request text := format('select public.admin_organisation_records(%L,%L,%L,%L)', 'create', target, '{}', draft);
+begin
+  insert into auth.users(email) values ('new-owner@example.invalid');
+  perform pg_temp.rejects(create_request, 'existing, verified player account');
+  update auth.users set email_confirmed_at=now() where email='new-owner@example.invalid';
+  perform pg_temp.rejects(create_request, 'existing, verified player account');
+  insert into public.players values (10,'new-owner@example.invalid');
+  update auth.users set email_confirmed_at=null where email='new-owner@example.invalid';
+  perform pg_temp.rejects(create_request, 'existing, verified player account');
+  perform pg_temp.expect(not exists(select 1 from public.organisations where id=target)
+    and not exists(select 1 from public.organisation_members where organisation_id=target),
+    'an invitation and an incomplete account grant no organisation or ownership');
+
+  update auth.users set email_confirmed_at=now() where email='new-owner@example.invalid';
+  perform pg_temp.expect((public.admin_organisation_records('create',target,'{}',draft)->>'id')::uuid=target,
+    'the verified profile can become an organisation owner after review');
+  perform pg_temp.expect((select count(*)=1 and bool_and(player_id=10 and user_email='new-owner@example.invalid' and role='owner')
+    from public.organisation_members where organisation_id=target), 'only the exact new verified account owns the organisation');
+end
+$onboarding$;
+
 rollback;

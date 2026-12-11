@@ -40,5 +40,6 @@ export function useEventOperation({client,event,session,scopeId,onClose,onSaved,
   const bindDialog=useCallback(node=>{ref.current=node;},[]);
   const run=operation=>{if(!failure)return execute(operation);};
   const retry=failure?.operation ? ()=>execute(failure.operation) : null;
-  return {bindDialog,busy,error:failure?.message || '',result,close,run,retry};
+  const resetResult=()=>{if(!lock.current&&!failure)setResult(null);};
+  return {bindDialog,busy,error:failure?.message || '',result,close,run,retry,resetResult};
 }

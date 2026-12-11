@@ -2,6 +2,9 @@ import { readAll } from './playersData.js';
 import { verifyEntityAccess } from './organisationFederationData.js';
 import { searchClubMemberPlayers } from './clubMemberAdd.js';
 import { notifyEntityDecision } from './entityDecisions.js';
+import { loadClubInvitationProfile, normalizeClubInvitationEmail } from './clubInvitations.js';
+import { requestProfileSetupLink, sendPlayerLoginInvitation } from './playerAccountActions.js';
+import { stagingProject } from '../../utils/adminRehearsalTarget.js';
 
 export const organisationRoles = ['owner','admin','staff'];
 const operations = ['create','delete','add_member','change_role','remove_member'];
@@ -11,6 +14,37 @@ async function platform(client, context) {
   if (context.scopeId !== 'all' || !authority.superAdmin) throw new Error('Open Organisations with current platform super-admin access.');
   context.signal?.throwIfAborted();
   return authority;
+}
+
+export function canInviteOrganisationOwner(client) {
+  return import.meta.env?.VITE_ADMIN_REHEARSAL !== true && client?.supabaseUrl !== `https://${stagingProject}.supabase.co`;
+}
+
+export function organisationOwnerInvitation(input) {
+  return { action: 'invite_owner', email: normalizeClubInvitationEmail(input.email), player: input.player };
+}
+
+export async function sendOrganisationOwnerInvitation(client, review, context) {
+  if (!canInviteOrganisationOwner(client)) throw new Error('Email invitations are unavailable in Staging.');
+  if (review?.action !== 'invite_owner') throw new Error('Review an owner email address before sending.');
+  const email = normalizeClubInvitationEmail(review.email);
+  await platform(client, context);
+  if (review.player) {
+    if (normalizeClubInvitationEmail(review.player.email) !== email) throw new Error('The owner email changed. Review it again.');
+    context.onAttempt?.();
+    await sendPlayerLoginInvitation(client, review.player, context);
+  } else {
+    await loadClubInvitationProfile(client, email, context.signal);
+    await platform(client, context);
+    context.onAttempt?.();
+    await requestProfileSetupLink(client, email);
+  }
+  return { action: 'invite_owner', email };
+}
+
+export async function findInvitedOrganisationOwner(client, context, email) {
+  await platform(client, context);
+  return loadClubInvitationProfile(client, email, context.signal);
 }
 
 export async function organisationRecordsAvailable(client, context) {

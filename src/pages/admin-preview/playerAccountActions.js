@@ -24,7 +24,11 @@ export async function sendPlayerLoginInvitation(client, player, context) {
   const fresh = await verifySelectedPlayer(client, player, context);
   const email = String(fresh.email || '').trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('A valid player email is required.');
-  const result = await client.auth.signInWithOtp({ email, options: { emailRedirectTo: `${FOURM_PUBLIC_ORIGIN}/profile?new_invite=true` } });
+  return requestProfileSetupLink(client, email);
+}
+
+export async function requestProfileSetupLink(client, email) {
+  const result = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: `${FOURM_PUBLIC_ORIGIN}/profile?new_invite=true` } });
   if (result.error || result.data?.error) throw new Error('The invitation request could not be confirmed. Check before sending again; it may already have been processed.');
   return { accepted: true };
 }
