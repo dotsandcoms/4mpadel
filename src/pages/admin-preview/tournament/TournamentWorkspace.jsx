@@ -12,6 +12,7 @@ import Schedule from './Schedule';
 import Results from './Results';
 import TournamentScoringStaff from './TournamentScoringStaff.jsx';
 import TournamentRankingQueue from './TournamentRankingQueue.jsx';
+import TournamentRankingSetup from './TournamentRankingSetup.jsx';
 import { canScoreNativeDraw } from '../nativeDrawOperations.js';
 import './TournamentWorkspace.css';
 
@@ -61,13 +62,16 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
     const [params, setParams] = useSearchParams();
     const eventId = hostEvent?.id || params.get('event');
     const canOpenRankingQueue = Boolean(rankingAccess) && typeof client.listRankingHandoffs === 'function';
+    const canOpenRankingSetup = canOpenRankingQueue && typeof onEditEvent === 'function';
     const rankingQueueOpen = !eventId && canOpenRankingQueue && params.get('workspace') === 'ranking-points';
+    const rankingSetupOpen = !eventId && canOpenRankingSetup && params.get('workspace') === 'ranking-setup';
+    const rankingWorkspaceOpen = rankingQueueOpen || rankingSetupOpen;
     const rankingQueueLink = useRef(null);
     const wasInRankingQueue = useRef(false);
     useLayoutEffect(() => {
-        if (!rankingQueueOpen && wasInRankingQueue.current) rankingQueueLink.current?.focus();
-        wasInRankingQueue.current = rankingQueueOpen;
-    }, [rankingQueueOpen]);
+        if (!rankingWorkspaceOpen && wasInRankingQueue.current) rankingQueueLink.current?.focus();
+        wasInRankingQueue.current = rankingWorkspaceOpen;
+    }, [rankingWorkspaceOpen]);
     const alive = useRef(true);
     const pending = useRef(false);
     const uncertain = useRef(false);
@@ -107,11 +111,11 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
     useEffect(() => {
         let current = true;
         setLoading(true); setError(''); setMessage('');
-        if (!rankingQueueOpen) {
+        if (!rankingWorkspaceOpen) {
             load().catch(e => { if (current) setError(e.message); }).finally(() => { if (current) setLoading(false); });
         }
         return () => { current = false; };
-    }, [load, rankingQueueOpen]);
+    }, [load, rankingWorkspaceOpen]);
     const act = async (operation, success = 'Saved') => {
         if (pending.current || uncertain.current || !alive.current) return false;
         pending.current = true;
@@ -184,15 +188,21 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
         const timer = setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('dialog[open]')) load().catch(e => setError(e.message)); }, 15000);
         return () => clearInterval(timer);
     }, [workspace, busy, needsRefresh, eventId, load]);
-    // Workspace navigation keeps the event mounted. Refresh audit data on entry
-    // so an already-open event cannot keep showing an older snapshot's actors.
-    if (rankingQueueOpen) return <div className="ap-tournament tm">
-        <header className="tm-header"><h1>Ranking points review</h1></header>
-        <main className="tm-body tm-stack">
-            <TournamentRankingQueue rankingAccess={rankingAccess} loadPage={client.listRankingHandoffs}
-                onBack={() => setParams(href(null, null, null).slice(1))} />
-        </main>
-    </div>;
+    if (rankingWorkspaceOpen) {
+        const closeRankings = () => setParams(href(null, null, null).slice(1));
+        return <div className="ap-tournament tm">
+            <header className="tm-header"><h1>Ranking points review</h1></header>
+            {canOpenRankingSetup && <nav className="tm-tabs" aria-label="Ranking points workspaces">
+                <Link aria-current={rankingQueueOpen ? 'page' : undefined} to={href('ranking-points', null, null)}>Finished tournaments</Link>
+                <Link aria-current={rankingSetupOpen ? 'page' : undefined} to={href('ranking-setup', null, null)}>Upcoming setup</Link>
+            </nav>}
+            <main className="tm-body tm-stack">
+                {rankingSetupOpen
+                    ? <TournamentRankingSetup rankingAccess={rankingAccess} onBack={closeRankings} onEditEvent={onEditEvent} />
+                    : <TournamentRankingQueue rankingAccess={rankingAccess} loadPage={client.listRankingHandoffs} onBack={closeRankings} />}
+            </main>
+        </div>;
+    }
 
     return <div className="ap-tournament tm">
         {demo && <div className="tm-demo">Local demo · synthetic tournament data · changes stay in this browser</div>}
