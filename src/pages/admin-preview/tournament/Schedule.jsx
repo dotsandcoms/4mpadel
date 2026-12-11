@@ -1,0 +1,478 @@
+import SearchableDropdown from '../../../components/SearchableDropdown';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { CalendarDays, LockKeyhole, Send } from 'lucide-react';
+import { canMoveBooking, canShiftPublishedBookings, generateTournamentSchedule, reviewBookingShift, tournamentFixtures, tournamentRestMinutes, scheduleIssues, localDay, localTime, localStamp } from './utils/tournament/scheduling';
+import { defaultSettings, tournamentWorkflow } from './utils/tournament/workflow';
+import { tournamentDivisionColors as divisionColorMap, divisionTextColor } from './utils/tournament/colors';
+import { canEditCourtAvailability } from './utils/tournament/permissions';
+
+const dateLabel = date => new Date(`${date}T12:00:00`).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' });
+const courtNames = day => Array.from({ length: day?.courts_count || 0 }, (_, index) => `Court ${index + 1}`);
+function savedScheduleSettings(data) {
+    const saved = data.schedule?.settings;
+    // The timetable stores its own settings. An omitted finals time there records automatic scheduling.
+    return { ...defaultSettings(data.divisions), ...data.settings, ...saved,
+        finalsTime: (saved ? saved.finalsTime : data.settings?.finalsTime) ?? '' };
+}
+const scheduleMatchesSource = data => data.schedule.source_fingerprint === data.sourceFingerprint;
+const eventAllowsPublication = data => data.hostSchedule ? data.event.is_visible === true : data.event.is_visible !== false;
+const canReviewPublication = data => data?.schedule?.status === 'draft' && Number.isSafeInteger(data.schedule.revision)
+    && data.schedule.revision > 0 && Boolean(data.sourceFingerprint) && scheduleMatchesSource(data)
+    && data.capabilities?.includes('schedule') && eventAllowsPublication(data) && tournamentWorkflow(data).ready;
+const matchesPublicationReview = (data, review) => canReviewPublication(data)
+    && String(data.event.id) === review.eventId && data.organisationId === review.organisationId
+    && data.schedule.revision === review.revision && data.sourceFingerprint === review.sourceFingerprint
+    && data.settingsRevision === review.settingsRevision;
+const canReviewShift = (data, fixtures) => Number.isInteger(data?.schedule?.revision) && data.schedule.revision > 0
+    && data.capabilities?.includes('schedule') && Boolean(data.sourceFingerprint)
+    && (scheduleMatchesSource(data) || data.schedule.status === 'published' && tournamentWorkflow(data).ready
+        && canShiftPublishedBookings(fixtures, data.schedule.assignments));
+const matchesShiftReview = (data, fixtures, review) => canReviewShift(data, fixtures)
+    && String(data.event?.id) === String(review.eventId) && data.schedule.revision === review.revision
+    && data.organisationId === review.organisationId && data.settingsRevision === review.settingsRevision
+    && data.sourceFingerprint === review.fingerprint && data.schedule.source_fingerprint === review.savedFingerprint
+    && data.schedule.status === review.savedStatus
+    && data.playDays?.some(day => day.is_active && day.play_date === review.scope.playDate);
+const bookingReview = (data, scope, moves) => ({
+    scope, moves, eventId: data.event.id, organisationId: data.organisationId, settingsRevision: data.settingsRevision,
+    revision: data.schedule.revision, fingerprint: data.sourceFingerprint,
+    savedFingerprint: data.schedule.source_fingerprint, savedStatus: data.schedule.status,
+});
+
+function validateAgainstCurrentTimetable(data, fixtures, assignments) {
+    if (!scheduleMatchesSource(data)) {
+        const [issue] = scheduleIssues({ fixtures, assignments, playDays: data.playDays, settings: data.settings });
+        if (issue) throw new Error(issue);
+    }
+}
+
+function planBookingShift(data, fixtures, scope) {
+    const settings = savedScheduleSettings(data);
+    const plan = reviewBookingShift({ ...scope, fixtures, settings, assignments: data.schedule.assignments, playDays: data.playDays });
+    validateAgainstCurrentTimetable(data, fixtures, plan.assignments);
+    return { ...plan, settings };
+}
+
+function planBookingMove({ fixtures, assignments, playDays, settings }, { id, playDate, court, time, divisionId }) {
+    const match = fixtures.find(f => f.id === id);
+    const existing = assignments[id];
+    if (!existing || !canMoveBooking(match) || (divisionId != null && String(match.division_id) !== String(divisionId))) {
+        throw new Error('This booking is no longer available to move.');
+    }
+    const start = localStamp(playDate, time);
+    const target = playDays.find(d => d.is_active && d.play_date === playDate);
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !Number.isFinite(start) || !courtNames(target).includes(court)) {
+        throw new Error('Choose an available playing day, court and start time.');
+    }
+    const duration = Date.parse(existing.scheduled_end) - Date.parse(existing.scheduled_start);
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error('Refresh the schedule to check this booking’s duration.');
+    if (court === existing.court_name && start === Date.parse(existing.scheduled_start)) return null;
+    const moved = { ...existing, court_name: court, scheduled_start: new Date(start).toISOString(), scheduled_end: new Date(start + duration).toISOString(), pinned: true };
+    const next = { ...assignments, [id]: moved };
+    const [issue] = scheduleIssues({ fixtures, assignments: next, playDays, settings });
+    if (issue) throw new Error(issue);
+    return { assignments: next, moves: [{ id, label: match.label, before: existing, after: moved }], settings };
+}
+
+function planReviewedBookingMove(data, fixtures, scope) {
+    const plan = planBookingMove({ fixtures, assignments: data.schedule.assignments, playDays: data.playDays,
+        settings: savedScheduleSettings(data) }, scope);
+    if (plan) validateAgainstCurrentTimetable(data, fixtures, plan.assignments);
+    return plan;
+}
+
+function MoveBookingDialog({ review, current, busy, onClose, onSave }) {
+    const dialog = useRef(null);
+    const title = useId();
+    const description = useId();
+    useEffect(() => {
+        const node = dialog.current;
+        const trigger = document.activeElement;
+        node.showModal();
+        return () => { node.close(); if (trigger?.isConnected) trigger.focus(); };
+    }, []);
+    const [{ label, before, after }] = review.moves;
+    const bookingTime = booking => `${booking.court_name} · ${dateLabel(localDay(booking.scheduled_start))} · ${localTime(booking.scheduled_start)}–${localTime(booking.scheduled_end)} SAST`;
+    return <dialog ref={dialog} className="tm-dialog" aria-labelledby={title} aria-describedby={description} onCancel={event => {
+        event.preventDefault();
+        if (!busy) onClose();
+    }}>
+        <form className="tm-stack" onSubmit={event => { event.preventDefault(); if (current && !busy) onSave(); }}>
+            <h3 id={title}>Review booking move</h3>
+            <p id={description}><strong>{label}</strong><br />From {bookingTime(before)}<br />To {bookingTime(after)}</p>
+            <p>The public timetable changes when you publish the draft.</p>
+            {!current && <p role="alert" className="tm-notice">The timetable changed. Review this move against the current timetable.</p>}
+            <div className="tm-actions">
+                <button type="button" className="tm-button" autoFocus disabled={busy} onClick={onClose}>Cancel</button>
+                <button className="tm-button primary" disabled={busy || !current}>{busy ? 'Saving…' : 'Save move as draft'}</button>
+            </div>
+        </form>
+    </dialog>;
+}
+
+function PublishScheduleDialog({ review, current, busy, trigger, onClose, onPublish }) {
+    const dialog = useRef(null);
+    const title = useId();
+    const summary = useId();
+    useEffect(() => {
+        const node = dialog.current;
+        node.showModal();
+        return () => { node.close(); if (trigger?.isConnected) trigger.focus(); };
+    }, [trigger]);
+    return <dialog ref={dialog} className="tm-dialog" aria-labelledby={title} aria-describedby={summary} onCancel={event => {
+        event.preventDefault();
+        if (!busy) onClose();
+    }}>
+        <form className="tm-stack" onSubmit={event => {
+            event.preventDefault();
+            if (!busy && current) onPublish();
+        }}>
+            <h3 id={title}>Review schedule publication</h3>
+            <div id={summary}>
+                <p><strong>{review.bookingCount} {review.bookingCount === 1 ? 'booking' : 'bookings'}</strong> across {review.dayCount} {review.dayCount === 1 ? 'playing day' : 'playing days'}.</p>
+                <p>This makes the full timetable for {review.eventName} visible on the public court calendar.</p>
+            </div>
+            {!current && <p role="alert" className="tm-notice">The timetable changed. Close this review and check the current draft.</p>}
+            <div className="tm-actions">
+                <button type="button" className="tm-button" autoFocus disabled={busy} onClick={onClose}>Keep private</button>
+                <button className="tm-button primary" disabled={busy || !current}>{busy ? 'Publishing…' : 'Publish timetable'}</button>
+            </div>
+        </form>
+    </dialog>;
+}
+
+function ShiftBookingsDialog({ data, fixtures, day, divisionId, busy, onClose, onSave }) {
+    const dialog = useRef(null);
+    const heading = useRef(null);
+    const title = useId();
+    const [form, setForm] = useState({ court: '', from: String(day.start_time).slice(0, 5), minutes: '' });
+    const [review, setReview] = useState(null);
+    const [error, setError] = useState('');
+    const current = review ? matchesShiftReview(data, fixtures, review) : canReviewShift(data, fixtures);
+    useEffect(() => {
+        const node = dialog.current;
+        const trigger = document.activeElement;
+        node.showModal();
+        return () => { node.close(); if (trigger?.isConnected) trigger.focus(); };
+    }, []);
+    useEffect(() => { heading.current?.focus(); }, [review]);
+    const change = event => {
+        const { name, value } = event.target;
+        setForm(current => ({ ...current, [name]: value }));
+        setError('');
+    };
+    const submit = event => {
+        event.preventDefault();
+        if (busy || !current) return;
+        if (review) return onSave(review);
+        const scope = { ...form, playDate: day.play_date, divisionId };
+        try {
+            const { moves } = planBookingShift(data, fixtures, scope);
+            setReview(bookingReview(data, scope, moves));
+        } catch (issue) { setError(issue.message); }
+    };
+    const division = data.divisions.find(row => String(row.id) === String(divisionId));
+    return <dialog ref={dialog} className="tm-dialog" aria-labelledby={title} onCancel={event => {
+        event.preventDefault();
+        if (!busy) onClose();
+    }}>
+        <form className="tm-stack" onSubmit={submit}>
+            <div><h3 id={title} ref={heading} tabIndex={-1}>{review ? 'Review booking shift' : 'Shift bookings'}</h3>
+                <p className="muted">{dateLabel(day.play_date)} · {division?.name || 'All divisions'} · SAST</p></div>
+            {review ? <>
+                <p>{review.moves.length} {review.moves.length === 1 ? 'booking moves' : 'bookings move'} in the private draft. The public timetable changes when you publish it.</p>
+                <ul className="tm-list">{review.moves.map(move => <li className="tm-list-item" key={move.id}><div>
+                    <strong>{move.label}</strong><br /><small>{move.court} · {move.before.map(localTime).join('–')} → {move.after.map(localTime).join('–')}</small>
+                </div></li>)}</ul>
+            </> : <>
+                <p>Move upcoming bookings together while keeping their courts and durations.</p>
+                <label className="tm-field">Court<select name="court" className="tm-input" value={form.court} onChange={change}>
+                    <option value="">All courts</option>{courtNames(day).map(court => <option key={court}>{court}</option>)}
+                </select></label>
+                <label className="tm-field">Bookings starting at or after (SAST)<input name="from" className="tm-input" type="time" required value={form.from} onChange={change} /></label>
+                <label className="tm-field">Shift minutes<input name="minutes" className="tm-input" type="number" step="1" required value={form.minutes} onChange={change} />
+                    <small>Use a positive number to delay bookings or a negative number to bring them forward.</small></label>
+            </>}
+            {(!current || error) && <p role="alert" className="tm-notice">
+                {!current ? 'The timetable changed. Review the shift using the current timetable.' : error}</p>}
+            <div className="tm-actions">
+                <button type="button" className="tm-button" disabled={busy} onClick={onClose}>Cancel</button>
+                {review && <button type="button" className="tm-button" disabled={busy} onClick={() => setReview(null)}>Back to settings</button>}
+                <button className="tm-button primary" disabled={busy || !current}>{busy ? 'Saving…' : review ? 'Save shift as draft' : 'Review shift'}</button>
+            </div>
+        </form>
+    </dialog>;
+}
+
+export default function Schedule({ data, client, act, busy, go, href, selectedDivision, hostResults }) {
+    const [assignments, setAssignments] = useState(data.schedule?.assignments || {});
+    const [settings, setSettings] = useState(() => savedScheduleSettings(data));
+    const [date, setDate] = useState(data.playDays.find(d => d.is_active)?.play_date || '');
+    const [selected, setSelected] = useState('');
+    const [bookingEdit, setBookingEdit] = useState(null);
+    const [dirty, setDirty] = useState(false);
+    const [notice, setNotice] = useState(null);
+    const [advanced, setAdvanced] = useState(false);
+    const [shiftScope, setShiftScope] = useState(null);
+    const [moveReview, setMoveReview] = useState(null);
+    const [publication, setPublication] = useState(null);
+    const workflow = tournamentWorkflow(data);
+    const fixtures = workflow.canPlanSchedule ? tournamentFixtures(data) : [];
+    const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
+    const days = data.playDays.filter(d => d.is_active);
+    const day = days.find(d => d.play_date === date) || days[0];
+    const shiftDay = workflow.canPlanSchedule && days.find(d => d.play_date === shiftScope?.playDate);
+    if (shiftScope && !shiftDay) setShiftScope(null);
+    const selectedMatch = fixtures.find(f => f.id === selected);
+    const selectedBooking = assignments[selected];
+    const issues = scheduleIssues({ fixtures, assignments, playDays: days, settings });
+    const stale = Boolean(data.schedule && !scheduleMatchesSource(data));
+    const canShift = canReviewShift(data, fixtures);
+    const pinsForReview = stale ? Object.entries(data.schedule.assignments || {}).filter(([, booking]) => booking.pinned) : [];
+    const hasPublicEvent = eventAllowsPublication(data);
+    const canPublish = !dirty && !issues.length && canReviewPublication(data);
+    const canEditAvailability = canEditCourtAvailability(data.capabilities);
+    const canMove = match => !busy && (!stale || canShift && !dirty) && data.capabilities.includes('schedule')
+        && canMoveBooking(match) && Boolean(assignments[match.id]);
+    const inSelectedDivision = fixture => selectedDivision == null || String(fixture.division_id) === String(selectedDivision);
+    const canMoveSelection = canMove(selectedMatch) && inSelectedDivision(selectedMatch);
+    const editDay = days.find(d => d.play_date === bookingEdit?.day);
+    const reviewPublication = event => {
+        const bookings = Object.values(data.schedule.assignments || {});
+        setPublication({
+            eventId: String(data.event.id), eventName: data.event.event_name, organisationId: data.organisationId,
+            revision: data.schedule.revision, sourceFingerprint: data.sourceFingerprint, settingsRevision: data.settingsRevision,
+            trigger: event.currentTarget,
+            bookingCount: bookings.length,
+            dayCount: new Set(bookings.filter(booking => Number.isFinite(Date.parse(booking?.scheduled_start)))
+                .map(booking => localDay(booking.scheduled_start))).size,
+        });
+    };
+    const publish = async () => {
+        await act(async () => {
+            const fresh = await client.load(publication.eventId);
+            if (!matchesPublicationReview(fresh, publication)) throw new Error('The saved timetable changed. Review the current draft before publishing.');
+            await client.publishSchedule(fresh);
+        }, 'Schedule published to the public court calendar');
+        setPublication(null);
+    };
+    const saveReviewedBooking = async (review, planBooking, success) => {
+        if (busy || dirty) return;
+        const changed = 'The timetable changed. Review the booking again.';
+        await act(async () => {
+            if (!matchesShiftReview(data, fixtures, review)) throw new Error(changed);
+            const fresh = await client.load(review.eventId);
+            const freshFixtures = tournamentFixtures(fresh || {});
+            if (!matchesShiftReview(fresh, freshFixtures, review)) throw new Error(changed);
+            const confirmed = planBooking(fresh, freshFixtures, review.scope);
+            if (!confirmed || JSON.stringify(confirmed.moves) !== JSON.stringify(review.moves)) throw new Error(changed);
+            await client.saveSchedule(fresh, { assignments: confirmed.assignments, fixtures: freshFixtures, settings: confirmed.settings });
+        }, success);
+    };
+    const saveShift = async review => {
+        await saveReviewedBooking(review, planBookingShift, 'Booking shift saved as a private draft.');
+        setShiftScope(null);
+    };
+    const saveMove = async () => {
+        await saveReviewedBooking(moveReview, planReviewedBookingMove, 'Booking moved in the private draft.');
+        setMoveReview(null);
+    };
+    const generateInitial = () => {
+        if (!workflow.canPlanSchedule || data.schedule || !days.length || busy) return;
+        return act(async () => {
+            const baseline = Object.fromEntries(fixtures.filter(f => f.scheduled_start && f.scheduled_end).map(f => [f.id, { court_name: f.court_name, scheduled_start: f.scheduled_start, scheduled_end: f.scheduled_end, pinned: true }]));
+            const plan = generateTournamentSchedule(data, data.settings, baseline);
+            await client.saveSchedule(data, plan);
+        }, 'Private schedule saved for review.');
+    };
+    const pinnedBookings = () => Object.fromEntries(Object.entries(assignments).filter(([, booking]) => booking.pinned));
+    const setPin = (id, pinned) => {
+        setAssignments(current => ({ ...current, [id]: { ...current[id], pinned } }));
+        setDirty(true);
+        setNotice(null);
+    };
+    const rebuild = () => {
+        let plan;
+        const { finalsTime, divisionFinalTimes, divisionRoles } = savedScheduleSettings(data);
+        const rebuildSettings = { ...data.settings, finalsTime, divisionFinalTimes, divisionRoles };
+        try { plan = generateTournamentSchedule(data, rebuildSettings, pinnedBookings()); }
+        catch (error) { setNotice({ message: error.message, error: true }); return; }
+        if (!window.confirm('Rebuild the private draft around its existing pinned bookings?')) return;
+        setNotice(null);
+        act(() => client.saveSchedule(data, plan), 'Private schedule rebuilt for review.');
+    };
+    useEffect(() => {
+        if (!dirty) return;
+        const warn = event => { event.preventDefault(); event.returnValue = ''; };
+        const guard = event => { if (event.target.closest('a[href]') && !window.confirm('Leave without saving your schedule moves?')) { event.preventDefault(); event.stopPropagation(); } };
+        window.addEventListener('beforeunload', warn); document.addEventListener('click', guard, true);
+        return () => { window.removeEventListener('beforeunload', warn); document.removeEventListener('click', guard, true); };
+    }, [dirty]);
+    const selectBooking = id => {
+        const saved = assignments[id];
+        setSelected(saved ? id : '');
+        setNotice(null);
+        if (!saved) { setBookingEdit(null); return; }
+        const day = localDay(saved.scheduled_start);
+        setBookingEdit({ day, court: saved.court_name, time: localTime(saved.scheduled_start) });
+        setDate(day);
+    };
+    const move = (id, playDate, court, time) => {
+        const match = fixtures.find(f => f.id === id);
+        if (!canMove(match) || !inSelectedDivision(match)) return;
+        const scope = { id, playDate, court, time, divisionId: selectedDivision };
+        try {
+            const plan = stale ? planReviewedBookingMove(data, fixtures, scope)
+                : planBookingMove({ fixtures, assignments, playDays: days, settings }, scope);
+            if (!plan) return;
+            if (stale) {
+                setNotice(null);
+                setMoveReview(bookingReview(data, scope, plan.moves));
+                return;
+            }
+            setNotice({ message: 'Match moved in the private draft. Save changes when ready.' });
+            setAssignments(plan.assignments); setDirty(true); setSelected(id); setDate(playDate);
+            setBookingEdit({ day: playDate, court, time });
+        } catch (error) {
+            setNotice({ message: error.message, error: true });
+        }
+    };
+    const regenerate = () => {
+        if (data.schedule && !window.confirm('Rebuild unpinned bookings with these settings? Manually pinned and started matches will stay in place.')) return;
+        return act(async () => {
+        const updatedDays = data.playDays.map(d => ({ ...d, match_duration_minutes: Number(settings.duration), minimum_break_minutes: Number(settings.rest) }));
+        const pins = pinnedBookings();
+        generateTournamentSchedule({ ...data, playDays: updatedDays }, settings, pins);
+        await client.saveSettings(data, { ...settings, divisionColors: data.settings.divisionColors }, updatedDays);
+        try {
+            const fresh = await client.load(data.event.id);
+            await client.saveSchedule(fresh, generateTournamentSchedule(fresh, settings, pins));
+        } catch (error) { throw new Error('Availability settings were saved, but the schedule was not regenerated. Refresh and review before retrying. ' + error.message); }
+    }, 'Schedule regenerated. Review the private draft before publishing.');
+    };
+    if (!workflow.canPlanSchedule) return <section className="tm-panel tm-stack">
+        <h2>Waiting for division draws</h2>
+        <p className="muted">{workflow.privatePlanning ? 'Prepare and save a draw for every active division to plan courts.' : 'Publish every active division draw before generating the court schedule.'}</p>
+        {workflow.planningBlockers.map(blocker => <div className="tm-list-item" key={blocker.divisionId}>
+            <span>{blocker.message}</span>
+            {data.capabilities.includes('draws') && <button className="tm-button" onClick={() => go('draws', blocker.divisionId)}>Open draw</button>}
+        </div>)}
+        {!workflow.rows.length && data.capabilities.includes('settings') && <div><button className="tm-button primary" onClick={() => go('details')}>Add a division</button></div>}
+        {canEditAvailability && !days.length && <div><button className="tm-button" onClick={() => go('details')}>Set court availability</button></div>}
+    </section>;
+    if (!day) return <section className="tm-panel tm-stack">
+        <h2>Set playing days and courts</h2>
+        <p className="muted">Add court hours before generating the tournament schedule.</p>
+        {canEditAvailability && <div><button className="tm-button primary" onClick={() => go('details')}>Set court availability</button></div>}
+    </section>;
+    const startHour = Number(day.start_time.slice(0, 2));
+    const firstMinute = startHour * 60 + Number(day.start_time.slice(3, 5));
+    const lastMinute = Number(day.end_time.slice(0, 2)) * 60 + Number(day.end_time.slice(3, 5));
+    const height = (lastMinute - firstMinute) * 4 / 3;
+    const slots = Array.from({ length: Math.ceil((lastMinute - firstMinute) / 30) }, (_, i) => {
+        const m = firstMinute + i * 30; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+    });
+    return <div className="tm-stack">
+        <div className="tm-between">
+            <div><h2>Tournament schedule</h2><p className="muted">{settings.duration} min matches · {tournamentRestMinutes(days, settings)} min rest · SAST · all divisions included</p></div>
+            <div className="tm-actions">
+                {data.schedule && <span className={'tm-status ' + (data.schedule.status === 'published' && !dirty ? 'done' : '')}>{dirty ? 'Unsaved moves' : data.schedule.status === 'published' ? 'Published' : 'Private draft'}</span>}
+                {canShift && <button type="button" className="tm-button" disabled={busy || dirty}
+                    onClick={() => setShiftScope({ playDate: day.play_date, divisionId: selectedDivision })}>Shift bookings</button>}
+                {data.schedule?.status === 'published' && !dirty && (hostResults || data.capabilities.some(c => ['results', 'corrections'].includes(c))) && <button className="tm-button primary" onClick={() => go('results')}>Open results</button>}
+                {dirty && <button className="tm-button" disabled={busy || stale || issues.length > 0} onClick={() => act(() => client.saveSchedule(data, { assignments, fixtures, settings }), 'Private changes saved')}>Save draft</button>}
+                {data.schedule?.status === 'draft' && <button className="tm-button primary" disabled={busy || !canPublish} onClick={reviewPublication}><Send size={14} />Publish schedule</button>}
+            </div>
+        </div>
+        {publication && <PublishScheduleDialog review={publication} busy={busy} trigger={publication.trigger} current={canPublish && matchesPublicationReview(data, publication)}
+            onClose={() => setPublication(null)} onPublish={publish} />}
+        {shiftScope && shiftDay && <ShiftBookingsDialog {...{data, fixtures, busy}} day={shiftDay} divisionId={shiftScope.divisionId}
+            onClose={() => setShiftScope(null)} onSave={saveShift} />}
+        {moveReview && <MoveBookingDialog review={moveReview} busy={busy}
+            current={matchesShiftReview(data, fixtures, moveReview) && canMoveBooking(fixtures.find(f => f.id === moveReview.scope.id))}
+            onClose={() => setMoveReview(null)} onSave={saveMove} />}
+        {!workflow.ready && <section className="tm-notice info tm-stack" aria-label="Draw publication">
+            <p>{data.schedule ? 'Publish the remaining division draws to unlock schedule publication.' : 'Plan courts privately while the division draws are in draft.'}</p>
+            {data.capabilities.includes('draws') && <div><Link className="tm-button quiet" to={href('draws', workflow.blockers[0].divisionId)}>Review draws</Link></div>}
+        </section>}
+        {workflow.ready && !hasPublicEvent && <p className="tm-notice">Make the event public before publishing its schedule.</p>}
+        {stale && <div className="tm-notice tm-stack">
+            <p role="status">{canShift
+                ? 'Draws, results or court availability changed. Review upcoming booking moves against the current timetable.'
+                : 'Draws, results or court availability changed. Rebuild the draft before publishing.'}</p>
+            {pinsForReview.length > 0 && <details><summary>Review pinned bookings</summary>
+                <p>Playable matches keep valid pins. Matches that advance automatically release their court.</p>
+                <ul className="tm-list">{pinsForReview.map(([id, booking]) => {
+                    const match = fixtures.find(f => f.id === id);
+                    const pinned = assignments[id]?.pinned;
+                    return <li className="tm-list-item" key={id}><div><strong>{match?.label || 'Saved match'}</strong>
+                        <small>{booking.court_name} · {localDay(booking.scheduled_start)} · {localTime(booking.scheduled_start)} SAST</small></div>
+                        <button type="button" className="tm-button quiet" disabled={busy} onClick={() => setPin(id, !pinned)}
+                            aria-label={`${pinned ? 'Unpin' : 'Restore pin for'} ${match?.label || 'saved match'}`}>{pinned ? 'Unpin' : 'Restore pin'}</button></li>;
+                })}</ul></details>}
+            <div><button className="tm-button" disabled={busy} onClick={rebuild}>Rebuild schedule draft</button></div>
+        </div>}
+        {notice && <div className={'tm-notice' + (notice.error ? '' : ' info')} role={notice.error ? 'alert' : 'status'}>{notice.message}</div>}
+        {issues.length > 0 && <div className="tm-notice" role="alert">{issues[0]}</div>}
+        <div className="tm-between"><div className="tm-actions">{days.map(d => <button key={d.play_date} aria-pressed={d.play_date === day.play_date} className={'tm-button ' + (d.play_date === day.play_date ? 'primary' : 'quiet')} onClick={() => setDate(d.play_date)}><CalendarDays size={13} />{dateLabel(d.play_date)}</button>)}</div><label className="tm-field">Show division<SearchableDropdown className="tm-input" value={selectedDivision == null ? 'all' : String(selectedDivision)} onChange={e => go('schedule', e.target.value === 'all' ? null : e.target.value)}><option value="all">All divisions</option>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label></div>
+        {!data.schedule && <div className="tm-notice tm-stack"><p>No private schedule has been saved. Generate one to review court bookings before publication.</p><button className="tm-button primary" disabled={busy} onClick={generateInitial}>Generate private schedule</button></div>}
+        {data.schedule && <section className="tm-panel tm-stack" aria-label="Court booking">
+            <label className="tm-field">Find a scheduled match<SearchableDropdown className="tm-input" value={selectedMatch && inSelectedDivision(selectedMatch) ? selected : ''}
+                onChange={e => selectBooking(e.target.value)}>
+                <option value="">Choose a booking</option>
+                {fixtures.filter(f => assignments[f.id] && inSelectedDivision(f)).map(f => <option key={f.id} value={f.id}>
+                    {f.label} · {data.divisions.find(d => d.id === f.division_id)?.name} · {dateLabel(localDay(assignments[f.id].scheduled_start))} {localTime(assignments[f.id].scheduled_start)} · {assignments[f.id].court_name}
+                </option>)}
+            </SearchableDropdown></label>
+            {selectedMatch && selectedBooking && bookingEdit && inSelectedDivision(selectedMatch) && <>
+                <div><h3>{selectedMatch.label}</h3><p className="muted">{selectedBooking.court_name} · {dateLabel(localDay(selectedBooking.scheduled_start))} · {localTime(selectedBooking.scheduled_start)}–{localTime(selectedBooking.scheduled_end)} SAST</p></div>
+                {!canMoveBooking(selectedMatch) ? <p className="muted">This booking is locked because the match has started, been resolved or advances automatically.</p>
+                    : <form className="tm-stack" onSubmit={e => { e.preventDefault(); move(selected, bookingEdit.day, bookingEdit.court, bookingEdit.time); }}>
+                        <div className="tm-field-row">
+                            <label className="tm-field">Playing day<select required className="tm-input" value={bookingEdit.day} disabled={!canMoveSelection} onChange={e => {
+                                const playDate = e.target.value;
+                                const courts = courtNames(days.find(d => d.play_date === playDate));
+                                setBookingEdit(current => ({ ...current, day: playDate, court: courts.includes(current.court) ? current.court : '' }));
+                            }}>{days.map(d => <option key={d.play_date} value={d.play_date}>{dateLabel(d.play_date)}</option>)}</select></label>
+                            <label className="tm-field">Court<select required className="tm-input" value={bookingEdit.court} disabled={!canMoveSelection}
+                                onChange={e => setBookingEdit({ ...bookingEdit, court: e.target.value })}>
+                                <option value="" disabled>Choose a court</option>{courtNames(editDay).map(court => <option key={court}>{court}</option>)}
+                            </select></label>
+                            <label className="tm-field">Start time (SAST)<input required className="tm-input" type="time" step="60" value={bookingEdit.time} disabled={!canMoveSelection}
+                                onChange={e => setBookingEdit({ ...bookingEdit, time: e.target.value })} /></label>
+                        </div>
+                        <div className="tm-actions"><button type="submit" className="tm-button primary" disabled={!canMoveSelection}>{stale && canShift ? 'Review booking move' : 'Move booking in draft'}</button>
+                            {selectedBooking.pinned && !stale && <button type="button" className="tm-button" disabled={!canMoveSelection} onClick={() => setPin(selected, false)}><LockKeyhole size={13} />Unpin booking</button>}
+                        </div>
+                    </form>}
+            </>}
+        </section>}
+        <div className="tm-calendar-scroll"><div style={{ display: 'grid', gridTemplateColumns: '70px repeat(' + day.courts_count + ', minmax(185px, 1fr))', minWidth: 70 + day.courts_count * 190 }}>
+            <div className="tm-court-head">SAST</div>{Array.from({ length: day.courts_count }, (_, i) => <div className="tm-court-head" key={i}>Court {i + 1}{settings.centreCourt === 'Court ' + (i + 1) && <small> · Centre</small>}</div>)}
+            <div style={{ height }}>{slots.map(time => <div key={time} style={{ height: 40, fontSize: 11, color: 'var(--tm-muted)', padding: '5px 10px', borderBottom: '1px solid var(--tm-border)' }}>{time}</div>)}</div>
+            {courtNames(day).map(court => <div key={court} style={{ position: 'relative', height }}>
+                {slots.map(time => <button type="button" className="tm-slot" key={time} aria-label={`Move selected match to ${court} at ${time}`}
+                    tabIndex={canMoveSelection ? undefined : -1} aria-disabled={!canMoveSelection}
+                    onClick={() => move(selected, day.play_date, court, time)} onDragOver={e => e.preventDefault()}
+                    onDrop={e => { e.preventDefault(); move(e.dataTransfer.getData('text/plain'), day.play_date, court, time); }} />)}
+                {fixtures.filter(f => assignments[f.id]?.court_name === court && localDay(assignments[f.id].scheduled_start) === day.play_date && inSelectedDivision(f)).map(f => {
+                    const booking = assignments[f.id]; const top = (Date.parse(booking.scheduled_start) - localStamp(day.play_date, day.start_time)) / 60000 * 4 / 3;
+                    const duration = (Date.parse(booking.scheduled_end) - Date.parse(booking.scheduled_start)) / 60000 * 4 / 3;
+                    return <button key={f.id} className={'tm-match-card ' + (selected === f.id ? 'selected' : '')} draggable={canMove(f)} onDragStart={e => { e.dataTransfer.setData('text/plain', f.id); selectBooking(f.id); }} onClick={() => selectBooking(f.id)} style={{ top: top + 2, height: Math.max(24, duration - 4), '--division-color': colours.get(f.division_id)?.color, '--division-ink': divisionTextColor(colours.get(f.division_id)?.color) }} aria-pressed={selected === f.id} aria-label={f.label + ' at ' + localTime(booking.scheduled_start)}><strong>{data.divisions.find(d => d.id === f.division_id)?.name} · {f.round_label}</strong><span>{f.label}</span><br /><small>{localTime(booking.scheduled_start)}–{localTime(booking.scheduled_end)} {booking.pinned ? '· Pinned' : ''}</small></button>;
+                })}
+            </div>)}
+        </div></div>
+        <details className="tm-panel" open={advanced} onToggle={e => setAdvanced(e.currentTarget.open)}><summary>Advanced settings</summary><div className="tm-stack"><p className="muted">Defaults work for most tournaments. Changes here affect the complete tournament schedule.</p><div className="tm-field-row">
+            <label className="tm-field">Finals start · last day<input className="tm-input" type="time" value={settings.finalsTime} onChange={e => setSettings(s => ({ ...s, finalsTime: e.target.value }))} /><small>Leave blank to schedule finals automatically after earlier rounds.</small></label>
+            <label className="tm-field">Centre court<SearchableDropdown className="tm-input" value={settings.centreCourt} onChange={e => setSettings(s => ({ ...s, centreCourt: e.target.value }))}>{Array.from({ length: Math.max(...days.map(d => d.courts_count)) }, (_, i) => <option key={i}>Court {i + 1}</option>)}</SearchableDropdown></label>
+            {[['duration', 'Default match minutes'], ['rest', 'Minimum rest minutes']].map(([key, label]) => <label className="tm-field" key={key}>{label}<input className="tm-input" type="number" min={key === 'rest' ? 0 : 1} value={settings[key]} onChange={e => setSettings(s => ({ ...s, [key]: Number(e.target.value) }))} /></label>)}
+        </div>{settings.finalsTime && <div className="tm-notice info">Ladies Open starts on centre court. Men’s Open follows. Men’s Advanced starts at the same time as Ladies Open on another court. Scheduling flags conflicts with these times.</div>}
+        <div className="tm-field-row">{data.divisions.map(d => <label key={d.id} className="tm-field">{d.name} · match minutes<input className="tm-input" type="number" min="1" placeholder={String(settings.duration)} value={settings.divisionDurations?.[d.id] || ''} onChange={e => setSettings(s => ({ ...s, divisionDurations: { ...s.divisionDurations, [d.id]: e.target.value ? Number(e.target.value) : null } }))} /><small>Blank uses the default. Individual match minimums still apply.</small></label>)}</div>
+        <div className="tm-field-row">{data.divisions.map(d => <label key={d.id} className="tm-field">{d.name} · final time override<input className="tm-input" type="time" value={settings.divisionFinalTimes?.[d.id] || ''} onChange={e => setSettings(s => ({ ...s, divisionFinalTimes: { ...s.divisionFinalTimes, [d.id]: e.target.value } }))} /><small>Set a last-day time for this division. Use separate times when divisions share players.</small></label>)}</div>
+        <div className="tm-field-row">{data.divisions.map(d => <label key={d.id} className="tm-field">{d.name} · finals role<SearchableDropdown className="tm-input" value={settings.divisionRoles[d.id] || 'other'} onChange={e => setSettings(s => ({ ...s, divisionRoles: { ...s.divisionRoles, [d.id]: e.target.value } }))}><option value="other">Other division</option><option value="ladies_open">Ladies Open</option><option value="mens_open">Men’s Open</option><option value="mens_advanced">Men’s Advanced</option></SearchableDropdown></label>)}</div>
+        <div className="tm-grid">{data.divisions.map(d => <fieldset key={d.id} className="tm-panel"><legend>{d.name} · playing days</legend><p className="muted">No selection allows every playing day.</p>{days.map(day => <label className="tm-check" key={day.play_date}><input type="checkbox" checked={settings.divisionDays?.[d.id]?.includes(day.play_date) || false} onChange={e => setSettings(s => ({ ...s, divisionDays: { ...s.divisionDays, [d.id]: e.target.checked ? [...(s.divisionDays?.[d.id] || []), day.play_date] : (s.divisionDays?.[d.id] || []).filter(date => date !== day.play_date) } }))} />{day.play_date}</label>)}</fieldset>)}</div>
+        <div className="tm-actions"><button className="tm-button primary" disabled={busy || !canEditAvailability} onClick={regenerate}>Apply & regenerate unpinned matches</button>{canEditAvailability && <button className="tm-button" onClick={() => go('details')}>Edit courts & playing hours</button>}</div>
+        </div></details>
+    </div>;
+}
