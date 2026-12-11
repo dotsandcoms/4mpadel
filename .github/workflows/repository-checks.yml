@@ -137,6 +137,11 @@ jobs:
           createdb fourm_license_dashboard_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_license_dashboard_test -f tests/licenses/dashboard.sql -f tests/licenses/confirmation-email.sql
 
+      - name: Verify archived player tournament results
+        run: |
+          createdb fourm_archived_player_tournament_results_test
+          psql -X -q -d fourm_archived_player_tournament_results_test -f tests/archivedPlayerTournamentResults.sql
+
   gate:
     name: Repository checks
     needs: [changes, web, mobile, backend]
