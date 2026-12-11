@@ -27,3 +27,24 @@ Assertions exercise:
 - full group results, SQL standings, qualifier creation and preserved elimination bookings.
 
 Generated synthetic SQL is ignored by Git and can be regenerated. No user data or secrets are included. Hosted RLS, triggers and broader legacy access must also be tested in a development Supabase environment before release.
+
+## Organiser court scheduling
+
+The scheduling fixture runs the current Tournament Manager alongside the exact
+fixed-pair draw preparation migration from PR #71. It creates fictional
+entries, playing days and schedules, then rolls back the whole test. It checks
+that organisers can save private timetables, publish once their draws are
+public, and add make-up dates while protecting previous public bookings. It
+also verifies court and player clashes, rest time, exact provisional group
+fixtures and the existing platform schedule path.
+
+Run from the repository root using an empty local
+`fourm_host_schedule_test` database. Set `draw_preparation` to the absolute
+path of the checked draw preparation migration.
+
+```sh
+psql -X -h /private/tmp -p 55439 -U postgres -d fourm_host_schedule_test \
+  -v draw_preparation=/absolute/path/to/20261208115254_scoped_organiser_fixed_pair_draw_preparation.sql \
+  -v "schedule_migration=$PWD/supabase/migrations/20261208123022_scoped_organiser_fixed_pair_court_scheduling.sql" \
+  -f tests/tournament/host-schedule.sql
+```
