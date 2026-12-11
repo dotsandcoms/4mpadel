@@ -522,6 +522,27 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     assert.equal(await page.$eval('.ap-event-title h1', title => title.textContent), event.event_name);
   });
   console.log('Event Manager retains the Bronze filter, closing and entry columns, progressive totals and scoped record link.');
+  await t.test('an organiser opens the Dashboard with only their current events', async () => {
+    const past = { ...event,id:81,event_name:'Finished fixture event',start_date:'2010-10-01',end_date:'2010-10-02' };
+    const foreign = { ...event,id:82,event_name:'Another organisation’s upcoming event',organisation_id:'another-organisation' };
+    await withPage('owner','/admin-preview/home',async (page,calls) => {
+      await contains(page,'No issues found in current events.');
+      const text = await page.$eval('.ap-main', content => content.innerText);
+      assert.match(text,/Upcoming events/);
+      assert.match(text,/Fictional Organiser Open/);
+      assert.doesNotMatch(text,/Finished fixture event|Another organisation|4M network/);
+      const calendar = calls.filter(call => call.pathname === '/rest/v1/calendar');
+      assert(calendar.length > 0 && calendar.every(read => read.query.organisation_id === 'eq.' + organisationId));
+      assert.match(calendar[0].query.or,/end_date.gte/);
+      assert(calls.filter(call => call.pathname === '/rest/v1/event_registrations')
+        .every(read => read.query.event_id === 'in.(77)' && !read.query.select.includes('full_name')));
+      for (const width of [390, 1024, 1440]) {
+        await page.setViewport({ width, height:900 });
+        assert(await page.$eval('.ap-home-grid', grid => grid.scrollWidth <= grid.clientWidth + 1), 'Dashboard fits at ' + width);
+      }
+    },null,{ events:[past,foreign,event] });
+  });
+
   await t.test('Event Manager restores same-workspace totals and replaces them after revalidation', async () => {
     const firstOrg = { id:organisationId, name:'First fixture organisation', status:'approved' };
     const secondOrg = { id:'f9876543-1111-4111-8111-111111111111', name:'Second fixture organisation', status:'approved' };

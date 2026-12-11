@@ -84,6 +84,7 @@ import './AdminPreview.css';
 import './admin-preview/TeamDetails.css';
 import { tierTone } from './admin-preview/calendarData';
 import EventManagerDashboard from './admin-preview/EventManagerDashboard';
+import { normaliseDashboardPayment as normalizePayment, readDashboardEvents } from './admin-preview/operationsDashboard.js';
 import { clearEventManagerCache, createEventManagerCache, readRecent, remember } from './admin-preview/eventManagerCache.js';
 import { readAll } from './admin-preview/playersData';
 import { activeEventEntries, loadRegistrationShortcuts } from './admin-preview/eventManagerData';
@@ -96,6 +97,7 @@ import EventAttentionList from './admin-preview/EventAttentionList.jsx';
 import { isSoloTeam } from './admin-preview/soloEntries.js';
 import { canReadCoaches } from './admin-preview/coachesData.js';
 
+const OperationsDashboard = lazy(() => import('./admin-preview/OperationsDashboard.jsx'));
 const AccountSecurityWorkspace = lazy(() => import('./admin-preview/AccountSecurityWorkspace.jsx'));
 const CalendarWorkspace = lazy(() => import('./admin-preview/CalendarWorkspace'));
 const EmailBroadcastWorkspace = lazy(() => import('./admin-preview/EmailBroadcastWorkspace.jsx'));
@@ -226,12 +228,6 @@ const registrationEligibility = (row) => {
   return { label: 'Not available', tone: 'neutral' };
 };
 
-const normalizePayment = (row) => {
-  const value = String(row?.payment_status || row?.status || 'pending').toLowerCase();
-  if (['paid', 'success', 'successful', 'complete'].includes(value)) return 'paid';
-  if (['failed', 'declined', 'abandoned'].includes(value)) return 'failed';
-  return 'pending';
-};
 const eventPhase = (event) => {
   const today = new Date();
   const start = event?.start_date ? new Date(`${String(event.start_date).slice(0, 10)}T00:00:00`) : null;
@@ -288,6 +284,11 @@ function usePreviewData(session, permissions, forceFixture, focusEventId, scope,
     try {
       if (!canReadPreviewEvents(permissions, scope)) throw new Error('Event Manager access is required.');
       if (!isSupabaseConfigured()) throw new Error('Supabase is not configured for this local preview.');
+      if (mode === 'home') {
+        const events = await readDashboardEvents(supabase, permissions, scope, signal);
+        publish({ ...EMPTY_PREVIEW_DATA, events, loading: false, source: 'live' });
+        return;
+      }
       const eventFields = mode === 'events' ? EVENT_INDEX_FIELDS : `*, ${EVENT_RELATIONS}`;
       const events = await readAll(() => {
         let query = supabase.from('calendar').select(eventFields).order('id');
@@ -308,8 +309,8 @@ function usePreviewData(session, permissions, forceFixture, focusEventId, scope,
       const eventIds = (events || []).map((event) => event.id);
       // Imported and host-draw workspaces load their own exact-event records.
       const readCommandCentre = mode === 'event' && Boolean(focusEventId) && Boolean(events[0]?.is_manual);
-      const readDetails = Boolean(focusEventId) && (readCommandCentre || mode === 'payment' || mode === 'home');
-      const readEntries = readCommandCentre || mode === 'home' || mode === 'payment';
+      const readDetails = Boolean(focusEventId) && (readCommandCentre || mode === 'payment');
+      const readEntries = readCommandCentre || mode === 'payment';
       const canReadFinance = readDetails && permissions.role === 'super_admin';
       const readRegistrations = async () => {
         const rows = [];
@@ -582,55 +583,6 @@ function Topbar({ onMenu, scopes, scope, setScope, onCommand, onReload, onNotifi
 }
 
 const PageHeading = ({ eyebrow, title, description, children }) => <div className="ap-page-heading"><div><p className="ap-eyebrow">{eyebrow}</p><h1>{title}</h1>{description && <p className="ap-lede">{description}</p>}</div>{children && <div className="ap-heading-actions">{children}</div>}</div>;
-
-function AttentionRow({ item, go }) {
-  const Icon = item.type === 'payment' ? CreditCard : item.type === 'registration' ? FileText : item.type === 'event' ? CalendarDays : ShieldCheck;
-  return <Motion.button layout className="ap-attention-row" onClick={() => go(item.target, item.payload)} whileTap={{ scale: .96 }} transition={{ duration: .12 }}>
-    <span className={`ap-row-icon is-${item.tone}`}><Icon size={18} /></span>
-    <span className="ap-row-primary"><b>{item.title}</b><small>{item.detail}</small></span>
-    <span className="ap-row-event">{item.context}</span><span className="ap-row-age">{item.age}</span><Status tone={item.tone}>{item.priority}</Status><ChevronRight size={17} />
-  </Motion.button>;
-}
-
-function OperationsHome({ events, registrations, go, userName, canReadEvents }) {
-  if (!canReadEvents) return <PageHeading eyebrow="Operations" title={`Good morning, ${userName}.`}
-    description="Open an assigned workspace from the sidebar." />;
-  const failures = registrations.filter((row) => normalizePayment(row) === 'failed');
-  const pending = registrations.filter((row) => ['needs_review', 'pending', 'incomplete'].includes(String(row.status || '').toLowerCase()));
-  const draftEvent = events.find((event) => !event.is_visible);
-  const eventById = new Map(events.map(event => [String(event.id), event]));
-  const attention = [
-    ...failures.slice(0, 2).map((row) => ({ id: `fail-${row.id}`, type: 'payment', title: 'Recover declined payment', detail: `${personName(row)}, ${registrationDivision(row)}`, context: eventById.get(String(row.event_id))?.event_name || 'Event registration', age: '2h', priority: 'High', tone: 'danger', target: 'payment', payload: { event:eventById.get(String(row.event_id)), registration: row } })),
-    ...pending.slice(0, 2).map((row) => ({ id: `reg-${row.id}`, type: 'registration', title: 'Review registration', detail: `${personName(row)}, ${registrationDivision(row)}`, context: eventById.get(String(row.event_id))?.event_name || 'Event registration', age: '5h', priority: 'Medium', tone: 'warning', target: 'registrations', payload: { event:eventById.get(String(row.event_id)), registration: row } })),
-    ...(draftEvent ? [{ id: `event-${draftEvent.id}`, type: 'event', title: 'Finish event readiness', detail: 'Pricing and publish checks remain', context: draftEvent.event_name, age: '1d', priority: 'Medium', tone: 'warning', target: 'event', payload: { event: draftEvent } }] : []),
-  ];
-  const paid = registrations.filter((row) => normalizePayment(row) === 'paid');
-  const paidValue = paid.reduce((sum, row) => sum + Number(row.amount || row.entry_fee || 0), 0);
-  const upcoming = events.slice(0, 4);
-  return <>
-    <PageHeading eyebrow="Operations" title={`Good morning, ${userName}.`} description="Start with the records that need a decision."><button className="ap-secondary" onClick={() => go('events')}><CalendarDays size={17} /> All events</button></PageHeading>
-    <section className="ap-metric-rail" aria-label="Operations summary">
-      <div><span>Upcoming events</span><strong>{events.length}</strong><small>Loaded in your scope</small></div>
-      <div><span>Registrations</span><strong>{registrations.length}</strong><small>{pending.length} need review</small></div>
-      <div><span>Paid entries</span><strong>{paid.length}</strong><small>{formatMoney(paidValue)} captured</small></div>
-      <div className={failures.length ? 'is-risk' : ''}><span>Payment issues</span><strong>{failures.length}</strong><small>{failures.length ? 'Open recovery queue' : 'No exceptions'}</small></div>
-    </section>
-    <div className="ap-home-grid">
-      <section className="ap-section ap-attention">
-        <div className="ap-section-heading"><div><p className="ap-kicker">Work queue</p><h2>Needs attention</h2></div><span className="ap-section-count">{attention.length} open</span></div>
-        <div className="ap-table-labels"><span>Next action</span><span>Event</span><span>Age</span><span>Priority</span><span /></div>
-        <LayoutGroup>{attention.length ? attention.map((item) => <AttentionRow key={item.id} item={item} go={go} />) : <div className="ap-empty"><CheckCircle2 size={28} /><h3>Your queue is clear</h3><p>No payment exceptions or registrations need review.</p><button className="ap-secondary" onClick={() => go('events')}>Review event readiness</button></div>}</LayoutGroup>
-      </section>
-      <aside className="ap-section ap-today">
-        <div className="ap-section-heading"><div><p className="ap-kicker">Next up</p><h2>Upcoming events</h2></div><button className="ap-text-button" onClick={() => go('events')}>View all <ArrowRight size={15} /></button></div>
-        <ol>
-          {upcoming.map((event) => <li key={event.id}><time>{formatDate(event.start_date, { year: undefined })}</time><button onClick={() => go('event', { event })}><b>{event.event_name || event.title || 'Untitled event'}</b><small>{event.venue || event.city || 'Venue to confirm'}</small></button></li>)}
-        </ol>
-      </aside>
-    </div>
-  </>;
-}
-
 
 function EventHeader({ event, registrations, activeTab, setActiveTab, go, showFinancials = true, financialTotal = null, financialLabel = 'captured' }) {
   const eventRegs = registrations.filter((row) => String(row.event_id) === String(event.id)); const readiness = readinessFor(event, registrations);
@@ -1449,7 +1401,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const eventManagerCache = useMemo(() => userId && accessToken && scopeId && fixturePermissions
     ? createEventManagerCache() : null, [userId, accessToken, fixturePermissions, scopeId]);
   const data = usePreviewData(!mayLoadEvents || permissionsLoading ? null : effectiveSession, fixturePermissions, localFixture,
-    page === 'registrations' ? null : focusEventId, scope, dataMode, eventManagerCache);
+    ['home', 'registrations'].includes(page) ? null : focusEventId, scope, dataMode, eventManagerCache);
   const activeWorkspace = workspaces.find(workspace => workspace.items.some(item => (item.activePages || [item.page]).includes(page)))?.id || 'operate';
   const setActiveWorkspace = (id) => { const first = workspaces.find(workspace => workspace.id === id)?.items[0]; if (first) go(first.page); };
   const go = useCallback((target, payload = {}) => {
@@ -1630,7 +1582,10 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     events={data.events} eventId={focusEventId} initialRegistrationId={queryParams.get('registration')} fixtureRows={localFixture ? data.registrations : undefined}
     canReadLedger={permissions?.role === 'super_admin' && scope.id === 'all'} canOpenMessages={canOpen('messaging')} canOpenPlayer={canOpen('player')} go={go} />;
   else if (page === 'payment') content = <PaymentException registration={activeRegistration} event={activeEvent} payments={data.payments} registrations={data.registrations} refunds={data.refunds} go={go} />;
-  else content = <OperationsHome events={data.events} registrations={data.registrations} go={go} userName={userName} canReadEvents={mayLoadEvents} />;
+  else content = <OperationsDashboard client={supabase} data={data} go={go} userName={userName} scope={displayedScope}
+    canReadEvents={mayLoadEvents} canOpen={canOpen} userId={userId}
+    platform={!localFixture && Boolean(userId) && permissions?.role === 'super_admin' && scope.id === 'all'}
+    revision={playerRefresh} fixture={localFixture} />;
 
   return <div className="ap-root">
     <a className="ap-skip" href="#admin-preview-content">Skip to content</a>
@@ -1639,13 +1594,13 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     <div className="ap-app">{reviewNotice}<Topbar onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
       onRefreshPermissions?.();
       refreshCoachCount();
-      if (REFRESH_WORKSPACE_PAGES.includes(page)) setPlayerRefresh(n => n + 1);
-      else data.reload();
+      if (page === 'home' || REFRESH_WORKSPACE_PAGES.includes(page)) setPlayerRefresh(n => n + 1);
+      if (!REFRESH_WORKSPACE_PAGES.includes(page)) data.reload();
     }} onNotifications={permissions?.role === 'super_admin' ? () => setShellDialog('notifications') : canOpen('help') ? () => go('help') : null}
       onCreate={canCreateEvents ? () => setShellDialog('create') : null} />
       <main id="admin-preview-content" className="ap-main" tabIndex="-1">
-        <ScreenReaderStatus>{RECORD_WORKSPACE_PAGES.includes(page) ? `${page === 'email' ? 'Email broadcast' : page} workspace` : data.loading ? 'Loading records' : `${data.events.length} events and ${data.registrations.length} registrations loaded`}</ScreenReaderStatus>
-        {!RECORD_WORKSPACE_PAGES.includes(page) && data.error && !focusEventId && <div className="ap-data-notice"><AlertCircle size={16} /><span><b>Live data unavailable.</b> Live data could not be loaded: {data.error}</span></div>}
+        <ScreenReaderStatus>{page === 'home' || RECORD_WORKSPACE_PAGES.includes(page) ? `${page === 'home' ? 'Dashboard' : page === 'email' ? 'Email broadcast' : page} workspace` : data.loading ? 'Loading records' : `${data.events.length} events and ${data.registrations.length} registrations loaded`}</ScreenReaderStatus>
+        {page !== 'home' && !RECORD_WORKSPACE_PAGES.includes(page) && data.error && !focusEventId && <div className="ap-data-notice"><AlertCircle size={16} /><span><b>Live data unavailable.</b> Live data could not be loaded: {data.error}</span></div>}
         <Motion.div key={`${activeWorkspace}-${page}-${focusEventId || 'all'}`} className="ap-screen"
           initial={reduceMotion ? false : { y: 8 }} animate={{ y: 0 }} transition={{ duration: .18 }}>
           <Suspense fallback={<section className="ap-section ap-live-loading" role="status"><LoaderCircle className="ap-spin" aria-hidden="true" /> Loading workspace…</section>}>
@@ -1657,6 +1612,6 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     {shellDialog === 'notifications' && permissions?.role === 'super_admin' && session?.user?.id && <ReviewNotifications
       key={session.user.id} adminAccountId={session.user.id} canOpen={canOpen} go={go} onClose={() => setShellDialog(null)} />}
     {shellDialog === 'create' && canCreateEvents && <CreateEventMenu onClose={() => setShellDialog(null)} onSelect={create => { setShellDialog(null); go('calendar', { create }); }} />}
-    <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} events={data.events} registrations={data.registrations} workspaces={workspaces} go={go} loadEventShortcuts={page === 'events' && !localFixture} />
+    <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} events={data.events} registrations={data.registrations} workspaces={workspaces} go={go} loadEventShortcuts={['home', 'events'].includes(page) && !localFixture} />
   </div>;
 }

@@ -12,7 +12,7 @@ export const reviewPages = [
 
 const moduleTabs = { home: 'dashboard', email: 'email-broadcast', push: 'email-broadcast' };
 const managed = row => row.member_role === 'owner' || row.member_role === 'admin';
-const scopedPages = ['events', 'registrations', 'calendar', 'reports', 'payouts', 'organisations', 'clubs', 'audit-log'];
+const scopedPages = ['home', 'events', 'registrations', 'calendar', 'reports', 'payouts', 'organisations', 'clubs', 'audit-log'];
 const routeAliases = { event: 'events', payment: 'registrations', player: 'players', integrations: 'settings' };
 const reviewPage = page => routeAliases[page] || page;
 
@@ -40,6 +40,7 @@ export function canOpenReviewPage(permissions, page) {
   const tenant = isReviewTenant(permissions);
 
   if (page === 'team-access') return false;
+  if (page === 'home') return organisationAdmin || clubAdmin || (!tenant && tabs.includes('dashboard'));
   if (page === 'payouts') return organisationAdmin;
   if (page === 'organisations') return Boolean(permissions.orgs?.length) || (!tenant && tabs.includes('organisations'));
   if (page === 'clubs') return clubAdmin || Boolean(permissions.clubDirectoryClubs?.length) || (!tenant && tabs.includes('clubs'));
