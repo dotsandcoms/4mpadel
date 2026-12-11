@@ -1,13 +1,30 @@
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
 const crypto = require('node:crypto').webcrypto;
-function load(file, requireFn = () => ({})) {
+function load(file, requireFn = () => ({}), env = {}) {
   const mod = { exports: {} };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { module: mod, exports: mod.exports, require: requireFn, URL, URLSearchParams, Date, Map, Set, crypto, TextEncoder, Uint8Array, AbortSignal });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { module: mod, exports: mod.exports, require: name => name === './public-event-source' ? load('src/lib/public-event-source.ts', undefined, env) : requireFn(name), process: { env }, URL, URLSearchParams, Date, Map, Set, crypto, TextEncoder, Uint8Array, AbortSignal });
   return mod.exports;
 }
 const model = load('supabase/functions/deliver-push/following-model.ts');
 const routing = load('src/lib/notification-routing.ts', () => ({ NOTIFICATION_PATHS: {} }));
 const feed = load('src/lib/following-feed.ts', () => routing);
+test('saved-only Following displays archived text without fetching RankedIn images', () => {
+  const archived = load('src/lib/following-feed.ts', () => routing, { EXPO_PUBLIC_RANKEDIN_EVENTS: 'false' });
+  const provider = 'https://rankedin-cdn.azurefd.net/portrait.jpg';
+  const local = 'https://4mpadel.co.za/player.jpg';
+  const page = { has_more: false, items: [{ id: '00000000-0000-4000-8000-000000000001', kind: 'profile', title: 'Saved player update',
+    path: '/players/7', occurred_at: '2026-12-10T08:00:00Z', photo_url: provider }], followed_players: [
+    { name: 'Fixture player', id: 7, source: 'local', photo_url: provider },
+    { name: 'Another player', id: 8, source: 'local', photo_url: local },
+  ] };
+  const safe = archived.parseFeedPage(page);
+  assert.equal(safe.items[0].title, 'Saved player update');
+  assert.equal(safe.items[0].photo, null);
+  assert.equal(safe.followedPlayers[0].photo, null);
+  assert.equal(safe.followedPlayers[1].photo, local);
+  assert.equal(feed.parseFeedPage(page).items[0].photo, provider);
+});
+
 const now = Date.parse('2026-10-07T12:00:00Z');
 const mainScope = { ranking_source: 'sapa_main_v1', org: 'SAPA', ranking_id: 15809, age_group_id: 82, ranking_type: 3, age_group: 'Men-Main', match_type: 'Men-Doubles', ranking_scope: 'sapa:15809:3:82' };
 
@@ -225,6 +242,79 @@ test('background collection releases failed leases and still saves another sourc
   assert.equal(result.processed, 1); assert.equal(result.failed, 1);
   assert.equal(calls.find(c => c.args?.p_key === 'pro_match:78').args.p_snapshot, null);
   assert.equal(calls.find(c => c.args?.p_key === 'pro_match:77').args.p_items[0].kind, 'result');
+});
+
+test('4M-only background activity refreshes native activity and keeps Pro results and retries', async () => {
+  const worker = load('supabase/functions/deliver-push/following-activity.ts', () => model);
+  const calls = [], requests = [];
+  const lease = '00000000-0000-4000-8000-000000000001';
+  const local = { source: 'local', target_id: '9', source_key: 'local:9', lease_id: lease };
+  const pro = { source: 'pro_match', target_id: '77', source_key: 'pro_match:77', lease_id: lease };
+  const failingPro = { ...pro, target_id: '78', source_key: 'pro_match:78' };
+  const mislabelled = { ...local, source: 'pro_match' };
+  const db = { rpc: async (name, args) => {
+    calls.push({ name, args });
+    return { data: name === 'claim_pro_following_sources' ? [local, pro, mislabelled, failingPro] : null, error: null };
+  } };
+  const result = await worker.refreshFollowingActivity(db, 'server-token', async url => {
+    requests.push(url);
+    if (url.endsWith('/78')) throw new Error('Unavailable');
+    return { ok: true, headers: new Headers(), json: async () => ({ data: { ...match, status: 'finished' } }) };
+  }, { includeRankedin: false });
+  assert.equal(result.processed, 1);
+  assert.equal(result.failed, 3);
+  assert.deepEqual(calls.map(call => call.name), [
+    'refresh_following_activity', 'claim_pro_following_sources', 'finish_following_source', 'finish_following_source',
+  ]);
+  assert.equal(calls[1].args.p_limit, 6);
+  assert.ok(requests.length > 0 && requests.every(url => new URL(url).hostname === 'padelapi.org'));
+  assert.equal(calls.find(call => call.args?.p_key === pro.source_key).args.p_items[0].kind, 'result');
+  assert.equal(calls.find(call => call.args?.p_key === failingPro.source_key).args.p_snapshot, null);
+  assert.ok(calls.every(call => call.args?.p_key !== local.source_key));
+});
+
+test('4M-only activity fails closed if the filtered claim is unavailable or malformed', async () => {
+  const worker = load('supabase/functions/deliver-push/following-activity.ts', () => model);
+  for (const claim of [{ data: null, error: { code: 'PGRST202' } }, { data: {}, error: null }]) {
+    const calls = [];
+    const db = { rpc: async name => {
+      calls.push(name);
+      return name === 'claim_pro_following_sources' ? claim : { data: null, error: null };
+    } };
+    let networkRequests = 0;
+    await assert.rejects(worker.refreshFollowingActivity(db, 'server-token', async () => { networkRequests++; }, { includeRankedin: false }));
+    assert.equal(networkRequests, 0);
+    assert.deepEqual(calls, ['refresh_following_activity', 'claim_pro_following_sources']);
+  }
+});
+
+test('default activity still uses the legacy claim and its local result fallback', async () => {
+  const worker = load('supabase/functions/deliver-push/following-activity.ts', () => model);
+  const calls = [], requests = [];
+  const cached = { ...row, Info: { ...row.Info, Date: new Date(Date.now() - 60000).toISOString(),
+    Challenger: { ...row.Info.Challenger, Name: 'Synthetic Local' },
+  } };
+  const db = { rpc: async (name, args) => {
+    calls.push({ name, args });
+    return { data: name === 'claim_following_sources' ? [
+      { source: 'local', target_id: '9', source_key: 'local:9', lease_id: 'old-lease', rankedin_id: 'R000000009', name: 'Synthetic Local' },
+    ] : null, error: null };
+  }, from(table) {
+    assert.equal(table, 'player_matches');
+    return { select() { return this; }, eq() { return this; }, maybeSingle: async () => ({ data: { past_matches: [cached] }, error: null }) };
+  } };
+  const result = await worker.refreshFollowingActivity(db, undefined, async url => {
+    requests.push(url);
+    throw new Error('Legacy provider unavailable');
+  });
+  assert.equal(result.processed, 1);
+  assert.equal(result.failed, 0);
+  assert.equal(requests.length, 1);
+  assert.equal(new URL(requests[0]).hostname, 'api.rankedin.com');
+  assert.deepEqual(calls.map(call => call.name), [
+    'refresh_following_activity', 'claim_following_sources', 'finish_following_source',
+  ]);
+  assert.equal(calls[2].args.p_items[0].kind, 'result');
 });
 
 test('published tournament results keep the authoritative individual score and exclude other matches', () => {

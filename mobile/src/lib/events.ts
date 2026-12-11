@@ -2,6 +2,7 @@ import { trackEvent } from './analytics';
 import { supabase } from './supabase';
 import { featuredBackgroundSource, type CalendarEvent } from './home';
 import { loadEventDrawStatus } from './event-draws';
+import { publicEventAsset } from './public-event-source';
 
 export type EventDetail = CalendarEvent & {
   rankedin_id?: string | null;
@@ -80,9 +81,11 @@ export type Division = {
   is_active?: boolean;
   seeding_ranking_source?: string | null;
 };
-export type EntryBalance = { registrationId: string; known: boolean; paid: number | null; price: number; due: number | null };
+export type { EntryBalanceResult as EntryBalance } from './entry-balance-contract';
+import type { EntryBalanceResult as EntryBalance } from './entry-balance-contract';
 export type EventRegistration = {
   balance?: EntryBalance;
+  balanceCheckFailed?: boolean;
   registered_by?: string | null;
   tshirt_size?: string | null;
   tshirt_logo_url?: string; tshirt_sponsor_name?: string;
@@ -209,7 +212,7 @@ export async function fetchDrawStatus(event: EventDetail, preferNative = false) 
 
 /** Same precedence as website imageUtils.getEventImage. */
 export function eventImage(event: EventDetail) {
-  const uri = event.image || event.custom_image_url || event.poster_image_url || event.image_url;
+  const uri = publicEventAsset(event.image, event.custom_image_url, event.poster_image_url, event.image_url);
   return uri ? { uri } : featuredBackgroundSource(event);
 }
 
@@ -221,7 +224,7 @@ export async function fetchEventPlayerRankings(): Promise<import('./event-teams'
       .select('id, name, image_url, nationality, rankedin_id, rankings, points, rank_label, preferred_ranking, active_ranking_label, category, gender')
       .order('id').range(offset, offset + 999);
     if (error) throw error;
-    players.push(...data);
+    players.push(...data.map(profile => ({ ...profile, image_url: publicEventAsset(profile.image_url) })));
     if (data.length < 1000) return players;
   }
 }

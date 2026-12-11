@@ -32,14 +32,33 @@ export async function sharedDrawCache(client, url, fetchImpl = fetch, now = Date
   }
 }
 
+async function archivedDraw(client, eventId, providerId, selection) {
+  const section = selection ? 'draw' : 'classes';
+  const { data, error } = await client.rpc('get_rankedin_event_publication', {
+    p_event: eventId, p_rankedin_id: providerId, p_section: section, ...selection,
+  });
+  if (error) throw error;
+  if (data?.source !== 'archive' || data.section !== section || String(data.eventId) !== String(eventId)
+    || data.providerId !== providerId || !Array.isArray(data.payload) || typeof data.updatedAt !== 'string'
+    || !Number.isFinite(Date.parse(data.updatedAt))) return null;
+  return { payload: data.payload, updatedAt: data.updatedAt, stale: false };
+}
+
 /** Only known, visible events and published class/stage combinations may reach the provider. */
-export async function handleDraws(request, { client, authenticate, fetchImpl = fetch }) {
+export async function handleDraws(request, { client, authenticate, fetchImpl = fetch, includeRankedin = true }) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   if (request.method !== 'POST') return reply(405, { error: 'Method not allowed' });
   if (!await authenticate(request)) return reply(401, { error: 'Please sign in to view tournament draws.' });
   let body;
   try { body = await request.json(); } catch { return reply(400, { error: 'Invalid draw request' }); }
-  if (!Number.isSafeInteger(body.eventId) || body.eventId <= 0) return reply(400, { error: 'Invalid event' });
+  if (!Number.isSafeInteger(body?.eventId) || body.eventId <= 0) return reply(400, { error: 'Invalid event' });
+  let selection;
+  if (body.classId != null) {
+    if (!/^[1-9]\d*$/.test(String(body.classId)) || ![body.stage, body.strength].every(value => Number.isInteger(value) && value >= 0 && value <= 2147483647)) {
+      return reply(400, { error: 'Invalid division' });
+    }
+    selection = { p_class_id: String(body.classId), p_stage: body.stage, p_strength: body.strength };
+  }
   try {
     const event = await client.from('calendar').select('rankedin_id,rankedin_url,is_visible,sanction_status').eq('id', body.eventId).maybeSingle();
     if (event.error) throw new Error('Event unavailable');
@@ -48,9 +67,12 @@ export async function handleDraws(request, { client, authenticate, fetchImpl = f
     const id = /^[1-9]\d*$/.test(String(e.rankedin_id || '').trim()) ? String(e.rankedin_id).trim()
       : e.rankedin_url?.match(/^https?:\/\/(?:www\.)?rankedin\.com\/(?:[a-z-]+\/)?tournament\/([1-9]\d*)(?:[/?#]|$)/i)?.[1];
     if (!id) return reply(404, { error: 'No published draw for this event' });
+    if (!includeRankedin) {
+      const saved = await archivedDraw(client, body.eventId, id, selection);
+      return saved ? reply(200, saved) : reply(404, { error: 'No saved draw is available for this event or division.' });
+    }
     const classes = await sharedDrawCache(client, classesUrl(id), fetchImpl);
-    if (body.classId == null) return reply(200, classes);
-    if (!/^[1-9]\d*$/.test(String(body.classId)) || !Number.isSafeInteger(body.stage) || body.stage < 0 || !Number.isSafeInteger(body.strength) || body.strength < 0) return reply(400, { error: 'Invalid division' });
+    if (!selection) return reply(200, classes);
     const division = classes.payload.find(c => String(c.Id) === String(body.classId) && (c.IsPublished || c.ShowDraws));
     if (!division?.TournamentDraws?.some(d => Number(d.Stage || 0) === body.stage && Number(d.Strength || 0) === body.strength)) return reply(404, { error: 'This division draw has not been published.' });
     return reply(200, await sharedDrawCache(client, drawUrl(body.classId, body.stage, body.strength), fetchImpl));

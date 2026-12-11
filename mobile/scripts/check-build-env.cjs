@@ -2,7 +2,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
+const { stagingDevicePushBuild } = require('../staging-device-push-config.cjs');
+let staging;
 try {
+  staging = stagingDevicePushBuild(process.env);
+} catch (error) {
+  console.error(error.message);
+  process.exit(1);
+}
+if (!staging) try {
   const app = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo;
   const android = JSON.parse(fs.readFileSync(path.resolve(root, app.android.googleServicesFile), 'utf8'));
   const ios = fs.readFileSync(path.resolve(root, app.ios.googleServicesFile), 'utf8');
@@ -17,7 +25,7 @@ try {
   process.exit(1);
 }
 const required = ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY'];
-if (process.env.EAS_BUILD_PLATFORM === 'android') required.push('EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY');
+if (!staging && process.env.EAS_BUILD_PLATFORM === 'android') required.push('EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY');
 const missing = required.filter(name => !process.env[name]?.trim());
 if (process.env.EAS_BUILD_PLATFORM === 'ios' && !/^\d+(?:\.\d+){0,2}$/.test(process.env.EAS_BUILD_IOS_BUILD_NUMBER?.trim() || '')) {
   console.error('EAS_BUILD_IOS_BUILD_NUMBER is required to keep the iPhone app, widgets and watch targets on the same release build.');

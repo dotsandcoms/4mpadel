@@ -25,7 +25,7 @@ import {
     formatPercent,
     licenseQuote,
 } from '../utils/commerce';
-import { getEventImage } from '../utils/imageUtils';
+import { getPublicEventImage } from '../utils/publicEventImage.js';
 
 import { isPaystackConfigured, isPaystackTestMode } from '../utils/paystackConfig';
 import { buildPaystackCheckoutConfig, isInAppBrowser } from '../utils/paystackCheckout';
@@ -435,7 +435,9 @@ const confirmManualPayment = async (paidRef, attempts = 10) => {
     return null;
 };
 
-const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null, fourMPlayers = {}, onStatusChange, onParticipantsChange, registrationActionsRef, highlightClassName = '', accessGrantId = null, onAccessRequired = null }) => {
+const allowRegularEntryFee = () => true;
+
+const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null, fourMPlayers = {}, onStatusChange, onParticipantsChange, registrationActionsRef, highlightClassName = '', accessGrantId = null, onAccessRequired = null, canPayRegularEntryFee = allowRegularEntryFee }) => {
     const navigate = useNavigate();
     const { promptMembersOnly } = useMembersOnly();
     const { config: commerce, loading: commerceLoading } = useCommerceConfig(Number(String(event.start_date || '').slice(0, 4)) || 2026);
@@ -485,7 +487,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
 
     const [licenseInfo, setLicenseInfo] = useState({ active: false, label: 'No active license' });
 
-    const [hasRankedinAccount, setHasRankedinAccount] = useState(null);
     const [selfPlaytomicLevel, setSelfPlaytomicLevel] = useState('');
 
     const [agreeRules, setAgreeRules] = useState(false);
@@ -722,7 +723,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         }
         const { data, error } = await supabase
             .from('players')
-            .select('id, name, contact_number, email, license_type, paid_registration, image_url, points, level, approved, rankedin_id, temporary_licenses(event_id, event_date)')
+            .select('id, name, contact_number, email, license_type, paid_registration, image_url, points, level, approved, temporary_licenses(event_id, event_date)')
             .ilike('email', userEmail)
             .maybeSingle();
         if (error) {
@@ -753,12 +754,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     useEffect(() => {
         loadRegisteredWeekIds();
     }, [loadRegisteredWeekIds]);
-
-    useEffect(() => {
-        if (profile?.rankedin_id) {
-            setHasRankedinAccount((prev) => (prev === null ? true : prev));
-        }
-    }, [profile?.rankedin_id]);
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
@@ -810,7 +805,8 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     );
 
     const hasPendingPayment = pendingPaymentRegs.length > 0;
-    const canPayPending = pendingPaymentRegs.some((reg) => !isRegistrationPaymentClosed(divisions.find((d) => d.id === reg.division_id), event));
+    const canPayPending = pendingPaymentRegs.some((reg) => canPayRegularEntryFee(reg.id)
+        && !isRegistrationPaymentClosed(divisions.find((d) => d.id === reg.division_id), event));
     const paymentsClosed = pendingPaymentRegs.some((reg) => isRegistrationPaymentClosed(divisions.find((d) => d.id === reg.division_id), event));
     const hasRegistrations = confirmedRegs.length > 0;
     const allRegistrationsPaid = hasRegistrations && confirmedRegs.every((reg) => {
@@ -820,7 +816,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     });
     const hasAnyRegistration = myRegs.length > 0;
 
-    const refreshPartnerPaymentEntries = useCallback(async () => {
+    const refreshPaymentEntries = useCallback(async () => {
         await Promise.all([loadMyRegs(), loadDivisionRegs()]);
         onParticipantsChange?.();
     }, [loadMyRegs, loadDivisionRegs, onParticipantsChange]);
@@ -831,9 +827,9 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             throw new Error('Partner payment is awaiting confirmation. Check the entry status before trying again.');
         }
         if (!isPaystackTestMode) trackWebPaymentConfirmed(reference, amount);
-        await refreshPartnerPaymentEntries();
+        await refreshPaymentEntries();
         toast.success(`${partnerName || 'Your partner'}’s entry has been paid.`);
-    }, [refreshPartnerPaymentEntries]);
+    }, [refreshPaymentEntries]);
 
     const registrationEntries = useMemo(
         () => myRegs.map((reg) => {
@@ -914,7 +910,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         if (processing || commerceLoading || partnerPaymentInProgress.current
             || !agreeRules || !agreeComplete || (requiresSapaAgreement && !agreeSapa)) return;
         const entry = partnerPaymentEntry;
-        if (!entry?.partnerRegistrationId) {
+        if (!entry?.partnerRegistrationId || !canPayRegularEntryFee(entry.id) || !canPayRegularEntryFee(entry.partnerRegistrationId)) {
             toast.error('This partner entry is no longer available for payment.');
             return;
         }
@@ -1011,7 +1007,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         } catch (error) {
             await finish(async () => {
                 await cancel();
-                await refreshPartnerPaymentEntries();
+                await refreshPaymentEntries();
                 throw error;
             });
         }
@@ -1065,7 +1061,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
 
     const restoreSelectedFromPending = useCallback(async () => {
         const pendingSelf = myRegs.filter((reg) => {
-            if (reg.payment_status === 'paid') return false;
+            if (reg.payment_status === 'paid' || !canPayRegularEntryFee(reg.id)) return false;
             const div = divisions.find((d) => d.id === reg.division_id);
             return div && resolveDivisionEntryFee(div, event) > 0 && !isRegistrationPaymentClosed(div, event);
         });
@@ -1080,7 +1076,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             .neq('email', userEmail);
 
         const pendingPartner = (partnerRows || []).filter((reg) => {
-            if (reg.payment_status === 'paid') return false;
+            if (reg.payment_status === 'paid' || !canPayRegularEntryFee(reg.id)) return false;
             const div = divisions.find((d) => d.id === reg.division_id);
             return div && resolveDivisionEntryFee(div, event) > 0 && !isRegistrationPaymentClosed(div, event);
         });
@@ -1112,10 +1108,20 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         }
         setSelected(next);
         return true;
-    }, [myRegs, divisions, event, userEmail]);
+    }, [myRegs, divisions, event, userEmail, canPayRegularEntryFee]);
 
     const openPayWizard = useCallback(async () => {
         if (!userEmail) { promptMembersOnly(); return; }
+        if (!canPayPending && hasPendingPayment) {
+            const balanceReview = document.getElementById('reviewed-division-balance');
+            if (balanceReview) {
+                balanceReview.focus();
+                balanceReview.scrollIntoView({ block: 'nearest' });
+            } else {
+                toast.info(paymentsClosed ? 'Payments have closed. Contact the organiser.' : 'Check your entry balance before paying.');
+            }
+            return;
+        }
         const restored = await restoreSelectedFromPending();
         if (!restored) { toast.error(paymentsClosed ? 'Payments have closed. Contact the organiser.' : 'No outstanding payment found'); return; }
         setWizardMode('payOnly');
@@ -1129,7 +1135,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         await loadProfile();
         setWizardStep(4);
         setShowWizard(true);
-    }, [userEmail, restoreSelectedFromPending, loadProfile, promptMembersOnly, paymentsClosed]);
+    }, [userEmail, restoreSelectedFromPending, loadProfile, promptMembersOnly, paymentsClosed, canPayPending, hasPendingPayment]);
 
     const openAddPartnerWizard = useCallback(async (reg) => {
         if (!userEmail) { promptMembersOnly(); return; }
@@ -1195,6 +1201,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         });
         if (registrationActionsRef) {
             registrationActionsRef.current = {
+                refreshPaymentEntries,
                 openPayFlow: openPayWizard,
                 openAddPartner: (regId) => {
                     const reg = myRegs.find((r) => r.id === regId);
@@ -1284,6 +1291,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         registeredWeekIds,
         onStatusChange,
         registrationActionsRef,
+        refreshPaymentEntries,
         openPayWizard,
         openAddPartnerWizard,
         myRegs,
@@ -1327,7 +1335,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     };
 
     const openPartnerPayment = (registrationId) => {
-        if (processing || commerceLoading) return;
+        if (processing || commerceLoading || !canPayRegularEntryFee(registrationId)) return;
         resetWizardState();
         setPartnerPaymentEntryId(registrationId);
         setWizardMode('payOnly');
@@ -1363,7 +1371,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         paymentRetryRef.current = false;
         setConfirmedPaidTotal(null);
         setWizardStep(1);
-        setHasRankedinAccount(isWeeklyEvent ? false : null);
         setSelfPlaytomicLevel('');
         setAgreeRules(false);
         setAgreeComplete(false);
@@ -2964,6 +2971,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             .update({ status: 'abandoned' })
             .eq('event_id', event.id)
             .eq('status', 'processing')
+            .or('metadata->>host_move_balance.is.null,metadata->>host_move_balance.neq.true')
             .lt('created_at', cutoff);
     }, [event.id]);
 
@@ -3145,6 +3153,10 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
 
     const handleRegister = async () => {
         if (!userEmail) { toast.error('Please log in to register'); return; }
+        if (wizardMode === 'payOnly' && myRegs.some(reg => selected[reg.division_id] && !canPayRegularEntryFee(reg.id))) {
+            toast.error('Review your current entry balance before paying.');
+            return;
+        }
         if (selectedDivisions.some((division) => isRegistrationPaymentClosed(division, event))) {
             toast.error('Payments have closed. Contact the organiser.');
             return;
@@ -3612,10 +3624,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         }
         if (wizardStep === 1) {
             if (!userEmail) { toast.error('Please log in to continue'); return; }
-            if (!isWeeklyEvent && hasRankedinAccount === null) {
-                toast.error('Please confirm whether you have a Rankedin account');
-                return;
-            }
             setWizardStep(2);
             return;
         }
@@ -3758,7 +3766,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         setWizardStep((s) => Math.max(1, s - 1));
     };
 
-    const eventPoster = getEventImage(event);
+    const eventPoster = getPublicEventImage(event);
 
     const EventSummaryCard = ({ compact = false, variant = 'default' }) => {
         const accentClass = theme?.accentBg || 'bg-[#CCFF00]/10 border-[#CCFF00]/20';
@@ -4019,51 +4027,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                         </div>
                                     </CardBody>
                                 </Card>
-
-                                {!isWeeklyEvent && (
-                                <Card>
-                                    <CardHeader title="Rankedin Account" soft />
-                                    <CardBody className="space-y-3">
-                                        <p className="text-xs text-slate-600 font-normal">Do you have a Rankedin account?</p>
-                                        <div className="flex rounded-full border border-gray-200 overflow-hidden p-0.5 bg-white">
-                                            {[
-                                                [true, 'Yes'],
-                                                [false, 'No'],
-                                            ].map(([val, label]) => {
-                                                const isSelected = hasRankedinAccount === val;
-                                                return (
-                                                    <button
-                                                        key={String(val)}
-                                                        type="button"
-                                                        onClick={() => setHasRankedinAccount(val)}
-                                                        className={`flex-1 px-4 py-2 rounded-full text-xs font-semibold transition-colors ${isSelected ? '' : 'bg-white text-slate-600'}`}
-                                                        style={isSelected ? { backgroundColor: accent, color: btnTextColor } : undefined}
-                                                    >
-                                                        {label}
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-
-                                        {hasRankedinAccount === false && (
-                                            <div className="flex items-start gap-2.5 text-blue-800 bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs font-normal leading-snug">
-                                                <Info size={16} className="shrink-0 mt-0.5 text-blue-600" />
-                                                <p>If you do not have a Rankedin account, please create one if you want ranking points.</p>
-                                            </div>
-                                        )}
-
-                                        {hasRankedinAccount === true && displayProfile?.rankedin_id && (
-                                            <div className="flex items-start gap-2.5 text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs font-normal leading-snug">
-                                                <Check size={16} className="shrink-0 mt-0.5 text-emerald-600" />
-                                                <p>
-                                                    Rankedin ID linked to your 4M profile:{' '}
-                                                    <span className="font-mono font-medium">{displayProfile.rankedin_id}</span>
-                                                </p>
-                                            </div>
-                                        )}
-                                    </CardBody>
-                                </Card>
-                                )}
                             </>
                         )}
                     </WizardStepWrap>
@@ -5619,8 +5582,9 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                             showActions={!!reg}
                                             hideDivision={isWeeklyEvent}
                                             onAddPartner={() => openAddPartnerWizard(reg)}
-                                            onPay={needsPay && !hasPendingPayment ? openPayWizard : undefined}
-                                            onPayForPartner={entry.partnerEntryFee === null ? undefined : () => openPartnerPayment(entry.id)}
+                                            onPay={needsPay && canPayRegularEntryFee(entry.id) && !hasPendingPayment ? openPayWizard : undefined}
+                                            onPayForPartner={entry.partnerEntryFee === null || !canPayRegularEntryFee(entry.id)
+                                                || !canPayRegularEntryFee(entry.partnerRegistrationId) ? undefined : () => openPartnerPayment(entry.id)}
                                             partnerPaymentDisabled={processing || commerceLoading}
                                             onWithdraw={reg && entry.canWithdraw ? () => { setWithdrawAll(false); setSwitchMode(false); setSwitchTargetDivId(''); setWithdrawTarget(reg); } : undefined}
                                             onSwitch={reg && entry.canWithdraw && !isWeeklyEvent ? () => { setWithdrawAll(false); setSwitchMode(true); setSwitchWholeTeam(false); setSwitchTargetDivId(''); setWithdrawTarget(reg); } : undefined}
@@ -5784,7 +5748,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                         <PrimaryBtn
                                             onClick={wizardStep === 4 || wizardStep === 5 ? handleWizardPrimaryAction : (wizardMode === 'addPartner' && wizardStep === 2 ? goNext : goNext)}
                                             disabled={processing || checkoutPreparing
-                                                || (wizardStep === 1 && (!userEmail || (!isWeeklyEvent && hasRankedinAccount === null)))
+                                                || (wizardStep === 1 && !userEmail)
                                                 || (wizardStep === 4 && (!agreeRules || !agreeComplete || (requiresSapaAgreement && !agreeSapa)
                                                     || (isPartnerPayment && (commerceLoading || !partnerPaymentEntry?.partnerRegistrationId))))}
                                         >

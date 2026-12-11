@@ -10,10 +10,13 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/event-rules.ts', 
 const paymentModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/payment-presentation.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { module: paymentModule, exports: paymentModule.exports });
 const entryAnalytics = require('../src/lib/entry-analytics.js');
+const balanceContract = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/entry-balance-contract.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: balanceContract });
 function screen(partner = true, open = true, higher = false, balance = undefined, registrations = undefined, refundResult = {}) {
   let cursor = 0;
   const state = [], routes = [], calls = [], manageCalls = [], analytics = [];
   const modules = {
+    '@/lib/entry-balance-contract': balanceContract,
     react: { useEffect() {}, useState: value => { const i = cursor++; if (!(i in state)) state[i] = value; return [state[i], next => state[i] = next]; } },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' },
     'react-native': Object.fromEntries(['ActivityIndicator', 'Modal', 'Pressable', 'ScrollView', 'View'].map(x => [x, x])),
@@ -133,4 +136,25 @@ test('price increase displays outstanding amount and routes balance payment nati
   app.find(n=>n.props?.label==='Pay balance · R 0.5').props.onPress();
   assert.equal(app.routes[0].pathname,'/events/pay-balance');
   assert.equal(app.routes[0].params.registrationId,'r1');
+});
+
+test('pending moved entries offer only the verified difference or request a review', () => {
+  const entry = { id: 'r1', division_id: 'd1', division: 'Open', full_name: 'Player', email: 'player@example.com',
+    payment_status: 'pending', balance: { reviewedDivisionMove: true, canPayBalance: true, known: true, paid: 100, price: 250, due: 150 } };
+  const reviewed = screen(true, false, false, undefined, [entry]);
+  assert.equal(reviewed.find(n => n.props?.accessibilityLabel === 'Pay existing entries'), undefined);
+  reviewed.find(n => n.props?.label === 'Pay balance · R 150').props.onPress();
+  assert.equal(reviewed.routes[0].pathname, '/events/pay-balance');
+  assert.equal(reviewed.routes[0].params.registrationId, 'r1');
+  const held = screen(true, false, false, undefined, [{ ...entry, balance: { ...entry.balance, canPayBalance: false, known: false, paid: null, due: null } }]);
+  assert.equal(held.find(n => n.props?.label === 'Pay balance · R 150'), undefined);
+  assert.equal(held.find(n => n.props?.accessibilityLabel === 'Pay existing entries'), undefined);
+  assert.ok(held.find(n => n.props?.children === 'Contact the organiser to check the balance for this division move.'));
+  const reference = `MBAL-${'a'.repeat(48)}`;
+  const saved = screen(true, false, false, undefined, [{ ...entry, balance: { ...entry.balance, canPayBalance: false, paymentReference: reference } }]);
+  saved.find(n => n.props?.label === 'Check payment status').props.onPress();
+  assert.equal(saved.routes[0].pathname, '/events/pay-balance');
+  assert.equal(saved.routes[0].params.registrationId, 'r1');
+  assert.equal(saved.routes[0].params.reference, reference);
+  assert.equal(saved.find(n => n.props?.label === 'Pay balance · R 150'), undefined);
 });

@@ -41,6 +41,19 @@ test('retirement needs a winner but accepts no detailed scores', () => {
     assert.throws(() => prepareMatchResult({ kind: 'retirement' }), /winning team/);
     assert.deepEqual(prepareMatchResult({ kind: 'walkover', winner: 1 }).sets, []);
 });
+test('retirement rejects a decided match regardless of which winner is selected', () => {
+    for (const winner of [1, 2]) {
+        assert.throws(() => prepareMatchResult({ kind: 'retirement', winner, sets: [set(6, 7), set(5, 7)] }), /Choose Played/);
+        assert.throws(() => prepareMatchResult({ kind: 'retirement', winner, detailed: false, totals: [2, 1] }), /Choose Played/);
+    }
+    assert.throws(() => prepareMatchResult({ kind: 'retirement', winner: 2, setsToWin: 1, sets: [set(6, 3)] }), /Choose Played/);
+    assert.throws(() => prepareMatchResult({ kind: 'retirement', winner: 2, matchTiebreak: true, sets: [set(4, 6), set(6, 4), set(10, 8)] }), /Choose Played/);
+
+    const unfinished = prepareMatchResult({ kind: 'retirement', winner: 1, sets: [set(4, 6), set(2, 5)] });
+    assert.deepEqual(unfinished.summary, [0, 1]);
+    assert.equal(unfinished.winner, 1);
+    assert.deepEqual(unfinished.sets[1].games, [2, 5]);
+});
 test('set display includes summary-only and retirement scores', () => {
     assert.equal(matchScoreText({ id: 'm', result_summary: [1, 2] }), '1–2 sets');
     assert.equal(matchScoreText({ id: 'm', result_type: 'retirement' }), 'Retirement');

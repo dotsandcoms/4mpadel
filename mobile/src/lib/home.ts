@@ -2,17 +2,21 @@ import { eventPromotionCutoff, eventPromotionFilter, isEventPromotionCurrent } f
 import { withSapaMainRanking } from './sapa-main-ranking';
 import { fetchHomeRankingChange } from '@/lib/rankings';
 import { joinedOne } from './query-result';
-import { fetchPlayerMatches, type PlayerMatch } from '@/lib/matches';
+import { fetchPlayerMatches, fetchPublicPlayerMatchLists, type PlayerMatch } from '@/lib/matches';
+import { publicEventAsset, rankedInPublicEventsEnabled } from './public-event-source';
 import { supabase } from '@/lib/supabase';
 import { siteUrl } from '@/lib/site';
 import { fetchEntryBalances } from '@/lib/entry-balances';
+import { canPayReviewedDivisionBalance } from './entry-balance-contract';
 import type { EntryBalance } from '@/lib/events';
 import { formatMoney } from '@/lib/event-rules';
-import { resultHighlights, resultPortraits, type ResultHighlight } from './home-results';
+import { resultPortraits, type ResultHighlight } from './home-results';
+import { eligibleHomeResult, readHomeCompetitionResults, type HomeResultSource } from './home-competition-results';
 
 const CALENDAR_FIELDS =
   'id, event_name, start_date, end_date, city, venue, sapa_status, slug, registered_players, featured_event, is_spotlight, is_manual, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
 
+const RECENT_RESULT_FIELDS = `${CALENDAR_FIELDS}, rankedin_id, is_visible, is_league, event_status, cancelled_at, registration_access, sanction_status`;
 const SPOTLIGHT_FIELDS = `${CALENDAR_FIELDS},tournament_tag,tournament_divisions(age_category,is_active)` as const;
 
 const RANKEDIN_PROFILE =
@@ -36,6 +40,13 @@ export type CalendarEvent = {
   registration_opens_at: string | null;
   registration_closes_at: string | null;
   rankedin_url: string | null;
+  rankedin_id?: string | null;
+  is_visible?: boolean | null;
+  is_league?: boolean | null;
+  event_status?: string | null;
+  cancelled_at?: string | null;
+  registration_access?: string | null;
+  sanction_status?: string | null;
   organiser_name: string | null;
   organiser_badge_text: string | null;
   tournament_tag?: string | null;
@@ -50,9 +61,11 @@ export type CalendarEvent = {
   hasOutstandingPayment?: boolean;
   registrationKnown?: boolean;
   hasEntryBalance?: boolean;
+  hasEntryBalanceReview?: boolean;
   winnerName?: string | null;
   resultHighlight?: ResultHighlight | null;
   resultDivisions?: ResultHighlight[];
+  resultSource?: HomeResultSource;
   custom_image_url?: string | null;
   poster_image_url?: string | null;
   image_url?: string | null;
@@ -65,6 +78,7 @@ export type ScheduleEntryCta = {
 
 export type HomePlayer = {
   id: number;
+  player_id_text?: string;
   name: string | null;
   rank_label: string | null;
   points: number | null;
@@ -94,6 +108,7 @@ export type PendingAction = {
   path: string;
   eventId?: number;
   balanceDue?: number;
+  needsBalanceReview?: boolean;
 };
 
 export type HomeBundle = {
@@ -146,14 +161,18 @@ export async function fetchHomeBundle(email?: string | null, options?: HomeBundl
 
   const pending = [...payments, ...profileGaps(player)];
   const balanceEvents = new Set(payments.filter(p => p.balanceDue && p.balanceDue > 0).map(p => p.eventId));
-  const withBalance = (event: CalendarEvent): CalendarEvent => balanceEvents.has(event.id)
-    ? { ...event, isPaid: false, hasOutstandingPayment: true, hasEntryBalance: true } : event;
+  const reviewEvents = new Set(payments.filter(p => p.needsBalanceReview).map(p => p.eventId));
+  const withBalance = (event: CalendarEvent): CalendarEvent => {
+    if (balanceEvents.has(event.id)) return { ...event, isPaid: false, hasOutstandingPayment: true, hasEntryBalance: true };
+    if (reviewEvents.has(event.id)) return { ...event, isPaid: false, hasOutstandingPayment: true, hasEntryBalanceReview: true };
+    return event;
+  };
 
   let winLoss: string | null = null;
   let rankingChange: number | null = null;
   let upcomingMatches: PlayerMatch[] = [];
   let pastMatches: PlayerMatch[] = [];
-  if (player?.rankedin_id && !options?.deferPlayerExtras) {
+  if (player && (rankedInPublicEventsEnabled === false || player.rankedin_id) && !options?.deferPlayerExtras) {
     const extras = await fetchHomePlayerExtras({ ...player, winLoss: null });
     winLoss = extras.winLoss;
     rankingChange = extras.rankingChange;
@@ -179,6 +198,13 @@ export async function fetchHomeBundle(email?: string | null, options?: HomeBundl
 }
 
 export async function fetchHomePlayerExtras(player: HomePlayer) {
+  if (rankedInPublicEventsEnabled === false) {
+    const playerId = player.player_id_text ?? (Number.isSafeInteger(player.id) ? String(player.id) : '');
+    const [matches, rankingChange] = await Promise.all([
+      fetchPublicPlayerMatchLists(playerId, player.rankedin_id), fetchHomeRankingChange(player),
+    ]);
+    return { winLoss: null, rankingChange, upcomingMatches: matches.upcoming, pastMatches: matches.past };
+  }
   if (!player.rankedin_id) return {
     winLoss: null, rankingChange: null,
     upcomingMatches: [] as PlayerMatch[], pastMatches: [] as PlayerMatch[],
@@ -299,6 +325,7 @@ export function featuredBackgroundSource(
 /** Same rules as website `resolveScheduleEntryCta`. */
 export function resolveScheduleEntryCta(event: CalendarEvent): ScheduleEntryCta {
   if (event.hasEntryBalance) return { label: 'Pay balance', action: 'manage' };
+  if (event.hasEntryBalanceReview) return { label: 'Check entry balance', action: 'manage' };
   if (event.fromSchedule && !event.isRegistered) return { label: 'Register', action: 'register' };
   const hasFee =
     Number(event.entry_fee) > 0
@@ -412,13 +439,14 @@ export async function fetchPlayer(email: string, strict = false): Promise<Omit<H
     const { data, error } = await supabase
       .from('players')
       .select(
-        'id, name, rank_label, points, region, racket_brand, rankedin_id, category, gender, rankings, image_url, license_type, paid_registration, contact_number, nationality, home_club, club_id, bio, court_side, playing_hand'
+        'id, player_id_text:id::text, name, rank_label, points, region, racket_brand, rankedin_id, category, gender, rankings, image_url, license_type, paid_registration, contact_number, nationality, home_club, club_id, bio, court_side, playing_hand'
       )
       .ilike('email', email.trim().replace(/[\\%_]/g, '\\$&'))
       .maybeSingle();
     if (error && strict) throw error;
     if (error || !data) return null;
-    return withSapaMainRanking(data) as Omit<HomePlayer, 'winLoss'>;
+    const player = rankedInPublicEventsEnabled === false ? { ...data, image_url: publicEventAsset(data.image_url) } : data;
+    return withSapaMainRanking(player) as Omit<HomePlayer, 'winLoss'>;
   } catch (error) {
     if (strict) throw error;
     return null;
@@ -521,7 +549,7 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
     const responses = await Promise.all([
       supabase
         .from('calendar')
-        .select(CALENDAR_FIELDS)
+        .select(RECENT_RESULT_FIELDS)
         .or('featured_result.eq.true,show_in_recent_results.eq.true')
         .or('sanction_status.eq.approved,sanction_status.is.null')
         .neq('is_visible', false)
@@ -529,7 +557,7 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
         .limit(10),
       supabase
         .from('calendar')
-        .select(CALENDAR_FIELDS)
+        .select(RECENT_RESULT_FIELDS)
         .in('sapa_status', ['Gold', 'Super Gold', 'S Gold', 'Major'])
         .or('sanction_status.eq.approved,sanction_status.is.null')
         .neq('is_visible', false)
@@ -554,12 +582,13 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
       });
 
     const merged = [...byId.values()]
+      .filter(eligibleHomeResult)
       .sort((a, b) => (b.start_date || '').localeCompare(a.start_date || ''))
       .slice(0, 10);
 
     if (!merged.length) return [];
 
-    return await withPublishedResults(merged);
+    return await withPublishedResults(merged, strict);
   } catch (error) {
     if (strict) throw error;
     return [];
@@ -568,30 +597,10 @@ export async function fetchRecentResults(strict = false): Promise<CalendarEvent[
 
 /** One read path for Home previews and the native all-winners sheet. */
 async function withPublishedResults(events: CalendarEvent[], strict = false): Promise<CalendarEvent[]> {
-  let winnersByEvent = new Map<number, unknown>();
-  try {
-    const { data: cache, error } = await supabase
-      .from('rankedin_results_cache')
-      .select('event_id, winners')
-      .eq('has_results', true)
-      .in(
-        'event_id',
-        events.map((event) => event.id)
-      );
-    if (error && strict) throw error;
-    for (const row of cache ?? []) {
-      const id = (row as { event_id?: number }).event_id;
-      if (typeof id === 'number') {
-        winnersByEvent.set(id, (row as { winners?: unknown }).winners);
-      }
-    }
-  } catch (error) {
-    if (strict) throw error;
-    winnersByEvent = new Map();
-  }
-
-  const highlights = new Map(events.map(event => [event.id, resultHighlights(winnersByEvent.get(event.id))]));
-  const names = [...new Set([...highlights.values()].flatMap(results => results.flatMap(result => result.winners.map(player => player.name))))];
+  const results = await readHomeCompetitionResults(supabase, events, strict);
+  const names = [...new Set([...results.values()].flatMap(result =>
+    result.divisions.flatMap(division => division.winners.map(player => player.name))
+  ))];
   let portraits: { id: number; name: string | null; image_url: string | null }[] = [];
   if (names.length) {
     // Batch only the public portraits needed by these published results.
@@ -603,20 +612,21 @@ async function withPublishedResults(events: CalendarEvent[], strict = false): Pr
     }
   }
   return events.map((event) => {
-    const divisions = (highlights.get(event.id) ?? []).map(result => resultPortraits(result, portraits));
+    const result = results.get(event.id);
+    const divisions = (result?.divisions ?? []).map(division => resultPortraits(division, portraits));
     return { ...event, winnerName: divisions[0]?.winners.map(player => player.name).join(' & ') ?? null,
-      resultHighlight: divisions[0] ?? null, resultDivisions: divisions };
+      resultHighlight: divisions[0] ?? null, resultDivisions: divisions, resultSource: result?.source };
   });
 }
 
 /** Fallback for a reopened sheet; ordinary Home taps reuse its account-scoped cache. */
 export async function fetchEventWinners(eventId: number): Promise<CalendarEvent | null> {
   if (!Number.isSafeInteger(eventId) || eventId <= 0) return null;
-  const { data, error } = await supabase.from('calendar').select(CALENDAR_FIELDS)
+  const { data, error } = await supabase.from('calendar').select(RECENT_RESULT_FIELDS)
     .eq('id', eventId).or('sanction_status.eq.approved,sanction_status.is.null')
     .neq('is_visible', false).maybeSingle();
   if (error) throw error;
-  if (!data) return null;
+  if (!data || data.id !== eventId || !eligibleHomeResult(data as CalendarEvent)) return null;
   return (await withPublishedResults([data as CalendarEvent], true))[0] ?? null;
 }
 
@@ -643,6 +653,7 @@ export function registrationStates(rows: Array<{ event_id: number; email?: strin
 
 export function resolveFeaturedCta(event: CalendarEvent): { label: string; action: 'register' | 'pay' | 'manage' | 'view' } {
   if (event.hasEntryBalance) return { label: 'Pay balance', action: 'manage' };
+  if (event.hasEntryBalanceReview) return { label: 'Check entry balance', action: 'manage' };
   if (isEventFinished(event)) return { label: 'View results', action: 'view' };
   if (event.registrationKnown !== true) return { label: 'View event', action: 'view' };
   if (event.isRegistered) {
@@ -791,11 +802,19 @@ export async function fetchPendingPayments(email: string, strict = false): Promi
 
     const balances = new Map<string, EntryBalance>();
     const failedEvents = new Set<number>();
-    const eventIds = [...new Set(registrations.filter(row => normalise(row.email) === address && row.payment_status === 'paid').map(row => Number(row.event_id)))];
+    const reviewedEvents = new Set<number>();
+    const createsPaymentAction = (value: string | null) => ['pending', 'failed', 'unpaid'].includes(String(value || '').toLowerCase());
+    const eventIds = [...new Set(registrations.filter(row => normalise(row.email) === address
+      && (row.payment_status === 'paid' || createsPaymentAction(row.payment_status))).map(row => Number(row.event_id)))];
     // One authenticated summary per event, bounded to avoid a request burst.
     for (let offset = 0; offset < eventIds.length; offset += 3) {
       await Promise.all(eventIds.slice(offset, offset + 3).map(async id => {
-        try { for (const balance of await fetchEntryBalances(id)) balances.set(String(balance.registrationId), balance); }
+        try {
+          for (const balance of await fetchEntryBalances(id)) {
+            balances.set(String(balance.registrationId), balance);
+            if (balance.reviewedDivisionMove) reviewedEvents.add(id);
+          }
+        }
         catch { failedEvents.add(id); }
       }));
     }
@@ -807,8 +826,9 @@ export async function fetchPendingPayments(email: string, strict = false): Promi
       const start = parseDay(cal?.start_date);
       const isRegistrant = normalise(row.email) === address;
       const status = isRegistrant ? row.payment_status : row.partner_payment_status;
-      const balance = isRegistrant && status === 'paid' ? balances.get(String(row.id)) : undefined;
-      if (balance?.known && balance.due != null && balance.due > 0) {
+      const balance = isRegistrant ? balances.get(String(row.id)) : undefined;
+      const canPayBalance = balance?.reviewedDivisionMove ? canPayReviewedDivisionBalance(balance) : status === 'paid';
+      if (canPayBalance && balance?.known && balance.due != null && balance.due > 0) {
         actions.push({ key: `balance_${row.id}`, kind: 'payment', title: 'Pay outstanding balance',
           subtitle: cal?.event_name || 'Tournament',
           detail: `${row.division ? `${row.division} · ` : ''}${formatMoney(balance.paid || 0)} paid · ${formatMoney(balance.due)} outstanding`,
@@ -816,14 +836,30 @@ export async function fetchPendingPayments(email: string, strict = false): Promi
           path: `/events/pay-balance?registrationId=${encodeURIComponent(row.id)}` });
         continue;
       }
+      if (balance?.reviewedDivisionMove) {
+        if (balance.paymentReference || status !== 'paid' || Number(balance.due) > 0) actions.push({ key: `balance_review_${row.id}`, kind: 'payment',
+          title: balance.paymentReference ? 'Check payment status' : 'Check entry balance', subtitle: cal?.event_name || 'Tournament',
+          detail: balance.paymentReference ? 'A saved payment attempt is available on your entry.' : 'Contact the organiser about your reviewed division move.',
+          eventId: Number(row.event_id), needsBalanceReview: true,
+          path: balance.paymentReference
+            ? `/events/pay-balance?registrationId=${encodeURIComponent(row.id)}&reference=${encodeURIComponent(balance.paymentReference)}`
+            : `/calendar/${row.event_id}` });
+        continue;
+      }
       if (isRegistrant && status === 'paid' && failedEvents.has(Number(row.event_id))) {
         actions.push({ key: `balance_check_${row.id}`, kind: 'payment', title: 'Check entry balance', subtitle: cal?.event_name || 'Tournament',
-          detail: 'Balance could not be verified. Tap to retry.', eventId: Number(row.event_id),
+          detail: 'Balance could not be verified. Tap to retry.', eventId: Number(row.event_id), needsBalanceReview: true,
           path: `/events/pay-balance?registrationId=${encodeURIComponent(row.id)}` });
         continue;
       }
       if (start && start < today) continue;
-      if (!['pending', 'failed', 'unpaid'].includes(String(status || '').toLowerCase())) continue;
+      if (!createsPaymentAction(status)) continue;
+      if (isRegistrant && failedEvents.has(Number(row.event_id))) {
+        actions.push({ key: `balance_retry_${row.id}`, kind: 'payment', title: 'Check entry balance',
+          subtitle: cal?.event_name || 'Tournament', detail: 'Balance could not be verified. Tap to retry.',
+          eventId: Number(row.event_id), needsBalanceReview: true, path: `/calendar/${row.event_id}` });
+        continue;
+      }
 
       actions.push({
         key: `pay_${row.id}`,
@@ -832,7 +868,7 @@ export async function fetchPendingPayments(email: string, strict = false): Promi
         title: 'Complete payment',
         subtitle: cal?.event_name || 'Tournament',
         detail: [row.division, 'Payment outstanding'].filter(Boolean).join(' · '),
-        path: `/events/register?id=${row.event_id}&mode=pay`,
+        path: reviewedEvents.has(Number(row.event_id)) ? `/calendar/${row.event_id}` : `/events/register?id=${row.event_id}&mode=pay`,
       });
     }
 

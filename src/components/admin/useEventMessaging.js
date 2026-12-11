@@ -1,0 +1,207 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { supabase } from '../../supabaseClient';
+
+async function rpc(action, data = {}) {
+    const result = await supabase.rpc(action === 'event_directory' ? 'messaging_event_directory' : action === 'event_analytics' ? 'messaging_event_analytics' : action === 'admin_inbox_page' ? 'messaging_admin_inbox' : 'messaging_api', action === 'event_directory' ? { p_query: data.query || '' } : action === 'event_analytics' ? { p_event: data.eventId } : action === 'admin_inbox_page' ? { p_data: data } : { p_action: action, p_data: data });
+    if (result.error) {
+        if (['PGRST202', '42883'].includes(result.error.code)) throw new Error('Messaging is awaiting its database deployment.');
+        const message = result.error.message || '';
+        throw new Error(/^(Sign in|Messaging is|Complete your|Verify your|Event messaging|This conversation|You cannot|Write a message|You’re sending|This message|Choose an|Choose a|Confirm your|Messaging support|Messaging access|Choose up to|Choose private|Choose at least|Write a group|This group|You have reached|This message retry)/.test(message) && message.length < 240 ? message : 'Messaging could not complete this action. Please try again.');
+    }
+    return result.data;
+}
+export function useEventMessaging({ initialEventId = '', initialActorId = null } = {}) {
+    const [workspace, setWorkspace] = useState('events');
+    const [chosenEvent, setChosenEvent] = useState(null);
+    const [events, setEvents] = useState([]), [eventId, setEventId] = useState(initialEventId), [channels, setChannels] = useState([]), [kind, setKind] = useState('event_announcements');
+    const [page, setPage] = useState(null), [body, setBody] = useState(''), [review, setReview] = useState(false), [status, setStatus] = useState(null);
+    const [error, setError] = useState(''), [busy, setBusy] = useState(false), [feedback, setFeedback] = useState('');
+    const [support, setSupport] = useState([]), [reply, setReply] = useState(null);
+    const [analytics, setAnalytics] = useState(null), [eventQuery, setEventQuery] = useState('');
+    const [directoryLoading, setDirectoryLoading] = useState(true), [directoryError, setDirectoryError] = useState('');
+    const directoryEpoch = useRef(0), audienceEpoch = useRef(0), authEpoch = useRef(0);
+    const [targetDivisions, setTargetDivisions] = useState(null), [audience, setAudience] = useState(null), [audienceLoading, setAudienceLoading] = useState(false);
+    const [reports, setReports] = useState([]), [entrants, setEntrants] = useState([]), [approval, setApproval] = useState('');
+    const eventReady = Boolean(status?.enabled);
+    const canUsePlayerMessages = Boolean(status?.enabled && status.groupsEnabled && !status.eventStaffOnly);
+    const version = useRef(0), alive = useRef(true), sending = useRef(false), retry = useRef(null), owner = useRef(initialActorId);
+    const conversation = channels.find(c => c.kind === kind);
+    // Event selection clears the previous conversation, while account changes
+    // and backgrounding also clear private support evidence.
+    const clearEvent = useCallback(() => { version.current++; audienceEpoch.current++; setAudience(null); setTargetDivisions(null); setAnalytics(null); setPage(null); setBody(''); setReply(null); setReports([]); setEntrants([]); setChannels([]); setReview(false); setError(''); setFeedback(''); retry.current = null; }, []);
+    const clear = useCallback(() => { authEpoch.current++; directoryEpoch.current++; clearEvent(); setChosenEvent(null); setSupport([]); setStatus(null); setBusy(false); setDirectoryLoading(true); setDirectoryError(''); }, [clearEvent]);
+    const load = useCallback(async () => {
+        if (document.hidden) return;
+        const epoch = ++authEpoch.current;
+        try {
+            const nextStatus = await rpc('status');
+            if (!alive.current || epoch !== authEpoch.current || document.hidden) return;
+            setStatus(nextStatus);
+            if (!nextStatus.supportAllowed) setSupport([]);
+        } catch (problem) {
+            if (alive.current && epoch === authEpoch.current) {
+                setStatus(null);
+                setError(problem.message);
+            }
+        }
+    }, []);
+    useEffect(() => {
+        alive.current = true;
+        const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+            if (owner.current !== session?.user.id) { owner.current = session?.user.id; clear(); setEvents([]); setStatus(null); setEventId(''); setEventQuery(''); setWorkspace('events'); }
+            setTimeout(() => { if (alive.current) void load(); }, 0);
+        });
+        void load();
+        const hidden = () => { if (document.hidden) clear(); else void load(); };
+        document.addEventListener('visibilitychange', hidden);
+        return () => { alive.current = false; data.subscription.unsubscribe(); document.removeEventListener('visibilitychange', hidden); };
+    }, [load, clear]);
+    const open = useCallback(async () => {
+        if (!eventId || !eventReady || document.hidden) return;
+        const epoch = ++version.current;
+        try {
+            const event = Number(eventId);
+            const stats = await rpc('event_analytics', { eventId: event });
+            if (!alive.current || epoch !== version.current) return;
+            if (String(stats?.event?.id) !== eventId) throw new Error('This event is unavailable for messaging.');
+            // The shared open RPC also serves players. Admin only opens a manager channel.
+            const next = (await rpc('open_event', { eventId: event })).filter(channel => channel.manager === true);
+            if (!alive.current || epoch !== version.current) return;
+            if (!next.length) throw new Error('Event messaging access denied.');
+            const selected = next.find(channel => channel.kind === kind);
+            const result = selected ? await rpc('read', { conversationId: selected.id }) : null;
+            if (!alive.current || epoch !== version.current) return;
+            setChannels(next); setPage(result); setAnalytics(stats); setError('');
+            if (selected && result?.messages?.length) await rpc('mark_read', { conversationId: selected.id, seq: result.messages.at(-1).seq });
+        } catch (e) { if (alive.current && epoch === version.current) { clearEvent(); setChosenEvent(null); setError(e.message); } }
+    }, [clearEvent, eventId, kind, eventReady]);
+    useEffect(() => { audienceEpoch.current++; setTargetDivisions(null); setAudience(null); setPage(null); setChannels([]); setBody(''); setReply(null); setReview(false); setReports([]); setEntrants([]); void open(); }, [open]);
+    useEffect(() => {
+        if (!eventReady) return;
+        const epoch = ++directoryEpoch.current;
+        setDirectoryLoading(true);
+        setDirectoryError('');
+        const timer = setTimeout(() => {
+            void rpc('event_directory', { query: eventQuery }).then(rows => {
+                if (!Array.isArray(rows)) throw new Error('Could not load your events. Search again to retry.');
+                if (alive.current && epoch === directoryEpoch.current) setEvents(rows);
+            }).catch(e => { if (alive.current && epoch === directoryEpoch.current) { setEvents([]); setDirectoryError(e.message); } })
+                .finally(() => { if (alive.current && epoch === directoryEpoch.current) setDirectoryLoading(false); });
+        }, 250);
+        return () => { clearTimeout(timer); if (directoryEpoch.current === epoch) directoryEpoch.current = epoch + 1; };
+    }, [eventReady, status, eventQuery]);
+    const targetKey = targetDivisions === null ? 'all' : targetDivisions.join(',');
+    useEffect(() => {
+        const request = ++audienceEpoch.current;
+        if (!eventReady || kind !== 'event_announcements' || !conversation?.id) { setAudience(null); setAudienceLoading(false); return; }
+        setAudienceLoading(true);
+        const timer = setTimeout(() => {
+            void rpc('audience', { conversationId: conversation.id, divisionIds: targetKey === 'all' || !targetKey ? null : targetKey.split(',') })
+                .then(result => { if (alive.current && request === audienceEpoch.current) setAudience(result); })
+                .catch(e => { if (alive.current && request === audienceEpoch.current) { setAudience(null); setError(e.message); } })
+                .finally(() => { if (alive.current && request === audienceEpoch.current) setAudienceLoading(false); });
+        }, 180);
+        return () => clearTimeout(timer);
+    }, [eventReady, kind, conversation?.id, targetKey, analytics?.generatedAt]);
+    const topicIds = channels.map(row => row.id).sort().join(',');
+    useEffect(() => {
+        if (!eventReady || !eventId) return;
+        let cancelled = false, debounce, repair;
+        const sockets = [], joined = new Set();
+        let expected = 1;
+        const refresh = () => {
+            if (document.hidden || sending.current || debounce) return;
+            debounce = setTimeout(() => { debounce = null; if (!cancelled) void open(); }, 1000);
+        };
+        void supabase.auth.getSession().then(async ({ data }) => {
+            if (cancelled || !data.session) return;
+            await supabase.realtime.setAuth(data.session.access_token);
+            if (cancelled) return;
+            const names = [`messaging:${data.session.user.id}`, ...topicIds.split(',').filter(Boolean).map(id => `messaging-thread:${id}`)];
+            expected = names.length;
+            for (const name of names) sockets.push(supabase.channel(name, { config: { private: true } })
+                .on('broadcast', { event: 'inbox_changed' }, refresh).subscribe(state => {
+                    if (state === 'SUBSCRIBED') joined.add(name); else joined.delete(name);
+                }));
+        }).catch(() => {});
+        const recover = () => { if (joined.size < expected) refresh(); repair = setTimeout(recover, 30000 + Math.random() * 15000); };
+        repair = setTimeout(recover, 30000 + Math.random() * 15000);
+        const focus = () => refresh();
+        window.addEventListener('focus', focus);
+        return () => { cancelled = true; clearTimeout(debounce); clearTimeout(repair); window.removeEventListener('focus', focus); for (const socket of sockets) void supabase.removeChannel(socket); };
+    }, [eventReady, eventId, topicIds, open]);
+    const act = async (action, payload = {}, success = 'Saved') => {
+        if (sending.current) return; sending.current = true; setBusy(true); setError(''); setFeedback('');
+        const epoch = version.current;
+        try {
+            await rpc(action, { conversationId: conversation?.id, ...payload });
+            if (!alive.current || epoch !== version.current) return;
+            setFeedback(success);
+            if (action === 'resolve_report') setReports(rows => rows.filter(row => row.id !== payload.reportId));
+            if (action === 'support_resolve') setSupport(rows => rows.filter(row => row.id !== payload.reportId));
+            if (action === 'accept_rules') await load();
+            if (alive.current && epoch === version.current) await open();
+        } catch (e) { if (alive.current && epoch === version.current) setError(e.message); }
+        finally { sending.current = false; if (alive.current) setBusy(false); }
+    };
+    const publish = async () => {
+        if (!conversation?.canSend || sending.current || !body.trim() || (kind === 'event_announcements' && (audienceLoading || !audience || targetDivisions?.length === 0))) return;
+        const key = retry.current?.body === body && retry.current?.conversationId === conversation.id && retry.current?.replyId === reply?.id && retry.current?.targetKey === targetKey ? retry.current.key : crypto.randomUUID();
+        retry.current = { body, key, conversationId: conversation.id, replyId: reply?.id, targetKey };
+        if (sending.current) return; sending.current = true; setBusy(true); setError(''); setFeedback('');
+        const epoch = version.current;
+        try {
+            await rpc('send', { conversationId: conversation.id, body: body.trim(), clientId: key, replyId: reply?.id, ...(kind === 'event_announcements' ? { divisionIds: targetDivisions } : {}) });
+            if (!alive.current || epoch !== version.current) return;
+            setBody(''); setReply(null); setReview(false); retry.current = null; setFeedback(kind === 'event_announcements' ? 'Announcement published.' : 'Message sent.'); await open();
+        } catch (e) { if (alive.current && epoch === version.current) setError(e.message); }
+        finally { sending.current = false; if (alive.current) setBusy(false); }
+    };
+    const loadReports = async () => { if (!conversation) return; const epoch = version.current; try { const rows = await rpc('reports', { conversationId: conversation.id }); if (alive.current && epoch === version.current) setReports(rows); } catch (e) { if (alive.current && epoch === version.current) setError(e.message); } };
+    const loadEntrants = async () => { if (!conversation) return; const epoch = version.current; try { const rows = await rpc('entrants', { conversationId: conversation.id }); if (alive.current && epoch === version.current) setEntrants(rows); } catch (e) { if (alive.current && epoch === version.current) setError(e.message); } };
+    const eventPanel = {
+        events, selected: analytics?.event || chosenEvent || events.find(event => String(event.id) === eventId),
+        eventQuery, directoryLoading, directoryError, analytics, page, channels, kind, audience, targetDivisions, audienceLoading,
+        onSearch: query => {
+            if (query === eventQuery) return;
+            directoryEpoch.current++;
+            setDirectoryLoading(true);
+            setDirectoryError('');
+            setEventQuery(query);
+        },
+        onSelect: id => {
+            const event = events.find(item => String(item.id) === id);
+            if (!event || id === eventId || directoryLoading) return;
+            clearEvent();
+            setChosenEvent(event);
+            setEventId(id);
+        },
+        onTargetDivisions: value => { audienceEpoch.current++; setTargetDivisions(value); setReview(false); setAudienceLoading(true); retry.current = null; },
+        onKind: setKind, reply,
+        onReply: message => { setReply(message); setReview(false); },
+        onCancelReply: () => { setReply(null); setReview(false); },
+        body, onBody: value => { setBody(value); setReview(false); }, review, busy,
+        onPublish: () => { if (review) void publish(); else setReview(true); }, onRefresh: open, onAction: act,
+        onReports: loadReports, onEntrants: loadEntrants, reports, entrants, approval, onApproval: setApproval,
+        onEarlier: async () => {
+            if (!conversation || !page?.next) return;
+            const epoch = version.current;
+            try {
+                const prior = await rpc('read', { conversationId: conversation.id, before: page.next });
+                if (alive.current && epoch === version.current) setPage(old => old ? { ...old, messages: [...prior.messages, ...old.messages].slice(0, 300), next: prior.next } : old);
+            } catch (e) { if (alive.current && epoch === version.current) setError(e.message); }
+        },
+    };
+    const loadSupport = async () => {
+        if (!status?.supportAllowed) return;
+        const epoch = version.current;
+        try {
+            const rows = await rpc('support_reports');
+            if (alive.current && epoch === version.current) setSupport(rows);
+        } catch (e) { if (alive.current && epoch === version.current) setError(e.message); }
+    };
+    return {
+        workspace: canUsePlayerMessages ? workspace : 'events', setWorkspace, canUsePlayerMessages, status, error: error || directoryError, feedback, busy,
+        owner, rpc, eventId, open, load, act, support, eventPanel, loadSupport
+    };
+}

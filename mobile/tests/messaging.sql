@@ -4,7 +4,12 @@ do $$begin
   if current_database()<>'fourm_messaging_test' or exists(select 1 from pg_tables where schemaname='public') then raise exception 'Empty isolated messaging database required'; end if;
   if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if;
   if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if;
-  if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role bypassrls; end if;
+  if not exists(select 1 from pg_roles where rolname='service_role') then
+    create role service_role bypassrls;
+  else
+    -- Use the production worker role contract inside this rollback-scoped replay.
+    alter role service_role bypassrls;
+  end if;
 end $$;
 create schema auth;
 create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz default now(),deleted_at timestamptz,is_anonymous boolean default false,banned_until timestamptz);
@@ -17,7 +22,7 @@ create view public.players_public as select id from public.players;
 create table public.coach_applications(id uuid primary key,email text,status text);
 create table public.player_profile_details(player_id bigint primary key references public.players,date_of_birth date);
 create table public.calendar(id bigint primary key,event_name text,start_date date,end_date date,event_status text,is_visible boolean default true,sanction_status text,organisation_id uuid,organiser_email text,event_co_admins text[],venue text,city text,poster_image_url text,custom_image_url text,image_url text,sapa_status text,entry_fee numeric,early_bird_fee numeric,early_bird_ends_at timestamptz);
-alter table public.calendar add column organiser_name text,add column address text;
+alter table public.calendar add column organiser_name text,add column address text,add column cancelled_at timestamptz;
 create table public.payments(id uuid primary key default gen_random_uuid(),event_id bigint,email text,status text);
 alter table public.payments add column player_id bigint,add column reference text,add column metadata jsonb default '{}';
 create table public.payment_refunds(id uuid primary key default gen_random_uuid(),payment_id uuid references public.payments(id),metadata jsonb default '{}');
@@ -34,7 +39,7 @@ grant select,insert,update,delete on public.push_outbox to service_role;
 -- Include unscoped legacy admins from the start, so cached SQL plans use the
 -- same legacy permission model throughout every tenant-isolation assertion.
 create function public.can_manage_event(bigint) returns boolean language sql stable as $$
-  select (auth.email()='staff@test.test' and $1=100) or auth.email() in ('org-a@test.test','org-b@test.test','broad-tab@test.test','assigned@test.test','co-admin@test.test')
+  select (auth.email()='staff@test.test' and $1=100) or auth.email() in ('org-a@test.test','org-b@test.test','broad-tab@test.test','assigned@test.test','co-admin@test.test','profileless-host@test.test')
 $$;
 create table public.admin_sidebar_permissions(email text,allowed_tabs text[],role text,module_permissions jsonb default '{}');
 insert into public.admin_sidebar_permissions(email,allowed_tabs,role) values('staff@test.test','{}','super_admin');
@@ -93,6 +98,9 @@ create table public.pro_player_follows(user_id uuid, player_id bigint, category 
 \ir ../../supabase/migrations/20261204120000_event_messaging_without_authenticator.sql
 \ir ../../supabase/migrations/20261204133000_player_messaging_and_event_preview_scope.sql
 \ir ../../supabase/migrations/20261204144500_messaging_and_help_without_authenticator.sql
+\ir ../../supabase/migrations/20261208061444_profileless_event_staff_messaging.sql
+\ir ../../supabase/migrations/20261210104353_allow_past_event_announcements.sql
+\ir ../../supabase/migrations/20261210105526_allow_profileless_organisers_to_announce_for_past_events.sql
 
 create function pg_temp.expect(ok boolean,label text) returns void language plpgsql as $$begin if ok is distinct from true then raise exception 'FAIL: %',label; end if; end$$;
 create function pg_temp.reject(query text,pattern text) returns void language plpgsql as $$begin
@@ -414,6 +422,8 @@ select pg_temp.expect(public.messaging_api('status')->>'interactive'='false','mi
 reset role;
 select pg_temp.expect(not exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
   where n.nspname='messaging' and p.proname not in ('api','own_unread_total','event_directory','event_analytics','mark_unread','delete_conversation','find_direct_conversation','snapshot','realtime_can_read','notification_api','coach_message_target') and has_function_privilege('authenticated',p.oid,'EXECUTE')),'all other private helpers deny client execution');
+\ir messaging-past-event-announcements.sql
+\ir messaging-profileless-past-organiser.sql
 \ir pro-live-score-pins.sql
 \ir messaging-divisions.sql
 \ir messaging-notifications.sql

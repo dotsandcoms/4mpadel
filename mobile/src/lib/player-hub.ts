@@ -142,8 +142,9 @@ export function rankedLocalPlayers(players: DirectoryPlayer[], men: RankingPlaye
     // RankedIn can list one identity in both tables. Resolve within the
     // player's category so the second entry does not erase their national rank.
     const categoryRankings = local.gender === 'unknown' ? rankings : rankings.filter(r => r.gender === local.gender);
-    const exact = p.rankedin_id ? categoryRankings.filter(r => r.rankedinId === String(p.rankedin_id)) : [];
-    const matchingNames = categoryRankings.filter(r => normalizeName(r.name) === normalizeName(p.name));
+    const exact = categoryRankings.filter(r => r.localPlayerId
+      ? r.localPlayerId === String(p.id) : p.rankedin_id && r.rankedinId === String(p.rankedin_id));
+    const matchingNames = categoryRankings.filter(r => !r.localPlayerId && !r.edition && normalizeName(r.name) === normalizeName(p.name));
     const match = exact.length === 1 ? exact[0] : !p.rankedin_id && matchingNames.length === 1 && names.get(normalizeName(p.name)) === 1 ? matchingNames[0] : undefined;
     return { ...local, rank: match?.rank || null, rankChange: match && match.changeKnown !== false && Number.isFinite(match.change) ? match.change : null, points: match?.points ?? null, ...(match ? { gender: match.gender } : {}) };
   });

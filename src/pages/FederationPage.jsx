@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { AnimatePresence } from 'framer-motion';
 import { supabase } from '../supabaseClient';
@@ -9,8 +9,10 @@ import {
     getFederationRankingsOrgId,
 } from '../utils/federation';
 import { useRankedin } from '../hooks/useRankedin';
+import { unpublishedRankingMessage } from '../utils/publicRankingSource.js';
 import RankingDetailsModal from '../components/RankingDetailsModal';
-import { getEventImage } from '../utils/imageUtils';
+import { getPublicEventImage } from '../utils/publicEventImage.js';
+import { createRankingProfileIndex, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
 import {
     Landmark, ShieldCheck, BadgeCheck, Globe, Mail, Phone, MessageCircle,
     ChevronRight, Users, Building, GraduationCap, Trophy, Calendar,
@@ -99,80 +101,58 @@ const Section = ({ title, accent, action, children, id }) => (
     </section>
 );
 
-/**
- * Map RankedIn ranking rows + local player images (same fields as Rankings.jsx).
- * @param {object[]} data
- * @param {Record<string, object>} profileMap
- * @param {{ limit?: number, gender?: string }} [options]
- */
-const formatFederationRankings = (data, profileMap, options = {}) => {
-    if (!Array.isArray(data)) return [];
-    const limit = options.limit ?? 24;
-    const gender = options.gender || null;
-    return data.slice(0, limit).map((item, index) => {
+function formatFederationRankings(snapshot, profileIndex, gender) {
+    if (!snapshot) return [];
+    return snapshot.rows.slice(0, 40).map((item, index) => {
         const name = item.Name || item.PlayerName || '—';
-        const key = name.trim().toLowerCase();
-        const profile = profileMap[key] || null;
+        const profile = rankingEditionProfile(profileIndex, item, snapshot.source);
         return {
-            id: item.Participant?.Id || item.RankedinId || `${name}-${index}`,
+            id: item.FourMPlayerId || item.Participant?.Id || item.RankedinId || `${name}-${index}`,
+            profilePath: rankingEditionProfilePath(item, snapshot.source),
             rankingParticipantId: item.Participant?.Id || item.ParticipantPoints?.RankingParticipantId || null,
             ageGroup: gender === 'women' ? 83 : 82,
-            playerId: profile?.id || null,
+            playerId: profile?.player_id_text || profile?.id || null,
             name,
             pos: item.Standing || item.Position || index + 1,
             change: Number(item.StandingDiff) || 0,
             points: item.ParticipantPoints?.Points ?? item.Points ?? item.TotalPoints ?? 0,
             image: profile?.image_url || null,
-            playerRecord: profile || null,
+            playerRecord: profile,
             gender,
-            rankedinProfile: item.ParticipantUrl
-                ? `https://www.rankedin.com${item.ParticipantUrl}`
-                : null,
         };
     });
-};
+}
 
-/**
- * Load local player profiles keyed by lowercased name.
- * @param {string[]} names
- * @returns {Promise<Record<string, object>>}
- */
-async function fetchProfilesByName(names) {
-    const unique = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
-    const map = {};
-    if (unique.length === 0) return map;
-
-    const orClause = unique
-        .slice(0, 80)
-        .map((n) => `name.ilike."${String(n).replace(/"/g, '')}"`)
-        .join(',');
-
-    const { data, error } = await supabase
-        .from('players_public')
-        .select('*')
-        .or(orClause);
-
-    if (error) {
-        console.warn('Profile lookup failed:', error.message);
-        return map;
-    }
-
-    (data || []).forEach((p) => {
-        const key = (p.name || '').trim().toLowerCase();
-        if (key && p.id) {
-            let sponsorsList = [];
-            if (p.sponsors) {
+async function fetchRankingProfiles(snapshots) {
+    const rows = snapshots.flatMap(snapshot => snapshot?.rows || []);
+    const index = createRankingProfileIndex();
+    const ids = [...new Set(rows.map(row => row.FourMPlayerId).filter(Boolean))];
+    const names = [...new Set(rows.filter(row => !row.FourMPlayerId)
+        .map(row => (row.Name || row.PlayerName || '').trim()).filter(Boolean))];
+    const byId = ids.length
+        ? supabase.from('players_public').select('*,player_id_text:id::text').in('id', ids)
+        : null;
+    const byName = names.length
+        ? supabase.from('players_public').select('*,player_id_text:id::text').or(names.map(name =>
+            `name.ilike."${name.replace(/"/g, '')}"`).join(','))
+        : null;
+    const profiles = await Promise.allSettled([byId, byName]);
+    for (const result of profiles) {
+        if (result.status !== 'fulfilled' || result.value?.error) continue;
+        for (const profile of result.value?.data || []) {
+            let sponsors = [];
+            if (profile.sponsors) {
                 try {
-                    sponsorsList = JSON.parse(p.sponsors);
-                    if (!Array.isArray(sponsorsList)) sponsorsList = [p.sponsors];
+                    const parsed = JSON.parse(profile.sponsors);
+                    sponsors = Array.isArray(parsed) ? parsed : [profile.sponsors];
                 } catch {
-                    sponsorsList = String(p.sponsors).split(',').map((s) => s.trim()).filter(Boolean);
+                    sponsors = String(profile.sponsors).split(',').map(sponsor => sponsor.trim()).filter(Boolean);
                 }
             }
-            map[key] = { ...p, sponsors: sponsorsList };
+            indexRankingProfile(index, { ...profile, sponsors });
         }
-    });
-    return map;
+    }
+    return index;
 }
 
 /**
@@ -180,11 +160,13 @@ async function fetchProfilesByName(names) {
  */
 const FederationPage = () => {
     const { slug } = useParams();
-    const { getOrganisationRankings } = useRankedin();
+    const navigate = useNavigate();
+    const { getOrganisationRankingSnapshot } = useRankedin();
     const [federation, setFederation] = useState(null);
     const [organisers, setOrganisers] = useState([]);
     const [events, setEvents] = useState([]);
     const [rankingsByTab, setRankingsByTab] = useState({ men: [], women: [] });
+    const [unpublishedRankingTabs, setUnpublishedRankingTabs] = useState([]);
     const [rankingsTab, setRankingsTab] = useState('men');
     const [rankingsLoading, setRankingsLoading] = useState(false);
     const [imageErrors, setImageErrors] = useState({});
@@ -281,20 +263,14 @@ const FederationPage = () => {
                     setRankingsLoading(true);
                     try {
                         const rid = Number(rankingsOrgId) || rankingsOrgId;
-                        const [menRaw, womenRaw] = await Promise.all([
-                            getOrganisationRankings(3, 82, 40, rid),
-                            getOrganisationRankings(4, 83, 40, rid),
-                        ]);
-                        const names = [
-                            ...(menRaw || []).slice(0, 40).map((r) => r.Name),
-                            ...(womenRaw || []).slice(0, 40).map((r) => r.Name),
-                        ].filter(Boolean);
-                        const profileMap = await fetchProfilesByName(names);
+                        const results = await Promise.allSettled(RANKING_TABS.map(({ rankingType, ageGroup }) =>
+                            getOrganisationRankingSnapshot(rankingType, ageGroup, 40, rid)));
+                        const snapshots = results.map(result => result.status === 'fulfilled' ? result.value : null);
+                        const profileIndex = await fetchRankingProfiles(snapshots);
                         if (!cancelled) {
-                            setRankingsByTab({
-                                men: formatFederationRankings(menRaw, profileMap, { limit: 40, gender: 'men' }),
-                                women: formatFederationRankings(womenRaw, profileMap, { limit: 40, gender: 'women' }),
-                            });
+                            setRankingsByTab(Object.fromEntries(RANKING_TABS.map(({ id }, index) =>
+                                [id, formatFederationRankings(snapshots[index], profileIndex, id)])));
+                            setUnpublishedRankingTabs(RANKING_TABS.filter((_, index) => snapshots[index]?.source === 'unpublished').map(tab => tab.id));
                         }
                     } catch (rankErr) {
                         console.warn('Federation rankings preview failed:', rankErr);
@@ -311,11 +287,15 @@ const FederationPage = () => {
         };
         load();
         return () => { cancelled = true; };
-    }, [slug, getOrganisationRankings]);
+    }, [slug, getOrganisationRankingSnapshot]);
 
     const accent = accentOnDark(federation?.brand_color);
     const upcomingCount = events.length;
     const rankingsPreview = rankingsByTab[rankingsTab] || [];
+    const openRankingPlayer = player => {
+        if (player.profilePath) navigate(player.profilePath);
+        else setSelectedRankingPlayer(player);
+    };
     const rankingsOrgId = federation ? Number(getFederationRankingsOrgId(federation)) || getFederationRankingsOrgId(federation) : null;
     const rankingsTabLabel = RANKING_TABS.find((t) => t.id === rankingsTab)?.label || 'Men';
     const playersAlphabetical = useMemo(() => {
@@ -592,14 +572,14 @@ const FederationPage = () => {
                     {rankingsLoading ? (
                         <p className="text-sm text-gray-500">Loading rankings…</p>
                     ) : rankingsPreview.length === 0 ? (
-                        <p className="text-sm text-gray-500">Rankings unavailable right now.</p>
+                        <p className="text-sm text-gray-500">{unpublishedRankingTabs.includes(rankingsTab) ? unpublishedRankingMessage : 'Rankings unavailable right now.'}</p>
                     ) : (
                         <ScrollRow className="md:pr-2">
                             {rankingsPreview.map((r) => (
                                 <button
                                     key={r.id}
                                     type="button"
-                                    onClick={() => setSelectedRankingPlayer(r)}
+                                    onClick={() => openRankingPlayer(r)}
                                     className="snap-start shrink-0 w-[120px] sm:w-[140px] md:w-[148px] rounded-2xl bg-white/[0.04] border border-white/10 p-3 text-left cursor-pointer active:scale-[0.98] transition-transform"
                                 >
                                     <div className="flex items-center justify-between mb-2.5">
@@ -653,7 +633,7 @@ const FederationPage = () => {
                                 >
                                     <div className="h-24 relative bg-gradient-to-br from-white/10 to-black">
                                         <img
-                                            src={getEventImage(ev)}
+                                            src={getPublicEventImage(ev)}
                                             alt=""
                                             className="absolute inset-0 w-full h-full object-cover"
                                         />
@@ -702,7 +682,7 @@ const FederationPage = () => {
                                     type="button"
                                     onClick={() => {
                                         if (r.gender) setRankingsTab(r.gender);
-                                        setSelectedRankingPlayer(r);
+                                        openRankingPlayer(r);
                                     }}
                                     className="snap-start shrink-0 w-[88px] sm:w-[96px] flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0"
                                 >

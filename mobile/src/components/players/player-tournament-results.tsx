@@ -5,7 +5,7 @@ import { TrophyBreakdown } from '@/components/rankings/trophy-breakdown';
 
 import { fetchPlayerTournamentResults, savedRankingResults } from '@/lib/player-results';
 import { playerPoints, sapaMainRanking, type PublicPlayer, type PublicRanking } from '@/lib/players';
-import type { PointResult } from '@/lib/rankings';
+import { rankedInPublicRankingsEnabled, type PointResult } from '@/lib/rankings';
 import type { PlayerTrophies } from '@/hooks/use-player-trophies';
 import { lightSapaTone } from '@/theme/sapa';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
@@ -19,7 +19,7 @@ function TrophyCabinet({ player, trophies }: { player: PublicPlayer; trophies: P
   const { groups, loading, error, retry } = trophies;
   const [selected, setSelected] = useState<string | null>(null);
   return <View style={{ gap: 12 }}>
-    <Text accessibilityRole="header" style={heading}>Trophy cabinet</Text>
+    <Text accessibilityRole="header" style={heading}>{rankedInPublicRankingsEnabled ? 'Trophy cabinet' : 'Saved tournament wins'}</Text>
     {loading ? <ActivityIndicator accessibilityLabel="Loading trophy cabinet" color={loadingBlue} />
       : error ? <Pressable accessibilityRole="button" onPress={retry} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ ...body, color: b.danger }}>Could not load trophies. Tap to retry.</Text></Pressable>
         : groups.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -58,14 +58,14 @@ function TournamentResults({ ranking, rankedinId, refreshKey }: { ranking: Publi
   const rows = best ? results?.counted ?? savedRankingResults(ranking) : results?.all ?? [];
   return <View style={{ gap: 12 }}>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-      <Text accessibilityRole="header" style={{ color: b.accent, fontSize: 11, fontWeight: '700', letterSpacing: 0.5 }}>POINTS BREAKDOWN</Text>
-      <View style={{ flexDirection: 'row', padding: 3, borderRadius: 10, backgroundColor: b.panel }}>
+      <Text accessibilityRole="header" style={{ color: b.accent, fontSize: 11, fontWeight: '700', letterSpacing: 0.5 }}>{rankedInPublicRankingsEnabled ? 'POINTS BREAKDOWN' : 'SAVED POINTS BREAKDOWN'}</Text>
+      {rankedInPublicRankingsEnabled && <View style={{ flexDirection: 'row', padding: 3, borderRadius: 10, backgroundColor: b.panel }}>
         {['Best 8', 'All'].map((label, index) => <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: best === (index === 0) }}
           onPress={() => { setBest(index === 0); setLimit(12); }}
           style={{ minHeight: 44, minWidth: 48, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: best === (index === 0) ? '#2449D8' : 'transparent' }}>
           <Text style={{ color: best === (index === 0) ? '#FFF' : b.muted, fontSize: 12, fontWeight: '600' }}>{label}</Text>
         </Pressable>)}
-      </View>
+      </View>}
     </View>
     {loading && <ActivityIndicator accessibilityLabel="Loading tournament results" color={loadingBlue} />}
     {!!error && <View style={{ gap: 4 }}><Text accessibilityRole="alert" style={{ ...body, color: b.danger }}>{error}</Text><Pressable accessibilityRole="button" onPress={() => setRetry(value => value + 1)} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: b.accent, fontWeight: '600' }}>Retry results</Text></Pressable></View>}

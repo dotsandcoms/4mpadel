@@ -6,6 +6,7 @@ import { TourTarget, ContextualTip } from '@/components/guided-tour';
 import { type EventDetail } from '@/lib/events';
 import { localDay } from '@/lib/event-rules';
 import { formatEventRange } from '@/lib/home';
+import { publicEventAsset } from '@/lib/public-event-source';
 import { lightSapaTone, sapaLabel } from '@/theme/sapa';
 import { lightBrand as b } from '@/theme/tokens';
 import { EventNotificationBell } from './follow-tournament';
@@ -22,7 +23,7 @@ export function CalendarEventCard({ event, saved, saving = false, onPress, onSav
   return <View style={s.card}>
     <TourTarget id="eventCard.details" enabled={tour} onActivate={onPress} onReveal={onTourReveal}><Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${event.event_name}, ${date}. View event and entry options.`}
       android_ripple={{ color: b.surface }} style={s.main}>
-      <EventArtwork uri={event.image || event.custom_image_url || event.poster_image_url || event.image_url} event={event} style={s.poster} />
+      <EventArtwork uri={publicEventAsset(event.image, event.custom_image_url, event.poster_image_url, event.image_url)} event={event} style={s.poster} />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <View style={s.metadata}>
           {!!tier && <><Text style={[s.tier, { color: tone.text, backgroundColor: tone.bg }]}>{tier === 'FIP event' ? 'FIP' : tier}</Text><Text style={s.meta}>SAPA</Text></>}

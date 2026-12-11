@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import puppeteer from 'puppeteer';
+
+const men = Array.from({ length: 1003 }, (_, index) => ({
+    providerId: `R${60000 + index}`, participantId: String(90000 + index),
+    name: index === 0 ? 'Same Name' : index === 1002 ? 'Complete Board Fixture' : `Ranked Player ${index + 1}`,
+    rank: index === 1 ? 1 : index + 1, points: 4000 - index, change: index === 0 ? 0 : null,
+}));
+const women = [{ providerId: 'R70000', participantId: '100000', name: 'Women Edition Fixture', rank: 1, points: 198.5, change: -2 }];
+const exactBigintPlayer = '9007199254740993';
+const nativeMen = Array.from({ length: 42 }, (_, index) => ({
+    playerId: index === 1 ? exactBigintPlayer : String(142 + index), name: index < 2 ? 'Same Name' : `4M Player ${index + 1}`,
+    rank: index < 2 ? 2 : index + 2, points: index < 2 ? 100 : 100 - index, change: index ? 0 : null,
+}));
+const nativeWomen = [];
+
+test('web SAPA Main surfaces read and label verified editions', async t => {
+    const createBundle = env => build({
+        stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
+            import { createRoot } from 'react-dom/client';
+            import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+            import Rankings from './src/pages/Rankings.jsx';
+            import Broll from './src/pages/Broll.jsx';
+            import FederationPage from './src/pages/FederationPage.jsx';
+
+            function ProfileRoute() {
+                const player = new URLSearchParams(useLocation().search).get('id');
+                return <output>Opened exact 4M profile {player}</output>;
+            }
+
+            const { path, men, women, nativeMen, nativeWomen, initialMode } = window.scenario;
+            window.mode = initialMode;
+            window.editionCalls = [];
+            window.nativeEditionCalls = [];
+            window.circuitEditionCalls = [];
+            window.providerCalls = [];
+            window.profileFilters = [];
+            window.breakdownCalls = [];
+            window.externalFetches = [];
+            const federations = [
+                {id:1,name:'SAPA Fixture Federation',slug:'sapa',status:'published',rankedin_rankings_org_id:'15809'},
+                {id:2,name:'Other Fixture Federation',slug:'other',status:'published',rankedin_rankings_org_id:'16317'},
+            ];
+            const profiles = [
+                {id:42,name:'Same Name',rankedin_id:'r60000'},
+                {id:99,name:'Same Name',rankedin_id:'R99999'},
+                {id:142,name:'Same Name',image_url:'/native-avatar'},
+                {id:71,name:'Women Edition Fixture',rankedin_id:'R70000',rankings:[
+                    {org:'SAPA',ranking_participant_id:'100000',age_group_id:83,details:[
+                        {name:'Saved women’s tournament',date:'06/12/2026',class:'Open',place:1,points:198.5},
+                    ]},
+                    {org:'SAPA',ranking_participant_id:'45555',age_group_id:82,details:[
+                        {name:'Unrelated men’s tournament',date:'06/12/2026',class:'Open',place:1,points:100},
+                    ]},
+                ]},
+                {id:9007199254740992,player_id_text:'9007199254740993',name:'Same Name'},
+            ];
+            window.fetch = async input => {
+                const url = new URL(String(input));
+                window.externalFetches.push(url.href);
+                if (url.hostname !== 'api.rankedin.com' || !url.pathname.includes('GetRankingsAsync')) throw new Error('Unexpected provider request '+url);
+                const org = url.searchParams.get('rankingId');
+                const category = url.searchParams.get('rankingType')==='3' ? 'Men' : 'Women';
+                window.providerCalls.push({org,take:Number(url.searchParams.get('take')),category});
+                if (window.mode.startsWith('native')) throw new Error('RankedIn offline');
+                return { ok:true, json:async()=>({Payload:[{Name:category+' Provider '+org,Standing:1,StandingDiff:0,
+                    RankedinId:'R99911',Participant:{Id:11},ParticipantPoints:{Points:100},ParticipantUrl:'/en/player/R99911'}]}) };
+            };
+            window.fixtureClient = { auth:{getSession:async()=>({data:{session:null}})}, rpc(name,args) {
+                if (name === 'get_public_native_ranking_breakdown') {
+                    window.breakdownCalls.push(args);
+                    return Promise.resolve({error:null,data:args.p_player_id === nativeMen[1].playerId ? {
+                        version:1,category:'men',editionRevision:7,revision:2,edition:'2026-12-01',playerId:args.p_player_id,rank:2,points:100,
+                        rows:[{eventId:'61',divisionId:'00000000-0000-4000-8000-000000000001',eventName:'Synthetic Nationals',
+                               divisionName:'Open',eventDate:'2026-11-23',position:'1',points:100,counted:true,source:'native',tier:'Major',eventType:'tournament'},
+                              {eventId:'69',divisionId:'archive:24',eventName:'Synthetic archived event',divisionName:'Open',eventDate:'2026-11-06',
+                               position:'9th–16th',points:20,counted:false,source:'archive',tier:'Gold',eventType:'tournament'}],
+                    } : null});
+                }
+                if (name === 'get_public_native_circuit_ranking_edition') {
+                    window.circuitEditionCalls.push([args.p_category,args.p_take]);
+                    const rows = args.p_category === 'broll-men' ? nativeMen.slice(0,3)
+                        : args.p_category === 'broll-women' ? []
+                        : [{playerId:'142',name:'Grand Tour '+args.p_category.split('-').at(-1),rank:1,points:411,change:null}];
+                    const response = window.mode === 'native-circuit-error' && args.p_category === 'broll-men'
+                        ? {data:null,error:{code:'42501'}}
+                        : window.mode.startsWith('native-circuit') ? {data:{category:args.p_category,edition:'2026-12-02',
+                            verifiedAt:'2026-12-02T13:00:00+00:00',sourceCount:rows.length,rows:rows.slice(0,args.p_take)},error:null}
+                            : {data:null,error:{code:'PGRST202'}};
+                    const request = Promise.resolve(response);
+                    request.abortSignal = () => request;
+                    return request;
+                }
+                if (name === 'get_public_native_sapa_main_ranking_edition') {
+                    window.nativeEditionCalls.push([name,args]);
+                    const rows = args.p_category === 'men' ? nativeMen : nativeWomen;
+                    const data = {category:args.p_category, edition:'2026-12-01',
+                        revision:7, ...(window.mode === 'unreviewed-native' ? {} : {publication:'reviewed'}),
+                        verifiedAt:'2026-12-02T13:00:00+00:00',sourceCount:rows.length,rows:rows.slice(0,args.p_take)};
+                    const result = ['native','native-results','unreviewed-native'].includes(window.mode) ? {data,error:null}
+                        : window.mode === 'native-error' ? {data:null,error:{code:'42501'}}
+                        : window.mode === 'no-native-edition' ? {data:null,error:null} : {data:null,error:{code:'PGRST202'}};
+                    const request = Promise.resolve(result);
+                    request.abortSignal = () => request;
+                    return request;
+                }
+                window.editionCalls.push([name,args]);
+                const request = (async()=>{
+                    if (name!=='get_public_sapa_main_ranking_edition') throw new Error('Unexpected RPC '+name);
+                    if (window.mode==='missing') return {error:{code:'PGRST202'},data:null};
+                    if (window.mode==='unavailable') return {error:{code:'42501'},data:null};
+                    if (window.mode==='partial-saved' && args.p_category === 'men') return {error:null,data:null};
+                    const rows=args.p_category==='men' ? men : women;
+                    return {error:null,data:{category:args.p_category,edition:args.p_category==='men'?'2026-11-30':'2026-11-23',
+                        verifiedAt:'2026-12-01T13:00:00+00:00',sourceCount:rows.length,rows:rows.slice(0,args.p_take)}};
+                })();
+                request.abortSignal=()=>request;
+                return request;
+            }, from(table) {
+                let rows = {federations,players_public:profiles}[table] || [];
+                const query={
+                    select(fields){if(fields && !fields.includes('player_id_text:id::text')) rows=rows.map(({player_id_text,...row})=>row);return query;},
+                    eq(column,value){rows=rows.filter(row=>String(row[column])===String(value));return query;},
+                    neq(){return query;},gte(){return query;},lte(){return query;},is(){return query;},
+                    in(column,values){if(table==='players_public') rows=rows.filter(row=>values.includes(row.player_id_text ?? String(row[column])));return query;},
+                    order(){return query;},limit(){return query;},
+                    range(start,end){rows=rows.slice(start,end+1);return query;},
+                    or(filter){if(table==='players_public') window.profileFilters.push(filter);return query;},
+                    async maybeSingle(){return {data:rows[0]||null};},
+                    then(resolve,reject){return Promise.resolve({data:rows}).then(resolve,reject);},
+                };
+                return query;
+            }};
+            createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={[path]}><Routes>
+                <Route path="/rankings" element={<Rankings/>} />
+                <Route path="/tournaments/broll" element={<Broll/>} />
+                <Route path="/federations/:slug" element={<FederationPage/>} />
+                <Route path="/players" element={<ProfileRoute/>} />
+            </Routes></MemoryRouter>);
+        ` },
+        bundle: true, write: false, outfile: 'fixture.js', jsx: 'automatic',
+        loader: { '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
+        define: { 'import.meta.env': JSON.stringify(env) },
+        plugins: [{ name: 'ranking-edition-fixture', setup(builder) {
+            builder.onResolve({ filter: /(?:\/supabaseClient|framer-motion|react-helmet-async|RankingDetailsModal|\/PlayerModal|\/Navbar)$/ }, args =>
+                args.path.endsWith('RankingDetailsModal') && env.VITE_PUBLIC_RANKEDIN_RANKINGS === 'false'
+                    ? undefined : ({ path: args.path, namespace: 'fixture' }));
+            builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
+                loader: 'jsx', resolveDir: process.cwd(), contents: path.endsWith('supabaseClient')
+                    ? 'export const supabase = new Proxy({}, { get: (_, key) => window.fixtureClient[key] });'
+                    : path === 'framer-motion'
+                        ? `export const motion={div:({initial,animate,exit,transition,layoutId,whileInView,whileHover,viewport,...props})=><div {...props}/>,
+                            button:({initial,animate,transition,...props})=><button {...props}/>};
+                            export const AnimatePresence=({children})=>children;`
+                        : path === 'react-helmet-async' ? 'export const Helmet=()=>null;'
+                            : path.endsWith('/Navbar') ? 'export default function Navbar(){return null;}'
+                            : path.endsWith('/PlayerModal') ? 'export default ({player})=><output>Opened 4M player {player.id}</output>;'
+                            : `export default ({player,playerRecord,onClose})=><div role="dialog">Local profile {playerRecord?.id}
+                                <a href={player.rankedinProfile}>RankedIn profile</a><button onClick={onClose}>Close profile</button></div>;`,
+            }));
+        } }],
+    });
+    const [bundle, localBundle] = await Promise.all([
+        createBundle({}),
+        createBundle({ VITE_PUBLIC_RANKEDIN_RANKINGS: 'false' }),
+    ]);
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    t.after(() => browser.close());
+
+    async function withPage(path, mode, assertions, localOnly = false) {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(8000);
+        page.on('pageerror', error => console.error(path, error.message));
+        try {
+            await page.emulateTimezone('America/Los_Angeles');
+            await page.setRequestInterception(true);
+            page.on('request', request => {
+                if (request.url() === 'http://fixture.invalid/') return request.respond({ contentType: 'text/html', body: '<div id="root"></div>' });
+                if (request.url() === 'http://fixture.invalid/native-avatar') return request.respond({ contentType: 'image/svg+xml',
+                    body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' });
+                return request.abort();
+            });
+            await page.goto('http://fixture.invalid/');
+            await page.evaluate(scenario => { window.scenario = scenario; }, { path, initialMode: mode, men, women, nativeMen, nativeWomen });
+            await page.addScriptTag({ content: (localOnly ? localBundle : bundle).outputFiles[0].text });
+            await assertions(page);
+        } finally {
+            await page.close();
+        }
+    }
+    const text = (page, selector, value) => page.waitForFunction((selector, value) =>
+        [...document.querySelectorAll(selector)].some(node => node.textContent.includes(value)), { polling: 50, timeout: 8000 }, selector, value);
+    const button = (page, selector, value) => page.evaluate((selector, value) =>
+        [...document.querySelectorAll(selector)].find(node => node.textContent.trim() === value).click(), selector, value);
+    const edition = (page, selector, date) => page.waitForSelector(`${selector} time[datetime="${date}"]`);
+    const editionReads = page => page.evaluate(() => window.editionCalls.map(([,args]) => [args.p_category,args.p_take]));
+    const nativeEditionReads = page => page.evaluate(() => window.nativeEditionCalls.map(([,args]) => [args.p_category,args.p_take]));
+    const providerReads = page => page.evaluate(() => window.providerCalls);
+    const selectOrg = (page, org) => page.$eval('select[aria-label="Ranking organisation"]', (node, value) => {
+        node.value = value;
+        node.dispatchEvent(new Event('change', { bubbles: true }));
+    }, org);
+
+    await t.test('the full page shows official ties, exact profiles, and players beyond 1,000', () => withPage('/rankings', 'verified', async page => {
+        await edition(page, 'body', '2026-11-30');
+        assert.equal(await page.$eval('time[datetime="2026-11-30"]', node => node.textContent.trim()), 'Verified edition 30 Nov 2026');
+        assert.deepEqual(await editionReads(page), [['men',10000],['women',10000]]);
+        assert.deepEqual(await providerReads(page), []);
+        assert.deepEqual(await page.$$eval('tbody tr', rows => rows.slice(0,2).map(row => row.cells[0].textContent.trim())), ['#1','#1']);
+        await page.$eval('tbody tr:first-child td:nth-child(2) > div', node => node.click());
+        await text(page, '[role=dialog]', 'Local profile 42');
+        assert.equal(await page.$eval('[role=dialog] a', link => link.href), 'https://www.rankedin.com/en/player/R60000');
+        await button(page, '[role=dialog] button', 'Close profile');
+        await page.$eval('input[placeholder="Search player name..."]', node => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(node, 'Complete Board Fixture');
+            node.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await text(page, 'tbody tr', 'Complete Board Fixture');
+        assert.match(await page.$eval('tbody tr', node => node.textContent), /#1003/);
+        await button(page, 'button', 'Women');
+        await edition(page, 'body', '2026-11-23');
+        await selectOrg(page, '16317');
+        assert.equal(await page.$('body time[datetime="2026-11-23"]'), null);
+        await page.$eval('input[placeholder="Search player name..."]', node => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(node, '');
+            node.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await text(page, 'tbody tr', 'Women Provider 16317');
+        assert.deepEqual(await editionReads(page), [['men',10000],['women',10000]]);
+        assert.deepEqual(await providerReads(page), [{org:'16317',take:1000,category:'Men'},{org:'16317',take:1000,category:'Women'}]);
+    }));
+
+    await t.test('an incomplete rollout preserves available standings for both categories', async () => {
+        await withPage('/rankings', 'missing', async page => {
+            await text(page, 'tbody tr', 'Men Provider 15809');
+            assert.deepEqual(await editionReads(page), [['men',10000],['women',10000]]);
+            assert.deepEqual(await providerReads(page), [{org:'15809',take:1000,category:'Men'},{org:'15809',take:1000,category:'Women'}]);
+            assert.equal(await page.$('body time[datetime]'), null);
+        });
+        await withPage('/rankings', 'unavailable', async page => {
+            await text(page, 'tbody tr', 'Rankings unavailable right now.');
+            assert.deepEqual(await providerReads(page), []);
+        });
+        await withPage('/rankings', 'partial-saved', async page => {
+            await text(page, 'tbody tr', 'Men Provider 15809');
+            assert.equal(await page.$('body time[datetime]'), null);
+            await button(page, 'button', 'Women');
+            await edition(page, 'body', '2026-11-23');
+            assert.deepEqual(await providerReads(page), [{org:'15809',take:1000,category:'Men'}]);
+        });
+    });
+
+    await t.test('the RankedIn switch serves saved editions and distinguishes categories without local rankings', async () => {
+        await withPage('/rankings', 'partial-saved', async page => {
+            await text(page, 'tbody tr', 'No ranking edition has been published in 4M for this category.');
+            await button(page, 'button', 'Women');
+            await edition(page, 'body', '2026-11-23');
+            await text(page, 'tbody tr', 'Women Edition Fixture');
+            await page.$eval('tbody tr:first-child td:nth-child(2) > div', node => node.click());
+            await text(page, 'body', 'Showing results saved in 4M.');
+            await text(page, 'body', 'Saved women’s tournament');
+            await button(page, 'button', 'Tournament Results');
+            await text(page, 'body', 'Saved women’s tournament');
+            assert.equal(await page.evaluate(() => document.body.textContent.includes('Unrelated men’s tournament')), false);
+            assert.deepEqual(await page.evaluate(() => window.externalFetches), []);
+        }, true);
+        await withPage('/rankings', 'native', async page => {
+            await edition(page, 'body', '2026-12-01');
+            await text(page, 'tbody tr', '4M Player 3');
+            assert.deepEqual(await providerReads(page), []);
+        }, true);
+        await withPage('/rankings', 'unavailable', async page => {
+            await text(page, 'tbody tr', 'Rankings unavailable right now.');
+            assert.deepEqual(await providerReads(page), []);
+        }, true);
+        for (const path of ['/tournaments/broll', '/federations/other']) {
+            await withPage(path, 'missing', async page => {
+                await text(page, 'body', 'No ranking edition has been published in 4M for this category.');
+                assert.deepEqual(await providerReads(page), []);
+            }, true);
+        }
+    });
+
+    await t.test('published 4M standings and exact profiles work with RankedIn offline', () => withPage('/rankings', 'native', async page => {
+        await edition(page, 'body', '2026-12-01');
+        assert.match(await page.$eval('time[datetime="2026-12-01"]', node => node.textContent.trim()), /^Published by 4M · 0?1 Dec 2026$/);
+        assert.deepEqual(await nativeEditionReads(page), [['men',10000],['women',10000]]);
+        assert.deepEqual(await editionReads(page), []);
+        assert.deepEqual(await providerReads(page), []);
+        assert.deepEqual(await page.$$eval('tbody tr', rows => rows.slice(0, 2).map(row => row.cells[0].textContent.trim())), ['#2','#2']);
+        assert.deepEqual(await page.$$eval('tbody a', nodes => nodes.slice(0, 2).map(node => node.getAttribute('href'))), ['/players?id=142', `/players?id=${exactBigintPlayer}`]);
+        await page.waitForSelector('tbody a[href="/players?id=142"] img[src="/native-avatar"]');
+        await button(page, 'button', 'Women');
+        await text(page, 'tbody tr', 'No ranked players found.');
+        assert.deepEqual(await editionReads(page), []);
+        await button(page, 'button', 'Men');
+        assert.equal(await page.$('[role=dialog]'), null);
+        assert.deepEqual(await providerReads(page), []);
+    }));
+
+    await t.test('4M ranking details show Best 8, full results and trophies for the exact player and revision', () => withPage('/rankings', 'native-results', async page => {
+        await edition(page, 'body', '2026-12-01');
+        const action = 'tbody tr:nth-child(2) button[aria-label="View ranking results for Same Name"]';
+        await page.$eval(action, node => { node.focus(); node.click(); });
+        await text(page, 'dialog[open]', 'Synthetic Nationals');
+        assert.match(await page.$eval('dialog[open]', node => node.textContent), /Major 1/);
+        assert.equal(await page.$('dialog a[href="/calendar/69?tab=results"]'), null);
+        await button(page, 'dialog button', 'All results');
+        await text(page, 'dialog[open]', '9th–16th');
+        assert.equal(await page.$eval('dialog a[href="/calendar/69?tab=results"]', node => node.textContent), 'Synthetic archived event');
+        assert.deepEqual(await page.evaluate(() => window.breakdownCalls), [{p_category:'men',p_edition_revision:7,p_player_id:exactBigintPlayer}]);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('dialog[open]', { hidden:true });
+        assert.equal(await page.$eval(action, node => node === document.activeElement), true);
+        await page.$eval('tbody tr:first-child button[aria-label="View ranking results for Same Name"]', node => node.click());
+        await text(page, 'dialog', 'Result breakdown unavailable for this edition.');
+        assert.deepEqual(await providerReads(page), []);
+    }));
+
+    await t.test('only an uncovered native edition uses saved legacy standings', async () => {
+        await withPage('/rankings', 'native-error', async page => {
+            await text(page, 'tbody tr', 'Rankings unavailable right now.');
+            assert.deepEqual(await editionReads(page), []);
+            assert.deepEqual(await providerReads(page), []);
+        });
+        for (const mode of ['no-native-edition', 'unreviewed-native']) {
+            await withPage('/rankings', mode, async page => {
+                await edition(page, 'body', '2026-11-30');
+                assert.deepEqual(await editionReads(page), [['men',10000],['women',10000]]);
+                assert.deepEqual(await providerReads(page), []);
+            });
+        }
+    });
+
+    await t.test('the Broll page uses its reviewed circuit edition and exact profile without RankedIn', () =>
+        withPage('/tournaments/broll', 'native-circuits', async page => {
+            await edition(page, 'body', '2026-12-02');
+            await text(page, 'h4', 'Same Name');
+            await button(page, 'h4', 'Same Name');
+            await text(page, 'output', 'Opened exact 4M profile 142');
+            assert.deepEqual(await page.evaluate(() => window.circuitEditionCalls), [['broll-men',10000],['broll-women',10000]]);
+            assert.deepEqual(await providerReads(page), []);
+        }));
+
+    await t.test('federation ranking previews route to their exact 4M player without RankedIn', () =>
+        withPage('/federations/other', 'native-circuits', async page => {
+            await text(page, 'button', 'Same Name');
+            await page.evaluate(() => [...document.querySelectorAll('button')].find(node =>
+                node.textContent.includes('Same Name')).click());
+            await text(page, 'output', 'Opened exact 4M profile 142');
+            assert.deepEqual(await page.evaluate(() => window.circuitEditionCalls), [['broll-men',40],['broll-women',40]]);
+            assert.deepEqual(await providerReads(page), []);
+        }));
+
+    await t.test('the rankings selector reads all five Grand Tour categories from 4M', () => withPage('/rankings', 'native-circuits', async page => {
+        await edition(page, 'body', '2026-11-30');
+        await selectOrg(page, '16482');
+        await edition(page, 'body', '2026-12-02');
+        await text(page, 'tbody tr', 'Grand Tour 35');
+        await button(page, 'button', 'Men Over 55');
+        await text(page, 'tbody tr', 'Grand Tour 55');
+        assert.deepEqual(await page.evaluate(() => window.circuitEditionCalls), [35,40,45,50,55].map(age => [`grand-tour-men-${age}`,10000]));
+        assert.deepEqual(await providerReads(page), []);
+    }));
+
+});

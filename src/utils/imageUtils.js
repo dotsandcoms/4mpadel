@@ -53,11 +53,9 @@ export const getDefaultEventBackground = (event) => {
     return SAPA_TIER_DEFAULT_BACKGROUNDS.social;
 };
 
-export const getEventImage = (event) => {
+export const getEventImage = (event, allowsImage = Boolean) => {
     if (!event) return tournamentHero;
-    return event.image
-        || event.custom_image_url
-        || event.poster_image_url
-        || event.image_url
-        || getDefaultEventBackground(event);
+    const image = [event.image, event.custom_image_url, event.poster_image_url, event.image_url]
+        .find(url => url && allowsImage(url));
+    return image || getDefaultEventBackground(event);
 };

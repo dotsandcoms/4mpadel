@@ -4,7 +4,7 @@ import { legacyEventCheckout } from '../utils/legacyEventCheckout';
 import { eventPaymentReference } from '../utils/eventPaymentReference';
 import { eventLicense } from '../utils/licenses';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useNavigate, useParams, useLocation, Link } from 'react-router-dom';
+import { useNavigate, useParams, useLocation, Link, Navigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
@@ -13,6 +13,10 @@ import { fetchPublishedClubs } from '../utils/club';
 import { fetchAllRows } from '../utils/fetchAllRows';
 import { useRankedin } from '../hooks/useRankedin';
 import { publicRankedinResultsCache, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
+import { hidesRankedinEventImages, isRankedinHostedImage, loadPublicEventLandingSource, nativeCompetitionPath, publicEventAsset,
+    publicEventLandingImage, rankedInPublicEventsEnabled, resolvePublicCalendarBookmark, unarchivedEventMessage, withExactEventId } from '../utils/publicEventArchive.js';
+import PublicNativeEventResults, { PublishedPointsTable } from '../components/tournament/PublicNativeEventResults.jsx';
+import { kitKatCompetitionPath } from '../utils/kitKatLeagueData.js';
 import { areRankedinResultsPublished, hasVerifiedRankedinWinners } from '../utils/rankedinTournamentResults';
 import { Calendar as CalendarIcon, MapPin, Loader, Phone, Mail, Globe, Share2, ArrowLeft, ArrowRight, X, CheckCircle, CreditCard, Cloud, CloudRain, CloudLightning, CloudSnow, GitBranch, PlayCircle, Play, ImageIcon, ChevronDown, ChevronUp, FileText, User, Users, UserPlus, Trophy, AlertCircle, Heart, ChevronRight, Gift, Award, Layout, Circle, Check, Clock, Crown, Coins, Grid2x2, Plus, LockKeyhole } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
@@ -26,6 +30,8 @@ import {
     licenseQuote,
 } from '../utils/commerce';
 import ManualEventRegistration from '../components/ManualEventRegistration';
+import ReviewedDivisionBalances from '../components/ReviewedDivisionBalances.jsx';
+import { entryBalanceReference, useReviewedDivisionBalances } from '../hooks/useReviewedDivisionBalances.js';
 import ManualRegistrationEntryCard, { PaymentBadge } from '../components/ManualRegistrationEntryCard';
 import PlayerModal from '../components/PlayerModal';
 import { toast } from 'sonner';
@@ -44,7 +50,6 @@ import { openEventPayment, prepareWebEventPayment } from '../utils/organisationP
 
 const tournamentHero = 'https://images.unsplash.com/photo-1554068865-24cecd4e34b8?auto=format&fit=crop&q=80';
 import logo4m from '../assets/logo_4m_lowercase.png';
-import { getEventImage } from '../utils/imageUtils';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import { isRegistrationClosed } from '../utils/registrationClose';
 import { isPartnerBookingOwner, resolvePartnerPaid } from '../utils/partnerPaymentStatus';
@@ -475,8 +480,8 @@ const EventHeroBranding = ({
             ? `SAPA ${event.sapa_status}${event?.points ? ` ${event.points}` : ''}`.trim()
             : '');
     const logoUrl = isWeekly
-        ? (brandLogoUrl || event?.organiser_logo_url || '').trim() || null
-        : federation?.logoUrl;
+        ? publicEventAsset(brandLogoUrl) || publicEventAsset(event?.organiser_logo_url)
+        : publicEventAsset(federation?.logoUrl);
     const logoAlt = isWeekly
         ? (brandLogoAlt || event?.organiser_name || 'Organiser')
         : federation?.name;
@@ -683,7 +688,7 @@ const EventDetails = () => {
     const [albumInfo, setAlbumInfo] = useState(null);
     const [loadingAlbum, setLoadingAlbum] = useState(true);
     const eventGalleryImages = useMemo(() => Array.isArray(event?.media_gallery_urls)
-        ? [...new Set(event.media_gallery_urls.filter((url) => typeof url === 'string' && url.trim()).map((url) => url.trim()))]
+        ? [...new Set(event.media_gallery_urls.filter((url) => typeof url === 'string' && url.trim()).map((url) => publicEventAsset(url.trim())).filter(Boolean))]
         : [], [event?.media_gallery_urls]);
 
     // Animation Variants
@@ -721,22 +726,38 @@ const EventDetails = () => {
 
     const [hasDraw, setHasDraw] = useState(false);
     const [hasResults, setHasResults] = useState(false);
+    const [competition, setCompetition] = useState(null);
+    const eventCompetition = competition?.event === event ? competition : null;
+    const nativeCompetition = eventCompetition?.source === 'native' ? eventCompetition : null;
+    const archivedCompetition = eventCompetition?.source === 'archive' ? eventCompetition : null;
+    const kitKatArchive = eventCompetition?.source === 'kitkat';
+    const unarchivedCompetition = eventCompetition?.source === 'unarchived';
+    const importedParticipantsSource = archivedCompetition ?? (event?.is_manual ? null : eventCompetition);
+    const hideRankedinImages = hidesRankedinEventImages(event, eventCompetition);
+    const drawPath = nativeCompetition ? nativeCompetitionPath(event) : null;
     const [winners, setWinners] = useState([]);
     const [expandedResults, setExpandedResults] = useState({ 0: true });
 
     // New State for Tabs & Enhanced Data
-    const [activeTab, setActiveTab] = useState('overview'); // 'overview', 'divisions', 'media'
+    const requestedTab = new URLSearchParams(location.search).get('tab');
+    const bookmarkedTab = ['players', 'draws', 'results', 'media'].includes(requestedTab) ? requestedTab : 'overview';
+    const [activeTab, setActiveTab] = useState(bookmarkedTab);
+    useEffect(() => { setActiveTab(bookmarkedTab); }, [slug, bookmarkedTab]);
     const [expandedOverviewCard, setExpandedOverviewCard] = useState(null);
     const [isMobilePlayerInfoOpen, setIsMobilePlayerInfoOpen] = useState(false);
     const [tournamentClasses, setTournamentClasses] = useState([]);
     const [upcomingMatches, setUpcomingMatches] = useState([]);
     const [fetchingRankedinData, setFetchingRankedinData] = useState(false);
-    const [isRankedinRegistrationClosed, setIsRankedinRegistrationClosed] = useState(false);
+    const [isRankedinRegistrationClosed, setIsRankedinRegistrationClosed] = useState(!rankedInPublicEventsEnabled);
 
     const [videoModal, setVideoModal] = useState({ isOpen: false, url: '', title: '' });
     const [participants, setParticipants] = useState({});
     const [playerDivisions, setPlayerDivisions] = useState([]);
     const [fourMPlayers, setFourMPlayers] = useState({});
+    const pickPlayerImage = useCallback((...images) => images.find(image => image && (!hideRankedinImages || !isRankedinHostedImage(image))), [hideRankedinImages]);
+    const getProfileImage = player => pickPlayerImage(
+        fourMPlayers[player.RankedinId || player.Id], fourMPlayers[player.Name?.toLowerCase()], player.Image,
+    );
     const [selectedPlayer, setSelectedPlayer] = useState(null);
     const [loadingPlayerProfile, setLoadingPlayerProfile] = useState(false);
     // Total registered entries for manual events (incl. pending payment, counts
@@ -973,8 +994,8 @@ const EventDetails = () => {
     // Order: 1) organiser logo → org page, 2) event poster (modal), 3) sponsor logos in configured order
     const eventSponsorItems = useMemo(() => {
         const items = [];
-        const orgLogo = linkedOrgLogoUrl;
-        const posterUrl = String(event?.poster_image_url || '').trim();
+        const orgLogo = publicEventAsset(linkedOrgLogoUrl);
+        const posterUrl = publicEventAsset(String(event?.poster_image_url || '').trim());
         const coverUrl = String(event?.custom_image_url || '').trim();
         const sponsors = Array.isArray(event?.sponsor_logos)
             ? event.sponsor_logos.filter((url) => typeof url === 'string' && url.trim())
@@ -991,7 +1012,7 @@ const EventDetails = () => {
         for (const club of linkedClubs) {
             items.push({
                 type: 'club',
-                url: club.logo_url || (club.club_groups?.share_logo ? club.club_groups.logo_url : '') || '',
+                url: publicEventAsset(club.logo_url) || (club.club_groups?.share_logo ? publicEventAsset(club.club_groups.logo_url) : '') || '',
                 href: `/clubs/${club.slug}`,
                 label: club.name,
             });
@@ -1004,7 +1025,7 @@ const EventDetails = () => {
             });
         }
         for (const url of sponsors) {
-            const trimmed = url.trim();
+            const trimmed = publicEventAsset(url.trim());
             if (!trimmed) continue;
             if (orgLogo && trimmed === orgLogo) continue;
             if (posterUrl && trimmed === posterUrl) continue;
@@ -1218,6 +1239,16 @@ const EventDetails = () => {
     // NOTE: never call supabase.auth.getSession() inside onAuthStateChange — that deadlocks the
     // auth lock and causes AbortErrors elsewhere. Use the session passed to the callback instead.
     const [manualUserEmail, setManualUserEmail] = useState('');
+    const [manualViewerId, setManualViewerId] = useState(undefined);
+    const balanceEventId = event?.is_manual && !event.is_league ? event.id : null;
+    const divisionBalanceRead = useReviewedDivisionBalances(supabase, balanceEventId, manualViewerId);
+    const returnedBalanceReferences = new URLSearchParams(location.search).getAll('balanceReference');
+    const returnedBalanceReference = String(slug) === String(balanceEventId)
+        && returnedBalanceReferences.length === 1 && entryBalanceReference(returnedBalanceReferences[0])
+        ? returnedBalanceReferences[0] : null;
+    const { canPayRegularEntryFee } = divisionBalanceRead;
+    const regularPaymentReady = !balanceEventId || divisionBalanceRead.status === 'ready';
+    const showEntryBalance = balanceEventId && (!regularPaymentReady || divisionBalanceRead.entries.length > 0);
     const [accessGrantId, setAccessGrantId] = useState(null);
     const [accessDialogOpen, setAccessDialogOpen] = useState(false);
     const [accessCode, setAccessCode] = useState('');
@@ -1226,6 +1257,8 @@ const EventDetails = () => {
     const [accessViewport, setAccessViewport] = useState(null);
     const [manualRegStatus, setManualRegStatus] = useState({
         hasPendingPayment: false,
+        canPayPending: false,
+        paymentsClosed: false,
         hasRegistrations: false,
         allRegistrationsPaid: false,
         hasAnyRegistration: false,
@@ -1242,6 +1275,8 @@ const EventDetails = () => {
                 || JSON.stringify(previousEntries) === JSON.stringify(nextEntries);
             const statusUnchanged = [
                 'hasPendingPayment',
+                'canPayPending',
+                'paymentsClosed',
                 'hasRegistrations',
                 'allRegistrationsPaid',
                 'hasAnyRegistration',
@@ -1253,6 +1288,8 @@ const EventDetails = () => {
         });
     }, []);
     const manualRegActionsRef = React.useRef({});
+    const refreshManualPaymentEntries = useCallback(() => manualRegActionsRef.current.refreshPaymentEntries?.(), []);
+    const canPayManualEntry = regularPaymentReady && manualRegStatus.canPayPending;
     const [participantsRefreshKey, setParticipantsRefreshKey] = useState(0);
     const [isOnSchedule, setIsOnSchedule] = useState(false);
     const [scheduleBusy, setScheduleBusy] = useState(false);
@@ -1417,9 +1454,9 @@ const EventDetails = () => {
 
             setSelectedPlayer({
                 ...profile,
-                image_url: profile.image_url || fourMPlayers[rId] || fourMPlayers[pName.toLowerCase()] || playerObj.Image || '',
+                image_url: pickPlayerImage(profile.image_url, fourMPlayers[rId], fourMPlayers[pName.toLowerCase()], playerObj.Image),
                 sponsors: Array.isArray(sponsorsList) ? sponsorsList : [],
-                additional_images: Array.isArray(additionalImages) ? additionalImages : [],
+                additional_images: Array.isArray(additionalImages) ? additionalImages.filter(image => pickPlayerImage(image)) : [],
             });
         } catch (err) {
             console.error('Error loading player profile:', err);
@@ -1427,18 +1464,20 @@ const EventDetails = () => {
         } finally {
             setLoadingPlayerProfile(false);
         }
-    }, [loadingPlayerProfile, fourMPlayers]);
+    }, [loadingPlayerProfile, fourMPlayers, pickPlayerImage]);
 
     useEffect(() => {
         let active = true;
         const applySession = (session) => {
             const impersonationEmail = sessionStorage.getItem('admin_test_login_email');
             const targetEmail = impersonationEmail || session?.user?.email;
-            if (active) setManualUserEmail((targetEmail || '').toLowerCase().trim());
+            if (!active) return;
+            setManualUserEmail((targetEmail || '').toLowerCase().trim());
+            setManualViewerId(!impersonationEmail ? session?.user?.id || null : null);
         };
         supabase.auth.getSession()
             .then(({ data: { session } }) => applySession(session))
-            .catch(() => { });
+            .catch(() => applySession(null));
         const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => applySession(session));
         return () => { active = false; listener?.subscription?.unsubscribe?.(); };
     }, []);
@@ -1801,8 +1840,8 @@ const EventDetails = () => {
 
     // Check registration on mount/email change
     useEffect(() => {
-        if (!event) return;
-        const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
+        if (!event || !eventCompetition) return;
+        const rId = eventCompetition.source === 'rankedin' ? eventCompetition.providerId : null;
 
         const checkStatus = async () => {
             const { data: { session } } = await supabase.auth.getSession();
@@ -1950,6 +1989,17 @@ const EventDetails = () => {
                 }
             }
 
+            if (eventCompetition.source === 'archive' && userRID) {
+                for (const division of eventCompetition.roster) {
+                    const team = division.teams.find(({ Participant }) => Participant.Players.some(player =>
+                        rankedinIdsMatch(player.RankedinId, userRID)));
+                    if (!team) continue;
+                    if (!regDivs.some(name => divisionsMatch(name, division.Name))) regDivs.push(division.Name);
+                    const partner = team.Participant.Players.find(player => !rankedinIdsMatch(player.RankedinId, userRID));
+                    if (partner) divPartnersMap[division.Name] = partner.Name;
+                }
+            }
+
             const allRegDivs = Array.from(new Set([...paidDivs, ...regDivs])).filter(Boolean);
             setRegisteredDivisions(allRegDivs);
             setIsRegistered(allRegDivs.length > 0);
@@ -1989,7 +2039,7 @@ const EventDetails = () => {
             }
         };
         checkStatus();
-    }, [event?.id, formData.email, loggedInPlayer, getTournamentParticipants, getTournamentPlayerTabs]);
+    }, [event?.id, eventCompetition, formData.email, loggedInPlayer, getTournamentParticipants, getTournamentPlayerTabs]);
 
     // Debounced email lookup
     useEffect(() => {
@@ -2084,7 +2134,8 @@ const EventDetails = () => {
         let disposed = false;
         const fetchEventDetails = async () => {
             try {
-                const eventQuery = () => supabase.from('calendar').select('*')
+                const eventQuery = () => supabase.from('calendar')
+                    .select(rankedInPublicEventsEnabled ? '*' : '*,event_id_text:id::text')
                     .or('sanction_status.eq.approved,sanction_status.is.null');
                 let query = eventQuery();
 
@@ -2113,6 +2164,9 @@ const EventDetails = () => {
                         redirected = Boolean(data?.slug && data.slug !== slug);
                     }
                 }
+                const resolved = await resolvePublicCalendarBookmark(supabase, slug, data);
+                if (resolved && resolved !== data) redirected = true;
+                data = resolved;
                 if (disposed) return;
                 if (!data) {
                     setEvent(null);
@@ -2133,9 +2187,10 @@ const EventDetails = () => {
                 }
 
                 if (disposed) return;
-                setEvent(data);
-                if (redirected) {
-                    navigate('/calendar/' + encodeURIComponent(data.slug) + location.search + location.hash, { replace: true });
+                setEvent(rankedInPublicEventsEnabled ? data : withExactEventId(data));
+                const canonical = data.slug || data.event_id_text || data.id;
+                if (redirected && String(canonical) !== slug) {
+                    navigate('/calendar/' + encodeURIComponent(canonical) + location.search + location.hash, { replace: true });
                 }
             } catch (error) {
                 if (disposed) return;
@@ -2159,20 +2214,50 @@ const EventDetails = () => {
                 c.TournamentDraws.length > 0
             );
 
-        const checkRankedinStatus = async () => {
+        let active = true;
+        const checkCompetitionStatus = async () => {
             if (!event) return;
             setWinners([]);
+            setTournamentClasses([]);
+            setUpcomingMatches([]);
+            setHasDraw(false);
             setHasResults(false);
-            const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
-
+            setIsRankedinRegistrationClosed(!rankedInPublicEventsEnabled);
+            setFetchingRankedinData(true);
+            const legacyProviderId = event.rankedin_id || extractRankedinId(event.rankedin_url);
+            const source = await loadPublicEventLandingSource(supabase, event, legacyProviderId).catch(error => {
+                console.error('Error checking the public competition source:', error);
+                return { source: 'unavailable' };
+            });
+            if (!active) return;
+            setCompetition({ ...source, event });
+            if (source.source === 'native') {
+                setHasDraw(source.hasDraw);
+                setHasResults(source.hasResults);
+            }
+            if (source.source === 'kitkat') {
+                setIsRankedinRegistrationClosed(true);
+                setFetchingRankedinData(false);
+                return;
+            }
+            if (source.source === 'archive') {
+                setTournamentClasses(source.classes);
+                setWinners(source.winners);
+                setHasDraw(source.hasDraw);
+                setHasResults(source.hasResults);
+                setIsRankedinRegistrationClosed(true);
+                setFetchingRankedinData(false);
+                return;
+            }
+            const rId = rankedInPublicEventsEnabled && source.source === 'rankedin' ? source.providerId : null;
             if (rId) {
-                setFetchingRankedinData(true);
                 try {
                     // Check publication before displaying any cached champions.
                     const [cacheResponse, standings] = await Promise.all([
                         supabase.from('rankedin_results_cache').select('*').eq('event_id', event.id).maybeSingle(),
                         getTournamentStandings(rId),
                     ]);
+                    if (!active) return;
                     const rawCacheRow = cacheResponse.data;
                     const resultsPublished = areRankedinResultsPublished(standings);
                     const publicCache = publicRankedinResultsCache(rId, rawCacheRow);
@@ -2203,6 +2288,7 @@ const EventDetails = () => {
                     } else {
                         try {
                             const info = await getTournamentInfo(rId);
+                            if (!active) return;
                             if (info?.TournamentSidebarModel?.ClosingDate) {
                                 const closingDate = new Date(info.TournamentSidebarModel.ClosingDate);
                                 setIsRankedinRegistrationClosed(closingDate < new Date());
@@ -2261,6 +2347,7 @@ const EventDetails = () => {
                     } else {
                         // 2. Fetch from Live API
                         const classes = await getTournamentClasses(rId);
+                        if (!active) return;
                         const classesList = Array.isArray(classes) ? classes : [];
                         let drawAvailable = classesList.some(classHasPublishedDraw);
                         let apiWinners = [];
@@ -2282,6 +2369,7 @@ const EventDetails = () => {
                         }
 
                         const tournamentWinners = resultsPublished ? await getTournamentWinners(rId, standings) : [];
+                        if (!active) return;
                         if (tournamentWinners && tournamentWinners.length > 0) {
                             apiWinners = tournamentWinners;
                             setWinners(tournamentWinners);
@@ -2294,6 +2382,7 @@ const EventDetails = () => {
 
                         if (!isPassed) {
                             const matchesPreview = await getTournamentMatches({ tournamentId: rId, isFinished: false });
+                            if (!active) return;
                             if (matchesPreview && matchesPreview.length > 0) {
                                 apiUpcomingMatches = matchesPreview.slice(0, 15);
                                 setUpcomingMatches(apiUpcomingMatches);
@@ -2328,36 +2417,27 @@ const EventDetails = () => {
                 } catch (err) {
                     console.error("Error fetching rankedin detailed data:", err);
                 } finally {
-                    setFetchingRankedinData(false);
+                    if (active) setFetchingRankedinData(false);
                 }
-            } else if (event.is_manual) {
-                const { data: nativeDraws } = await supabase
-                    .from('draws')
-                    .select('status')
-                    .eq('event_id', event.id)
-                    .in('status', ['published', 'in_progress', 'completed']);
-                const hasNativeDraw = (nativeDraws || []).length > 0;
-                setHasDraw(hasNativeDraw);
-                setHasResults((nativeDraws || []).some((draw) => draw.status === 'completed'));
-            } else if (event.slug) {
-                setHasDraw(false);
-                setHasResults(false);
+            } else {
+                setFetchingRankedinData(false);
             }
         };
-        checkRankedinStatus();
+        void checkCompetitionStatus();
+        return () => { active = false; };
     }, [event, getTournamentClasses, getTournamentWinners, getTournamentMatches, getTournamentInfo, getTournamentStandings, isEventPassed]);
 
     useEffect(() => {
+        if (!event || (!event.is_manual && !importedParticipantsSource)) return;
+        let active = true;
         const fetchParticipantsData = async () => {
-            if (!event) return;
-
             setFetchingParticipants(true);
             try {
                 let divisions = [];
                 let participantsMap = {};
                 let publicRegistrations = [];
 
-                // Manual events: divisions come only from tournament_divisions (never RankedIn).
+                // Keep local division identities when a historical archive supplies the roster.
                 // Weekly socials have no divisions — one flat entries list.
                 if (event.is_manual && event.is_weekly) {
                     const weeklyDiv = { Id: 'weekly_entries', Name: 'Entries' };
@@ -2431,6 +2511,15 @@ const EventDetails = () => {
                         SeedingRankingSource: divisionRankingSource(d),
                     }));
 
+                    for (const archivedDivision of importedParticipantsSource?.roster ?? []) {
+                        let division = divisions.find(d => divisionsMatch(d.Name, archivedDivision.Name));
+                        if (!division) {
+                            division = { Id: archivedDivision.Id, Name: archivedDivision.Name };
+                            divisions.push(division);
+                        }
+                        participantsMap[division.Id] = archivedDivision.teams;
+                    }
+
                     const { data: localRegs } = await supabase
                         .from('event_registrations_public')
                         .select('id, full_name, partner_name, division, division_id, payment_status, email_hash, partner_email_hash')
@@ -2486,10 +2575,11 @@ const EventDetails = () => {
                     });
 
                 } else {
-                    const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
-
-                    // 1. Fetch from Rankedin if rId exists
-                    if (rId) {
+                    const rId = importedParticipantsSource.providerId;
+                    if (importedParticipantsSource.source === 'archive') {
+                        divisions = importedParticipantsSource.roster.map(({ Id, Name }) => ({ Id, Name }));
+                        for (const division of importedParticipantsSource.roster) participantsMap[division.Id] = division.teams;
+                    } else if (rId) {
                         if (divisions.length === 0) {
                             const fetchedDivs = await getTournamentPlayerTabs(rId);
                             if (fetchedDivs) divisions = fetchedDivs;
@@ -2564,13 +2654,15 @@ const EventDetails = () => {
 
                 }
 
+                if (!active) return;
                 for (const division of divisions) {
                     participantsMap[division.Id] = addPublicPlayerPaymentStatuses(
                         participantsMap[division.Id], publicRegistrations, division, { isWeekly: !!event.is_weekly },
                     );
                 }
                 setPlayerDivisions(divisions);
-                setParticipants(prev => event.is_manual ? participantsMap : { ...prev, ...participantsMap });
+                setParticipants(prev => event.is_manual || importedParticipantsSource?.source === 'archive'
+                    ? participantsMap : { ...prev, ...participantsMap });
 
                 // Gather all player names and Rankedin IDs for bulk database query
                 const names = new Set();
@@ -2630,18 +2722,19 @@ const EventDetails = () => {
                                 playerMap[player.name.toLowerCase()] = player.image_url;
                             }
                         });
-                        setFourMPlayers(playerMap);
+                        if (active) setFourMPlayers(playerMap);
                     }
                 }
             } catch (err) {
-                console.error("Error fetching participants:", err);
+                if (active) console.error("Error fetching participants:", err);
             } finally {
-                setFetchingParticipants(false);
+                if (active) setFetchingParticipants(false);
             }
         };
 
-        fetchParticipantsData();
-    }, [event, getTournamentParticipants, getTournamentPlayerTabs, participantsRefreshKey]);
+        void fetchParticipantsData();
+        return () => { active = false; };
+    }, [event, importedParticipantsSource, getTournamentParticipants, getTournamentPlayerTabs, participantsRefreshKey]);
 
     useEffect(() => {
         const fetchFourMPlayers = async () => {
@@ -2723,11 +2816,15 @@ const EventDetails = () => {
     }, []);
 
     useEffect(() => {
+        if (eventCompetition?.source !== 'rankedin') return;
+        let active = true;
         const fetchGlobalRankings = async () => {
             try {
-                // Fetch SAPA Men & Women rankings (federation Rankedin ID, SAPA fallback)
+                // Legacy seed cards still use the provider's rankings.
                 const men = await getOrganisationRankings(3, 82, 2000);
+                if (!active) return;
                 const women = await getOrganisationRankings(4, 83, 2000);
+                if (!active) return;
                 const map = new Map();
                 if (men) men.forEach(r => { if (r.Name) map.set(r.Name.toLowerCase(), r.Standing); });
                 if (women) women.forEach(r => { if (r.Name) map.set(r.Name.toLowerCase(), r.Standing); });
@@ -2736,8 +2833,9 @@ const EventDetails = () => {
                 console.error("Error fetching global rankings:", err);
             }
         };
-        fetchGlobalRankings();
-    }, [getOrganisationRankings]);
+        void fetchGlobalRankings();
+        return () => { active = false; };
+    }, [eventCompetition, getOrganisationRankings]);
 
     useEffect(() => {
         let cancelled = false;
@@ -2768,7 +2866,11 @@ const EventDetails = () => {
                         .order('sort_order', { ascending: true });
 
                     if (!cancelled && images && !imageError) {
-                        setAlbumPhotos(images);
+                        setAlbumPhotos(images.map(image => ({
+                            ...image,
+                            thumbnail_url: publicEventAsset(image.thumbnail_url),
+                            image_url: publicEventAsset(image.image_url),
+                        })).filter(image => image.thumbnail_url || image.image_url));
                     }
                 }
             } catch (err) {
@@ -3343,6 +3445,7 @@ const EventDetails = () => {
     useEffect(() => {
         const cta = location.state?.eventCta;
         if (!cta || !event?.id || loading) return;
+        if (cta === 'register' && !event.is_manual && !eventCompetition) return;
 
         let cancelled = false;
         let attempts = 0;
@@ -3409,7 +3512,7 @@ const EventDetails = () => {
                         return;
                     }
                     manualRegActionsRef.current?.openRegistration?.();
-                } else {
+                } else if (rankedInPublicEventsEnabled && eventCompetition.source === 'rankedin') {
                     const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
                     if (rId) {
                         const slugPart = event?.slug ? `/${event.slug}` : '';
@@ -3427,7 +3530,7 @@ const EventDetails = () => {
             clearTimeout(timer);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [event?.id, event?.is_manual, loading, location.state?.eventCta, manualUserEmail]);
+    }, [event?.id, event?.is_manual, eventCompetition?.source, loading, location.state?.eventCta, manualUserEmail]);
 
     if (loading) {
         return (
@@ -3448,7 +3551,11 @@ const EventDetails = () => {
         );
     }
 
+    const kitKatBookmark = kitKatArchive && kitKatCompetitionPath(bookmarkedTab);
+    if (kitKatBookmark) return <Navigate replace to={kitKatBookmark} />;
+
     const handleRankedinRedirect = () => {
+        if (!rankedInPublicEventsEnabled || archivedCompetition || kitKatArchive) return;
         if (isCancelled) {
             toast.error('This event has been cancelled');
             return;
@@ -3510,9 +3617,22 @@ const EventDetails = () => {
         manualRegActionsRef.current?.openRegistration?.();
     };
 
+    const openReviewedBalance = () => {
+        setActiveTab('overview');
+        requestAnimationFrame(() => {
+            const section = document.getElementById('reviewed-division-balance');
+            section?.focus({ preventScroll: true });
+            section?.scrollIntoView({ block: 'nearest' });
+        });
+    };
+
     const openManualPayFlow = () => {
         if (!manualUserEmail) {
             promptMembersOnly();
+            return;
+        }
+        if (showEntryBalance && manualRegStatus.hasPendingPayment && !canPayManualEntry) {
+            openReviewedBalance();
             return;
         }
         manualRegActionsRef.current?.openPayFlow?.();
@@ -3559,7 +3679,7 @@ const EventDetails = () => {
     };
 
     // Prefer uploaded custom cover; fall back to SAPA tier default.
-    const heroBackgroundUrl = getEventImage(event);
+    const heroBackgroundUrl = publicEventLandingImage(event, hideRankedinImages);
 
     const renderCalendarButton = (wrapperClass = '', iconOnly = false) => (
         <div ref={calendarMenuRef} className={`relative ${wrapperClass}`}>
@@ -3686,12 +3806,12 @@ const EventDetails = () => {
                 </div>
             </div>
 
-            <button
+            {rankedInPublicEventsEnabled && <button
                 onClick={handleRankedinRedirect}
                 className="flex w-full sm:w-auto items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg border border-green-600 text-green-700 hover:bg-green-50 transition-colors font-medium text-sm whitespace-nowrap shrink-0 sm:self-center"
             >
                 <span className="text-lg leading-none">+</span> Add Division
-            </button>
+            </button>}
         </div>
     );
 
@@ -3754,8 +3874,8 @@ const EventDetails = () => {
                             key={entry.id}
                             entry={entry}
                             playerName={entry.wasAddedByPartner ? (loggedInPlayer?.name || 'You') : 'You'}
-                            playerAvatar={loggedInPlayer?.image_url}
-                            partnerAvatar={entry.partnerName ? fourMPlayers[entry.partnerName.toLowerCase().trim()] : null}
+                            playerAvatar={pickPlayerImage(loggedInPlayer?.image_url)}
+                            partnerAvatar={pickPlayerImage(fourMPlayers[entry.partnerName?.toLowerCase().trim()])}
                             variant="banner"
                             accent={theme?.fill || '#CCFF00'}
                             showActions
@@ -3783,7 +3903,7 @@ const EventDetails = () => {
                 {(manualRegStatus.hasPendingPayment || manualRegStatus.canAddDivision) && (
                     <div className={`flex flex-col gap-2.5 mt-4 pt-4 border-t ${manualAllPaid ? 'border-emerald-200/60' : 'border-amber-200/60'
                         }`}>
-                        {manualRegStatus.canPayPending && (
+                        {canPayManualEntry && (
                             <button
                                 type="button"
                                 onClick={() => manualRegActionsRef.current?.openPayFlow?.()}
@@ -3793,12 +3913,12 @@ const EventDetails = () => {
                                 Pay Entry <CreditCard className="w-4 h-4" />
                             </button>
                         )}
-                        {manualRegStatus.canPayPending && event.allow_payments_after_close !== false && registrationClosed && (
+                        {canPayManualEntry && event.allow_payments_after_close !== false && registrationClosed && (
                             <p className="text-xs text-amber-800/80 text-center leading-relaxed">
                                 Registration has closed. You can still pay for your existing entries.
                             </p>
                         )}
-                        {manualRegStatus.hasPendingPayment && manualRegStatus.paymentsClosed && !manualRegStatus.canPayPending && (
+                        {manualRegStatus.hasPendingPayment && manualRegStatus.paymentsClosed && !canPayManualEntry && (
                             <p className="text-xs text-amber-800/80 text-center leading-relaxed">
                                 Payments have closed. Contact the organiser about your outstanding entry fees.
                             </p>
@@ -3881,7 +4001,7 @@ const EventDetails = () => {
                 <title>{`${event.event_name} | 4M Padel`}</title>
                 <meta property="og:title" content={`${event.event_name} | 4M Padel`} />
                 <meta property="og:description" content={`${event.event_dates || ''} at ${event.venue || ''}. View draws, results, and registration info on 4M Padel.`} />
-                <meta property="og:image" content={getEventImage(event)} />
+                <meta property="og:image" content={heroBackgroundUrl} />
                 <meta property="og:type" content="article" />
             </Helmet>
 
@@ -4036,7 +4156,7 @@ const EventDetails = () => {
                                             if (!isEventPassed) {
                                                 if (manualRegStatus.allRegistrationsPaid && manualRegStatus.hasRegistrations) {
                                                     cta = null;
-                                                } else if (manualRegStatus.hasPendingPayment) {
+                                                } else if (canPayManualEntry) {
                                                     cta = (
                                                         <button
                                                             type="button"
@@ -4202,8 +4322,10 @@ const EventDetails = () => {
                                         if (event.is_manual) {
                                             if (manualRegStatus.allRegistrationsPaid && manualRegStatus.hasRegistrations) {
                                                 countdownCta = { label: 'Manage Entry', onClick: openManageEntry };
-                                            } else if (manualRegStatus.hasPendingPayment) {
+                                            } else if (canPayManualEntry) {
                                                 countdownCta = { label: 'Pay Now', onClick: openManualPayFlow };
+                                            } else if (showEntryBalance && manualViewerId && manualRegStatus.hasPendingPayment) {
+                                                countdownCta = { label: 'Check entry balance', onClick: openReviewedBalance };
                                             } else if (manualRegStatus.hasPendingPayment || manualRegStatus.hasRegistrations || manualRegStatus.hasAnyRegistration) {
                                                 countdownCta = { label: 'Manage Entry', onClick: openManageEntry };
                                             } else if (
@@ -4260,10 +4382,18 @@ const EventDetails = () => {
                             { id: 'results', label: 'Results' },
                             { id: 'media', label: 'Media' },
                         ].map(({ id, label }) => {
+                            const kitKatSection = kitKatArchive && kitKatCompetitionPath(id);
+                            if (kitKatSection) return (
+                                <Link key={id} to={kitKatSection}
+                                    className="flex-1 py-4 text-sm font-semibold border-b-2 border-transparent text-gray-400 hover:text-gray-700 hover:border-gray-300 whitespace-nowrap text-center">
+                                    {{ players: 'Teams', draws: 'Fixtures', results: 'Standings' }[id]}
+                                </Link>
+                            );
                             const active = activeTab === id;
                             return (
                                 <button
                                     key={id}
+                                    aria-pressed={active}
                                     onClick={() => {
                                         if (id !== activeTab) trackWebEvent('feature_interaction', { feature: 'event_details', action: 'tab', selection: id });
                                         setActiveTab(id);
@@ -4294,6 +4424,20 @@ const EventDetails = () => {
                             {/* ══ OVERVIEW TAB ══ */}
                             {activeTab === 'overview' && (
                                 <div className="flex flex-col gap-6">
+                                    {unarchivedCompetition && <p role="status" className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
+                                        {unarchivedEventMessage}
+                                    </p>}
+                                    {balanceEventId && manualViewerId && <ReviewedDivisionBalances key={String(balanceEventId) + ':' + manualViewerId}
+                                        client={supabase} eventId={balanceEventId} actorId={manualViewerId} balanceRead={divisionBalanceRead}
+                                        reference={returnedBalanceReference} registrationEntries={manualRegStatus.entries}
+                                        showReadStatus={manualRegStatus.hasAnyRegistration} onPaymentConfirmed={refreshManualPaymentEntries} />}
+                                    {balanceEventId && manualViewerId === null && !manualUserEmail && returnedBalanceReference && (
+                                        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+                                            <p>Sign in to check your entry balance payment.</p>
+                                            <button type="button" className="min-h-11 rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white"
+                                                onClick={promptMembersOnly}>Sign in</button>
+                                        </div>
+                                    )}
                                     {event.is_manual && registrationNotYetOpen && (
                                         <div id="manual-registration" className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
                                             <div className="w-12 h-12 mx-auto rounded-2xl bg-gray-100 flex items-center justify-center mb-3">
@@ -4347,6 +4491,7 @@ const EventDetails = () => {
                                                 highlightClassName={registrationHighlightClass}
                                                 accessGrantId={accessGrantId}
                                                 onAccessRequired={requestRegistrationAccess}
+                                                canPayRegularEntryFee={canPayRegularEntryFee}
                                             />
                                         </div>
                                     )}
@@ -5025,14 +5170,6 @@ const EventDetails = () => {
                                                                 const players = (p.Players && p.Players.length > 0)
                                                                     ? p.Players
                                                                     : [p.FirstPlayer, p.SecondPlayer].filter(Boolean);
-                                                                const getProfileImage = (playerObj) => {
-                                                                    if (!playerObj) return null;
-                                                                    const rId = playerObj.RankedinId || playerObj.Id?.toString();
-                                                                    const pName = (playerObj.Name || '').toLowerCase();
-                                                                    if (rId && fourMPlayers[rId]) return fourMPlayers[rId];
-                                                                    if (pName && fourMPlayers[pName]) return fourMPlayers[pName];
-                                                                    return playerObj.Image;
-                                                                };
                                                                 return (
                                                                     <div key={p.Id || pIdx} className="bg-white px-4 py-2.5 sm:px-5 sm:py-3 border-b border-gray-100 last:border-0 hover:bg-gray-50/50 transition-colors">
                                                                         <div className="flex items-center gap-3 sm:gap-4">
@@ -5170,14 +5307,6 @@ const EventDetails = () => {
                                                                                 const seed = p.Seed;
                                                                                 const manualSeedInfo = event.is_manual ? manualTeamSeeds[cls.Id]?.teams.find((t) => t.id === p.Id) : null;
                                                                                 
-                                                                                const getProfileImage = (playerObj) => {
-                                                                                    if (!playerObj) return null;
-                                                                                    const rId = playerObj.RankedinId || playerObj.Id?.toString();
-                                                                                    const pName = (playerObj.Name || '').toLowerCase();
-                                                                                    if (rId && fourMPlayers[rId]) return fourMPlayers[rId];
-                                                                                    if (pName && fourMPlayers[pName]) return fourMPlayers[pName];
-                                                                                    return playerObj.Image;
-                                                                                };
 
                                                                                 const displayNumber = manualSeedInfo?.seed ?? (seed ? Number(seed) : null) ?? (rank ? Number(rank) : null) ?? (pIdx + 1);
 
@@ -5273,8 +5402,8 @@ const EventDetails = () => {
                                     ) : (
                                         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-6 py-16 flex flex-col items-center text-center">
                                             <Users className="w-12 h-12 text-gray-200 mb-4" />
-                                            <h3 className="text-base font-semibold text-slate-900 mb-2">No Players Yet</h3>
-                                            <p className="text-sm text-gray-400">The player list will populate closer to the event.</p>
+                                            <h3 className="text-base font-semibold text-slate-900 mb-2">{unarchivedCompetition ? 'Player list unavailable' : 'No Players Yet'}</h3>
+                                            <p className="text-sm text-gray-400">{unarchivedCompetition ? unarchivedEventMessage : 'The player list will populate closer to the event.'}</p>
                                         </div>
                                     )}
                                 </div>
@@ -5290,7 +5419,7 @@ const EventDetails = () => {
                                         </div>
                                     ) : hasDraw || hasResults ? (
                                         <Link
-                                            to={`/draws/${event.slug || event.rankedin_id || extractRankedinId(event.rankedin_url)}`}
+                                            to={drawPath || `/draws/${event.slug || event.rankedin_id || extractRankedinId(event.rankedin_url)}`}
                                             className="flex items-center justify-between p-6 bg-[#0a0a0a] rounded-2xl shadow-lg hover:bg-[#0a0a0a]/90 transition-all group"
                                         >
                                             <div className="flex items-center gap-4">
@@ -5299,7 +5428,7 @@ const EventDetails = () => {
                                                 </div>
                                                 <div>
                                                     <h3 className="text-sm font-semibold text-white tracking-normal">Tournament Draws</h3>
-                                                    <p className="text-[10px] font-bold text-[#CCFF00] uppercase tracking-widest mt-0.5">View Live Brackets & Match Results</p>
+                                                    <p className="text-[10px] font-bold text-[#CCFF00] uppercase tracking-widest mt-0.5">{archivedCompetition && !rankedInPublicEventsEnabled ? 'View archived brackets and match results' : 'View Live Brackets & Match Results'}</p>
                                                 </div>
                                             </div>
                                             <ArrowRight className="w-5 h-5 text-[#CCFF00] group-hover:translate-x-1 transition-transform" />
@@ -5307,8 +5436,9 @@ const EventDetails = () => {
                                     ) : (
                                         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-6 py-16 flex flex-col items-center text-center">
                                             <GitBranch className="w-12 h-12 text-gray-200 mb-4" />
-                                            <h3 className="text-base font-semibold text-slate-900 mb-2">{requiresRankedinPublication(event.rankedin_id || extractRankedinId(event.rankedin_url)) ? 'Draw not available' : 'Draws Coming Soon'}</h3>
-                                            {!requiresRankedinPublication(event.rankedin_id || extractRankedinId(event.rankedin_url)) && <p className="text-sm text-gray-400">Draws will be released shortly before the tournament begins.</p>}
+                                            <h3 className="text-base font-semibold text-slate-900 mb-2">{unarchivedCompetition || requiresRankedinPublication(event.rankedin_id || extractRankedinId(event.rankedin_url)) ? 'Draw not available' : 'Draws Coming Soon'}</h3>
+                                            {unarchivedCompetition ? <p className="text-sm text-gray-400">{unarchivedEventMessage}</p>
+                                                : !requiresRankedinPublication(event.rankedin_id || extractRankedinId(event.rankedin_url)) && <p className="text-sm text-gray-400">Draws will be released shortly before the tournament begins.</p>}
                                         </div>
                                     )}
                                 </div>
@@ -5317,7 +5447,14 @@ const EventDetails = () => {
                             {/* ══ RESULTS TAB ══ */}
                             {activeTab === 'results' && (
                                 <div className="space-y-6">
-                                    {isEventPassed || hasResults ? (
+                                    {nativeCompetition ? (
+                                        <PublicNativeEventResults key={event.id} event={event} competition={nativeCompetition} />
+                                    ) : unarchivedCompetition ? (
+                                        <div className="rounded-2xl border border-slate-200 bg-white p-6">
+                                            <h2 className="font-semibold text-slate-900">Results unavailable</h2>
+                                            <p className="mt-2 text-sm text-slate-600">{unarchivedEventMessage}</p>
+                                        </div>
+                                    ) : isEventPassed || hasResults ? (
                                         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
                                             <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100">
                                                 <div className="w-8 h-8 rounded-lg bg-[#CCFF00]/20 flex items-center justify-center">
@@ -5413,6 +5550,12 @@ const EventDetails = () => {
                                             <p className="text-sm text-gray-400">Tournament results will appear here once the organiser publishes the final standings.</p>
                                         </div>
                                     )}
+                                    {archivedCompetition?.hasResults && <Link
+                                        to={`/results/${encodeURIComponent(event.slug && !/^\d+$/.test(event.slug) ? event.slug : archivedCompetition.providerId)}`}
+                                        className="inline-flex text-sm font-semibold text-slate-900 underline underline-offset-4">
+                                        View tournament results
+                                    </Link>}
+                                    {archivedCompetition?.points.length > 0 && <PublishedPointsTable divisions={archivedCompetition.points} />}
                                 </div>
                             )}
 
@@ -5530,7 +5673,7 @@ const EventDetails = () => {
                             const rId = event.rankedin_id || extractRankedinId(event.rankedin_url);
                             return (
                                 <Link
-                                    to={`/draws/${event.slug || rId}`}
+                                    to={drawPath || `/draws/${event.slug || rId}`}
                                     className="flex items-center justify-center gap-2 w-full py-3.5 rounded-xl font-semibold text-xs tracking-normal transition-all hover:brightness-110"
                                     style={registeredStatusStyle}
                                 >
@@ -6332,6 +6475,7 @@ const EventDetails = () => {
                         player={selectedPlayer}
                         onClose={() => setSelectedPlayer(null)}
                         userEmail={manualUserEmail}
+                        allowRankedin={rankedInPublicEventsEnabled}
                     />
                 )}
             </AnimatePresence>

@@ -18,18 +18,20 @@ import { startForegroundTask } from '@/lib/foreground-task';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionButton, Notice } from '@/components/events/event-ui';
-import { cancelEventCheckout, eventCheckoutState, confirmCheckout, invokeCheckout, type CheckoutInput, type Quote } from '@/lib/event-checkout';
-import { currentEmail, fetchDivisions, fetchEvent, fetchMyEventRegistrations, setEventScheduled, type Division, type EventDetail } from '@/lib/events';
+import { cancelEventCheckout, eventCheckoutState, confirmCheckout, invokeCheckout, isPaidStagingCheckoutEvent, type CheckoutInput, type Quote } from '@/lib/event-checkout';
+import { currentEmail, fetchDivisions, fetchEntryBalances, fetchEvent, fetchMyEventRegistrations, setEventScheduled, type Division, type EventDetail } from '@/lib/events';
+import { canPayReviewedDivisionBalance } from '@/lib/entry-balance-contract';
 import { entryFee, formatMoney, registrationState, registrationPaymentClosed } from '@/lib/event-rules';
 import { openSitePath } from '@/lib/site';
 import { supabase } from '@/lib/supabase';
 import { parsePaymentReturn } from '@/lib/payment-return';
 import { loadingBlue, lightBrand as brand } from '@/theme/tokens';
+import { publicEventAsset, rankedInPublicEventsEnabled } from '@/lib/public-event-source';
 import { requestPushPermission } from '@/lib/notifications';
 import { fetchProfileDetails } from '@/lib/profile-details';
 
 async function registrationProfile(email: string) {
-  const { data: player, error } = await supabase.from('players').select('id,name,email,contact_number,license_type,paid_registration,points,rankings,gender,category,image_url,rankedin_id,temporary_licenses(event_id,event_date)').ilike('email', email).maybeSingle();
+  const { data: player, error } = await supabase.from('players').select('id,name,email,contact_number,license_type,paid_registration,points,rankings,gender,category,image_url,temporary_licenses(event_id,event_date)').ilike('email', email).maybeSingle();
   if (error) throw error;
   let details = null;
   let levelUnavailable = false;
@@ -58,6 +60,8 @@ function RegistrationFlow() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [event, setEvent] = useState<(EventDetail & { collect_tshirt_size?: boolean }) | null>(null);
+  const checkoutEventId = event?.id || Number(id);
+  const stagingCheckout = isPaidStagingCheckoutEvent(checkoutEventId);
   const availability = event ? registrationState(event, null, now) : 'open';
   const [paymentIntent, setPaymentIntent] = useState<'pay' | 'reserve'>('pay');
   const allowPayLater = !payOnly && event?.weekly_payment_policy === 'allow_reserve' && (event.payment_method || 'platform') === 'platform';
@@ -68,11 +72,10 @@ function RegistrationFlow() {
   const [levelUnavailable, setLevelUnavailable] = useState(false);
   const editingProfile = useRef(false);
   const [refreshingProfile, setRefreshingProfile] = useState(false);
-  const [rankedinAccount, setRankedinAccount] = useState<boolean | null>(null);
   const [licences, setLicences] = useState<LicenceOption[]>([]);
   const [licenseChoice, setLicenseChoice] = useState<'temporary' | 'full'>();
   const [hasLicence, setHasLicence] = useState(false);
-  const [profile, setProfile] = useState<{ id: string; rankedin_id?: string; name: string; email: string; contact_number: string; license_type: string; points: number | null; image_url: string | null } | null>(null);
+  const [profile, setProfile] = useState<{ id: string; name: string; email: string; contact_number: string; license_type: string; points: number | null; image_url: string | null } | null>(null);
   const [existingDivisionIds, setExistingDivisionIds] = useState<string[]>([]);
   const scroll = useRef<ScrollView>(null);
   const goStep = (value: number) => { setStep(value); scroll.current?.scrollTo({ y: 0, animated: true }); };
@@ -114,10 +117,10 @@ function RegistrationFlow() {
   const showPaymentStatus = !!reference && (!payOnly || checkoutStarted || payment_return === '1');
   const [done, setDone] = useState(false);
   useEffect(() => {
-    if (!loading && event?.is_manual && !done) {
+    if (!stagingCheckout && !loading && event?.is_manual && !done) {
       void trackEvent('registration_step', { step, flow: payOnly ? 'pay' : 'register', item_count: selected.length });
     }
-  }, [loading, event?.id, event?.is_manual, step, payOnly, done]);
+  }, [stagingCheckout, loading, event?.id, event?.is_manual, step, payOnly, done]);
   const [paymentPending, setPaymentPending] = useState(false);
   const [partnerPayAccepted, setPartnerPayAccepted] = useState(false);
   const attempt = useRef(Crypto.randomUUID());
@@ -134,17 +137,17 @@ function RegistrationFlow() {
       const { player, level, levelUnavailable } = await registrationProfile(email);
       if (!active) return;
       setProfile(player ? withSapaMainRanking(player) : null); setPlaytomic(level); setLevelUnavailable(levelUnavailable);
-      if (player?.rankedin_id) setRankedinAccount(true);
     })().catch(failure => { if (active) showError(failure instanceof Error ? failure.message : 'Could not refresh your profile. Reopen registration to try again.'); })
       .finally(() => { if (active) setRefreshingProfile(false); });
     return () => { active = false; };
   }, [id]));
+  const profilePhoto = publicEventAsset(profile?.image_url);
   const missingProfileFields = [!profile?.name?.trim() && 'name', !profile?.contact_number?.trim() && 'mobile number'].filter(Boolean);
-  const input: CheckoutInput = { paymentIntent: reserving ? 'reserve' : 'pay', ...(payOnly ? { mode: 'pay' as const } : {}), eventId: event?.id || Number(id), divisionIds: selected, partnerEmail: partnerEmail.trim().toLowerCase(),
+  const input: CheckoutInput = { paymentIntent: reserving ? 'reserve' : 'pay', ...(payOnly ? { mode: 'pay' as const } : {}), eventId: checkoutEventId, divisionIds: selected, partnerEmail: partnerEmail.trim().toLowerCase(),
     selections: event?.is_weekly ? undefined : selected.map(divisionId => ({ divisionId, ...partners[divisionId], ...(payOnly ? { payForSelf: paymentChoices[divisionId]?.self ?? false, payForPartner: paymentChoices[divisionId]?.partner ?? false } : {}) })), licenseChoice,
     ...(!payOnly || sponsorChanged ? { tshirtLogoUrl, tshirtSponsorName } : {}), partnerTshirtLogoUrl, partnerTshirtSponsorName,
     payForSelf: payOnly && event?.is_weekly ? paymentChoices.weekly?.self : undefined,
-    payForPartner: payOnly && event?.is_weekly ? paymentChoices.weekly?.partner : payForPartner, tshirtSize, partnerTshirtSize, accessGrantId: grant, isTest: __DEV__ };
+    payForPartner: payOnly && event?.is_weekly ? paymentChoices.weekly?.partner : payForPartner, tshirtSize, partnerTshirtSize, accessGrantId: grant };
   const load = async () => {
     setReturnedFromCheckout(false); setCheckoutStarted(false);
     setLoading(true); setError(''); setErrorToast(null); setQuote(null); setPaymentOptions([]); setAgreed(false); setReference(null); setCheckoutUrl(null); setDone(false); setPartnerEmail(''); setPartnerName('');
@@ -153,6 +156,19 @@ function RegistrationFlow() {
       setEvent(row);
       setDivisions(row.is_manual && !row.is_weekly ? await fetchDivisions(row.id) : []);
       const email = await currentEmail();
+      const reviewExisting = payOnly && row.is_manual && payment_return !== '1';
+      if (reviewExisting && !email) throw new Error('Sign in to pay your existing entry.');
+      const reviewed = reviewExisting && !row.is_league
+        ? (await fetchEntryBalances(row.id)).filter(balance => balance.reviewedDivisionMove) : [];
+      const movedEntry = reviewed.find(balance => balance.registrationId === entry);
+      if (movedEntry && (canPayReviewedDivisionBalance(movedEntry) || movedEntry.paymentReference)) {
+        router.replace({ pathname: '/events/pay-balance', params: {
+          registrationId: movedEntry.registrationId,
+          ...(!canPayReviewedDivisionBalance(movedEntry) && { reference: movedEntry.paymentReference }),
+        } });
+        return;
+      }
+      if (movedEntry || (!entry && reviewed.length)) throw new Error('Open Manage entry on the event page to review your division move balance.');
       let restoredPartnerPayment = payForPartner;
       if (email) {
         const { player, level, levelUnavailable } = await registrationProfile(email);
@@ -160,7 +176,6 @@ function RegistrationFlow() {
         const { data: eligibility, error: licenseError } = await supabase.rpc('player_license_eligibility', { p_player_id: player?.id, p_event_id: row.id });
         if (licenseError) throw licenseError;
         setHasLicence(!!(eligibility?.full || eligibility?.temporary));
-        if (player?.rankedin_id) setRankedinAccount(true);
         const { data: commerce, error: pricingError } = await supabase.from('commerce_config').select('*').eq('id', 'default').maybeSingle();
         if (pricingError) throw pricingError;
         const { data: season, error: seasonError } = await supabase.from('license_seasons').select('*').eq('year', eligibility?.purchase_year || Number(String(row.start_date).slice(0,4))).maybeSingle();
@@ -197,20 +212,20 @@ function RegistrationFlow() {
         storageKey.current = `native-checkout:${email}:${row.id}${payOnly ? ':pay' : ''}`;
         const stored = await AsyncStorage.getItem(storageKey.current);
         if (stored) {
-          try { const pending = JSON.parse(stored); const savedState = await eventCheckoutState(pending.reference);
+          try { const pending = JSON.parse(stored); const savedState = await eventCheckoutState(row.id, pending.reference);
             if (savedState.state === 'expired') { await AsyncStorage.removeItem(storageKey.current); showError(payOnly ? 'Your previous payment attempt expired. Your saved entry is still awaiting payment.' : 'Your unpaid checkout expired. You are not registered. Start registration again.'); }
             else { setReference(pending.reference); setCheckoutUrl(pending.url); setReturnedFromCheckout(!!pending.returnedFromCheckout); if (pending.quote) setQuote(pending.quote); if (pending.selected) setSelected(pending.selected); if (pending.paymentChoices) setPaymentChoices(pending.paymentChoices); restoredPartnerPayment = pending.payForPartner; setPayForPartner(restoredPartnerPayment); }
           }
           catch (failure) { if (stored.trim().startsWith('{')) throw failure; setReference(stored); }
         }
       }
-      if (payOnly && row.is_manual && payment_return !== '1') {
-        if (!email) throw new Error('Sign in to pay your existing entry.');
+      if (reviewExisting) {
         const result = await invokeCheckout({ ...input, eventId: row.id, mode: 'pay', payForPartner: restoredPartnerPayment });
+        const eligibleEntries = (result.quote.entries || []).filter(item => !reviewed.some(marked => marked.registrationId === item.id));
         setQuote(result.quote);
-        setPaymentOptions(result.quote.entries || []);
+        setPaymentOptions(eligibleEntries);
         const restored: Record<string, PartnerChoice> = {};
-        for (const entry of result.quote.entries || []) {
+        for (const entry of eligibleEntries) {
           if (!entry.divisionId) continue;
           const { data: found } = entry.partnerEmail ? await supabase.rpc('find_registration_partner', { p_email: entry.partnerEmail, p_event_id: row.id }) : { data: [] };
           const p = found?.find((p: any) => p.email?.toLowerCase() === entry.partnerEmail?.toLowerCase());
@@ -219,10 +234,10 @@ function RegistrationFlow() {
           restored[entry.divisionId] = { fullLicensePrice: partnerEligibility?.full_price == null ? undefined : Number(partnerEligibility.full_price), partnerEmail: entry.partnerEmail, partnerName: entry.partnerName || undefined, tshirtLogoUrl: entry.partnerTshirtLogoUrl, tshirtSponsorName: entry.partnerTshirtSponsorName, partnerId: p?.id, image_url: p?.image_url, activeLicence: !!(partnerEligibility?.full || partnerEligibility?.temporary), payForPartner: entry.partnerEmail && entry.partnerPaymentStatus !== 'paid' ? restoredPartnerPayment ?? true : false };
         }
         setPartners(restored);
-        if (entry && !(result.quote.entries || []).some(item => item.id === entry)) throw new Error('This entry is no longer available for payment. Return to the event and refresh.');
-        const targetIds = entry ? (result.quote.entries || []).filter(item => item.id === entry && item.divisionId).map(item => item.divisionId!) : Object.keys(restored);
+        if (entry && !eligibleEntries.some(item => item.id === entry)) throw new Error('This entry is no longer available for payment. Return to the event and refresh.');
+        const targetIds = entry ? eligibleEntries.filter(item => item.id === entry && item.divisionId).map(item => item.divisionId!) : Object.keys(restored);
         setSelected(targetIds);
-        setPaymentChoices(Object.fromEntries((result.quote.entries || []).map(item => {
+        setPaymentChoices(Object.fromEntries(eligibleEntries.map(item => {
           const included = !entry || item.id === entry;
           return [item.divisionId || 'weekly', { self: included && item.paymentStatus !== 'paid', partner: included && item.paymentStatus === 'paid' && !!item.partnerEmail && item.partnerPaymentStatus !== 'paid' }];
         })));
@@ -234,12 +249,12 @@ function RegistrationFlow() {
   const run = async (action: () => Promise<void>) => {
     if (submitted.current) return;
     submitted.current = true; setBusy(true); setError(''); setErrorToast(null);
-    try { await action(); } catch (e) { void trackEvent('action_error', { feature: 'registration' }); showError(e instanceof Error ? e.message : 'Could not complete that action.'); }
+    try { await action(); } catch (e) { if (!stagingCheckout) void trackEvent('action_error', { feature: 'registration' }); showError(e instanceof Error ? e.message : 'Could not complete that action.'); }
     finally { submitted.current = false; setBusy(false); }
   };
   const [showSavedBanner, setShowSavedBanner] = useState(false);
   const finish = async (pending: boolean) => {
-    if (mode !== 'pay' && mode !== 'add-partner' && !quote?.isTest) {
+    if (!stagingCheckout && mode !== 'pay' && mode !== 'add-partner' && !quote?.isTest) {
       void trackEvent('registration_complete', { payment_state: pending ? 'pending' : 'paid', item_count: quote?.entries?.length ?? selected.length });
     }
     setShowSavedBanner(true);
@@ -251,11 +266,11 @@ function RegistrationFlow() {
   };
   const verify = () => run(async () => {
     if (!reference) return;
-    await confirmCheckout(reference);
+    await confirmCheckout(checkoutEventId, reference);
     const email = await currentEmail();
     const entries = email ? await fetchMyEventRegistrations(Number(id), email) : [];
     if (!entries.length || (payOnly ? !quote?.entries?.length || !quote.entries.every(item => entries.some(r => r.id === item.id && (!item.payForSelf || r.payment_status === 'paid') && (!item.payForPartner || r.partner_payment_status === 'paid'))) : !entries.some(r => r.payment_status === 'paid'))) throw new Error('Your payment is being processed. Wait a moment and check again.');
-    if (!quote?.isTest) void trackConfirmedPurchase(reference, 'event_registration');
+    if (!stagingCheckout && !quote?.isTest) void trackConfirmedPurchase(reference, 'event_registration');
     await finish(false);
   });
   useEffect(() => {
@@ -276,21 +291,21 @@ function RegistrationFlow() {
     if (!result.authorizationUrl || !result.reference) throw new Error('Checkout could not be opened. Please try again.');
     const url = new URL(result.authorizationUrl);
     if (url.protocol !== 'https:' || url.hostname !== 'checkout.paystack.com') throw new Error('The payment provider returned an unexpected checkout address.');
-    void recordAnalyticsCheckout(result.reference, 'event_registration', result.quote.total);
+    if (!stagingCheckout) void recordAnalyticsCheckout(result.reference, 'event_registration', result.quote.total);
     setCheckoutStarted(true);
     setReference(result.reference);
     setCheckoutUrl(result.authorizationUrl);
     if (storageKey.current) await AsyncStorage.setItem(storageKey.current, JSON.stringify({ reference: result.reference, url: result.authorizationUrl, payForPartner, selected, paymentChoices, quote: result.quote }));
     const browser = await WebBrowser.openBrowserAsync(result.authorizationUrl, { controlsColor: brand.accent });
-    void trackEvent('checkout_outcome', { item_category: 'event_registration', status: browser.type === 'opened' ? 'opened' : 'browser_returned' });
+    if (!stagingCheckout) void trackEvent('checkout_outcome', { item_category: 'event_registration', status: browser.type === 'opened' ? 'opened' : 'browser_returned' });
     setReturnedFromCheckout(true);
     if (browser.type !== 'opened' && storageKey.current) await AsyncStorage.setItem(storageKey.current, JSON.stringify({ reference: result.reference, url: result.authorizationUrl, payForPartner, selected, paymentChoices, quote: result.quote, returnedFromCheckout: true }));
   });
   const restartRegistration = () => run(async () => {
     if (reference) {
-      try { await confirmCheckout(reference); await finish(false); return; }
+      try { await confirmCheckout(checkoutEventId, reference); await finish(false); return; }
       catch (failure) { if ((failure as { code?: string }).code !== 'PAYMENT_NOT_CONFIRMED') throw failure; }
-      await cancelEventCheckout(reference);
+      await cancelEventCheckout(checkoutEventId, reference);
     }
     if (storageKey.current) await AsyncStorage.removeItem(storageKey.current);
     setReference(null); setCheckoutUrl(null); setQuote(null); setReturnedFromCheckout(false); setCheckoutStarted(false);
@@ -301,7 +316,7 @@ function RegistrationFlow() {
   });
   const back = () => {
     if (busy) return;
-    if (event?.is_manual && !done && (showPaymentStatus || step === 1 || payOnly && step === 2)) void trackEvent('checkout_exit', { step, flow: payOnly ? 'pay' : 'register' });
+    if (!stagingCheckout && event?.is_manual && !done && (showPaymentStatus || step === 1 || payOnly && step === 2)) void trackEvent('checkout_exit', { step, flow: payOnly ? 'pay' : 'register' });
     if (!done && !showPaymentStatus && payOnly && step === 2) {
       router.replace({ pathname: '/events/[id]', params: { id: String(event?.id || id) } });
     } else if (!done && !showPaymentStatus && step > 1) {
@@ -370,7 +385,7 @@ function RegistrationFlow() {
               : 'A previous payment attempt was found. Check its status before continuing.'}
         </Notice>
         {checkoutUrl && !returnedFromCheckout && <ActionButton label="Continue to checkout" secondary={returnedFromCheckout} busy={busy} onPress={() => run(async () => {
-          if ((await eventCheckoutState(reference!)).state === 'expired') throw new Error(payOnly ? 'This payment attempt expired. Your saved entry is still awaiting payment.' : 'Your checkout expired. You are not registered. Start registration again.');
+          if ((await eventCheckoutState(checkoutEventId, reference!)).state === 'expired') throw new Error(payOnly ? 'This payment attempt expired. Your saved entry is still awaiting payment.' : 'Your checkout expired. You are not registered. Start registration again.');
           const url = new URL(checkoutUrl);
           if (url.protocol !== 'https:' || url.hostname !== 'checkout.paystack.com') throw new Error('This saved checkout address is invalid.');
           await WebBrowser.openBrowserAsync(url.href, { controlsColor: brand.accent });
@@ -387,6 +402,9 @@ function RegistrationFlow() {
         <Notice title={availability === 'not-open' ? 'Registration has not opened yet' : availability === 'cancelled' ? 'Event cancelled' : availability === 'finished' ? 'Event finished' : 'Registration closed'}>
           Entries are not available for this event. An access code does not override the registration dates.
         </Notice>
+        <ActionButton label="Return to event" onPress={() => router.replace({ pathname: '/events/[id]', params: { id } })} />
+      </> : event && !loading && !event.is_manual && rankedInPublicEventsEnabled === false ? <>
+        <Notice title="Registration unavailable in 4M">Contact the organiser for details about entering this event.</Notice>
         <ActionButton label="Return to event" onPress={() => router.replace({ pathname: '/events/[id]', params: { id } })} />
       </> : event && !loading && !event.is_manual ? <>
         <View style={{ borderRadius: 22, overflow: 'hidden', backgroundColor: brand.elevated, borderWidth: 1, borderColor: brand.edge }}>
@@ -410,13 +428,13 @@ function RegistrationFlow() {
         <Text style={{ color: brand.premium, fontSize: 24, fontWeight: '600' }}>Review & Pay</Text>
         <Text style={{ color: brand.muted, lineHeight: 22 }}>{reserving ? 'Save your entry now and pay later. Required licences will be reviewed when you pay.' : 'Review your entries and fees. Registration is confirmed once payment is completed successfully.'}</Text>
         {payOnly && reference && <ActionButton label="Already paid? Check payment status" secondary busy={busy} onPress={verify} />}
-        {quote.isTest && <Text style={{ color: brand.muted, fontSize: 12 }}>Test checkout · Changes still use the shared 4M database.</Text>}
+        {quote.isTest && <Text style={{ color: brand.muted, fontSize: 12 }}>{stagingCheckout ? 'Test checkout on 4M Staging' : 'Test checkout · Changes still use the shared 4M database.'}</Text>}
         {!event.is_weekly && <View style={{ padding: 16, borderRadius: 16, backgroundColor: brand.elevated, flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: brand.muted }}>Your current SAPA Points</Text><Text style={{ color: brand.premium, fontWeight: '600' }}>{profile?.points == null ? '—' : Number(profile.points).toLocaleString('en-ZA')}</Text></View>}
         <View style={{ padding: 18, borderRadius: 16, backgroundColor: brand.elevated, gap: 12 }}>
           <Text style={{ color: brand.premium, fontSize: 19, fontWeight: '600' }}>Entries</Text>
           
           {quote.entries?.length ? quote.entries.map(entry => <View key={entry.id} style={{ gap: 8, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: brand.edge }}>
-            <View style={{ flexDirection: 'row' }}><Image source={profile?.image_url ? { uri: profile.image_url } : undefined} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: '#374151' }} />{entry.partnerName && <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: '#374151', marginLeft: -6, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: brand.elevated }}><Ionicons name="person-outline" size={20} color={brand.muted} /></View>}</View>
+            <View style={{ flexDirection: 'row' }}><Image source={profilePhoto ? { uri: profilePhoto } : undefined} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: '#374151' }} />{entry.partnerName && <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: '#374151', marginLeft: -6, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: brand.elevated }}><Ionicons name="person-outline" size={20} color={brand.muted} /></View>}</View>
             <Text style={{ color: brand.premium, fontWeight: '600' }}>{entry.division}</Text>
             <Text style={{ color: brand.muted }}>{entry.playerName}{entry.partnerName ? `, ${entry.partnerName}` : ' · Partner not selected yet'}</Text>
             <Text style={{ color: '#fb923c', fontSize: 12 }}>{entry.payForPartner && !entry.payForSelf ? 'You are paying your partner’s entry' : (entry.playerCount || 0) > 1 ? 'You are paying both entries' : 'You are paying your entry'}</Text>
@@ -476,23 +494,15 @@ function RegistrationFlow() {
             </View>
             <View style={{ padding: 18, gap: 14, backgroundColor: brand.elevated, borderRadius: 16, borderWidth: 1, borderColor: brand.edge }}>
               <Text style={{ color: brand.premium, fontSize: 18, fontWeight: '600' }}>My 4M Profile</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Image source={profile?.image_url ? { uri: profile.image_url } : undefined} style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: brand.edge }} /><View style={{ flex: 1, gap: 5 }}><Text style={{ color: brand.premium }}>{profile?.name || 'Complete your profile'}</Text><Text style={{ color: brand.muted, fontSize: 12 }}>SAPA Points</Text></View><Text style={{ color: brand.accent, fontSize: 21, fontWeight: '600' }}>{profile?.points == null ? '—' : profile.points.toLocaleString('en-ZA')}</Text></View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Image source={profilePhoto ? { uri: profilePhoto } : undefined} style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: brand.edge }} /><View style={{ flex: 1, gap: 5 }}><Text style={{ color: brand.premium }}>{profile?.name || 'Complete your profile'}</Text><Text style={{ color: brand.muted, fontSize: 12 }}>SAPA Points</Text></View><Text style={{ color: brand.accent, fontSize: 21, fontWeight: '600' }}>{profile?.points == null ? '—' : profile.points.toLocaleString('en-ZA')}</Text></View>
             </View>
             <View style={{ gap: 8 }}>
               <Field label="Playtomic level" value={playtomic} onChangeText={setPlaytomic} editable={false} />
               <Text style={{ color: brand.muted, lineHeight: 21 }}>{levelUnavailable ? 'Your Playtomic level could not be loaded. You can continue without it or reopen registration to try again.' : playtomic ? 'Saved in your profile. Use Edit my profile to update it.' : 'No level saved. You can continue without one.'}</Text>
             </View>
             <Notice title="SAPA licence status">{hasLicence ? '✓ Your SAPA licence is active.' : 'You do not have an active SAPA licence. If one is required for this tournament, add a temporary or annual licence when sales are open.'}</Notice>
-            {!event.is_weekly && <View style={{ padding: 18, gap: 12, backgroundColor: brand.elevated, borderRadius: 16 }}>
-              <Text style={{ color: brand.premium, fontSize: 18, fontWeight: '600' }}>RankedIn Account</Text>
-              <Text style={{ color: brand.muted }}>Do you have a RankedIn account?</Text>
-              <Choices value={rankedinAccount === null ? '' : rankedinAccount ? 'yes' : 'no'} onChange={value => setRankedinAccount(value === 'yes')} options={[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]} />
-              {rankedinAccount === false && <Text style={{ color: brand.muted, lineHeight: 21 }}>If you do not have a RankedIn account, please create one if you want ranking points.</Text>}
-              {rankedinAccount && profile?.rankedin_id && <Text style={{ color: brand.accent, fontSize: 12 }}>RankedIn ID linked to your 4M profile: {profile.rankedin_id}</Text>}
-            </View>}
             {missingProfileFields.length > 0 && <Text accessibilityRole="alert" style={{ color: brand.danger, lineHeight: 22 }}>Add your {missingProfileFields.join(' and ')} in Edit my profile to continue.</Text>}
-            {!event.is_weekly && rankedinAccount === null && <Text style={{ color: brand.muted, lineHeight: 22 }}>Choose Yes or No for RankedIn to continue. An account is not required.</Text>}
-            <ActionButton label="Continue to Division" busy={refreshingProfile} disabled={missingProfileFields.length > 0 || (!event.is_weekly && rankedinAccount === null)} onPress={() => goStep(2)} />
+            <ActionButton label="Continue to Division" busy={refreshingProfile} disabled={missingProfileFields.length > 0} onPress={() => goStep(2)} />
             <ActionButton label="Edit my profile" secondary disabled={refreshingProfile} onPress={() => { editingProfile.current = true; router.push('/edit-profile'); }} />
           </>}
           {payOnly && step === 2 && <>

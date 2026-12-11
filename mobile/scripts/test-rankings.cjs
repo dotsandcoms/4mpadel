@@ -1,5 +1,19 @@
 const test=require('node:test');const assert=require('node:assert/strict');const ts=require('typescript');const fs=require('node:fs');const vm=require('node:vm');
-function load(cache,live,calendar={data:[]}){const module={exports:{}};const code=ts.transpileModule(fs.readFileSync('src/lib/rankings.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const query={select(){return this},eq(){return this},async maybeSingle(){return {data:cache}}};vm.runInNewContext(code,{module,exports:module.exports,require:()=>({supabase:{from:table=>table==='calendar'?{select:async()=>calendar}:query}}),fetch:live,AbortController,setTimeout,clearTimeout,Date});return module.exports;}
+function load(cache, live, calendar = { data: [] }, rpc, env = {}) {
+ const transpile = file => ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+ }).outputText;
+ const shared = { exports: {} };
+ vm.runInNewContext(transpile('src/lib/sapa-main-ranking-edition.ts'), { exports: shared.exports, Date });
+ const module = { exports: {} };
+ const query = { select(){ return this; }, eq(){ return this; }, async maybeSingle(){ return { data: cache }; } };
+ const supabase = { rpc, from: table => table === 'calendar' ? { select: async () => calendar } : query };
+ vm.runInNewContext(transpile('src/lib/rankings.ts'), {
+  module, exports: module.exports, require: name => name === '@/lib/supabase' ? { supabase } : shared.exports,
+  fetch: live, process: { env }, AbortController, setTimeout, clearTimeout, Date,
+ });
+ return module.exports;
+}
 const fixture={Payload:[{Name:'One Player',Standing:19,StandingDiff:-2,Participant:{Id:1234},ParticipantPoints:{Points:2692}}]};
 test('empty fresh cache does not hide live standings',async()=>{let calls=0;const api=load({payload:{Payload:[]},updated_at:new Date().toISOString()},async()=>{calls++;return{ok:true,json:async()=>fixture}});const rows=await api.fetchRankings(15809,api.categoriesFor(15809)[0]);assert.equal(calls,1);assert.equal(rows[0].rank,19);assert.equal(rows[0].change,-2);assert.equal(rows[0].participantId,'1234');});
 test('malformed service response is an error, not an empty league',async()=>{const api=load(null,async()=>({ok:true,json:async()=>({error:'Unavailable'})}));await assert.rejects(api.fetchRankings(15809,api.categoriesFor(15809)[0]),/temporarily unavailable/);});
@@ -103,4 +117,74 @@ test('ranking snapshots retain provider totals and reject another participant or
   assert.equal(snapshot.points,14320);assert.equal(snapshot.rank,1);assert.equal(snapshot.results.length,1);
   await assert.rejects(api.fetchPointSnapshot('999',82,false),/different ranking participant/);
   await assert.rejects(api.fetchPointSnapshot('201351',83,false),/different age group/);
+});
+
+const rankingEdition = (category, row, other = {}) => ({ category, edition: '2026-12-07',
+ verifiedAt: '2026-12-07T09:00:00Z', sourceCount: 1, rows: [row], ...other });
+
+test('published 4M editions hold their exact edition and identity without provider calls', async () => {
+ const playerId = '9007199254740993';
+ const calls = [];
+ const api = load(null, () => assert.fail('An activated edition does not request provider data'), undefined, async (method, input) => {
+  calls.push([method, input.p_category, input.p_take]);
+  return { data: rankingEdition('men', { playerId, name: 'Exact player', rank: 1, points: 120, change: null }, { revision: 7, publication: 'reviewed' }), error: null };
+ });
+ const board = await api.fetchRankingBoard(15809, api.categoriesFor(15809)[0]);
+ assert.deepEqual(calls, [['get_public_native_sapa_main_ranking_edition', 'men', 10000]]);
+ assert.deepEqual([board.source, board.edition, board.category, board.revision], ['4m', '2026-12-07', 'men', 7]);
+ const [row] = api.attachRankingProfiles(board.rows, [{ id: '142', name: 'Exact player' }, { id: playerId, name: 'Exact player' }]);
+ assert.equal(row.profile.id, playerId);
+ assert.equal(row.changeKnown, false);
+});
+
+test('only absent editions fall back while the other category stays on the saved verified source', async () => {
+ const calls = [];
+ const api = load(null, async url => { calls.push(url); return response(fixture); }, undefined, async (method, { p_category }) => {
+  if (method.includes('_native_')) {
+   const edition = rankingEdition(p_category, { playerId: '42', name: 'Unreviewed', rank: 1, points: 200, change: 0 }, { revision: 8 });
+   return { data: edition, error: null };
+  }
+  if (p_category === 'men') return { data: null, error: null };
+  return { data: rankingEdition('women', { providerId: 'R900000001', participantId: '42', name: 'Verified player', rank: 1, points: 100, change: 0 }), error: null };
+ });
+ const [men, women] = await Promise.all(api.categoriesFor(15809).map(category => api.fetchRankingBoard(15809, category)));
+ assert.equal(men.source, 'rankedin');
+ assert.equal(women.source, 'verified');
+ assert.equal(women.rows[0].participantId, '42');
+ assert.equal(women.rows[0].changeKnown, true);
+ assert.equal(calls.length, 1);
+ assert.match(calls[0], /rankingType=3&ageGroup=82/);
+});
+
+test('disabled RankedIn retains published 4M and verified saved standings and never requests missing editions', async () => {
+ const calls = [];
+ const calendar = { data: [{ event_name: 'Saved tournament', sapa_status: 'Gold' }] };
+ const api = load(null, () => assert.fail('RankedIn must stay offline'), calendar, async (method, { p_category }) => {
+  calls.push([method, p_category]);
+  if (method === 'get_public_native_sapa_main_ranking_edition' && p_category === 'men') {
+   return { data: rankingEdition('men', { playerId: '142', name: '4M player', rank: 1, points: 125, change: null }, { revision: 7, publication: 'reviewed' }), error: null };
+  }
+  if (method === 'get_public_sapa_main_ranking_edition' && p_category === 'women') {
+   return { data: rankingEdition('women', { providerId: 'R900000001', participantId: '42', name: 'Saved player', rank: 1, points: 100, change: 0 }), error: null };
+  }
+  return { data: null, error: null };
+ }, { EXPO_PUBLIC_RANKEDIN_RANKINGS: 'false' });
+
+ const [men, women] = api.categoriesFor(15809);
+ const [localPlayer] = await api.fetchRankings(15809, men);
+ assert.equal(localPlayer.localPlayerId, '142');
+ assert.equal((await api.fetchRankingBoard(15809, women)).source, 'verified');
+ const emptyCircuit = await api.fetchRankingBoard(16482, api.categoriesFor(16482)[0]);
+ assert.equal(emptyCircuit.source, 'unpublished');
+ assert.equal(emptyCircuit.edition, null);
+ assert.equal(emptyCircuit.rows.length, 0);
+ assert.ok(calls.some(([method]) => method === 'get_public_native_circuit_ranking_edition'));
+ await assert.rejects(api.fetchPointSnapshot('42', 83, false), /live ranking details/i);
+ assert.equal(await api.fetchHomeRankingChange({ rankedin_id: 'R900000001', rank_label: '1', category: 'Women' }), null);
+ const trophies = await api.fetchTournamentWins({ rankedinId: 'R900000001', profile: { rankings: [{
+  ranking_participant_id: 42, age_group_id: 83,
+  details: [{ name: 'Saved tournament', date: '06/12/2026', class: 'Open', place: '1', points: 400 }],
+ }] } });
+ assert.equal(trophies[0].tier, 'Gold');
+ assert.equal(trophies[0].events[0].name, 'Saved tournament');
 });

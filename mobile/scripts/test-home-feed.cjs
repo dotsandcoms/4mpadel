@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
-function load(file) {
+function load(file, modules = {}) {
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: () => ({}) });
+    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: id => modules[id] || {} });
   return mod.exports;
 }
 
@@ -308,8 +308,22 @@ test('every division receives exact public portraits and keeps ambiguous identit
   assert.equal(results[0].winners[0].photo, null);
 });
 
+const eventArchive = load('src/lib/rankedin-event-archive.ts');
+const eventDraws = load('src/lib/event-draws.ts', { './rankedin-event-archive': eventArchive });
+const loadHomeCompetitionResults = (rankedInPublicEventsEnabled = true) => load('src/lib/home-competition-results.ts', {
+  './event-draws': eventDraws, './rankedin-event-archive': eventArchive,
+  './home-results': { resultHighlights }, './tournament-handovers': load('src/lib/tournament-handovers.ts'),
+  './public-event-source': { rankedInPublicEventsEnabled },
+});
+const homeCompetitionResults = loadHomeCompetitionResults();
+const homeResultsModule = (api, rankedInPublicEventsEnabled = true) => load('src/lib/home.ts', {
+  '@/lib/supabase': { supabase: api },
+  './home-competition-results': rankedInPublicEventsEnabled ? homeCompetitionResults : loadHomeCompetitionResults(false),
+  './home-results': { resultPortraits },
+});
+
 test('Home fetches and decorates every published division using only the required public portraits', async () => {
-  const mod = { exports: {} }, queried = [];
+  const queried = [];
   const winners = ['Women’s Open', 'Mixed Open', 'Juniors', 'Men 40+', 'Men’s Open'].map((division, i) => ({ className: division, winners: `Winner ${i} & Partner ${i}` }));
   const people = winners.flatMap((_, i) => [{ id: i * 2, name: `Winner ${i}`, image_url: `winner-${i}.jpg` }, { id: i * 2 + 1, name: `Partner ${i}`, image_url: `partner-${i}.jpg` }]);
   const api = { from(table) {
@@ -322,9 +336,7 @@ test('Home fetches and decorates every published division using only the require
       } };
     return query;
   } };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/home.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, Date, Map, Set, require: id => id === '@/lib/supabase' ? { supabase: api } : id === './home-results' ? { resultHighlights, resultPortraits } : {} });
-  const events = await mod.exports.fetchRecentResults(true);
+  const events = await homeResultsModule(api).fetchRecentResults(true);
   assert.equal(events.length, 1);
   assert.equal(events[0].resultDivisions.length, 5);
   assert.equal(events[0].resultHighlight.division, 'Women’s Open');
@@ -335,7 +347,7 @@ test('Home fetches and decorates every published division using only the require
 });
 
 test('a reopened winners sheet scopes its reads to one visible event and surfaces result errors', async () => {
-  const mod = { exports: {} }, calls = []; let denied = false, unavailable = false;
+  const calls = []; let denied = false, unavailable = false;
   const api = { from(table) {
     const query = { select(fields) { calls.push([table, 'select', fields]); return query; }, eq(field, value) { calls.push([table, 'eq', field, value]); return query; },
       or(value) { calls.push([table, 'or', value]); return query; }, neq(field, value) { calls.push([table, 'neq', field, value]); return query; },
@@ -344,19 +356,133 @@ test('a reopened winners sheet scopes its reads to one visible event and surface
         error: denied && table === 'rankedin_results_cache' ? new Error('Unavailable') : null }).then(resolve, reject); } };
     return query;
   } };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/home.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, require: id => id === '@/lib/supabase' ? { supabase: api } : id === './home-results' ? { resultHighlights, resultPortraits } : {} });
-  assert.equal(await mod.exports.fetchEventWinners(-1), null);
+  const { fetchEventWinners } = homeResultsModule(api);
+  assert.equal(await fetchEventWinners(-1), null);
   assert.equal(calls.length, 0);
-  assert.equal((await mod.exports.fetchEventWinners(7)).resultDivisions[0].division, 'Mixed');
+  assert.equal((await fetchEventWinners(7)).resultDivisions[0].division, 'Mixed');
   assert.ok(calls.some(row => row[0] === 'calendar' && row[1] === 'eq' && row[2] === 'id' && row[3] === 7));
   assert.ok(calls.some(row => row[0] === 'calendar' && row[1] === 'neq' && row[2] === 'is_visible' && row[3] === false));
   assert.ok(calls.some(row => row[0] === 'rankedin_results_cache' && row[1] === 'in' && row[3].length === 1 && row[3][0] === 7));
   denied = true;
-  await assert.rejects(mod.exports.fetchEventWinners(7), /Unavailable/);
+  await assert.rejects(fetchEventWinners(7), /Unavailable/);
   unavailable = true; calls.length = 0;
-  assert.equal(await mod.exports.fetchEventWinners(7), null);
+  assert.equal(await fetchEventWinners(7), null);
   assert.ok(calls.every(row => row[0] === 'calendar'));
+});
+
+test('Home and reopened winners choose native and exact archived publications before the shared cache', async () => {
+  const events = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(id => ({
+    id, event_name: `Event ${id}`, start_date: '2025-01-01', end_date: '2025-01-01',
+    is_visible: true, sapa_status: 'Gold', is_manual: [1, 2, 3, 5].includes(id), rankedin_id: String(70000 + id),
+    ...(id === 8 && { registration_access: 'code' }), ...(id === 9 && { cancelled_at: '2025-02-01' }),
+    ...(id === 10 && { event_status: 'unlisted' }), ...(id === 11 && { sanction_status: 'pending' }),
+  }));
+  const nativeDraw = (id, event_id, format, name, order, status = 'completed', draw_kind = 'main') => ({
+    id, event_id, division_id: name, format, status, draw_kind, tournament_divisions: { name, sort_order: order },
+  });
+  const final = (draw_id, one, two, winner) => ({ draw_id, round_number: 2, bracket_position: 1,
+    status: 'completed', stage: 'knockout', winner_to_match_id: null, entry_one_id: one, entry_two_id: two, winner_entry_id: winner });
+  const entry = (id, draw_id, player_one_name, player_two_name = null) => ({ id, draw_id, player_one_name, player_two_name });
+  const tables = {
+    calendar: events,
+    draws: [nativeDraw('groups-final', 1, 'group_knockout', 'Mixed Open', 1),
+      nativeDraw('knockout-final', 1, 'knockout', 'Ladies Open', 2),
+      nativeDraw('bronze', 1, 'knockout', 'Ladies plate', 3, 'completed', 'bronze'),
+      nativeDraw('running', 2, 'knockout', 'Live draw', 1, 'in_progress'),
+      nativeDraw('round-robin', 3, 'group_only', 'Round robin', 1),
+      nativeDraw('ambiguous', 5, 'knockout', 'Ambiguous draw', 1)],
+    draw_matches: [final('groups-final', 'one', 'two', 'two'), final('knockout-final', 'three', 'four', 'three'),
+      final('bronze', 'one', 'two', 'one'), final('ambiguous', 'one', 'two', 'one'), final('ambiguous', 'one', 'two', 'two')],
+    draw_groups: [{ id: 'group', draw_id: 'round-robin' }],
+    draw_standings: [
+      { draw_id: 'round-robin', group_id: 'group', entry_id: 'five', position: 1, played: 3, requires_manual_resolution: false },
+      { draw_id: 'round-robin', group_id: 'group', entry_id: 'six', position: 2, played: 3, requires_manual_resolution: false },
+    ],
+    draw_entries: [entry('one', 'groups-final', 'Scott', 'Jay'), entry('two', 'groups-final', 'Ava', 'Mina'),
+      entry('three', 'knockout-final', 'Tina', 'Moe'), entry('four', 'knockout-final', 'Jan'), entry('five', 'round-robin', 'Brett'),
+      entry('six', 'round-robin', 'Terry')],
+    rankedin_results_cache: events.map(event => ({ event_id: event.id, has_results: true,
+      winners: [{ className: 'Saved legacy', winners: `Cached ${event.id}` }] })),
+    players_public: [],
+  };
+  const calls = [];
+  let cacheError = null, archiveHasResults = true;
+  const api = {
+    functions: { invoke() { assert.fail('Results read attempted to contact the provider.'); } },
+    from(table) {
+      assert(table in tables, table);
+      const predicates = [];
+      let direct = false;
+      const query = {
+        select() { return query; }, or() { return query; }, neq() { return query; }, order() { return query; }, limit() { return query; },
+        eq(field, value) { calls.push([table, field, value]); predicates.push(row => row[field] === value); return query; },
+        in(field, values) {
+          calls.push([table, field, [...values]]);
+          if (table !== 'calendar') predicates.push(row => values.includes(row[field]));
+          return query;
+        },
+        is(field, value) { predicates.push(row => row[field] === value); return query; },
+        maybeSingle() { direct = true; return query; },
+        then(resolve, reject) {
+          const data = tables[table].filter(row => predicates.every(matches => matches(row)));
+          return Promise.resolve({ data: direct ? data[0] ?? null : data, error: table === 'rankedin_results_cache' ? cacheError : null })
+            .then(resolve, reject);
+        },
+      };
+      return query;
+    },
+    rpc(name, args) {
+      calls.push([name, JSON.parse(JSON.stringify(args))]);
+      if (name === 'get_public_event_competition_handovers') return Promise.resolve({ data: {
+        ...(args.p_provider_ids.includes('70006') ? { 70006: { status: 'unavailable' } } : {}),
+      } });
+      assert.equal(name, 'get_rankedin_event_publication');
+      assert.equal(args.p_section, 'summary');
+      if (![4, 7].includes(args.p_event)) return Promise.resolve({ data: null });
+      return Promise.resolve({ data: { source: 'archive', section: 'summary', providerId: args.p_rankedin_id,
+        eventId: args.p_event === 4 ? 4 : 44, updatedAt: '2025-01-03T10:00:00Z',
+        payload: { classes: [], hasResults: archiveHasResults, winners: [{ CategoryName: 'Archived final', Winner: { Name: 'Saved Champions' } }] } } });
+    },
+  };
+  const home = homeResultsModule(api);
+  const recent = await home.fetchRecentResults(true);
+  assert.deepEqual(Array.from(recent, event => event.id), [1, 2, 3, 4, 5, 6, 7]);
+  const event = id => recent.find(item => item.id === id);
+  assert.equal(event(1).winnerName, 'Ava & Mina');
+  assert.equal(event(1).resultHighlight.runnerUp, 'Scott & Jay');
+  assert.deepEqual(Array.from(event(1).resultDivisions, result => result.division), ['Mixed Open', 'Ladies Open']);
+  assert.equal(event(2).winnerName, null);
+  assert.equal(event(2).resultSource, 'native');
+  assert.equal(event(3).winnerName, 'Brett');
+  assert.equal(event(4).resultSource, 'archive');
+  assert.equal(event(4).winnerName, 'Saved Champions');
+  assert.equal(event(5).winnerName, null);
+  assert.equal(event(6).winnerName, null);
+  assert.equal(event(7).winnerName, 'Cached 7');
+  assert.deepEqual(calls.find(([table, field]) => table === 'draws' && field === 'event_id')[2], [1, 2, 3, 5]);
+  assert.deepEqual(calls.filter(([name]) => name === 'get_rankedin_event_publication').map(([, args]) => args.p_event), [4, 7]);
+  assert.deepEqual(calls.find(([table, field]) => table === 'rankedin_results_cache' && field === 'event_id')[2], [7]);
+  calls.length = 0;
+  const savedOnly = await homeResultsModule(api, false).fetchRecentResults(true);
+  assert.equal(savedOnly.find(item => item.id === 1).winnerName, 'Ava & Mina');
+  assert.equal(savedOnly.find(item => item.id === 4).winnerName, 'Saved Champions');
+  assert.equal(savedOnly.find(item => item.id === 7).winnerName, null);
+  assert.ok(!calls.some(([table]) => table === 'rankedin_results_cache'));
+  assert.equal((await home.fetchEventWinners(1)).winnerName, 'Ava & Mina');
+  assert.equal(await home.fetchEventWinners(8), null);
+  assert.equal(await home.fetchEventWinners(10), null);
+  tables.draw_standings[1].requires_manual_resolution = true;
+  cacheError = new Error('Shared legacy cache is offline');
+  const degraded = await home.fetchRecentResults(true);
+  assert.equal(degraded.find(item => item.id === 3).winnerName, null);
+  assert.equal(degraded.find(item => item.id === 1).winnerName, 'Ava & Mina');
+  assert.equal(degraded.find(item => item.id === 4).winnerName, 'Saved Champions');
+  archiveHasResults = false;
+  calls.length = 0;
+  const archiveWithNoPublicWinners = await home.fetchEventWinners(4);
+  assert.equal(archiveWithNoPublicWinners.resultSource, 'archive');
+  assert.equal(archiveWithNoPublicWinners.winnerName, null);
+  assert(!calls.some(([table]) => table === 'rankedin_results_cache'));
 });
 
 test('compact result cards open the all-winners sheet and keep full-results navigation separate', () => {
@@ -387,12 +513,12 @@ test('compact result cards open the all-winners sheet and keep full-results navi
 });
 
 test('all-winners sheets reuse only the current account’s Home data and discard stale responses', async () => {
-  const mod = { exports: {} }, effects = [], cached = { id: 7, resultDivisions: [{ division: 'Women' }, { division: 'Mixed' }] };
-  const reads = [], pending = deferred(); let state, receive, requests = 0, unsubscribe = 0, hooks = 0;
+  const mod = { exports: {} }, effects = [], cached = { id: 7, resultSource: 'archive', resultDivisions: [{ division: 'Women' }, { division: 'Mixed' }] };
+  const reads = [], detailKeys = [], pending = deferred(); let state, receive, requests = 0, unsubscribe = 0, hooks = 0;
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/hooks/use-event-winners.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, require: id => id === 'react' ? { useEffect: callback => effects.push(callback), useState: initial => ++hooks === 1 ? [0, () => {}] : [initial, next => { state = next; }] }
       : id === '@/lib/supabase' ? { supabase: { auth: { onAuthStateChange: callback => { receive = callback; return { data: { subscription: { unsubscribe: () => { unsubscribe++; } } } }; }, getSession: () => new Promise(() => {}) } } }
-      : id === '@/lib/home-feed-cache' ? { homeFeedCache: { setOwner: () => {}, load: (_owner, _key, _ttl, fetcher) => fetcher(), read: (owner, key) => { reads.push([owner, key]); return owner === 'a:a@example.com' ? [cached] : undefined; } } }
+      : id === '@/lib/home-feed-cache' ? { homeFeedCache: { setOwner: () => {}, load: (_owner, key, _ttl, fetcher) => { detailKeys.push(key); return fetcher(); }, read: (owner, key) => { reads.push([owner, key]); return owner === 'a:a@example.com' ? [cached] : undefined; } } }
       : id === '@/lib/event-winner-details' ? { fetchEventWinnerDetails: async () => ({ results: cached.resultDivisions, warning: false }) }
       : id === '@/lib/home-results' ? { resultHighlightKey: result => result.division }
       : { fetchEventWinners: () => { requests++; return pending.promise; } } });
@@ -402,15 +528,20 @@ test('all-winners sheets reuse only the current account’s Home data and discar
   assert.equal(state.event, cached);
   assert.equal(state.loading, false);
   assert.equal(requests, 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(detailKeys[0], /"archive"/);
   receive('SIGNED_IN', { user: { id: 'b', email: 'b@example.com' } });
   assert.equal(state.event, undefined);
   await Promise.resolve();
   assert.equal(requests, 1);
+  cached.resultSource = 'native';
   receive('SIGNED_IN', { user: { id: 'a', email: 'a@example.com' } });
   pending.resolve({ id: 7, event_name: 'Stale response' });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(state.event.id, cached.id);
   assert.equal(state.event.resultDivisions, cached.resultDivisions);
+  assert.match(detailKeys[1], /"native"/);
+  assert.notEqual(detailKeys[0], detailKeys[1]);
   assert.ok(reads.every(([, key]) => key === 'results:all-divisions'));
   cleanup();
   assert.equal(unsubscribe, 1);
@@ -550,7 +681,7 @@ test('the official rail includes current Bronze and Promises events without dupl
 
 // Exercise the hook's lifecycle without a device or a second React renderer.
 // Deferred API responses make ownership and independent loading races deterministic.
-function homeHarness() {
+function homeHarness({ rankedInPublicEventsEnabled = true } = {}) {
   const slots = [], effects = [], calls = [], timers = new Set();
   let cursor = 0, source = '4m', active = true, enabled = true, auth;
   const payments = deferred(), cache = createHomeFeedCache();
@@ -575,8 +706,9 @@ function homeHarness() {
       getSession: async () => ({ data: { session: { user: { id: 'a', email: 'a@example.com' } } } }),
     } } },
     './use-screen-active': { useScreenActive: () => active },
+    '@/lib/public-event-source': { rankedInPublicEventsEnabled },
     '@/lib/home': {
-      fetchPlayer: response('profile', { name: 'Alice', rankedin_id: null }),
+      fetchPlayer: response('profile', { name: 'Alice', rankedin_id: null, player_id_text: '9007199254740995' }),
       fetchSchedule: response('schedule', { upcoming: [], registrationByEvent: new Map() }),
       fetchPendingPayments: response('payments', payments.promise),
       fetchFeatured: response('spotlight', [{ id: 1 }]), fetchHappeningNow: response('happening', []), fetchRecentResults: response('results', []),
@@ -586,7 +718,8 @@ function homeHarness() {
     '@/lib/premier-news': { fetchPremierNews: response('news', { articles: [{ title: 'Tour headlines' }] }) },
     '@/lib/pro-padel': { fetchProSnapshot: response('snapshot', { matches: [], tournaments: [], tournament: null }) },
     '@/lib/pro-padel-live': { fetchLiveTournaments: response('live', []) },
-    '@/lib/matches': { fetchPlayerMatches: response('matches', { upcoming: [] }) },
+    '@/lib/matches': { fetchPlayerMatches: response('matches', { upcoming: [] }),
+      fetchUpcomingNativePlayerMatches: response('native-matches', [{ MatchId: '4m:published', Info: { NativeEventId: '531' } }]) },
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/hooks/use-home-feed.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, require: name => modules[name], Date, Promise,
@@ -604,6 +737,32 @@ test('Home mounts safely before auth is ready and displays spotlight before a sl
   assert.equal(app.calls.some(([name]) => name === 'snapshot' || name === 'live' || name === 'news'), false);
   assert.equal(app.timers.size, 0);
   app.payments.resolve([]); await app.flush();
+});
+test('saved-only signed-in Home reads exact published 4M fixtures without a RankedIn account link', async () => {
+  const app = homeHarness({ rankedInPublicEventsEnabled: false });
+  await app.flush();
+  const view = await app.flush();
+  assert.equal(view.matches.data?.upcoming[0].Info.NativeEventId, '531');
+  assert.deepEqual(app.calls.filter(([name]) => name === 'native-matches'), [['native-matches', '9007199254740995']]);
+  assert.equal(app.calls.some(([name]) => name === 'matches'), false);
+  app.payments.resolve([]); await app.flush();
+});
+test('saved-only personal Home extras reuse 4M history and fixtures without requesting RankedIn win/loss', async () => {
+  const player = { id: 52, player_id_text: '9007199254740995', rankedin_id: 'R900000001', name: 'Test Player' };
+  const fixture = { MatchId: '4m:published' };
+  const calls = [];
+  const home = load('src/lib/home.ts', {
+    './public-event-source': { rankedInPublicEventsEnabled: false },
+    '@/lib/matches': {
+      fetchPlayerMatches: () => assert.fail('Home requested provider matches with live events disabled.'),
+      fetchPublicPlayerMatchLists: async (...args) => { calls.push(args); return { upcoming: [fixture], past: [] }; },
+    },
+    '@/lib/rankings': { fetchHomeRankingChange: async () => null },
+  });
+  const result = await home.fetchHomePlayerExtras(player);
+  assert.deepEqual(calls, [['9007199254740995', 'R900000001']]);
+  assert.equal(result.upcomingMatches[0], fixture);
+  assert.equal(result.winLoss, null);
 });
 test('switching source loads international news and scores once and stops its live timer when blurred', async () => {
   const app = homeHarness(); await app.flush();
@@ -647,7 +806,8 @@ function winnerDetailsModule(overrides = {}) {
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/event-winner-details.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, require: id => id === './supabase' ? { supabase: overrides.api }
       : id === './sapa-main-ranking' ? load('src/lib/sapa-main-ranking.ts')
-      : id === './event-draws' ? load('src/lib/event-draws.ts')
+      : id === './event-draws' ? eventDraws
+      : id === './home-competition-results' ? homeCompetitionResults
       : overrides.draws ?? {} });
   return mod.exports;
 }
@@ -731,6 +891,41 @@ test('the winners sheet loads at most two draws at a time and skips ambiguous cl
   const ambiguous = await fetchEventWinnerDetails(event);
   assert.equal(ambiguous.results[0].final, undefined);
   assert.equal(draws, 4);
+});
+
+test('All Winners checks the native draw before borrowing a provider score, and keeps an archived catalog offline', async () => {
+  const f = scoreFixture('Open');
+  const calls = [];
+  let native = [{ id: '4m-main', status: 'completed' }];
+  const supabase = { from(table) {
+    const q = { select() { return q; }, in() { return q; }, eq() { return q; },
+      then(resolve) { return Promise.resolve({ data: table === 'draws' ? native : [], error: null }).then(resolve); } };
+    return q;
+  } };
+  const { fetchEventWinnerDetails } = winnerDetailsModule({ api: supabase, draws: {
+    async fetchTournamentDrawChoices(_event, source, _matchId, options) {
+      calls.push(['catalog', source, options.archiveOnly]);
+      return [{ ...f.choice, drawKind: 'silver', id: '4m-plate', classId: 'different-class' }, { ...f.choice, drawKind: 'main' }];
+    },
+    async fetchTournamentDraw(_event, source, choice) {
+      assert.equal(choice.id, f.choice.id);
+      calls.push(['draw', source]);
+      return { sections: f.sections };
+    },
+  } });
+  const event = { id: 123, is_manual: true, rankedin_id: '75136', resultSource: 'native', resultDivisions: [f.result] };
+  assert.equal((await fetchEventWinnerDetails(event)).results[0].final.source, 'native');
+  assert.deepEqual(calls.splice(0), [['catalog', 'native', false], ['draw', 'native']]);
+  native = [];
+  await fetchEventWinnerDetails(event);
+  assert.deepEqual(calls.splice(0), []);
+  await fetchEventWinnerDetails({ ...event, is_manual: false, resultSource: 'archive' });
+  assert.equal(calls[0][1], 'rankedin');
+  assert.equal(calls[0][2], true);
+  calls.length = 0;
+  const hidden = await fetchEventWinnerDetails({ ...event, registration_access: 'code' });
+  assert.equal(hidden.results.length, 0);
+  assert.deepEqual(calls, []);
 });
 
 test('Final details opens that division and match rather than defaulting to Men’s Open', () => {

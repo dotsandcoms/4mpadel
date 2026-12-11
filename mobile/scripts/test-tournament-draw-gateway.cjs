@@ -42,3 +42,57 @@ test('a valid published division uses only its canonical read-only draw URL', as
   const response = await handler.handleDraws(request({ eventId: 470, classId: '177841', stage: 0, strength: 0, url: 'https://evil.test/' }), { client, authenticate: async () => true, fetchImpl: async url => { assert.equal(url, handler.drawUrl(177841, 0, 0)); return Response.json([{ BaseType: 'Elimination' }]); } });
   assert.equal(response.status, 200); assert.equal((await response.json()).payload[0].BaseType, 'Elimination'); assert.equal(writes.length, 1);
 });
+
+test('4M-only draw gateway keeps old response shape from exact verified event and division receipts', async () => {
+  const issued = [];
+  const timestamp = '2026-10-07T09:00:00.000Z';
+  const classes = [{ Id: 177841, IsPublished: true, TournamentDraws: [{ Stage: 0, Strength: 0 }] }];
+  const draws = [{ BaseType: 'Elimination' }];
+  const client = {
+    from(table) {
+      assert.equal(table, 'calendar', 'the fallback may not read the mutable provider cache');
+      const selection = {
+        select() { return selection; },
+        eq(column, value) { assert.deepEqual([column, value], ['id', 470]); return selection; },
+        async maybeSingle() { return { data: { rankedin_id: '75153', is_visible: true } }; },
+      };
+      return selection;
+    },
+    async rpc(name, args) {
+      assert.equal(name, 'get_rankedin_event_publication', 'the fallback must not claim provider refresh leases');
+      issued.push(args);
+      return { data: { source: 'archive', section: args.p_section, eventId: 470, providerId: '75153', updatedAt: timestamp,
+        payload: args.p_section === 'classes' ? classes : args.p_class_id === '177841' && args.p_stage === 0 && args.p_strength === 0 ? draws : null } };
+    },
+  };
+  const options = { client, authenticate: async () => true, includeRankedin: false,
+    fetchImpl: () => assert.fail('the archive path cannot reach the provider') };
+  const catalogue = await handler.handleDraws(request({ eventId: 470 }), options);
+  const published = await handler.handleDraws(request({ eventId: 470, classId: 177841, stage: 0, strength: 0 }), options);
+  const missing = await handler.handleDraws(request({ eventId: 470, classId: 177841, stage: 0, strength: 1, includeRankedin: true }), options);
+  assert.equal(catalogue.status, 200);
+  assert.equal(published.status, 200);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await catalogue.json(), { payload: classes, updatedAt: timestamp, stale: false });
+  assert.deepEqual(await published.json(), { payload: draws, updatedAt: timestamp, stale: false });
+  assert.deepEqual(issued, [
+    { p_event: 470, p_rankedin_id: '75153', p_section: 'classes' },
+    { p_event: 470, p_rankedin_id: '75153', p_section: 'draw', p_class_id: '177841', p_stage: 0, p_strength: 0 },
+    { p_event: 470, p_rankedin_id: '75153', p_section: 'draw', p_class_id: '177841', p_stage: 0, p_strength: 1 },
+  ]);
+});
+
+test('4M-only draw gateway rejects absent, wrong, and malformed receipts without provider fallback', async () => {
+  const base = { source: 'archive', section: 'classes', eventId: 470, providerId: '75153', updatedAt: '2026-10-07T09:00:00.000Z', payload: [] };
+  const fetchImpl = () => assert.fail('unexpected provider request');
+  for (const data of [null, { ...base, eventId: 471 }, { ...base, section: 'summary' }, { ...base, providerId: '75154' },
+    { ...base, source: 'cache' }, { ...base, updatedAt: 'unknown' }, { ...base, payload: null }]) {
+    const { client } = clientFor();
+    client.rpc = async () => ({ data });
+    const response = await handler.handleDraws(request({ eventId: 470 }), { client, authenticate: async () => true, includeRankedin: false, fetchImpl });
+    assert.equal(response.status, 404);
+  }
+  const client = { from: () => assert.fail('invalid or unauthenticated requests cannot read an event') };
+  assert.equal((await handler.handleDraws(request({ eventId: 470 }), { client, authenticate: async () => false, includeRankedin: false })).status, 401);
+  assert.equal((await handler.handleDraws(request({ eventId: 470, classId: 177841, stage: -1, strength: 0 }), { client, authenticate: async () => true, includeRankedin: false })).status, 400);
+});

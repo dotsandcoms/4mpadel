@@ -2,12 +2,14 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Navbar from '../components/Navbar';
 import { Trophy, Calendar, Users, MapPin, ChevronRight, Search, Activity, Swords, User, ChevronDown } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import kitkatLogo from '../assets/kitkat_logo.png';
 import sapaLogo from '../assets/sapa-logo.svg';
 import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import { fetchAllRows } from '../utils/fetchAllRows';
+import { KIT_KAT_LEAGUE_ID, KIT_KAT_POOL_ID, kitKatCompetitionTab, leaguePlayerId, readKitKatSeason } from '../utils/kitKatLeagueData.js';
+import { isRankedinHostedImage, rankedInPublicEventsEnabled } from '../utils/publicEventArchive.js';
 import PlayerModal from '../components/PlayerModal';
 
 const kitkatRed = '#D41B2C';
@@ -24,7 +26,8 @@ const TEAM_VISUALS = {
 };
 
 const KitKatLeague = () => {
-    const [activeTab, setActiveTab] = useState('teams');
+    const [search, setSearch] = useSearchParams();
+    const activeTab = kitKatCompetitionTab(search.get('tab'));
     const [playerSearch, setPlayerSearch] = useState('');
     const { getTeamLeagueStandings, getTeamLeagueTeams, getTeamMatchResults } = useRankedin();
     const [teamsData, setTeamsData] = useState([]);
@@ -36,34 +39,50 @@ const KitKatLeague = () => {
     const [maxRound, setMaxRound] = useState(1);
     const [expandedMatchId, setExpandedMatchId] = useState(null);
     const [subMatchesData, setSubMatchesData] = useState({});
+    const [seasonSource, setSeasonSource] = useState(null);
+    const archivedSeason = seasonSource === 'archive';
     const [loadingMatches, setLoadingMatches] = useState({});
     const [selectedPlayer, setSelectedPlayer] = useState(null);
     const [userEmail, setUserEmail] = useState(null);
 
     useEffect(() => {
+        let active = true;
         const fetchUser = async () => {
             const { data: { session } } = await supabase.auth.getSession();
-            if (session?.user?.email) {
+            if (active && session?.user?.email) {
                 setUserEmail(session.user.email);
             }
         };
         fetchUser();
 
-        const fetchLiveLeagueData = async () => {
-            // 1. Fetch Teams & Players
-            const teamsAPI = await getTeamLeagueTeams(12616);
+        const loadLeague = async () => {
+            const archive = await readKitKatSeason(supabase);
+            if (!active) return;
+            if (!archive && !rankedInPublicEventsEnabled) {
+                setSeasonSource('unavailable');
+                return;
+            }
+            const [teamsAPI, data] = archive ? [archive.teams, archive.board] : await Promise.all([
+                getTeamLeagueTeams(KIT_KAT_POOL_ID), getTeamLeagueStandings(KIT_KAT_LEAGUE_ID, KIT_KAT_POOL_ID),
+            ]);
+            if (!active) return;
+            setSeasonSource(archive ? 'archive' : teamsAPI || data ? 'legacy' : 'unavailable');
+            if (archive) setSubMatchesData(archive.games);
             let dynamicTeams = [];
             let dynamicPlayers = [];
 
             if (teamsAPI) {
                 dynamicTeams = teamsAPI.map((t, index) => {
-                    const visuals = TEAM_VISUALS[t.Name] || TEAM_VISUALS['Atholl Aces'];
+                    const visuals = TEAM_VISUALS[t.Name] || {
+                        short: t.Name?.slice(0, 3).toUpperCase(), color: 'from-slate-100 to-white',
+                        border: 'border-slate-200', text: 'text-slate-800',
+                    };
                     const captain = t.Players ? t.Players.find(p => p.IsCaptain) : null;
                     return {
+                        ...visuals,
                         id: t.Id || index,
                         name: t.Name,
                         captain: captain ? captain.Name : '',
-                        ...visuals
                     };
                 });
 
@@ -79,25 +98,21 @@ const KitKatLeague = () => {
                 setRawPlayers(dynamicPlayers);
             }
 
-            // 1b. Fetch players from Supabase to get profile images & full info for modals
-            const dbPlayers = await fetchAllRows(() => supabase
-                .from('players_public')
-                .select('*')
-                .order('id', { ascending: true })).catch(() => null);
+            const rosterIds = [...new Set(dynamicPlayers.map(player => leaguePlayerId(player.url)).filter(Boolean))];
+            void fetchAllRows(() => {
+                const query = supabase.from('players_public').select('*').order('id', { ascending: true });
+                return archive ? query.in('rankedin_id', rosterIds) : query;
+            }).then(dbPlayers => { if (active) setSupabasePlayers(dbPlayers); }).catch(() => {});
 
-            if (dbPlayers) {
-                setSupabasePlayers(dbPlayers);
-            }
-
-            // 2. Fetch Standings & Fixtures
-            const data = await getTeamLeagueStandings(940, 12616);
             if (!data) return;
 
             const teamsList = dynamicTeams.length > 0 ? dynamicTeams : Object.values(TEAM_VISUALS);
+            const matchTeam = (id, name) => teamsList.find(team => team.id != null && String(team.id) === String(id))
+                || teamsList.find(team => team.name === name) || teamsList[0];
 
             if (data.Standings && data.Standings.ScoresViewModels) {
                 const mappedStandings = data.Standings.ScoresViewModels.map((item, index) => {
-                    const matchedTeam = teamsList.find(t => t.name === item.ParticipantName) || teamsList[0];
+                    const matchedTeam = matchTeam(item.ParticipantId, item.ParticipantName);
                     return {
                         id: item.ParticipantId || index,
                         rank: item.Standing,
@@ -121,8 +136,8 @@ const KitKatLeague = () => {
 
                     if (round.Matches) {
                         round.Matches.forEach((match, index) => {
-                            const team1Match = teamsList.find(t => t.name === match.Team1.Name) || teamsList[0];
-                            const team2Match = teamsList.find(t => t.name === match.Team2.Name) || teamsList[0];
+                            const team1Match = matchTeam(match.Team1.Id, match.Team1.Name);
+                            const team2Match = matchTeam(match.Team2.Id, match.Team2.Name);
                             const timeParts = match.Details?.Time ? match.Details.Time.split(' ') : [];
 
                             mappedFixtures.push({
@@ -143,12 +158,12 @@ const KitKatLeague = () => {
                 setFixturesData(mappedFixtures);
                 setMaxRound(foundMaxRound);
 
-                // Default to Matchweek 4 as requested
-                setSelectedRound(7);
+                setSelectedRound(Math.min(7, foundMaxRound));
             }
         };
 
-        fetchLiveLeagueData();
+        void loadLeague().catch(() => { if (active) setSeasonSource('unavailable'); });
+        return () => { active = false; };
     }, [getTeamLeagueTeams, getTeamLeagueStandings]);
 
     const handleToggleMatch = async (matchId) => {
@@ -160,7 +175,7 @@ const KitKatLeague = () => {
         setExpandedMatchId(matchId);
 
         // Fetch sub-matches if not already loaded
-        if (!subMatchesData[matchId]) {
+        if (rankedInPublicEventsEnabled && seasonSource === 'legacy' && !subMatchesData[matchId]) {
             setLoadingMatches(prev => ({ ...prev, [matchId]: true }));
             const results = await getTeamMatchResults(matchId);
             setSubMatchesData(prev => ({ ...prev, [matchId]: results }));
@@ -171,16 +186,20 @@ const KitKatLeague = () => {
     const playersWithDetails = useMemo(() => {
         return rawPlayers.map(player => {
             const teamObj = teamsData.find(t => t.name === player.team) || teamsData[0];
-            const dbPlayer = supabasePlayers.find(p => p.name.toLowerCase() === player.name.toLowerCase());
+            const rankedinId = leaguePlayerId(player.url);
+            const identities = archivedSeason ? supabasePlayers.filter(p => rankedinId && p.rankedin_id?.toUpperCase() === rankedinId) : [];
+            const dbPlayer = archivedSeason ? (identities.length === 1 ? identities[0] : null)
+                : supabasePlayers.find(p => p.name.toLowerCase() === player.name.toLowerCase());
             return {
                 ...player,
-                ...dbPlayer, // Spread full DB profile over the Rankedin data
+                ...dbPlayer,
+                name: archivedSeason ? player.name : dbPlayer?.name || player.name,
                 teamData: teamObj,
-                image_url: dbPlayer?.image_url || null,
+                image_url: archivedSeason && isRankedinHostedImage(dbPlayer?.image_url) ? null : dbPlayer?.image_url || null,
                 has_profile: !!dbPlayer
             };
         });
-    }, [rawPlayers, teamsData, supabasePlayers]);
+    }, [rawPlayers, teamsData, supabasePlayers, archivedSeason]);
 
     const filteredPlayers = useMemo(() => {
         if (!playerSearch) return playersWithDetails;
@@ -324,8 +343,8 @@ const KitKatLeague = () => {
                         variants={itemVariants}
                         className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-slate-200 text-[#D41B2C] text-xs md:text-sm font-black uppercase tracking-[0.2em] mb-4 md:mb-6 shadow-sm bg-white"
                     >
-                        <span className="w-2 h-2 rounded-full bg-[#D41B2C] animate-pulse" />
-                        Official Live Platform
+                        {seasonSource === 'legacy' && <span className="w-2 h-2 rounded-full bg-[#D41B2C] animate-pulse" />}
+                        {archivedSeason ? '2026 season archive' : seasonSource === 'legacy' ? 'Official Live Platform' : '2026 season'}
                     </motion.div>
 
                     <motion.div variants={itemVariants} className="flex justify-center mb-4 md:mb-6">
@@ -367,7 +386,12 @@ const KitKatLeague = () => {
                         ].map((tab) => (
                             <button
                                 key={tab.id}
-                                onClick={() => setActiveTab(tab.id)}
+                                onClick={() => setSearch(current => {
+                                    const next = new URLSearchParams(current);
+                                    next.set('tab', tab.id);
+                                    return next;
+                                })}
+                                aria-current={activeTab === tab.id ? 'page' : undefined}
                                 className={`relative flex-1 md:flex-none px-2 sm:px-8 py-3 rounded-full font-black text-[9px] xs:text-[10px] sm:text-xs tracking-[0.1em] sm:tracking-[0.15em] uppercase transition-all duration-300 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 ${activeTab === tab.id ? 'text-white' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
                                     }`}
                             >
@@ -387,7 +411,11 @@ const KitKatLeague = () => {
                 </div>
 
                 {/* CONTENT AREA */}
-                <AnimatePresence mode="wait">
+                {(!seasonSource || seasonSource === 'unavailable') ? (
+                    <p role="status" className="rounded-2xl border border-slate-200 bg-white p-5 text-center text-slate-700">
+                        {!seasonSource ? 'Loading Kit Kat league…' : 'The verified Kit Kat season is unavailable in 4M.'}
+                    </p>
+                ) : <AnimatePresence mode="wait">
                     <motion.div
                         key={activeTab}
                         initial={{ opacity: 0, y: 20 }}
@@ -760,7 +788,7 @@ const KitKatLeague = () => {
                             </div>
                         )}
                     </motion.div>
-                </AnimatePresence>
+                </AnimatePresence>}
 
                 {/* OFFICIAL LEAGUE SPONSORS */}
                 <motion.section
@@ -798,6 +826,7 @@ const KitKatLeague = () => {
                         player={selectedPlayer}
                         onClose={() => setSelectedPlayer(null)}
                         userEmail={userEmail}
+                        allowRankedin={rankedInPublicEventsEnabled && seasonSource === 'legacy'}
                     />
                 )}
             </AnimatePresence>

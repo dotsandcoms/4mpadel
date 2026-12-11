@@ -135,3 +135,82 @@ test('a cancelled startup attempt cannot change the next attempt or navigate lat
   finish({ data: { session: null }, error: null }); await flush();
   assert.deepEqual(h.calls, []);
 });
+
+function transpileModule(filename) {
+  return ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+}
+const paidStagingBinding = {};
+vm.runInNewContext(transpileModule('src/lib/paid-staging-checkout-config.ts'), { exports: paidStagingBinding });
+const nativeSupabaseModule = transpileModule('src/lib/supabase.ts');
+const stagingUrl = 'https://cefmzkwabdqqoagxhekc.supabase.co';
+const liveUrl = 'https://production.example.test';
+const fictionalEventId = '912345678';
+
+function nativeStartup(url, eventId, push = { stagingDevicePushBuild: false }) {
+  const clients = [], exports = {};
+  const modules = {
+    '@supabase/supabase-js': { createClient: (clientUrl, key, options) => {
+      const client = { url: clientUrl, key, options };
+      clients.push(client);
+      return client;
+    } },
+    'expo-secure-store': {},
+    'react-native': { Platform: { OS: 'ios' } },
+    './polyfill-webcrypto': {},
+    './paid-staging-checkout-config': paidStagingBinding,
+    './staging-device-push-scope': push,
+    './protected-data-api': { protectDataApi: client => client },
+  };
+  return { clients, exports, load: () => vm.runInNewContext(nativeSupabaseModule, {
+    exports,
+    require: name => { assert.ok(Object.hasOwn(modules, name), name); return modules[name]; },
+    process: { env: {
+      EXPO_PUBLIC_SUPABASE_URL: url,
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: 'public-startup-fixture',
+      EXPO_PUBLIC_PAID_STAGING_EVENT_ID: eventId,
+    } },
+  }) };
+}
+
+test('misconfigured paid rehearsal aborts startup before creating a backend client', () => {
+  for (const [url, eventId] of [
+    [undefined, fictionalEventId], ['not-a-url', fictionalEventId], [liveUrl, fictionalEventId],
+    [stagingUrl + '/', fictionalEventId], [stagingUrl + '.invalid', fictionalEventId],
+    [stagingUrl, '524'], [stagingUrl, '0912345678'], [stagingUrl, '912345678.0'],
+    [stagingUrl, '1100000000'], [stagingUrl, ' '],
+  ]) {
+    const app = nativeStartup(url, eventId);
+    assert.throws(app.load, /requires the exact 4M Staging URL and a fictional tournament ID/);
+    assert.equal(app.clients.length, 0);
+    assert.equal(app.exports.supabase, undefined);
+  }
+});
+
+test('the exact paid rehearsal binding creates only a Staging client', () => {
+  const app = nativeStartup(stagingUrl, fictionalEventId);
+  app.load();
+  assert.equal(app.clients.length, 1);
+  assert.equal(app.clients[0].url, stagingUrl);
+  assert.equal(app.exports.supabase, app.clients[0]);
+});
+
+test('an absent or empty paid rehearsal binding preserves ordinary native startup', () => {
+  for (const [url, eventId] of [[liveUrl, undefined], [liveUrl, ''], ['http://127.0.0.1:54321', undefined], [stagingUrl, undefined]]) {
+    const app = nativeStartup(url, eventId);
+    app.load();
+    assert.equal(app.clients.length, 1);
+    assert.equal(app.clients[0].url, url);
+    assert.equal(app.clients[0].options.auth.persistSession, true);
+  }
+});
+
+test('a marked Staging push binary with an invalid native binding cannot open any backend connection', () => {
+  const app = nativeStartup(liveUrl, undefined, {
+    stagingDevicePushBuild: true,
+    installedStagingDevicePushScope: () => null,
+  });
+  assert.throws(app.load, /isolated iPhone build before opening a backend connection/);
+  assert.deepEqual(app.clients, []);
+});

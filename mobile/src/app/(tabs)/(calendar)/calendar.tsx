@@ -30,7 +30,7 @@ const timings = [{ value: 'upcoming', label: 'Upcoming' }, { value: 'past', labe
 const fieldColors = { ...b, soft: b.glass, selection: '#38601833' };
 
 export default function CalendarScreen() {
-  const { circuit, timing } = useLocalSearchParams<{ circuit?: string; timing?: string }>();
+  const { circuit, timing, historical } = useLocalSearchParams<{ circuit?: string; timing?: string; historical?: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const pro = circuit === 'pro';
@@ -43,11 +43,11 @@ export default function CalendarScreen() {
         router.setParams({ circuit: value });
       }} />
     </TourTarget>
-    {pro ? <ProTourCalendar initialTiming={timing === 'past' ? 'past' : 'upcoming'} /> : <SouthAfricaCalendar />}
+    {pro ? <ProTourCalendar initialTiming={timing === 'past' ? 'past' : 'upcoming'} /> : <SouthAfricaCalendar historicalUnavailable={historical === 'unavailable'} />}
   </View>;
 }
 
-function SouthAfricaCalendar() {
+function SouthAfricaCalendar({ historicalUnavailable }: { historicalUnavailable: boolean }) {
   const router = useRouter();
   const bottom = useTabScenePadding();
   const list = useRef<FlatList<EventDetail>>(null);
@@ -58,7 +58,7 @@ function SouthAfricaCalendar() {
   const [saveError, setSaveError] = useState('');
   const saving = useRef(new Set<number>());
   const [savingIds, setSavingIds] = useState<number[]>([]);
-  const [filters, setFilters] = useState<EventFilters>(defaultFilters);
+  const [filters, setFilters] = useState<EventFilters>(() => ({ ...defaultFilters, timing: historicalUnavailable ? 'past' : defaultFilters.timing }));
   const [eventType, setEventType] = useState('All');
   const [showFilters, setShowFilters] = useState(false);
   const request = useRef(0);
@@ -103,6 +103,7 @@ function SouthAfricaCalendar() {
         <View style={s.headingBlock}>
           <Text accessibilityRole="header" style={s.heading}>Tournaments</Text>
           <Text style={s.description}>Find tournaments, enter and earn ranking points</Text>
+          {historicalUnavailable && <Text style={s.caption}>4M has no verified event for that historical draw link.</Text>}
           <ContextualTip chapter="events" style={{ marginTop: 12 }} />
         </View>
         <TourTarget id="events.search" onReveal={() => list.current?.scrollToOffset({ offset: 0, animated: false })} style={s.searchBlock}><DiscoverySearch value={filters.search} onChange={search => setFilters(f => ({ ...f, search }))}

@@ -4,12 +4,12 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar as CalendarIcon, MapPin, Filter, Search, ChevronRight, X, ChevronDown, Award, ArrowRight, Users, ChevronLeft, LayoutGrid, List, Loader, AlertCircle, Trophy, Layers, User, PlayCircle, Video, Shield, Check, Star, Globe, Plus, Bookmark, LockKeyhole } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
-import { getEventImage } from '../utils/imageUtils';
+import { getPublicEventImage, publicEventAsset } from '../utils/publicEventImage.js';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useRankedin } from '../hooks/useRankedin';
 import { useMembersOnly } from '../context/MembersOnlyContext';
 import { toast } from 'sonner';
 import { fetchEventEntryCounts, matchesCalendarStatus } from '../utils/calendarEvents';
+import { exactCalendarId, loadMyCalendar } from '../utils/myCalendar';
 import { PUBLIC_EVENT_SANCTIONS } from '../lib/public-directory.js';
 import {
     fetchScheduledEventIds,
@@ -20,12 +20,6 @@ import {
 import { GitBranch, Map } from 'lucide-react';
 import featuredBg from '../assets/featuredbg.jpeg';
 import calBg from '../assets/calbg-hero.png';
-
-const extractRankedinId = (url) => {
-    if (!url) return null;
-    const match = url.match(/\/(?:tournament|clubleague|draws|results)\/(\d+)/) || url.match(/\/(\d+)(?:\/|$)/);
-    return match ? match[1] : null;
-};
 
 // Same status → color mapping used across the home page's Featured Tournaments cards,
 // kept local here so this page's cards line up visually with the home page.
@@ -76,7 +70,7 @@ const FeaturedTournamentSpotlight = ({ event }) => {
     const location = [event.venue || event.clubName, event.city].filter(Boolean).join(', ');
     const locationWords = location.split(' ');
     const locationShort = locationWords.length > 3 ? `${locationWords.slice(0, 3).join(' ')}…` : location;
-    const posterImage = event.image || event.custom_image_url;
+    const posterImage = publicEventAsset(event.image) || publicEventAsset(event.custom_image_url);
     const linkPath = `/calendar/${event.slug || event.id}`;
 
     return (
@@ -123,32 +117,6 @@ const FeaturedTournamentSpotlight = ({ event }) => {
 };
 
 const FeaturedEventCard = ({ event, index }) => {
-    const { getTournamentClasses } = useRankedin();
-    const [hasDraw, setHasDraw] = useState(false);
-    const [hasResults, setHasResults] = useState(false);
-
-    useEffect(() => {
-        const checkStatus = async () => {
-            const rId = event.rankedin_id || event.eventId || extractRankedinId(event.rankedin_url);
-            if (rId) {
-                const classes = await getTournamentClasses(rId);
-                const drawAvailable = classes && classes.some(c =>
-                    c.IsPublished &&
-                    Array.isArray(c.TournamentDraws) &&
-                    c.TournamentDraws.length > 0
-                );
-                setHasDraw(drawAvailable);
-
-                const resultsAvailable = classes && classes.some(c =>
-                    c.IsPublished &&
-                    c.HasResults === true
-                );
-                setHasResults(resultsAvailable);
-            }
-        };
-        checkStatus();
-    }, [event, getTournamentClasses]);
-
     let tierColor = 'border-white/10';
     let badgeColor = 'bg-white/10 text-gray-400';
     let accentColor = 'text-padel-green';
@@ -162,7 +130,7 @@ const FeaturedEventCard = ({ event, index }) => {
     else if (event.sapa_status === 'Bronze') { tierColor = 'border-orange-700/30 hover:border-orange-700/50'; badgeColor = 'bg-orange-700/20 text-orange-400 border border-orange-700/30'; accentColor = 'text-orange-700'; glowColor = 'shadow-orange-700/15'; glowBgColor = 'bg-orange-700/30'; }
     else if (event.sapa_status === 'FIP event') { tierColor = 'border-blue-500/30 hover:border-blue-500/50'; badgeColor = 'bg-blue-500/20 text-blue-400 border border-blue-500/30'; accentColor = 'text-blue-500'; glowColor = 'shadow-blue-500/15'; glowBgColor = 'bg-blue-500/30'; }
 
-    const detailsPath = event.slug ? `/calendar/${event.slug}` : (event.eventId ? `https://rankedin.com/tournament/${event.eventId}` : `/calendar/${event.id}`);
+    const detailsPath = `/calendar/${event.slug || event.id}`;
 
     return (
         <motion.div
@@ -223,7 +191,7 @@ const FeaturedEventCard = ({ event, index }) => {
                     <div>
                         <Link
                             to={detailsPath}
-                            target={event.slug ? "_self" : (event.eventId ? "_blank" : "_self")}
+
                             className="inline-flex items-center gap-1.5 sm:gap-2 bg-[#CCFF00] hover:bg-[#b3ff00] text-[#000000] font-black px-4 sm:px-6 py-1.5 sm:py-2.5 rounded-full transition-colors text-[9px] sm:text-sm uppercase tracking-wide w-fit shrink-0"
                         >
                             <span className="text-[#000000]">View Event</span>
@@ -237,16 +205,16 @@ const FeaturedEventCard = ({ event, index }) => {
 
                 {/* Right Image Container */}
                 <div className="relative w-[110px] sm:w-[320px] shrink-0 bg-black overflow-hidden rounded-r-[24px] z-0 flex items-center justify-center p-0">
-                    {getEventImage(event) ? (
+                    {getPublicEventImage(event) ? (
                         <>
                             <img
-                                src={getEventImage(event)}
+                                src={getPublicEventImage(event)}
                                 alt=""
                                 className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-40 scale-125"
                                 aria-hidden="true"
                             />
                             <img
-                                src={getEventImage(event)}
+                                src={getPublicEventImage(event)}
                                 alt={event.event_name || event.eventName}
                                 className="relative w-full h-full object-cover sm:object-contain drop-shadow-2xl"
                             />
@@ -370,7 +338,7 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
 
     const statusColors = getStatusColors(event.sapa_status);
 
-    const detailsPath = event.slug ? `/calendar/${event.slug}` : (event.eventId ? `https://rankedin.com/tournament/${event.eventId}` : `/calendar/${event.id}`);
+    const detailsPath = `/calendar/${event.slug || event.id}`;
 
     const dateStr = event.start_date || event.startDate;
     let dayNum = '--';
@@ -402,7 +370,7 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
         >
             <Link
                 to={detailsPath}
-                target={event.slug ? "_self" : (event.eventId ? "_blank" : "_self")}
+
                 className={`group block bg-[#141414] hover:bg-[#1a1a1a] border ${tierColor} rounded-2xl py-3 px-4 transition-all duration-300 shadow-xl overflow-hidden relative cursor-pointer`}
             >
                 <div className={`absolute inset-0 ${bgGradient} opacity-10 group-hover:opacity-30 transition-opacity`}></div>
@@ -440,9 +408,9 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
 
                     {/* Image Block */}
                     <div className="flex-shrink-0 w-16 h-20 sm:w-20 sm:h-24 rounded-lg sm:rounded-xl overflow-hidden bg-black/40 border border-white/5 relative shadow-xl">
-                        {getEventImage(event) ? (
+                        {getPublicEventImage(event) ? (
                             <img
-                                src={getEventImage(event)}
+                                src={getPublicEventImage(event)}
                                 alt={event.event_name || event.eventName}
                                 className="w-full h-full object-cover object-center group-hover:scale-110 transition-transform duration-500"
                             />
@@ -523,6 +491,8 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
     );
 };
 
+const emptyScheduledIds = new Set();
+
 const Calendar = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const initialTab = searchParams.get('tab') || 'all';
@@ -538,7 +508,7 @@ const Calendar = () => {
     const [cityFilter, setCityFilter] = useState('All');
     const [timingFilter, setTimingFilter] = useState('Upcoming');
     const [activeTab, setActiveTab] = useState(initialTab); // 'upcoming', 'past', 'all', 'my-calendar'
-    const [leagueFilter, setLeagueFilter] = useState('Tournaments'); // 'All' | 'League' | 'Tournaments'
+    const [leagueFilter, setLeagueFilter] = useState(initialTab === 'my-calendar' ? 'All' : 'Tournaments'); // 'All' | 'League' | 'Tournaments'
     const [showFilters, setShowFilters] = useState(false);
     const [scheduleOnly, setScheduleOnly] = useState(false);
 
@@ -560,58 +530,101 @@ const Calendar = () => {
     const itemsPerPage = 9;
 
     // Personalized State
-    const [userProfile, setUserProfile] = useState(null);
-    const [sessionEmail, setSessionEmail] = useState(null);
-    const [personalEvents, setPersonalEvents] = useState([]);
-    const [personalLoading, setPersonalLoading] = useState(false);
-    const [scheduledEventIds, setScheduledEventIds] = useState(() => new Set());
+    const [viewer, setViewer] = useState(undefined);
+    const [personalResult, setPersonalResult] = useState(null);
+    const [scheduleRevision, setScheduleRevision] = useState(0);
+    const [schedule, setSchedule] = useState(null);
     const [scheduleBusyId, setScheduleBusyId] = useState(null);
+    const sessionEmail = viewer?.email ?? null;
+    const scheduledEventIds = schedule && schedule.viewer === viewer ? schedule.ids : emptyScheduledIds;
+    const myCalendar = activeTab === 'my-calendar';
+    const currentResult = personalResult?.viewer === viewer ? personalResult : null;
+    const personalEvents = currentResult?.events ?? [];
+    const viewError = myCalendar ? currentResult?.error : error;
+    const personalLoading = myCalendar && (viewer === undefined || Boolean(viewer && !currentResult));
 
-    const { getPlayerEventsAsync } = useRankedin();
     const { promptMembersOnly } = useMembersOnly();
 
+    useEffect(() => { void fetchEvents(); }, []);
+
     useEffect(() => {
-        fetchEvents();
-        checkUserStatus();
+        let active = true;
+        let observedAuthChange = false;
+        const setAccount = session => {
+            if (!active) return;
+            const actor = session?.user;
+            const next = actor?.id && actor.email ? { id: actor.id, email: actor.email } : null;
+            setViewer(current => current?.id === next?.id && current?.email === next?.email && current !== undefined ? current : next);
+        };
+        supabase.auth.getSession().then(({ data }) => {
+            if (!observedAuthChange) setAccount(data?.session);
+        }).catch(() => { if (!observedAuthChange) setAccount(null); });
+        const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+            observedAuthChange = true;
+            setAccount(session);
+        });
+        return () => { active = false; listener?.subscription?.unsubscribe?.(); };
     }, []);
 
-    const loadScheduledIds = async (email) => {
-        if (!email) {
-            setScheduledEventIds(new Set());
-            return;
-        }
-        try {
-            const ids = await fetchScheduledEventIds(email);
-            setScheduledEventIds(new Set(ids.map(Number)));
-        } catch (err) {
-            console.warn('Failed to load My Schedule ids:', err);
-        }
-    };
+    useEffect(() => {
+        if (!sessionEmail || sessionStorage.getItem('admin_test_login_email')) return;
+        // Retain the existing signed-in activity update for the account itself.
+        void (async () => {
+            await supabase.from('players').update({ last_login: new Date().toISOString() }).eq('email', sessionEmail);
+        })().catch(() => {});
+    }, [sessionEmail]);
 
     useEffect(() => {
-        if (!sessionEmail) return undefined;
-        loadScheduledIds(sessionEmail);
-        const onScheduleChanged = () => loadScheduledIds(sessionEmail);
+        if (!viewer) {
+            setSchedule(null);
+            return;
+        }
+        let active = true;
+        const loadScheduledIds = async () => {
+            try {
+                const ids = await fetchScheduledEventIds(viewer.email);
+                if (active) setSchedule({ viewer, ids: new Set(ids.map(exactCalendarId).filter(Boolean)) });
+            } catch (err) {
+                console.warn('Failed to load My Schedule ids:', err);
+            }
+        };
+        void loadScheduledIds();
+        const onScheduleChanged = () => {
+            void loadScheduledIds();
+            setScheduleRevision(value => value + 1);
+        };
         window.addEventListener(SCHEDULE_CHANGED_EVENT, onScheduleChanged);
-        return () => window.removeEventListener(SCHEDULE_CHANGED_EVENT, onScheduleChanged);
-    }, [sessionEmail]);
+        return () => { active = false; window.removeEventListener(SCHEDULE_CHANGED_EVENT, onScheduleChanged); };
+    }, [viewer]);
+
+    useEffect(() => {
+        if (!myCalendar || !viewer) return;
+        const controller = new AbortController();
+        void loadMyCalendar(supabase, viewer, controller.signal).then(({ events }) => {
+            if (!controller.signal.aborted) setPersonalResult({ viewer, events });
+        }).catch(error => {
+            if (controller.signal.aborted) return;
+            console.error('Error fetching My Calendar:', error);
+            setPersonalResult({ viewer, events: [], error: 'Failed to load My Calendar. Please try again.' });
+        });
+        return () => { controller.abort(); };
+    }, [myCalendar, viewer, scheduleRevision]);
 
     const handleToggleSchedule = async (event) => {
         if (!sessionEmail) {
             promptMembersOnly();
             return;
         }
-        if (!event?.id) return;
-
-        const eventId = Number(event.id);
+        const eventId = exactCalendarId(event?.id);
+        if (!eventId) return;
         const currentlyOn = scheduledEventIds.has(eventId);
         setScheduleBusyId(eventId);
         // Optimistic UI
-        setScheduledEventIds((prev) => {
-            const next = new Set(prev);
-            if (currentlyOn) next.delete(eventId);
-            else next.add(eventId);
-            return next;
+        setSchedule(previous => {
+            const ids = new Set(previous?.viewer === viewer ? previous.ids : emptyScheduledIds);
+            if (currentlyOn) ids.delete(eventId);
+            else ids.add(eventId);
+            return { viewer, ids };
         });
 
         try {
@@ -620,69 +633,16 @@ const Calendar = () => {
         } catch (err) {
             console.error('Schedule toggle failed:', err);
             // Revert
-            setScheduledEventIds((prev) => {
-                const next = new Set(prev);
-                if (currentlyOn) next.add(eventId);
-                else next.delete(eventId);
-                return next;
+            setSchedule(previous => {
+                if (previous?.viewer !== viewer) return previous;
+                const ids = new Set(previous.ids);
+                if (currentlyOn) ids.add(eventId);
+                else ids.delete(eventId);
+                return { viewer, ids };
             });
             toast.error(err?.message || 'Could not update My Schedule');
         } finally {
             setScheduleBusyId(null);
-        }
-    };
-
-    const checkUserStatus = async () => {
-        const { data: { session } } = await supabase.auth.getSession();
-
-        // ADMIN IMPERSONATION CHECK
-        const impersonationEmail = sessionStorage.getItem('admin_test_login_email');
-        const isAdmin = session?.user?.email?.includes('admin') || session?.user?.email?.includes('bradein');
-
-        let targetEmail = session?.user?.email;
-        if (impersonationEmail && isAdmin) {
-            targetEmail = impersonationEmail;
-        }
-
-        setSessionEmail(targetEmail || null);
-
-        if (targetEmail) {
-            const { data: profile } = await supabase
-                .from('players')
-                .select('*')
-                .ilike('email', targetEmail)
-                .single();
-
-            if (profile) {
-                setUserProfile(profile);
-
-                // Track activity if it's the real user
-                if (!impersonationEmail && profile.email === session?.user?.email) {
-                    await supabase
-                        .from('players')
-                        .update({ last_login: new Date().toISOString() })
-                        .eq('id', profile.id);
-                }
-            }
-        }
-    };
-
-    useEffect(() => {
-        if (activeTab === 'my-calendar' && userProfile?.rankedin_id && personalEvents.length === 0) {
-            fetchPersonalEvents();
-        }
-    }, [activeTab, userProfile]);
-
-    const fetchPersonalEvents = async () => {
-        if (!userProfile?.rankedin_id) return;
-        try {
-            setPersonalLoading(true);
-            const data = await getPlayerEventsAsync(userProfile.rankedin_id);
-            setPersonalEvents((data || []).filter(e => e.state !== 2));
-        } catch (err) {
-            console.error('Error fetching personal events:', err);
-        } finally {
-            setPersonalLoading(false);
         }
     };
 
@@ -734,49 +694,15 @@ const Calendar = () => {
 
         const isMyCalendar = activeTab === 'my-calendar';
 
-        const sourceEvents = isMyCalendar ? personalEvents.map(pe => {
-            // Find a matching local event for internal routing
-            const localEvent = events.find(le =>
-                (le.rankedin_id && pe.eventId && le.rankedin_id.toString() === pe.eventId.toString()) ||
-                (le.event_name === pe.event_name) ||
-                (le.eventName === pe.event_name)
-            );
-
-            if (localEvent) {
-                return {
-                    ...pe,
-                    slug: localEvent.slug,
-                    event_status: localEvent.event_status,
-                    id: localEvent.id,
-                    image_url: localEvent.image_url,
-                    custom_image_url: localEvent.custom_image_url,
-                    posterUrl: getEventImage(localEvent),
-                    venue: localEvent.venue || localEvent.clubName,
-                    sapa_status: localEvent.sapa_status || pe.sapa_status,
-                    is_league: localEvent.is_league ?? pe.is_league,
-                    live_youtube_url: localEvent.live_youtube_url,
-                    featured_live: localEvent.featured_live,
-                    youtube_playlist_url: localEvent.youtube_playlist_url,
-                    start_date: localEvent.start_date || pe.startDate,
-                    end_date: localEvent.end_date || pe.endDate,
-                    rankedin_id: localEvent.rankedin_id || pe.eventId,
-                    rankedin_url: localEvent.rankedin_url,
-                    city: localEvent.city,
-                    registered_players: localEvent.registered_players,
-                    organiser_name: localEvent.organiser_name,
-                    event_dates: localEvent.event_dates
-                };
-            }
-            return pe;
-        }) : events;
+        const sourceEvents = isMyCalendar ? personalEvents : events;
 
         return sourceEvents.filter(event => {
             if (!matchesCalendarStatus(event, eventStateFilter)) return false;
             // Map Rankedin fields to local fields if needed
             const eventName = event.event_name || event.eventName || '';
             const venueName = event.venue || event.clubName || '';
-            const status = event.sapa_status || 'Gold'; // Default for Rankedin if not specified
-            const city = event.city || 'Rankedin';
+            const status = event.sapa_status || (isMyCalendar ? 'None' : 'Gold');
+            const city = event.city || '';
             const organiser = event.organiser_name || '';
             const eventType = event.is_league ? 'League' : 'Tournament';
 
@@ -788,12 +714,12 @@ const Calendar = () => {
                 organiser.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 eventType.toLowerCase().includes(searchTerm.toLowerCase());
 
-            const matchesStatus = (activeTab === 'all' || activeTab === 'All Events') ? true : status === activeTab;
+            const matchesStatus = isMyCalendar || activeTab === 'all' || activeTab === 'All Events' || status === activeTab;
             // Additional fallback if statusFilters from Drawer are still active
             const matchesDrawerStatus = statusFilters.length === 0 || statusFilters.includes(status);
 
             const matchesCity = cityFilter === 'All' || city === cityFilter;
-            const matchesSchedule = !scheduleOnly || (event.event_status !== 'cancelled' && scheduledEventIds.has(Number(event.id)));
+            const matchesSchedule = !scheduleOnly || (event.event_status !== 'cancelled' && scheduledEventIds.has(exactCalendarId(event.id)));
 
 
             const endDateStr = event.end_date || event.endDate || event.start_date || event.startDate;
@@ -827,7 +753,7 @@ const Calendar = () => {
         today.setHours(0, 0, 0, 0);
         return events.filter((event) => {
             if (event.event_status === 'cancelled') return false;
-            if (!scheduledEventIds.has(Number(event.id))) return false;
+            if (!scheduledEventIds.has(exactCalendarId(event.id))) return false;
             const endDate = new Date(event.end_date || event.start_date);
             endDate.setHours(23, 59, 59, 999);
             return !isNaN(endDate.getTime()) && (timingFilter === 'Past' ? endDate < today : endDate >= today);
@@ -1225,7 +1151,7 @@ const Calendar = () => {
                             { id: 'Silver', label: 'Silver', icon: Trophy },
                             { id: 'Bronze', label: 'Bronze', icon: Trophy },
                             { id: 'FIP event', label: 'FIP', icon: Globe },
-                            ...(userProfile?.rankedin_id ? [{ id: 'my-calendar', label: 'My Calendar', icon: User }] : [])
+                            ...(viewer ? [{ id: 'my-calendar', label: 'My Calendar', icon: User }] : [])
                         ].map((tab) => {
                             const Icon = tab.icon;
                             // Trophy tabs (Major/Super Gold/Gold/Silver/Bronze) pick up their
@@ -1237,6 +1163,7 @@ const Calendar = () => {
                                     key={tab.id}
                                     onClick={() => {
                                         setActiveTab(tab.id);
+                                        if (tab.id === 'my-calendar') setLeagueFilter('All');
                                         setSearchParams({ tab: tab.id });
                                     }}
                                     className={`relative px-4 sm:px-5 py-2 sm:py-2.5 rounded-full font-medium text-[11px] sm:text-[12px] flex items-center gap-1.5 transition-all duration-300 whitespace-nowrap snap-center border ${activeTab === tab.id
@@ -1258,10 +1185,15 @@ const Calendar = () => {
                         <Loader className="w-10 h-10 animate-spin mb-4 text-padel-green" />
                         <p>Loading events...</p>
                     </div>
-                ) : error ? (
-                    <div className="flex flex-col items-center justify-center h-64 text-red-400 bg-red-900/10 border border-red-500/20 rounded-3xl">
+                ) : myCalendar && !viewer ? (
+                    <div className="py-24 text-center text-gray-300">
+                        <p className="mb-4">Sign in to view My Calendar.</p>
+                        <button type="button" className="font-semibold text-padel-green underline underline-offset-4" onClick={promptMembersOnly}>Sign in</button>
+                    </div>
+                ) : viewError ? (
+                    <div role="alert" className="flex flex-col items-center justify-center h-64 text-red-400 bg-red-900/10 border border-red-500/20 rounded-3xl">
                         <AlertCircle className="w-10 h-10 mb-4" />
-                        <p>{error}</p>
+                        <p>{viewError}</p>
                     </div>
                 ) : filteredEvents.length === 0 ? (
                     <div className="text-center py-32 text-gray-400 bg-white/5 border border-white/10 rounded-3xl">
@@ -1319,8 +1251,8 @@ const Calendar = () => {
                                             event={event}
                                             index={index}
                                             onSchedule={handleToggleSchedule}
-                                            isOnSchedule={event.event_status !== 'cancelled' && scheduledEventIds.has(Number(event.id))}
-                                            scheduleBusy={scheduleBusyId === Number(event.id)}
+                                            isOnSchedule={event.event_status !== 'cancelled' && scheduledEventIds.has(exactCalendarId(event.id))}
+                                            scheduleBusy={scheduleBusyId === exactCalendarId(event.id)}
                                         />
                                     ))}
                                 </AnimatePresence>

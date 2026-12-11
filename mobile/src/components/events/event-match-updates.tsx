@@ -85,7 +85,7 @@ export function EventMatchUpdates({ event, directory, preview = false, refreshKe
       return <View key={item.key} style={s.card}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
           <Text style={{ color: live ? b.danger : '#8A570C', fontSize: 12, fontWeight: '600' }}>{live ? 'Live match' : match.completed ? match.status : 'Published fixture'}</Text>
-          <Text style={s.caption}>{item.choice.source === 'native' ? '4M draw' : 'RankedIn'}</Text>
+          <Text style={s.caption}>{item.choice.source === 'native' ? '4M draw' : item.choice.archived ? 'Verified archive' : 'RankedIn'}</Text>
         </View>
         <Text style={s.caption}>{item.choice.name} · {item.round}</Text>
         <Team team={match.one} winner={winner === 1} /><Team team={match.two} winner={winner === 2} />
@@ -97,7 +97,7 @@ export function EventMatchUpdates({ event, directory, preview = false, refreshKe
     })}
     {!loading && !error && current && !items.length && <View style={s.notice}>
       <Text style={{ color: b.premium, fontSize: 15, fontWeight: '600' }}>{current.next < current.catalog.choices.length ? 'No match updates in these draws' : 'No published match updates yet'}</Text>
-      <Text style={s.copy}>{current.catalog.choices.length ? 'Published fixtures and results from 4M and RankedIn appear here. You can also open the full event draws and results.' : finished ? 'No published match updates are available for this event. Check Draws or Results for the event’s published records.' : 'Match updates will appear when the organiser publishes the draw or schedules matches. You can check Draws for the latest details.'}</Text>
+      <Text style={s.copy}>{current.catalog.choices.length ? 'Open the full draw or results to see the published fixtures.' : finished ? 'No published match updates are available for this event. Check Draws or Results for the event’s published records.' : 'Match updates will appear when the organiser publishes the draw or schedules matches. You can check Draws for the latest details.'}</Text>
       <HomeAction label={finished ? 'View results' : 'View draws'} onPress={() => onView(finished ? 'Results' : 'Draws')} />
       {finished && <HomeAction label="View draws" onPress={() => onView('Draws')} />}
     </View>}

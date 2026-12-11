@@ -10,6 +10,7 @@ import { SwipeCards } from './swipe-cards';
 import { SpotlightCountdown } from './spotlight-countdown';
 import { eventCardTags, eventDayParts, eventLocation, firstNameOf, formatEventRange, greetingForNow, resolveFeaturedCta, resolveScheduleEntryCta, type CalendarEvent, type HomePlayer } from '@/lib/home';
 import { type FeedPlayer } from '@/lib/following-feed';
+import { publicEventAsset } from '@/lib/public-event-source';
 import type { HomeWeather } from '@/lib/home-weather';
 import { isProFinal, proDate, proRound, type ProMatch, type ProTournament } from '@/lib/pro-padel';
 import { tourMatchesToday } from '@/lib/home-tour-presentation';
@@ -21,8 +22,9 @@ import { loadingBlue, lightBrand as b } from '@/theme/tokens';
 
 export function FeedPortrait({ name, uri, size = 40 }: { name: string; uri?: string | null; size?: number }) {
   const [failed, setFailed] = useState<string | null>(null);
+  const photo = publicEventAsset(uri);
   return <View style={[s.portrait, { width: size, height: size, borderRadius: size / 2 }]}>
-    {uri && failed !== uri ? <Image source={{ uri }} contentFit="cover" style={StyleSheet.absoluteFill} onError={() => setFailed(uri)} /> : <Text style={{ color: b.muted, fontSize: size * .32, fontWeight: '600' }}>{name.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join('')}</Text>}
+    {photo && failed !== photo ? <Image source={{ uri: photo }} contentFit="cover" style={StyleSheet.absoluteFill} onError={() => setFailed(photo)} /> : <Text style={{ color: b.muted, fontSize: size * .32, fontWeight: '600' }}>{name.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join('')}</Text>}
   </View>;
 }
 

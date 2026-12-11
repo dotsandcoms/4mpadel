@@ -1,23 +1,56 @@
 -- Run only in a disposable local PostgreSQL instance:
--- psql -X -v ON_ERROR_STOP=1 -h /tmp -p 55449 -d postgres -f tests/pushBroadcast.sql
+-- psql -X -h /tmp -p 55449 -d fourm_push_broadcast_test -f tests/pushBroadcast.sql
+\set ON_ERROR_STOP on
 BEGIN;
-CREATE ROLE anon;
-CREATE ROLE authenticated;
-CREATE ROLE service_role;
-CREATE SCHEMA auth;
-CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $$;
-CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT (auth.jwt()->>'sub')::uuid $$;
+DO $$ BEGIN
+  IF current_database() <> 'fourm_push_broadcast_test' OR to_regclass('public.push_outbox') IS NOT NULL
+    OR EXISTS (SELECT 1 FROM pg_namespace WHERE nspname IN ('auth', 'private')) THEN
+    RAISE EXCEPTION 'Use an empty disposable fourm_push_broadcast_test database.';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role; END IF;
+END $$;
+COMMIT;
+\ir fixtures/push-delivery-schema.sql
+
+BEGIN;
+CREATE SCHEMA private;
+CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,deleted_at timestamptz,banned_until timestamptz,is_anonymous boolean);
+CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid,not_after timestamptz);
+-- Mirror the installed session helper used by the wider legacy policy migration.
+CREATE FUNCTION private.permission_actor_active() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM auth.users u JOIN auth.sessions s ON s.user_id=u.id
+    WHERE u.id=auth.uid() AND u.deleted_at IS NULL
+      AND (u.banned_until IS NULL OR u.banned_until<now())
+      AND NOT coalesce(u.is_anonymous,false)
+      AND lower(u.email)=lower(auth.jwt()->>'email')
+      AND s.id::text=auth.jwt()->>'session_id'
+      AND (s.not_after IS NULL OR s.not_after>now())
+  )
+$$;
 CREATE TABLE public.admin_sidebar_permissions(email text, role text, allowed_tabs text[]);
 CREATE FUNCTION public.is_super_admin(text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT $1 = 'admin@example.test' $$;
-CREATE TABLE public.players(id bigint PRIMARY KEY, name text, email text, notification_prefs jsonb DEFAULT '{}');
-CREATE TABLE public.calendar(id bigint PRIMARY KEY, event_name text, start_date timestamptz, is_visible boolean DEFAULT true, sanction_status text);
-CREATE TABLE public.event_registrations(id uuid DEFAULT gen_random_uuid(), event_id bigint, division_id uuid, email text, partner_email text, partner_name text, payment_status text, status text DEFAULT 'registered');
+CREATE TABLE public.organisation_members(user_email text);
+CREATE TABLE public.club_members(user_email text);
+CREATE TABLE public.federation_members(user_email text);
+CREATE TABLE public.organisations(created_by bigint,status text);
 CREATE TABLE public.tournament_participants(event_id bigint, email text);
-CREATE TABLE public.player_push_tokens(email text, token text, token_kind text DEFAULT 'expo');
-CREATE TABLE public.push_outbox(id uuid DEFAULT gen_random_uuid(), email text, type text CONSTRAINT push_outbox_type_check CHECK(type = 'event_registration'), title text, body text, path text, data jsonb, status text, error text);
 -- The migration has its own transaction.
 COMMIT;
+\ir ../mobile/supabase/migrations/20260928100000_scoped_push_testing.sql
 \ir ../supabase/migrations/20261021101301_admin_push_broadcasts.sql
+\ir ../mobile/supabase/migrations/20261110091239_push_broadcast_home_and_paginated_history.sql
+\ir ../supabase/migrations/20261120065830_align_admin_push_broadcast_authority.sql
+\ir ../mobile/supabase/migrations/20261201140301_align_push_delivery_recipient_matching.sql
+ALTER TABLE public.calendar ADD COLUMN is_manual boolean, ADD COLUMN is_league boolean,
+  ADD COLUMN is_quick_event boolean, ADD COLUMN is_weekly boolean, ADD COLUMN end_date date,
+  ADD COLUMN organisation_id uuid, ADD COLUMN registration_access text;
+ALTER TABLE public.players ADD COLUMN approved boolean DEFAULT true, ADD COLUMN account_type text DEFAULT 'player';
+CREATE VIEW public.players_public AS SELECT id,name,approved,account_type FROM public.players WHERE approved;
+\ir ../supabase/migrations/20261201160000_native_team_league.sql
+\ir ../supabase/migrations/20261201160517_include_native_team_league_push_audience.sql
 
 BEGIN;
 CREATE FUNCTION pg_temp.expect(condition boolean, message text) RETURNS void LANGUAGE plpgsql AS $$
@@ -32,15 +65,37 @@ BEGIN
  RAISE EXCEPTION 'Expected rejection: %',statement;
 END $$;
 
+CREATE FUNCTION pg_temp.sign_in(p_email text) RETURNS void LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claims',jsonb_build_object('sub',u.id,'email',p_email,'session_id',s.id)::text,true)
+  FROM auth.users u JOIN auth.sessions s ON s.user_id=u.id WHERE lower(u.email)=lower(p_email)
+$$;
+
+CREATE FUNCTION pg_temp.reject_all_broadcast_actions(reason text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.rejects('SELECT public.admin_push_broadcast_events()',reason);
+  PERFORM pg_temp.rejects('SELECT public.admin_push_broadcast_players(''Alice'')',reason);
+  PERFORM pg_temp.rejects('SELECT public.preview_push_broadcast()',reason);
+  PERFORM pg_temp.rejects('SELECT public.list_push_broadcasts()',reason);
+  PERFORM pg_temp.rejects('SELECT public.list_push_broadcasts_page(1)',reason);
+  PERFORM pg_temp.rejects('SELECT public.send_push_broadcast(null,null,null,null,null)',reason);
+END $$;
+
+-- Only broadcast enqueues contribute to this fixture's history assertions.
+ALTER TABLE public.players DISABLE TRIGGER notify_player_created;
+ALTER TABLE public.event_registrations DISABLE TRIGGER notify_registration_change;
+ALTER TABLE public.event_registrations DISABLE TRIGGER notify_single_row_partner;
 INSERT INTO public.calendar VALUES (101,'Spring open','2026-11-01',true,'approved'),(102,'Summer open','2026-12-01',true,'approved'),(103,'Private draft',null,false,null);
 INSERT INTO public.players(id,name,email,notification_prefs) VALUES
  (1,'Alice',' Alice@example.test ','{}'), (2,'Bob','bob@example.test','{}'),
  (3,'Charlie','charlie@example.test','{"admin_broadcast":false}'), (4,'Dana','dana@example.test','{}'),
  (5,'Erin','erin@example.test','{"push_enabled":false}'), (6,'Solo','solo@example.test','{}'),
  (7,'Withdrawn','withdrawn@example.test','{}'), (8,'Synced','synced@example.test','{}');
-INSERT INTO public.player_push_tokens(email,token)
- SELECT trim(lower(email)),'ExponentPushToken[' || id || ']' FROM public.players WHERE id <> 4;
-INSERT INTO public.player_push_tokens VALUES('alice@example.test','ExponentPushToken[second]','expo');
+INSERT INTO public.player_push_tokens(email,token,platform)
+ SELECT CASE WHEN id=2 THEN ' BOB@EXAMPLE.TEST ' ELSE trim(lower(email)) END,
+  'ExponentPushToken[' || id || ']', 'ios' FROM public.players WHERE id <> 4;
+INSERT INTO public.player_push_tokens(email,token,platform,token_kind) VALUES
+ ('alice@example.test','ExponentPushToken[second]','android','expo'),
+ ('bob@example.test','Direct APNs token','ios','apns');
 INSERT INTO public.event_registrations(event_id,email,partner_email,partner_name,payment_status,status) VALUES
  (101,' ALICE@EXAMPLE.TEST ','bob@example.test','Bob','paid','registered'),
  (101,'charlie@example.test',null,null,'pending','registered'),
@@ -50,17 +105,55 @@ INSERT INTO public.event_registrations(event_id,email,partner_email,partner_name
  (102,'alice@example.test','bob@example.test','Bob','paid','registered'),
  (102,'solo@example.test',null,null,'pending','registered');
 INSERT INTO public.tournament_participants VALUES (101,'ALICE@example.test'),(101,'withdrawn@example.test'),(101,'synced@example.test'),(101,null);
-INSERT INTO public.admin_sidebar_permissions VALUES ('custom@example.test','custom',ARRAY['email-broadcast']),('other@example.test','custom',ARRAY['players']);
+INSERT INTO auth.users(id,email) VALUES
+  ('00000000-0000-0000-0000-000000000001','other@example.test'),
+  ('00000000-0000-0000-0000-000000000002','custom@example.test'),
+  ('00000000-0000-0000-0000-000000000003','admin@example.test');
+INSERT INTO auth.sessions(id,user_id) SELECT gen_random_uuid(),id FROM auth.users;
+INSERT INTO public.admin_sidebar_permissions VALUES ('CUSTOM@example.test','custom',ARRAY['email-broadcast']),('other@example.test','custom',ARRAY['players']);
 
 SELECT pg_temp.expect(NOT has_function_privilege('anon','public.send_push_broadcast(uuid,text,text,text,text,bigint[],bigint[],text,text,text[])','EXECUTE'),'anon cannot send');
+SELECT pg_temp.expect(has_function_privilege('authenticated','public.list_push_broadcasts_page(integer)','EXECUTE'),'existing authenticated history grant preserved');
+SELECT pg_temp.expect(NOT has_function_privilege('authenticated','private.require_broadcast_admin()','EXECUTE'),'authority helper stays private');
 SELECT pg_temp.expect(NOT has_function_privilege('authenticated','private.push_broadcast_audience(bigint[],bigint[],text,text,text[])','EXECUTE'),'internal resolver is private');
 SELECT pg_temp.expect(NOT has_table_privilege('authenticated','public.push_broadcasts','SELECT'),'campaign table is private');
-SELECT pg_temp.rejects('SELECT public.admin_push_broadcast_events()','Sign in');
-SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000001","email":"other@example.test"}',true);
-SELECT pg_temp.rejects('SELECT public.preview_push_broadcast()','Broadcast permission required');
-SELECT pg_temp.rejects('SELECT public.admin_push_broadcast_players(''alice'')','Broadcast permission required');
-SELECT pg_temp.rejects('SELECT public.list_push_broadcasts()','Broadcast permission required');
-SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","email":"custom@example.test"}',true);
+SELECT pg_temp.reject_all_broadcast_actions('Sign in');
+SELECT pg_temp.sign_in('other@example.test');
+SELECT pg_temp.reject_all_broadcast_actions('Broadcast permission required');
+SELECT pg_temp.sign_in('custom@example.test');
+INSERT INTO public.organisation_members VALUES (' Custom@example.test ');
+SELECT pg_temp.reject_all_broadcast_actions('Broadcast permission required');
+DELETE FROM public.organisation_members;
+INSERT INTO public.club_members VALUES ('CUSTOM@example.test');
+SELECT pg_temp.reject_all_broadcast_actions('Broadcast permission required');
+DELETE FROM public.club_members;
+INSERT INTO public.federation_members VALUES ('custom@example.test');
+SELECT pg_temp.reject_all_broadcast_actions('Broadcast permission required');
+DELETE FROM public.federation_members;
+INSERT INTO public.players(id,name,email) VALUES (9,'Legacy organiser','CUSTOM@example.test');
+INSERT INTO public.organisations VALUES (9,'approved');
+SELECT pg_temp.reject_all_broadcast_actions('Broadcast permission required');
+DELETE FROM public.organisations;
+INSERT INTO public.players(id,name,email) VALUES (10,'Ambiguous profile','custom@example.test');
+SELECT pg_temp.reject_all_broadcast_actions('Broadcast permission required');
+DELETE FROM public.players WHERE id IN (9,10);
+INSERT INTO public.admin_sidebar_permissions VALUES ('custom@example.test','custom',ARRAY['email-broadcast']);
+SELECT pg_temp.reject_all_broadcast_actions('Broadcast permission required');
+DELETE FROM public.admin_sidebar_permissions WHERE email='custom@example.test';
+UPDATE auth.users SET deleted_at=now() WHERE email='custom@example.test';
+SELECT pg_temp.reject_all_broadcast_actions('Sign in');
+UPDATE auth.users SET deleted_at=NULL,banned_until=now()+interval '1 day' WHERE email='custom@example.test';
+SELECT pg_temp.reject_all_broadcast_actions('Sign in');
+UPDATE auth.users SET banned_until=NULL WHERE email='custom@example.test';
+UPDATE auth.sessions SET not_after=now() WHERE user_id=auth.uid();
+SELECT pg_temp.reject_all_broadcast_actions('Sign in');
+UPDATE auth.sessions SET not_after=NULL WHERE user_id=auth.uid();
+SELECT pg_temp.expect((SELECT count(*)=0 FROM public.push_outbox),'denied authority leaves the queue empty');
+SELECT pg_temp.sign_in('admin@example.test');
+INSERT INTO public.club_members VALUES ('admin@example.test');
+SELECT pg_temp.expect((SELECT count(*)=3 FROM public.admin_push_broadcast_events()),'active platform admin retains access with a club membership');
+DELETE FROM public.club_members;
+SELECT pg_temp.sign_in('custom@example.test');
 SELECT pg_temp.expect((SELECT count(*)=3 FROM public.admin_push_broadcast_events()),'broadcast-scoped admins can list events');
 SELECT pg_temp.expect((SELECT count(*)=1 FROM public.admin_push_broadcast_players('ALICE')),'case-insensitive search');
 SELECT pg_temp.expect((SELECT count(*)=0 FROM public.admin_push_broadcast_players('%')),'search does not treat wildcards as match-all');
@@ -97,6 +190,87 @@ DO $$ DECLARE audience jsonb; result jsonb; campaign constant uuid := '10000000-
  PERFORM pg_temp.expect((result->>'reused')::boolean AND (SELECT count(*)=7 FROM public.push_outbox),'idempotent retry creates no extra messages');
  PERFORM pg_temp.rejects('SELECT public.send_push_broadcast('''||campaign||''',''Changed'',''Message'',''/calendar'',null)','already used');
  PERFORM pg_temp.expect((public.list_push_broadcasts()->0->>'pending')::int = 4,'history reflects live outbox status');
+END $$;
+SELECT pg_temp.expect(
+  NOT has_function_privilege('anon','public.claim_push_deliveries(text[])','EXECUTE')
+  AND NOT has_function_privilege('authenticated','public.claim_push_deliveries(text[])','EXECUTE')
+  AND NOT has_function_privilege('anon','public.claim_push_deliveries()','EXECUTE')
+  AND NOT has_function_privilege('authenticated','public.claim_push_deliveries()','EXECUTE')
+  AND has_function_privilege('service_role','public.claim_push_deliveries(text[])','EXECUTE')
+  AND has_function_privilege('service_role','public.claim_push_deliveries()','EXECUTE'),
+  'both claims remain service-role only'
+);
+SELECT pg_temp.expect(
+  (SELECT count(*)=1 AND count(*) FILTER (
+    WHERE d.status='processing' AND d.attempts=1 AND d.lease_id IS NOT NULL
+      AND t.token='ExponentPushToken[2]'
+  )=1 FROM public.claim_push_deliveries(ARRAY['bob@example.test']) d
+  JOIN public.player_push_tokens t ON t.id=d.token_id),
+  'a ready historical device is claimed with a lease and non-Expo tokens are excluded'
+);
+SELECT pg_temp.expect(
+  (SELECT count(*)=0 FROM public.claim_push_deliveries(ARRAY['bob@example.test'])),
+  'an active lease prevents duplicate delivery'
+);
+SELECT pg_temp.expect(
+  (SELECT count(*)=1 FROM public.push_outbox WHERE expanded_at IS NOT NULL),
+  'a scoped claim leaves other recipients untouched'
+);
+SELECT pg_temp.expect(
+  (SELECT count(*)=2 FROM public.claim_push_deliveries()),
+  'the existing unscoped claim still delivers other available jobs'
+);
+INSERT INTO public.calendar(id,event_name,is_visible,sanction_status,is_manual,is_league,registration_access) VALUES
+  (104,'Native league',true,'approved',true,true,'public'),
+  (105,'Restricted league',true,'approved',true,true,'code'),
+  (106,'Unpublished league',true,'approved',true,true,'public'),
+  (107,'Completed league',true,'approved',true,true,'public'),
+  (108,'Hidden league',false,'approved',true,true,'public'),
+  (109,'Unapproved league',true,'pending',true,true,'public');
+INSERT INTO public.players(id,name,email,approved,account_type)
+VALUES (199,'Fictional non-player account','league-staff@example.test',true,'staff');
+INSERT INTO private.native_team_leagues(event_id,revision,state,teams) VALUES
+  (104,12,'published','[{"players":[{"id":"1"},{"id":"2"},{"id":"3"},{"id":"6"},{"id":"7"},{"id":"199"}]}]'),
+  (105,12,'published','[{"players":[{"id":"4"}]}]'),
+  (106,3,'draft','[{"players":[{"id":"4"}]}]'),
+  (107,18,'completed','[{"players":[{"id":"2"}]}]'),
+  (108,12,'published','[{"players":[{"id":"4"}]}]'),
+  (109,12,'published','[{"players":[{"id":"4"}]}]');
+UPDATE public.players SET approved=false WHERE id=7;
+SELECT pg_temp.expect(
+  has_function_privilege('anon','public.get_public_native_team_league(bigint)','EXECUTE')
+  AND NOT has_function_privilege('anon','public.get_native_team_league(bigint)','EXECUTE')
+  AND NOT has_table_privilege('anon','private.native_team_leagues','SELECT')
+  AND NOT has_table_privilege('authenticated','private.native_team_leagues','SELECT')
+  AND NOT has_function_privilege('service_role','private.push_broadcast_audience(bigint[],bigint[],text,text,text[])','EXECUTE'),
+  'only the published native league reader opens to the public, with private rosters and audience resolution restricted'
+);
+DO $$ DECLARE
+  league_ids constant bigint[] := ARRAY[104,105,106,107,108,109];
+  campaign constant uuid := '10000000-0000-0000-0000-000000000002';
+  audience jsonb;
+  result jsonb;
+BEGIN
+  audience := public.preview_push_broadcast(p_event_ids=>league_ids,p_player_ids=>ARRAY[2]::bigint[]);
+  PERFORM pg_temp.expect((audience->>'total')::int=4 AND (audience->>'ready')::int=2
+    AND (audience->>'disabled')::int=1 AND (audience->>'no_device')::int=1,
+    'only approved roster members of published native leagues are included, once each');
+  PERFORM pg_temp.expect(NOT (audience->'recipients') @> '[{"email":"dana@example.test"}]'
+    AND NOT (audience->'recipients') @> '[{"email":"withdrawn@example.test"}]'
+    AND NOT (audience->'recipients') @> '[{"email":"league-staff@example.test"}]',
+    'hidden, restricted or unapproved leagues, draft rosters and ineligible accounts stay out');
+  PERFORM pg_temp.expect((public.preview_push_broadcast(p_event_ids=>league_ids,p_payment=>'paid')->>'total')::int=0
+    AND (public.preview_push_broadcast(p_event_ids=>league_ids,p_partner=>'has_partner')->>'total')::int=0,
+    'registration-only filters keep league rosters out');
+  UPDATE public.calendar SET is_visible=false WHERE id=104;
+  PERFORM pg_temp.rejects(
+    'SELECT public.send_push_broadcast('''||campaign||''',''League'',''Fixture reminder'',''/calendar'','''
+      ||(audience->>'fingerprint')||''',ARRAY[104,105,106,107,108,109]::bigint[],ARRAY[2]::bigint[])','Audience changed'
+  );
+  UPDATE public.calendar SET is_visible=true WHERE id=104;
+  result := public.send_push_broadcast(campaign,'League','Fixture reminder','/calendar',audience->>'fingerprint',league_ids,ARRAY[2]::bigint[]);
+  PERFORM pg_temp.expect((result->>'queued')::int=2
+    AND (SELECT count(*)=4 FROM public.push_outbox WHERE title='League'), 'league broadcast queues ready devices and writes all four inbox entries');
 END $$;
 SELECT 'Push broadcast integration checks passed' AS result;
 ROLLBACK;

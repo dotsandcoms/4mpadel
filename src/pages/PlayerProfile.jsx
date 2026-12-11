@@ -17,6 +17,11 @@ import heroBg from '../assets/hero_bg.png';
 import { useRankedin } from '../hooks/useRankedin';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { resultRankingKey } from '../utils/rankedinResults';
+import { readPublicProfileHistory } from '../utils/publicProfileHistory';
+import { archivedTournamentDateLabel, publishedTournamentMatchId } from '../../mobile/src/lib/player-match-archive.ts';
+import { mergePlayerUpcomingFixtures, readPlayerUpcomingFixtures } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
+import { isRankedinHostedImage, rankedInPublicEventsEnabled } from '../utils/publicEventArchive.js';
+import { rankedInPublicRankingsEnabled } from '../utils/publicRankingSource.js';
 import { usePendingPayments } from '../hooks/usePendingPayments';
 import { useClubs } from '../hooks/useClubs';
 import SearchableSelect from '../components/SearchableSelect';
@@ -27,7 +32,10 @@ import {
     SCHEDULE_CHANGED_EVENT,
 } from '../utils/playerSchedule';
 import { resolveScheduleEntryCta, navigateToEntryCta } from '../utils/eventCta';
+import { buildProfileTournaments, profileEventDestination, readProfileSavedParticipation, showPlayerTournaments } from '../utils/profileTournamentSources';
 import { getEventStatusColors, getContrastTextForAccent } from '../utils/eventStatus';
+
+const profilePhotoAvailable = url => url && ((rankedInPublicEventsEnabled && rankedInPublicRankingsEnabled) || !isRankedinHostedImage(url));
 
 const REFUND_REASON_LABELS = {
     owner_withdraw: 'Withdrawal',
@@ -86,6 +94,8 @@ const isFutureProfileMatch = (match) => {
 };
 
 const getProfileMatchDedupeKey = (match) => {
+    const matchId = publishedTournamentMatchId(match);
+    if (matchId) return 'match:' + matchId;
     const info = match.Info || {};
     return `${info.EventName || ''}|${info.Date || ''}|${info.Challenger?.Name || ''}|${info.Challenged?.Name || ''}`;
 };
@@ -207,11 +217,11 @@ const PlayerProfile = () => {
     const [upcomingEvents, setUpcomingEvents] = useState([]);
     const [pastEvents, setPastEvents] = useState([]);
     const [eventViewTab, setEventViewTab] = useState('upcoming'); // 'upcoming' | 'past' | 'pending'
-    const [matchViewTab, setMatchViewTab] = useState('upcoming'); // 'upcoming' | 'past'
+    const [matchViewTab, setMatchViewTab] = useState(rankedInPublicEventsEnabled ? 'upcoming' : 'past'); // 'upcoming' | 'past'
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
-    const [hasFetchedMatches, setHasFetchedMatches] = useState(false);
-    const { getPlayerEventsAsync, getPlayerMatches, loading: loadingEvents } = useRankedin();
+    const [loadingEvents, setLoadingEvents] = useState(true);
+    const { getPlayerEventsAsync, getPlayerMatches } = useRankedin();
     const { pendingPayments } = usePendingPayments(player?.email);
     const { clubs } = useClubs();
     const pendingPaymentEvents = upcomingEvents.filter(event => pendingPayments?.some(p => p.id === event.db_id));
@@ -295,6 +305,8 @@ const PlayerProfile = () => {
     useEffect(() => {
         const checkUserAndFetchProfile = async () => {
             setLoading(true);
+            const invited = new URLSearchParams(window.location.search).get('new_invite') === 'true';
+            const authFlow = new URLSearchParams(window.location.hash.slice(1)).get('type');
             const { data: { session } } = await supabase.auth.getSession();
             setSignupUserId(session?.user?.id || '');
 
@@ -312,10 +324,12 @@ const PlayerProfile = () => {
                 setIsImpersonating(true);
             }
             const emailToFetch = testEmail || session.user.email;
+            // Keep activation pending while a new account finishes its profile.
+            setIsActivationRequired(!testEmail && (invited || ['recovery', 'invite', 'magiclink'].includes(authFlow)));
 
             const { data: playerData, error } = await supabase
                 .from('players')
-                .select('*')
+                .select('*,player_id_text:id::text')
                 .ilike('email', emailToFetch)
                 .maybeSingle();
 
@@ -351,12 +365,6 @@ const PlayerProfile = () => {
                     } else {
                         setTempLicenseDetails(null);
                     }
-                }
-
-                // Check for activation state
-                const isInvite = window.location.search.includes('new_invite=true') || window.location.hash.includes('type=recovery') || window.location.hash.includes('type=invite') || window.location.hash.includes('type=magiclink');
-                if (isInvite) {
-                    setIsActivationRequired(true);
                 }
 
                 // Update last_login timestamp
@@ -841,326 +849,137 @@ const PlayerProfile = () => {
     const totalMatchPages = Math.ceil((matchHistory.history || []).length / matchesPerPage);
     const currentMatchesUpcomingList = (matchHistory.upcoming || []).slice(indexOfFirstMatch, indexOfLastMatch);
     const totalUpcomingMatchPages = Math.ceil((matchHistory.upcoming || []).length / matchesPerPage);
+    const profileId = player?.id, exactProfileId = player?.player_id_text;
+    const profileEmail = player?.email, profileName = player?.name, linkedRankedinId = player?.rankedin_id;
 
 
     useEffect(() => {
-        if (player) {
-            const fetchEvents = async () => {
-                const events = (player.rankedin_id ? await getPlayerEventsAsync(player.rankedin_id) : []) || [];
-
-                // Fetch local registrations (exclude withdrawn)
-                const { data: localRegs } = await supabase
-                    .from('event_registrations')
-                    .select('*, calendar(*)')
-                    .or(`email.ilike.${player.email},partner_email.ilike.${player.email}`)
-                    .neq('status', 'withdrawn');
-
-                const activeManualEventIds = new Set(
-                    (localRegs || []).map((r) => r.event_id || r.calendar?.id).filter(Boolean),
-                );
-
-                let scheduleRows = [];
-                try {
-                    scheduleRows = await fetchScheduledEventsWithCalendar(player.email);
-                } catch (err) {
-                    console.warn('Profile schedule fetch failed:', err);
-                }
-                const scheduledEventIds = new Set(
-                    (scheduleRows || []).map((row) => row.event_id || row.calendar?.id).filter(Boolean),
-                );
-
-                if (localRegs) {
-                    localRegs.forEach(reg => {
-                        const cal = reg.calendar;
-                        if (!cal) return;
-                        // Avoid duplicates if already fetched from Rankedin
-                        const rankedinMatch = cal.rankedin_url ? cal.rankedin_url.match(/\/tournament\/(\d+)/) : null;
-                        const rId = rankedinMatch ? rankedinMatch[1] : null;
-                        const isDuplicate = events.some(e => e.id?.toString() === rId);
-                        
-                        if (!isDuplicate && !events.some(e => e.db_id === cal.id || e.id === `local_${cal.id}`)) {
-                            const isRegistrant = reg.email?.toLowerCase() === player.email?.toLowerCase();
-                            const userPaymentStatus = isRegistrant ? reg.payment_status : reg.partner_payment_status;
-                            events.push({
-                                id: `local_${cal.id}`,
-                                db_id: cal.id,
-                                start_date: cal.start_date,
-                                end_date: cal.end_date,
-                                name: cal.event_name,
-                                state: 1, // Default to upcoming
-                                payment_status: userPaymentStatus,
-                                isRegistered: true,
-                            });
-                        }
-                    });
-                }
-
-                // Curated My Schedule events (Calendar +)
-                (scheduleRows || []).forEach((row) => {
-                    const cal = row.calendar;
-                    if (!cal) return;
-                    const rankedinMatch = cal.rankedin_url ? cal.rankedin_url.match(/\/tournament\/(\d+)/) : null;
-                    const rId = rankedinMatch ? rankedinMatch[1] : null;
-                    const alreadyListed = events.some((e) => (
-                        e.id?.toString() === rId
-                        || e.db_id === cal.id
-                        || e.id === `local_${cal.id}`
-                        || e.id === `schedule_${cal.id}`
-                    ));
-                    if (alreadyListed) {
-                        events.forEach((e) => {
-                            if (e.db_id === cal.id || e.id === `local_${cal.id}` || e.id?.toString() === rId) {
-                                e.fromSchedule = true;
-                            }
-                        });
-                        return;
-                    }
-                    events.push({
-                        id: `schedule_${cal.id}`,
-                        db_id: cal.id,
-                        start_date: cal.start_date,
-                        end_date: cal.end_date,
-                        name: cal.event_name,
-                        state: 1,
-                        fromSchedule: true,
-                        isRegistered: false,
-                    });
-                });
-
-                const startOfToday = new Date();
-                startOfToday.setHours(0, 0, 0, 0);
-
-                const uniqueEventsMap = new Map();
-                events.forEach(e => {
-                    const isLocalOrSchedule = e.id?.toString().startsWith('local_') || e.id?.toString().startsWith('schedule_');
-                    if (isLocalOrSchedule) {
-                        const calId = e.db_id;
-                        const keep = activeManualEventIds.has(calId) || scheduledEventIds.has(calId) || e.fromSchedule;
-                        if (!keep) return;
-                    }
-                    const key = isLocalOrSchedule ? `local_${e.db_id}` : `rankedin_${e.id}`;
-                    if (!uniqueEventsMap.has(key)) {
-                        uniqueEventsMap.set(key, e);
-                    } else {
-                        const existing = uniqueEventsMap.get(key);
-                        uniqueEventsMap.set(key, {
-                            ...existing,
-                            ...e,
-                            isRegistered: existing.isRegistered || e.isRegistered,
-                            fromSchedule: existing.fromSchedule || e.fromSchedule,
-                            isPaid: existing.isPaid || e.isPaid,
-                        });
-                    }
-                });
-                const uniqueEvents = Array.from(uniqueEventsMap.values());
-
-                const upcoming = uniqueEvents
-                    .filter(e => {
-                        const eventEnd = e.end_date ? new Date(e.end_date) : new Date(e.start_date);
-                        eventEnd.setHours(23, 59, 59, 999);
-                        return eventEnd >= startOfToday && e.state !== 2;
-                    })
-                    .sort((a, b) => new Date(a.start_date) - new Date(b.start_date));
-
-                // Filter for past events (state === 4 or date is in past, excluding state 2)
-                const past = uniqueEvents
-                    .filter(e => {
-                        const eventEnd = e.end_date ? new Date(e.end_date) : new Date(e.start_date);
-                        eventEnd.setHours(23, 59, 59, 999);
-                        return e.state === 4 || (eventEnd < startOfToday && e.state !== 2);
-                    })
-                    .sort((a, b) => new Date(b.start_date) - new Date(a.start_date));
-
-                const allFiltered = [...upcoming, ...past];
-
-                if (allFiltered.length > 0) {
-                    const { data: dbEvents } = await supabase
-                        .from('calendar')
-                        .select('id, slug, rankedin_url, city, venue, registered_players, organiser_name, sapa_status, image_url, entry_fee, category_fees, event_name, is_manual, allow_payments');
-
-                    // Fetch user's registrations (paid and unpaid) — event_registrations is the
-                    // authoritative payment record for any event where the user has a registration row.
-                    let paidRegs = [];
-                    let registeredEventIds = new Set();
-                    if (player?.email) {
-                        const { data } = await supabase
-                            .from('event_registrations')
-                            .select('event_id, email, partner_email, payment_status, partner_payment_status')
-                            .or(`email.ilike.${player.email},partner_email.ilike.${player.email}`)
-                            .neq('status', 'withdrawn');
-
-                        registeredEventIds = new Set((data || []).map((r) => r.event_id));
-
-                        paidRegs = (data || []).filter(r => {
-                            const isRegistrant = r.email?.toLowerCase() === player.email.toLowerCase();
-                            const isPartner = r.partner_email?.toLowerCase() === player.email.toLowerCase();
-                            if (isRegistrant && r.payment_status === 'paid') return true;
-                            if (isPartner && r.partner_payment_status === 'paid') return true;
-                            return false;
-                        });
-                    }
-
-                    let paidParticipants = [];
-                    const participantQuery = supabase
-                        .from('tournament_participants')
-                        .select('event_id, class_name, is_paid')
-                        .or(`email.ilike.${player.email},profile_id.eq.${player.id}`);
-                        
-                    const { data: pData } = await participantQuery;
-                    paidParticipants = (pData || []).filter((p) => p.is_paid === true);
-
-                    const eventIdsForPayments = Array.from(new Set(allFiltered.map((e) => e.db_id).filter(Boolean)));
-                    let directPayments = [];
-                    if (eventIdsForPayments.length > 0) {
-                        let paymentsQuery = supabase
-                            .from('payments')
-                            .select('event_id, metadata, player_id')
-                            .eq('status', 'success')
-                            .eq('payment_type', 'event_entry_fee')
-                            .in('event_id', eventIdsForPayments);
-
-                        if (player.id) {
-                            paymentsQuery = paymentsQuery.or(`player_id.eq.${player.id},metadata->>email.ilike.${player.email}`);
-                        } else {
-                            paymentsQuery = paymentsQuery.filter('metadata->>email', 'ilike', player.email);
-                        }
-
-                        const { data: paymentRows } = await paymentsQuery;
-                        const profileName = player.name?.toLowerCase().trim();
-                        const normalizedEmail = player.email?.toLowerCase().trim();
-
-                        directPayments = (paymentRows || []).filter((pay) => {
-                            if (player.id && pay.player_id === player.id) return true;
-                            const meta = pay.metadata || {};
-                            if (normalizedEmail && meta.email?.toLowerCase().trim() === normalizedEmail) return true;
-                            if (profileName && Array.isArray(meta.line_items)) {
-                                return meta.line_items.some(
-                                    (item) =>
-                                        (item.type === 'entry_fee' || item.type === 'entry') &&
-                                        item.player?.toLowerCase().trim() === profileName,
-                                );
-                            }
-                            return false;
-                        });
-                    }
-
-                    // For events where the user has an event_registrations row, that row's
-                    // payment_status is authoritative (matches the event page's registration widget).
-                    // tournament_participants/payments are only used as a fallback signal for events
-                    // with no registration row at all (e.g. manually-added participants), so a stale
-                    // is_paid flag or a loosely-matched payment can't override a genuinely pending registration.
-                    const paidEventIds = new Set([
-                        ...(paidRegs || []).map((r) => r.event_id),
-                        ...(paidParticipants || []).filter((p) => !registeredEventIds.has(p.event_id)).map((p) => p.event_id),
-                        ...(directPayments || []).filter((p) => !registeredEventIds.has(p.event_id)).map((p) => p.event_id),
+        if (!profileEmail) return;
+        const tournamentPlayer = { id: profileId, player_id_text: exactProfileId, email: profileEmail, name: profileName, rankedin_id: linkedRankedinId };
+        let request;
+        const fetchEvents = () => {
+            request?.abort();
+            request = new AbortController();
+            const { signal } = request;
+            showPlayerTournaments({
+                signal,
+                read4M: async () => {
+                    const [regs, scheduleRows, participantRows] = await Promise.all([
+                        supabase.from('event_registrations').select('*, calendar(*)')
+                            .or(`email.ilike.${profileEmail},partner_email.ilike.${profileEmail}`).neq('status', 'withdrawn').abortSignal(signal),
+                        fetchScheduledEventsWithCalendar(profileEmail).catch(() => []),
+                        supabase.from('tournament_participants').select('event_id, is_paid')
+                            .or(`email.ilike.${profileEmail},profile_id.eq.${profileId}`).abortSignal(signal),
                     ]);
+                    if (regs.error) throw regs.error;
+                    return { localRegs: regs.data || [], scheduleRows, participants: participantRows.data || [] };
+                },
+                readSaved: () => readProfileSavedParticipation(supabase, tournamentPlayer, signal),
+                readLegacy: rankedInPublicEventsEnabled && linkedRankedinId
+                    ? () => getPlayerEventsAsync(linkedRankedinId, signal) : undefined,
+                build: (local, legacy, signal, archived) => buildProfileTournaments(supabase, tournamentPlayer, local, legacy, signal, archived),
+                show: ({ upcoming, past }) => {
+                    setUpcomingEvents(upcoming);
+                    setPastEvents(past);
+                    setLoadingEvents(false);
+                },
+            }).catch(error => {
+                if (signal.aborted) return;
+                console.error('Profile tournaments could not be loaded:', error);
+                setLoadingEvents(false);
+            });
+        };
 
-                    if (dbEvents) {
-                        allFiltered.forEach(e => {
-                            const match = e.id?.toString().startsWith('local_') || e.id?.toString().startsWith('schedule_')
-                                ? dbEvents.find(dbE => dbE.id === e.db_id)
-                                : dbEvents.find(dbE => dbE.rankedin_url && dbE.rankedin_url.includes(`/tournament/${e.id}/`));
-                                
-                            if (match) {
-                                e.db_id = match.id;
-                                e.slug = match.slug;
-                                e.city = match.city;
-                                e.venue = match.venue;
-                                e.registered_players = match.registered_players;
-                                e.organiser_name = match.organiser_name;
-                                e.sapa_status = match.sapa_status;
-                                e.entry_fee = match.entry_fee;
-                                e.category_fees = match.category_fees;
-                                e.event_name = match.event_name || e.event_name;
-                                e.name = match.event_name || e.name;
-                                e.is_manual = match.is_manual;
-                                e.allow_payments = match.allow_payments;
-                                e.isPaid = paidEventIds.has(match.id);
-                                if (e.isPaid && e.payment_status === 'pending') {
-                                    e.payment_status = 'paid';
-                                }
-                                if (paidEventIds.has(match.id) || activeManualEventIds.has(match.id)) {
-                                    e.isRegistered = true;
-                                }
-                            }
-                        });
-                    }
-                }
-
-                setUpcomingEvents(upcoming);
-                setPastEvents(past);
-            };
-            fetchEvents();
-
-            const handleRegistrationsChanged = () => { fetchEvents(); };
-            window.addEventListener('4m:registrations-changed', handleRegistrationsChanged);
-            window.addEventListener(SCHEDULE_CHANGED_EVENT, handleRegistrationsChanged);
-            return () => {
-                window.removeEventListener('4m:registrations-changed', handleRegistrationsChanged);
-                window.removeEventListener(SCHEDULE_CHANGED_EVENT, handleRegistrationsChanged);
-            };
-        }
-    }, [player, player?.rankedin_id, player?.email, getPlayerEventsAsync]);
+        setLoadingEvents(true);
+        setUpcomingEvents([]);
+        setPastEvents([]);
+        fetchEvents();
+        window.addEventListener('4m:registrations-changed', fetchEvents);
+        window.addEventListener(SCHEDULE_CHANGED_EVENT, fetchEvents);
+        return () => {
+            request?.abort();
+            window.removeEventListener('4m:registrations-changed', fetchEvents);
+            window.removeEventListener(SCHEDULE_CHANGED_EVENT, fetchEvents);
+        };
+    }, [profileId, exactProfileId, profileEmail, profileName, linkedRankedinId, getPlayerEventsAsync]);
 
     useEffect(() => {
-        if (player?.rankedin_id && !hasFetchedMatches && !loadingMatches) {
-            const fetchMatches = async () => {
-                setLoadingMatches(true);
-                try {
-                    const [upcoming, history, events] = await Promise.all([
-                        getPlayerMatches(player.rankedin_id, false),
-                        getPlayerMatches(player.rankedin_id, true),
-                        getPlayerEventsAsync(player.rankedin_id),
-                    ]);
-
-                    const filterValid = (matches) => {
-                        return (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
-                    };
-
-                    const eventDateByName = new Map(
-                        (events || [])
-                            .filter((e) => e.event_name && e.start_date)
-                            .map((e) => [e.event_name.toLowerCase().trim(), e.start_date]),
-                    );
-
-                    const enrichWithEventDate = (match) => {
-                        const info = match.Info || {};
-                        if (parseProfileMatchDate(info.Date) || info.EventStartDate) return match;
-                        const eventStart = eventDateByName.get(info.EventName?.toLowerCase().trim());
-                        if (!eventStart) return match;
-                        return { ...match, Info: { ...info, EventStartDate: eventStart } };
-                    };
-
-                    const enrichedUpcoming = filterValid(upcoming).map(enrichWithEventDate);
-                    const enrichedHistory = filterValid(history).map(enrichWithEventDate);
-
-                    const futureUpcoming = enrichedUpcoming.filter(isFutureProfileMatch);
-                    const passedFromUpcoming = enrichedUpcoming.filter((match) => !isFutureProfileMatch(match));
-
-                    const historyKeys = new Set(enrichedHistory.map(getProfileMatchDedupeKey));
-                    const mergedHistory = [...enrichedHistory];
-                    passedFromUpcoming.forEach((match) => {
-                        const key = getProfileMatchDedupeKey(match);
-                        if (!historyKeys.has(key)) {
-                            historyKeys.add(key);
-                            mergedHistory.push(match);
-                        }
-                    });
-
-                    futureUpcoming.sort((a, b) => getProfileMatchSortTime(a) - getProfileMatchSortTime(b));
-                    mergedHistory.sort((a, b) => getProfileMatchSortTime(b) - getProfileMatchSortTime(a));
-
-                    setMatchHistory({ upcoming: futureUpcoming, history: mergedHistory });
-                } catch (err) {
-                    console.error("Match fetch error:", err);
-                } finally {
-                    setLoadingMatches(false);
-                    setHasFetchedMatches(true);
-                }
-            };
-            fetchMatches();
+        const playerId = player?.player_id_text ?? player?.id;
+        const rankedinId = player?.rankedin_id;
+        setMatchHistory({ upcoming: [], history: [] });
+        setCurrentMatchPage(1);
+        if (playerId && (!rankedInPublicEventsEnabled || !rankedinId)) setMatchViewTab('past');
+        if (!playerId && !rankedinId) {
+            setLoadingMatches(false);
+            return;
         }
-    }, [player?.rankedin_id, getPlayerMatches, getPlayerEventsAsync, hasFetchedMatches, loadingMatches]);
+        const controller = new AbortController();
+        const { signal } = controller;
+        const fetchMatches = async () => {
+            setLoadingMatches(true);
+            try {
+                const legacyEvents = rankedInPublicEventsEnabled && Boolean(rankedinId);
+                const [upcoming, history, events, fixtures] = await Promise.all([
+                    legacyEvents ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
+                    readPublicProfileHistory({ client: supabase, playerId, rankedinId, signal,
+                        loadLegacy: legacyEvents ? () => getPlayerMatches(rankedinId, true, 20, signal) : undefined,
+                        onSavedMatches: history => {
+                            setMatchHistory(current => ({ ...current, history }));
+                            setLoadingMatches(false);
+                        },
+                    }),
+                    legacyEvents ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
+                    readPlayerUpcomingFixtures(supabase, playerId, signal).catch(() => null),
+                ]);
+                if (signal.aborted) return;
+
+                const filterValid = (matches) => {
+                    return (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
+                };
+
+                const eventDateByName = new Map(
+                    (events || [])
+                        .filter((e) => e.event_name && e.start_date)
+                        .map((e) => [e.event_name.toLowerCase().trim(), e.start_date]),
+                );
+
+                const enrichWithEventDate = (match) => {
+                    const info = match.Info || {};
+                    if (info.NativeResultId || parseProfileMatchDate(info.Date) || info.EventStartDate) return match;
+                    const eventStart = eventDateByName.get(info.EventName?.toLowerCase().trim());
+                    if (!eventStart) return match;
+                    return { ...match, Info: { ...info, EventStartDate: eventStart } };
+                };
+
+                const enrichedUpcoming = filterValid(upcoming).map(enrichWithEventDate);
+                const enrichedHistory = filterValid(history).map(enrichWithEventDate);
+
+                const futureUpcoming = mergePlayerUpcomingFixtures(fixtures, enrichedUpcoming.filter(isFutureProfileMatch));
+                const passedFromUpcoming = enrichedUpcoming.filter((match) => !isFutureProfileMatch(match));
+
+                const historyKeys = new Set(enrichedHistory.map(getProfileMatchDedupeKey));
+                const mergedHistory = [...enrichedHistory];
+                passedFromUpcoming.forEach((match) => {
+                    const key = getProfileMatchDedupeKey(match);
+                    if (!historyKeys.has(key)) {
+                        historyKeys.add(key);
+                        mergedHistory.push(match);
+                    }
+                });
+
+                futureUpcoming.sort((a, b) => getProfileMatchSortTime(a) - getProfileMatchSortTime(b));
+                mergedHistory.sort((a, b) => getProfileMatchSortTime(b) - getProfileMatchSortTime(a));
+
+                setMatchHistory({ upcoming: futureUpcoming, history: mergedHistory });
+            } catch (err) {
+                if (!signal.aborted) console.error('Match fetch error:', err);
+            } finally {
+                if (!signal.aborted) setLoadingMatches(false);
+            }
+        };
+        fetchMatches();
+        return () => controller.abort();
+    }, [player?.id, player?.player_id_text, player?.rankedin_id, getPlayerMatches, getPlayerEventsAsync]);
 
     const handleInitiatePasswordReset = async () => {
         if (!player?.email) return;
@@ -1184,7 +1003,7 @@ const PlayerProfile = () => {
         const emailToFetch = testEmail || session?.user?.email;
 
         if (!emailToFetch) return;
-        const { data } = await supabase.from('players').select('*').ilike('email', emailToFetch).maybeSingle();
+        const { data } = await supabase.from('players').select('*,player_id_text:id::text').ilike('email', emailToFetch).maybeSingle();
         if (data) setPlayer(data);
     };
 
@@ -1715,8 +1534,11 @@ const PlayerProfile = () => {
         return null;
     }
 
-    // Dynamic Performance Statistics Calculations from RankedIn matches history
-    const completedMatches = matchHistory.history || [];
+    // Supplementary tournament records expand the match log without changing career totals.
+    const completedMatches = matchHistory.history.filter(({ Info }) => {
+        if (!rankedInPublicEventsEnabled && Info?.ArchivedTournamentResult) return typeof Info.IsWinner === 'boolean';
+        return !rankedInPublicEventsEnabled || !player?.rankedin_id || !Info?.NativeResultId && !Info?.ArchivedTournamentResult;
+    });
     const totalPlayedMatches = completedMatches.length;
     let winsCount = 0;
     completedMatches.forEach((match) => {
@@ -1866,7 +1688,7 @@ const PlayerProfile = () => {
                                     onClick={() => document.getElementById('imageUploadMobile').click()}
                                     className="w-22 h-22 sm:w-28 sm:h-28 rounded-full bg-slate-900 border-4 border-slate-950 shadow-xl overflow-hidden cursor-pointer relative transition-transform duration-300 hover:scale-105"
                                 >
-                                    {formData.image_url ? (
+                                    {profilePhotoAvailable(formData.image_url) ? (
                                         <img src={formData.image_url} alt="Profile" className="w-full h-full object-cover" />
                                     ) : (
                                         <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-neutral-800 to-neutral-950 text-white/20 text-xl font-bold">
@@ -2321,8 +2143,9 @@ const PlayerProfile = () => {
                                         <div className="space-y-3">
                                             {(matchViewTab === 'upcoming' ? currentMatchesUpcomingList : currentMatchesHistoryList).map((match, idx) => {
                                                 const info = match.Info || {};
-                                                const date = info.Date;
+                                                const date = archivedTournamentDateLabel(info);
                                                 const isWinner = info.IsWinner !== undefined ? info.IsWinner : info.Challenger?.IsWinner;
+                                                const hasKnownOutcome = !info.ArchivedTournamentResult || typeof info.IsWinner === 'boolean';
                                                 const hasResult = match.Score?.Score && match.Score.Score.length > 0;
                                                 
                                                 const team1Won = info.Challenger?.IsWinner !== undefined ? info.Challenger?.IsWinner : (hasResult && (match.Score.Score.filter(s => s.Score1 > s.Score2).length > match.Score.Score.filter(s => s.Score2 > s.Score1).length));
@@ -2408,12 +2231,12 @@ const PlayerProfile = () => {
                                                                         </div>
 
                                                                         {/* Status Badge */}
-                                                                        <span className={`px-2.5 py-0.5 rounded-full text-[7.5px] font-black uppercase tracking-widest shadow-md ${isWinner
+                                                                        {hasKnownOutcome && <span className={`px-2.5 py-0.5 rounded-full text-[7.5px] font-black uppercase tracking-widest shadow-md ${isWinner
                                                                             ? 'bg-padel-green text-black'
                                                                             : 'bg-red-500/10 text-red-500 border border-red-500/20'
                                                                             }`}>
                                                                             {isWinner ? 'Victory' : 'Defeat'}
-                                                                        </span>
+                                                                        </span>}
                                                                     </>
                                                                 ) : (
                                                                     <span className="px-2.5 py-1 rounded-full text-[8px] font-black uppercase tracking-widest bg-orange-500/10 text-orange-500 border border-orange-500/25">
@@ -3045,7 +2868,7 @@ const PlayerProfile = () => {
                                                     <span className="text-xl font-black">{player.skill_rating}</span>
                                                 </div>
                                                 <div className="flex-1">
-                                                    <p className="text-[10px] font-black text-padel-green uppercase tracking-widest">Rankedin Rating</p>
+                                                    <p className="text-[10px] font-black text-padel-green uppercase tracking-widest">{rankedInPublicRankingsEnabled ? 'RankedIn Rating' : 'Saved Skill Rating'}</p>
                                                     <div className="h-1.5 w-full bg-white/5 rounded-full mt-1 overflow-hidden">
                                                         <div
                                                             className="h-full bg-padel-green transition-all duration-1000"
@@ -3173,10 +2996,10 @@ const PlayerProfile = () => {
                                 {(formData.additional_images || []).map((imgUrl, index) => (
                                     <div
                                         key={index}
-                                        onClick={() => setActiveLightboxImg(imgUrl)}
+                                        onClick={() => { if (profilePhotoAvailable(imgUrl)) setActiveLightboxImg(imgUrl); }}
                                         className="w-18 h-18 shrink-0 rounded-2xl border border-white/10 overflow-hidden relative group cursor-pointer bg-[#0a0a0a] transition-all hover:border-padel-green/50"
                                     >
-                                        <img src={imgUrl} alt={`Gallery ${index + 1}`} className="w-full h-full object-cover" />
+                                        {profilePhotoAvailable(imgUrl) && <img src={imgUrl} alt={`Gallery ${index + 1}`} className="w-full h-full object-cover" />}
                                         <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                                             <span className="text-[7.5px] font-black uppercase tracking-wider text-white bg-black/60 px-1.5 py-0.5 rounded">View</span>
                                         </div>
@@ -3249,7 +3072,7 @@ const PlayerProfile = () => {
                                     className="w-32 h-32 md:w-40 md:h-40 rounded-full bg-neutral-900 border border-white/10 p-1 shadow-xl overflow-hidden cursor-pointer relative transition-transform duration-300 hover:scale-105"
                                 >
                                     <div className="w-full h-full rounded-full overflow-hidden border border-white/20 relative">
-                                        {formData.image_url ? (
+                                        {profilePhotoAvailable(formData.image_url) ? (
                                             <img src={formData.image_url} alt="Profile" className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" />
                                         ) : (
                                             <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-neutral-800 to-neutral-950">
@@ -3489,7 +3312,7 @@ const PlayerProfile = () => {
                                                             <span className="text-xl font-black">{player.skill_rating}</span>
                                                         </div>
                                                         <div className="flex-1">
-                                                            <p className="text-[10px] font-black text-padel-green uppercase tracking-widest">Rankedin Rating</p>
+                                                            <p className="text-[10px] font-black text-padel-green uppercase tracking-widest">{rankedInPublicRankingsEnabled ? 'RankedIn Rating' : 'Saved Skill Rating'}</p>
                                                             <div className="h-1.5 w-full bg-white/5 rounded-full mt-1 overflow-hidden">
                                                                 <div
                                                                     className="h-full bg-padel-green transition-all duration-1000"
@@ -3699,10 +3522,10 @@ const PlayerProfile = () => {
                                     {(formData.additional_images || []).map((imgUrl, index) => (
                                         <div
                                             key={index}
-                                            onClick={() => setActiveLightboxImg(imgUrl)}
+                                            onClick={() => { if (profilePhotoAvailable(imgUrl)) setActiveLightboxImg(imgUrl); }}
                                             className="w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-2xl border border-white/10 overflow-hidden relative group cursor-pointer bg-[#0a0a0a] transition-all hover:border-[#beff00]/50 hover:shadow-lg hover:shadow-[#beff00]/5"
                                         >
-                                            <img src={imgUrl} alt={`Gallery ${index + 1}`} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" />
+                                            {profilePhotoAvailable(imgUrl) && <img src={imgUrl} alt={`Gallery ${index + 1}`} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" />}
                                             <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                                                 <span className="text-[9px] font-black uppercase tracking-wider text-white bg-black/60 px-2 py-1 rounded-md">View</span>
                                             </div>
@@ -4830,7 +4653,9 @@ const PlayerProfile = () => {
 
                                                                         const hasPending = pendingPayments?.some(p => p.id === event.db_id);
                                                                         const showPendingRibbon = currentTab !== 'past' && event.isPaid && hasPending;
-                                                                        const cta = currentTab !== 'past' ? resolveScheduleEntryCta(event) : null;
+                                                                        const destination = profileEventDestination(event, rankedInPublicEventsEnabled);
+                                                                        const cta = currentTab !== 'past' && destination && !destination.external
+                                                                            ? resolveScheduleEntryCta(event) : null;
                                                                         const accent = getEventStatusColors(event.sapa_status).fill;
 
                                                                         return (
@@ -4868,18 +4693,15 @@ const PlayerProfile = () => {
                                                                                                 {new Date(event.start_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                                                                                             </span>
                                                                                         </div>
-                                                                                        <button
-                                                                                            onClick={() => {
-                                                                                                if (event.slug || event.db_id) {
-                                                                                                    navigate(`/calendar/${event.slug || event.db_id}`);
-                                                                                                } else {
-                                                                                                    window.open(`https://www.rankedin.com/en/tournament/${event.id}`, '_blank');
-                                                                                                }
-                                                                                            }}
+                                                                                        {destination && <button
+                                                                                            aria-label={`Open ${event.name || event.event_name}`}
+                                                                                            onClick={() => destination.external
+                                                                                                ? window.open(destination.path, '_blank', 'noopener,noreferrer')
+                                                                                                : navigate(destination.path)}
                                                                                             className="w-8 h-8 rounded-lg bg-white/[0.05] border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all hover:bg-padel-green/20 hover:border-padel-green/30 group/btn"
                                                                                         >
                                                                                             <ExternalLink size={14} className="group-hover/btn:scale-110 transition-transform" />
-                                                                                        </button>
+                                                                                        </button>}
                                                                                     </div>
 
                                                                                     <h4 className={`text-lg font-black text-white mb-4 line-clamp-2 uppercase tracking-tight ${textColor} transition-colors`}>
@@ -4912,7 +4734,7 @@ const PlayerProfile = () => {
                                                                     <p className="text-gray-500 font-black uppercase tracking-[0.2em] text-[10px]">
                                                                         {currentTab === 'upcoming' ? 'No upcoming events listed' : currentTab === 'pending' ? 'No pending payments listed' : 'No past events listed'}
                                                                     </p>
-                                                                    <p className="text-gray-600 text-[9px] mt-2 font-bold uppercase tracking-widest">Connect your Rankedin profile to see your schedule</p>
+                                                                    {rankedInPublicEventsEnabled && !player?.rankedin_id && <p className="text-gray-600 text-[9px] mt-2 font-bold uppercase tracking-widest">Link your RankedIn profile to include its schedule</p>}
                                                                 </div>
                                                             </div>
                                                         )}
@@ -5068,7 +4890,7 @@ const PlayerProfile = () => {
 
                                                                                             <div className="flex flex-col items-center lg:items-end justify-center min-w-[140px] pt-4 lg:pt-0 border-t lg:border-t-0 border-white/10">
                                                                                                 <div className="px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.15em] bg-orange-500/[0.08] text-orange-500 border border-orange-500/30 shadow-lg backdrop-blur-sm">
-                                                                                                    Upcoming
+                                                                                                    {info.NativeFixtureStatus === 'live' ? 'Live' : 'Upcoming'}
                                                                                                 </div>
                                                                                             </div>
                                                                                         </div>
@@ -5085,10 +4907,10 @@ const PlayerProfile = () => {
                                                                                     const isOnTeam1 = info.Challenger?.Name?.toLowerCase().trim() === playerName || info.Challenger1?.Name?.toLowerCase().trim() === playerName;
                                                                                     const isOnTeam2 = info.Challenged?.Name?.toLowerCase().trim() === playerName || info.Challenged1?.Name?.toLowerCase().trim() === playerName;
                                                                                     // Fallback: if somehow we can't map the user, we just check if Team 1 won (old behavior)
-                                                                                    const isProfileOwnerWinner = (isOnTeam1 || isOnTeam2) 
-                                                                                        ? ((isOnTeam1 && team1Won) || (isOnTeam2 && team2Won))
-                                                                                        : team1Won;
-                                                                                    const date = info.Date;
+                                                                                    const isProfileOwnerWinner = info.ArchivedTournamentResult
+                                                                                        ? info.IsWinner
+                                                                                        : (isOnTeam1 || isOnTeam2) ? ((isOnTeam1 && team1Won) || (isOnTeam2 && team2Won)) : team1Won;
+                                                                                    const date = archivedTournamentDateLabel(info);
                                                                                     const hasResult = match.Score?.Score && match.Score.Score.length > 0;
 
                                                                                     return (
@@ -5157,12 +4979,12 @@ const PlayerProfile = () => {
                                                                                                                     </div>
                                                                                                                 ))}
                                                                                                             </div>
-                                                                                                            <div className={`px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.15em] shadow-lg ${isProfileOwnerWinner
+                                                                                                            {typeof isProfileOwnerWinner === 'boolean' && <div className={`px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-[0.15em] shadow-lg ${isProfileOwnerWinner
                                                                                                                 ? 'bg-padel-green text-black ring-1 ring-white/20'
                                                                                                                 : 'bg-red-500/10 text-red-500 border border-red-500/20'
                                                                                                                 }`}>
                                                                                                                 {isProfileOwnerWinner ? 'Victory' : 'Defeat'}
-                                                                                                            </div>
+                                                                                                            </div>}
                                                                                                         </div>
                                                                                                     ) : (
                                                                                                         <div className="flex items-center gap-2 text-gray-500 bg-white/[0.03] backdrop-blur-md px-4 py-2 rounded-full border border-white/10">

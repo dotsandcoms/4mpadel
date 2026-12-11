@@ -5,9 +5,11 @@ import type { ProTournament } from './pro-padel';
 export function homeEventState(event: CalendarEvent, registrations: Map<number, RegistrationState> | null | undefined, payments: PendingAction[] | undefined): CalendarEvent {
   const state = registrations?.get(event.id);
   const balance = payments?.some(action => action.eventId === event.id && (action.balanceDue ?? 0) > 0);
+  const balanceReview = payments?.some(action => action.eventId === event.id && action.needsBalanceReview);
   return { ...event, ...(state ?? { isRegistered: false, isPaid: false, hasOutstandingPayment: false }),
     registrationKnown: registrations != null,
-    ...(balance ? { isPaid: false, hasOutstandingPayment: true, hasEntryBalance: true } : {}) };
+    ...(balance ? { isPaid: false, hasOutstandingPayment: true, hasEntryBalance: true }
+      : balanceReview ? { isPaid: false, hasOutstandingPayment: true, hasEntryBalanceReview: true } : {}) };
 }
 
 export function homeFeedSource(item: Pick<FeedItem, 'path'>): '4m' | 'international' {

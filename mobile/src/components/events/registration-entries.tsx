@@ -14,6 +14,7 @@ import { paymentPresentation } from '@/lib/payment-presentation';
 import { PaymentStatus } from './payment-status';
 import { trackEvent } from '@/lib/analytics';
 import { entryWithdrawalAnalytics } from '@/lib/entry-analytics';
+import { canPayReviewedDivisionBalance } from '@/lib/entry-balance-contract';
 export function RegistrationEntries({ event, divisions, registrations, profiles, onManage, onRefresh, manageRequested, onManageOpened }: { manageRequested?: boolean; onManageOpened?: () => void; event: EventDetail; divisions: Division[]; registrations: EventRegistration[]; profiles: RankedPlayer[]; onManage: (mode?: 'pay') => void; onRefresh: () => Promise<void> }) {
   const router = useRouter();
   const [managing, setManaging] = useState(false);
@@ -29,14 +30,20 @@ export function RegistrationEntries({ event, divisions, registrations, profiles,
   const statusLabel = (r: EventRegistration) => { const state = paymentPresentation(r.payment_status, r.balance, freeEntry(r)); return state.due != null ? `${formatMoney(state.due)} outstanding` : state.label; };
   const entryHelp = (r: EventRegistration) => { setManaging(false); router.push({ pathname: '/help', params: { topic: 'entry', eventId: String(event.id), entryId: r.id, compose: '1' } }); };
   const payBalance = (r: EventRegistration) => { setManaging(false); router.push({ pathname: '/events/pay-balance', params: { registrationId: r.id } }); };
+  const checkSavedPayment = (r: EventRegistration) => {
+    setManaging(false);
+    router.push({ pathname: '/events/pay-balance', params: { registrationId: r.id, reference: r.balance?.paymentReference } });
+  };
   const addPartner = (r: EventRegistration) => { setManaging(false); router.push({ pathname: '/events/register', params: { id: String(event.id), mode: 'add-partner', entry: r.id } }); };
   const payDivision = (r: EventRegistration) => { setManaging(false); router.push({ pathname: '/events/register', params: { id: String(event.id), mode: 'pay', entry: r.id } }); };
+  const regularPayment = (r: EventRegistration) => !r.balance?.reviewedDivisionMove && !r.balanceCheckFailed;
+  const reviewPayment = (r: EventRegistration) => canPayReviewedDivisionBalance(r.balance) && event.event_status !== 'cancelled';
   const pending = registrations.some(r => !paid(r) || !!r.partner_email && paymentPresentation(r.partner_payment_status, null, freeEntry(r)).tone === 'pending');
   const available = divisions.filter(d => d.id !== action?.entry.division_id && !registrations.some(r => r.division_id === d.id) && registrationState(event, d) === 'open');
   const targetDivision = available.find(d => d.id === target);
   const topUp = action?.kind === 'switch_division' && paid(action.entry) && targetDivision && Number(targetDivision.entry_fee || 0) > Number(divisions.find(d => d.id === action.entry.division_id)?.entry_fee || 0);
   const image = (name: string) => profiles.find(p => p.name.toLowerCase().trim() === name.toLowerCase().trim())?.image_url || null;
-  const begin = (kind: 'withdraw' | 'switch_division' | 'remove_partner', entry: EventRegistration) => { if (kind === 'switch_division' && Number(entry.balance?.due) > 0) { payBalance(entry); return; } setError(''); setTarget(''); setAction({ kind, entry }); };
+  const begin = (kind: 'withdraw' | 'switch_division' | 'remove_partner', entry: EventRegistration) => { if (kind === 'switch_division' && (reviewPayment(entry) || regularPayment(entry) && Number(entry.balance?.due) > 0)) { payBalance(entry); return; } setError(''); setTarget(''); setAction({ kind, entry }); };
   const confirm = async () => {
     if (!action || busy) return;
     setBusy(true); setError('');
@@ -78,8 +85,12 @@ export function RegistrationEntries({ event, divisions, registrations, profiles,
         </View>
         {registrationState(event, divisions.find(d => d.id === r.division_id)) === 'open' && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}><Outline label="⇄  Switch division" color="#7c3aed" onPress={() => begin('switch_division', r)} /><Outline label="Withdraw" color="#ef4444" onPress={() => begin('withdraw', r)} /></View>}
         {registrationState(event, divisions.find(d => d.id === r.division_id)) !== 'open' && <Text style={{ color: '#64748b', fontSize: 12, lineHeight: 18, marginTop: 10 }}>Self-service withdrawal closed with registration. Contact the organiser for entry changes.</Text>}
+        {reviewPayment(r) && <Outline label={`Pay balance · ${formatMoney(r.balance?.due ?? 0)}`} color={accent} onPress={() => payBalance(r)} />}
+        {r.balance?.paymentReference && <Outline label="Check payment status" color={accent} onPress={() => checkSavedPayment(r)} />}
+        {!reviewPayment(r) && r.balance?.reviewedDivisionMove && !r.balance.paymentReference && !paid(r) && <Text style={{ color: brand.muted, marginTop: 8 }}>Contact the organiser to check the balance for this division move.</Text>}
+        {r.balanceCheckFailed && <Outline label="Check entry balance again" color={accent} onPress={() => void onRefresh()} />}
       </View>)}
-      {pending && registrations.some(r => !registrationPaymentClosed(event, divisions.find(d => d.id === r.division_id))) && registrationState(event) !== 'open' && event.event_status !== 'cancelled' && <Pressable accessibilityRole="button" accessibilityLabel="Pay existing entries" onPress={() => setManaging(true)} style={{ minHeight: 52, borderRadius: 12, backgroundColor: brand.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 16 }}><EventIcon name="creditcard" color="#fff" size={18} /><Text style={{ color: '#fff', fontSize: 14, fontWeight: '700' }}>Pay existing entries</Text></Pressable>}
+      {pending && registrations.some(r => regularPayment(r) && !registrationPaymentClosed(event, divisions.find(d => d.id === r.division_id))) && registrationState(event) !== 'open' && event.event_status !== 'cancelled' && <Pressable accessibilityRole="button" accessibilityLabel="Pay existing entries" onPress={() => setManaging(true)} style={{ minHeight: 52, borderRadius: 12, backgroundColor: brand.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 16 }}><EventIcon name="creditcard" color="#fff" size={18} /><Text style={{ color: '#fff', fontSize: 14, fontWeight: '700' }}>Pay existing entries</Text></Pressable>}
       {registrationState(event) === 'open' && <Pressable accessibilityRole="button" accessibilityLabel="Register another division" onPress={() => onManage()} style={{ minHeight: 52, borderRadius: 12, backgroundColor: brand.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 16 }}><EventIcon name="plus" color="#fff" size={18} /><Text style={{ color: '#fff', fontSize: 14, fontWeight: '700' }}>Register another division</Text></Pressable>}
     </Accordion>
     <Modal visible={managing || !!action} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { if (!busy) { setAction(null); setManaging(false); } }}>
@@ -117,11 +128,14 @@ export function RegistrationEntries({ event, divisions, registrations, profiles,
                 <View style={{ borderRadius: 15, backgroundColor: paid(r) ? '#EEF4E9' : '#FFF4E5', padding: 14, gap: 6 }}>
                   <Text style={{ color: paid(r) ? brand.accent : '#9A4B0A', fontSize: 11, fontWeight: '800', letterSpacing: 0.7 }}>{paid(r) ? 'ENTRY CONFIRMED' : 'PAYMENT OUTSTANDING'}</Text>
                   <Text style={{ color: brand.premium, fontSize: 20, fontWeight: '800' }}>{statusLabel(r)}</Text>
-                  {r.balance?.known && <Text style={{ color: brand.muted, fontSize: 12 }}>{formatMoney(r.balance.paid || 0)} paid · Entry price {formatMoney(r.balance.price)}</Text>}
+                  {r.balance?.known && r.balance.paid != null && r.balance.price != null && <Text style={{ color: brand.muted, fontSize: 12 }}>{formatMoney(r.balance.paid)} paid · Entry price {formatMoney(r.balance.price)}</Text>}
                 </View>
                 {!!r.tshirt_size && <Text style={{ color: brand.muted, fontSize: 12 }}>T-shirt size · {r.tshirt_size}</Text>}
-                {r.payment_status === 'paid' && balanceDue > 0 && <ManageActionRow label={`Pay balance · ${formatMoney(balanceDue)}`} icon="card-outline" tone="primary" onPress={() => payBalance(r)} />}
-                {!paymentClosed && (r.payment_status !== 'paid' || (r.partner_email && r.partner_payment_status !== 'paid')) && <ManageActionRow label={`Pay ${r.division} only`} icon="card-outline" tone="primary" onPress={() => payDivision(r)} />}
+                {(reviewPayment(r) || regularPayment(r) && r.payment_status === 'paid' && balanceDue > 0) && <ManageActionRow label={`Pay balance · ${formatMoney(balanceDue)}`} icon="card-outline" tone="primary" onPress={() => payBalance(r)} />}
+                {r.balance?.paymentReference && <ManageActionRow label="Check payment status" icon="time-outline" tone="secondary" onPress={() => checkSavedPayment(r)} />}
+                {!reviewPayment(r) && r.balance?.reviewedDivisionMove && !r.balance.paymentReference && !paid(r) && <Text style={{ color: brand.muted }}>Contact the organiser to check the balance for this division move.</Text>}
+                {r.balanceCheckFailed && <ManageActionRow label="Check entry balance again" icon="time-outline" tone="secondary" onPress={() => void onRefresh()} />}
+                {!paymentClosed && regularPayment(r) && (r.payment_status !== 'paid' || (r.partner_email && r.partner_payment_status !== 'paid')) && <ManageActionRow label={`Pay ${r.division} only`} icon="card-outline" tone="primary" onPress={() => payDivision(r)} />}
                 {paymentClosed && <Text style={{ color: brand.muted, fontSize: 13, lineHeight: 20 }}>Payments have closed. Contact the organiser about your outstanding entry fees.</Text>}
                 {!editable ? <Text style={{ color: brand.muted, fontSize: 13, lineHeight: 20 }}>Registration is closed. Contact the organiser for entry changes.</Text> : <View style={{ borderTopWidth: 1, borderTopColor: brand.edge, paddingTop: 8 }}>
                   {r.partner_email ? ownsBooking ? <ManageActionRow label="Remove partner" icon="person-remove-outline" tone="danger" onPress={() => begin('remove_partner', r)} /> : <Text style={{ color: brand.muted, fontSize: 13, lineHeight: 20, paddingVertical: 12 }}>The booking owner manages partner changes.</Text> : <ManageActionRow label="Add partner" icon="person-add-outline" tone="secondary" onPress={() => addPartner(r)} />}
@@ -148,7 +162,7 @@ export function RegistrationEntries({ event, divisions, registrations, profiles,
   </>;
 }
 function Outline({ label, color, onPress }: { label: string; color: string; onPress: () => void }) { return <Pressable accessibilityRole="button" onPress={onPress} style={{ minHeight: 48, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: `${color}40`, backgroundColor: '#fff', justifyContent: 'center' }}><Text style={{ color, fontSize: 12 }}>{label}</Text></Pressable>; }
-function ManageActionRow({ label, icon, tone = 'neutral', onPress }: { label: string; icon: 'card-outline' | 'person-add-outline' | 'person-remove-outline' | 'swap-horizontal' | 'trash-outline' | 'help-circle-outline'; tone?: 'primary' | 'secondary' | 'neutral' | 'danger' | 'support'; onPress: () => void }) {
+function ManageActionRow({ label, icon, tone = 'neutral', onPress }: { label: string; icon: 'card-outline' | 'person-add-outline' | 'person-remove-outline' | 'swap-horizontal' | 'time-outline' | 'trash-outline' | 'help-circle-outline'; tone?: 'primary' | 'secondary' | 'neutral' | 'danger' | 'support'; onPress: () => void }) {
   const color = tone === 'primary' ? '#FFFFFF' : tone === 'danger' ? brand.danger : tone === 'support' ? brand.supportInk : brand.premium;
   return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 13, paddingHorizontal: 10, backgroundColor: tone === 'primary' ? brand.accent : tone === 'secondary' ? brand.surface : tone === 'support' ? brand.supportTint : 'transparent', borderWidth: tone === 'secondary' ? 1 : 0, borderColor: brand.edge }}>
     <View style={{ width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: tone === 'primary' ? '#FFFFFF1F' : tone === 'secondary' ? brand.elevated : tone === 'danger' ? '#B7352D12' : brand.surface }}><Ionicons name={icon} size={18} color={tone === 'primary' ? '#FFFFFF' : tone === 'danger' ? brand.danger : tone === 'support' ? brand.supportInk : brand.accent} /></View>

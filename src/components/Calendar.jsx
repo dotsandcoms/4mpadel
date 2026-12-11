@@ -5,7 +5,7 @@ import { Calendar as CalendarIcon, MapPin, Clock, Users, ArrowRight, GitBranch, 
 import { Link, useNavigate } from 'react-router-dom';
 import { useRankedin } from '../hooks/useRankedin';
 import tournamentBg from '../assets/tournament_bg.png';
-import { getEventImage } from '../utils/imageUtils';
+import { getPublicEventImage } from '../utils/publicEventImage.js';
 import { matchesCalendarStatus } from '../utils/calendarEvents';
 
 const extractRankedinId = (url) => {
@@ -89,9 +89,9 @@ const CalendarEventItem = ({ event, index }) => {
                 <div className="flex flex-row items-center gap-4 relative z-10 w-full min-w-0">
                     {/* Square Icon/Image on left */}
                     <div className="flex-shrink-0 w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-black/40 border border-white/5 relative shadow-xl">
-                        {getEventImage(event) ? (
+                        {getPublicEventImage(event) ? (
                             <img
-                                src={getEventImage(event)}
+                                src={getPublicEventImage(event)}
                                 alt={event.event_name || event.eventName}
                                 className="w-full h-full object-cover object-center group-hover:scale-110 transition-transform duration-500"
                             />

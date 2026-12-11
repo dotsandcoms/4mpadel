@@ -212,18 +212,26 @@ test('admin Draw workspace handles reciprocal teams, accessible swaps, saved und
         await clickButton(page, 'Group results', 'aside button');
         await page.waitForFunction(() => document.body.textContent.includes('Why they qualified'));
         await clickButton(page, 'Override selection');
-        const checked = 'table input[type="checkbox"]:checked';
-        const unchecked = 'table input[type="checkbox"]:not(:checked)';
-        const no = await page.$(unchecked);
-        await page.click(checked);
-        await no.click();
-        assert.equal(await page.$$eval('button', buttons => buttons.find(button => button.textContent === 'Create elimination phase').disabled), true);
-        await page.type('textarea', 'Referee confirmed the corrected ranking');
-        await clickButton(page, 'Create elimination phase');
+        const reasonField = 'textarea[placeholder="Explain why the automatic selection should change"]';
+        const qualificationSelector = `section:has(${reasonField})`;
+        const qualification = await page.waitForSelector(qualificationSelector);
+        const removeTeam = await qualification.waitForSelector('input[type="checkbox"]:checked');
+        const advanceTeam = await qualification.waitForSelector('input[type="checkbox"]:not(:checked)');
+        // On mobile the checkbox column scrolls horizontally. Use its keyboard controls directly.
+        await removeTeam.press('Space');
+        await advanceTeam.press('Space');
+        await page.waitForFunction((removed, advanced) => !removed.checked && advanced.checked, {}, removeTeam, advanceTeam);
+        assert.match(await qualification.$eval(reasonField, field => field.parentElement.textContent), /2 of 2 selected/);
+        assert.equal(await qualification.$$eval('button', buttons => buttons.find(button => button.textContent === 'Create elimination phase').disabled), true);
+        const reason = 'Referee confirmed the corrected ranking';
+        await qualification.$eval(reasonField, field => field.focus());
+        await page.keyboard.type(reason);
+        assert.equal(await qualification.$eval(reasonField, field => field.value), reason);
+        await clickButton(page, 'Create elimination phase', `${qualificationSelector} button`);
         await page.waitForFunction(() => document.body.textContent.includes('Override by director@example.test'));
         const request = await page.evaluate(() => window.calls.at(-1));
         assert.equal(request.args.p_matches.length, 7);
-        assert.equal(request.args.p_qualification.reason, 'Referee confirmed the corrected ranking');
+        assert.equal(request.args.p_qualification.reason, reason);
         assert.equal(request.args.p_qualification.comparison.length, 3);
 
         await page.goto(url + '/bracket');

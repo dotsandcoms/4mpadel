@@ -4,13 +4,13 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function resultsApi({ points = async () => [], trophies = async () => [], snapshot = async () => ({results:[]}) } = {}) {
+function resultsApi({ points = async () => [], trophies = async () => [], snapshot = async () => ({results:[]}), env = {} } = {}) {
   const calls = [];
   const exports = {};
   const rankings = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/rankings.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, { module: rankings, exports: rankings.exports, require: () => ({ supabase: {} }) });
+  }).outputText, { module: rankings, exports: rankings.exports, process: { env }, require: () => ({ supabase: {} }) });
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/player-results.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, {
@@ -18,6 +18,7 @@ function resultsApi({ points = async () => [], trophies = async () => [], snapsh
     require: () => ({
       fetchPoints: (...args) => { calls.push(args); return points(...args); },
       fetchTournamentWins: trophies,
+      rankedInPublicRankingsEnabled: rankings.exports.rankedInPublicRankingsEnabled,
       resolveResultIdentity: rankings.exports.resolveResultIdentity,
       fetchPointSnapshot: snapshot,
     }),
@@ -119,4 +120,18 @@ test('the trophy season changes at the South African new year', () => {
   const h = resultsApi();
   assert.equal(h.trophySeason(new Date('2026-12-31T21:59:59Z')), 2026);
   assert.equal(h.trophySeason(new Date('2026-12-31T22:00:00Z')), 2027);
+});
+
+test('disabled RankedIn keeps exactly the saved history and saved rank', async () => {
+  const h = resultsApi({ env: { EXPO_PUBLIC_RANKEDIN_RANKINGS: 'false' },
+    points: () => assert.fail('External points request'), snapshot: () => assert.fail('External snapshot request') });
+  const ranking = { rank: '4', points: 400, details: [{ name: 'Saved tournament', date: '06/12/2026',
+    class: 'Open', place: 4, points: 400 }] };
+  const result = await h.fetchPlayerTournamentResults(ranking, 'R900000001');
+  assert.equal(result.counted[0].name, 'Saved tournament');
+  assert.equal(result.counted[0].place, '4');
+  assert.equal(result.counted[0].points, 400);
+  assert.equal(result.all.length, 0);
+  assert.deepEqual(h.calls, []);
+  assert.equal(await h.fetchPlayerRankingSnapshot(ranking, 'R900000001'), ranking);
 });

@@ -1,5 +1,7 @@
 import { emailBadge, emailContentMarker, emailDetails, emailLink, emailStyles, escapeEmailHtml, renderEmail } from '../_shared/email-layout.ts';
 import { registrationEmailAllowed } from './registration-payment.ts';
+import { hostDivisionMoveNoticeScope, sendReviewedHostDivisionMoveNotices } from './host-division-move-notices.mjs';
+import { hostDirectoryPartnerInviteScope, sendHostDirectoryPartnerInvite } from './host-directory-partner-invite.mjs';
 import { broadcastBatchSize, broadcastCapability, emailBroadcastAuthorized, reviewedBroadcastBatch } from './broadcast-authority.mjs';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -658,7 +660,9 @@ async function generateEmailBody(
       contentHtml = `
         <h1 class="email-title" style="${emailStyles.title}">Division Changed</h1>
         <p style="${emailStyles.body}">
-          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, your entry for <strong>${escapeEmailHtml(vars.eventName)}</strong> has been moved to a new division.${vars.paid === true ? ' Your registration remains confirmed.' : ''}
+          Hi ${escapeEmailHtml(vars.playerName || 'Player')}, your entry for <strong>${escapeEmailHtml(vars.eventName)}</strong> has been moved to a new division.${vars.paymentReviewRequired === true
+            ? ' You can check your updated payment status in the event.'
+            : vars.paid === true ? ' Your registration remains confirmed.' : ''}
         </p>
         ${emailDetails('Division change', [
           ['Previous division', escapeEmailHtml(vars.fromDivision || 'Previous')],
@@ -1059,6 +1063,34 @@ async function isAdminCaller(supabaseAdmin: ReturnType<typeof createClient>, ema
   return !!data;
 }
 
+function stagingEmailDeliveryDisabled(projectUrl: string): boolean {
+  // The deployment ID also identifies fictional tournament Staging through a custom gateway domain.
+  const stagingProject = 'cefmzkwabdqqoagxhekc';
+  return projectUrl.replace(/\/+$/, '') === `https://${stagingProject}.supabase.co`
+    || Deno.env.get('DENO_DEPLOYMENT_ID')?.startsWith(stagingProject + '_') === true;
+}
+
+function renderHostDirectoryPartnerInvite(eventId: string, notice: {
+  playerName: string; partnerName: string; eventName: string; division: string; amountCents: number; paymentToken: string;
+}) {
+  const title = 'Your partner invitation';
+  const subject = `Partner invitation for ${notice.eventName.replace(/\s+/g, ' ').trim()}`;
+  const amount = new Intl.NumberFormat('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(notice.amountCents / 100);
+  const link = new URL(`/calendar/${eventId}`, 'https://4mpadel.co.za');
+  link.searchParams.set('pay_token', notice.paymentToken);
+  const registrationInstructions = notice.amountCents > 0
+    ? `Review the entry and complete the <strong>R ${amount}</strong> entry fee to confirm your place.`
+    : 'Open the invitation and complete your registration to confirm your place.';
+  const content = `
+    <p style="${emailStyles.body}">Hi ${escapeEmailHtml(notice.playerName)}, the organiser has added you as ${escapeEmailHtml(notice.partnerName)}’s
+    partner for ${escapeEmailHtml(notice.eventName)} in ${escapeEmailHtml(notice.division)}.</p>
+    <p style="${emailStyles.body}">${registrationInstructions}</p>`;
+  return { subject, html: renderEmail({
+    subject, title, section: 'Registrations', contentHtml: content, actionUrl: link.href,
+    actionLabel: notice.amountCents > 0 ? 'Review and pay' : 'Open invitation',
+  }) };
+}
+
 serve(async (req: Request) => {
   // Handle CORS Preflight
   if (req.method === 'OPTIONS') {
@@ -1069,21 +1101,60 @@ serve(async (req: Request) => {
   let supabaseAdmin: ReturnType<typeof createClient> | null = null;
 
   try {
-    const resendApiKey = Deno.env.get('RESEND_API_KEY');
-    if (!resendApiKey) {
-      throw new Error('RESEND_API_KEY is not configured in Edge Function secrets');
+    const projectUrl = Deno.env.get('SUPABASE_URL') ?? '';
+    const input = await req.json();
+    const authHeader = req.headers.get('Authorization');
+    if (input?.action === 'host_directory_partner_invite') {
+      const headers = { ...corsHeaders, 'Cache-Control': 'no-store' };
+      if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405, headers });
+      const user = authHeader && !isTrustedServiceCaller(authHeader) ? await getAuthenticatedUser(authHeader) : null;
+      if (!user || !authHeader) return Response.json({ error: 'Sign in to check the partner invitation.' }, { status: 401, headers });
+      const scope = hostDirectoryPartnerInviteScope(input, user.id, authHeader);
+      if (!scope) return Response.json({ error: 'Choose the saved partner invitation.' }, { status: 400, headers });
+
+      const deliveryDisabled = stagingEmailDeliveryDisabled(projectUrl);
+      const liveProject = 'uzglrpbixubfijvjbtgz';
+      const deliveryAllowed = !deliveryDisabled && (projectUrl.replace(/\/+$/, '') === `https://${liveProject}.supabase.co`
+        || Deno.env.get('DENO_DEPLOYMENT_ID')?.startsWith(liveProject + '_') === true);
+      const service = createClient(projectUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+      const sender = deliveryAllowed ? Deno.env.get('RESEND_VERIFIED_SENDER') || 'notifications.4mpadel.co.za' : '';
+      const from = sender && sender.toLowerCase() !== 'onboarding@resend.dev'
+        ? `4M Padel SA <${sender.includes('@') ? sender : `noreply@${sender}`}>`
+        : '';
+      const result = await sendHostDirectoryPartnerInvite({
+        scope, service, from, deliveryDisabled, apiKey: from ? Deno.env.get('RESEND_API_KEY') : undefined,
+        render: renderHostDirectoryPartnerInvite,
+      });
+      return Response.json(result.body ?? { error: 'The saved partner invitation could not be checked.' },
+        { status: result.status, headers });
+    }
+    if (input?.action === 'host_division_move_notices') {
+      const headers = { ...corsHeaders, 'Cache-Control': 'no-store' };
+      if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405, headers });
+      const user = authHeader && !isTrustedServiceCaller(authHeader) ? await getAuthenticatedUser(authHeader) : null;
+      if (!user) return Response.json({ error: 'Sign in to check the division-change emails.' }, { status: 401, headers });
+      const scope = hostDivisionMoveNoticeScope(input, user.id);
+      if (!scope) return Response.json({ error: 'Choose the saved division move.' }, { status: 400, headers });
+
+      const deliveryDisabled = stagingEmailDeliveryDisabled(projectUrl);
+      const service = createClient(projectUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+      const verifiedSender = deliveryDisabled ? '' : Deno.env.get('RESEND_VERIFIED_SENDER') || 'notifications.4mpadel.co.za';
+      const from = verifiedSender && verifiedSender !== 'onboarding@resend.dev'
+        ? `4M Padel SA <${verifiedSender.includes('@') ? verifiedSender : `noreply@${verifiedSender}`}>`
+        : '';
+      const result = await sendReviewedHostDivisionMoveNotices({
+        scope, service, from, deliveryDisabled, apiKey: deliveryDisabled ? undefined : Deno.env.get('RESEND_API_KEY'),
+      });
+      return Response.json(result.body ?? { error: 'The saved division-change emails could not be checked.' },
+        { status: result.status, headers });
     }
 
-    const { action, broadcastRequestId, ...input } = await req.json();
-    let { to, template, variables, bcc } = input;
+    const { action, broadcastRequestId, to: recipient, template } = input;
+    let { variables, bcc } = input;
+    let to = recipient;
 
     // Initialize Supabase Admin Client
-    supabaseAdmin = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    );
-
-    const authHeader = req.headers.get('Authorization');
+    supabaseAdmin = createClient(projectUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
     const trustedService = isTrustedServiceCaller(authHeader);
     const isBroadcast = template === 'broadcast';
     const verifiedSender = Deno.env.get('RESEND_VERIFIED_SENDER') || 'notifications.4mpadel.co.za';
@@ -1157,6 +1228,15 @@ serve(async (req: Request) => {
       variables = request;
       to = 'markstillerman@gmail.com';
       bcc = undefined;
+    }
+
+    if (stagingEmailDeliveryDisabled(projectUrl)) {
+      return new Response(JSON.stringify({ success: true, skipped: true, reason: 'staging_delivery_disabled' }), { headers: corsHeaders });
+    }
+
+    const resendApiKey = Deno.env.get('RESEND_API_KEY');
+    if (!resendApiKey) {
+      throw new Error('RESEND_API_KEY is not configured in Edge Function secrets');
     }
 
     // Make the primary recipient available to template logic (e.g. resolving the
