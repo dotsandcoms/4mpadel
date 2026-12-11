@@ -1,4 +1,6 @@
 import { supabase } from '@/lib/supabase';
+import { readSavedPublicPlayerHistory } from './saved-player-history';
+import { rankedInPublicEventsEnabled } from './public-event-source';
 import { LIVE_AFTER_MS } from '@/lib/when';
 
 const RANKEDIN_PROFILE =
@@ -18,6 +20,15 @@ export type PlayerMatch = {
   ChallengeId?: number | string;
   MatchId?: number | string;
   Info?: {
+    ArchivedTournamentResult?: true;
+    ArchivedCalendarEventId?: string;
+    NativeEventId?: string;
+    NativeResultId?: string;
+    NativeDivisionName?: string;
+    NativeRoundLabel?: string;
+    NativeRetired?: boolean;
+    NativeResultKind?: string;
+    NativeResultFixtureId?: string;
     EventName?: string | null;
     Date?: string | null;
     EventStartDate?: string | null;
@@ -39,6 +50,7 @@ export type PlayerMatch = {
 export type MatchLists = {
   upcoming: PlayerMatch[];
   past: PlayerMatch[];
+  historyCoverage?: 'verified' | 'partial' | 'unavailable';
   career?: { played: number; wins: number; losses: number };
 };
 
@@ -47,8 +59,14 @@ type LoadedMatches = { matches: MatchLists; upcomingAvailable: boolean; historyC
 const requests = new Map<string, Promise<LoadedMatches>>();
 const results = new Map<string, { value: LoadedMatches; fetchedAt: number }>();
 
+export async function fetchPublicPlayerMatchLists(playerId: string | number, rankedinId?: string | null) {
+  return rankedInPublicEventsEnabled
+    ? fetchPlayerMatches(rankedinId)
+    : readSavedPublicPlayerHistory(supabase, playerId, rankedinId);
+}
+
 export async function fetchPlayerMatches(rankedinId?: string | null, options?: { requireUpcoming?: boolean; includeHistory?: boolean }): Promise<MatchLists> {
-  if (!rankedinId) return EMPTY;
+  if (!rankedinId || !rankedInPublicEventsEnabled) return EMPTY;
   const includeHistory = options?.includeHistory !== false;
   const requestKey = `${rankedinId}:${includeHistory ? 'all' : 'upcoming'}`;
   const saved = results.get(requestKey);

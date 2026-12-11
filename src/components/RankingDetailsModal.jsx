@@ -1,3 +1,4 @@
+import { rankedInPublicRankingsEnabled } from '../utils/publicHistoryMode.js';
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Share2, Trophy } from 'lucide-react';
@@ -75,7 +76,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   const resolvedAgeGroup = ageGroup || player?.ageGroup || AGE_GROUP_FROM_LABEL(categoryLabel);
 
   useEffect(() => {
-    if (!rankingParticipantId || !resolvedAgeGroup) return undefined;
+    if (!rankedInPublicRankingsEnabled || !rankingParticipantId || !resolvedAgeGroup) return undefined;
     let cancelled = false;
     const load = async () => {
       setDetailsLoading(true); setDetailsError(''); setCountedDetails(null); setAllDetails(null); setDetailsSnapshot(null);
@@ -103,6 +104,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   useEffect(() => {
     let cancelled = false;
     setTrophyError(false); setTrophyHistories(null);
+    if (!rankedInPublicRankingsEnabled) return undefined;
     fetchTrophyHistories(playerRecord?.rankings, playerRecord?.rankedin_id)
       .then(rows => { if (!cancelled) setTrophyHistories(rows); })
       .catch(() => { if (!cancelled) setTrophyError(true); });

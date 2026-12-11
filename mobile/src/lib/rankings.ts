@@ -1,11 +1,14 @@
+import { rankedInPublicRankingsEnabled } from './public-ranking-source';
+import { readPublishedRankingRows } from './public-ranking-editions';
 import { supabase } from '@/lib/supabase';
 export const organisations = [{id:15809,label:'SAPA'},{id:16317,label:'Broll Pro Tour'},{id:16482,label:'SA Grand Tour'}];
 export const categoriesFor = (org:number) => org === 16482 ? [35,40,45,50,55].map((age,i)=>({id:`mo${age}`,label:`Men Over ${age}`,type:3,age:i+2})) : [{id:'men',label:'Men',type:3,age:82},{id:'ladies',label:'Women',type:4,age:83}];
-export type RankingPlayer = { rankedinId?:string; id:string; participantId:string; name:string; rank:number; points:number; change:number; changeKnown?:boolean; profile?:PlayerProfile };
+export type RankingPlayer = { rankedinId?:string; localPlayerId?:string; edition?:string; coverage?:'partial'|'saved'; sourceCount?:number; id:string; participantId:string; name:string; rank:number; points:number; change:number; changeKnown?:boolean; profile?:PlayerProfile };
 export type ResultRanking = {org?:string;ranking_id?:number;ranking_participant_id?:number|string;ranking_type?:number;age_group_id?:number;age_group?:string;match_type?:string;details?:PointResult[]};
 type PlayerProfile = {id:string;name:string;rankedin_id?:string|null;image_url?:string;home_club?:string;nationality?:string;rankings?:ResultRanking[]};
 export type PointResult = {date:string;name:string;class:string;place:string;event_type:string;points:number;eventId?:string};
 async function rankedin(path:string, acceptsCache: (payload: any) => boolean = () => true) {
+ if (!rankedInPublicRankingsEnabled) return null;
  const url=`https://api.rankedin.com/v1/${path}`;
  const {data:cache}=await supabase.from('rankedin_cache').select('payload,updated_at').eq('url',url).maybeSingle();
  if(cache?.payload && acceptsCache(cache.payload) && (!Array.isArray(cache.payload.Payload) || cache.payload.Payload.length > 0) && Date.now()-Date.parse(cache.updated_at)<6*3600000) return cache.payload;
@@ -13,8 +16,9 @@ async function rankedin(path:string, acceptsCache: (payload: any) => boolean = (
  try {const response=await fetch(url,{signal:controller.signal}); if(!response.ok)throw new Error(`Rankings service returned ${response.status}`); return await response.json();}
  catch(error){if(cache?.payload)return cache.payload;throw error;} finally{clearTimeout(timer);}
 }
-export function normalizeRankings(payload:any[]):RankingPlayer[]{return payload.filter(x=>x.Name).map(x=>({rankedinId:x.RankedinId == null ? undefined : String(x.RankedinId),id:String(x.Participant?.Id||x.RankedinId||x.Name),participantId:String(x.Participant?.Id||x.ParticipantPoints?.RankingParticipantId||''),name:x.Name,rank:Number(x.Standing),points:Number(x.ParticipantPoints?.Points||0),change:Number(x.StandingDiff||0),changeKnown:x.StandingDiff!=null&&String(x.StandingDiff).trim()!==''&&Number.isFinite(Number(x.StandingDiff))}));}
+export function normalizeRankings(payload:any[]):RankingPlayer[]{return payload.filter(x=>x.Name).map(x=>({localPlayerId:x.LocalPlayerId,edition:x.EditionDate,coverage:x.Coverage,sourceCount:x.SourceCount,rankedinId:x.RankedinId == null ? undefined : String(x.RankedinId),id:String(x.Participant?.Id||x.RankedinId||x.Name),participantId:String(x.Participant?.Id||x.ParticipantPoints?.RankingParticipantId||''),name:x.Name,rank:Number(x.Standing),points:Number(x.ParticipantPoints?.Points||0),change:Number(x.StandingDiff||0),changeKnown:x.StandingDiff!=null&&String(x.StandingDiff).trim()!==''&&Number.isFinite(Number(x.StandingDiff))}));}
 export async function fetchRankings(org:number,category:ReturnType<typeof categoriesFor>[number]){
+ if (!rankedInPublicRankingsEnabled) return normalizeRankings(await readPublishedRankingRows(supabase as unknown as Parameters<typeof readPublishedRankingRows>[0], org, category.type, category.age, 1000));
  const data=await rankedin(`Ranking/GetRankingsAsync?rankingId=${org}&rankingType=${category.type}&ageGroup=${category.age}&weekFromNow=0&language=en&skip=0&take=1000`);
  if(!Array.isArray(data?.Payload))throw new Error('Rankings are temporarily unavailable. Please try again.');
  return normalizeRankings(data.Payload);
@@ -36,7 +40,8 @@ export function attachRankingProfiles(players: RankingPlayer[], profiles: Player
  }
  return players.map(player => {
   const id = player.rankedinId?.trim().toUpperCase();
-  const matches = id ? linked.get(id) : names.get(player.name.trim().toLocaleLowerCase());
+  const matches = player.localPlayerId ? profiles.filter(profile => String(profile.id) === player.localPlayerId)
+    : id ? linked.get(id) : player.edition ? undefined : names.get(player.name.trim().toLocaleLowerCase());
   return { ...player, profile: matches?.length === 1 ? matches[0] : undefined };
  });
 }
@@ -57,6 +62,7 @@ function livePointPage(path: string) {
 }
 
 export async function fetchPointSnapshot(id:string,age:number,all:boolean){
+ if (!rankedInPublicRankingsEnabled) throw new Error('This points breakdown has not been published in 4M.');
  if (!/^[1-9]\d*$/.test(id) || !Number.isInteger(age) || age <= 0) throw new Error('Points are not linked to this ranking.');
  const results:PointResult[]=[];
  let points: number | undefined;
@@ -114,7 +120,7 @@ export async function fetchTournamentWins(player: RankingPlayer): Promise<Trophy
  const histories = await Promise.all(rankings.map(async ranking => {
   // Legacy club rankings without any provider identity retain their saved
   // results. Linked rankings always use the full published result history.
-  if (!ranking.ranking_participant_id && !(player.rankedinId && ranking.age_group_id)) return ranking.details || [];
+  if (!rankedInPublicRankingsEnabled || (!ranking.ranking_participant_id && !(player.rankedinId && ranking.age_group_id))) return ranking.details || [];
   const identity = await resolveResultIdentity(ranking, player.rankedinId);
   return fetchPoints(identity.participant, identity.age, true);
  }));

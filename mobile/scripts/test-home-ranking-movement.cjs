@@ -10,7 +10,7 @@ function setup(cached, live, fail = false, displayedPlayer = player) {
   let requests = 0; const urls = [];
   const query = { select() { return this; }, eq(key, value) { if (key === 'url') urls.push(value); return this; }, async maybeSingle() { return { data: { payload: { Payload: [cached] }, updated_at: new Date().toISOString() } }; } };
   const mod = { exports: {} };
-  vm.runInNewContext(source, { module: mod, exports: mod.exports, require: () => ({ supabase: { from: () => query } }), Date, AbortController, setTimeout, clearTimeout,
+  vm.runInNewContext(source, { module: mod, exports: mod.exports, require: () => ({ supabase: { from: () => query }, rankedInPublicRankingsEnabled: true }), Date, AbortController, setTimeout, clearTimeout,
     fetch: async () => { requests++; if (fail) throw new Error('Offline'); return { ok: true, json: async () => ({ Payload: [live] }) }; } });
   return { run: () => mod.exports.fetchHomeRankingChange(displayedPlayer), requests: () => requests, urls };
 }

@@ -43,7 +43,7 @@ const Players = () => {
       for (let from = 0; ; from += PAGE) {
         const { data: page, error: pageError } = await supabase
           .from('players_public')
-          .select('*')
+          .select('*,player_id_text:id::text')
           .order('name', { ascending: true })
           .order('id', { ascending: true })
           .range(from, from + PAGE - 1);

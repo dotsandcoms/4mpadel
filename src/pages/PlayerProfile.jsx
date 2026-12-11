@@ -1,3 +1,5 @@
+import { rankedInPublicEventsEnabled } from '../utils/publicHistoryMode.js';
+import { readPublicProfileHistory } from '../utils/publicProfileHistory.js';
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import { MAX_PLAYER_GALLERY_PHOTOS } from '../utils/playerGallery';
@@ -207,7 +209,7 @@ const PlayerProfile = () => {
     const [upcomingEvents, setUpcomingEvents] = useState([]);
     const [pastEvents, setPastEvents] = useState([]);
     const [eventViewTab, setEventViewTab] = useState('upcoming'); // 'upcoming' | 'past' | 'pending'
-    const [matchViewTab, setMatchViewTab] = useState('upcoming'); // 'upcoming' | 'past'
+    const [matchViewTab, setMatchViewTab] = useState(rankedInPublicEventsEnabled ? 'upcoming' : 'past'); // 'upcoming' | 'past'
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
     const [hasFetchedMatches, setHasFetchedMatches] = useState(false);
@@ -315,7 +317,7 @@ const PlayerProfile = () => {
 
             const { data: playerData, error } = await supabase
                 .from('players')
-                .select('*')
+                .select('*,player_id_text:id::text')
                 .ilike('email', emailToFetch)
                 .maybeSingle();
 
@@ -1103,7 +1105,18 @@ const PlayerProfile = () => {
     }, [player, player?.rankedin_id, player?.email, getPlayerEventsAsync]);
 
     useEffect(() => {
-        if (player?.rankedin_id && !hasFetchedMatches && !loadingMatches) {
+        if (rankedInPublicEventsEnabled || !player?.id) return;
+        const request = new AbortController();
+        setMatchHistory({ upcoming: [], history: [] });
+        setLoadingMatches(true);
+        readPublicProfileHistory({ client: supabase, playerId: player.player_id_text ?? player.id, rankedinId: player.rankedin_id, signal: request.signal })
+            .then(history => { if (!request.signal.aborted) setMatchHistory(history); })
+            .finally(() => { if (!request.signal.aborted) setLoadingMatches(false); });
+        return () => request.abort();
+    }, [player?.id, player?.player_id_text, player?.rankedin_id]);
+
+    useEffect(() => {
+        if (rankedInPublicEventsEnabled && player?.rankedin_id && !hasFetchedMatches && !loadingMatches) {
             const fetchMatches = async () => {
                 setLoadingMatches(true);
                 try {
@@ -1184,7 +1197,7 @@ const PlayerProfile = () => {
         const emailToFetch = testEmail || session?.user?.email;
 
         if (!emailToFetch) return;
-        const { data } = await supabase.from('players').select('*').ilike('email', emailToFetch).maybeSingle();
+        const { data } = await supabase.from('players').select('*,player_id_text:id::text').ilike('email', emailToFetch).maybeSingle();
         if (data) setPlayer(data);
     };
 
@@ -2313,6 +2326,8 @@ const PlayerProfile = () => {
                                         </button>
                                     </div>
 
+                                    {matchHistory.historyCoverage === 'partial' && <p>Partial history from results saved in 4M.</p>}
+                                    {matchHistory.historyCoverage === 'unavailable' && <p>Older match history is unavailable in 4M.</p>}
                                     {loadingMatches ? (
                                         <div className="flex items-center justify-center py-12">
                                             <div className="w-6 h-6 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
@@ -5011,6 +5026,8 @@ const PlayerProfile = () => {
                                                                     </button>
                                                                 </div>
 
+                                                                {matchHistory.historyCoverage === 'partial' && <p>Partial history from results saved in 4M.</p>}
+                                                                {matchHistory.historyCoverage === 'unavailable' && <p>Older match history is unavailable in 4M.</p>}
                                                                 {(matchViewTab === 'upcoming' ? matchHistory.upcoming : matchHistory.history).length > 0 ? (
                                                                     <div className="space-y-4 max-h-[800px] overflow-y-auto pr-2 sm:pr-4 custom-scrollbar scroll-smooth">
                                                                         {matchViewTab === 'upcoming' ? (

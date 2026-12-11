@@ -1,3 +1,5 @@
+import { rankedInPublicEventsEnabled, rankedInPublicRankingsEnabled } from '../utils/publicHistoryMode.js';
+import { readPublishedRankingRows } from '../../mobile/src/lib/public-ranking-editions.ts';
 import { useState, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
 import { normalizeRankedinMatchScore } from '../utils/rankedinMatchScore';
@@ -426,6 +428,7 @@ export const useRankedin = () => {
             const resolvedId = rankingId
                 ?? (await resolveRankedinOrgIds()).rankingsOrgId
                 ?? SAPA_FALLBACK_RANKEDIN.rankingsOrgId;
+            if (!rankedInPublicRankingsEnabled) return await readPublishedRankingRows(supabase, resolvedId, rankingType, ageGroup, take);
             const data = await fetchWithCache(
                 `${API_BASE}/Ranking/GetRankingsAsync?rankingId=${resolvedId}&rankingType=${rankingType}&ageGroup=${ageGroup}&weekFromNow=0&language=en&skip=0&take=${take}`
             );
@@ -466,7 +469,7 @@ export const useRankedin = () => {
      * @returns {Promise<Array>} Array of player events
      */
     const getPlayerEventsAsync = useCallback(async (playerId, signal) => {
-        if (!playerId) return [];
+        if (!rankedInPublicEventsEnabled || !playerId) return [];
         setLoading(true);
         setError(null);
         try {
@@ -595,6 +598,7 @@ export const useRankedin = () => {
      * @returns {Promise<Array>} Array of matches
      */
     const getPlayerMatches = useCallback(async (rankedinId, takeHistory = true, take = 20, signal) => {
+        if (!rankedInPublicEventsEnabled) return [];
         if (!rankedinId) return [];
         setLoading(true);
         setError(null);

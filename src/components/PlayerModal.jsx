@@ -1,3 +1,6 @@
+import { supabase } from '../supabaseClient';
+import { rankedInPublicEventsEnabled } from '../utils/publicHistoryMode.js';
+import { readPublicProfileHistory } from '../utils/publicProfileHistory.js';
 import React, { useRef, useState, useEffect } from 'react';
 import { useRankedin } from '../hooks/useRankedin';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
@@ -18,11 +21,22 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
 
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
-    const [matchViewTab, setMatchViewTab] = useState('upcoming');
+    const [matchViewTab, setMatchViewTab] = useState(rankedInPublicEventsEnabled ? 'upcoming' : 'past');
     const { getPlayerMatches, getPlayerEventsAsync } = useRankedin();
 
     useEffect(() => {
-        if (player?.rankedin_id && activeTab === 'matches' && matchHistory.upcoming.length === 0 && matchHistory.history.length === 0 && !loadingMatches) {
+        if (rankedInPublicEventsEnabled || !player?.id || activeTab !== 'matches') return;
+        const request = new AbortController();
+        setMatchHistory({ upcoming: [], history: [] });
+        setLoadingMatches(true);
+        readPublicProfileHistory({ client: supabase, playerId: player.player_id_text ?? player.id, rankedinId: player.rankedin_id, signal: request.signal })
+            .then(history => { if (!request.signal.aborted) setMatchHistory(history); })
+            .finally(() => { if (!request.signal.aborted) setLoadingMatches(false); });
+        return () => request.abort();
+    }, [player?.id, player?.player_id_text, player?.rankedin_id, activeTab]);
+
+    useEffect(() => {
+        if (rankedInPublicEventsEnabled && player?.rankedin_id && activeTab === 'matches' && matchHistory.upcoming.length === 0 && matchHistory.history.length === 0 && !loadingMatches) {
             const fetchMatches = async () => {
                 setLoadingMatches(true);
                 try {
@@ -534,7 +548,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                 </div>
 
                                 <div className={`${activeTab === 'matches' ? 'block animate-in fade-in duration-300' : 'hidden'} space-y-6 md:space-y-8`}>
-                                    {!player.rankedin_id ? (
+                                    {rankedInPublicEventsEnabled && !player.rankedin_id ? (
                                         <div className="text-center py-8 text-gray-500 text-sm font-bold bg-white/5 border border-white/10 rounded-2xl">
                                             No Rankedin profile linked to view matches.
                                         </div>
@@ -561,6 +575,8 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                 </div>
                                             ) : (
                                                 <div className="space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar pr-2">
+                                                    {matchHistory.historyCoverage === 'partial' && <p>Partial history from results saved in 4M.</p>}
+                                                    {matchHistory.historyCoverage === 'unavailable' && <p>Older match history is unavailable in 4M.</p>}
                                                     {(matchViewTab === 'upcoming' ? matchHistory.upcoming : matchHistory.history).length > 0 ? (
                                                         (matchViewTab === 'upcoming' ? matchHistory.upcoming : matchHistory.history).map((match, idx) => {
                                                             const info = match.Info || {};
