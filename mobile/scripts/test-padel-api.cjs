@@ -1,15 +1,15 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 let api;test.before(async()=>{api=await import('../supabase/functions/_shared/padel-api.mjs');});
 const resource='https://padelapi.org/api/tournaments?page=1';
-function database(max=1400){const cache=new Map(),leases=new Set();let calls=0,pause=null;return{cache,leases,get calls(){return calls;},get pause(){return pause;},rpc:async(name,args)=>{
+function database(max=1400,now=Date.now){const cache=new Map(),leases=new Set();let calls=0,pause=null;return{cache,leases,get calls(){return calls;},get pause(){return pause;},rpc:async(name,args)=>{
  if(name==='claim_padel_request'){
   const hit=cache.get(args.p_key);
-  if(hit&&!hit.expired)return{data:{action:'cached',...hit}};
+  if(hit&&!hit.expired&&(hit.expiresAt??Infinity)>now())return{data:{action:'cached',...hit}};
   if(pause||calls>=max)return{data:hit?{action:'stale',...hit,reason:'day_budget'}:{action:'paused',retry_at:new Date(Date.now()+60000).toISOString()}};
   if(leases.has(args.p_key))return{data:hit?{action:'stale',...hit}:{action:'wait'}};
   leases.add(args.p_key);calls++;return{data:{action:'fetch',lease_id:'test',request_id:calls}};
  }
- if(name==='save_padel_response'){assert.ok(!JSON.stringify(args).includes('private-token'));cache.set(args.p_key,{payload:args.p_payload,fetched_at:new Date().toISOString()});}
+ if(name==='save_padel_response'){assert.ok(!JSON.stringify(args).includes('private-token'));cache.set(args.p_key,{payload:args.p_payload,fetched_at:new Date(now()).toISOString(),expiresAt:now()+args.p_seconds*1000});}
  if(name==='pause_padel_api')pause=args.p_until;
  if(name==='finish_padel_request')leases.delete(args.p_key);
  if(name==='stale_padel_response')return{data:cache.get(args.p_key)||null};
@@ -70,4 +70,30 @@ test('active scores refresh faster, finished data remains long-lived and optiona
  const url='https://padelapi.org/api/players/65/form';
  assert.equal((await (await read(url)).json()).reason,'subscription');
  assert.equal((await (await read(url)).json()).unavailable,true);assert.equal(calls,1);
+});
+
+test('minute workers share five-minute quiet live lists and refresh active matches every minute', async () => {
+  const start = Date.parse('2026-12-11T04:00:00Z');
+  let now = start;
+  const db = database(1400, () => now);
+  const url = 'https://padelapi.org/api/live?page=1&per_page=50';
+  let matches = [];
+  const read = api.createPadelFetch(db, async () => Response.json({ data: matches, meta: { last_page: 1 } }));
+  for (let minute = 0; minute < 15; minute++) {
+    now = start + minute * 60000;
+    await read(url);
+  }
+  assert.equal(db.calls, 3);
+
+  matches = [{ id: 746, status: 'live' }];
+  now += 60000;
+  assert.deepEqual((await (await read(url)).json()).data, matches);
+  now += 60000;
+  await read(url);
+  assert.equal(db.calls, 5);
+  assert.equal(api.padelCacheSeconds(new URL(url), { data: [{ status: 'finished' }], meta: { last_page: 1 } }), 300);
+  assert.equal(api.padelCacheSeconds(new URL(url), { data: [], meta: { last_page: 2 } }), 60);
+  assert.equal(api.padelCacheSeconds(new URL('https://padelapi.org/api/live?page=2'), { data: [], meta: { last_page: 1 } }), 60);
+  assert.equal(api.padelCacheSeconds(new URL(url), { data: [{}], meta: { last_page: 1 } }), 60);
+  assert.equal(api.padelCacheSeconds(new URL('https://padelapi.org/api/matches/746/live'), { data: [] }), 60);
 });

@@ -1,7 +1,14 @@
 /** Shared by mobile, web and cron. Provider credentials never enter cache keys. */
 export function padelCacheSeconds(url, payload) {
+  if (url.pathname === '/api/live') {
+    // Slow discovery only when the first page shows the complete list is quiet.
+    const quiet = (url.searchParams.get('page') ?? '1') === '1'
+      && [0, 1].includes(payload?.meta?.last_page) && Array.isArray(payload?.data)
+      && payload.data.every(row => ['finished', 'retired', 'walkover', 'cancelled'].includes(row?.status));
+    return quiet ? 300 : 60;
+  }
   if (payload && ['finished', 'retired', 'walkover'].includes(payload.status)) return 604800;
-  if (url.pathname === '/api/live' || /\/matches\/\d+\/live$/.test(url.pathname)) return 60;
+  if (/\/matches\/\d+\/live$/.test(url.pathname)) return 60;
   if (/\/matches\/\d+$/.test(url.pathname)) return payload && ['live', 'ongoing'].includes(payload.status) ? 90 : 300;
   if (/\/tournaments\/\d+\/matches$/.test(url.pathname)) return payload?.data?.some(row => ['live', 'ongoing'].includes(row.status)) ? 90 : 600;
   if (/\/(?:rivals|form|synergy)$/.test(url.pathname)) return payload?.unavailable ? 600 : 21600;
