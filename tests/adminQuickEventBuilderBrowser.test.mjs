@@ -50,8 +50,8 @@ export const supabase = {
         const result = async () => {
             if (table === 'player_ranking_points' && window.testMode === 'awarded') return {data:[{id:1}]};
             if (table === 'ranking_points_table') return { data: [300, 120].map((points, i) => ({
-                category: i + 1, points, tier_id: 'bronze-id', ranking_tiers: { name: 'Bronze', display_order: 1, is_active: true },
-            })) };
+                category: i + 1, points, round_code: 'winner', round_label:'Winner', tier_id: 'bronze-id', ranking_tiers: { name: 'Bronze', display_order: 1, is_active: true },
+            })).concat([{category:2,points:72,round_code:'finalist',round_label:'Runner-up',tier_id:'bronze-id',ranking_tiers:{name:'Bronze',display_order:1,is_active:true}}]) };
             if (!operation) return { data: [], error: null };
             window.calls.push({ operation, table, payload, filters });
             const id = table === 'tournament_divisions'
@@ -144,6 +144,7 @@ test('Quick Event editor preserves the selected date and guards saves and upload
         assert.deepEqual(await calls(page), []);
         await page.select('#quick-event-category', '2');
         await waitForText(page, '120 points');
+        await waitForText(page, '72 points');
         await saveFromReview(page);
         await waitForText(page, 'Quick event updated');
         const changes = (await calls(page)).filter(item => item.operation === 'update');
@@ -253,7 +254,7 @@ test('Quick Event editor preserves the selected date and guards saves and upload
         assert.equal(records[2].payload[0].is_visible, false);
     }));
 
-    await t.test('a new platform Quick Event saves the winner rule on the event and division', () => withQuickEditor('calendar-date', async page => {
+    await t.test('a new platform Quick Event saves the placement category on the event and division', () => withQuickEditor('calendar-date', async page => {
         await page.evaluate(() => {
             const fields = {
                 organiser: 'Fictional Organisation', 'event-name': 'Fixture Quick Creation', venue: 'Fixture Courts', 'start-time': '08:00',
@@ -268,6 +269,7 @@ test('Quick Event editor preserves the selected date and guards saves and upload
         });
         await button(page, 'Event setup', 'nav');
         await page.waitForSelector('#quick-event-sapa:not(:disabled)');
+        await page.select('#quick-event-format','Round Robin');
         await page.select('#quick-event-sapa','Bronze');
         await page.select('#quick-event-category','2');
         await page.$eval('input[name="quick-payment"][value="free"]', input => input.click());

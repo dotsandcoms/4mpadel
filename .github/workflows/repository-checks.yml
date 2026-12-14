@@ -145,7 +145,7 @@ jobs:
         run: |
           createdb fourm_imported_calendar_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_imported_calendar_test -f tests/adminImportedCalendarEditing.sql
-      - name: Verify reviewed Quick Event winner awards
+      - name: Verify Quick Event standings and placement awards
         run: |
           createdb fourm_quick_awards_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_quick_awards_test -f tests/adminQuickEventAwards.sql

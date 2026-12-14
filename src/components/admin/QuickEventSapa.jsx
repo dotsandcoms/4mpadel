@@ -19,11 +19,11 @@ export default function QuickEventSapa({ event, selection, onChange, labelClass,
         async function readRules() {
             try {
                 const { data, error } = await supabase.from('ranking_points_table')
-                    .select('tier_id,category,points,ranking_tiers!inner(name,is_active,display_order)')
-                    .eq('round_code', 'winner').eq('ranking_tiers.is_active', true).order('category');
+                    .select('tier_id,category,round_code,round_label,display_order,points,ranking_tiers!inner(name,is_active,display_order)')
+                    .eq('ranking_tiers.is_active', true).order('category').order('display_order');
                 if (!active) return;
-                const valid = data?.filter(r => r.ranking_tiers?.is_active && r.points > 0);
-                if (error || !valid?.length) throw new Error();
+                const valid = data?.filter(r => r.ranking_tiers?.is_active && r.points >= 0);
+                if (error || !valid?.some(r => r.round_code === 'winner' && r.points > 0)) throw new Error();
                 setRules(valid.sort((a, b) => a.ranking_tiers.display_order - b.ranking_tiers.display_order));
             } catch {
                 if (active) setFailed(true);
@@ -33,10 +33,11 @@ export default function QuickEventSapa({ event, selection, onChange, labelClass,
         return () => { active = false; };
     }, [attempt]);
 
-    const tiers = new Map(rules?.map(rule => [rule.ranking_tiers.name, rule.tier_id]));
+    const winners = rules?.filter(r => r.round_code === 'winner' && r.points > 0);
+    const tiers = new Map(winners?.map(rule => [rule.ranking_tiers.name, rule.tier_id]));
     const name = selection?.name || event?.sapa_status || 'None';
     const category = selection ? selection.category : event?._quickDivision?.ranking_category;
-    const choices = rules?.filter(rule => rule.tier_id === tiers.get(name)) || [];
+    const choices = winners?.filter(rule => rule.tier_id === tiers.get(name)) || [];
     const current = choices.find(rule => rule.category === category);
     const ranked = name !== 'None';
     const changedRule = !selection && current && (event?._quickDivision?.ranking_tier_id !== current.tier_id || event?.points !== current.points);
@@ -59,16 +60,20 @@ export default function QuickEventSapa({ event, selection, onChange, labelClass,
                     disabled={!choices.length} {...fieldProps}
                     onChange={e => choose(choices.find(rule => String(rule.category) === e.target.value))}>
                     <option value="">Choose a category</option>
-                    {choices.map(rule => <option key={rule.category} value={rule.category}>Category {rule.category} · {rule.points} points</option>)}
+                    {choices.map(rule => <option key={rule.category} value={rule.category}>Category {rule.category} · {rule.points} for first</option>)}
                 </select>
             </div>}
         </div>
         {failed ? <p role="alert">Couldn’t load SAPA rules. Existing settings will be kept. <button type="button"
             className="underline" onClick={() => { setFailed(false); retry(n => n + 1); }}>Retry</button></p>
             : ranked && rules && <div className="text-sm">
-                {changedRule ? <button className="underline" type="button" onClick={() => choose(current)}>Apply current rule · {current.points} points per winner</button>
-                    : current ? <p>Each winner earns <strong>{current.points} points</strong> after confirmation in Event Manager.</p>
-                        : <p>Choose an active tier and category to enable winner points.</p>}
+                {changedRule ? <button className="underline" type="button" onClick={() => choose(current)}>Apply current rule · {current.points} points for first</button>
+                    : current ? <><p>Points per player by final place</p>
+                        <div className="mt-2 flex flex-wrap gap-2">{rules.filter(r => r.tier_id === current.tier_id && r.category === category).map(r =>
+                            <span key={r.round_code} className="rounded-md bg-blue-50 px-2 py-1 text-xs text-blue-900">{r.round_label} · <strong>{r.points} points</strong></span>
+                        )}</div>
+                        <p className="mt-2">Confirm final standings in Event Manager to award points.</p></>
+                        : <p>Choose an active tier and category to enable placement points.</p>}
             </div>}
     </div>;
 }

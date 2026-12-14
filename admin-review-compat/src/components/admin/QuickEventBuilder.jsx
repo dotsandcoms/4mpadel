@@ -468,6 +468,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
             if (!Number.isInteger(Number(form.max_players)) || Number(form.max_players) < 1) errors.max_players = 'Enter a valid maximum number of players.';
         }
         if (targetStep === 2) {
+            if (form.ranking?.tierId && ['TBC', 'Free Play'].includes(form.format)) errors.format = 'Select a competitive format for SAPA points.';
             if (form.ranking?.tierId && !form.ranking.category) errors.ranking = 'Choose the SAPA ranking category.';
             if (!form.division_name.trim()) errors.division_name = 'Enter a division.';
             if (!form.format) errors.format = 'Choose a format.';
@@ -941,7 +942,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                                             <div className="min-w-0 flex-1 space-y-2 text-sm">
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     <p className="text-lg font-bold leading-tight text-white">{form.event_name || 'Untitled event'}</p>
-                                                    {form.ranking?.points && <p className="text-sm">{form.ranking.name} · Category {form.ranking.category} · {form.ranking.points} points per winner</p>}
+                                                    {form.ranking?.points && <p className="text-sm">{form.ranking.name} · Category {form.ranking.category} · {form.ranking.points} points for first · Full placement table</p>}
                                                     <span className="rounded-full border border-white/10 bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-300">Quick event</span>
                                                     {form.require_access_code && <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">Code required</span>}
                                                 </div>
