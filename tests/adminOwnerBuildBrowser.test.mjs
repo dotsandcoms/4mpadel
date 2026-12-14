@@ -138,6 +138,21 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
         } });
         const args = request.postData() ? JSON.parse(request.postData()) : null;
         calls.push({ method:request.method(), pathname, query:Object.fromEntries(searchParams), args });
+        const table = pathname.split('/').at(-1);
+        if (request.method() === 'HEAD' && ['calendar','organisations','clubs','club_claim_requests'].includes(table)) {
+          assert.equal(role,'platform');
+          assert.equal(searchParams.get('select'),'id');
+          assert.equal(request.headers().prefer,'count=exact');
+          if (table === 'calendar') {
+            assert.equal(searchParams.get('sanction_status'),'eq.pending');
+            assert.equal(searchParams.get('organisation_id'),'not.is.null');
+            assert.equal(searchParams.get('cancelled_at'),'is.null');
+            assert.equal(searchParams.get('or'),'(event_status.is.null,event_status.neq.cancelled)');
+          } else assert.equal(searchParams.get('status'), table === 'clubs' ? 'in.(in_review,pending)' : 'eq.pending');
+          const total = eventList?.reviewCounts?.[table] ?? 0;
+          if (total === 'denied') return request.respond({ status:403,headers:cors });
+          return request.respond({ status:200,headers:{ ...cors,'content-range':'*/' + total } });
+        }
         let data;
         switch (pathname) {
           case '/auth/v1/user': data = workspaceFixture?.session?.user ?? user; break;
@@ -751,8 +766,11 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     await withPage('platform','/admin-preview/events',async page => {
       await contains(page,firstEvent.event_name);
       assert.equal(await currentScope(page),'All 4M Padel');
+      await page.setViewport({ width:1280,height:900 });
+      await page.waitForSelector('.ap-nav-destination[aria-label="Coaches"] .ap-nav-badge');
       await selectNextOrg(page);
       await page.waitForFunction(name => document.querySelector('.ap-scope-trigger b')?.textContent === name,{},nextOrg.name);
+      assert.equal(await page.$('.ap-nav-destination[aria-describedby]'), null);
       await page.goto(fixture + '/admin-preview/tournaments');
       await contains(page,'Tournament Manager');
       assert.equal(await currentScope(page),'All 4M Padel');
@@ -1062,10 +1080,29 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
       });
     }
   });
+  const reviewCounts = { clubs:2,club_claim_requests:3,organisations:4,calendar:1 };
   await withPage('platform','/admin-preview/clubs',async (page,calls) => {
-    await page.setViewport({ width:1280,height:900 });
     await contains(page,'Club directory');
-    await click(page,'Clubs','.ap-nav-destination');
+    assert(!calls.some(call => call.method === 'HEAD'));
+    await clickSelector(page,'[aria-label="Open navigation"]');
+    const badge = name => '.ap-nav-destination[aria-label="' + name + '"] .ap-nav-badge';
+    for (const [name,expected,title] of [
+      ['Calendar','1','1 pending event approval'], ['Clubs','5','5 pending club applications and claims'],
+      ['Organisations','4','4 pending applications'], ['Coaches','1','1 pending application'],
+    ]) {
+      await page.waitForSelector(badge(name));
+      assert.deepEqual(await page.$eval(badge(name), el => [el.textContent,el.title]),[expected,title]);
+    }
+    reviewCounts.calendar = 0;
+    await page.evaluate(() => window.dispatchEvent(new Event('organisation-event-reviewed')));
+    await page.waitForSelector(badge('Calendar'),{ hidden:true });
+    assert.equal(calls.filter(call => call.method === 'HEAD' && call.pathname.endsWith('/clubs')).length,1);
+    reviewCounts.club_claim_requests = 'denied';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForSelector(badge('Clubs'),{ hidden:true });
+    assert(await page.$(badge('Organisations')));
+    await page.setViewport({ width:1280,height:900 });
+    await clickSelector(page,'.ap-nav-destination[aria-label="Clubs"]');
     await contains(page,club.name);
     await clickSelector(page,`[aria-label="View club details for ${club.name}"]`);
     await page.waitForSelector('dialog[open] .clubs-fields');
@@ -1077,7 +1114,7 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     await clickSelector(page,'.ap-nav-destination[aria-label="Coaches"]');
     await contains(page,'Coach applications');
     assert(new URL(page.url()).pathname.endsWith('/coaches'));
-  });
+  },null,{ reviewCounts });
   await withPage('club-manager','/admin-preview/clubs',async (page,calls) => {
     await contains(page,club.name);
     assert(!await page.$('nav[aria-label="Club views"]'));
@@ -1091,6 +1128,9 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
   });
   await withPage('coach-staff','/admin-preview/coaches?coach_status=pending',async (page,calls) => {
     await page.waitForSelector('.co-person');
+    await page.setViewport({ width:1280,height:900 });
+    await page.waitForSelector('.ap-nav-destination[aria-label="Coaches"] .ap-nav-badge');
+    assert(calls.filter(call => call.method === 'HEAD').every(call => call.pathname.endsWith('/coach_applications')));
     assert.deepEqual(await page.$$eval('.co-person b', rows => rows.map(row => row.textContent)), [coaches[0].full_name]);
     await clickSelector(page,'.co-person');
     await contains(page,coaches[0].bio);

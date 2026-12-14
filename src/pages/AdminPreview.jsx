@@ -407,19 +407,49 @@ function LoginGate({ onSession }) {
   return <AdminLogin preview email={email} password={password} onEmail={event => setEmail(event.target.value)} onPassword={event => setPassword(event.target.value)} onSubmit={submit} busy={busy} error={error} />;
 }
 
-function PendingCoachBadge({ descriptionId, refreshRevision }) {
+// Use the review screens' filters. Counts never need applicant records.
+const pendingCount = table => supabase.from(table).select('id', { count: 'exact', head: true });
+const reviewQueues = {
+  organisations: () => [pendingCount('organisations').eq('status', 'pending')],
+  clubs: () => [pendingCount('clubs').in('status', ['in_review', 'pending']),
+    pendingCount('club_claim_requests').eq('status', 'pending')],
+  calendar: () => [pendingCount('calendar').eq('sanction_status', 'pending').not('organisation_id', 'is', null)
+    .or('event_status.is.null,event_status.neq.cancelled').is('cancelled_at', null)],
+  coaches: () => [pendingCount('coach_applications').eq('status', 'pending')],
+};
+
+function PendingReviewBadge({ queue, descriptionId, refreshRevision, visibleRefresh }) {
   const [count, setCount] = useState(null);
-  const [visibleRefresh] = useVisibleRefresh(true, 30_000);
+  const [reviewed, setReviewed] = useState(0);
   useEffect(() => {
+    if (queue !== 'calendar') return;
+    const refresh = () => setReviewed(current => current + 1);
+    window.addEventListener('organisation-event-reviewed', refresh);
+    return () => window.removeEventListener('organisation-event-reviewed', refresh);
+  }, [queue]);
+  useEffect(() => {
+    if (document.hidden) return;
     const controller = new AbortController();
-    supabase.from('coach_applications').select('id', { count: 'exact', head: true })
-      .eq('status', 'pending').abortSignal(controller.signal)
-      .then(({ count: total, error }) => {
-        if (!controller.signal.aborted) setCount(!error && Number.isSafeInteger(total) && total > 0 ? total : null);
-      }, () => { if (!controller.signal.aborted) setCount(null); });
-    return () => controller.abort();
-  }, [refreshRevision, visibleRefresh]);
-  const label = count === 1 ? '1 pending application' : count ? `${count.toLocaleString('en-ZA')} pending applications` : '';
+    // Coalesce focus and visibility changes and let the active page load first.
+    const timer = setTimeout(async () => {
+      if (document.hidden) return;
+      try {
+        const results = await Promise.all(reviewQueues[queue]().map(query => query.abortSignal(controller.signal)));
+        if (controller.signal.aborted) return;
+        // A partial total would understate the club queue.
+        const valid = results.every(row => !row.error && Number.isSafeInteger(row.count) && row.count >= 0);
+        const total = valid ? results.reduce((sum, row) => sum + row.count, 0) : 0;
+        setCount(total || null);
+      } catch {
+        if (!controller.signal.aborted) setCount(null);
+      }
+    }, 150);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [queue, refreshRevision, visibleRefresh, reviewed]);
+  const noun = queue === 'calendar' ? 'event approval' : 'application';
+  const detail = queue === 'clubs' ? (count === 1 ? 'club application or claim' : 'club applications and claims')
+    : count === 1 ? noun : noun + 's';
+  const label = count ? count.toLocaleString('en-ZA') + ' pending ' + detail : '';
   return <>
     <span id={descriptionId} className="ap-visually-hidden">{label}</span>
     {count && <span className="ap-nav-badge ap-status ap-status--warning" aria-hidden="true" title={label}>{count.toLocaleString('en-ZA')}</span>}
@@ -427,9 +457,19 @@ function PendingCoachBadge({ descriptionId, refreshRevision }) {
 }
 
 function Sidebar({ activeWorkspace, workspaces, setActiveWorkspace, page, go, open, setOpen, session, currentAdminUrl,
-  canCountCoachApplications, coachCountRevision }) {
+  canCountCoachApplications, canCountPlatformReviews, coachCountRevision, reviewRevision }) {
   const navigate = useNavigate();
-  const coachCountDescriptionId = useId();
+  const badgeId = useId();
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 821px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 821px)');
+    const update = () => setDesktop(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  const visible = desktop || open;
+  const [reviewRefresh] = useVisibleRefresh(visible && canCountPlatformReviews);
+  const [coachRefresh] = useVisibleRefresh(visible && canCountCoachApplications, 30_000);
   const accountId = session?.user?.id;
   const accountEmail = session?.user?.email || '';
   const [accountProfile, setAccountProfile] = useState(null);
@@ -485,13 +525,15 @@ function Sidebar({ activeWorkspace, workspaces, setActiveWorkspace, page, go, op
                 const activePages = item.activePages || [item.page];
                 const isActive = activeWorkspace === id && activePages.includes(page);
                 const isCoaches = item.page === 'coaches';
-                const showCoachCount = isCoaches && canCountCoachApplications;
+                const hasQueue = isCoaches ? canCountCoachApplications : canCountPlatformReviews && Object.hasOwn(reviewQueues, item.page);
+                const descriptionId = visible && hasQueue ? badgeId + '-' + item.page : undefined;
                 return <button key={item.label} className={`ap-nav-destination ${isActive ? 'is-active' : ''}`}
-                  aria-current={isActive ? 'page' : undefined} aria-label={isCoaches ? item.label : undefined}
-                  aria-describedby={showCoachCount ? coachCountDescriptionId : undefined} onClick={() => openDestination(id, item)}>
+                  aria-current={isActive ? 'page' : undefined} aria-label={hasQueue ? item.label : undefined}
+                  aria-describedby={descriptionId} onClick={() => openDestination(id, item)}>
                   {isActive && <Motion.span className="ap-workspace-active" layoutId="workspace-active" transition={{ type: 'spring', duration: .28, bounce: 0 }} />}
                   <ItemIcon size={15} aria-hidden="true" /><span>{item.label}</span>
-                  {showCoachCount && <PendingCoachBadge key={`${accountId}:${accountEmail}`} descriptionId={coachCountDescriptionId} refreshRevision={coachCountRevision} />}
+                  {descriptionId && <PendingReviewBadge key={accountId + ':' + accountEmail} queue={item.page} descriptionId={descriptionId}
+                    visibleRefresh={isCoaches ? coachRefresh : reviewRefresh} refreshRevision={isCoaches ? coachCountRevision : reviewRevision} />}
                 </button>;
               })}</div>
             </section>
@@ -1590,6 +1632,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   return <div className="ap-root">
     <a className="ap-skip" href="#admin-preview-content">Skip to content</a>
     <Sidebar activeWorkspace={activeWorkspace} setActiveWorkspace={setActiveWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} workspaces={workspaces} currentAdminUrl={currentAdminUrl}
+      canCountPlatformReviews={!localFixture && Boolean(userId) && permissions?.role === 'super_admin' && scope?.id === 'all'} reviewRevision={playerRefresh}
       canCountCoachApplications={!localFixture && canOpen('coaches') && canReadCoaches(session, permissions, scope?.id)} coachCountRevision={coachCountRevision} />
     <div className="ap-app">{reviewNotice}<Topbar onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
       onRefreshPermissions?.();
