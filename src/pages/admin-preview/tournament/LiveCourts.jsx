@@ -1,8 +1,12 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
+import { ArrowRight, Maximize2, Minimize2 } from 'lucide-react';
+import { localDay, localTime } from './utils/tournament/scheduling';
+import { RESOLVED } from './utils/tournament/workflow';
+import { courtBoard } from './courtBoard';
 import { matchScoreText } from '../../../utils/matchResult.js';
 
 // An illustration only. Saved matches have no ball or player coordinates.
-function CourtIllustration() {
+function CourtIllustration({ occupied }) {
     const id = useId();
     const paint = name => 'url(#' + id + name + ')';
     return <svg className="tm-court-graphic" viewBox="0 0 680 270" aria-hidden="true">
@@ -30,6 +34,14 @@ function CourtIllustration() {
         </g>
         <text x="340" y="51" textAnchor="middle" fontWeight="800" fontSize="20" fontStyle="italic" fill="var(--tm-accent)">4M</text>
         <path d="M146 66H534L611 236H69ZM195 66L138 236M485 66L542 236M164 136H516" stroke="#f9fdff" fill="none" strokeWidth="1.7" />
+        {occupied && <g>
+            <path d="M225 102 Q322 83 422 102 L465 181" fill="none" stroke="#fff" opacity=".88" strokeWidth="2" strokeDasharray="5 7"/>
+            {[[225,102],[162,182],[422,102],[465,181]].map(([x,y],i) => <g key={i} transform={'translate(' + x + ' ' + y + ')'}>
+                <ellipse cy="6" rx="15" ry="7" fill="#093d6a" opacity=".25"/>
+                <ellipse rx="10" ry="7" stroke="#fff" strokeWidth="1.8" fill={i < 2 ? 'var(--tm-accent)' : 'var(--tm-positive)'}/>
+            </g>)}
+            <circle cx="365" cy="94" r="5" fill="white" />
+        </g>}
         <use href={'#' + id + 'side'} /><use href={'#' + id + 'side'} transform="translate(680 0)scale(-1 1)" />
         <path d="M340 65L345 233V209L340 47Z" fill="#194971" />
         <path d="M340 66V47Q352 115 345 210V236" fill="none" stroke="#fff" strokeWidth="2.4" />
@@ -50,19 +62,32 @@ function savedSets(match, sets) {
     return sets.filter(set => set.match_id === match.id).sort((a, b) => a.set_number - b.set_number);
 }
 
-export function LiveCourtScore({ match, teams, sets, children }) {
+function Team({ entry, name, onPlayer }) {
+    const sides = ['one', 'two'].filter(side => entry?.['player_' + side + '_name']);
+    if (!onPlayer || !sides.length || !sides.some(side => entry['player_' + side + '_id'])) return name;
+    return sides.map((side, i) => {
+        const id = entry['player_' + side + '_id'];
+        const label = entry['player_' + side + '_name'];
+        return <React.Fragment key={side}>{i > 0 && ' / '}
+            {id ? <button type="button" aria-haspopup="dialog" onClick={() => onPlayer(id)}>{label}</button> : label}
+        </React.Fragment>;
+    });
+}
+
+export function LiveCourtScore({ match, teams, sets, entries, onPlayer, children }) {
     const names = pairNames(match, teams);
     const rows = savedSets(match, sets);
     const summary = !match.americano_fixture_key && matchScoreText(match, names ? [] : sets);
     return <>
-        <CourtIllustration />
+        <CourtIllustration occupied={match.status === 'in_progress'} />
         {names ? <div className="tm-court-scores" style={{
             gridTemplateColumns: rows.length ? `minmax(0, 1fr) repeat(${rows.length}, minmax(34px, 9%))` : undefined,
         }}>
             <small>{children}</small>
             {rows.map(set => <small key={set.set_number}>Set {set.set_number}</small>)}
             {['one', 'two'].map((side, i) => <React.Fragment key={side}>
-                <strong>{names[i]}</strong>
+                <strong><Team entry={entries.find(entry => entry.id === match['entry_' + side + '_id'])}
+                    name={names[i]} onPlayer={onPlayer}/></strong>
                 {rows.map(set => <b key={set.set_number}>
                     <span className="tm-sr-only">Set {set.set_number}, </span>
                     {set['entry_' + side + '_games']}<sup>{set['entry_' + side + '_tiebreak']}</sup>
@@ -73,29 +98,92 @@ export function LiveCourtScore({ match, teams, sets, children }) {
     </>;
 }
 
-export default function LiveCourts({ matches, teams, sets, renderMatch }) {
-    const [pickedId, pick] = useState(null);
+function CourtRow({ court, teams, sets, divisions, panel, selected, onSelect }) {
+    const { name, match } = court;
+    const number = /^Court (\d+)$/i.exec(name)?.[1];
+    const names = match && pairNames(match, teams);
+    const rows = match ? savedSets(match, sets) : [];
+    const live = match?.status === 'in_progress';
+    const done = match && RESOLVED.includes(match.status);
+    const label = !match ? 'Idle' : live ? 'Live' : done ? 'Finished' : 'Next';
+    return <button type="button" aria-pressed={selected} aria-controls={panel} onClick={onSelect}>
+        {number && <strong><span className="tm-sr-only">Court </span>{number.padStart(2, '0')}</strong>}
+        <span className="tm-court-info">
+            {!number && <b>{name}</b>}
+            <span className="tm-court-meta">
+                <span className={live ? 'is-live' : ''}>{label}</span>
+                <span>{divisions.find(d => d.id === match?.division_id)?.name}</span>
+            </span>
+            {!match ? <span className="muted">No listed match</span>
+                : !live && !done ? <span>{match.scheduled_start ? localTime(match.scheduled_start) + ' · ' : ''}{match.round_label || match.label}</span>
+                    : names ? names.map((team, i) => <span key={i} className="tm-court-pair">
+                        <span>{team}</span>
+                        <b>{rows.length ? rows.map(set => set[i === 0 ? 'entry_one_games' : 'entry_two_games']).join('  ')
+                            : match.result_summary?.[i]}</b>
+                    </span>) : <span>{match.label}</span>}
+        </span>
+    </button>;
+}
+
+function useCourtTime() {
+    const [now, setNow] = useState(() => new Date());
+    useEffect(() => {
+        const timer = setInterval(() => setNow(new Date()), 10000);
+        return () => clearInterval(timer);
+    }, []);
+    return now;
+}
+
+export default function LiveCourts({ matches, teams, data, renderMatch, selection, select, expanded, toggle, onSchedule, children }) {
     const panel = useId();
-    const active = matches.find(match => match.id === pickedId) || matches[0];
-    if (!active) return <section className="tm-panel"><h3>Now playing · 0</h3><p className="muted">No matches are marked live.</p></section>;
-    return <section className="tm-court-board">
-        <div className="tm-court-list">
-            <h3>Now playing <span className="tm-status done">{matches.length} live</span></h3>
-            <div role="group" aria-label="Live courts">
-                {matches.map(match => {
-                    const names = pairNames(match, teams);
-                    const rows = savedSets(match, sets);
-                    return <button key={match.id} type="button" aria-pressed={match === active}
-                        aria-controls={panel} onClick={() => pick(match.id)}>
-                        <strong>{match.court_name || 'Court TBC'}</strong>
-                        {names ? names.map((name, i) => <span key={i}>
-                            <span>{name}</span>
-                            <b>{rows.map(set => set[i === 0 ? 'entry_one_games' : 'entry_two_games']).join('  ')}</b>
-                        </span>) : <span>{match.label}</span>}
-                    </button>;
-                })}
+    const now = useCourtTime();
+    const { courts, active, total, completed, liveCount } = courtBoard(matches, data.playDays || [], selection, localDay(now.toISOString()));
+    const event = data.event;
+    const days = [...new Set((data.playDays || []).filter(day => day.is_active).map(day => day.play_date))].sort();
+    const today = localDay(now.toISOString());
+    const day = days.find(date => date >= today) || days.at(-1) || event.start_date;
+    const date = day && new Date(day.slice(0, 10) + 'T12:00:00+02:00');
+    const start = date && Number.isFinite(date.getTime()) &&
+        date.toLocaleDateString('en-GB', { timeZone: 'Africa/Johannesburg', day: 'numeric', month: 'short', year: 'numeric' });
+    const pairs = new Set(matches.filter(m => !m.americano_fixture_key && m.status !== 'cancelled')
+        .flatMap(m => [m.entry_one_id, m.entry_two_id]).filter(Boolean));
+    const detail = [expanded ? event.venue : event.event_name, start, days.length > 1 && 'Day ' + (days.indexOf(day) + 1) + ' of ' + days.length,
+        pairs.size > 0 && pairs.size + (pairs.size === 1 ? ' pair' : ' pairs')];
+    return <>
+        <header className="tm-control-heading">
+            <div>
+                <h2>{expanded ? event.event_name : 'Court control'}</h2>
+                <p>{detail.filter(Boolean).join(' · ')}</p>
             </div>
-        </div>
-        <div id={panel} className="tm-court-detail">{renderMatch(active)}</div>
-    </section>;
+            <div className="tm-court-progress">
+                <span>Matches finished <b>{completed} <span>/ {total}</span></b></span>
+                <div aria-hidden="true"><i style={{ width: (total ? completed / total * 100 : 0) + '%' }}/></div>
+            </div>
+            <div className="tm-actions">
+                <time dateTime={now.toISOString()}>{localTime(now.toISOString())} <small>SAST</small></time>
+                <button type="button" className="tm-button" onClick={toggle} data-court-screen="">
+                    {expanded ? <><Minimize2 size={16}/>Exit full screen</> : <><Maximize2 size={16}/>Full screen</>}
+                </button>
+                {onSchedule && <button type="button" className="tm-button primary" onClick={onSchedule}>Schedule <ArrowRight size={16}/></button>}
+            </div>
+        </header>
+        {active ? <section className="tm-court-board">
+            <div className="tm-court-list">
+                <h3>Courts <span className={liveCount ? 'is-live' : 'muted'}>{liveCount} live</span></h3>
+                <div role="group" aria-label="Live courts">
+                    {courts.map(court => <CourtRow key={court.key} court={court} teams={teams}
+                        sets={data.sets} divisions={data.divisions} panel={panel}
+                        selected={court === active} onSelect={() => select(court.key)}/>)}
+                </div>
+            </div>
+            <div id={panel} className="tm-court-detail">{active.match ? renderMatch(active.match, { now })
+                : <article className="tm-live-card">
+                    <div className="tm-between"><strong>{active.name}</strong><span className="tm-status">Idle</span></div>
+                    <CourtIllustration />
+                    <p className="muted">No match listed for this court in the current view.</p>
+                </article>}
+            </div>
+        </section> : <section className="tm-panel"><h3>Now playing · 0</h3><p className="muted">No matches are marked live.</p></section>}
+        {children(active?.match)}
+    </>;
 }

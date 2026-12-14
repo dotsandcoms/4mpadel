@@ -122,7 +122,7 @@
     .tm-result-pair > div { gap: 3px; }
 }
 
-/* Court control. Only the selected live match owns the score entry controls. */
+/* Court list and selected match */
 .tm-results .tm-court-board {
     display: grid;
     grid-template-columns: minmax(235px, 31%) minmax(0, 1fr);
@@ -132,14 +132,12 @@
     background: var(--tm-panel);
     overflow: hidden;
 }
-.tm-results .tm-court-list { background: #f9fbfe; border-right: 1px solid var(--tm-border); min-width: 0; }
+.tm-results .tm-court-list { position: relative; background: #f9fbfe; border-right: 1px solid var(--tm-border); min-width: 0; }
 .tm-court-list h3 { display: flex; align-items: center; justify-content: space-between; padding: 16px; }
 .tm-court-list > div { max-height: 430px; overflow: auto; }
 .tm-results .tm-court-list button {
     display: grid;
     width: 100%;
-    gap: 4px;
-    padding: 16px;
     background: transparent;
     color: var(--tm-ink);
     border: 0;
@@ -148,9 +146,8 @@
     font-size: 12px;
     font-weight: 650;
 }
-.tm-court-list button > strong { color: var(--tm-muted); font-size: 18px; letter-spacing: -.04em; }
-.tm-court-list button > span { display: flex; justify-content: space-between; gap: 10px; }
-.tm-court-list button b { white-space: pre; font-size: 14px; }
+.tm-court-list button > strong { color: var(--tm-muted); letter-spacing: -.04em; }
+.tm-court-list button b { font-size: 14px; }
 .tm-results .tm-court-list button:hover { background: #eaf3fe; }
 .tm-results .tm-court-list [aria-pressed="true"] { background: var(--tm-ice); box-shadow: inset 4px 0 var(--tm-accent); }
 .tm-court-list [aria-pressed="true"] strong { color: var(--tm-accent); }
@@ -167,8 +164,6 @@
 .tm-court-detail .tm-live-card > .tm-between:first-child > strong {
     font-size: 21px;
     letter-spacing: -.04em;
-    border-left: 4px solid var(--division-color);
-    padding-left: 10px;
 }
 .tm-court-detail .tm-live-card > .tm-between:last-child { border-top: 1px solid var(--tm-border); padding-top: 12px; gap: 8px; }
 .tm-court-graphic {
@@ -192,10 +187,110 @@
     .tm-court-list > div { display: flex; scroll-snap-type: x proximity; }
     .tm-results .tm-court-list button { flex: 1 0 min(240px, 86%); scroll-snap-align: start; padding: 10px 12px; }
     .tm-results .tm-court-list button + button { border-left: 1px solid var(--tm-border); }
-    .tm-court-list button > strong { font-size: 15px; }
+
     .tm-results .tm-court-detail .tm-live-card { padding: 12px; }
     .tm-court-graphic { max-height: 136px; }
     .tm-court-scores { gap: 4px; }
     .tm-court-scores > strong { font-size: 15px; padding-left: 6px; }
     .tm-court-scores > b { font-size: 17px; }
+}
+
+/* Court control stays in the Results workspace, with native dialogs above the board. */
+html:has(.tm-control-screen[open]), body:has(.tm-control-screen[open]) { overflow: hidden; }
+.ap-tournament dialog.tm-control-screen[open] {
+    width: 100%; max-width: none; height: 100dvh; max-height: none;
+    margin: 0; padding: clamp(12px, 2.5vw, 42px); border: 0;
+    color: var(--tm-ink); background: var(--tm-bg); font: inherit;
+    align-content: start; grid-auto-rows: max-content; overflow: auto; overscroll-behavior: contain;
+}
+.tm-results .tm-control-heading {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px 24px;
+    padding-block: 4px;
+}
+.tm-results .tm-control-heading > div:first-child { margin-right: auto; flex: 1 1 220px; }
+.tm-results .tm-control-heading h2 { font-size: clamp(21px, 2.5cqi, 32px); letter-spacing: -.045em; line-height: 1.15; }
+.tm-results .tm-control-heading p { margin-top: 5px; color: var(--tm-muted); font-size: 13px; font-weight: 550; }
+.tm-control-heading time { font-size: 17px; font-weight: 800; margin-right: 8px; letter-spacing: -.025em; }
+.tm-control-heading time small { font-size: 10px; letter-spacing: .055em; }
+.tm-court-progress { flex: 0 1 200px; min-width: 162px; }
+.tm-court-progress > span {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    font-size: 10px; text-transform: uppercase; font-weight: 750; letter-spacing: .06em; color: var(--tm-muted);
+}
+.tm-court-progress b { font-size: 16px; color: var(--tm-ink); letter-spacing: -.03em; }
+.tm-court-progress b span { color: var(--tm-muted); font-size: 12px; }
+.tm-court-progress > div {
+    margin: 5px 2px 0; height: 6px; background: var(--tm-border); transform: skewX(-16deg);
+    mask: repeating-linear-gradient(to right, black 0 6px, transparent 6px 8px);
+}
+.tm-court-progress i { display: block; height: 100%; background: var(--tm-accent); }
+.tm-results .tm-court-list button {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    min-height: 88px;
+    padding: 16px clamp(12px, 1.6cqi, 24px);
+    gap: 14px;
+}
+.tm-results .tm-court-list button > strong { font-size: clamp(23px, 2.6cqi, 36px); font-weight: 750; line-height: 1; }
+.tm-results .tm-court-list h3 { background: var(--tm-panel); padding-inline: clamp(12px, 1.6cqi, 24px); font-size: 16px; }
+.tm-court-list h3 span, .tm-court-meta {
+    font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .065em; color: var(--tm-muted);
+}
+.tm-court-list .is-live { display: inline-flex; align-items: center; gap: 6px; color: var(--tm-positive); }
+.tm-court-list .is-live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px #00897915; }
+.tm-court-list .tm-court-info { display: grid; gap: 4px; min-width: 0; }
+.tm-court-list .tm-court-info:only-child { grid-column: 1 / -1; }
+.tm-court-info .tm-court-meta, .tm-court-info .tm-court-pair { display: flex; justify-content: space-between; gap: 10px; }
+.tm-court-info .tm-court-meta > :last-child { text-align: right; }
+.tm-court-info .tm-court-pair > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tm-court-info .tm-court-pair b { white-space: pre; }
+.tm-court-detail { min-width: 0; }
+.tm-court-detail .tm-live-card { grid-template-columns: minmax(0, 1fr); }
+.tm-court-scores > strong { min-width: 0; line-height: 1.2; }
+.tm-results .tm-court-scores button {
+    border: 0; padding: 2px 0; color: inherit; font: inherit; background: transparent;
+    letter-spacing: inherit; text-align: left; overflow-wrap: anywhere;
+}
+.tm-results .tm-court-scores button:hover { color: var(--tm-accent); text-decoration: underline; text-underline-offset: 4px; }
+.tm-control-screen .tm-court-graphic { width: min(100%, 720px); max-height: min(34dvh, 280px); }
+.tm-control-screen .tm-court-list > div { max-height: max(42dvh, 430px); }
+@container results (max-width: 880px) {
+    .tm-results .tm-control-heading { gap: 12px; }
+    .tm-results .tm-control-heading .tm-actions { width: 100%; }
+    .tm-control-heading time { margin-right: auto; }
+}
+@container results (max-width: 550px) {
+    .tm-results .tm-control-heading > div:first-child { flex-basis: 100%; }
+    .tm-results .tm-control-heading .tm-actions { gap: 6px; }
+    .tm-control-heading time { font-size: 15px; }
+    .tm-control-heading .tm-button { padding: 8px; gap: 5px; min-height: 42px; font-size: 12px; }
+    .tm-court-progress { flex-grow: 1; }
+    .tm-court-detail .tm-actions { gap: 6px; }
+    .tm-court-detail .tm-button { min-height: 42px; white-space: normal; }
+    .tm-court-scores > strong { font-size: 15px; }
+}
+
+.tm-results .tm-control-heading button { white-space: nowrap; }
+.tm-results .tm-control-queue .tm-live-card > strong:empty { display: none; }
+.tm-results .tm-control-queue .tm-live-card .tm-status { text-transform: capitalize; }
+@container results (min-width: 900px) {
+    .tm-results .tm-control-queue .tm-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .tm-results .tm-control-queue .tm-live-card {
+        grid-template-columns: minmax(130px, .45fr) minmax(220px, 1fr) minmax(284px, auto);
+        align-items: center;
+        grid-template-rows: auto;
+        padding: 12px 18px;
+        gap: 16px;
+    }
+    .tm-control-queue .tm-live-card > .tm-between:first-child { display: grid; justify-items: start; gap: 4px; }
+    .tm-control-queue .tm-live-card > .tm-between:last-child {
+        grid-column: 3; grid-row: 1; justify-content: flex-end; gap: 10px;
+    }
+}
+@container results (max-width: 355px) {
+    .tm-control-heading .tm-actions time { flex-basis: 100%; }
+    .tm-control-heading .tm-actions button { flex-grow: 1; }
 }

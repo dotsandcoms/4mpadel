@@ -10,7 +10,7 @@ import ClubGoogleSyncWorkspace from './ClubGoogleSyncWorkspace.jsx';
 import { clubClaimLabels, loadClubClaimStatuses } from './clubClaimStatuses.js';
 import { clubsExcel } from './clubsExport.js';
 import { supabase } from '../../supabaseClient';
-import { canEditClubProfile, canReadClubDirectory, loadClubDirectory, clubStatusLabel, filterClubDirectory, clubDirectoryScope, clubDirectorySummary, verifyClubDirectoryManagement } from './clubsData.js';
+import { canEditClubProfile, canReadClubDirectory, loadClubDirectory, clubStatusLabel, clubStatusTone, filterClubDirectory, clubDirectoryScope, clubDirectorySummary, verifyClubDirectoryManagement } from './clubsData.js';
 import RecordLoading from './RecordLoading.jsx';
 import './FinanceOverview.css';
 import './ClubsWorkspace.css';
@@ -20,7 +20,6 @@ function ClubLogo({ club }) {
   const [failed, setFailed] = useState(false);
   return club.logo_url && !failed ? <img src={club.logo_url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)}/> : <span className="fo-avatar" aria-hidden="true">{(club.name || 'C').slice(0, 1).toUpperCase()}</span>;
 }
-const statusTone = status => ['published', '4m_approved', '4m_premium'].includes(status) ? 'positive' : ['in_review', 'pending'].includes(status) ? 'warning' : status === 'rejected' ? 'danger' : 'neutral';
 const flagLabel = (value, yes, no) => value === true ? yes : value === false ? no : 'Not recorded';
 
 export default function ClubsWorkspace({ session, permissions, scopeId, client = supabase, refreshRevision = 0 }) {
@@ -109,7 +108,7 @@ export default function ClubsWorkspace({ session, permissions, scopeId, client =
   return <section className="fo-root clubs-root">
     <header className="fo-heading"><div><p className="ap-kicker">Network / Clubs</p><h1>Club directory</h1><p>Find clubs and review their recorded status.</p></div><div className="fo-report-actions">{platform && <button className="ap-primary" disabled={loading} onClick={() => setCreating(context)}>Create club</button>}<button className="ap-secondary" disabled={loading || exporting || !rows.length} onClick={exportRows}>{exporting ? 'Preparing Excel…' : 'Export Excel'}</button><button className="ap-secondary" disabled={loading} onClick={() => setReload(n => n + 1)}>Refresh clubs</button></div></header>
     {exportStatus && <p className="fo-note" role="status">{exportStatus}</p>}
-    {platform && <nav className="fo-report-actions" aria-label="Club views"><button className={view === 'clubs' ? 'ap-primary' : 'ap-secondary'} aria-pressed={view === 'clubs'} onClick={() => setView('clubs')}>Clubs</button><button className={platform && view === 'groups' ? 'ap-primary' : 'ap-secondary'} aria-pressed={view === 'groups'} onClick={() => setView('groups')}>Club groups</button><button className={view === 'claims' ? 'ap-primary' : 'ap-secondary'} aria-pressed={view === 'claims'} onClick={() => setView('claims')}>Pending claims</button><button className={view === 'google-sync' ? 'ap-primary' : 'ap-secondary'} aria-pressed={view === 'google-sync'} onClick={() => setView('google-sync')}>Google Sync</button></nav>}
+    {platform && <nav className="fo-view-tabs" aria-label="Club views"><button aria-pressed={view === 'clubs'} onClick={() => setView('clubs')}>Clubs</button><button aria-pressed={view === 'groups'} onClick={() => setView('groups')}>Club groups</button><button aria-pressed={view === 'claims'} onClick={() => setView('claims')}>Pending claims</button><button aria-pressed={view === 'google-sync'} onClick={() => setView('google-sync')}>Google Sync</button></nav>}
     {!platform && <p className="fo-note">Clubs available to this account.</p>}
     {loading ? <section className="ap-section"><RecordLoading label="Loading club records…" count={state.context === context ? state.count : undefined} detail="Reading accessible clubs and their directory details. The directory will appear when loading is complete."/></section> : state.error ? <section className="ap-section clubs-notice" role="alert"><h2>Clubs could not be loaded</h2><p>{state.error}</p><button className="ap-secondary" onClick={() => setReload(n => n + 1)}>Try again</button></section> : <>
       {platform && view === 'groups' ? <ClubGroupsView key={context} client={client} session={session} scopeId={scopeId} onOpenClub={openRelatedClub}/>
@@ -137,7 +136,7 @@ export default function ClubsWorkspace({ session, permissions, scopeId, client =
             {canEditClubProfile(permissions, scopeId, club.id) && <button type="button" className="ap-text-button"
               aria-label={`Edit city for ${club.name || 'club'}`} onClick={() => setCityEdit({ club, context })}>Edit city</button>}
           </td>
-          <td><span className={`ap-status ap-status--${statusTone(club.status)}`}>{clubStatusLabel(club.status)}</span>
+          <td><span className={`ap-status ap-status--${clubStatusTone(club.status)}`}>{clubStatusLabel(club.status)}</span>
             {claimStatuses?.has(club.id) && <small>Claim · {clubClaimLabels[claimStatuses.get(club.id)]}</small>}</td>
           <td>{flagLabel(club.verified, 'Verified', 'Not verified')}</td><td>{flagLabel(club.sapa_registered, 'Registered', 'Not registered')}</td>
         </tr>)}</tbody></table></div> : <div className="clubs-empty"><h2>{all.length ? 'No matching clubs' : 'No clubs available'}</h2><p>{all.length ? 'Try a different search or reset the filters.' : 'No club records were returned for your account.'}</p></div>}

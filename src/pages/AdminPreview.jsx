@@ -513,9 +513,9 @@ function Sidebar({ activeWorkspace, workspaces, setActiveWorkspace, page, go, op
     <>
       <AnimatePresence>{open && <Motion.button className="ap-sidebar-scrim" aria-label="Close navigation" onClick={() => setOpen(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />}</AnimatePresence>
       <aside id="ap-navigation" className={`ap-sidebar ${open ? 'is-open' : ''}`} aria-label="Admin workspaces">
-        <div className="ap-brand">
-          <svg viewBox="0 0 83 34" role="img" aria-label="4M" fill="currentColor"><path d="M17 1h12L13 18h9l4-10h10l-4 10h4l-3 8h-4l-3 7H16l3-7H0l3-8zM44 1h11l3 15L71 1h12L71 33H60l6-16-11 12h-5l-2-12-6 16H32z" /></svg>
-          <span>Padel Admin</span>
+        <div className="ap-brand" role="img" aria-label="4M Padel Admin">
+          <strong>4M</strong>
+          <span>Padel<small>Admin</small></span>
         </div>
         <nav className="ap-sidebar-nav">
           <p className="ap-nav-label">Workspaces</p>
@@ -1618,9 +1618,10 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   }
   else if (page === 'email') content = <EmailBroadcastWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
   else if (page === 'push') content = <PushBroadcastWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} />;
-  else if (page === 'licenses') content = <LicensesWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
+  else if (page === 'licenses') content = <LicensesWorkspace canOpenPlayers={canOpen('players')} key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
   else if (page === 'tournaments' && (!session || scope.id !== 'all' || !(permissions?.role === 'super_admin' || permissions?.tournamentAssignments?.length))) content = <section className="ap-section"><ShieldCheck size={28}/><h2>Tournament Manager access is required</h2><p>Use your account workspace with an assigned tournament capability. Sidebar permissions alone do not grant tournament access.</p></section>;
-  else if (page === 'tournaments') content = <TournamentAdminWorkspace key={`${session.user.id}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh}
+  else if (page === 'tournaments') content = <TournamentAdminWorkspace
+      playerAccess={canOpen('players') && !localFixture ? { permissions, canManageLicences: canOpen('licenses') } : undefined} key={`${session.user.id}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh}
     verifiedEventList={tournamentAssignmentReceipt} canBuildEvents={!localFixture && permissions?.role === 'super_admin'}
     onOpenEventMessages={onOpenEventMessages} />;
   else if (page === 'events' && data.loading) content = <section className="ap-section"><RecordLoading label="Loading Event Manager records…" detail="Reading events in your current workspace."/></section>;
@@ -1632,7 +1633,8 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'event' && focusEventId && data.loading) content = <section className="ap-section ap-live-loading"><LoaderCircle className="ap-spin" /><h2>Loading the live event</h2><p>Reading the event, registrations, payments, divisions and activity available to your admin account.</p></section>;
   else if (page === 'event' && focusEventId && data.error) content = <section className="ap-section ap-live-loading"><AlertCircle size={24} /><h2>The live event could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'event' && queryParams.get('action') === 'host-draw') content = canPrepareHostDraw
-    ? <TournamentAdminWorkspace client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} returnHref={hostDrawReturn}
+    ? <TournamentAdminWorkspace
+      playerAccess={canOpen('players') && !localFixture ? { permissions, canManageLicences: canOpen('licenses') } : undefined} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} returnHref={hostDrawReturn}
       hostEvent={{ id: activeEvent.id, organisationId: activeEvent.organisation_id, registrationClosesAt: activeEvent.registration_closes_at }}
       onOpenEventMessages={onOpenEventMessages} />
     : <WorkspaceRecovery title="Host tournament access is required">

@@ -1,5 +1,5 @@
 import SearchableDropdown from '../../../components/SearchableDropdown';
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown, Play, Plus, SlidersHorizontal, Trophy } from 'lucide-react';
 import { tournamentFixtures, localDay, localTime } from './utils/tournament/scheduling';
 import { canReviewTournamentFinish, PUBLISHED, RESOLVED, tournamentWorkflow } from './utils/tournament/workflow';
@@ -76,12 +76,23 @@ function MatchOutcome({ match, teams, sets, division, draw }) {
     </>;
 }
 
-export default function Results({ data, client, act, busy, saving, error, rankingAccess, selectedDivision, go, host = false }) {
+export default function Results({ data, client, act, busy, saving, error, rankingAccess, selectedDivision, go, onSchedule, onPlayer, host = false }) {
     const includesDivision = id => selectedDivision == null || String(id) === String(selectedDivision);
     const workflow = tournamentWorkflow(data);
     const hostCompleted = host && workflow.rows.length > 0 && workflow.rows.every(({ main }) => main?.status === 'completed');
     const [mode, setMode] = useState(() => ['Finalise divisions', 'Review finish', 'Results', 'Complete'].includes(workflow.phase) || hostCompleted
         ? 'results' : 'live');
+    const [court, selectCourt] = useState(null);
+    const [expanded, expand] = useState(false);
+    const frame = useRef(null);
+    const restoreFocus = useRef(false);
+    useLayoutEffect(() => {
+        const node = frame.current;
+        if (expanded) node.showModal();
+        if (expanded || restoreFocus.current) node.querySelector('[data-court-screen]')?.focus();
+        restoreFocus.current = expanded;
+        if (expanded) return () => node.close();
+    }, [expanded]);
     const [selected, setSelected] = useState(null);
     const [matchControls, setMatchControls] = useState(null);
     const [ranking, setRanking] = useState(null);
@@ -119,6 +130,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     const changeMode = next => {
         if (next === mode) return;
         setRotationSelection(null);
+        expand(false);
         setMode(next);
     };
     const changeDivision = division => {
@@ -154,8 +166,12 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     const playable = fixtures.filter(hasPlayers)
         .sort((a, b) => String(a.scheduled_start || 'z').localeCompare(String(b.scheduled_start || 'z')));
     const upcoming = playable.filter(f => ['pending', 'scheduled'].includes(f.status)).slice(0, 12);
-    const row = f => {
+    const row = (f, { now } = {}) => {
+        const spotlight = Boolean(now);
+        const started = spotlight && f.actual_start && Number.isFinite(Date.parse(f.actual_start));
+        const elapsed = started && f.status === 'in_progress' ? Math.floor((now.getTime() - Date.parse(f.actual_start)) / 60000) : -1;
         const draw = drawById.get(f.draw_id);
+        const setsToWin = Number(draw?.scoring_rules?.sets_to_win);
         const correct = RESOLVED.includes(f.status);
         const recorded = hasNativeMatchResult(f);
         const lockedGroup = f.stage === 'group' && recorded && groupQualificationStarted.has(f.draw_id);
@@ -182,11 +198,15 @@ export default function Results({ data, client, act, busy, saving, error, rankin
             {hasResultTeams ? <MatchOutcome match={f} teams={teams} sets={data.sets}
                 division={data.divisions.find(d => d.id === f.division_id)?.name} draw={draw} /> : <>
                 <div className="tm-between"><strong>{f.court_name || 'Court TBC'}</strong><div className="tm-actions">
+                    {elapsed >= 0 && <small>{elapsed} min played</small>}
                     {host && f.is_featured === true && <span className="tm-status">Featured</span>}
                     <span className={'tm-status ' + (f.status === 'in_progress' ? 'done' : '')}>{f.status === 'in_progress' ? 'Live' : f.status.replaceAll('_', ' ')}</span>
                 </div></div>
-                {mode === 'live' && f.status === 'in_progress'
-                    ? <LiveCourtScore match={f} teams={teams} sets={data.sets}>{caption}</LiveCourtScore>
+                {spotlight
+                    ? <>
+                        <LiveCourtScore match={f} teams={teams} sets={data.sets} entries={data.entries} onPlayer={onPlayer}>{caption}</LiveCourtScore>
+                        {f.americano_fixture_key && correct && <strong>{draw?.scoring_rules?.americano?.fixtures.find(m => m.id === f.americano_fixture_key)?.score?.join('–')}</strong>}
+                    </>
                     : <>
                         <div><small>{caption}</small><h3 style={{ marginTop: 6 }}>{f.label}</h3></div>
                         {(host || reviewedFixedPair || f.status === 'in_progress') && !f.americano_fixture_key
@@ -195,9 +215,12 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                     </>}
             </>}
             {lockedGroup && <small>Group result locked after elimination qualification.</small>}
-            <div className="tm-between"><small>{hasResultTeams && f.court_name}{hasResultTeams && f.court_name && f.scheduled_start && ' · '}{f.scheduled_start
-                ? (mode === 'find' || (hasResultTeams && data.event.start_date !== data.event.end_date) ? localDay(f.scheduled_start) + ' · ' : '') + localTime(f.scheduled_start) + ' SAST'
-                : !hasResultTeams && 'Time TBC'}</small><div className="tm-actions">
+            <div className="tm-between"><small>{hasResultTeams && f.court_name}{hasResultTeams && f.court_name && f.scheduled_start && ' · '}
+                {started ? 'Started ' + localTime(f.actual_start) + ' SAST' : f.scheduled_start
+                ? (mode === 'find' || ((spotlight || hasResultTeams) && data.event.start_date !== data.event.end_date) ? localDay(f.scheduled_start) + ' · ' : '') + localTime(f.scheduled_start) + ' SAST'
+                : !hasResultTeams && 'Time TBC'}
+                {spotlight && !f.americano_fixture_key && Number.isInteger(setsToWin) && setsToWin > 1 && ' · Best of ' + (setsToWin * 2 - 1) + ' sets'}
+            </small><div className="tm-actions">
                 {canStart && <button className="tm-button quiet" disabled={busy} onClick={() => act(() => host
                     ? client.startHostMatch(data, draw, f) : client.result(data, f, { kind: 'live' }), 'Match started')}><Play size={12} />Start</button>}
                 {canRecordLiveScore && <button type="button" className="tm-button primary" disabled={busy}
@@ -244,9 +267,13 @@ export default function Results({ data, client, act, busy, saving, error, rankin
             </div>
         </div>;
     });
-    return <div className="tm-stack tm-results">
+    const Frame = expanded ? 'dialog' : 'div';
+    return <Frame ref={frame} className={'tm-stack tm-results' + (expanded ? ' tm-control-screen' : '')}
+        aria-label={expanded ? 'Court control' : undefined}
+        onCancel={event => { if (event.target === frame.current) { event.preventDefault(); expand(false); } }}>
+        {expanded && error && <div className="tm-notice" role="alert">{error}</div>}
         <div className="tm-result-tools">
-            <h2 ref={resultsHeading} tabIndex={-1} className={finished && canFinish ? 'tm-sr-only' : ''}>Tournament live &amp; results</h2>
+            <h2 ref={resultsHeading} tabIndex={-1} className={mode === 'live' || (finished && canFinish) ? 'tm-sr-only' : ''}>Tournament live &amp; results</h2>
             <div className="tm-result-switch" role="group" aria-label="Results view">
                 <button type="button" aria-pressed={mode === 'live'} onClick={() => changeMode('live')}>Live courts</button>
                 <button type="button" aria-pressed={mode === 'results'} onClick={() => changeMode('results')}>Results &amp; standings</button>
@@ -297,18 +324,21 @@ export default function Results({ data, client, act, busy, saving, error, rankin
         </section>}
         {canFindMatch && mode === 'find' && <MatchFinder key={selectedDivision || 'all'} matches={playable}
             draws={divisionDraws} divisions={data.divisions} entries={data.entries} renderMatch={row} />}
-        {mode === 'live' && <>
-            <LiveCourts matches={fixtures.filter(f => f.status === 'in_progress')} teams={teams} sets={data.sets} renderMatch={row} />
-            <section className="tm-result-matches">
-                <h3>Next up</h3>
-                <div className="tm-grid">{upcoming.map(row)}</div>
-                {!upcoming.length && <p className="muted">No matches are ready to start.</p>}
-            </section>
-        </>}
+        {mode === 'live' && <LiveCourts matches={fixtures} teams={teams} data={data} renderMatch={row}
+            selection={court} select={selectCourt} expanded={expanded} toggle={() => expand(value => !value)} onSchedule={onSchedule}>
+            {current => {
+                const next = upcoming.filter(f => f !== current);
+                return <section className="tm-result-matches tm-control-queue">
+                    <h3>Next up</h3>
+                    <div className="tm-grid">{next.map(f => row(f))}</div>
+                    {!next.length && <p className="muted">{upcoming.length ? 'No other matches are ready to start.' : 'No matches are ready to start.'}</p>}
+                </section>;
+            }}
+        </LiveCourts>}
         {mode === 'results' && <>
             {completedMatches.length > 0 && <section className="tm-result-matches">
                 <h3>Match results <span className="muted">({completedMatches.length})</span></h3>
-                <div className="tm-grid">{completedMatches.map(row)}</div>
+                <div className="tm-grid">{completedMatches.map(f => row(f))}</div>
             </section>}
             {divisionDraws.map(draw => {
                 if (draw.id === rotationDrawId) return null;
@@ -372,7 +402,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 }} />
             : <ResultDialog error={error} data={data} match={selected.match} busy={busy} saving={saving} onClose={() => setSelected(null)}
                 onSubmit={async result => { if (await act(() => client.result(data, selected.match, result), 'Result saved')) setSelected(null); }} />)}
-    </div>;
+    </Frame>;
 }
 
 const finishStateMessage = {

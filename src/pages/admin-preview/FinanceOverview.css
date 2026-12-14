@@ -1,4 +1,4 @@
-.fo-root { display:grid; gap:24px; }
+.fo-root { display:grid; grid-template-columns:minmax(0,1fr); gap:24px; }
 .fo-report-actions { display:flex; gap:12px; flex-wrap:wrap; }
 .fo-player-summary { display:grid; gap:24px; }
 .fo-player-summary small { display:block; margin-top:5px; color:var(--ap-muted); font-size:.75rem; font-weight:400; overflow-wrap:anywhere; }
@@ -93,3 +93,29 @@
 @media(prefers-reduced-motion:reduce) { .fo-card { animation:none; } }
 
 .fo-report-actions .ap-secondary[aria-pressed="true"] { border-color: var(--ap-accent); background: var(--ap-accent); color: var(--ap-on-accent); }
+
+/* Report and directory navigation share the same hierarchy as Players and Licences. */
+.fo-view-tabs {
+  display:flex; gap:22px; border-bottom:1px solid var(--ap-line); overflow-x:auto;
+  scrollbar-width:thin; scrollbar-color:var(--ap-line-strong) transparent;
+}
+.fo-view-tabs button {
+  flex:none; padding:12px 0; border-bottom:3px solid transparent;
+  font-size:13px; font-weight:700; color:var(--ap-muted); transition:color .18s,border-color .18s;
+}
+.fo-view-tabs button[aria-pressed=true] { border-color:var(--ap-accent); color:var(--ap-accent); }
+.fo-view-tabs button:hover { color:var(--ap-accent); }
+.ap-root .fo-view-tabs button:focus-visible { outline-offset:-3px; }
+.fo-root > .fo-heading h1 {
+  font-size:clamp(30px,2.95vw,44px); font-weight:800; line-height:1.14; letter-spacing:-.055em;
+  overflow-wrap:anywhere; margin:5px 0 8px;
+}
+.fo-root > .fo-heading > div { min-width:0; }
+.fo-root > .fo-heading .ap-kicker { font-size:11px; font-weight:760; color:var(--ap-accent); }
+.fo-search > svg { flex:none; color:var(--ap-muted); }
+:is(.clubs-group-filters,.fl-toolbar) .fo-search:focus-within { outline:2px solid var(--ap-focus); outline-offset:2px; }
+.ap-root :is(.clubs-group-filters,.fl-toolbar) .fo-search input:focus-visible { outline:none; }
+@media (max-width:600px) {
+  .fo-view-tabs { gap:16px; }
+  .fo-root > .fo-heading { gap:14px; }
+}

@@ -274,3 +274,12 @@
 @media (max-height:580px) {
   .pp-player-drawer .pp-dialog-inner { display:block; overflow:auto; }
 }
+
+.pp-player-drawer .pp-coverage p { margin: 16px 0 0; font-size: 13px; }
+.pp-player-drawer .pp-coverage-link { margin-top: 16px; display: inline-flex; align-items: center; gap: 8px; color: var(--ap-accent); font-weight: 700; font-size: 13px; }
+.pp-player-drawer .pp-coverage-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pp-player-drawer .pp-drawer-footer:has(button:first-child) { justify-content: flex-end; }
+
+.pp-workspace.pp-quick { display: contents; }
+.pp-player-drawer .pp-profile-heading > div { min-width: 0; }
+.pp-player-drawer .pp-profile-heading .ap-status { margin-top: 3px; }

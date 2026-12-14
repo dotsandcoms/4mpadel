@@ -57,9 +57,13 @@
   background: var(--ap-surface); color: var(--ap-ink); border-right: 1px solid var(--ap-line);
 }
 .ap-sidebar-scrim { display: none; }
-.ap-brand { display: flex; align-items: center; gap: 9px; min-height: 68px; padding-inline: 10px; }
-.ap-brand svg { width: 51px; color: var(--ap-accent); flex: none; }
-.ap-brand span { font-size: 17px; font-weight: 800; letter-spacing: -.055em; }
+.ap-brand { display: flex; align-items: center; gap: 7px; min-height: 68px; padding-inline: 10px; }
+.ap-brand strong { color: var(--ap-accent); font-size: 39px; font-weight: 800; letter-spacing: -.065em; line-height: 1; }
+.ap-brand span { display: grid; gap: 4px; font-size: 15px; line-height: 1; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.ap-brand small { color: var(--ap-muted); font-size: 10px; font-weight: 700; letter-spacing: .16em; }
+@media (min-width: 821px) and (max-width: 1180px) {
+  .ap-brand strong { font-size: 32px; }
+}
 .ap-sidebar-nav { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--ap-line) transparent; padding: 8px 2px; }
 .ap-nav-label { margin: 0 10px 8px; color: var(--ap-faint); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; font-weight: 750; }
 .ap-nav-group { margin-bottom: 14px; }

@@ -65,13 +65,33 @@ export function distribution(rows, field) {
   return [...counts].sort((a, b) => b[1] - a[1]);
 }
 
-export async function loadDirectory(client, signal) {
+export function playerAccess(permissions, scopeId) {
+  const canManageAccounts = permissions?.role === 'super_admin' && scopeId === 'all';
+  const canEditProfile = canManageAccounts || (scopeId === 'all' && permissions?.allowed_tabs?.includes('players'));
+  return { canEditProfile, canManageAccounts };
+}
+
+function readProfiles(client, signal, playerId) {
   const fields = `${PLAYER_FIELDS},temporary_licenses(id,event_id,event_name,event_date,created_at,revoked_at)`;
-  const readPlayers = selection => readAll(() => client.from('players').select(selection).order('id'), signal);
-  const directory = readPlayers(`${fields},player_team`).then(rows => ({ rows, playerTeamsAvailable: true }), async error => {
+  const readPlayers = selection => readAll(() => {
+    const query = client.from('players').select(selection);
+    return (playerId == null ? query : query.eq('id', playerId)).order('id');
+  }, signal);
+  return readPlayers(`${fields},player_team`).then(rows => ({ rows, playerTeamsAvailable: true }), async error => {
     if (error.code !== '42703') throw error;
     return { rows: await readPlayers(fields), playerTeamsAvailable: false };
   });
+}
+
+export async function loadPlayerProfile(client, playerId, signal) {
+  if (!/^[1-9]\d*$/.test(String(playerId)) || !Number.isSafeInteger(Number(playerId))) throw Error('Invalid player');
+  const { rows, playerTeamsAvailable } = await readProfiles(client, signal, playerId);
+  if (rows.length !== 1 || String(rows[0].id) !== String(playerId)) throw Error('Player not available');
+  return { player: activeTemporaryLicenses(rows[0]), playerTeamsAvailable };
+}
+
+export async function loadDirectory(client, signal) {
+  const directory = readProfiles(client, signal);
   const [{ rows: players, playerTeamsAvailable }, clubResult] = await Promise.all([
     directory,
     readAll(() => client.from('clubs').select('id,name').order('id'), signal).then(data => ({ data }), error => ({ error })),

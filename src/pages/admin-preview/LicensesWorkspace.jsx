@@ -9,7 +9,10 @@ import {currentLicenseYear,licenseStartDate,licenseLabel,licenseDate,licenseTime
 import { coverageStatus, groupLicensePayments, southAfricanToday } from '../../utils/licenseReporting';
 import { hasTenantMembership } from '../../../supabase/functions/_shared/admin-finance-access.mjs';
 import { LicenceFederationExport, LicenceSalesOverview } from './PreviewLicenceSales';
+import { licencePlayerId, usePlayerLicences } from './usePlayerLicences';
 import './LicensesWorkspace.css';
+
+const QuickPlayerDrawer = React.lazy(() => import('./QuickPlayerDrawer'));
 
 function Field({label,children}){return <label className="lw-field"><span>{label}</span>{children}</label>;}
 function Select({label,value,onChange,options}){return <Field label={label}><SearchableDropdown value={value} onChange={e=>onChange(e.target.value)}>{options.map(([id,title])=><option key={id} value={id}>{title}</option>)}</SearchableDropdown></Field>;}
@@ -20,10 +23,10 @@ function LicenceRegisterSummary({ year, result }) {
     <dl className="lw-register-counts">
       <div className="lw-count-total"><dt><IdCard aria-hidden="true" size={17} />{year || 'All years'} licences</dt><dd>{result?.total ?? '—'}</dd></div>
       {[
-        ['active', 'Active', BadgeCheck], ['upcoming', 'Upcoming', CalendarDays],
-        ['expired', 'Expired', TimerOff], ['revoked', 'Revoked', Ban],
-      ].map(([status, label, Icon]) => <div className={`lw-count-${status}`} key={status}>
-        <dt><Icon aria-hidden="true" size={17} />{label}</dt><dd>{result?.counts?.[status] ?? '—'}</dd>
+        ['active', 'Active', <BadgeCheck aria-hidden="true" size={17} />], ['upcoming', 'Upcoming', <CalendarDays aria-hidden="true" size={17} />],
+        ['expired', 'Expired', <TimerOff aria-hidden="true" size={17} />], ['revoked', 'Revoked', <Ban aria-hidden="true" size={17} />],
+      ].map(([status, label, icon]) => <div className={`lw-count-${status}`} key={status}>
+        <dt>{icon}{label}</dt><dd>{result?.counts?.[status] ?? '—'}</dd>
       </div>)}
     </dl>
   </section>;
@@ -160,25 +163,8 @@ function PlayerPanel({data,seasons,loadTemporary,onBack,onConfirm}){const [edito
   <details><summary>Change history ({data.history?.length||0})</summary>{(data.history||[]).map(h=><article className="lw-history" key={h.id}><strong>{h.action?.replaceAll('_',' ')}</strong><p>{h.reason}</p><small>{h.actor_email||'System'} · {licenseTimestamp(h.created_at)}</small></article>)}</details>
   </>;}
 
-function licencePlayerId(value) {
-  const id = String(value ?? '');
-  return /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) ? id : null;
-}
-
 function PlayerLicenceDetails({ playerId, read, seasons, loadTemporary, onBack, onConfirm }) {
-  const [result, setResult] = useState(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    read('get_player_licenses', { p_player_id: Number(playerId) }, controller.signal).then(data => {
-      if (controller.signal.aborted) return;
-      if (!data) setResult({ error: 'Player not found.' });
-      else if (licencePlayerId(data.player_id) !== playerId) setResult({ error: 'The selected player’s licence records could not be verified.' });
-      else setResult({ data });
-    }).catch(error => {
-      if (!controller.signal.aborted) setResult({ error: error.message });
-    });
-    return () => controller.abort();
-  }, [playerId, read]);
+  const result = usePlayerLicences(playerId, read);
   if (result?.error) return <><p role="alert">{result.error}</p><button className="ap-secondary" onClick={onBack}>All licences</button></>;
   if (!result) return <p role="status">Loading player licences…</p>;
   return <PlayerPanel data={result.data} seasons={seasons} loadTemporary={loadTemporary} onBack={onBack} onConfirm={onConfirm} />;
@@ -217,6 +203,51 @@ function LicenseSettings({ seasons, seasonError, loadTemporary, onConfirm }) {
   return !seasonError && <p role="status">Loading licence settings…</p>;
 }
 
+const monthLabel = new Intl.DateTimeFormat('en-ZA', { month:'short', year:'numeric', timeZone:'Africa/Johannesburg' });
+const licenceCount = value => Number(value ?? 0).toLocaleString('en-ZA');
+
+function MonthlySales({ report, metric, onMetric }) {
+  const series = report.series || [];
+  const peak = Math.max(1, ...series.map(row => Number(row[metric]) || 0));
+  const monthly = metric === 'sold';
+  const other = monthly ? 'cumulative' : 'sold';
+  const detailColumns = [[other, monthly ? 'Cumulative' : 'Sold'], ['refunded', 'Refunded'], ['complimentary', 'Complimentary']];
+  return <section className="lw-months ap-section">
+    <header className="lw-actions">
+      <h3>Sales by month</h3>
+      <div role="group" aria-label="Chart" className="lw-metric">
+        <button type="button" aria-pressed={monthly} onClick={() => onMetric('sold')}>Monthly</button>
+        <button type="button" aria-pressed={!monthly} onClick={() => onMetric('cumulative')}>Cumulative</button>
+      </div>
+    </header>
+    <table aria-label="Monthly temporary sales">
+      <thead><tr><th scope="col">Month</th><th scope="col">{monthly ? 'Sold' : 'Cumulative'}</th>
+        {detailColumns.map(([key, title]) => <th scope="col" key={key}>{title}</th>)}
+      </tr></thead>
+      <tbody>{series.map(row => <tr key={row.month}>
+        <th scope="row"><time dateTime={row.month.slice(0,7)}>{monthLabel.format(new Date(row.month))}</time></th>
+        <td><div className="lw-sales-value">
+          <svg aria-hidden="true" viewBox={`0 0 ${peak} 1`} preserveAspectRatio="none">
+            <rect width={row[metric]} height="1" fill="currentColor" />
+          </svg>
+          <strong>{licenceCount(row[metric])}</strong>
+        </div></td>
+        {detailColumns.map(([key, title]) => <td key={key}>
+          <span className="lw-month-label" aria-hidden="true">{title}</span>{licenceCount(row[key])}
+        </td>)}
+      </tr>)}</tbody>
+    </table>
+    {!series.length && <p className="lw-empty" role="status">No licence sales in this period. Try a wider date range.</p>}
+    <footer>
+      <p>Paid sales include successful, non-test payments dated in South Africa. Refunds appear against the original month and stay in gross sales. Complimentary licences are counted separately.</p>
+      {(report.legacy_without_payment > 0 || report.unattributed > 0) && <div className="lw-sales-notes">
+        {report.legacy_without_payment > 0 && <span>Legacy records excluded without payment evidence <b>{licenceCount(report.legacy_without_payment)}</b></span>}
+        {report.unattributed > 0 && <span>Paid records missing player or event details <b>{licenceCount(report.unattributed)}</b></span>}
+      </div>}
+    </footer>
+  </section>;
+}
+
 function Sales({ read }) {
   const [range, setRange] = useState({ from: '', to: '' });
   const [metric, setMetric] = useState('sold');
@@ -252,26 +283,23 @@ function Sales({ read }) {
     download('\uFEFF' + rows.map(row => row.map(licenseCsvCell).join(',')).join('\r\n'), '4M-temporary-license-sales.csv');
   };
 
-  return <section><header className="lw-actions"><div><h2>Temporary licence sales over time</h2><p>One paid licence per player, per event. Multiple divisions and split payments count once.</p></div><button type="button" className="ap-secondary" disabled={!report} onClick={exportMonthly}>Export monthly sales</button></header>
+  return <section className="lw-history"><header className="lw-actions"><div><h2>Temporary licence sales over time</h2><p>One paid licence per player, per event. Multiple divisions and split payments count once.</p></div><button type="button" className="ap-secondary" disabled={!report} onClick={exportMonthly}><Download size={16} aria-hidden="true" />Export monthly sales</button></header>
     <div className="lw-filters">
       <Field label="From"><input type="date" value={from} onChange={event => setDates(event.target.value, to)} /></Field>
       <Field label="To"><input type="date" value={to} onChange={event => setDates(from, event.target.value)}
         aria-invalid={invalidRange || undefined} aria-describedby={invalidRange ? 'lw-sales-range-error' : undefined} /></Field>
       <button type="button" className="ap-secondary" onClick={selectThisYear}>This year</button>
       <button type="button" className="ap-secondary" onClick={() => setDates('', '')}>All time</button>
-      <Select label="Chart" value={metric} onChange={setMetric} options={ [['sold','Monthly paid licences'],['cumulative','Cumulative paid licences']] }/>
     </div>
     {invalidRange && <p id="lw-sales-range-error" role="alert">Choose an end date on or after the start date.</p>}
     {!invalidRange && !current && <p role="status">Loading sales history…</p>}
     {current?.error && <p role="alert">{current.error}</p>}
     {report&&<><div className="lw-counts">{[['All-time sold',report.all_time_sold],['Sold in date range',report.sold],['With completed refunds',report.refunded],['Complimentary in range',report.complimentary]].map(([label,value])=><div key={label}><small>{label}</small><strong>{Number(value||0).toLocaleString('en-ZA')}</strong></div>)}</div>
-    <div className="lw-chart" aria-label={metric==='sold'?'Monthly paid licences':'Cumulative paid licences'}>{(report.series||[]).map(row=><div key={row.month}><span>{licenseDate(row.month)}</span><meter min="0" max={Math.max(1,...report.series.map(r=>Number(r[metric])||0))} value={row[metric]}/><strong>{row[metric]}</strong></div>)}</div>
-    <Table label="Monthly temporary sales" headers={['Month','Sold','Cumulative','Refunded','Complimentary']}>{(report.series||[]).map(r=><tr key={r.month}><td>{licenseDate(r.month)}</td>{['sold','cumulative','refunded','complimentary'].map(k=><td key={k}>{r[k]}</td>)}</tr>)}</Table>
-    <p>Paid sales use successful, non-test payments and South African dates. Refunded licences remain in gross sales, shown separately against their original month. Complimentary grants are excluded from paid sales.</p><p>{report.legacy_without_payment||0} legacy player/event records without matching payment evidence excluded. {report.unattributed||0} paid records have incomplete player/event details.</p></>}
+    <MonthlySales report={report} metric={metric} onMetric={setMetric} /></>}
   </section>;
 }
 
-function LicenseWorkspaceContent({session,scopeId='all',client=supabase,refreshRevision=0}){
+function LicenseWorkspaceContent({session,permissions,canOpenPlayers,scopeId='all',client=supabase,refreshRevision=0}){
   const location = useLocation(), navigate = useNavigate();
   const playerParams = new URLSearchParams(location.search).getAll('license_player');
   const playerId = playerParams.length === 1 ? licencePlayerId(playerParams[0]) : null;
@@ -283,6 +311,7 @@ function LicenseWorkspaceContent({session,scopeId='all',client=supabase,refreshR
     return { pathname: location.pathname, search: search.toString(), hash: location.hash };
   }
   const closePlayer = () => navigate(playerLocation(null), { replace: true, state: location.state });
+  const [profile, setProfile] = useState(null);
   const [tab,setTab]=useState('register');
   const [filters,setFilters]=useState(()=>({year:String(currentLicenseYear()),type:'',status:'',source:'',search:'',purchase_year:'',renewed_from_year:'',page:0,page_size:50}));
   const [register,setRegister]=useState(null),[seasonsReply,setSeasonsReply]=useState(null);
@@ -396,12 +425,22 @@ function LicenseWorkspaceContent({session,scopeId='all',client=supabase,refreshR
     <Table label="Licence register" headers={['Player','Licence','Licence year','Purchased','Coverage','Status','Source']}>{(result?.rows||[]).map(row => {
       const id = licencePlayerId(row.player_id);
       const to = id && playerLocation(id);
+      const openProfile = canOpenPlayers && id ? () => setProfile({ id, season: row.season_year || row.starts_on?.slice(0, 4) || row.ends_on?.slice(0, 4) }) : null;
       return <tr key={row.id} onClick={to ? event => {
-        if (!event.target.closest('button,a') && !globalThis.getSelection()?.toString()) navigate(to, { state: location.state });
+        if (event.target.closest('button,a') || globalThis.getSelection()?.toString()) return;
+        if (openProfile) openProfile();
+        else navigate(to, { state: location.state });
       } : undefined}>
-        <td>{to ? <Link className="lw-player" to={to} state={location.state}>{row.name}</Link> : <b>{row.name}</b>}
-          <small>{row.email}</small><small>{row.license_number}</small></td>
-        <td>{licenseLabel(row)}{row.is_renewal&&<small>{row.renewed_from_year?`Renewed from ${row.renewed_from_year}`:'Full renewal'}</small>}</td>
+        <td><div className="lw-identity">
+          <span className="lw-initials" data-tone={Number(id) % 4} aria-hidden="true">
+            {String(row.name || '').trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase()}
+          </span>
+          <div>{openProfile ? <button type="button" className="lw-player" onClick={openProfile}
+          aria-haspopup="dialog">{row.name}</button> : to ? <Link className="lw-player" to={to} state={location.state}>{row.name}</Link> : <b>{row.name}</b>}
+          <small>{row.email}</small><small>{row.license_number}</small></div>
+        </div></td>
+        <td>{openProfile ? <Link className="lw-manage" to={to} state={location.state}
+          aria-label={'Manage licences for ' + row.name}>{licenseLabel(row)}</Link> : licenseLabel(row)}{row.is_renewal&&<small>{row.renewed_from_year?`Renewed from ${row.renewed_from_year}`:'Full renewal'}</small>}</td>
         <td>{row.season_year||'Not recorded'}</td><td><Purchased row={row}/></td>
         <td>{licenseDate(licenseStartDate(row))}<small>to {licenseDate(row.ends_on)}</small></td>
         <td><Status value={row.status}/></td><td>{licenseSource(row.source)}</td>
@@ -430,6 +469,11 @@ function LicenseWorkspaceContent({session,scopeId='all',client=supabase,refreshR
     })}</details>}
     </>}
     </>}
+    {profile && showRegister && canOpenPlayers && <React.Suspense fallback={<p role="status">Opening player profile…</p>}>
+      <QuickPlayerDrawer key={profile.id} playerId={profile.id} season={profile.season} initialTab="Licences"
+        client={client} permissions={permissions} session={session} scopeId={scopeId} canManageLicences
+        registerLocation={playerLocation(profile.id)} onClose={() => setProfile(null)} onSaved={() => setRetry(n => n + 1)}/>
+    </React.Suspense>}
   </section>;
 }
 

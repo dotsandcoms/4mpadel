@@ -177,7 +177,13 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             assert.equal(role,'club-manager');
             assert.equal(args.p_club_id,club.id);
             data = true; break;
+          case '/rest/v1/club_groups':
+            assert(isPlatform && eventList?.group);
+            data = [eventList.group]; break;
           case '/rest/v1/clubs': {
+            if (eventList?.group && isPlatform) {
+              data = [{...club, group_id:eventList.group.id}]; break;
+            }
             const id = searchParams.get('id');
             if (role === 'club-manager') assert.equal(id, 'eq.' + club.id);
             assert(['platform','club-manager','coach-staff'].includes(role));
@@ -235,7 +241,8 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
             data = [registration];
             break;
           case '/rest/v1/players':
-            data = profileReview ? [profileReview.player] : [];
+            data = eventList?.ledgerReference && !searchParams.has('email') ? [receipt.players]
+              : profileReview ? [profileReview.player] : [];
             break;
           case '/rest/v1/rpc/event_license_status':
             assert(profileReview);
@@ -266,7 +273,7 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
           case '/rest/v1/payments':
             assert(isPlatform || role === 'transactions');
             if (role === 'transactions') assert(searchParams.has('is_test') && searchParams.has('payment_method'));
-            data = [receipt]; break;
+            data = eventList?.ledgerReference ? [{...receipt, reference:eventList.ledgerReference}] : [receipt]; break;
           case '/rest/v1/payment_refunds':
             assert(isPlatform);
             data = []; break;
@@ -1060,6 +1067,54 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
       },null,listing);
     }
   });
+  await t.test('Court control follows bookings, saved scores and idle courts in full screen', async () => {
+    const live = { ...match, status:'in_progress', court_name:'Court 1', actual_start:new Date(Date.now() - 35 * 60000).toISOString() };
+    const booked = { ...match, id:'next', status:'scheduled', court_name:'Court 2', scheduled_start:'2034-10-03T09:30:00Z' };
+    const finished = { ...match, id:'prior', status:'completed', court_name:'Court 3', result_summary:[2,0], winner_entry_id:entries[0].id };
+    const tournament = { ...scheduledSnapshot, matches:[live, booked, finished],
+      playDays:[{ ...scheduledSnapshot.playDays[0], courts_count:4 }],
+      sets:[{ match_id:match.id, set_number:1, entry_one_games:6, entry_two_games:4 },
+        { match_id:match.id, set_number:2, entry_one_games:3, entry_two_games:2 }] };
+    await withPage('owner','/admin-preview/event?event=77&action=host-draw&workspace=results&division=one',async page => {
+      await contains(page,'35 min played');
+      const rail = '.tm-court-list button';
+      assert.equal(await page.$$eval(rail, rows => rows.length),4);
+      assert.match(await page.$eval('.tm-court-progress', el => el.textContent), /1 \/ 3/);
+      assert.deepEqual(await page.$$eval('.tm-court-scores b', cells => cells.map(cell => cell.childNodes[1].textContent)), ['6','3','4','2']);
+      await click(page,'Full screen');
+      const screen = 'dialog.tm-control-screen[open]';
+      await page.waitForSelector(screen);
+      for (const width of [320,390,768,1440]) {
+        await page.setViewport({width,height:800});
+        assert(await page.$eval(screen, node => {
+          const board = node.querySelector('.tm-court-board');
+          const controls = board.querySelector('.tm-court-detail .tm-live-card > :last-child');
+          return node.scrollWidth <= node.clientWidth + 1 && controls.getBoundingClientRect().bottom <= board.getBoundingClientRect().bottom + 1;
+        }));
+      }
+      await click(page,'Update live score');
+      await page.waitForSelector('dialog.ap-payment-dialog[open]');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('dialog.ap-payment-dialog[open]', { hidden:true });
+      assert(await page.$(screen));
+      await clickSelector(page,rail + ':nth-child(2)');
+      await contains(page,'11:30 SAST');
+      await page.waitForSelector('.tm-court-detail button');
+      await clickSelector(page,rail + ':nth-child(3)');
+      await contains(page,'2–0 sets');
+      await clickSelector(page,rail + ':nth-child(4)');
+      await contains(page,'No match listed for this court');
+      for (const width of [320,768,1440]) {
+        await page.setViewport({width,height:844});
+        assert(await page.$eval(screen, node => node.scrollWidth <= node.clientWidth + 1));
+      }
+      await page.keyboard.press('Escape');
+      await page.waitForSelector(screen, { hidden:true });
+      assert.equal(await page.$eval(rail + ':nth-child(4)', el => el.getAttribute('aria-pressed')), 'true');
+      await click(page,'Schedule','.tm-control-heading button');
+      await page.waitForSelector('.tm-tabs [aria-current="page"][href*="workspace=schedule"][href*="division=one"]');
+    },null,{tournament,events:[event],completions:[]});
+  });
   await withPage('scorer','/admin-preview/tournaments?event=77&workspace=results',async (page,calls) => {
     await contains(page,'Tournament live & results');
     assert(calls.some(call => call.pathname.endsWith('/tm_snapshot')));
@@ -1067,6 +1122,44 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     assert(!await page.$$eval('button', buttons => buttons.some(button => button.textContent.trim()==='Finish tournament')));
   });
   console.log('An assigned scorer opens the exact Results workspace with no finish authority.');
+  await t.test('the ledger keeps references and review controls available on a phone', async () => {
+    const reference = 'FIXTURE-PAYMENT-0011-2233-4455-6677';
+    await withPage('platform','/admin-preview/reports',async (page,calls) => {
+      await click(page,'User ledger');
+      await click(page,'View ledger');
+      await contains(page,'Event entry fee');
+      await contains(page,'Paystack');
+      await clickSelector(page,'.fl-reference summary');
+      await contains(page,reference);
+      await click(page,'Delete record');
+      await contains(page,'Delete payment record?');
+      await click(page,'Cancel','.fl-review button');
+      assert.equal(await page.$('.fl-review'),null);
+      assert.equal(await page.$eval('.fl-panel', el => el.scrollWidth <= el.clientWidth),true);
+      await click(page,'Back to users');
+      await contains(page,'View ledger');
+      assert(!calls.some(call => call.method === 'DELETE'));
+    },null,{ ledgerReference:reference });
+  });
+
+  await t.test('group search includes linked venues and keeps relationship actions', async () => {
+    const group = { id:'a4444444-4444-4444-8444-444444444444',name:'Fixture Group',status:'published' };
+    await withPage('platform','/admin-preview/clubs',async page => {
+      await click(page,'Club groups');
+      await contains(page,group.name);
+      await page.type('input[aria-label="Search club groups"]','Fictional Padel');
+      await clickSelector(page,'.clubs-group summary');
+      await contains(page,'1 venue');
+      await contains(page,'Unlink venue');
+      await contains(page,'Edit club group');
+      await page.type('input[aria-label="Search club groups"]',' xyz');
+      await contains(page,'No matching groups or venues.');
+      await click(page,'Clear search','.clubs-groups button');
+      await contains(page,group.name);
+      assert.equal(await page.$eval('.clubs-groups', el => el.scrollWidth <= el.clientWidth),true);
+    },null,{ group });
+  });
+
   await t.test('platform Finance and full recorded Payments launch from the Money group', async () => {
     await withPage('platform','/admin-preview/reports',async (page,calls) => {
       await contains(page,'Finance overview');

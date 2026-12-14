@@ -90,7 +90,7 @@ function ReceiptOverview({session, permissions, scopeId, client = supabase, refr
         <button type="button" className="ap-secondary" aria-expanded={summaryView==='event'} onClick={()=>setSummaryView('event')}>View event payments</button>
       </div></div>
       {exportStatus && <p className="fo-note" role="status">{exportStatus}</p>}
-      <section key={`${JSON.stringify(period)}-${reload}`} className="fo-cards" aria-label="Finance totals">{[['Gross receipts',result.totals.gross,Banknote,'positive','gross'],['Recorded refunds',result.totals.refunds,RotateCcw,'refund','refunds'],['Net receipts',result.totals.net,WalletCards,'net','net']].map(([label,value,Icon,tone,field])=><article key={label} className={`fo-card fo-${tone}`}><h2>{label}</h2><strong>{money(value)}</strong>{result.previous && <div className="fo-comparison"><span>Previous month {money(result.previous[field])}</span><span>{value-result.previous[field]>=0?'+':'−'}{money(Math.abs(value-result.previous[field]))} change</span></div>}<Icon className="fo-watermark" aria-hidden="true"/></article>)}</section>
+      <section key={`${JSON.stringify(period)}-${reload}`} className="fo-cards" aria-label="Finance totals">{[['Gross receipts',result.totals.gross, <Banknote className="fo-watermark" aria-hidden="true" />,'positive','gross'],['Recorded refunds',result.totals.refunds, <RotateCcw className="fo-watermark" aria-hidden="true" />,'refund','refunds'],['Net receipts',result.totals.net, <WalletCards className="fo-watermark" aria-hidden="true" />,'net','net']].map(([label,value,icon,tone,field])=><article key={label} className={`fo-card fo-${tone}`}><h2>{label}</h2><strong>{money(value)}</strong>{result.previous && <div className="fo-comparison"><span>Previous month {money(result.previous[field])}</span><span>{value-result.previous[field]>=0?'+':'−'}{money(Math.abs(value-result.previous[field]))} change</span></div>}{icon}</article>)}</section>
       <section className="ap-section fo-breakdown"><div className="fo-heading"><div><h2>Payment type breakdown</h2><p>{result.totals.count} successful payments in this period</p></div><label className="fo-search"><Search size={18} aria-hidden="true"/><input aria-label="Search payment types" placeholder="Search payment types…" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></label></div>
         <p className="fo-note">Matches the existing dashboard’s refund basis: all non-failed refunds, including pending refunds. Test payments are excluded. Types below are the recorded payment types, not inferred licence categories.</p>
         <div className="fo-table-scroll" tabIndex={0} role="region" aria-label="Payment type totals"><table><thead><tr><th scope="col">Payment type</th><th scope="col">Payments</th><th scope="col">Gross</th><th scope="col">Refunds</th><th scope="col">Net</th></tr></thead><tbody>{rows.slice((current-1)*5,current*5).map(row=><tr key={row.type}><th scope="row"><button type="button" className="fo-type-link" aria-expanded={detailType===row.type} onClick={()=>setDetailType(row.type)}>{row.type.replaceAll('_',' ')} <span aria-hidden="true">→</span></button></th><td>{row.count}</td><td>{money(row.gross)}</td><td>{money(row.refunds)}</td><td>{money(row.net)}</td></tr>)}</tbody></table></div>
@@ -130,8 +130,8 @@ export default function FinanceOverview(props) {
   if (view === 'subaccounts') report = <OrganisationPaystackWorkspace {...workspaceProps} />;
 
   return <div className="fo-root">
-    {views.length > 1 && <nav className="fo-report-actions" aria-label="Finance report views">
-      {views.map(([id, label]) => <button key={id} type="button" className="ap-secondary" aria-pressed={view === id}
+    {views.length > 1 && <nav className="fo-view-tabs" aria-label="Finance report views">
+      {views.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id}
         onClick={() => setSelection(id)}>{label}</button>)}
     </nav>}
     {report}

@@ -112,6 +112,18 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
           const query = url.searchParams;
           const method = request.method();
           calls.push({ endpoint, method, args });
+          if (method === 'HEAD' && ['/rest/v1/calendar','/rest/v1/organisations','/rest/v1/clubs','/rest/v1/club_claim_requests'].includes(endpoint)) {
+            assert(platform);
+            assert.equal(query.get('select'),'id');
+            assert.equal(request.headers().prefer,'count=exact');
+            if (endpoint === '/rest/v1/calendar') {
+              assert.equal(query.get('sanction_status'),'eq.pending');
+              assert.equal(query.get('organisation_id'),'not.is.null');
+              assert.equal(query.get('cancelled_at'),'is.null');
+              assert.equal(query.get('or'),'(event_status.is.null,event_status.neq.cancelled)');
+            } else assert.equal(query.get('status'), endpoint === '/rest/v1/clubs' ? 'in.(in_review,pending)' : 'eq.pending');
+            return request.respond({status:200,headers:{...cors,'content-range':'*/0','access-control-expose-headers':'content-range'}});
+          }
           if (method === 'HEAD') {
             assert.equal(endpoint, '/rest/v1/coach_applications');
             assert(platform);
@@ -139,6 +151,11 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
               data = platform ? [federation, foreignFederation] : [federation];
               break;
             case '/rest/v1/players':
+              if (licenceFixture?.profile && query.has('id')) {
+                assert.equal(query.get('id'),'eq.501');
+                data = [{ id:501, name:'Fictional Licence Player', email:'player@example.test', rank_label:'Rank #1',
+                  points:2860, paid_registration:true, approved:true, license_type:'full', temporary_licenses:[] }];
+              }
               if (role === 'federation-owner') assert.equal(query.get('email'), 'ilike.' + identity.email);
               break;
             case federationMemberLookup:
@@ -229,11 +246,13 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
             case rpc('get_player_licenses'):
               assert(platform && licenceFixture);
               assert.deepEqual(args, { p_player_id:501 });
-              data = { player_id:501, name:'Fictional Licence Player', licenses:[], payments:[], history:[] };
+              data = { player_id:licenceFixture.wrongPlayer ? 502 : 501, name:'Fictional Licence Player',
+                licenses:licenceFixture.profile ? [{ id:31, license_type:'full', season_year:2035, ends_on:'2035-12-31', status:'active' }] : [],
+                payments:[], history:[] };
               break;
             case rpc('temporary_license_sales_report'):
               assert(platform && licenceFixture);
-              data = {series:[]};
+              data = { series:licenceFixture.series || [] };
               break;
           }
           if (query.has('offset') && Array.isArray(data)) data = data.slice(Number(query.get('offset')));
@@ -379,6 +398,56 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
       assert(callsFor(calls, rpc('can_manage_licenses')).length > 0);
       assert(callsFor(calls, rpc('manage_license')).every(request => request.p_action === 'list'));
     }));
+
+  await t.test('temporary sales compares both measures in place without fetching again', () =>
+    withPage('platform',async (page,calls) => {
+      await click(page,'Temporary sales history');
+      const table = 'table[aria-label="Monthly temporary sales"]';
+      await page.waitForSelector(table + ' tbody tr');
+      const values = () => page.$$eval(table + ' tbody strong', cells => cells.map(cell => cell.textContent));
+      assert.deepEqual(await values(), ['11','4']);
+      await click(page,'Cumulative');
+      assert.deepEqual(await values(), ['11','15']);
+      assert.equal(await page.$eval(table, el => el.scrollWidth <= el.clientWidth),true);
+      await click(page,'Monthly');
+      assert.deepEqual(await values(), ['11','4']);
+      assert.equal(callsFor(calls,rpc('temporary_license_sales_report')).length,1);
+    },'/admin-preview/licenses',{series:[
+      { month:'2035-01-01',sold:11,cumulative:11,refunded:2,complimentary:0 },
+      { month:'2035-02-01',sold:4,cumulative:15,refunded:0,complimentary:1 },
+    ]}));
+
+  await t.test('licence names open the selected season in a profile drawer and preserve register actions', async () => {
+    await withPage('platform', async (page, calls) => {
+      await click(page, 'Fictional Licence Player', 'button.lw-player');
+      const drawer = 'dialog.pp-player-drawer[open]';
+      await contains(page, 'Annual coverage runs through 31 December 2035.', drawer);
+      assert.equal(await page.$eval(drawer + ' [aria-current]', el => el.textContent), 'Licences');
+      assert.match(await page.$eval(drawer, el => el.innerText), /Rank #1/);
+      assert.equal(await page.$eval(drawer, el => el.scrollWidth <= el.clientWidth), true);
+      assert(await page.$eval(drawer + ' .pp-drawer-body', el => parseFloat(getComputedStyle(el).paddingLeft) >= 16));
+      await click(page, 'Profile', drawer + ' button');
+      await contains(page, 'Contact & identity', drawer);
+      await click(page, 'Licences', drawer + ' button');
+      await contains(page, '2035 coverage', drawer);
+      await click(page, 'Close', drawer + ' button');
+      await page.waitForSelector(drawer, { hidden:true });
+      assert.equal(new URL(page.url()).pathname, '/admin-preview/licenses');
+      assert(await page.$('table[aria-label="Licence register"]'));
+      await page.click('a.lw-manage');
+      await contains(page,'Add licence — review');
+      assert.equal(new URL(page.url()).searchParams.get('license_player'), '501');
+      assert(callsFor(calls,rpc('get_player_licenses')).every(args => args.p_player_id === 501));
+    }, '/admin-preview/licenses', { profile:true });
+  });
+
+  await t.test('a mismatched licence response cannot be shown in the player drawer', async () => {
+    await withPage('platform', async page => {
+      await click(page, 'Fictional Licence Player', 'button.lw-player');
+      await contains(page, 'could not be verified', 'dialog[open]');
+      assert.doesNotMatch(await page.$eval('dialog[open]', el => el.innerText), /31 December 2035/);
+    }, '/admin-preview/licenses', { profile:true, wrongPlayer:true });
+  });
 
   await t.test('the licence register and player details load while settings are pending', async () => {
     const seasons = Promise.withResolvers();

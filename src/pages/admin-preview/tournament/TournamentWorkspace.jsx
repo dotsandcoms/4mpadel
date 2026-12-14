@@ -58,7 +58,7 @@ export default function TournamentWorkspace(props) {
         ? { client: raw, session: props.session, scopeId } : undefined;
     return <TournamentController key={context.generation} {...props} client={client} rankingAccess={rankingAccess} initialEvents={initialEvents} />;
 }
-function TournamentController({ client, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, onOpenEventMessages, hostEvent, returnHref, rankingAccess, initialEvents }) {
+function TournamentController({ client, onPlayer, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, onOpenEventMessages, hostEvent, returnHref, rankingAccess, initialEvents }) {
     const [params, setParams] = useSearchParams();
     const eventId = hostEvent?.id || params.get('event');
     const canOpenRankingQueue = Boolean(rankingAccess) && typeof client.listRankingHandoffs === 'function';
@@ -185,7 +185,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
         ? 'host-final-results' : 'live-results';
     useEffect(() => {
         if (workspace !== 'results' || busy || needsRefresh || !eventId) return;
-        const timer = setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('dialog[open]')) load().catch(e => setError(e.message)); }, 15000);
+        const timer = setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('dialog[open]:not(.tm-control-screen)')) load().catch(e => setError(e.message)); }, 15000);
         return () => clearInterval(timer);
     }, [workspace, busy, needsRefresh, eventId, load]);
     if (rankingWorkspaceOpen) {
@@ -256,7 +256,8 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                         : <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />)}
                     {['players', 'divisions', 'draws'].includes(workspace) && <Preparation key={`${workspace}:${selectedDivision || ''}`} workspace={workspace} selectedDivision={selectedDivision} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} go={go} hostEvent={hostEvent} />}
                     {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={resultData} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} error={error} selectedDivision={selectedDivision} hostResults={hostResults} onOpenEventMessages={onOpenEventMessages} />}
-                    {workspace === 'results' && <Results key={hostResultsView} host={hostResults} rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={resultData} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
+                    {workspace === 'results' && <Results key={hostResultsView} onPlayer={onPlayer}
+                        onSchedule={tabs.some(([id]) => id === 'schedule') ? () => go('schedule') : undefined} host={hostResults} rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={resultData} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
                     {workspace === 'access' && (hostEvent
                         ? <TournamentScoringStaff eventName={data.event.event_name} client={client.scoringStaff} disabled={busy || needsRefresh} />
                         : <Access data={data} client={client} act={act} busy={busy || needsRefresh} />)}

@@ -69,6 +69,8 @@ export async function loadClubDirectory(client, session, permissions, scopeId, s
   return scope.verifyManagement ? rows.filter(club => club.id === scope.clubId && isClubDirectoryStatus(club.status)) : rows;
 }
 
+export const clubStatusTone = status => ['published', '4m_approved', '4m_premium'].includes(status) ? 'positive' : ['in_review', 'pending'].includes(status) ? 'warning' : status === 'rejected' ? 'danger' : 'neutral';
+
 export const clubStatusLabel = status => ({
   draft: 'Draft', unclaimed: 'Unclaimed', in_review: 'In review', pending: 'Pending',
   published: 'Published', '4m_approved': '4M approved', '4m_premium': '4M premium',

@@ -9,7 +9,8 @@ import { ADMIN_PLAYER_TEAMS } from '../../utils/adminPlayerProfile.js';
 import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
 import { findPaymentForRegistration, getRegistrationEntryFeePaid, normalizePaymentMetadata, resolveRegistrationPaymentMethod, resolveRegistrationPayer } from '../../utils/paymentRegistrationMatch';
 import { resolveRegistrationLicenseDisplay } from '../../utils/registrationLicense';
-import { PAGE_SIZE, dateLabel, directoryLicense, distribution, filterPlayers, isPublicPlayer, loadDirectory, loadMembershipPaymentDates, loadPlayerConnections, moneyLabel, playerStats, textValue } from './playersData';
+import { PAGE_SIZE, dateLabel, directoryLicense, distribution, filterPlayers, isPublicPlayer, loadDirectory, loadMembershipPaymentDates, loadPlayerConnections, moneyLabel, playerStats, playerAccess, textValue } from './playersData';
+import PlayerLicenceCoverage from './PlayerLicenceCoverage';
 import './PlayersWorkspace.css';
 import PlayerProfileEditDialog from './PlayerProfileEditDialog';
 import PlayerAccountDialog from './PlayerAccountDialog';
@@ -86,7 +87,7 @@ function Distribution({ title, values, total, onPick, tone = 'payment' }) {
 
 const usesPlayerConnections = tab => tab === 'Events & teams' || tab === 'Payments';
 
-function PlayerDrawer({ player, onClose, onAction, canEditProfile, canManageAccounts, canManageLicences, onPlayer, client, initialTab }) {
+export function PlayerDrawer({ player, userId, scopeId, season, quick, registerLocation, onClose, onAction, canEditProfile, canManageAccounts, canManageLicences, onPlayer, client, initialTab }) {
   const [tab, setTab] = useState(initialTab || 'Profile');
   const [loadConnections, setLoadConnections] = useState(() => usesPlayerConnections(initialTab));
   const [retry, setRetry] = useState(0);
@@ -110,7 +111,7 @@ function PlayerDrawer({ player, onClose, onAction, canEditProfile, canManageAcco
   const eventName = id => connections?.events.find(e => String(e.id) === String(id))?.event_name || `Event ${id}`;
   return <Dialog title="Player profile" kicker={`Network / Players / #${player.id}`} className="pp-player-drawer" drawer onClose={onClose}>
     <div className="pp-profile-heading"><Avatar player={player} large /><div><h3>{player.name || 'Unnamed player'}</h3><p>{player.rank_label || 'Rank not recorded'} · {player.points == null ? 'Points not recorded' : `${Number(player.points).toLocaleString()} points`}</p><Badge tone={licence.tone}>{licence.label}</Badge> <Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Publicly visible' : 'Hidden profile'}</Badge></div></div>
-    <nav className="pp-tabs" aria-label="Player record sections">{['Profile', 'Events & teams', ...(canManageLicences ? ['Licences'] : []), 'Payments', 'Manage'].map(item => <button key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => {
+    <nav className="pp-tabs" aria-label="Player record sections">{['Profile', 'Events & teams', ...(canManageLicences ? ['Licences'] : []), ...(quick ? [] : ['Payments', 'Manage'])].map(item => <button key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => {
       setTab(item);
       if (usesPlayerConnections(item)) setLoadConnections(true);
     }}>{item}</button>)}</nav>
@@ -131,7 +132,8 @@ function PlayerDrawer({ player, onClose, onAction, canEditProfile, canManageAcco
           return <div className="pp-team-member" key={`${reg.id}-${index}`}><button className="pp-person" disabled={!profile.id || profile.id === player.id} onClick={() => onPlayer(profile.id)}><Avatar player={profile} /><span><b>{profile.name}</b><small>{profile.points != null ? `${Number(profile.points).toLocaleString()} points` : 'Points not recorded'}</small></span></button><Facts entries={[["Email", profile.email], ['Phone', profile.contact_number || entry?.phone], ['Registration', entry?.id], ['Amount paid', moneyLabel(amount)], ['Payment source', payer.isPartnerPaid ? `Paid by ${payer.payerEmail}` : method || 'Not available']]} /><div className="pp-tags"><Badge tone={paymentTone(entry?.payment_status)}>{entry?.payment_status || 'Payment not available'}</Badge><Badge tone={licenceDisplay ? fullTone(licenceDisplay.kind) : 'neutral'}>{licenceDisplay?.text || 'Licence not available'}</Badge></div></div>;
         })}{!reg.partner_name && !reg.partner_email && <p>Partner not recorded.</p>}</details>;
       })}</>}
-      {tab === 'Licences' && <section><h3>Licence coverage and history</h3><p>Open the licence register for this player’s permanent number, annual and event coverage, purchase dates, payments and change history. Licence actions are in the player’s register.</p><Link className="ap-primary" to={`/admin-preview/licenses?license_player=${encodeURIComponent(player.id)}`}>Open player licences <ArrowRight size={16}/></Link></section>}
+      {canManageLicences && tab === 'Licences' && <PlayerLicenceCoverage playerId={player.id} client={client}
+        userId={userId} scopeId={scopeId} season={season} registerLocation={registerLocation}/>}
       {tab === 'Payments' && connections && <><div className="pp-notice">Transactions linked by player ID or the existing registration-payment matcher. Shared payments show the whole transaction amount, not a per-player balance. Refunds and organiser payouts belong in the event income statement.</div>{!ledgerPayments.length && <p>No linked payment transactions returned.</p>}{ledgerPayments.map(p => <details className="pp-payment-record" key={p.id}><summary><span>{textValue(p.payment_type, 'Payment')}<small>{dateLabel(p.created_at)} · {p.reference || p.id}</small></span><strong>{moneyLabel(p.amount)}</strong><Badge tone={paymentTone(p.status)}>{p.status || 'Unknown'}</Badge></summary><Facts entries={[["Reference", p.reference], ['Payment ID', p.id], ['Method', p.payment_method], ['Amount (whole transaction)', moneyLabel(p.amount)], ['Recorded', dateLabel(p.created_at)]]} />{p.event_id && <Link to={eventUrl(p.event_id)}>Open {eventName(p.event_id)} <ArrowRight size={15} /></Link>}</details>)}</>}
       {tab === 'Manage' && <>
         {canManageLicences && <Link className="ap-secondary" to={`/admin-preview/licenses?license_player=${encodeURIComponent(player.id)}`}>Open player licences</Link>}
@@ -139,13 +141,12 @@ function PlayerDrawer({ player, onClose, onAction, canEditProfile, canManageAcco
           <button key={action} className={`ap-secondary ${action === 'Delete player' ? 'pp-danger' : ''}`} onClick={() => onAction(action, player)}>{action}<ChevronRight size={16}/></button>
         )}</div> : <p>Platform admin access is required for account actions.</p>}
       </>}
-    </div><footer className="pp-drawer-footer"><a href={`${FOURM_PUBLIC_ORIGIN}/players?id=${encodeURIComponent(player.id)}`} className="ap-secondary" target="_blank" rel="noreferrer">Public profile <ExternalLink size={15} /></a>{canEditProfile && <button className="ap-primary" onClick={() => onAction('Edit profile', player)}><SquarePen size={16} aria-hidden="true" />Edit profile</button>}</footer>
+    </div><footer className="pp-drawer-footer">{quick ? <button type="button" className="ap-secondary" onClick={onClose}>Close</button> : <a href={`${FOURM_PUBLIC_ORIGIN}/players?id=${encodeURIComponent(player.id)}`} className="ap-secondary" target="_blank" rel="noreferrer">Public profile <ExternalLink size={15} /></a>}{canEditProfile && <button className="ap-primary" onClick={() => onAction('Edit profile', player)}><SquarePen size={16} aria-hidden="true" />Edit profile</button>}</footer>
   </Dialog>;
 }
 
 export default function PlayersWorkspace({ session, client = supabase, scopeId, permissions, canManageLicences }) {
-  const canManageAccounts = permissions?.role === 'super_admin' && scopeId === 'all';
-  const canEditProfile = canManageAccounts || (scopeId === 'all' && permissions?.allowed_tabs?.includes('players'));
+  const { canManageAccounts, canEditProfile } = playerAccess(permissions, scopeId);
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -270,7 +271,7 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
       {view === 'directory' && <nav className="ap-pagination" aria-label="Player pages"><span>{filtered.length ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)}` : '0'} of {filtered.length.toLocaleString()} {filtered.length === 1 ? 'player' : 'players'} · 50 per page</span><div><button className="ap-secondary" disabled={page === 1} onClick={() => update({ p: page - 1 })}><ChevronLeft size={16} />Previous</button><span>Page {page} of {pageCount}</span><button className="ap-secondary" disabled={page >= pageCount} onClick={() => update({ p: page + 1 })}>Next<ChevronRight size={16} /></button></div></nav>}
       </div>}
       {params.has('player') && !selected && <div className="pp-notice">This player is not available to the current account.<button className="ap-text-button" onClick={() => update({ player: '' })}>Dismiss</button></div>}
-      {selected && <PlayerDrawer canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={(name, player) => setAction({ name, player })} />}
+      {selected && <PlayerDrawer userId={sessionId} scopeId={scopeId} canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={(name, player) => setAction({ name, player })} />}
     </>}
 {sessionId && (canManageAccounts || (canEditProfile && action?.name === 'Edit profile')) && (['Edit profile', 'Add player'].includes(action?.name) ? <PlayerProfileEditDialog key={`${sessionId}:${scopeId}:${action.player?.id || "new"}`} client={client} creating={action.name === "Add player"} canManageLicences={canManageLicences} canManageIdentity={canManageAccounts} canAssignPlayerTeams={canManageAccounts} playerTeamsAvailable={data?.playerTeamsAvailable} userId={sessionId} scopeId={scopeId} player={action.player} onClose={() => setAction(null)} onSaved={saved => { setData(current => current ? ({ ...current, players: action.name === "Add player" ? [saved, ...current.players] : current.players.map(player => String(player.id) === String(saved.id) ? { ...player, ...saved } : player) }) : current); setAction(null); setNotice('Player profile changes saved. No payment was collected or sign-in account migrated.'); }}/> : action && <PlayerAccountDialog client={client} userId={sessionId} scopeId={scopeId} key={`${sessionId}:${scopeId}:${action.name}:${action.player?.id}`} action={action.name} player={action.player} onClose={() => setAction(null)} onDeleted={id => {
   setAction(null);
