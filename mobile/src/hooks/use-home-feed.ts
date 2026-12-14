@@ -106,10 +106,11 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
   const presentationIds = [...new Set(presented.filter(event => event.id > 0).map(event => event.id))].slice(0, 3);
   const tourPresentation = useHomeResource(owner, active, `tour-presentation:${presentationIds.join(',')}`, 900000, () => fetchHomeTourPresentation(presented), !local && signedIn && presentationIds.length > 0);
   useEffect(() => {
-    if (!active || local) return;
-    const timer = setInterval(() => { void live.refresh(true); }, 60000);
+    if (!active || !owner) return;
+    const refreshRail = local ? spotlight.refresh : live.refresh;
+    const timer = setInterval(() => { void refreshRail(true); }, local ? 90000 : 60000);
     return () => clearInterval(timer);
-  }, [active, local, live.refresh]);
+  }, [active, local, owner?.key, live.refresh, spotlight.refresh]);
   const refresh = async () => {
     await Promise.allSettled([profile, clubArea, completion, schedule, payments, following, matches,
       ...(local ? [spotlight, happening, results, media] : [tour, fixtures, live, fip, news])].map(resource => resource.refresh(true)));

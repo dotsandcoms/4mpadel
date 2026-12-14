@@ -53,6 +53,41 @@ test('coach contact actions accept published formats and reject unsafe schemes',
   assert.equal(api.coachPublicUrl('javascript:alert(1)'), undefined);
 });
 
+test('coach links normalize usernames and bare website domains', () => {
+  const { api } = fixture(null);
+  assert.equal(api.coachInstagramUrl('@Coach_Padel'), 'https://www.instagram.com/coach_padel/');
+  assert.equal(api.coachInstagramUrl('instagram.com/Coach.Padel/?igsh=example'), 'https://www.instagram.com/coach.padel/');
+  assert.equal(api.coachInstagramUrl('https://www.instagram.com/p/abc123/'), undefined);
+  assert.equal(api.coachInstagramUrl('https://example.test/coach'), undefined);
+  assert.equal(api.coachWebsiteUrl('padel.example.co.za/bookings'), 'https://padel.example.co.za/bookings');
+  assert.equal(api.coachWebsiteUrl('https://user:pass@example.test'), undefined);
+  assert.equal(api.coachWebsiteUrl('not a link'), undefined);
+});
+
+test('the Instagram field shows just the username and accepts pasted profile links', () => {
+  const { api } = fixture(null);
+  assert.equal(api.COACH_INSTAGRAM_PREFIX, 'https://www.instagram.com/');
+  assert.equal(api.coachInstagramField('https://www.instagram.com/Coach.Padel/?igsh=example'), 'coach.padel');
+  assert.equal(api.coachInstagramField('@coach_padel'), 'coach_padel');
+  assert.equal(api.coachInstagramField('https://example.co.za/coach'), 'https://example.co.za/coach');
+  assert.equal(api.coachInstagramField(''), '');
+  assert.equal(api.coachInstagramUrl(api.coachInstagramField('@coach_padel')), 'https://www.instagram.com/coach_padel/');
+});
+
+test('the coach website input prefills a prefix and preserves pasted URLs', () => {
+  const { api } = fixture(null);
+  const empty = api.coachWebsiteField('');
+  assert.equal(empty.prefix, 'https://www.');
+  assert.equal(empty.suffix, '');
+  assert.equal(api.coachWebsiteFieldValue('example.co.za', empty.prefix), 'https://www.example.co.za');
+  assert.equal(api.coachWebsiteFieldValue('www.example.co.za', empty.prefix), 'https://www.example.co.za');
+  assert.equal(api.coachWebsiteFieldValue('https://example.co.za/book', empty.prefix), 'https://example.co.za/book');
+  assert.equal(api.coachWebsiteField('https://example.co.za/book').prefix, 'https://');
+  assert.equal(api.coachWebsiteField('https://example.co.za/book').suffix, 'example.co.za/book');
+  assert.equal(api.coachWebsiteFieldValue('', empty.prefix), '');
+  assert.equal(api.coachWebsiteFieldValue('https://www.', empty.prefix), '');
+});
+
 test('venues follow the editor separators and repeated names appear once', () => {
   const { api } = fixture(null);
   assert.deepEqual([...api.coachVenues('Net Set Sandton · 10by20 KCC / Central, 10by20 KCC')],
@@ -74,7 +109,7 @@ test('coach messaging uses the approved listing ID and works with an earlier ser
   assert.equal(await fixture({ playerId: 'untrusted', conversationId: coachId }).api.fetchCoachMessageTarget(coachId, signal), null);
 });
 
-test('the coach contact row offers Email and Call if in-app messaging is unavailable', async () => {
+test('the coach profile shows public links, contact actions and gallery photos', async () => {
   const { api } = fixture({ unavailable: true });
   const native = Object.fromEntries(['ActivityIndicator', 'Modal', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View'].map(name => [name, name]));
   native.StyleSheet = { create: styles => styles };
@@ -96,8 +131,11 @@ test('the coach contact row offers Email and Call if in-app messaging is unavail
     '@/components/messaging/messaging-provider': { useMessagingInbox: () => ({ owner: 'viewer', status: { enabled: true } }) },
     '@/lib/coaches': {
       ...api,
+      coachGalleryPhotoUrl: path => 'https://storage.example.test/' + path,
       fetchCoachProfile: async () => ({
         id: coachId, full_name: 'Example Coach', email: 'coach@example.test', contact_number: '+27825550123',
+        instagram_link: '@example_coach', website_link: 'example.co.za', youtube_link: 'https://www.youtube.com/@example_coach',
+        gallery_photo_paths: ['2/coach_gallery_bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb.jpg'],
       }),
     },
     '@/lib/site': {},
@@ -114,6 +152,14 @@ test('the coach contact row offers Email and Call if in-app messaging is unavail
     assert.equal(tree.root.findAllByProps({ accessibilityLabel: 'Message Example Coach' }).length, 0);
     assert.equal(tree.root.findByProps({ accessibilityLabel: 'Email Example Coach' }).findByType('Icon').props.name, 'mail-outline');
     assert.equal(tree.root.findByProps({ accessibilityLabel: 'Call Example Coach' }).findByType('Icon').props.name, 'call-outline');
+    const links = tree.root.findAllByType('Pressable').filter(node => node.props.accessibilityRole === 'link');
+    assert.deepEqual(links.map(node => node.findByType('Text').props.children), ['Website', 'Instagram']);
+    const photosTab = tree.root.findAllByType('Pressable').find(node =>
+      node.props.accessibilityRole === 'tab' && node.findByType('Text').props.children === 'Photos');
+    await act(async () => photosTab.props.onPress());
+    const photo = tree.root.findByProps({ accessibilityLabel: 'Open photo 1 of 1' });
+    assert.equal(photo.findByType('Image').props.source.uri,
+      'https://storage.example.test/2/coach_gallery_bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb.jpg');
   } finally {
     if (tree) await act(async () => tree.unmount());
   }

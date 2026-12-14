@@ -90,11 +90,11 @@ export const GUIDES: Record<GuideId, Guide> = {
     { ...event, target: 'event.registration', optional: true, title: 'Watch the entry deadline', body: 'The registration panel shows when entries open or close, with the local date, time and countdown. Register opens entry options; existing entrants can manage their entry here.' },
     { ...event, target: 'event.progress', optional: true, title: 'Follow tournament progress', body: 'See where the tournament is in its journey, from registration through the draws and play. This changes as the event progresses.' },
     { ...event, target: 'event.tabs', title: 'Look beyond Overview', body: 'Use Players for the entry list, Draws for the brackets, Results for scores, and Media for event photos. Availability depends on what has been published.' },
-    { ...event, target: 'event.messages', title: 'Stay in the event conversation', body: 'Announcements & discussions opens the event’s conversations. Read organiser announcements or join the player discussion when your entry and messaging access allow it.' },
+    { ...event, target: 'event.messages', title: 'Stay in the event conversation', body: 'Tap the message icon next to the bell to read organiser announcements or join the player discussion when your entry and messaging access allow it.' },
   ] },
   eventChat: { id: 'eventChat', title: 'Announcements & discussion', detail: 'Organiser updates and player conversation', icon: 'chatbubbles-outline', contextualOnly: true, steps: [
     { path: '/messages/events', target: 'eventChat.announcements', title: 'Updates from the organisers', body: 'Announcements is for official event updates. Only organisers post here, so important information stays easy to find.' },
-    { path: '/messages/events', target: 'eventChat.discussion', title: 'Join the courtside conversation', body: 'Discussion lets eligible players and organisers reply. If it’s locked, follow the setup or entry instructions shown on the card to get access.' },
+    { path: '/messages/events', target: 'eventChat.discussion', title: 'Join the courtside conversation', body: 'Eligible players and organisers can reply until the event ends. If the card asks you to set up messaging or confirm your entry, follow the steps shown.' },
   ] },
 };
 

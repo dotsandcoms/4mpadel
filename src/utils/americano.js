@@ -1,3 +1,5 @@
+export { generateAmericano, validateAmericanoScore, americanoStandings } from '../../mobile/src/lib/americano-core.js';
+
 /** Individual Americano: fixed partner rotation, fixed-total rally scoring. */
 export function americanoPlayers(registrations) {
     const players = new Map();
@@ -9,56 +11,6 @@ export function americanoPlayers(registrations) {
         if (!players.has(key)) players.set(key, { id: String(row.id), name: row.full_name || `Player ${players.size + 1}` });
     }
     return [...players.values()];
-}
-
-export function generateAmericano(players, { rounds = players.length - 1, points = 24, courts = players.length / 4 } = {}) {
-    const n = players.length;
-    if (n < 4 || n > 64 || n % 4) throw new Error('Americano needs 4–64 individual players, in multiples of four.');
-    if (new Set(players.map(p => p.id)).size !== n) throw new Error('Each player must appear once.');
-    if (!Number.isInteger(rounds) || rounds < 1 || rounds > n - 1) throw new Error(`Choose 1–${n - 1} rounds.`);
-    if (!Number.isInteger(points) || points < 1 || points > 2147483647) throw new Error('Enter total rally points as a positive whole number (up to 2,147,483,647).');
-    if (!Number.isInteger(courts) || courts < 1 || courts > n / 4) throw new Error(`Choose 1–${n / 4} courts.`);
-    const rotation = players.map(p => p.id);
-    const opponents = new Map();
-    const meetings = (a, b) => opponents.get([a, b].sort().join(':')) || 0;
-    const fixtures = [];
-    for (let round = 1; round <= rounds; round++) {
-        const pairs = Array.from({ length: n / 2 }, (_, i) => [rotation[i], rotation[n - 1 - i]]);
-        // Match the fixed partnerships against the least-repeated opponents.
-        let match = 0;
-        while (pairs.length) {
-            const one = pairs.shift();
-            let best = 0;
-            let cost = Infinity;
-            pairs.forEach((two, i) => {
-                const score = one.reduce((sum, a) => sum + two.reduce((s, b) => s + meetings(a, b), 0), 0);
-                if (score < cost) { cost = score; best = i; }
-            });
-            const two = pairs.splice(best, 1)[0];
-            one.forEach(a => two.forEach(b => opponents.set([a, b].sort().join(':'), meetings(a, b) + 1)));
-            fixtures.push({ id: `r${round}-m${++match}`, round, court: (match - 1) % courts + 1, wave: Math.floor((match - 1) / courts) + 1, one, two, score: null });
-        }
-        rotation.splice(1, 0, rotation.pop());
-    }
-    return { players, rounds, points, courts, fixtures };
-}
-
-export function validateAmericanoScore(score, points) {
-    return Number.isInteger(points) && points > 0 && points <= 2147483647 && Array.isArray(score) && score.length === 2 && score.every(n => Number.isInteger(n) && n >= 0) && score[0] + score[1] === points;
-}
-
-export function americanoStandings(state) {
-    const rows = new Map(state.players.map(p => [p.id, { ...p, played: 0, won: 0, points: 0, against: 0 }]));
-    state.fixtures.forEach(m => {
-        if (!validateAmericanoScore(m.score, state.points)) return;
-        [m.one, m.two].forEach((side, i) => side.forEach(id => {
-            const row = rows.get(id);
-            row.played++; row.points += m.score[i]; row.against += m.score[1 - i];
-            if (m.score[i] > m.score[1 - i]) row.won++;
-        }));
-    });
-    const sorted = [...rows.values()].sort((a, b) => b.points - a.points || (b.points - b.against) - (a.points - a.against) || b.won - a.won || a.name.localeCompare(b.name));
-    return sorted.map((row) => ({ ...row, position: 1 + sorted.findIndex(p => p.points === row.points && p.points - p.against === row.points - row.against && p.won === row.won) }));
 }
 
 /** Schedule complete waves; all players finish a round before the next starts. */

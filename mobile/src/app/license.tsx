@@ -12,6 +12,7 @@ import { ErrorBanner } from '@/components/error-banner';
 import { LicenseBenefits } from '@/components/license-benefits';
 import { LicenseSummary } from '@/components/license-summary';
 import { formatMoney } from '@/lib/event-rules';
+import { fetchPublishedFederationBranding } from '@/lib/federation-branding';
 import { fetchLicenses, invokeLicense, licenseDate, type LicenseBundle, type LicenseQuote, type LicenseCheckoutError } from '@/lib/licenses';
 import { loadingBlue, lightBrand as brand } from '@/theme/tokens';
 type Attempt = {
@@ -25,6 +26,7 @@ type Attempt = {
 export default function LicenseScreen() {
   const router = useRouter(),
     insets = useSafeAreaInsets();
+  const [sapaLogoUrl, setSapaLogoUrl] = useState<string | null>(null);
   const [bundle, setBundle] = useState<LicenseBundle | null>(null),
     [seasons, setSeasons] = useState<{
       year: number;
@@ -80,7 +82,14 @@ export default function LicenseScreen() {
       setLoading(false);
     }
   }, []);
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void load();
+    void fetchPublishedFederationBranding(supabase).catch(() => null).then(branding => {
+      if (active) setSapaLogoUrl(branding?.logoUrl ?? null);
+    });
+    return () => { active = false; };
+  }, [load]));
   useEffect(() => {
     const sub = Linking.addEventListener('url', ({
       url
@@ -190,7 +199,7 @@ export default function LicenseScreen() {
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 24, gap: 20 }}>
       {loading && <ActivityIndicator color={loadingBlue} accessibilityLabel="Loading licences" />}
       {profileIssue && <View style={{ gap: 8 }}><Text style={{ color: brand.muted, lineHeight: 21 }}>Missing: {profileIssue.join(', ') || 'player profile details'}.</Text><HomeAction label="Edit profile" onPress={() => router.push('/edit-profile')} /></View>}
-      {bundle && <LicenseSummary bundle={bundle} />}
+      {bundle && <LicenseSummary bundle={bundle} logoUrl={sapaLogoUrl} />}
       {!loading && bundle && <LicenseBenefits key={bundle.license_number ?? ''} bundle={bundle} />}
       <Text accessibilityRole="header" style={{ color: brand.premium, fontSize: 20, fontWeight: '600' }}>Buy or renew an annual licence</Text>
       {previousTemporary && <View style={{ gap: 8 }}><Text style={{ color: brand.muted, fontSize: 14, lineHeight: 21 }}>A previous temporary-licence payment needs a status check. New temporary licences are added when you register and pay for an event.</Text></View>}

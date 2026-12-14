@@ -10,7 +10,11 @@ function load(file, dependencies = {}, globals = {}) {
   return mod.exports;
 }
 const publication = load('src/lib/event-publication.ts');
-const home = load('src/lib/home.ts', { './event-publication': publication });
+const home = load('src/lib/home.ts', {
+  './event-publication': publication,
+  './home-feed': load('src/lib/home-feed.ts'),
+  '@/lib/event-rules': load('src/lib/event-rules.ts'),
+});
 const { registrationStates, resolveFeaturedCta, selectSpotlightEvents, eventCardTags } = home;
 const base = { id: 1, start_date: '2099-10-10', registrationKnown: true, allow_payments: true };
 const cta = patch => resolveFeaturedCta({ ...base, ...patch });
@@ -56,25 +60,36 @@ test('finished events show results', () => {
   assert.equal(cta({ end_date: '2000-01-01', isRegistered: true }).label, 'View results');
 });
 
-test('spotlight only shows featured events, with pinned events first', () => {
-  const event = (id, patch = {}) => ({ id, start_date: `2099-10-${String(id).padStart(2, '0')}`, ...patch });
-  const curated = [event(2, { featured_event: true }), event(9, { is_spotlight: true })];
-  const upcoming = [event(1), event(3), event(4), event(5)];
-  assert.deepEqual(Array.from(selectSpotlightEvents([...curated, ...upcoming]), row => row.id), [9, 2]);
-  assert.deepEqual(curated.map(row => row.id), [2, 9]);
+test('live and finished Spotlight actions override entry and balance actions at SAST event times', () => {
+  const event = { ...base, start_date: '2026-12-10', end_date: '2026-12-11', start_time: '09:00:00', end_time: '18:30:00', isRegistered: true };
+  assert.equal(resolveFeaturedCta(event, Date.parse('2026-12-10T06:59:59Z')).action, 'manage');
+  assert.equal(resolveFeaturedCta({ ...event, hasEntryBalance: true }, Date.parse('2026-12-10T07:00:00Z')).action, 'matches');
+  assert.equal(resolveFeaturedCta(event, Date.parse('2026-12-11T16:30:00Z')).action, 'results');
 });
 
-test('spotlight stays below five when fewer eligible events exist', () => {
-  const event = { id: 1, start_date: '2099-10-01', featured_event: true };
-  assert.equal(selectSpotlightEvents([event, event]).length, 1);
-  assert.equal(selectSpotlightEvents([]).length, 0);
+test('Spotlight includes the next three active SAPA Pro Tour events plus all manually featured events', () => {
+  const event = (id, patch = {}) => ({ id, start_date: `2026-12-${String(id).padStart(2, '0')}`, ...patch });
+  const rows = [
+    event(1, { sapa_status: 'Major', featured_event: true }),
+    event(2, { sapa_status: 'Gold', is_spotlight: true }),
+    event(8, { sapa_status: 'Major', event_status: 'cancelled' }),
+    event(9, { is_spotlight: true }),
+    event(10, { sapa_status: 'Gold', featured_event: true }),
+    event(11, { sapa_status: 'Silver' }),
+    event(12, { sapa_status: 'S Gold' }),
+    event(13, { sapa_status: 'Major' }),
+    event(14, { sapa_status: 'Super Gold' }),
+    event(15, { featured_event: true }),
+    event(16, { featured_event: true }),
+    event(17, { featured_event: true }),
+    event(18, { featured_event: true }),
+    event(19, { featured_event: true }),
+  ];
+  const now = Date.parse('2026-12-08T10:00:00Z');
+  assert.deepEqual(Array.from(selectSpotlightEvents(rows, now), row => row.id), [9, 10, 12, 13, 15, 16, 17, 18, 19]);
+  assert.deepEqual(Array.from(selectSpotlightEvents([rows[4], rows[4]], now), row => row.id), [10]);
+  assert.equal(selectSpotlightEvents([], now).length, 0);
 });
-
-test('spotlight supports up to five featured cards', () => {
-  const curated = Array.from({ length: 7 }, (_, index) => ({ id: index + 1, featured_event: true, start_date: '2099-10-01' }));
-  assert.deepEqual(Array.from(selectSpotlightEvents(curated), row => row.id), [1, 2, 3, 4, 5]);
-});
-
 test('both promotion flags expire at the end of the second South African day after the event', () => {
   const featured = { id: 11, start_date: '2026-12-03', end_date: '2026-12-05', featured_event: true };
   const spotlight = { id: 12, start_date: '2026-12-05', is_spotlight: true };
@@ -85,8 +100,8 @@ test('both promotion flags expire at the end of the second South African day aft
   const after = publication.eventPromotionCutoff(Date.parse('2026-12-07T22:00:00.000Z'));
   assert.equal(before, '2026-12-05');
   assert.equal(after, '2026-12-06');
-  assert.deepEqual(Array.from(selectSpotlightEvents([featured, older, spotlight, next, undated], before), event => event.id), [12, 11, 14]);
-  assert.deepEqual(Array.from(selectSpotlightEvents([featured, spotlight, older, next, undated], after), event => event.id), [14]);
+  assert.deepEqual(Array.from(selectSpotlightEvents([featured, older, spotlight, next, undated], Date.parse('2026-12-07T21:59:59.999Z')), event => event.id).sort(), [11, 12, 14]);
+  assert.deepEqual(Array.from(selectSpotlightEvents([featured, spotlight, older, next, undated], Date.parse('2026-12-07T22:00:00.000Z')), event => event.id), [14]);
 });
 
 test('an open promotion list updates at South African midnight and cancels its timer on close', () => {

@@ -8,6 +8,7 @@
           { "/": "/rankings" },
           { "/": "/calendar/*" },
           { "/": "/clubs/*" },
+          { "/": "/americano/*" },
           { "/": "/pro/results" }
         ]
       }

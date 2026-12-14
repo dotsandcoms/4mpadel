@@ -525,7 +525,7 @@ const Admin = () => {
                                             onViewChange={setOrgPortalView}
                                         />
                                     )}
-                                    {activeTab === 'players' && <PlayerManager canManageLicenses={hasPermission('licenses')} />}
+                                    {activeTab === 'players' && <PlayerManager canManageLicenses={hasPermission('licenses')} canAssignPlayerTeams={Boolean(adminAccountId)} />}
                                     {activeTab === 'blog' && <BlogManager />}
                                     {activeTab === 'calendar' && (
                                         <CalendarManager canReviewEvents={Boolean(adminAccountId)} pendingEventCount={pendingEventCount} />

@@ -126,12 +126,24 @@ export async function fetchCalendarEvents(): Promise<EventDetail[]> {
 }
 
 export async function fetchEvent(identifier: string): Promise<EventDetail> {
-  const query = supabase.from('calendar').select('*')
-    .neq('is_visible', false).or('sanction_status.eq.approved,sanction_status.is.null');
-  const { data, error } = await (/^\d+$/.test(identifier)
-    ? query.eq('id', Number(identifier)) : query.eq('slug', identifier)).maybeSingle();
-  if (error) throw error;
-  if (!data) throw new Error('This event is no longer available. Browse the calendar for other events.');
+  const eventQuery = () => supabase.from('calendar').select('*')
+    .or('sanction_status.eq.approved,sanction_status.is.null');
+  const numeric = /^\d+$/.test(identifier);
+  const result = await (numeric ? eventQuery().eq('id', Number(identifier)) : eventQuery().eq('slug', identifier)).maybeSingle();
+  if (result.error) throw result.error;
+  let data = result.data;
+  if (!data && !numeric) {
+    const alias = await supabase.rpc('resolve_calendar_slug_alias', { p_slug: identifier });
+    if (alias.error && alias.error.code !== 'PGRST202') throw alias.error;
+    if (alias.data != null) {
+      const current = await eventQuery().eq('id', alias.data).maybeSingle();
+      if (current.error) throw current.error;
+      data = current.data;
+    }
+  }
+  if (!data || (data.is_visible === false && data.is_manual !== true)) {
+    throw new Error('This event is no longer available. Browse the calendar for other events.');
+  }
   return data as EventDetail;
 }
 
