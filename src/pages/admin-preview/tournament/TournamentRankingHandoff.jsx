@@ -1,10 +1,10 @@
-import { useEffect, useEffectEvent, useId, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { rankingHandoffStates } from './rankingHandoff.js';
 
-export default function TournamentRankingHandoff({ client, data, selectedDivision, readbackRevision }) {
+export default function TournamentRankingHandoff({ client, data, selectedDivision, readbackRevision, children }) {
     const [retry, setRetry] = useState(0);
     const [result, setResult] = useState({ loading: true });
-    const heading = useId();
 
     const readStatus = useEffectEvent(async signal => {
         setResult({ loading: true });
@@ -22,28 +22,20 @@ export default function TournamentRankingHandoff({ client, data, selectedDivisio
         return () => abort.abort();
     }, [client, readbackRevision, retry]);
 
-    if (typeof client.readRankingHandoff !== 'function' || result.rows === null) return null;
-    const rows = result.rows?.filter(row => !selectedDivision || row.divisionId === String(selectedDivision));
-    if (rows?.length === 0) return null;
+    const rows = result.rows?.filter(row => selectedDivision == null || row.divisionId === String(selectedDivision));
+    const statuses = new Map(rows?.map(row => [row.divisionId, rankingHandoffStates[row.state]]));
+    const showStatus = typeof client.readRankingHandoff === 'function' && result.rows !== null && rows?.length !== 0;
 
-    return <section className="tm-panel tm-stack" aria-labelledby={heading}>
-        <div className="tm-between">
-            <h3 id={heading}>Ranking points review</h3>
+    return <>
+        {children(statuses)}
+        {showStatus && <div className="tm-rank-refresh">
+            {result.loading && <p className="muted" role="status">Checking ranking points…</p>}
+            {result.error && <p role="alert" className="tm-notice">{result.error}</p>}
+            {rows?.some(row => ['awaiting_review', 'needs_review'].includes(row.state))
+                && <p>A platform administrator needs to review the outstanding points.</p>}
             <button type="button" className="tm-button quiet" disabled={result.loading} onClick={() => setRetry(attempt => attempt + 1)}>
-                {result.error ? 'Retry ranking status' : 'Refresh ranking status'}
+                <RefreshCw size={14} aria-hidden="true" />{result.error ? 'Retry ranking status' : 'Refresh ranking status'}
             </button>
-        </div>
-        {result.loading && <p className="muted" role="status">Checking ranking points…</p>}
-        {result.error && <p role="alert" className="tm-notice">{result.error}</p>}
-        {rows?.some(row => ['awaiting_review', 'needs_review'].includes(row.state))
-            && <p className="muted">A platform administrator reviews and confirms points for these divisions.</p>}
-        {rows?.length > 0 && <ul className="tm-list tm-finish-divisions" aria-label="Ranking points by division">
-            {rows.map(row => {
-                const status = rankingHandoffStates[row.state];
-                return <li key={row.divisionId} className="tm-list-item">
-                    <span>{row.divisionName}</span><strong className={'tm-status ' + status.tone}>{status.label}</strong>
-                </li>;
-            })}
-        </ul>}
-    </section>;
+        </div>}
+    </>;
 }

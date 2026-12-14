@@ -1,12 +1,13 @@
 import SearchableDropdown from '../../../components/SearchableDropdown';
-import React, { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import React, { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarDays, LockKeyhole, MessageSquare, Send, CalendarX } from 'lucide-react';
+import { CalendarDays, LockKeyhole, MessageSquare, Send, CalendarX, Maximize2, Minimize2 } from 'lucide-react';
 import { canMoveBooking, canShiftPublishedBookings, generateTournamentSchedule, publishedBookingEvidence, reviewBookingShift, tournamentFixtures, tournamentPlanningRounds, tournamentRestMinutes, scheduleIssues, localDay, localTime, localStamp } from './utils/tournament/scheduling';
 import { defaultSettings, tournamentWorkflow } from './utils/tournament/workflow';
 import { tournamentDivisionColors as divisionColorMap, divisionTextColor } from './utils/tournament/colors';
 import { canEditCourtAvailability } from './utils/tournament/permissions';
 import RoundPlanning from './RoundPlanning.jsx';
+import './Schedule.css';
 
 const dateLabel = date => new Date(`${date}T12:00:00`).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' });
 const courtNames = day => Array.from({ length: day?.courts_count || 0 }, (_, index) => `Court ${index + 1}`);
@@ -30,14 +31,18 @@ function mergeRoundPlan(rounds, plan) {
 const roundChoices = rounds => rounds.map(({ key, playDate, earliestTime }) => ({ key, playDate, earliestTime }));
 const scheduleMatchesSource = data => data.schedule.source_fingerprint === data.sourceFingerprint;
 const eventAllowsPublication = data => data.hostSchedule ? data.event.is_visible === true : data.event.is_visible !== false;
-const canReviewPublication = data => data?.schedule?.status === 'draft' && Number.isSafeInteger(data.schedule.revision)
+// Only an explicit, valid finish receipt closes schedule editing. A past date
+// or a resolved match alone does not mean the organiser has finished the event.
+const isFinished = data => typeof data?.tournamentFinish?.finishedAt === 'string'
+    && Number.isFinite(Date.parse(data.tournamentFinish.finishedAt));
+const canReviewPublication = data => !isFinished(data) && data?.schedule?.status === 'draft' && Number.isSafeInteger(data.schedule.revision)
     && data.schedule.revision > 0 && Boolean(data.sourceFingerprint) && scheduleMatchesSource(data)
     && data.capabilities?.includes('schedule') && eventAllowsPublication(data) && tournamentWorkflow(data).ready;
 const matchesPublicationReview = (data, review) => canReviewPublication(data)
     && String(data.event.id) === review.eventId && data.organisationId === review.organisationId
     && data.schedule.revision === review.revision && data.sourceFingerprint === review.sourceFingerprint
     && data.settingsRevision === review.settingsRevision;
-const canReviewShift = (data, fixtures) => Number.isInteger(data?.schedule?.revision) && data.schedule.revision > 0
+const canReviewShift = (data, fixtures) => !isFinished(data) && Number.isInteger(data?.schedule?.revision) && data.schedule.revision > 0
     && data.capabilities?.includes('schedule') && Boolean(data.sourceFingerprint)
     && (scheduleMatchesSource(data) || data.schedule.status === 'published' && tournamentWorkflow(data).ready
         && canShiftPublishedBookings(fixtures, data.schedule.assignments));
@@ -252,8 +257,44 @@ function ShiftBookingsDialog({ data, fixtures, day, divisionId, busy, onClose, o
     </dialog>;
 }
 
-export default function Schedule({ data, client, act, busy, go, href, selectedDivision, hostResults, onOpenEventMessages }) {
-    const [assignments, setAssignments] = useState(data.schedule?.assignments || {});
+// A native modal keeps the rest of Admin inert and lets the browser dismiss
+// nested booking dialogs and dropdowns before it dismisses the schedule.
+function useScheduleScreen(available) {
+    const [inlineHeight, setInlineHeight] = useState(null);
+    const expanded = available && inlineHeight !== null;
+    const frame = useRef(null);
+    const toggleButton = useRef(null);
+    const calendar = useRef(null);
+    const position = useRef(null);
+
+    const toggle = () => {
+        if (!frame.current || !calendar.current) return;
+        const { scrollTop, scrollLeft } = calendar.current;
+        position.current = { scrollTop, scrollLeft };
+        setInlineHeight(expanded ? null : frame.current.getBoundingClientRect().height);
+    };
+
+    useLayoutEffect(() => {
+        const container = frame.current;
+        if (!container) return;
+        if (expanded) container.showModal();
+        if (position.current) {
+            toggleButton.current.focus({ preventScroll: true });
+            Object.assign(calendar.current, position.current);
+            position.current = null;
+        }
+        if (expanded) return () => container.close();
+    }, [expanded]);
+
+    return { expanded, inlineHeight, frame, calendar, toggleButton, toggle };
+}
+
+export default function Schedule({ data, client, act, busy, error, go, href, selectedDivision, hostResults, onOpenEventMessages }) {
+    const finished = isFinished(data);
+    const [draftAssignments, setAssignments] = useState(data.schedule?.assignments || {});
+    const assignments = finished
+        ? data.schedule?.published_assignments ?? data.schedule?.assignments ?? {}
+        : draftAssignments;
     const [settings, setSettings] = useState(() => savedScheduleSettings(data));
     const [date, setDate] = useState(data.playDays.find(d => d.is_active)?.play_date || '');
     const [selected, setSelected] = useState('');
@@ -282,7 +323,8 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const canChangePublishedBooking = bookingChanges.key === bookingChangesKey && bookingChanges.allowed;
 
     const workflow = tournamentWorkflow(data);
-    const fixtures = workflow.canPlanSchedule ? tournamentFixtures(data) : [];
+    const hasBoard = finished ? Boolean(data.schedule) : workflow.canPlanSchedule;
+    const fixtures = hasBoard ? tournamentFixtures(data) : [];
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
     const days = data.playDays.filter(d => d.is_active);
     const pinnedBookings = Object.fromEntries(Object.entries(assignments).filter(([, booking]) => booking.pinned));
@@ -295,7 +337,9 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const hasRoundPlan = plannedRounds.some((round, index) => round.key !== planningRounds[index].key || round.playDate || round.earliestTime);
     const generationRoundPlan = hasRoundPlan ? roundChoices(plannedRounds) : [];
     const day = days.find(d => d.play_date === date) || days[0];
-    const shiftDay = workflow.canPlanSchedule && days.find(d => d.play_date === shiftScope?.playDate);
+    const { expanded, inlineHeight, frame, calendar, toggleButton, toggle } =
+        useScheduleScreen(hasBoard && Boolean(day));
+    const shiftDay = !finished && workflow.canPlanSchedule && days.find(d => d.play_date === shiftScope?.playDate);
     if (shiftScope && !shiftDay) setShiftScope(null);
     const selectedMatch = fixtures.find(f => f.id === selected);
     const selectedBooking = assignments[selected];
@@ -309,7 +353,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         && data.schedule?.status === 'published' && !dirty && !stale && !issues.length
         && data.event.is_visible === true && data.event.event_status !== 'cancelled';
     const canEditAvailability = canEditCourtAvailability(data.capabilities);
-    const canMove = match => !busy && (!stale || canShift && !dirty) && data.capabilities.includes('schedule')
+    const canMove = match => !finished && !busy && (!stale || canShift && !dirty) && data.capabilities.includes('schedule')
         && canMoveBooking(match) && Boolean(assignments[match.id]);
     const inSelectedDivision = fixture => selectedDivision == null || String(fixture.division_id) === String(selectedDivision);
     const canMoveSelection = canMove(selectedMatch) && inSelectedDivision(selectedMatch);
@@ -322,6 +366,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
 
     const editDay = days.find(d => d.play_date === bookingEdit?.day);
     const reviewPublication = event => {
+        if (!canPublish) return;
         const bookings = Object.values(data.schedule.assignments || {});
         setPublication({
             eventId: String(data.event.id), eventName: data.event.event_name, organisationId: data.organisationId,
@@ -333,6 +378,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         });
     };
     const publish = async () => {
+        if (!canPublish) return;
         await act(async () => {
             const fresh = await client.load(publication.eventId);
             if (!matchesPublicationReview(fresh, publication)) throw new Error('The saved timetable changed. Review the current draft before publishing.');
@@ -341,7 +387,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         setPublication(null);
     };
     const saveReviewedBooking = async (review, planBooking, success) => {
-        if (busy || dirty) return;
+        if (finished || busy || dirty) return;
         const changed = 'The timetable changed. Review the booking again.';
         await act(async () => {
             if (!matchesShiftReview(data, fixtures, review)) throw new Error(changed);
@@ -382,12 +428,13 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         const { evidence, booking } = publishedReview;
         await act(async () => {
             const fresh = await client.load(evidence.eventId);
+            if (isFinished(fresh)) throw new Error('This tournament has finished.');
             await client.changePublishedBooking(fresh, evidence, booking);
         }, booking ? 'New court booking published' : 'Booking removed from the public timetable');
         setPublishedReview(null);
     };
     const generateInitial = () => {
-        if (!workflow.canPlanSchedule || data.schedule || !days.length || busy) return;
+        if (finished || !workflow.canPlanSchedule || data.schedule || !days.length || busy) return;
         let plan;
         try { plan = generateTournamentSchedule(data, data.settings, initialBookings, generationRoundPlan); }
         catch (error) { setNotice({ message: error.message, error: true }); return; }
@@ -395,11 +442,13 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         return act(() => client.saveSchedule(data, plan), 'Private schedule saved for review.');
     };
     const setPin = (id, pinned) => {
+        if (finished) return;
         setAssignments(current => ({ ...current, [id]: { ...current[id], pinned } }));
         setDirty(true);
         setNotice(null);
     };
     const rebuild = () => {
+        if (finished) return;
         let plan;
         const { finalsTime, divisionFinalTimes, divisionRoles } = savedScheduleSettings(data);
         const rebuildSettings = { ...data.settings, finalsTime, divisionFinalTimes, divisionRoles };
@@ -410,12 +459,12 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         act(() => client.saveSchedule(data, plan), 'Private schedule rebuilt for review.');
     };
     useEffect(() => {
-        if (!dirty) return;
+        if (finished || !dirty) return;
         const warn = event => { event.preventDefault(); event.returnValue = ''; };
         const guard = event => { if (event.target.closest('a[href]') && !window.confirm('Leave without saving your schedule moves?')) { event.preventDefault(); event.stopPropagation(); } };
         window.addEventListener('beforeunload', warn); document.addEventListener('click', guard, true);
         return () => { window.removeEventListener('beforeunload', warn); document.removeEventListener('click', guard, true); };
-    }, [dirty]);
+    }, [dirty, finished]);
     const selectBooking = id => {
         const saved = assignments[id];
         const unscheduled = !saved && canChangePublishedBooking && publishedBookingEvidence(data, id);
@@ -452,6 +501,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         }
     };
     const regenerate = () => {
+        if (finished) return;
         if (data.schedule && !window.confirm('Rebuild unpinned bookings with these settings? Manually pinned and started matches will stay in place.')) return;
         const updatedDays = data.playDays.map(d => ({ ...d, match_duration_minutes: Number(settings.duration), minimum_break_minutes: Number(settings.rest) }));
         const pins = data.schedule ? pinnedBookings : initialBookings;
@@ -462,11 +512,18 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
             await client.saveSettings(data, { ...settings, divisionColors: data.settings.divisionColors }, updatedDays);
             try {
                 const fresh = await client.load(data.event.id);
+                if (isFinished(fresh)) throw new Error('This tournament has finished.');
                 await client.saveSchedule(fresh, generateTournamentSchedule(fresh, settings, pins, generationRoundPlan));
             } catch (error) { throw new Error('Availability settings were saved, but the schedule was not regenerated. Refresh and review before retrying. ' + error.message); }
         }, 'Schedule regenerated. Review the private draft before publishing.');
     };
-    if (!workflow.canPlanSchedule) return <section className="tm-panel tm-stack">
+    const resultsLink = (hostResults || data.capabilities.some(c => ['results', 'corrections'].includes(c)))
+        && <button type="button" className="tm-button primary" onClick={() => go('results')}>Open results</button>;
+    if (finished && (!hasBoard || !day)) return <section className="tm-panel tm-between">
+        <div><h2>Tournament finished</h2><p className="muted">No court timetable is available for this tournament.</p></div>
+        {resultsLink}
+    </section>;
+    if (!hasBoard) return <section className="tm-panel tm-stack">
         <h2>Waiting for division draws</h2>
         <p className="muted">{workflow.privatePlanning ? 'Prepare and save a draw for every active division to plan courts.' : 'Publish every active division draw before generating the court schedule.'}</p>
         {workflow.planningBlockers.map(blocker => <div className="tm-list-item" key={blocker.divisionId}>
@@ -488,35 +545,48 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
     const slots = Array.from({ length: Math.ceil((lastMinute - firstMinute) / 30) }, (_, i) => {
         const m = firstMinute + i * 30; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
     });
-    return <div className="tm-stack">
-        <div className="tm-between">
-            <div><h2>Tournament schedule</h2><p className="muted">{settings.duration} min matches · {tournamentRestMinutes(days, settings)} min rest · SAST · all divisions included</p></div>
+    const Frame = expanded ? 'dialog' : 'div';
+    return <div style={expanded ? { height: inlineHeight } : undefined}>
+        <Frame ref={frame} className={expanded ? 'tm-schedule-screen' : 'tm-stack'}
+            aria-label={expanded ? 'Tournament schedule' : undefined} onCancel={event => {
+                if (event.target !== event.currentTarget || event.defaultPrevented) return;
+                event.preventDefault();
+                toggle();
+            }}>
+        <div className="tm-between tm-schedule-heading">
+            <div className={expanded ? 'tm-sr-only' : undefined}><h2>Tournament schedule</h2><p className="muted">{settings.duration} min matches · {tournamentRestMinutes(days, settings)} min rest · SAST · all divisions included</p></div>
+            <button type="button" className="tm-button tm-screen-toggle" ref={toggleButton} onClick={toggle}>
+                {expanded ? <><Minimize2 size={16} aria-hidden="true" />Exit full screen</>
+                    : <><Maximize2 size={16} aria-hidden="true" />Full screen</>}
+            </button>
             <div className="tm-actions">
-                {data.schedule && <span className={'tm-status ' + (data.schedule.status === 'published' && !dirty ? 'done' : '')}>{dirty ? 'Unsaved moves' : data.schedule.status === 'published' ? 'Published' : 'Private draft'}</span>}
+                {finished ? <span className="tm-status done">Tournament finished</span>
+                    : data.schedule && <span className={'tm-status ' + (data.schedule.status === 'published' && !dirty ? 'done' : '')}>{dirty ? 'Unsaved moves' : data.schedule.status === 'published' ? 'Published' : 'Private draft'}</span>}
                 {canShift && <button type="button" className="tm-button" disabled={busy || dirty}
                     onClick={() => setShiftScope({ playDate: day.play_date, divisionId: selectedDivision })}>Shift bookings</button>}
-                {data.schedule?.status === 'published' && !dirty && (hostResults || data.capabilities.some(c => ['results', 'corrections'].includes(c))) && <button className="tm-button primary" onClick={() => go('results')}>Open results</button>}
+                {(finished || (data.schedule?.status === 'published' && !dirty)) && resultsLink}
                 {canMessagePlayers && <button type="button" className="tm-button" disabled={busy}
                     onClick={() => onOpenEventMessages(data.event)}><MessageSquare size={14} />Message players</button>}
-                {dirty && <button className="tm-button" disabled={busy || stale || issues.length > 0} onClick={() => act(() => client.saveSchedule(data, { assignments, fixtures, settings }), 'Private changes saved')}>Save draft</button>}
-                {data.schedule?.status === 'draft' && <button className="tm-button primary" disabled={busy || !canPublish} onClick={reviewPublication}><Send size={14} />Publish schedule</button>}
+                {!finished && dirty && <button className="tm-button" disabled={busy || stale || issues.length > 0} onClick={() => act(() => client.saveSchedule(data, { assignments, fixtures, settings }), 'Private changes saved')}>Save draft</button>}
+                {!finished && data.schedule?.status === 'draft' && <button className="tm-button primary" disabled={busy || !canPublish} onClick={reviewPublication}><Send size={14} />Publish schedule</button>}
             </div>
         </div>
-        {publication && <PublishScheduleDialog review={publication} busy={busy} trigger={publication.trigger} current={canPublish && matchesPublicationReview(data, publication)}
+        {expanded && error && <div role="alert" className="tm-notice">{error}</div>}
+        {!finished && publication && <PublishScheduleDialog review={publication} busy={busy} trigger={publication.trigger} current={canPublish && matchesPublicationReview(data, publication)}
             onClose={() => setPublication(null)} onPublish={publish} />}
         {shiftScope && shiftDay && <ShiftBookingsDialog {...{data, fixtures, busy}} day={shiftDay} divisionId={shiftScope.divisionId}
             onClose={() => setShiftScope(null)} onSave={saveShift} />}
-        {publishedReview && <PublishedBookingDialog review={publishedReview} current={currentPublishedReview} busy={busy}
+        {!finished && publishedReview && <PublishedBookingDialog review={publishedReview} current={currentPublishedReview} busy={busy}
             onClose={() => setPublishedReview(null)} onConfirm={changePublishedBooking} />}
-        {moveReview && <MoveBookingDialog review={moveReview} busy={busy}
+        {!finished && moveReview && <MoveBookingDialog review={moveReview} busy={busy}
             current={matchesShiftReview(data, fixtures, moveReview) && canMoveBooking(fixtures.find(f => f.id === moveReview.scope.id))}
             onClose={() => setMoveReview(null)} onSave={saveMove} />}
-        {!workflow.ready && <section className="tm-notice info tm-stack" aria-label="Draw publication">
+        {!finished && !workflow.ready && <section className="tm-notice info tm-stack" aria-label="Draw publication">
             <p>{data.schedule ? 'Publish the remaining division draws to unlock schedule publication.' : 'Plan courts privately while the division draws are in draft.'}</p>
             {data.capabilities.includes('draws') && <div><Link className="tm-button quiet" to={href('draws', workflow.blockers[0].divisionId)}>Review draws</Link></div>}
         </section>}
-        {workflow.ready && !hasPublicEvent && <p className="tm-notice">Make the event public before publishing its schedule.</p>}
-        {stale && <div className="tm-notice tm-stack">
+        {!finished && workflow.ready && !hasPublicEvent && <p className="tm-notice">Make the event public before publishing its schedule.</p>}
+        {!finished && stale && <div className="tm-notice tm-stack">
             <p role="status">{canShift
                 ? 'Draws, results or court availability changed. Review upcoming booking moves against the current timetable.'
                 : 'Draws, results or court availability changed. Rebuild the draft before publishing.'}</p>
@@ -532,17 +602,25 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
                 })}</ul></details>}
             <div><button className="tm-button" disabled={busy} onClick={rebuild}>Rebuild schedule draft</button></div>
         </div>}
-        {notice && <div className={'tm-notice' + (notice.error ? '' : ' info')} role={notice.error ? 'alert' : 'status'}>{notice.message}</div>}
-        {issues.length > 0 && <div className="tm-notice" role="alert">{issues[0]}</div>}
-        {!!plannedRounds.length && <RoundPlanning rounds={plannedRounds} days={[...days].sort((a, b) => a.play_date.localeCompare(b.play_date))}
+        {!finished && notice && <div className={'tm-notice' + (notice.error ? '' : ' info')} role={notice.error ? 'alert' : 'status'}>{notice.message}</div>}
+        {!finished && issues.length > 0 && <div className="tm-notice" role="alert">{issues[0]}</div>}
+        {!expanded && !!plannedRounds.length && <RoundPlanning rounds={plannedRounds} days={[...days].sort((a, b) => a.play_date.localeCompare(b.play_date))}
             busy={busy} onChange={rounds => setRoundPlan(roundChoices(rounds))}
             onRegenerate={data.schedule ? rebuild : undefined} canRegenerate={hasRoundPlan} />}
-        <div className="tm-between"><div className="tm-actions">{days.map(d => <button key={d.play_date} aria-pressed={d.play_date === day.play_date} className={'tm-button ' + (d.play_date === day.play_date ? 'primary' : 'quiet')} onClick={() => setDate(d.play_date)}><CalendarDays size={13} />{dateLabel(d.play_date)}</button>)}</div><label className="tm-field">Show division<SearchableDropdown className="tm-input" value={selectedDivision == null ? 'all' : String(selectedDivision)} onChange={e => go('schedule', e.target.value === 'all' ? null : e.target.value)}><option value="all">All divisions</option>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label></div>
-        {!data.schedule && <div className="tm-notice tm-stack"><p>No private schedule has been saved. Generate one to review court bookings before publication.</p><button className="tm-button primary" disabled={busy} onClick={generateInitial}>Generate private schedule</button></div>}
-        {data.schedule && <section className="tm-panel tm-stack" aria-label="Court booking">
-            <label className="tm-field">{canChangePublishedBooking ? 'Find a match' : 'Find a scheduled match'}<SearchableDropdown className="tm-input" value={selectedMatch && inSelectedDivision(selectedMatch) ? selected : ''}
+        <div className="tm-schedule-controls">
+            <div className="tm-between tm-schedule-filters">
+            {expanded
+                ? <select className="tm-input" aria-label="Schedule day" value={day.play_date} onChange={event => setDate(event.target.value)}>
+                    {days.map(d => <option key={d.play_date} value={d.play_date}>{dateLabel(d.play_date)}</option>)}
+                </select>
+                : <div className="tm-actions">{days.map(d => <button key={d.play_date} aria-pressed={d.play_date === day.play_date} className={'tm-button ' + (d.play_date === day.play_date ? 'primary' : 'quiet')} onClick={() => setDate(d.play_date)}><CalendarDays size={13} />{dateLabel(d.play_date)}</button>)}</div>}
+            <label className="tm-field"><span className={expanded ? 'tm-sr-only' : undefined}>Show division</span><SearchableDropdown className="tm-input" value={selectedDivision == null ? 'all' : String(selectedDivision)} onChange={e => go('schedule', e.target.value === 'all' ? null : e.target.value)}><option value="all">All divisions</option>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label>
+        </div>
+        {!finished && !data.schedule && <div className="tm-notice tm-stack"><p>No private schedule has been saved. Generate one to review court bookings before publication.</p><button className="tm-button primary" disabled={busy} onClick={generateInitial}>Generate private schedule</button></div>}
+        {data.schedule && <section className="tm-panel tm-stack tm-schedule-booking" aria-label="Court booking">
+            <label className="tm-field"><span className={expanded ? 'tm-sr-only' : undefined}>{canChangePublishedBooking ? 'Find a match' : 'Find a scheduled match'}</span><SearchableDropdown className="tm-input" value={selectedMatch && inSelectedDivision(selectedMatch) ? selected : ''}
                 onChange={e => selectBooking(e.target.value)}>
-                <option value="">{canChangePublishedBooking ? 'Choose a match' : 'Choose a booking'}</option>
+                <option value="">{expanded ? 'Find a match' : canChangePublishedBooking ? 'Choose a match' : 'Choose a booking'}</option>
                 {fixtures.filter(f => inSelectedDivision(f) && (assignments[f.id]
                     || canChangePublishedBooking && publishedBookingEvidence(data, f.id))).map(f => {
                     const slot = assignments[f.id];
@@ -555,7 +633,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
                 <div><h3>{selectedMatch.label}</h3><p className="muted">{selectedBooking
                     ? `${selectedBooking.court_name} · ${dateLabel(localDay(selectedBooking.scheduled_start))} · ${localTime(selectedBooking.scheduled_start)}–${localTime(selectedBooking.scheduled_end)} SAST`
                     : 'Court and time to be confirmed'}</p></div>
-                {!canMoveBooking(selectedMatch) ? <p className="muted">This booking is locked because the match has started, been resolved or advances automatically.</p>
+                {finished ? null : !canMoveBooking(selectedMatch) ? <p className="muted">This booking is locked because the match has started, been resolved or advances automatically.</p>
                     : <form className="tm-stack" onSubmit={e => {
                         e.preventDefault();
                         if (canRebookSelection) reviewPublishedBooking();
@@ -582,11 +660,13 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
                     </form>}
             </>}
         </section>}
-        <div className="tm-calendar-scroll"><div style={{ display: 'grid', gridTemplateColumns: '70px repeat(' + day.courts_count + ', minmax(185px, 1fr))', minWidth: 70 + day.courts_count * 190 }}>
+        </div>
+        <div ref={calendar} className="tm-calendar-scroll" role="region" aria-label="Court timetable" tabIndex={0}><div style={{ display: 'grid', gridTemplateColumns: '70px repeat(' + day.courts_count + ', minmax(185px, 1fr))', minWidth: 70 + day.courts_count * 190 }}>
             <div className="tm-court-head">SAST</div>{Array.from({ length: day.courts_count }, (_, i) => <div className="tm-court-head" key={i}>Court {i + 1}{settings.centreCourt === 'Court ' + (i + 1) && <small> · Centre</small>}</div>)}
-            <div style={{ height }}>{slots.map(time => <div key={time} style={{ height: 40, fontSize: 11, color: 'var(--tm-muted)', padding: '5px 10px', borderBottom: '1px solid var(--tm-border)' }}>{time}</div>)}</div>
+            <div className="tm-schedule-hours" style={{ height }}>{slots.map(time => <div key={time} style={{ height: 40, fontSize: 11, color: 'var(--tm-muted)', padding: '5px 10px', borderBottom: '1px solid var(--tm-border)' }}>{time}</div>)}</div>
             {courtNames(day).map(court => <div key={court} style={{ position: 'relative', height }}>
-                {slots.map(time => <button type="button" className="tm-slot" key={time} aria-label={`Move selected match to ${court} at ${time}`}
+                {slots.map(time => finished ? <div key={time} className="tm-slot" aria-hidden="true" />
+                    : <button type="button" className="tm-slot" key={time} aria-label={`Move selected match to ${court} at ${time}`}
                     tabIndex={canMoveSelection ? undefined : -1} aria-disabled={!canMoveSelection}
                     onClick={() => move(selected, day.play_date, court, time)} onDragOver={e => e.preventDefault()}
                     onDrop={e => { e.preventDefault(); move(e.dataTransfer.getData('text/plain'), day.play_date, court, time); }} />)}
@@ -597,7 +677,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
                 })}
             </div>)}
         </div></div>
-        <details className="tm-panel" open={advanced} onToggle={e => setAdvanced(e.currentTarget.open)}><summary>Advanced settings</summary><div className="tm-stack"><p className="muted">Defaults work for most tournaments. Changes here affect the complete tournament schedule.</p><div className="tm-field-row">
+        {!finished && !expanded && <details className="tm-panel" open={advanced} onToggle={e => setAdvanced(e.currentTarget.open)}><summary>Advanced settings</summary><div className="tm-stack"><p className="muted">Defaults work for most tournaments. Changes here affect the complete tournament schedule.</p><div className="tm-field-row">
             <label className="tm-field">Finals start · last day<input className="tm-input" type="time" value={settings.finalsTime} onChange={e => setSettings(s => ({ ...s, finalsTime: e.target.value }))} /><small>Leave blank to schedule finals automatically after earlier rounds.</small></label>
             <label className="tm-field">Centre court<SearchableDropdown className="tm-input" value={settings.centreCourt} onChange={e => setSettings(s => ({ ...s, centreCourt: e.target.value }))}>{Array.from({ length: Math.max(...days.map(d => d.courts_count)) }, (_, i) => <option key={i}>Court {i + 1}</option>)}</SearchableDropdown></label>
             {[['duration', 'Default match minutes'], ['rest', 'Minimum rest minutes']].map(([key, label]) => <label className="tm-field" key={key}>{label}<input className="tm-input" type="number" min={key === 'rest' ? 0 : 1} value={settings[key]} onChange={e => setSettings(s => ({ ...s, [key]: Number(e.target.value) }))} /></label>)}
@@ -607,6 +687,7 @@ export default function Schedule({ data, client, act, busy, go, href, selectedDi
         <div className="tm-field-row">{data.divisions.map(d => <label key={d.id} className="tm-field">{d.name} · finals role<SearchableDropdown className="tm-input" value={settings.divisionRoles[d.id] || 'other'} onChange={e => setSettings(s => ({ ...s, divisionRoles: { ...s.divisionRoles, [d.id]: e.target.value } }))}><option value="other">Other division</option><option value="ladies_open">Ladies Open</option><option value="mens_open">Men’s Open</option><option value="mens_advanced">Men’s Advanced</option></SearchableDropdown></label>)}</div>
         <div className="tm-grid">{data.divisions.map(d => <fieldset key={d.id} className="tm-panel"><legend>{d.name} · playing days</legend><p className="muted">No selection allows every playing day.</p>{days.map(day => <label className="tm-check" key={day.play_date}><input type="checkbox" checked={settings.divisionDays?.[d.id]?.includes(day.play_date) || false} onChange={e => setSettings(s => ({ ...s, divisionDays: { ...s.divisionDays, [d.id]: e.target.checked ? [...(s.divisionDays?.[d.id] || []), day.play_date] : (s.divisionDays?.[d.id] || []).filter(date => date !== day.play_date) } }))} />{day.play_date}</label>)}</fieldset>)}</div>
         <div className="tm-actions"><button className="tm-button primary" disabled={busy || !canEditAvailability} onClick={regenerate}>Apply & regenerate unpinned matches</button>{canEditAvailability && <button className="tm-button" onClick={() => go('details')}>Edit courts & playing hours</button>}</div>
-        </div></details>
+        </div></details>}
+        </Frame>
     </div>;
 }

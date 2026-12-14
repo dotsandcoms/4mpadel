@@ -59,6 +59,28 @@ if (window.flowPhase) {
         privateSchedulePlanning: ['private-schedule', 'publish-draw'].includes(phase),
         privateScheduleBlockers: [],
     });
+    if (phase === 'finished' && window.finishedKnockout) {
+        // The draw alone still qualifies for a Silver plate. Finishing the event hides this optional setup.
+        Object.assign(snapshot.draws[0], { updated_at: finishedAt, scoring_rules: { plate_mode: 'none' } });
+        snapshot.entries = [
+            ['Kai Jacobs', 'Luke Naidoo'], ['Liam Mokoena', 'Evan Daniels'],
+            ['Ben Smith', 'Sam Adams'], ['Noah Petersen', 'Leo Williams'],
+        ].map(([first, second], index) => ({
+            id: 'pair-' + (index + 1), draw_id: drawId, team_name: first + ' / ' + second,
+            player_one_name: first, player_two_name: second, player_one_id: 101 + index * 2, player_two_id: 102 + index * 2,
+        }));
+        const semifinal = { draw_id: drawId, stage: 'knockout', round_number: 1, round_code: 'semifinal',
+            round_label: 'Semi-final', winner_to_match_id: 'final' };
+        snapshot.matches = [
+            { ...semifinal, id: 'semi-one', bracket_position: 1, winner_to_slot: 1, entry_one_id: 'pair-1',
+                entry_two_id: 'pair-2', winner_entry_id: 'pair-1', status: 'walkover', result_type: 'walkover' },
+            { ...semifinal, id: 'semi-two', bracket_position: 2, winner_to_slot: 2, entry_one_id: 'pair-3',
+                entry_two_id: 'pair-4', winner_entry_id: 'pair-4', status: 'completed', result_type: 'played', result_summary: [1, 2], court_name: 'Court 2' },
+            { id: 'final', draw_id: drawId, stage: 'knockout', round_number: 2, round_code: 'final', round_label: 'Final',
+                bracket_position: 1, entry_one_id: 'pair-1', entry_two_id: 'pair-4', winner_entry_id: 'pair-4',
+                status: 'walkover', result_type: 'withdrawal', result_summary: null, court_name: 'Court 2' },
+        ];
+    }
     if (window.missingDraftProfile) {
         division.ranking_tier_id = '20999999-0000-4000-8000-000000000009';
         snapshot.entries = [{ id: 'entry-one', draw_id: draw.id, player_one_id: 101,
@@ -141,7 +163,8 @@ const client = {
             }] } };
         }
         if (name === 'get_event_points_sheet') return { data: { divisions: isPlatform && !awarded ? [] : [{
-            name: division.name, rows: [{ position: 'Winner', players: ['Player One'], points: 900 }],
+            name: division.name, rows: [{ position: 'Winner', points: 900,
+                players: window.finishedKnockout ? ['Noah Petersen', 'Leo Williams'] : ['Player One'] }],
         }] } };
         throw new Error('Unexpected request: ' + name);
     },
@@ -312,6 +335,62 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
                 }));
         }
     });
+
+    for (const width of [360, 1366]) {
+        await t.test('finished organiser results show one read-only summary and published points at ' + width + 'px', () =>
+            withRole('organiser', { flowPhase: 'finished', finishedKnockout: true, pointsState: 'recorded' }, async page => {
+                await page.setViewport({ width, height: 800 });
+                for (const file of ['TournamentWorkspace.css', 'Results.css']) {
+                    const path = new URL('../src/pages/admin-preview/tournament/' + file, import.meta.url);
+                    await page.addStyleTag({ content: await readFile(path, 'utf8') });
+                }
+                await page.waitForFunction(() => document.querySelector('.tm-results-summary')?.innerText.includes('Points recorded'));
+                const summary = await page.evaluate(() => {
+                    const card = document.querySelector('.tm-results-summary');
+                    const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')].filter(node =>
+                        node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden'
+                        && node.innerText.trim() === 'Tournament finished');
+                    const bounds = card.getBoundingClientRect();
+                    return {
+                        finishedHeadings: headings.map(node => card.contains(node)),
+                        text: card.innerText.replace(/\s+/g, ' '),
+                        plate: document.body.innerText.includes('Enable Silver plate'),
+                        fits: bounds.left >= 0 && bounds.right <= window.innerWidth && card.scrollWidth <= card.clientWidth + 1
+                            && document.documentElement.scrollWidth <= window.innerWidth + 1,
+                    };
+                });
+                assert.deepEqual(summary.finishedHeadings, [true]);
+                assert.equal(summary.plate, false);
+                const outcomes = await page.$$eval('.tm-result-pair', pairs => pairs.map(pair => ({
+                    winner: pair.querySelector('.is-winner')?.innerText,
+                    sets: [...pair.querySelectorAll('.tm-set-total')].map(number => number.innerText),
+                    heading: pair.previousElementSibling.innerText,
+                })));
+                assert.equal(outcomes.length, 3);
+                assert.match(outcomes[0].heading, /Final/);
+                assert.match(outcomes[0].heading, /Withdrawal/);
+                assert.match(outcomes[0].winner, /Noah Petersen/);
+                assert.deepEqual(outcomes[0].sets, []);
+                assert.match(outcomes[1].heading, /Walkover/);
+                assert.deepEqual(outcomes[2].sets, ['1 set', '2 sets']);
+                assert.ok(summary.fits, 'The summary must fit the viewport without horizontal scrolling');
+                for (const phrase of ['Men Open', '3 of 3 matches resolved', 'Finalised', 'Points recorded', 'Noah Petersen / Leo Williams']) {
+                    assert.ok(summary.text.includes(phrase), 'Expected ' + phrase + ' in ' + summary.text);
+                }
+                await click(page, 'View published points');
+                await page.waitForSelector('.tm-published-points-content tbody', { visible: true });
+                const sheet = await page.$eval('.tm-published-points-content', node => node.innerText);
+                assert.match(sheet, /Noah Petersen \/ Leo Williams/);
+                assert.match(sheet, /\b900\b/);
+                assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+                const seen = await requests(page);
+                assert.ok(seen.some(([name]) => name === 'get_event_points_sheet'));
+                for (const [name, args] of seen) {
+                    assert.ok(['tm_host_schedule', 'tm_rankings_handoff_status', 'get_event_points_sheet'].includes(name), name);
+                    if (name === 'tm_host_schedule') assert.equal(args.p_action, 'snapshot');
+                }
+            }));
+    }
 
     await t.test('organiser sees and refreshes the exact event status without a points award RPC', () => withRole('organiser', {}, async page => {
         await waitForText(page, 'Awaiting ranking review');

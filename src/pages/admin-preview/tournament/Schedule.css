@@ -1,0 +1,87 @@
+.ap-tournament .tm-schedule-controls { display: contents; }
+.ap-tournament .tm-schedule-heading > .tm-actions:empty { display: none; }
+
+/* The modal joins the browser's top layer above the Admin sidebar and header. */
+html:has(dialog.tm-schedule-screen[open]),
+body:has(dialog.tm-schedule-screen[open]) {
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+.ap-tournament dialog.tm-schedule-screen[open] {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right))
+        max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    background: var(--tm-bg);
+    color: inherit;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.ap-tournament .tm-schedule-screen > * { flex: none; min-width: 0; }
+.ap-tournament .tm-schedule-screen .tm-schedule-heading {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    flex-wrap: nowrap;
+    gap: 8px;
+    background: var(--tm-bg);
+    padding: 6px 0;
+    border-bottom: 1px solid var(--tm-border);
+}
+.ap-tournament .tm-schedule-screen .tm-schedule-heading .tm-actions {
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow-x: auto;
+    padding: 4px;
+}
+.ap-tournament .tm-schedule-screen .tm-schedule-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+}
+.ap-tournament .tm-schedule-screen .tm-schedule-filters {
+    display: grid;
+    gap: 8px;
+    grid-template-columns: minmax(0, 9rem) minmax(0, 1fr);
+    min-width: 0;
+}
+.ap-tournament .tm-schedule-screen .tm-schedule-booking { display: contents; }
+.ap-tournament .tm-schedule-screen .tm-schedule-booking > :not(:first-child),
+.ap-tournament .tm-schedule-screen .tm-schedule-controls > .tm-notice {
+    grid-column: 1 / -1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.ap-tournament .tm-schedule-screen .tm-calendar-scroll {
+    flex: 1 0 45vh;
+    max-height: none;
+    background: var(--tm-panel);
+    scroll-padding: 48px 8px 8px 74px;
+}
+.ap-tournament .tm-schedule-screen .tm-court-head:first-child,
+.ap-tournament .tm-schedule-screen .tm-schedule-hours {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: #eef1eb;
+    border-right: 1px solid var(--tm-border);
+}
+.ap-tournament .tm-schedule-screen .tm-court-head:first-child { z-index: 3; }
+@media (max-width: 600px) {
+    .ap-tournament .tm-schedule-screen .tm-schedule-controls { grid-template-columns: minmax(0, 1fr); }
+    .ap-tournament .tm-schedule-screen .tm-button { white-space: normal; }
+    .ap-tournament .tm-schedule-screen .tm-schedule-heading .tm-button { white-space: nowrap; }
+}
+.ap-tournament .tm-calendar-scroll div.tm-slot,
+.ap-tournament .tm-calendar-scroll div.tm-slot:hover { cursor: default; background: transparent; }
+.ap-tournament .tm-calendar-scroll .tm-match-card[draggable="false"] { cursor: pointer; }

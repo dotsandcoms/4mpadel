@@ -165,7 +165,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
     const workspace = tabs.some(([id]) => id === requested) ? requested : fallback;
     const selectedDivision = data ? tournamentDivisionForLink(data.divisions, params.get('division')) : undefined;
     const go = (workspace, division = selectedDivision) => setParams(href(workspace, division).slice(1));
-    const checkFinish = ['overview', 'results'].includes(workspace) && canReviewTournamentFinish(data, client, hostResults);
+    const checkFinish = ['overview', 'schedule', 'results'].includes(workspace) && canReviewTournamentFinish(data, client, hostResults);
     useEffect(() => {
         if (!checkFinish || Object.hasOwn(data, 'tournamentFinish') || typeof client.discoverTournamentFinish !== 'function') return;
         let current = true;
@@ -244,7 +244,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                 {hostEvent && !data.hostSchedule && ['schedule', 'details'].includes(requested) && <p className="tm-notice" role="status">Court scheduling for this organisation requires the tournament scheduling update.</p>}
                 {hostEvent && requested === 'results' && !hostResults && <p className="tm-notice" role="status">Publish a draw before entering results.</p>}
                 {loading ? <p role="status">Loading tournament…</p> : <>
-                    {hostNext && !needsRefresh && <OrganiserNextAction next={hostNext} href={href} workspace={workspace} selectedDivision={selectedDivision} />}
+                    {hostNext && !needsRefresh && !(hostNext.phase === 'Complete' && ['schedule', 'results'].includes(workspace)) && <OrganiserNextAction next={hostNext} href={href} workspace={workspace} selectedDivision={selectedDivision} />}
                     {['overview', 'details', 'divisions', 'draws'].includes(workspace) && (caps.includes('seeds') || caps.includes('draws') || caps.includes('settings'))
                         && <RankingSetupNotice event={data.event} rows={workflow.rows} disabled={busy || needsRefresh}
                             onEdit={canBuildEvents && onEditEvent ? divisionId => onEditEvent(data.event, { section: 'Divisions', divisionId }) : undefined} />}
@@ -255,7 +255,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
                         ? <CourtAvailability key={`${data.settingsRevision}:${data.sourceFingerprint}`} data={data} client={client} act={act} busy={busy || needsRefresh} onSchedule={() => go('schedule')} />
                         : <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />)}
                     {['players', 'divisions', 'draws'].includes(workspace) && <Preparation key={`${workspace}:${selectedDivision || ''}`} workspace={workspace} selectedDivision={selectedDivision} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} go={go} hostEvent={hostEvent} />}
-                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} selectedDivision={selectedDivision} hostResults={hostResults} onOpenEventMessages={onOpenEventMessages} />}
+                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={resultData} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} error={error} selectedDivision={selectedDivision} hostResults={hostResults} onOpenEventMessages={onOpenEventMessages} />}
                     {workspace === 'results' && <Results key={hostResultsView} host={hostResults} rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={resultData} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
                     {workspace === 'access' && (hostEvent
                         ? <TournamentScoringStaff eventName={data.event.event_name} client={client.scoringStaff} disabled={busy || needsRefresh} />

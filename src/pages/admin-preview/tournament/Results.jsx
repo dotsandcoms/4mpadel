@@ -1,6 +1,6 @@
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Play, Plus, SlidersHorizontal, Trophy } from 'lucide-react';
+import { Check, ChevronDown, Play, Plus, SlidersHorizontal, Trophy } from 'lucide-react';
 import { tournamentFixtures, localDay, localTime } from './utils/tournament/scheduling';
 import { canReviewTournamentFinish, PUBLISHED, RESOLVED, tournamentWorkflow } from './utils/tournament/workflow';
 import { tournamentDivisionColors as divisionColorMap } from './utils/tournament/colors';
@@ -22,6 +22,7 @@ import NativeMatchResult, { NativeMatchResultReview } from '../NativeMatchResult
 import { matchScoreText } from '../../../utils/matchResult.js';
 import { drawKindLabel } from '../../../utils/publicTournament.js';
 import '../EventPaymentDialog.css';
+import './Results.css';
 
 const MATCH_BATCH_SIZE = 24;
 const FEATURED_MATCH_LIMIT = 4;
@@ -31,6 +32,48 @@ const drawLabel = draw => {
     return draw?.draw_kind === 'consolation' ? 'Consolation draw' : drawKindLabel(draw?.draw_kind);
 };
 const searchWords = text => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+// Use the saved main final only, never a plate, bye or placement match.
+function finalWinner({ main, games }, teams) {
+    if (!main || !['knockout', 'group_knockout'].includes(main.format)) return null;
+    const finals = games.filter(game => game.draw_id === main.id && game.stage === 'knockout'
+        && !game.winner_to_match_id && (game.round_code === 'r1' || game.round_label === 'Final'));
+    const final = finals[0];
+    if (finals.length !== 1 || !['completed', 'retired', 'walkover'].includes(final.status)
+        || !final.winner_entry_id || ![final.entry_one_id, final.entry_two_id].includes(final.winner_entry_id)) return null;
+    return teams.get(final.winner_entry_id);
+}
+
+function MatchOutcome({ match, teams, sets, division, draw }) {
+    const rows = sets.filter(set => set.match_id === match.id).sort((a, b) => a.set_number - b.set_number);
+    const totals = Array.isArray(match.result_summary) && match.result_summary.length === 2 ? match.result_summary : null;
+    const reason = { walkover: 'Walkover', withdrawal: 'Withdrawal', retirement: 'Retirement', retired: 'Retirement' };
+    const outcome = reason[match.result_type] || reason[match.status];
+    return <>
+        <header className="tm-between">
+            <h4>{division} · {draw?.draw_kind !== 'main' && drawLabel(draw) + ' · '}{match.round_label}</h4>
+            {match.is_featured === true && <span className="tm-status">Featured</span>}
+            {outcome && <span className="tm-status">{outcome}</span>}
+        </header>
+        <div className="tm-result-pair">
+            {['one', 'two'].map((side, index) => {
+                const id = match['entry_' + side + '_id'];
+                const won = match.winner_entry_id === id;
+                return <div key={side} className={won ? 'is-winner' : ''}>
+                    <span>{teams.get(id)}{won && <strong className="tm-won"><Check size={13} aria-hidden="true" />Winner</strong>}</span>
+                    {rows.map(set => {
+                        const tie = set['entry_' + side + '_tiebreak'];
+                        return <span key={set.set_number} className="tm-set-score">
+                            <span className="tm-sr-only">Set {set.set_number}, </span>
+                            {set['entry_' + side + '_games']}{tie != null && <sup>{tie}</sup>}
+                        </span>;
+                    })}
+                    {totals && <span className="tm-set-total">{totals[index]} {totals[index] === 1 ? 'set' : 'sets'}</span>}
+                </div>;
+            })}
+        </div>
+    </>;
+}
 
 export default function Results({ data, client, act, busy, saving, error, rankingAccess, selectedDivision, go, host = false }) {
     const includesDivision = id => selectedDivision == null || String(id) === String(selectedDivision);
@@ -94,6 +137,9 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     const drawById = new Map(publicDraws.map(draw => [draw.id, draw]));
     const groupQualificationStarted = new Set(data.matches.filter(match => match.stage === 'knockout').map(match => match.draw_id));
     const fixtures = tournamentFixtures({ ...data, draws: publicDraws }).filter(f => !f.virtual && includesDivision(f.division_id));
+    const teams = new Map(data.entries.map(entry => [entry.id, entry.team_name || [entry.player_one_name, entry.player_two_name].filter(Boolean).join(' / ')]));
+    const completedMatches = fixtures.filter(f => RESOLVED.includes(f.status) && f.status !== 'cancelled')
+        .sort((a, b) => Number(b.final === true) - Number(a.final === true));
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
     const canEnter = data.capabilities.includes('results');
     const corrections = data.capabilities.includes('corrections');
@@ -128,40 +174,79 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 : canEnter && typeof client.liveScore === 'function');
         const canOpenControls = hostEditable && canScoreNativeMatch(draw, f) && canUpdateNativeMatches(draw)
             && (f.status === 'in_progress' || typeof f.is_featured === 'boolean');
+        const hasResultTeams = Boolean(mode === 'results' && !f.americano_fixture_key && hasPlayers(f)
+            && teams.get(f.entry_one_id) && teams.get(f.entry_two_id));
         return <article key={f.id} className="tm-live-card" style={{ '--division-color': colours.get(f.division_id)?.color }}>
-            <div className="tm-between"><strong>{f.court_name || 'Court TBC'}</strong><div className="tm-actions">
-                {host && f.is_featured === true && <span className="tm-status">Featured</span>}
-                <span className={'tm-status ' + (f.status === 'in_progress' ? 'done' : '')}>{f.status === 'in_progress' ? 'Live' : f.status.replaceAll('_', ' ')}</span>
-            </div></div>
-            <div><small>{data.divisions.find(d => d.id === f.division_id)?.name}{(host || mode === 'find') && ' · ' + drawLabel(draw)} · {f.round_label}</small><h3 style={{ marginTop: 6 }}>{f.label}</h3></div>
-            {(host || reviewedFixedPair || f.status === 'in_progress') && !f.americano_fixture_key
-                ? <strong>{matchScoreText(f, data.sets)}</strong>
-                : correct && <strong>{data.sets.filter(s => s.match_id === f.id).sort((a, b) => a.set_number - b.set_number).map(s => `${s.entry_one_games}–${s.entry_two_games}`).join('  ·  ') || draw?.scoring_rules?.americano?.fixtures.find(m => m.id === f.americano_fixture_key)?.score?.join('–') || f.result_type}</strong>}
+            {hasResultTeams ? <MatchOutcome match={f} teams={teams} sets={data.sets}
+                division={data.divisions.find(d => d.id === f.division_id)?.name} draw={draw} /> : <>
+                <div className="tm-between"><strong>{f.court_name || 'Court TBC'}</strong><div className="tm-actions">
+                    {host && f.is_featured === true && <span className="tm-status">Featured</span>}
+                    <span className={'tm-status ' + (f.status === 'in_progress' ? 'done' : '')}>{f.status === 'in_progress' ? 'Live' : f.status.replaceAll('_', ' ')}</span>
+                </div></div>
+                <div><small>{data.divisions.find(d => d.id === f.division_id)?.name}{(host || mode === 'find') && ' · ' + drawLabel(draw)} · {f.round_label}</small><h3 style={{ marginTop: 6 }}>{f.label}</h3></div>
+                {(host || reviewedFixedPair || f.status === 'in_progress') && !f.americano_fixture_key
+                    ? <strong>{matchScoreText(f, data.sets)}</strong>
+                    : correct && <strong>{data.sets.filter(s => s.match_id === f.id).sort((a, b) => a.set_number - b.set_number).map(s => `${s.entry_one_games}–${s.entry_two_games}`).join('  ·  ') || draw?.scoring_rules?.americano?.fixtures.find(m => m.id === f.americano_fixture_key)?.score?.join('–') || f.result_type}</strong>}
+            </>}
             {lockedGroup && <small>Group result locked after elimination qualification.</small>}
-            <div className="tm-between"><small>{f.scheduled_start
-                ? (mode === 'find' ? localDay(f.scheduled_start) + ' · ' : '') + localTime(f.scheduled_start) + ' SAST'
-                : 'Time TBC'}</small><div className="tm-actions">
+            <div className="tm-between"><small>{hasResultTeams && f.court_name}{hasResultTeams && f.court_name && f.scheduled_start && ' · '}{f.scheduled_start
+                ? (mode === 'find' || (hasResultTeams && data.event.start_date !== data.event.end_date) ? localDay(f.scheduled_start) + ' · ' : '') + localTime(f.scheduled_start) + ' SAST'
+                : !hasResultTeams && 'Time TBC'}</small><div className="tm-actions">
                 {canStart && <button className="tm-button quiet" disabled={busy} onClick={() => act(() => host
                     ? client.startHostMatch(data, draw, f) : client.result(data, f, { kind: 'live' }), 'Match started')}><Play size={12} />Start</button>}
                 {canRecordLiveScore && <button type="button" className="tm-button quiet" disabled={busy}
                     onClick={() => setSelected({ draw, match: f, liveOnly: true })}>Update live score</button>}
-                {canScore && <button className="tm-button" disabled={busy}
+                {canScore && <button className={correct ? 'tm-button quiet' : 'tm-button'} disabled={busy}
                     onClick={() => setSelected({ draw, match: f, reviewedFixedPair, lockOutcome: !host && completedCorrection })}>
-                    <Plus size={13} />{correct ? 'Correct result' : 'Enter result'}</button>}
+                    {!correct && <Plus size={13} />}{correct ? 'Correct result' : 'Enter result'}</button>}
                 {canOpenControls && <button type="button" className="tm-button quiet" disabled={busy}
                     onClick={() => setMatchControls({ draw, match: f })}><SlidersHorizontal size={13} />Match controls</button>}
                 {f.americano_fixture_key && rotationButton(draw)}
             </div></div>
         </article>;
     };
-    return <div className="tm-stack">
-        <div className="tm-between">
-            <div><h2 ref={resultsHeading} tabIndex={-1}>Tournament live & results</h2><p className="muted">Enter a result once. Brackets and standings update together. Refreshes every 15 seconds.</p></div>
+    const resultsKey = canFinish && finished ? JSON.stringify([data.event.id, data.tournamentFinish.finishedAt,
+        data.finalisations?.map(item => [item.division_id, item.valid, item.fingerprint]).sort()]) : null;
+    const visibleDivisions = workflow.rows.filter(row => includesDivision(row.division.id));
+    const renderDivisions = statuses => visibleDivisions.map(row => {
+        const { division, main, games, resolved, complete, published, finalised, rotationNeedsCompletion } = row;
+        const finishRotation = host && rotationNeedsCompletion;
+        const tiedStandings = main?.format === 'group_only'
+            && data.standings.some(standing => standing.draw_id === main.id && standing.requires_manual_resolution);
+        const canAward = rankingAccess && published && finalised && main && canReviewNativeRanking(main);
+        const corrected = !finalised && data.finalisations?.some(item => item.division_id === division.id && item.valid === false);
+        const points = statuses.get(String(division.id));
+        const winner = finalised && finalWinner(row, teams);
+        return <div className="tm-division-result" key={division.id}>
+            <div className="tm-result-division"><strong>{division.name}</strong><p className="muted">{published ? `${resolved} of ${games.length} matches resolved` : 'Publish this division’s draws before finalising.'}</p>
+                {published && tiedStandings && <p className="muted">Resolve group ties before finalising this division.</p>}
+                {published && finishRotation && <p className="muted">Complete the rotation before finalising this division.</p>}
+                {corrected && <p className="muted">Results changed after finalisation. Review the division again before awarding points.</p>}</div>
+            {winner && <div className="tm-result-winner"><span>Winners</span><strong>{winner}</strong></div>}
             <div className="tm-actions">
-                <button className={'tm-button ' + (mode === 'live' ? 'primary' : '')} onClick={() => changeMode('live')}>Live courts</button>
-                <button className={'tm-button ' + (mode === 'results' ? 'primary' : '')} onClick={() => changeMode('results')}>Results & standings</button>
-                {canFindMatch && <button type="button" className={'tm-button ' + (mode === 'find' ? 'primary' : '')}
-                    aria-pressed={mode === 'find'} onClick={() => changeMode('find')}>Find match</button>}
+                {published && rotationButton(main)}
+                {finalised ? <span className="tm-status done"><Check size={14} aria-hidden="true" />Finalised</span> : published
+                    ? <button type="button" className="tm-button" disabled={busy || !complete || finishRotation || tiedStandings}
+                        onClick={event => setFinalisation({ division, resolved, snapshot: data, trigger: event.currentTarget })}>
+                        <Trophy size={13} />Finalise division</button>
+                    : data.capabilities.includes('draws') && <button type="button" className="tm-button quiet" disabled={busy} aria-label={'Open draws for ' + division.name}
+                        onClick={() => go('draws', division.id)}>Open draws</button>}
+                {points && <span className={'tm-status ' + points.tone}>{points.label}</span>}
+                {canAward && <button type="button" className={points?.tone === 'done' ? 'tm-button quiet' : 'tm-button primary'} disabled={busy}
+                    aria-label={'Review ranking points for ' + division.name}
+                    onClick={() => setRanking({ event: data.event, draw: main, division })}>Review ranking points</button>}
+            </div>
+        </div>;
+    });
+    return <div className="tm-stack tm-results">
+        <div className="tm-result-tools">
+            <h2 ref={resultsHeading} tabIndex={-1} className={finished && canFinish ? 'tm-sr-only' : ''}>Tournament live &amp; results</h2>
+            <div className="tm-result-switch" role="group" aria-label="Results view">
+                <button type="button" aria-pressed={mode === 'live'} onClick={() => changeMode('live')}>Live courts</button>
+                <button type="button" aria-pressed={mode === 'results'} onClick={() => changeMode('results')}>Results &amp; standings</button>
+                {canFindMatch && <button type="button" aria-pressed={mode === 'find'} onClick={() => changeMode('find')}>Find match</button>}
+            </div>
+            <div className="tm-result-filter">
                 <SearchableDropdown className="tm-input" aria-label="Filter results by division" value={selectedDivision ?? 'all'}
                     onChange={e => changeDivision(e.target.value === 'all' ? null : e.target.value)}>
                     <option value="all">All divisions</option>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -172,76 +257,56 @@ export default function Results({ data, client, act, busy, saving, error, rankin
         {rotationDraw && <HostRotationResults key={rotationDraw.id} {...{ data, client, act, busy, saving, error }}
             draw={rotationDraw} panelId={rotationPanelId} headingRef={rotationHeading} onClose={closeRotation}
             title={data.divisions.find(division => division.id === rotationDraw.division_id)?.name + ' · ' + drawLabel(rotationDraw) + ' scores'} />}
-        {host && mode === 'results' && <>
-            <HostLinkedPlates data={data} draws={divisionDraws} eventDraws={eventDraws}
-                editable={hostEditable} busy={busy} saving={saving} error={error} go={go}
-                onConfirm={(draw, review) => act(() => client.saveHostPlate(data, draw, review),
-                    review.type === 'enable-silver' ? 'Silver plate enabled' : drawLabel({ draw_kind: review.plate.kind }) + ' available')} />
-            {!canFinalise && <HostDrawCompletion data={data} draws={divisionDraws} editable={hostEditable} busy={busy}
+        {host && mode === 'results' && !canFinalise && <HostDrawCompletion data={data} draws={divisionDraws} editable={hostEditable} busy={busy}
                 onComplete={draw => act(() => client.completeHostDraw(data, draw), 'Draw marked complete')} />}
-        </>}
-        {mode === 'results' && canFinalise && <section className="tm-panel">
-            <h3 ref={divisionsHeading} tabIndex={-1}>Review & finalise divisions</h3>
-            {workflow.rows.filter(row => includesDivision(row.division.id)).map(row => {
-                const { division, main, games, resolved, complete, published, finalised, rotationNeedsCompletion } = row;
-                const finishRotation = host && rotationNeedsCompletion;
-                const tiedStandings = main?.format === 'group_only'
-                    && data.standings.some(standing => standing.draw_id === main.id && standing.requires_manual_resolution);
-                const canAward = rankingAccess && published && finalised && main && canReviewNativeRanking(main);
-                const corrected = !finalised && data.finalisations?.some(item => item.division_id === division.id && item.valid === false);
-                return <div className="tm-list-item" key={division.id}>
-                    <div><strong>{division.name}</strong><p className="muted">{published ? `${resolved} / ${games.length} matches resolved` : 'Publish this division’s draws before finalising.'}</p>
-                        {published && tiedStandings && <p className="muted">Resolve group ties before finalising this division.</p>}
-                        {published && finishRotation && <p className="muted">Complete the rotation before finalising this division.</p>}
-                        {corrected && <p className="muted">Results changed after finalisation. Review the division again before awarding points.</p>}</div>
-                    <div className="tm-actions">
-                        {published && rotationButton(main)}
-                        {finalised ? <span className="tm-status done">Finalised</span> : published
-                            ? <button type="button" className="tm-button" disabled={busy || !complete || finishRotation || tiedStandings}
-                                onClick={event => setFinalisation({ division, resolved, snapshot: data, trigger: event.currentTarget })}>
-                                <Trophy size={13} />Finalise division</button>
-                            : data.capabilities.includes('draws') && <button type="button" className="tm-button quiet" disabled={busy} aria-label={'Open draws for ' + division.name}
-                                onClick={() => go('draws', division.id)}>Open draws</button>}
-                        {canAward && <button type="button" className="tm-button primary" disabled={busy}
-                            aria-label={'Review ranking points for ' + division.name}
-                            onClick={() => setRanking({ event: data.event, draw: main, division })}>Review ranking points</button>}
-                    </div>
-                </div>;
-            })}
-        </section>}
-        {mode === 'results' && canFinish && <section className="tm-panel tm-between">
-            <div><h3 ref={finishHeading} tabIndex={-1}>Tournament completion</h3>
-                {!finished && <p className="muted">{workflow.rows.length
-                    ? `${finalisedCount} of ${workflow.rows.length} divisions finalised.` : 'Add a division before finishing the tournament.'}</p>}
-            </div>
-            {finished ? <span className="tm-status done">Tournament finished</span>
-                : <div className="tm-actions">
+        {mode === 'results' && canFinalise && <section className={'tm-panel tm-results-summary' + (finished ? ' is-finished' : '')}>
+            {finished && canFinish ? <>
+                <header className="tm-summary-heading">
+                    <Trophy size={21} aria-hidden="true" />
+                    <h2 ref={finishHeading} tabIndex={-1}>Tournament finished</h2>
+                </header>
+                <TournamentRankingHandoff key={'status-' + resultsKey} data={data} client={client}
+                    selectedDivision={selectedDivision} readbackRevision={rankingReadbackRevision}>
+                    {renderDivisions}
+                </TournamentRankingHandoff>
+                <TournamentPublishedPoints key={'sheet-' + resultsKey} data={data} client={client} readbackRevision={rankingReadbackRevision} />
+            </> : <>
+                <h3 ref={divisionsHeading} tabIndex={-1}>Review &amp; finalise divisions</h3>
+                {renderDivisions(new Map())}
+            </>}
+            {canFinish && !finished && <div className="tm-finish-row tm-between">
+                <div><h3 ref={finishHeading} tabIndex={-1}>Tournament completion</h3>
+                    <p className="muted">{workflow.rows.length
+                        ? `${finalisedCount} of ${workflow.rows.length} ${workflow.rows.length === 1 ? 'division' : 'divisions'} finalised.` : 'Add a division before finishing the tournament.'}</p>
+                </div>
+                <div className="tm-actions">
                     {hidesUnfinalised && <button type="button" className="tm-button primary" disabled={busy} onClick={() => {
                         changeDivision(null);
                         requestAnimationFrame(() => divisionsHeading.current?.focus());
                     }}>Review all divisions</button>}
                     <button type="button" className={'tm-button ' + (hidesUnfinalised ? 'quiet' : 'primary')} disabled={busy}
                         onClick={event => setTournamentFinish({ snapshot: data, trigger: event.currentTarget })}>Finish tournament</button>
-                </div>}
+                </div>
+            </div>}
         </section>}
-        {mode === 'results' && canFinish && finished && <TournamentRankingHandoff
-            key={JSON.stringify([data.event.id, data.tournamentFinish.finishedAt,
-                data.finalisations?.map(row => [row.division_id, row.valid, row.fingerprint]).sort()])}
-            data={data} client={client} selectedDivision={selectedDivision} readbackRevision={rankingReadbackRevision} />}
-        {mode === 'results' && canFinish && finished && <TournamentPublishedPoints
-            key={JSON.stringify([data.event.id, data.finalisations?.map(row => [row.division_id, row.valid, row.fingerprint]).sort()])}
-            data={data} client={client} readbackRevision={rankingReadbackRevision} />}
         {canFindMatch && mode === 'find' && <MatchFinder key={selectedDivision || 'all'} matches={playable}
             draws={divisionDraws} divisions={data.divisions} entries={data.entries} renderMatch={row} />}
         {mode === 'live' && <div className="tm-grid"><section className="tm-panel tm-stack"><h3>Now playing · {fixtures.filter(f => f.status === 'in_progress').length}</h3>{fixtures.filter(f => f.status === 'in_progress').map(row)}{!fixtures.some(f => f.status === 'in_progress') && <p className="muted">No matches are marked live.</p>}</section><section className="tm-panel tm-stack"><h3>Next up</h3>{upcoming.map(row)}{!upcoming.length && <p className="muted">No matches are ready to start.</p>}</section></div>}
         {mode === 'results' && <>
-            <div className="tm-grid">{fixtures.filter(f => RESOLVED.includes(f.status) && f.status !== 'cancelled').map(row)}</div>
+            {completedMatches.length > 0 && <section className="tm-result-matches">
+                <h3>Match results <span className="muted">({completedMatches.length})</span></h3>
+                <div className="tm-grid">{completedMatches.map(row)}</div>
+            </section>}
             {divisionDraws.map(draw => {
                 if (draw.id === rotationDrawId) return null;
                 const rotation = draw.scoring_rules?.americano;
                 const standings = rotation ? (rotation.variant === 'team' ? teamAmericanoStandings(rotation) : americanoStandings(rotation)) : data.standings.filter(s => s.draw_id === draw.id);
                 return standings.length > 0 && <section key={draw.id} className="tm-panel"><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3><div className="tm-table-wrap"><table><thead><tr><th>Position</th><th>Player / team</th><th>Played</th><th>Points</th></tr></thead><tbody>{standings.map(s => <tr key={s.id || s.entry_id}><td>{s.position}{s.requires_manual_resolution ? ' · Review tie' : ''}</td><td>{s.name || data.entries.find(e => e.id === s.entry_id)?.team_name}</td><td>{s.played}</td><td>{s.points ?? s.standings_points}</td></tr>)}</tbody></table></div></section>;
             })}
+            {host && !finished && <HostLinkedPlates data={data} draws={divisionDraws} eventDraws={eventDraws}
+                editable={hostEditable} busy={busy} saving={saving} error={error} go={go}
+                onConfirm={(draw, review) => act(() => client.saveHostPlate(data, draw, review),
+                    review.type === 'enable-silver' ? 'Silver plate enabled' : drawLabel({ draw_kind: review.plate.kind }) + ' available')} />}
             {canFinalise && divisionDraws.map(draw => <GroupTieReview key={draw.id} {...{ data, draw, client, act, busy }}
                 divisionName={data.divisions.find(division => division.id === draw.division_id)?.name} />)}
             {divisionDraws.map(draw => <GroupReopening key={draw.id} {...{ data, draw, client, act, busy }}
@@ -503,8 +568,8 @@ function HostLinkedPlates({ data, draws, eventDraws, editable, busy, saving, err
     const divisionName = draw => data.divisions.find(division => division.id === draw.division_id)?.name;
     if (!choices.length && !unbooked.length && !review) return null;
 
-    return <section className="tm-panel tm-stack" aria-label="Linked plates">
-        <h3>Linked plates</h3>
+    return <details className="tm-panel tm-plates" open={unbooked.length > 0 || undefined}>
+        <summary><ChevronDown size={16} aria-hidden="true" />{unbooked.length ? 'Plate matches need court times' : 'Optional consolation draws'}</summary>
         {choices.map(choice => {
             const { draw, plate } = choice;
             const name = drawLabel({ draw_kind: plate?.kind || 'silver' });
@@ -526,7 +591,7 @@ function HostLinkedPlates({ data, draws, eventDraws, editable, busy, saving, err
                 if (saved) setReview(null);
                 return saved;
             }} />}
-    </section>;
+    </details>;
 }
 
 function HostPlateReview({ review, division, busy, saving, error, onClose, onConfirm }) {

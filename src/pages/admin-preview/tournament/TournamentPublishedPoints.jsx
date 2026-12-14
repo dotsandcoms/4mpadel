@@ -41,10 +41,11 @@ export default function TournamentPublishedPoints({ data, client, readbackRevisi
         setResult(null);
     };
 
-    return <section className="tm-panel tm-stack" aria-labelledby={headingId}>
+    return <section className="tm-points-sheet" aria-labelledby={headingId}>
         <div className="tm-between">
-            <h3 id={headingId}>Published ranking points</h3>
-            <button type="button" className="tm-button" aria-expanded={Boolean(result)} aria-controls={panelId}
+            <div><h3 id={headingId}>Published ranking points</h3>
+                <p className="muted">Check the points shown to players in all divisions.</p></div>
+            <button type="button" className={result ? "tm-button" : "tm-button primary"} aria-expanded={Boolean(result)} aria-controls={panelId}
                 onClick={toggle}>{result ? 'Hide published points' : 'View published points'}</button>
         </div>
         <div id={panelId} className="tm-published-points-content" hidden={!result}>
