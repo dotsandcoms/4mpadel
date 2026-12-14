@@ -71,7 +71,7 @@ body:has(dialog.tm-schedule-screen[open]) {
     position: sticky;
     left: 0;
     z-index: 1;
-    background: #eef1eb;
+    background: var(--tm-bg);
     border-right: 1px solid var(--tm-border);
 }
 .ap-tournament .tm-schedule-screen .tm-court-head:first-child { z-index: 3; }

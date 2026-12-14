@@ -8,7 +8,7 @@
 .ap-league-panel > header { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: end; gap: 12px; }
 .ap-league-panel h3, .ap-league-panel h4, .ap-league-panel p { margin: 0; }
 .ap-league-panel p { color: var(--ap-muted); line-height: 1.45; }
-.ap-league-panel [role=alert] { color: #a3352b; }
+.ap-league-panel [role=alert] { color: var(--ap-danger); }
 .ap-league-panel > button { justify-self: start; }
 .ap-league-grid, .ap-league-team-editor {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 12px;

@@ -70,3 +70,39 @@
 .pp-gallery-files li {display:flex;align-items:center;justify-content:space-between;gap:12px;overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--ap-line);}
 .pp-gallery :is(.pp-gallery-items,.pp-gallery-files) button {min-height:40px;}
 @media(max-width:540px) {.pp-profile-photo {align-items:flex-start;gap:12px;}.pp-full-profile {padding:16px;}.pp-licence-options {gap:16px;}}
+
+
+.pp-profile-editor.pp-dialog { width:min(640px,calc(100vw - 24px)); }
+.pp-profile-editor .pp-action-form {
+  padding:20px var(--pp-pad) 0; font-size:13px; min-height:0;
+  scroll-padding-bottom:90px; overflow-wrap:anywhere;
+}
+.pp-profile-editor .pp-action-form label { font-size:12px; font-weight:600; margin-bottom:16px; min-width:0; }
+.pp-profile-editor .pp-action-form :is(input:not([type="checkbox"], [type="radio"]),textarea,.ap-select-trigger) {
+  font-size:14px; font-weight:550; border-radius:8px; border-color:var(--ap-line-strong); min-height:43px;
+}
+.pp-profile-editor .pp-action-form h3 { letter-spacing:-.025em; font-weight:750; }
+.pp-profile-editor .pp-action-form .pp-licence-options { flex-wrap:wrap; gap:8px 20px; min-width:0; }
+.pp-profile-editor .pp-full-profile .pp-profile-licence-link { color:var(--ap-accent); }
+.pp-profile-editor .pp-profile-photo { padding:14px; background:var(--ap-bg); border-radius:10px; }
+.pp-profile-editor .pp-profile-photo :is(img,span) { width:76px; height:76px; border-radius:50%; }
+.pp-profile-editor .pp-profile-photo span {
+  flex:none; display:grid; place-items:center; background:var(--ap-surface); color:var(--ap-muted); font-size:12px;
+}
+.pp-profile-editor input[type="file"] { font-size:12px; overflow:hidden; }
+.pp-profile-editor .pp-full-profile input[type="file"]::file-selector-button {
+  background:var(--ap-surface-2); color:var(--ap-accent); padding:6px 10px; border-radius:6px;
+  margin-right:8px; font:inherit; font-weight:700; border:1px solid var(--ap-line); cursor:pointer;
+}
+.pp-profile-editor .pp-action-form footer.pp-actions {
+  position:sticky; bottom:0; z-index:1; margin-inline:calc(-1 * var(--pp-pad)); margin-top:14px;
+  padding:16px var(--pp-pad); background:var(--ap-surface); border-top:1px solid var(--ap-line);
+}
+@media (max-width:540px) {
+  .pp-profile-editor .pp-action-form :is(input:not([type="file"],[type="checkbox"],[type="radio"]),textarea) { font-size:16px; }
+  .pp-profile-editor .pp-profile-photo { flex-wrap:wrap; }
+  .pp-profile-editor .pp-profile-photo > div { flex-basis:180px; }
+}
+@media (max-height:520px) {
+  .pp-profile-editor .pp-action-form footer.pp-actions { position:static; }
+}

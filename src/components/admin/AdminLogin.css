@@ -41,3 +41,31 @@
 @keyframes admin-login-form-enter {from {opacity:0; transform:translateY(8px);} to {opacity:1; transform:translateY(0);}}
 @keyframes admin-login-drift {from {opacity:0; transform:translate(65px,45px) scale(.8);} to {opacity:1; transform:translate(0,0) scale(1);}}
 @media(prefers-reduced-motion:reduce){.admin-login__spinner{animation:none;}}
+
+/* Preview keeps the same sign-in form and layout as the current admin. */
+.admin-login--preview { background: var(--ap-bg); color: var(--ap-ink); }
+.admin-login--preview .admin-login__brand { background: var(--ap-accent); color: #fff; }
+.admin-login--preview .admin-login__brand::after { border-color: rgb(202 239 255 / .09); }
+.admin-login--preview .admin-login__logo small { color: #cde2fa; }
+.admin-login--preview .admin-login__eyebrow { color: var(--ap-accent); }
+.admin-login--preview .admin-login__brand .admin-login__eyebrow,
+.admin-login--preview .admin-login__story li svg { color: #96ede3; }
+.admin-login--preview .admin-login__story p:not(.admin-login__eyebrow) { color: #d6e8fc; }
+.admin-login--preview .admin-login__story ul { border-color: #5483b5; }
+.admin-login--preview .admin-login__story li { color: #edf6ff; }
+.admin-login--preview .admin-login__brand-foot { color: #c8def7; }
+.admin-login--preview .admin-login__story > *, .admin-login--preview .admin-login__brand-foot,
+.admin-login--preview .admin-login__brand::after { animation: none; opacity: 1; }
+.admin-login--preview :is(h1,h2) { font-family: var(--fourm-workspace-font); font-weight: 800; }
+.admin-login--preview .admin-login__lock { color: var(--ap-accent); background: #fff; border-color: var(--ap-line-strong); }
+.admin-login--preview .admin-login__form label { color: #213f5e; }
+.admin-login--preview .admin-login__form input { color: var(--ap-ink); background: #fff; border-color: var(--ap-line-strong); }
+.admin-login--preview .admin-login__form input[aria-invalid=true] { border-color: var(--ap-danger); }
+.admin-login--preview .admin-login__form input::placeholder { color: var(--ap-faint); }
+.admin-login--preview .admin-login__password button,
+.admin-login--preview .admin-login__intro, .admin-login--preview .admin-login__help { color: var(--ap-muted); border-color: var(--ap-line); }
+.admin-login--preview .admin-login__password button:hover { color: var(--ap-ink); background: var(--ap-accent-soft); }
+.admin-login--preview .admin-login__form :is(input,button,a):focus-visible { outline-color: var(--ap-focus); }
+.admin-login--preview .admin-login__submit { color: var(--ap-on-accent); background: var(--ap-accent); border-color: var(--ap-accent); font-weight: 650; }
+.admin-login--preview .admin-login__submit:hover:not(:disabled) { background: var(--ap-accent-hover); }
+.admin-login--preview .admin-login__back { color: var(--ap-accent) !important; }

@@ -55,7 +55,7 @@ import {
   AlertCircle, ArrowLeft, ArrowRight, Banknote, Bell, Building2, CalendarDays,
   Check, CheckCircle2, ChevronDown, ChevronRight, CircleDollarSign, Clock3,
   Command, CreditCard, Download, ExternalLink, FileText, GalleryVerticalEnd,
-  LayoutDashboard, LoaderCircle, LockKeyhole, LogOut, Mail, MapPin, Menu, MessageSquare,
+  LayoutDashboard, LoaderCircle, LockKeyhole, LogOut, Mail, MapPin, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen,
   MoreHorizontal, Network, Plus, Radio, RefreshCw, Search, Settings2, ShieldCheck,
   Trophy, UserPlus, FileSpreadsheet, Shuffle, Trash2, Link2,
   Users, WalletCards, X, Zap, Info, RotateCcw, KeyRound,
@@ -512,8 +512,11 @@ function Sidebar({ activeWorkspace, workspaces, setActiveWorkspace, page, go, op
   return (
     <>
       <AnimatePresence>{open && <Motion.button className="ap-sidebar-scrim" aria-label="Close navigation" onClick={() => setOpen(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />}</AnimatePresence>
-      <aside className={`ap-sidebar ${open ? 'is-open' : ''}`} aria-label="Admin workspaces">
-        <div className="ap-brand"><strong>4M</strong><span>PADEL</span><small>Admin</small></div>
+      <aside id="ap-navigation" className={`ap-sidebar ${open ? 'is-open' : ''}`} aria-label="Admin workspaces">
+        <div className="ap-brand">
+          <svg viewBox="0 0 83 34" role="img" aria-label="4M" fill="currentColor"><path d="M17 1h12L13 18h9l4-10h10l-4 10h4l-3 8h-4l-3 7H16l3-7H0l3-8zM44 1h11l3 15L71 1h12L71 33H60l6-16-11 12h-5l-2-12-6 16H32z" /></svg>
+          <span>Padel Admin</span>
+        </div>
         <nav className="ap-sidebar-nav">
           <p className="ap-nav-label">Workspaces</p>
           <LayoutGroup id="workspaces">{workspaces.map(({ id, label, icon: Icon, caption, items }) => (
@@ -529,10 +532,10 @@ function Sidebar({ activeWorkspace, workspaces, setActiveWorkspace, page, go, op
                 const hasQueue = isCoaches ? canCountCoachApplications : canCountPlatformReviews && Object.hasOwn(reviewQueues, item.page);
                 const descriptionId = visible && hasQueue ? badgeId + '-' + item.page : undefined;
                 return <button key={item.label} className={`ap-nav-destination ${isActive ? 'is-active' : ''}`}
-                  aria-current={isActive ? 'page' : undefined} aria-label={hasQueue ? item.label : undefined}
+                  aria-current={isActive ? 'page' : undefined} aria-label={item.label} title={item.label}
                   aria-describedby={descriptionId} onClick={() => openDestination(id, item)}>
                   {isActive && <Motion.span className="ap-workspace-active" layoutId="workspace-active" transition={{ type: 'spring', duration: .28, bounce: 0 }} />}
-                  <ItemIcon size={15} aria-hidden="true" /><span>{item.label}</span>
+                  <ItemIcon size={17} aria-hidden="true" /><span>{item.label}</span>
                   {descriptionId && <PendingReviewBadge key={accountId + ':' + accountEmail} queue={item.page} descriptionId={descriptionId}
                     visibleRefresh={isCoaches ? coachRefresh : reviewRefresh} refreshRevision={isCoaches ? coachCountRevision : reviewRevision} />}
                 </button>;
@@ -611,9 +614,13 @@ function CommandPalette({ open, onClose, events, registrations, workspaces, go, 
   </Motion.div>}</AnimatePresence>;
 }
 
-function Topbar({ onMenu, scopes, scope, setScope, onCommand, onReload, onNotifications, onCreate }) {
+function Topbar({ collapsed, onCollapse, onMenu, scopes, scope, setScope, onCommand, onReload, onNotifications, onCreate }) {
   return <header className="ap-topbar">
     <button className="ap-icon-button ap-mobile-menu" onClick={onMenu} aria-label="Open navigation"><Menu size={20} /></button>
+    <button type="button" className="ap-icon-button ap-nav-toggle" aria-controls="ap-navigation"
+      aria-expanded={!collapsed} aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'} onClick={onCollapse}>
+      {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+    </button>
     <ScopeSwitcher scopes={scopes} scope={scope} setScope={setScope} />
     <button className="ap-search-button" onClick={onCommand}><Search size={18} /><span>Find a workspace</span><kbd><Command size={11} />K</kbd></button>
     <div className="ap-top-actions">
@@ -1419,6 +1426,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const refreshCoachCount = () => setCoachCountRevision(current => current + 1);
   const [localSession, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [navCollapsed, setNavCollapsed] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [shellDialog, setShellDialog] = useState(null);
@@ -1678,12 +1686,12 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     platform={!localFixture && Boolean(userId) && permissions?.role === 'super_admin' && scope.id === 'all'}
     revision={playerRefresh} fixture={localFixture} />;
 
-  return <div className="ap-root">
+  return <div className="ap-root" data-collapsed={navCollapsed || undefined}>
     <a className="ap-skip" href="#admin-preview-content">Skip to content</a>
     <Sidebar activeWorkspace={activeWorkspace} setActiveWorkspace={setActiveWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} workspaces={workspaces} currentAdminUrl={currentAdminUrl}
       canCountPlatformReviews={!localFixture && Boolean(userId) && permissions?.role === 'super_admin' && scope?.id === 'all'} reviewRevision={playerRefresh}
       canCountCoachApplications={!localFixture && canOpen('coaches') && canReadCoaches(session, permissions, scope?.id)} coachCountRevision={coachCountRevision} />
-    <div className="ap-app">{reviewNotice}<Topbar onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
+    <div className="ap-app">{reviewNotice}<Topbar collapsed={navCollapsed} onCollapse={() => setNavCollapsed(value => !value)} onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
       onRefreshPermissions?.();
       refreshCoachCount();
       if (page === 'home' || REFRESH_WORKSPACE_PAGES.includes(page)) setPlayerRefresh(n => n + 1);

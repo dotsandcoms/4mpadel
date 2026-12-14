@@ -6,10 +6,10 @@ export default function AdminLogin({ email, password, onEmail, onPassword, onSub
   const [showPassword, setShowPassword] = useState(false);
   const signInLabel = rehearsal ? 'Sign in to the rehearsal' : preview ? 'Sign in to the preview' : 'Sign in to your workspace';
   const submitLabel = rehearsal ? 'Open rehearsal' : preview ? 'Open admin preview' : 'Sign in to Admin';
-  return <main className="admin-login">
+  return <main className={preview ? "admin-login admin-login--preview" : "admin-login"}>
     <section className="admin-login__brand" aria-label="4M Padel Admin">
       <a className="admin-login__logo" href={siteUrl} aria-label="4M Padel home"><strong>4M</strong><span>PADEL</span><small>Admin</small></a>
-      <div className="admin-login__story"><p className="admin-login__eyebrow">Operations workspace</p><h1>One place to run every part of 4M Padel.</h1><p>Players, events, registrations and finance stay connected—so the team can act with the full picture.</p><ul><li><Users size={16} />Player and licence records</li><li><CalendarDays size={16} />Calendar and event operations</li><li><Trophy size={16} />Competition and payment oversight</li></ul></div>
+      <div className="admin-login__story"><p className="admin-login__eyebrow">Operations workspace</p><h1>{preview ? <>One place to run every part <br />of your event</> : 'One place to run every part of 4M Padel.'}</h1><p>Players, events, registrations and finance stay connected—so the team can act with the full picture.</p><ul><li><Users size={16} />Player and licence records</li><li><CalendarDays size={16} />Calendar and event operations</li><li><Trophy size={16} />Competition and payment oversight</li></ul></div>
       <p className="admin-login__brand-foot"><ShieldCheck size={15} />Access follows your existing admin permissions.</p>
     </section>
     <section className="admin-login__form-side">

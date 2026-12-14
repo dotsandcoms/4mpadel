@@ -1,3 +1,4 @@
+import { BadgeCheck, Ban, CalendarDays, Download, FileSpreadsheet, IdCard, RefreshCw, TimerOff } from 'lucide-react';
 import React,{useEffect,useRef,useState} from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {supabase} from '../../supabaseClient';
@@ -17,11 +18,12 @@ function Table({headers,children,label}){return <div className="lw-scroll"><tabl
 function LicenceRegisterSummary({ year, result }) {
   return <section className="lw-register-summary" aria-label="Licence register summary">
     <dl className="lw-register-counts">
-      <div className="lw-count-total"><dt>{year || 'All years'} licences</dt><dd>{result?.total ?? '—'}</dd></div>
+      <div className="lw-count-total"><dt><IdCard aria-hidden="true" size={17} />{year || 'All years'} licences</dt><dd>{result?.total ?? '—'}</dd></div>
       {[
-        ['active', 'Active'], ['upcoming', 'Upcoming'], ['expired', 'Expired'], ['revoked', 'Revoked'],
-      ].map(([status, label]) => <div className={`lw-count-${status}`} key={status}>
-        <dt>{label}</dt><dd>{result?.counts?.[status] ?? '—'}</dd>
+        ['active', 'Active', BadgeCheck], ['upcoming', 'Upcoming', CalendarDays],
+        ['expired', 'Expired', TimerOff], ['revoked', 'Revoked', Ban],
+      ].map(([status, label, Icon]) => <div className={`lw-count-${status}`} key={status}>
+        <dt><Icon aria-hidden="true" size={17} />{label}</dt><dd>{result?.counts?.[status] ?? '—'}</dd>
       </div>)}
     </dl>
   </section>;
@@ -372,7 +374,7 @@ function LicenseWorkspaceContent({session,scopeId='all',client=supabase,refreshR
       if (identity.current === token) setExporting(null);
     }
   };
-  return <section className="lw-root"><header className="lw-actions"><div><p className="ap-kicker">Players / Licences</p><h1>Licences</h1><p>Player coverage and payment records</p></div>{!playerParams.length&&<div className="lw-actions"><button className="ap-secondary" disabled={exporting===version||!result} onClick={exportCsv}>{exporting===version?'Exporting…':'Export CSV'}</button><button className="ap-secondary" disabled={!seasons} aria-expanded={showExport} onClick={()=>setShowExport(value=>!value)}>Export Excel</button><button className="ap-secondary" onClick={()=>setRetry(n=>n+1)}>Refresh licences</button></div>}</header>
+  return <section className="lw-root"><header className="lw-actions ap-page-heading"><div><p className="ap-kicker">Players / Licences</p><h1>Licences</h1><p>Player coverage and payment records</p></div>{!playerParams.length&&<div className="lw-actions"><button className="ap-secondary" disabled={exporting===version||!result} onClick={exportCsv}><Download size={16} aria-hidden="true"/>{exporting===version?'Exporting…':'Export CSV'}</button><button className="ap-primary" disabled={!seasons} aria-expanded={showExport} onClick={()=>setShowExport(value=>!value)}><FileSpreadsheet size={16} aria-hidden="true"/>Export Excel</button><button className="ap-secondary" onClick={()=>setRetry(n=>n+1)}><RefreshCw size={16} aria-hidden="true"/>Refresh licences</button></div>}</header>
     {notice&&<p role="status">{notice}</p>}
     {showExport&&seasons&&<LicenceFederationExport read={read} year={salesYear} seasons={seasons} isCurrent={()=>identity.current===exportToken} onClose={()=>setShowExport(false)}/>}
     {seasonOptions?.error&&<p role="alert">Licence years could not be loaded. {seasonOptions.error} <button className="ap-secondary" onClick={()=>setRetry(n=>n+1)}>Retry licence years</button></p>}
@@ -386,6 +388,7 @@ function LicenseWorkspaceContent({session,scopeId='all',client=supabase,refreshR
     <div className="lw-sales-cards" aria-label="Current licence breakdown">{[
       ['total','Current licences',''],['full','Full licences','full'],['temporary','Temporary licences','temporary'],['renewals','Renewed Full','renewal'],
     ].map(([key,label,type])=><button type="button" key={key} className="ap-secondary" onClick={()=>applyCohort({ type, status:'current' })}><span>{label}</span><strong>{result?.current_counts?.[key]??'—'}</strong></button>)}</div>
+    <div className="lw-register-table">
     <div className="lw-filters"><Field label="Search register"><input value={filters.search} placeholder="Name, email or licence number…" onChange={e=>patch({search:e.target.value})}/></Field>{[
       ['year','Year',[['','All years'],...registerYears.map(year=>[year,year])]],['purchase_year','Bought in',[['','All years'],...salesYears.map(year=>[String(year),String(year)])]],['type','Type',[['','All types'],['full','Full'],['paid_full','Paid Full sales'],['new_full','New Full sales'],['temporary','Temporary'],['renewal','Full renewals']]],['status','Status',[['','All statuses'],['current','Current · including upcoming'],...['active','upcoming','expired','revoked'].map(s=>[s,s])]],['source','Payment source',[['','All sources'],...['payment','manual','complimentary','legacy'].map(s=>[s,licenseSource(s)])]]
     ].map(([key,label,choices])=><Select key={key} label={label} value={filters[key]} onChange={value=>patch({[key]:value})} options={choices}/>)}</div>
@@ -413,7 +416,8 @@ function LicenseWorkspaceContent({session,scopeId='all',client=supabase,refreshR
       <RegisterPageButtons page={filters.page} pageSize={filters.page_size} total={result?.total ?? (!activeRegister ? register?.result?.total : null) ?? 0}
         loading={!activeRegister} onPage={page=>setFilters(current=>current.page === page ? current : { ...current, page })}/>
     </footer>
-    <section><h2>Find any player</h2><p>Including players without a licence.</p><Field label="Player name, email or licence number"><input value={lookup} onChange={e=>setLookup(e.target.value)} placeholder="Type at least 2 characters…"/></Field>
+    </div>
+    <section className="lw-editor"><h2>Find any player</h2><p>Including players without a licence.</p><Field label="Player name, email or licence number"><input value={lookup} onChange={e=>setLookup(e.target.value)} placeholder="Type at least 2 characters…"/></Field>
       {activeLookup?.error&&<p role="alert">{activeLookup.error}</p>}
       {(activeLookup?.rows || []).map(player => {
         const id = licencePlayerId(player.id);

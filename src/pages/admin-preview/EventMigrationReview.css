@@ -23,7 +23,7 @@
 .emr-row + .emr-row { border-top: 1px solid var(--ap-line); }
 .emr-row-heading--select { display: grid; grid-template-columns: 44px minmax(0, 1fr); }
 .emr-select-archive { display: grid; place-items: center; min-height: 44px; cursor: pointer; }
-.emr-select-archive input { width: 16px; height: 16px; margin: 0; accent-color: var(--ap-positive); }
+.emr-select-archive input { width: 16px; height: 16px; margin: 0; accent-color: var(--ap-accent); }
 .emr-select-archive input:disabled { cursor: default; }
 .emr-row-heading--select .emr-row-toggle { padding-inline-start: 2px; }
 .emr-batch-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-top: 16px; }

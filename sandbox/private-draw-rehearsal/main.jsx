@@ -6,6 +6,7 @@ import NativeDrawManager from '../../src/components/admin/NativeDrawManager';
 import { buildPlayersByEmailMap } from '../../src/utils/playerLookup';
 import { initialiseRehearsal } from './client';
 import '../../src/index.css';
+import './preview.css';
 
 function Workspace({ snapshot }) {
     const [divisions, setDivisions] = useState(() => snapshot.tables?.tournament_divisions || snapshot.divisions);

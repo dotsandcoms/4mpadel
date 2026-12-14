@@ -2,7 +2,7 @@
 .ap-team-division > summary { display: flex; align-items: center; gap: 16px; padding: 20px 22px; cursor: pointer; list-style: none; }
 .ap-team-division > summary::-webkit-details-marker { display: none; }
 .ap-team-division[open] > summary { border-bottom: 1px solid var(--ap-line); }
-.ap-team-division > summary:focus-visible { outline: 2px solid var(--ap-ink); outline-offset: -4px; }
+.ap-team-division > summary:focus-visible { outline: 2px solid var(--ap-accent); outline-offset: -4px; }
 .ap-team-division-title { flex: 1; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px 20px; }
 .ap-team-division-title strong { font-size: 16px; }
 .ap-team-division-title > span { display: flex; flex-wrap: wrap; gap: 14px; color: var(--ap-muted); font-size: 13px; }
@@ -14,8 +14,8 @@
 .ap-team-member-entry > .ap-event-person:hover b { text-decoration: underline; }
 .ap-team-group-status { padding-inline-start: 41px; color: var(--ap-muted); font-size: 11px; line-height: 1.4; }
 .ap-team-group-status > label { display: flex; align-items: center; gap: 5px; min-height: 32px; cursor: pointer; }
-.ap-team-group-status input { flex: none; margin: 0; accent-color: var(--ap-positive); }
-.ap-team-group-status input:focus-visible, .ap-team-member-entry > button:focus-visible { outline: 2px solid var(--ap-ink); outline-offset: 3px; }
+.ap-team-group-status input { flex: none; margin: 0; accent-color: var(--ap-accent); }
+.ap-team-group-status input:focus-visible, .ap-team-member-entry > button:focus-visible { outline: 2px solid var(--ap-accent); outline-offset: 3px; }
 .ap-team-group-error { color: var(--ap-danger); }
 .ap-team-group-error > p { margin: 0; }
 @media (max-width: 600px) { .ap-team-division > summary { padding: 16px; gap: 10px; } }

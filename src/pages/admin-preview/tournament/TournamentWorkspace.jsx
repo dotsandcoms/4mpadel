@@ -208,7 +208,7 @@ function TournamentController({ client, demo = false, canBuildEvents = false, on
         {demo && <div className="tm-demo">Local demo · synthetic tournament data · changes stay in this browser</div>}
         {!demo && import.meta.env.DEV && <div className="tm-demo">Local app · connected to your shared tournament records · saved changes affect the existing system</div>}
         {!data || !eventId ? <>
-            <header className="tm-header"><div className="tm-between"><div><p className="eyebrow">4M Padel / Operations</p><h1>{hostEvent ? 'Draw preparation' : 'Tournament Manager'}</h1>{!hostEvent && <p className="muted" style={{ margin: '10px 0 24px' }}>Prepare the field. Plan the courts. Run the tournament.</p>}</div><Trophy size={32} color="#d7ff00" /></div></header>
+            <header className="tm-header"><div className="tm-between"><div><p className="eyebrow">4M Padel / Operations</p><h1>{hostEvent ? 'Draw preparation' : 'Tournament Manager'}</h1>{!hostEvent && <p className="muted" style={{ margin: '10px 0 24px' }}>Prepare the field. Plan the courts. Run the tournament.</p>}</div><Trophy size={32} color="var(--tm-accent)" /></div></header>
             <main className="tm-body tm-stack">
                 {hostEvent && <Link className="tm-back" to={returnHref}>Back to event draws</Link>}
                 {error && <div role="alert" className="tm-notice">{error}</div>}

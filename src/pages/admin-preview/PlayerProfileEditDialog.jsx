@@ -148,14 +148,14 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
   if (privateView === 'details' || (privateView === 'identity' && canManageIdentity && scopeId === 'all')) {
     const identity = privateView === 'identity';
     return <Dialog title={`${identity ? 'ID or passport' : 'Private details'} for ${player.name || 'player'}`} onClose={close}
-      kicker="4M Padel · Profile editing" busy={privateBusy}>
+      className="pp-profile-editor" kicker="Player directory" busy={privateBusy}>
       {identity ? <PrivatePlayerIdentityEditor client={client} playerId={player.id} context={operationContext}
         onBack={returnFromPrivate} onBusyChange={trackPrivateBusy} />
         : <PrivatePlayerProfileEditor client={client} playerId={player.id} context={operationContext} fallbackAge={original?.age ?? player.age}
           onBack={returnFromPrivate} onBusyChange={trackPrivateBusy} />}
     </Dialog>;
   }
-  return <Dialog title={creating ? 'Add player profile' : `Edit ${player.name || 'player'} profile`} onClose={close} kicker="4M Padel · Profile editing" busy={busy || uploading}><form className="pp-action-form pp-full-profile" onSubmit={submit}>
+  return <Dialog title={creating ? 'Add player profile' : `Edit ${player.name || 'player'} profile`} onClose={close} className="pp-profile-editor" kicker="Player directory" busy={busy || uploading}><form className="pp-action-form pp-full-profile" onSubmit={submit}>
     {creating && <p className="pp-notice">Creates a player profile only. No sign-in account, invitation or licence is created. Upload photos after saving the profile.</p>}
     {error && <p className="pp-notice" role="alert">{error}</p>}
     {!draft && !error && <RecordLoading label="Loading editable profile…"/>}

@@ -34,7 +34,7 @@
 .ap-comms-field > input::placeholder, .ap-comms-field > textarea::placeholder { color: var(--ap-muted); opacity: 1; }
 .ap-comms-field > select { min-height: 40px; }
 .ap-comms-check { display: flex; gap: 9px; align-items: baseline; line-height: 1.5; }
-.ap-comms-check > input { flex: 0 0 auto; accent-color: var(--ap-positive); }
+.ap-comms-check > input { flex: 0 0 auto; accent-color: var(--ap-accent); }
 .ap-comms-error, .ap-comms-success, .ap-comms-notice {
   padding: 10px 14px;
   margin: 0;
@@ -52,13 +52,14 @@
   overscroll-behavior-inline: contain;
   border: 1px solid var(--ap-line);
   background: var(--ap-surface);
+  border-radius: 14px;
 }
 .ap-comms-table { width: 100%; min-width: 730px; border-collapse: collapse; text-align: left; }
 .ap-comms-table :is(th, td) { padding: 13px 15px; vertical-align: top; border-bottom: 1px solid var(--ap-line); overflow-wrap: anywhere; }
 .ap-comms-table th { background: var(--ap-surface-2); font-size: 11px; color: var(--ap-muted); font-weight: 700; }
 .ap-comms-table tr:last-child td { border-bottom: 0; }
 .ap-comms-table td small { color: var(--ap-muted); display: block; margin-top: 4px; }
-.ap-comms-row-button { background: none; border: 0; padding: 0; color: var(--ap-ink); font-weight: 700 !important; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.ap-comms-row-button { background: none; border: 0; padding: 0; color: var(--ap-accent); font-weight: 700 !important; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
 .ap-comms-recent { background: var(--ap-positive-bg); }
 .ap-comms-pager { display: flex; justify-content: space-between; align-items: center; gap: 14px; color: var(--ap-muted); }
 .ap-comms-pager p { margin: 0; }
@@ -67,7 +68,7 @@
 .ap-comms-definition dd { margin: 0; overflow-wrap: anywhere; }
 .ap-comms-thread { display: grid; gap: 10px; margin: 0; padding-left: 0; list-style: none; }
 .ap-comms-message { border: 1px solid var(--ap-line); background: var(--ap-surface); padding: 12px; border-radius: var(--ap-radius); min-width: 0; }
-.ap-comms-message--staff { background: var(--ap-surface-2); }
+.ap-comms-message--staff { background: var(--ap-info-bg); }
 .ap-comms-message header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .ap-comms-message time { color: var(--ap-muted); font-size: 11px; }
 .ap-comms-message > p { overflow-wrap: anywhere; white-space: pre-wrap; margin: 8px 0 0; }
@@ -81,10 +82,10 @@
 .ap-comms-factor { align-items: start; }
 .ap-comms-factor img { width: min(192px,100%); height: auto; padding: 8px; background: white; border: 1px solid var(--ap-line); }
 .ap-comms-factor code { display: block; overflow-wrap: anywhere; user-select: all; margin-top: 6px; }
-.ap-comms-review { display: grid; gap: 9px; padding: 12px; background: var(--ap-surface-2); border: 1px solid var(--ap-line); }
+.ap-comms-review { display: grid; gap: 9px; padding: 12px; background: var(--ap-surface-2); border: 1px solid var(--ap-line); border-radius: var(--ap-radius); }
 .ap-comms-review p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ap-communications fieldset { min-width: 0; }
-.ap-communications :is(a, button, summary, textarea):focus-visible { outline: 3px solid #78990d; outline-offset: 2px; }
+.ap-communications :is(a, button, summary, textarea):focus-visible { outline: 3px solid var(--ap-accent); outline-offset: 2px; }
 .ap-communications button:disabled { cursor: not-allowed; opacity: .6; }
 @media (max-width: 1060px) { .ap-comms-grid { grid-template-columns: minmax(0,1fr); } }
 @media (max-width: 620px) {
@@ -93,7 +94,7 @@
   .ap-comms-filter { grid-template-columns: minmax(0,1fr); }
 }
 .ap-comms-conversation { display: grid; gap: 12px; max-height: 550px; min-height: 75px; overflow: auto; overscroll-behavior: contain; }
-.ap-comms-announcement { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--ap-line); background: var(--ap-surface); }
+.ap-comms-announcement { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--ap-line); background: var(--ap-surface); border-radius: var(--ap-radius); }
 .ap-comms-announcement details > summary { cursor: pointer; overflow-wrap: anywhere; }
 .ap-comms-announcement .ap-comms-actions { margin-top: 8px; }
 .ap-comms-delivery-status { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; color: var(--ap-muted); font-size: 12px; }

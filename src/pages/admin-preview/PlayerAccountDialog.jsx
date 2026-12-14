@@ -16,7 +16,7 @@ export function PlayerAccountPreview({ player, client, userId, scopeId, onClose 
     return () => controller.abort();
   }, [client, player, userId, scopeId, retry]);
   const { profile, entries, licenses } = state.data || {};
-  return <Dialog title="Preview player account" onClose={onClose}>
+  return <Dialog className="pp-account-dialog" kicker="Player directory" title="Preview player account" onClose={onClose}>
     <div className="pp-action-form">
       <p className="pp-notice">Read-only view of the selected player’s 4M profile, registrations and recorded licences. You stay signed in as yourself.</p>
       {state.loading && <RecordLoading label="Checking access and loading the player account…" />}
@@ -70,7 +70,7 @@ function ManagePlayerAccount({ action, player, client, userId, scopeId, onClose,
     } catch (error) { if (context.active) setMessage(error.message); }
     finally { lock.current = false; if (context.active) setBusy(false); }
   };
-  return <Dialog title={action} onClose={close} busy={busy}><div className="pp-action-form">
+  return <Dialog className="pp-account-dialog" kicker="Player directory" title={action} onClose={close} busy={busy}><div className="pp-action-form">
     <h3>{player?.name || 'Player'}</h3>
     <p>{deletion ? 'Player' : 'Recipient'} <strong>{player?.email || player?.name || 'No email recorded'}</strong></p>
     <p>{invite ? 'Send a sign-in link to this address.'

@@ -87,7 +87,7 @@ export default function EventRehearsal({ client, session, event, onClose }) {
     </section>}
     {storageError && <p className="ap-rehearsal-status" role="alert">{storageError}</p>}
     {error ? <div className="ap-rehearsal-status"><p role="alert">{error}</p><button type="button" className="ap-secondary" onClick={() => { setError(''); setRevision(value => value + 1); }}>Retry</button></div>
-      : snapshot ? <iframe ref={frame} key={revision} title="Private draw workspace" src="/private-draw-rehearsal/index.html" sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer" />
+      : snapshot ? <iframe ref={frame} key={revision} title="Private draw workspace" src="/private-draw-rehearsal/index.html#root" sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer" />
       : <p className="ap-rehearsal-status" role="status">Copying event for rehearsal…</p>}
   </dialog>;
 }

@@ -12,7 +12,7 @@
 .ap-imported-toolbar p { margin: 0; }
 .ap-imported-toolbar [role='alert'] { color: var(--ap-danger); }
 .ap-imported-dashboard { display: grid; gap: 14px; margin-top: 14px; }
-.ap-record-tabs[aria-label='Participant views'] [aria-pressed='true'] { color: var(--ap-ink); border-bottom-color: var(--ap-ink); }
+.ap-record-tabs[aria-label='Participant views'] [aria-pressed='true'] { color: var(--ap-accent); border-bottom-color: var(--ap-accent); }
 
 @media (max-width: 400px) {
   .ap-imported-filter-tools .ap-filter-search { grid-column: 1 / -1; }

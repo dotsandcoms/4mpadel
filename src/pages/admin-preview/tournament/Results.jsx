@@ -9,6 +9,7 @@ import { canOpenGroupQualification, generateElimination, needsReviewedGroupQuali
 import HostGroupQualification from './HostGroupQualification';
 import { GroupTieReview } from './GroupTieReview.jsx';
 import { GroupReopening } from './GroupReopening.jsx';
+import LiveCourts, { LiveCourtScore } from './LiveCourts';
 import HostRotationResults from './HostRotationResults';
 import TournamentPublishedPoints from './TournamentPublishedPoints.jsx';
 import TournamentRankingHandoff from './TournamentRankingHandoff.jsx';
@@ -176,6 +177,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
             && (f.status === 'in_progress' || typeof f.is_featured === 'boolean');
         const hasResultTeams = Boolean(mode === 'results' && !f.americano_fixture_key && hasPlayers(f)
             && teams.get(f.entry_one_id) && teams.get(f.entry_two_id));
+        const caption = <>{data.divisions.find(d => d.id === f.division_id)?.name}{(host || mode === 'find') && ' · ' + drawLabel(draw)} · {f.round_label}</>;
         return <article key={f.id} className="tm-live-card" style={{ '--division-color': colours.get(f.division_id)?.color }}>
             {hasResultTeams ? <MatchOutcome match={f} teams={teams} sets={data.sets}
                 division={data.divisions.find(d => d.id === f.division_id)?.name} draw={draw} /> : <>
@@ -183,10 +185,14 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                     {host && f.is_featured === true && <span className="tm-status">Featured</span>}
                     <span className={'tm-status ' + (f.status === 'in_progress' ? 'done' : '')}>{f.status === 'in_progress' ? 'Live' : f.status.replaceAll('_', ' ')}</span>
                 </div></div>
-                <div><small>{data.divisions.find(d => d.id === f.division_id)?.name}{(host || mode === 'find') && ' · ' + drawLabel(draw)} · {f.round_label}</small><h3 style={{ marginTop: 6 }}>{f.label}</h3></div>
-                {(host || reviewedFixedPair || f.status === 'in_progress') && !f.americano_fixture_key
-                    ? <strong>{matchScoreText(f, data.sets)}</strong>
-                    : correct && <strong>{data.sets.filter(s => s.match_id === f.id).sort((a, b) => a.set_number - b.set_number).map(s => `${s.entry_one_games}–${s.entry_two_games}`).join('  ·  ') || draw?.scoring_rules?.americano?.fixtures.find(m => m.id === f.americano_fixture_key)?.score?.join('–') || f.result_type}</strong>}
+                {mode === 'live' && f.status === 'in_progress'
+                    ? <LiveCourtScore match={f} teams={teams} sets={data.sets}>{caption}</LiveCourtScore>
+                    : <>
+                        <div><small>{caption}</small><h3 style={{ marginTop: 6 }}>{f.label}</h3></div>
+                        {(host || reviewedFixedPair || f.status === 'in_progress') && !f.americano_fixture_key
+                            ? <strong>{matchScoreText(f, data.sets)}</strong>
+                            : correct && <strong>{data.sets.filter(s => s.match_id === f.id).sort((a, b) => a.set_number - b.set_number).map(s => `${s.entry_one_games}–${s.entry_two_games}`).join('  ·  ') || draw?.scoring_rules?.americano?.fixtures.find(m => m.id === f.americano_fixture_key)?.score?.join('–') || f.result_type}</strong>}
+                    </>}
             </>}
             {lockedGroup && <small>Group result locked after elimination qualification.</small>}
             <div className="tm-between"><small>{hasResultTeams && f.court_name}{hasResultTeams && f.court_name && f.scheduled_start && ' · '}{f.scheduled_start
@@ -194,7 +200,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 : !hasResultTeams && 'Time TBC'}</small><div className="tm-actions">
                 {canStart && <button className="tm-button quiet" disabled={busy} onClick={() => act(() => host
                     ? client.startHostMatch(data, draw, f) : client.result(data, f, { kind: 'live' }), 'Match started')}><Play size={12} />Start</button>}
-                {canRecordLiveScore && <button type="button" className="tm-button quiet" disabled={busy}
+                {canRecordLiveScore && <button type="button" className="tm-button primary" disabled={busy}
                     onClick={() => setSelected({ draw, match: f, liveOnly: true })}>Update live score</button>}
                 {canScore && <button className={correct ? 'tm-button quiet' : 'tm-button'} disabled={busy}
                     onClick={() => setSelected({ draw, match: f, reviewedFixedPair, lockOutcome: !host && completedCorrection })}>
@@ -291,7 +297,14 @@ export default function Results({ data, client, act, busy, saving, error, rankin
         </section>}
         {canFindMatch && mode === 'find' && <MatchFinder key={selectedDivision || 'all'} matches={playable}
             draws={divisionDraws} divisions={data.divisions} entries={data.entries} renderMatch={row} />}
-        {mode === 'live' && <div className="tm-grid"><section className="tm-panel tm-stack"><h3>Now playing · {fixtures.filter(f => f.status === 'in_progress').length}</h3>{fixtures.filter(f => f.status === 'in_progress').map(row)}{!fixtures.some(f => f.status === 'in_progress') && <p className="muted">No matches are marked live.</p>}</section><section className="tm-panel tm-stack"><h3>Next up</h3>{upcoming.map(row)}{!upcoming.length && <p className="muted">No matches are ready to start.</p>}</section></div>}
+        {mode === 'live' && <>
+            <LiveCourts matches={fixtures.filter(f => f.status === 'in_progress')} teams={teams} sets={data.sets} renderMatch={row} />
+            <section className="tm-result-matches">
+                <h3>Next up</h3>
+                <div className="tm-grid">{upcoming.map(row)}</div>
+                {!upcoming.length && <p className="muted">No matches are ready to start.</p>}
+            </section>
+        </>}
         {mode === 'results' && <>
             {completedMatches.length > 0 && <section className="tm-result-matches">
                 <h3>Match results <span className="muted">({completedMatches.length})</span></h3>

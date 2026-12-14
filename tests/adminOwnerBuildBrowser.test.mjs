@@ -1221,4 +1221,39 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
       });
     }
   });
+  await t.test('Court Control keeps desktop and mobile workspaces and actions available', async () => {
+    await withPage('platform', '/admin-preview/events', async page => {
+      await contains(page, event.event_name);
+      const readMenu = () => page.$$eval('.ap-nav-destination', buttons =>
+        buttons.map(button => button.getAttribute('aria-label')));
+      const desktop = { width:1440, height:900 };
+      await page.setViewport(desktop);
+      const destinations = await readMenu();
+      for (const name of ['Dashboard', 'Event manager', 'Tournament Manager', 'Registrations', 'Calendar',
+        'Messaging', 'Help requests', 'Federations', 'Organisations', 'Clubs', 'Players', 'Coaches',
+        'Payments', 'Licences', 'Payouts', 'Finance reports', 'Gallery', 'Email broadcast', 'Push broadcasts',
+        'Blog', 'Access & permissions', 'Integrations', 'Settings', 'Audit log', 'Account security']) {
+        assert(destinations.includes(name), 'Missing platform workspace ' + name);
+      }
+      await page.click('[aria-label="Collapse navigation"]');
+      await page.waitForSelector('.ap-sidebar', {hidden:true});
+      await page.click('[aria-label="Expand navigation"]');
+      await page.waitForSelector('.ap-sidebar', {visible:true});
+      assert.deepEqual(await readMenu(),destinations);
+      for (const width of [1024, 768, 390, 320]) {
+        await page.setViewport({width, height:844});
+        assert(await page.evaluate(() => {
+          const inside = node => {
+            const rect = node.getBoundingClientRect();
+            return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth;
+          };
+          return document.documentElement.scrollWidth <= innerWidth &&
+            [...document.querySelectorAll('.ap-scope-trigger,.ap-search-button,.ap-top-actions button')].every(inside);
+        }), 'Workspace controls should fit at ' + width + 'px');
+      }
+      await page.click('[aria-label="Open navigation"]');
+      await page.waitForSelector('.ap-sidebar.is-open', {visible:true});
+      assert.deepEqual(await readMenu(),destinations);
+    });
+  });
 });

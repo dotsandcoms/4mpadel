@@ -4,7 +4,7 @@
   min-height: 44px;
   box-sizing: border-box;
   padding: 10px 12px;
-  border: 1px solid var(--ap-line, #b9c1b8);
+  border: 1px solid var(--ap-line-strong);
   border-radius: 8px;
   background: transparent;
   color: inherit;
@@ -14,7 +14,7 @@
   flex: 0 0 40px;
   width: 40px;
   height: 40px;
-  border: 1px solid var(--ap-line, #d9ded8);
+  border: 1px solid var(--ap-line);
   border-radius: 8px;
   background: transparent;
   color: inherit;

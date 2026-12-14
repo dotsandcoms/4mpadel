@@ -80,7 +80,7 @@ const DrawBracketPreview = ({ matches = [], title = 'Bracket preview', contextMa
                     <p className="flex items-center gap-2 font-bold tm-bracket-team"><Trophy size={17} className="tm-bracket-heading" /> {title}</p>
                     <p className="mt-1 text-xs tm-bracket-muted">Scroll sideways to inspect every route, bye and potential final before publishing.</p>
                 </div>
-                <span className="w-fit rounded-full border border-padel-green/30 bg-padel-green/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-wide tm-bracket-heading">{rounds.length} rounds</span>
+                <span className="w-fit rounded-full border tm-bracket-rounds px-2.5 py-1 text-[10px] font-black uppercase tracking-wide tm-bracket-heading">{rounds.length} rounds</span>
             </div>
             <div className="overflow-x-auto p-5">
                 <div className="relative flex min-w-max" style={{ height: `${canvasHeight + 54}px` }}>
@@ -101,7 +101,7 @@ const DrawBracketPreview = ({ matches = [], title = 'Bracket preview', contextMa
                                                 </div>
                                                 {[match.entry_one, match.entry_two].map((entry, slotIndex) => {
                                                     const winner = entry && (match.winner?.id === entry.id || match.winner_entry_id === entry.id);
-                                                    return <div key={slotIndex} className={`flex h-[31px] items-center gap-2 border-b tm-bracket-border px-3 ${winner ? 'bg-padel-green/10' : ''}`}><span className={`w-5 shrink-0 text-[10px] font-black ${entry?.seed_number ? 'tm-bracket-heading' : 'tm-bracket-muted'}`}>{entry?.seed_number ? `#${entry.seed_number}` : '—'}</span><span className={`min-w-0 truncate text-xs ${entry ? 'font-semibold tm-bracket-team' : 'font-medium tm-bracket-muted'}`} title={teamName(entry, fallbackForSlot(match, slotIndex))}>{teamName(entry, fallbackForSlot(match, slotIndex))}</span></div>;
+                                                    return <div key={slotIndex} className={`flex h-[31px] items-center gap-2 border-b tm-bracket-border px-3 ${winner ? 'tm-bracket-winner' : ''}`}><span className={`w-5 shrink-0 text-[10px] font-black ${entry?.seed_number ? 'tm-bracket-heading' : 'tm-bracket-muted'}`}>{entry?.seed_number ? `#${entry.seed_number}` : '—'}</span><span className={`min-w-0 truncate text-xs ${entry ? 'font-semibold tm-bracket-team' : 'font-medium tm-bracket-muted'}`} title={teamName(entry, fallbackForSlot(match, slotIndex))}>{teamName(entry, fallbackForSlot(match, slotIndex))}</span></div>;
                                                 })}
                                                 <div className={`flex h-[30px] items-center gap-1.5 px-3 text-[9px] font-bold ${match.court_name || match.scheduled_start ? 'bg-sky-300/[0.07] tm-bracket-booked' : 'tm-bracket-muted'}`} title={scheduleLabel(match)}><CalendarClock size={11} className="shrink-0" /><span className="truncate">{scheduleLabel(match)}</span></div>
                                             </article>

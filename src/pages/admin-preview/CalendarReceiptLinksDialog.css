@@ -21,7 +21,7 @@
 
 .cw-receipt-list li {
   min-width: 0;
-  border: 1px solid var(--ap-line, #d9ded8);
+  border: 1px solid var(--ap-line);
   border-radius: 8px;
 }
 
@@ -36,9 +36,9 @@
 }
 
 .cw-receipt-linked { grid-template-columns: minmax(0, 1fr) auto; }
-.cw-receipt-option input { margin: 2px 0 0; accent-color: var(--ap-green, #567322); }
+.cw-receipt-option input { margin: 2px 0 0; accent-color: var(--ap-accent); }
 .cw-receipt-person { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.cw-receipt-person :is(span, small) { color: var(--ap-muted, #687069); font-weight: 400; }
+.cw-receipt-person :is(span, small) { color: var(--ap-muted); font-weight: 400; }
 .cw-receipt-amount { text-align: end; font-variant-numeric: tabular-nums; }
 .ap-payment-dialog .cw-paid-pair-option { grid-template-columns: auto minmax(0, 1fr); }
 .cw-receipt-person .cw-paid-pair-member {
@@ -47,7 +47,7 @@
   gap: 4px;
   padding-top: 8px;
 }
-.cw-paid-pair-member .ap-status { color: var(--ap-text, #1b2320); }
+.cw-paid-pair-member .ap-status { color: var(--ap-ink); }
 
 @media (max-width: 400px) {
   .ap-payment-dialog .cw-receipt-option { grid-template-columns: auto minmax(0, 1fr); }
