@@ -83,12 +83,19 @@ export function reviewImportedCalendarChanges(record, draft, organisations) {
   return changes;
 }
 
+function importedEditorError(error) {
+  if (error.code === 'PGRST202' || /could not find the function public\.admin_review_imported_calendar_event/i.test(error.message)) {
+    return new Error('Imported event editing is unavailable. The database needs an update. No changes were saved.');
+  }
+  return new Error(error.message);
+}
+
 export async function loadImportedCalendarEditor({ client, event, expectedUserId, scopeId, signal }) {
   const eventId = id(event.id);
   if (!Number.isSafeInteger(eventId) || eventId <= 0) throw new Error('Choose a saved calendar event.');
   await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent: () => !signal.aborted });
   const { data, error } = await client.rpc('admin_review_imported_calendar_event', { p_event_id: eventId }).abortSignal(signal);
-  if (error) throw new Error(error.message);
+  if (error) throw importedEditorError(error);
   if (id(data?.record?.id) !== eventId || data.record.is_manual === true || !/^[a-f0-9]{32}$/.test(data.version)) {
     throw new Error('The imported event could not be verified.');
   }
@@ -106,7 +113,7 @@ export async function saveImportedCalendarChanges({ client, event, expectedUserI
   const { data, error } = await client.rpc('admin_review_imported_calendar_event', {
     p_event_id: eventId, p_expected: source.version, p_changes: changes,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw importedEditorError(error);
   if (id(data?.event_id) !== eventId || !isCurrent()) throw new Error('The saved calendar event could not be confirmed.');
   return { eventId, message: 'Calendar details saved.' };
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, FileSpreadsheet } from 'lucide-react';
+import { ArrowRight, FileSpreadsheet, Search } from 'lucide-react';
 import { checkEventSubaccountPayouts, loadEventIncomeStatement, prepareEventIncomeWorkbook } from './eventIncomeStatementData.js';
 import EventInterimPayoutDialog from './EventInterimPayoutDialog.jsx';
 import EventReceiptRecipientDialog from './EventReceiptRecipientDialog.jsx';
@@ -7,6 +7,7 @@ import { reviewableEventReceipts } from './eventReceiptRecipient.js';
 import { canRemoveRecordedPayout } from './payoutOperations.js';
 import { buildEventIncomeLines, summarizeEventCheckouts } from './eventIncomeCalculations.js';
 import { ENTRY_COMMISSION_RATE } from '../../utils/registrationFinance.js';
+import './EventIncomeStatement.css';
 
 const money = value => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(value);
 const date = value => value ? new Intl.DateTimeFormat('en-ZA', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' }).format(new Date(value)) : '—';
@@ -17,6 +18,21 @@ const downloadWorkbook = async (payload, options) => {
     const { downloadEventFinanceWorkbook } = await import('../../utils/eventFinanceExport.js');
     return downloadEventFinanceWorkbook(payload, options);
 };
+
+const statusTones = {
+    success: 'positive', processed: 'processed', pending: 'warning', processing: 'warning',
+    failed: 'danger', cancelled: 'danger', refunded: 'info', comped: 'violet',
+};
+
+function ledgerDescription(row) {
+    // The player column already shows the division for allocated entry payments.
+    if (row.type === 'payment' && row.division && !row.description.startsWith('Unallocated entry')) return 'Entry fee';
+    if (['pending', 'license', 'other'].includes(row.type)) {
+        return row.description.replace(/^[a-z]+(?:_[a-z]+)+(?= — )/i, code =>
+            code.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase()));
+    }
+    return row.description;
+}
 
 function SubaccountPayoutCheck({ client, session, scopeId, eventId }) {
     const [state, setState] = useState(null);
@@ -111,8 +127,10 @@ export default function EventIncomeStatement({
     const reviewableReceipts = useMemo(() => canCorrectReceipts ? reviewableEventReceipts(data) : new Map(), [canCorrectReceipts, data]);
     const selectable = data?.platform ? onRegistration : undefined;
     const searchable = statement.filter(row => data?.platform || (row.type !== 'license' && row.category !== 'License refund'));
-    const rows = searchable.filter(row => [row.description, row.player, row.email, row.method, row.note, row.reference, row.status, row.bucket]
-        .some(value => String(value || '').toLowerCase().includes(query.trim().toLowerCase())));
+    const search = query.trim().toLowerCase();
+    const rows = search ? searchable.filter(row => [
+        row.description, ledgerDescription(row), row.player, row.division, row.email, row.method, row.note, row.reference, row.status, row.bucket,
+    ].some(value => String(value || '').toLowerCase().includes(search))) : searchable;
     const pages = Math.max(1, Math.ceil(rows.length / pageSize)), currentPage = Math.min(page, pages);
     const openPayouts = onRequestPayout && <button type="button" className="ap-secondary" onClick={onRequestPayout}>Open payout requests <ArrowRight size={16} /></button>;
     if (!current) return <section className="ap-section ap-live-loading" role="status">Loading event finance records…</section>;
@@ -190,27 +208,50 @@ export default function EventIncomeStatement({
                 </div>}
             </dl>
         </section>}
-        <section className="ap-section fo-breakdown">
-            <div className="ap-section-heading"><h2>Payment ledger</h2><label className="ap-filter-search">
-                <span className="ap-visually-hidden">Search payment ledger</span><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="Search payments, refunds and adjustments…" />
-            </label></div>
-            <div className="fo-table-scroll" role="region" aria-label="Income statement payment ledger" tabIndex={0}><table className="fo-detail-table">
-                <thead><tr><th>Date</th><th>Description</th><th>Player / division</th><th>Amount</th><th>Status</th><th>Method</th></tr></thead>
-                <tbody>{rows.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row => {
-                    const registration = selectable && data.registrations.find(record => record.id === row.registrationId);
-                    const receipt = reviewableReceipts.get(row.paymentId);
-                    const payout = canRecordInterim && row.payoutId ? settlement.payoutRows.find(record => record.id === row.payoutId) : null;
-                    return <tr key={row.id}><td>{date(row.date)}</td><td>{row.description}<small>{row.bucket}</small></td>
-                        <td>{registration ? <button className="fo-type-link" onClick={() => selectable(registration)}>{row.player}</button> : row.player}<small>{row.division}</small></td>
-                        <td>{money(row.amount)}</td><td>{row.status}</td><td>{row.method}{receipt && <small><button type="button" className="fo-type-link"
-                            onClick={() => setReceiptReview({ key, client, receipt })} aria-label={`Correct recipient for ${row.reference}`}>Correct recipient</button></small>}
-                            {canRemoveRecordedPayout(payout) && <small><button type="button" className="fo-type-link"
-                                onClick={() => setPayoutReview({ key, client, payout })}
-                                aria-label={`Remove recorded payment of ${money(payout.amount)} on ${date(row.date)}`}>Remove recorded payment</button></small>}</td></tr>;
-                })}</tbody>
-            </table></div>
-            {!rows.length && <p className="ap-table-foot">No payment ledger records match this view.</p>}
-            {pages > 1 && <nav className="ap-pagination" aria-label="Payment ledger pages"><span>{rows.length} transactions</span>
+        <section className="ap-section ap-event-ledger">
+            <header className="ap-section-heading">
+                <div>
+                    <h2>Payment ledger</h2>
+                    <p role="status">{query.trim() ? `${rows.length} of ${searchable.length}` : rows.length} {searchable.length === 1 ? 'record' : 'records'}</p>
+                </div>
+                <label className="ap-filter-search">
+                    <Search size={17} aria-hidden="true" />
+                    <input type="search" aria-label="Search payment ledger" value={query}
+                        onChange={event => { setQuery(event.target.value); setPage(1); }}
+                        placeholder="Search player, division or reference" />
+                </label>
+            </header>
+            <div role="region" aria-label="Income statement payment ledger">
+                {rows.length ? <table aria-label="Payment ledger">
+                    <thead><tr>
+                        <th scope="col">Date</th><th scope="col">Player / division</th><th scope="col">Description</th>
+                        <th scope="col">Method</th><th scope="col">Status</th><th scope="col">Amount</th>
+                    </tr></thead>
+                    <tbody>{rows.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row => {
+                        const registration = selectable && data.registrations.find(record => record.id === row.registrationId);
+                        const receipt = reviewableReceipts.get(row.paymentId);
+                        const payout = canRecordInterim && row.payoutId ? settlement.payoutRows.find(record => record.id === row.payoutId) : null;
+                        const tone = statusTones[row.status] || 'neutral';
+                        return <tr key={row.id}>
+                            <td className="el-date">{date(row.date)}</td>
+                            <td className="el-player">
+                                {registration ? <button type="button" onClick={() => selectable(registration)}>{row.player}</button> : row.player}
+                                {row.division && <small>{row.division}</small>}
+                            </td>
+                            <td className="el-description">{ledgerDescription(row)}<small>{row.bucket}</small></td>
+                            <td className="el-method">{row.method || '—'}
+                                {receipt && <button type="button" onClick={() => setReceiptReview({ key, client, receipt })}
+                                    aria-label={`Correct recipient for ${row.reference}`}>Correct recipient</button>}
+                                {canRemoveRecordedPayout(payout) && <button type="button" onClick={() => setPayoutReview({ key, client, payout })}
+                                    aria-label={`Remove recorded payment of ${money(payout.amount)} on ${date(row.date)}`}>Remove recorded payment</button>}
+                            </td>
+                            <td className="el-status"><span className={`ap-status ap-status--${tone}`}>{row.status?.replaceAll('_', ' ') || '—'}</span></td>
+                            <td className="el-amount">{money(row.amount)}</td>
+                        </tr>;
+                    })}</tbody>
+                </table> : <p className="ap-table-foot" role="status">{query.trim() ? 'No payment ledger records match this search.' : 'No payment ledger records yet.'}</p>}
+            </div>
+            {pages > 1 && <nav className="ap-pagination" aria-label="Payment ledger pages">
                 <button type="button" className="ap-secondary" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Previous</button>
                 <span>Page {currentPage} of {pages}</span>
                 <button type="button" className="ap-secondary" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}>Next</button>

@@ -141,6 +141,14 @@ jobs:
         run: |
           createdb fourm_admin_organisation_records_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_admin_organisation_records_test -f tests/adminOrganisationRecords.sql
+      - name: Verify imported calendar event edits
+        run: |
+          createdb fourm_imported_calendar_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_imported_calendar_test -f tests/adminImportedCalendarEditing.sql
+      - name: Verify reviewed Quick Event winner awards
+        run: |
+          createdb fourm_quick_awards_test
+          psql -X -q -v ON_ERROR_STOP=1 -d fourm_quick_awards_test -f tests/adminQuickEventAwards.sql
       - name: Verify reviewed platform division moves
         run: |
           createdb fourm_admin_platform_division_move_test

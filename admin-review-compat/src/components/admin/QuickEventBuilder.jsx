@@ -1,3 +1,4 @@
+import QuickEventSapa, { quickRankingFields } from './QuickEventSapa';
 import SearchableDropdown from "../SearchableDropdown";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -30,7 +31,7 @@ const PAYMENT_OPTIONS = [
 
 const STEP_FIELDS = {
     1: ['event_name', 'organiser_name', 'start_date', 'end_date', 'start_time', 'end_time', 'registration_closes_at', 'venue', 'max_players'],
-    2: ['division_name', 'format', 'entry_fee', 'payment_bank_name', 'payment_account_number', 'external_payment_url', 'access_code'],
+    2: ['division_name', 'format', 'ranking', 'entry_fee', 'payment_bank_name', 'payment_account_number', 'external_payment_url', 'access_code'],
 };
 
 const slugify = (value) => String(value || '')
@@ -467,6 +468,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
             if (!Number.isInteger(Number(form.max_players)) || Number(form.max_players) < 1) errors.max_players = 'Enter a valid maximum number of players.';
         }
         if (targetStep === 2) {
+            if (form.ranking?.tierId && !form.ranking.category) errors.ranking = 'Choose the SAPA ranking category.';
             if (!form.division_name.trim()) errors.division_name = 'Enter a division.';
             if (!form.format) errors.format = 'Choose a format.';
             if (form.payment_method !== 'free' && form.entry_fee === '') errors.entry_fee = 'Enter the entry price.';
@@ -569,6 +571,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
             const isOrgEvent = !!organisation?.id;
             const fee = form.payment_method === 'free' ? 0 : Number(form.entry_fee || 0);
             const slug = editingEvent?.slug || await findAvailableSlug(`${slugify(form.event_name)}-${form.start_date}`, editingEvent?.id);
+            const ranking = quickRankingFields(previewTheme && !organisationBound ? form.ranking : null, isEditing);
             const payload = {
                 event_name: form.event_name.trim(),
                 organiser_name: form.organiser_name.trim(),
@@ -599,7 +602,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                 contact_details: form.contact_details.trim() || null,
                 organiser_phone: form.organiser_phone.trim() || null,
                 organiser_email: form.organiser_email.trim() || null,
-                is_manual: true, is_quick_event: true, is_weekly: false, sapa_status: 'None',
+                is_manual: true, is_quick_event: true, is_weekly: false, ...ranking.event,
                 tournament_tag: 'Social', registration_access: editingEvent?.registration_access || 'public',
                 is_visible: isEditing ? editingEvent.is_visible !== false : false,
                 ...(!isEditing ? { sanction_status: isOrgEvent && !organisationBound ? 'pending' : 'approved' } : {}),
@@ -610,6 +613,12 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
             if (authorised === false) throw new Error('The save was not authorised.');
             const checkpoint = authorised?.verifyContinuing || (async () => {});
             await checkpoint();
+            if (isEditing && form.ranking) {
+                const { data, error } = await supabase.from('player_ranking_points').select('id').eq('event_id', eventId).limit(1);
+                if (error || !Array.isArray(data)) throw new Error('Could not check existing awards. Try again before changing SAPA status.');
+                if (data.length) throw new Error('This event has already awarded points. Keep the original SAPA settings.');
+                await checkpoint();
+            }
             mutationAttempted = true;
             if (isEditing) {
                 const update = supabase.from('calendar').update(payload).eq('id', eventId);
@@ -618,8 +627,8 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                     const { data, error } = await (editingEvent.club_id == null ? scoped.is('club_id', null) : scoped.eq('club_id', editingEvent.club_id)).select('id').single();
                     if (error || String(data?.id) !== String(eventId)) throw error || new Error('Could not verify the quick event update.');
                 } else {
-                    const { error } = await update;
-                    if (error) throw error;
+                    const { data, error } = await update.select('id').single();
+                    if (error || String(data?.id) !== String(eventId)) throw error || new Error('Could not verify the quick event update.');
                 }
             } else {
                 const { data, error } = await supabase.from('calendar').insert([payload]).select('id').single();
@@ -628,6 +637,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
             }
 
             const division = {
+                ...ranking.division,
                 event_id: eventId, name: form.division_name.trim(), entry_fee: fee,
                 format: form.format, entry_limit: Number(form.max_players),
                 gender: 'Mixed', scoring_point: 'golden', is_active: true, sort_order: 0,
@@ -646,8 +656,8 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
             if (divisionId) {
                 await checkpoint();
                 const query = supabase.from('tournament_divisions').update(division).eq('id', divisionId);
-                const { error } = await (organisationBound ? query.eq('event_id', eventId) : query);
-                if (error) throw error;
+                const { data, error } = await query.eq('event_id', eventId).select('id').single();
+                if (error || String(data?.id) !== String(divisionId)) throw error || new Error('Could not verify the division update.');
             } else {
                 await checkpoint();
                 const { error } = await supabase.from('tournament_divisions').insert([division]);
@@ -883,6 +893,11 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                                 <div><label htmlFor="quick-event-division" className={labelClass}>Division *</label><input id="quick-event-division" value={form.division_name} onChange={(e) => update('division_name', e.target.value)} className={fieldClass('division_name')} {...fieldA11y('division_name')} />{renderFieldError('division_name')}</div>
                                 <div><label htmlFor="quick-event-format" className={labelClass}>Format *</label><SearchableDropdown searchable={previewTheme} id="quick-event-format" value={form.format} onChange={(e) => update('format', e.target.value)} className={fieldClass('format')} {...fieldA11y('format')}>{FORMATS.map((format) => <option key={format}>{format}</option>)}</SearchableDropdown>{renderFieldError('format')}</div>
                             </div>
+                            {previewTheme && !organisationBound && <div>
+                                <QuickEventSapa event={editingEvent} selection={form.ranking} onChange={value => update('ranking', value)}
+                                    labelClass={labelClass} inputClass={fieldClass('ranking')} fieldProps={fieldA11y('ranking')} />
+                                {renderFieldError('ranking')}
+                            </div>}
                             <fieldset><legend className={labelClass}>Entry option</legend><div className="grid grid-cols-3 gap-2">{ENTRY_OPTIONS.map((option) => <label key={option.value} className={`flex min-h-11 cursor-pointer items-center justify-center rounded-xl border px-3 py-3 text-sm font-bold ${form.partner_requirement === option.value ? 'border-padel-green bg-padel-green/10 text-padel-green' : 'border-white/10 text-gray-300'}`}><input type="radio" name="quick-entry-option" value={option.value} checked={form.partner_requirement === option.value} onChange={() => update('partner_requirement', option.value)} className="sr-only" />{option.label}</label>)}</div></fieldset>
                             <fieldset><legend className={labelClass}>Payment method</legend><div className="grid grid-cols-2 gap-2 md:grid-cols-4">{PAYMENT_OPTIONS.map((option) => <label key={option.value} className={`flex min-h-11 cursor-pointer items-center justify-center rounded-xl border px-3 py-3 text-center text-xs font-bold ${form.payment_method === option.value ? 'border-padel-green bg-padel-green/10 text-padel-green' : 'border-white/10 text-gray-300'}`}><input type="radio" name="quick-payment" value={option.value} checked={form.payment_method === option.value} onChange={() => update('payment_method', option.value)} className="sr-only" />{option.label}</label>)}</div></fieldset>
                             {form.payment_method !== 'free' && <div><label htmlFor="quick-event-entry-fee" className={labelClass}>Price per player (R) *</label><input id="quick-event-entry-fee" type="number" min="0" value={form.entry_fee} onChange={(e) => update('entry_fee', e.target.value)} className={fieldClass('entry_fee')} {...fieldA11y('entry_fee')} />{renderFieldError('entry_fee')}</div>}
@@ -926,6 +941,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                                             <div className="min-w-0 flex-1 space-y-2 text-sm">
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     <p className="text-lg font-bold leading-tight text-white">{form.event_name || 'Untitled event'}</p>
+                                                    {form.ranking?.points && <p className="text-sm">{form.ranking.name} · Category {form.ranking.category} · {form.ranking.points} points per winner</p>}
                                                     <span className="rounded-full border border-white/10 bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-300">Quick event</span>
                                                     {form.require_access_code && <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">Code required</span>}
                                                 </div>

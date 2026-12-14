@@ -19,6 +19,10 @@ const event = {
     _quickDivision: { id: 'fictional-division', entry_fee: 0, name: 'Open', format: 'Americano' },
 };
 const mode = window.testMode;
+if (mode === 'ranked') {
+    Object.assign(event, { sapa_status: 'Bronze', points: 120 });
+    Object.assign(event._quickDivision, { ranking_category: 2, ranking_tier_id: 'bronze-id' });
+}
 const beforeSave = async context => {
     window.calls.push({ operation: context.operation, asset: context.asset, eventId: context.event?.id });
     if (mode === 'deny') throw new Error('This event changed. Reopen before saving.');
@@ -44,6 +48,10 @@ export const supabase = {
     from(table) {
         let operation, payload, filters = [];
         const result = async () => {
+            if (table === 'player_ranking_points' && window.testMode === 'awarded') return {data:[{id:1}]};
+            if (table === 'ranking_points_table') return { data: [300, 120].map((points, i) => ({
+                category: i + 1, points, tier_id: 'bronze-id', ranking_tiers: { name: 'Bronze', display_order: 1, is_active: true },
+            })) };
             if (!operation) return { data: [], error: null };
             window.calls.push({ operation, table, payload, filters });
             const id = table === 'tournament_divisions'
@@ -125,6 +133,51 @@ test('Quick Event editor preserves the selected date and guards saves and upload
         assert.deepEqual(await calls(page), []);
     }));
 
+    await t.test('platform setup saves the rule for this category without issuing points', () => withQuickEditor('rank', async page => {
+        await button(page, 'Event setup', 'nav');
+        await page.waitForSelector('#quick-event-sapa:not(:disabled)');
+        await page.select('#quick-event-sapa', 'Bronze');
+        assert.deepEqual(await page.$$eval('#quick-event-category option', opts => opts.map(o => o.value)), ['', '1', '2']);
+        await button(page, 'Review & save', 'nav');
+        await button(page, 'Save quick event', 'footer');
+        await waitForText(page, 'Choose the SAPA ranking category.');
+        assert.deepEqual(await calls(page), []);
+        await page.select('#quick-event-category', '2');
+        await waitForText(page, '120 points');
+        await saveFromReview(page);
+        await waitForText(page, 'Quick event updated');
+        const changes = (await calls(page)).filter(item => item.operation === 'update');
+        assert.equal(changes[0].payload.sapa_status, 'Bronze');
+        assert.equal(changes[0].payload.points, 120);
+        assert.equal(changes[1].payload.ranking_category, 2);
+        assert.equal(changes[1].payload.ranking_tier_id, 'bronze-id');
+        assert.equal(changes.length, 2);
+    }));
+
+    await t.test('existing awards prevent a ranking edit before either write', () => withQuickEditor('awarded', async page => {
+        await button(page, 'Event setup', 'nav');
+        await page.waitForSelector('#quick-event-sapa:not(:disabled)');
+        await page.select('#quick-event-sapa','Bronze');
+        await page.select('#quick-event-category','1');
+        await saveFromReview(page);
+        await waitForText(page, 'already awarded points');
+        assert.equal((await calls(page)).some(call => call.operation === 'update'), false);
+    }));
+
+    for (const clear of [false, true]) await t.test('existing SAPA status ' + (clear ? 'can be cleared' : 'survives edits'), () => withQuickEditor('ranked', async page => {
+        await button(page, 'Event setup', 'nav');
+        await page.waitForSelector('#quick-event-sapa:not(:disabled)');
+        assert.equal(await page.$eval('#quick-event-category', el => el.value), '2');
+        if (clear) await page.select('#quick-event-sapa', 'None');
+        await saveFromReview(page);
+        await waitForText(page, 'Quick event updated');
+        const updates = (await calls(page)).filter(item => item.operation === 'update');
+        assert.equal(updates[0].payload.sapa_status, clear ? 'None' : undefined);
+        assert.equal(updates[0].payload.points, clear ? null : undefined);
+        assert.equal(updates[1].payload.ranking_tier_id, clear ? null : undefined);
+        assert.equal(updates[1].payload.ranking_category, clear ? null : undefined);
+    }));
+
     await t.test('expired save and media access stop before writes', () => withQuickEditor('deny', async page => {
         await button(page, 'Media & prizes', 'nav');
         await page.$eval('input[type=file]', input => {
@@ -188,6 +241,7 @@ test('Quick Event editor preserves the selected date and guards saves and upload
             }
         });
         await button(page, 'Event setup', 'nav');
+        assert.equal(await page.$('#quick-event-sapa'), null);
         await page.$eval('input[name="quick-payment"][value="free"]', input => input.click());
         await button(page, 'Review & create', 'nav');
         await button(page, 'Create quick event', 'footer');
@@ -197,6 +251,35 @@ test('Quick Event editor preserves the selected date and guards saves and upload
         assert.equal(records[2].payload[0].sanction_status, 'pending');
         assert.equal(records[2].payload[0].organisation_id, 'fictional-organisation');
         assert.equal(records[2].payload[0].is_visible, false);
+    }));
+
+    await t.test('a new platform Quick Event saves the winner rule on the event and division', () => withQuickEditor('calendar-date', async page => {
+        await page.evaluate(() => {
+            const fields = {
+                organiser: 'Fictional Organisation', 'event-name': 'Fixture Quick Creation', venue: 'Fixture Courts', 'start-time': '08:00',
+                'end-time': '12:00', 'registration-closes': '2035-12-11T09:00',
+            };
+            const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            for (const [key, value] of Object.entries(fields)) {
+                const field = document.getElementById('quick-event-' + key);
+                setValue.call(field, value);
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        });
+        await button(page, 'Event setup', 'nav');
+        await page.waitForSelector('#quick-event-sapa:not(:disabled)');
+        await page.select('#quick-event-sapa','Bronze');
+        await page.select('#quick-event-category','2');
+        await page.$eval('input[name="quick-payment"][value="free"]', input => input.click());
+        await button(page, 'Review & create', 'nav');
+        await button(page, 'Create quick event', 'footer');
+        await waitForText(page, 'Quick event created');
+        const records = await calls(page);
+        const inserts = records.filter(row => row.operation === 'insert');
+        assert.equal(inserts[0].payload[0].sapa_status, 'Bronze');
+        assert.equal(inserts[0].payload[0].points, 120);
+        assert.equal(inserts[1].payload[0].ranking_tier_id, 'bronze-id');
+        assert.equal(inserts[1].payload[0].ranking_category, 2);
     }));
 
     await t.test('the original admin keeps its existing Quick Event save flow', () => withQuickEditor('legacy', async page => {
