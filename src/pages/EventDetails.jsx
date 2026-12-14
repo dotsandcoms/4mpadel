@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
 import { fetchEventFederationBranding } from '../../mobile/src/lib/federation-branding';
+import { quickEventSapaPoints } from '../../mobile/src/lib/quick-event-points.ts';
 import { fetchPublishedClubs } from '../utils/club';
 import { fetchAllRows } from '../utils/fetchAllRows';
 import { useRankedin } from '../hooks/useRankedin';
@@ -846,6 +847,7 @@ const EventDetails = () => {
         };
     }, [event?.id, event?.is_manual, event?.is_weekly]);
 
+    const quickPoints = event ? quickEventSapaPoints(event) : null;
     const entryFeeStatLabel = useMemo(() => {
         const fmt = (n) => `R${Number(n).toLocaleString('en-ZA', { minimumFractionDigits: 0 })}`;
         if (isEarlyBirdActive(event) && event.early_bird_fee != null && event.early_bird_fee !== '') {
@@ -4169,6 +4171,7 @@ const EventDetails = () => {
                                                 value: event.indoor_outdoor || event.courts || 'TBC',
                                                 icon: Layout,
                                             },
+                                            ...(quickPoints == null ? [] : [{ label: 'Points', value: quickPoints, icon: Trophy }]),
                                         ] : !event.is_weekly ? [
                                             { label: 'Points', value: event.points || '1000', icon: Trophy },
                                             { label: 'Divisions', value: event.is_manual ? playerDivisions.length : (playerDivisions.length > 0 ? playerDivisions.length : (tournamentClasses.length || event.allowed_divisions?.length || 0)), icon: Grid2x2 },

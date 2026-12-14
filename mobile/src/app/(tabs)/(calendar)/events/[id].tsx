@@ -21,6 +21,7 @@ import { TourTarget, TourScrollScope, ContextualTip } from '@/components/guided-
 import { fetchEntryBalances, currentEmail, fetchEventPlayerRankings, fetchDivisions, fetchDrawStatus, fetchEvent, fetchEventOrganisation, fetchMyEventRegistrations, fetchPublicEntries, fetchScheduledIds, setEventScheduled,
   type Division, type EventDetail, type EventOrganisation, type EventRegistration, type PublicEntry } from '@/lib/events';
 import { entryFee, formatMoney, plainText, registrationState } from '@/lib/event-rules';
+import { quickEventSapaPoints } from '@/lib/quick-event-points';
 import { fetchEventFederationBranding, type FederationBranding } from '@/lib/federation-branding';
 import { supabase } from '@/lib/supabase';
 import { eventLocation, eventWebUrl, formatEventRange } from '@/lib/home';
@@ -148,9 +149,17 @@ function EventContent() {
   const count = event?.is_manual ? event.is_weekly ? entries.filter(r => r.status !== 'withdrawn' && (!r.registered_by_hash || !r.email_hash || r.email_hash === r.registered_by_hash)).length : entries.length : event?.registered_players || 0;
   const fees = event ? divisions.map(d => entryFee(event, d)).filter(f => f > 0) : [];
   const fee = event ? fees.length ? Math.min(...fees) === Math.max(...fees) ? `R${Math.min(...fees)}` : `R${Math.min(...fees)}–R${Math.max(...fees)}` : entryFee(event) > 0 ? `R${entryFee(event)}` : '—' : '—';
+  const quickPoints = event ? quickEventSapaPoints(event) : null;
   const stats: { label: string; value: string | number; icon: EventIconName }[] = event ? [
     { label: 'Entries', value: publicError && event.is_manual ? '—' : count, icon: 'person.2' },
-    ...(event.is_quick_event ? [{ label: 'Time', value: [event.start_time?.slice(0, 5), event.end_time?.slice(0, 5)].filter(Boolean).join('–') || 'TBC', icon: 'clock' as const }, { label: 'Court Type', value: event.indoor_outdoor || event.courts || 'TBC', icon: 'rectangle.split.2x2' as const }] : !event.is_weekly ? [{ label: 'Points', value: event.points || '1000', icon: 'trophy' as const }, { label: 'Divisions', value: divisions.length, icon: 'square.grid.2x2' as const }] : []),
+    ...(event.is_quick_event ? [
+      { label: 'Time', value: [event.start_time?.slice(0, 5), event.end_time?.slice(0, 5)].filter(Boolean).join('–') || 'TBC', icon: 'clock' as const },
+      { label: 'Court Type', value: event.indoor_outdoor || event.courts || 'TBC', icon: 'rectangle.split.2x2' as const },
+      ...(quickPoints == null ? [] : [{ label: 'Points', value: quickPoints, icon: 'trophy' as const }]),
+    ] : !event.is_weekly ? [
+      { label: 'Points', value: event.points || '1000', icon: 'trophy' as const },
+      { label: 'Divisions', value: divisions.length, icon: 'square.grid.2x2' as const },
+    ] : []),
     { label: 'Entry Fee', value: fee, icon: 'dollarsign.circle' },
     ...(Number(event.prize_money_total) > 0 ? [{ label: 'Prize Money', value: `R${Number(event.prize_money_total).toLocaleString('en-GB')}`, icon: 'trophy' as const }] : []),
   ] : [];
