@@ -250,6 +250,10 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
                 licenses:licenceFixture.profile ? [{ id:31, license_type:'full', season_year:2035, ends_on:'2035-12-31', status:'active' }] : [],
                 payments:[], history:[] };
               break;
+            case rpc('license_sales_overview'):
+              assert(platform && licenceFixture?.overview);
+              data = licenceFixture.overview;
+              break;
             case rpc('temporary_license_sales_report'):
               assert(platform && licenceFixture);
               data = { series:licenceFixture.series || [] };
@@ -398,6 +402,45 @@ test('compiled Admin Preview preserves federation and ranking authority', async 
       assert(callsFor(calls, rpc('can_manage_licenses')).length > 0);
       assert(callsFor(calls, rpc('manage_license')).every(request => request.p_action === 'list'));
     }));
+
+  await t.test('licence overview aligns monthly totals with the breakdown and exports the original columns', () =>
+    withPage('platform', async (page,calls) => {
+      await click(page,'Overview','.lw-tabs button');
+      const table = 'table[aria-label="Monthly licence purchases"]';
+      await page.waitForSelector(table + ' tbody tr');
+      assert.equal(await page.$('.lw-sales-overview meter'),null);
+      assert.deepEqual(await page.$$eval(table + ' tbody strong', cells => cells.map(cell => cell.textContent)), ['0','34','68']);
+      assert.deepEqual(await page.$$eval(table + ' time', cells => cells.map(cell => cell.dateTime)), ['2035-01','2035-02','2035-03']);
+      for (const width of [320,390,768,1280]) {
+        await page.setViewport({width,height:844});
+        const layout = await page.$eval(table, el => {
+          const bars = [...el.querySelectorAll('tbody svg')];
+          return {
+            fits: el.scrollWidth <= el.clientWidth && el.clientWidth <= el.parentElement.clientWidth,
+            ratios: bars.map(bar => bar.querySelector('rect').getBoundingClientRect().width / bar.getBoundingClientRect().width),
+            barWidth: bars[0].getBoundingClientRect().width,
+          };
+        });
+        assert(layout.fits, 'Monthly purchases must fit at ' + width);
+        assert(layout.ratios.every((ratio,index) => Math.abs(ratio - index / 2) < 0.01));
+        assert(layout.barWidth > (width === 1280 ? 180 : 40));
+      }
+      await page.evaluate(() => {
+        URL.createObjectURL = blob => { window.monthlyCsv = blob.text(); return 'blob:fixture'; };
+        HTMLAnchorElement.prototype.click = () => {};
+      });
+      await click(page,'Export monthly sales');
+      const lines = (await page.evaluate(() => window.monthlyCsv)).split('\r\n');
+      assert.equal(lines[0],'"Purchase month","New Full","Full renewals","Temporary","Total paid","Completed refunds"');
+      assert.equal(lines[2],'"2035-02-01","10","4","20","34","2"');
+      assert.equal(callsFor(calls,rpc('license_sales_overview')).length,1);
+    },'/admin-preview/licenses',{ overview:{
+      total_sold:102, new_full:30, renewals:12, temporary:60, refunded:2, series:[
+        { month:'2035-01-01', new_full:0, renewals:0, temporary:0, total:0, refunded:0 },
+        { month:'2035-02-01', new_full:10, renewals:4, temporary:20, total:34, refunded:2 },
+        { month:'2035-03-01', new_full:20, renewals:8, temporary:40, total:68, refunded:0 },
+      ],
+    }}));
 
   await t.test('temporary sales compares both measures in place without fetching again', () =>
     withPage('platform',async (page,calls) => {

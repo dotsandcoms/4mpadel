@@ -8,7 +8,7 @@ import '../../components/admin/license-dashboard.css';
 import {currentLicenseYear,licenseStartDate,licenseLabel,licenseDate,licenseTimestamp,licenseMoney,licenseSource,readLicenseRpc,loadLicenseSeasons,loadTemporaryLicenseOptions,listLicenseArgs,fullLicensePrice,licenseReviewPayload,exportLicenseRegister,licenseCsvCell,writeLicenseReview,recordSapaLicensePayment} from './licenseData';
 import { coverageStatus, groupLicensePayments, southAfricanToday } from '../../utils/licenseReporting';
 import { hasTenantMembership } from '../../../supabase/functions/_shared/admin-finance-access.mjs';
-import { LicenceFederationExport, LicenceSalesOverview } from './PreviewLicenceSales';
+import { LicenceFederationExport, LicenceSalesOverview, MonthlyLicenceTable } from './PreviewLicenceSales';
 import { licencePlayerId, usePlayerLicences } from './usePlayerLicences';
 import './LicensesWorkspace.css';
 
@@ -203,12 +203,10 @@ function LicenseSettings({ seasons, seasonError, loadTemporary, onConfirm }) {
   return !seasonError && <p role="status">Loading licence settings…</p>;
 }
 
-const monthLabel = new Intl.DateTimeFormat('en-ZA', { month:'short', year:'numeric', timeZone:'Africa/Johannesburg' });
 const licenceCount = value => Number(value ?? 0).toLocaleString('en-ZA');
 
 function MonthlySales({ report, metric, onMetric }) {
   const series = report.series || [];
-  const peak = Math.max(1, ...series.map(row => Number(row[metric]) || 0));
   const monthly = metric === 'sold';
   const other = monthly ? 'cumulative' : 'sold';
   const detailColumns = [[other, monthly ? 'Cumulative' : 'Sold'], ['refunded', 'Refunded'], ['complimentary', 'Complimentary']];
@@ -220,23 +218,8 @@ function MonthlySales({ report, metric, onMetric }) {
         <button type="button" aria-pressed={!monthly} onClick={() => onMetric('cumulative')}>Cumulative</button>
       </div>
     </header>
-    <table aria-label="Monthly temporary sales">
-      <thead><tr><th scope="col">Month</th><th scope="col">{monthly ? 'Sold' : 'Cumulative'}</th>
-        {detailColumns.map(([key, title]) => <th scope="col" key={key}>{title}</th>)}
-      </tr></thead>
-      <tbody>{series.map(row => <tr key={row.month}>
-        <th scope="row"><time dateTime={row.month.slice(0,7)}>{monthLabel.format(new Date(row.month))}</time></th>
-        <td><div className="lw-sales-value">
-          <svg aria-hidden="true" viewBox={`0 0 ${peak} 1`} preserveAspectRatio="none">
-            <rect width={row[metric]} height="1" fill="currentColor" />
-          </svg>
-          <strong>{licenceCount(row[metric])}</strong>
-        </div></td>
-        {detailColumns.map(([key, title]) => <td key={key}>
-          <span className="lw-month-label" aria-hidden="true">{title}</span>{licenceCount(row[key])}
-        </td>)}
-      </tr>)}</tbody>
-    </table>
+    <MonthlyLicenceTable label="Monthly temporary sales" series={series} metric={metric}
+      metricTitle={monthly ? 'Sold' : 'Cumulative'} detailColumns={detailColumns} />
     {!series.length && <p className="lw-empty" role="status">No licence sales in this period. Try a wider date range.</p>}
     <footer>
       <p>Paid sales include successful, non-test payments dated in South Africa. Refunds appear against the original month and stay in gross sales. Complimentary licences are counted separately.</p>

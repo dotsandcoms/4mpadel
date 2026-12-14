@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Download } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { southAfricanToday } from '../../utils/licenseReporting';
 import { downloadLicenseSalesWorkbook } from '../../utils/licenseSalesExport.js';
@@ -10,6 +11,31 @@ const categories = [
   ['renewals', 'Full renewals'],
   ['temporary', 'Temporary'],
 ];
+
+const monthLabel = new Intl.DateTimeFormat('en-ZA', { month:'short', year:'numeric', timeZone:'Africa/Johannesburg' });
+
+export function MonthlyLicenceTable({ label, series, metric, metricTitle, detailColumns }) {
+  const peak = Math.max(1, ...series.map(row => Number(row[metric]) || 0));
+  return (
+    <table aria-label={label}>
+      <thead><tr><th scope="col">Month</th><th scope="col">{metricTitle}</th>
+        {detailColumns.map(([key, title]) => <th scope="col" key={key}>{title}</th>)}
+      </tr></thead>
+      <tbody>{series.map(row => <tr key={row.month}>
+        <th scope="row"><time dateTime={row.month.slice(0,7)}>{monthLabel.format(new Date(row.month))}</time></th>
+        <td><div className="lw-sales-value">
+          <svg aria-hidden="true" viewBox={`0 0 ${peak} 1`} preserveAspectRatio="none">
+            <rect width={row[metric]} height="1" fill="currentColor" />
+          </svg>
+          <strong>{number(row[metric])}</strong>
+        </div></td>
+        {detailColumns.map(([key, title]) => <td key={key}>
+          <span className="lw-month-label" aria-hidden="true">{title}</span>{number(row[key])}
+        </td>)}
+      </tr>)}</tbody>
+    </table>
+  );
+}
 
 export function LicenceSalesOverview({ read, years, year, onYearChange, onRegister, onTemporary, download }) {
   const [response, setResponse] = useState(null);
@@ -31,7 +57,6 @@ export function LicenceSalesOverview({ read, years, year, onYearChange, onRegist
   const cohort = cohorts.find(row => String(row.license_year) === selectedYear)
     || cohorts.find(row => row.total_sold > 0) || cohorts[0];
   const periods = report.series || [];
-  const maxSales = Math.max(1, ...periods.map(row => Number(row.total) || 0));
   const register = (type, options) => onRegister({ type, ...options });
   const exportMonthly = () => {
     const rows = [
@@ -68,15 +93,18 @@ export function LicenceSalesOverview({ read, years, year, onYearChange, onRegist
       </SearchableDropdown></label>
     </header>
     <div className="lw-counts">{[['total_sold', 'Total paid licences'], ...categories].map(([field, label]) => <div key={field}><small>{label}</small><strong>{number(report[field])}</strong></div>)}</div>
-    <section className="lw-editor">
-      <header className="lw-actions"><h3>Monthly purchases</h3><button className="ap-secondary" onClick={exportMonthly} disabled={!periods.length}>Export monthly sales</button></header>
-      <div className="lw-chart" aria-label="Total paid licences by month">{periods.map(row => <div key={row.month}>
-        <span>{licenseDate(row.month)}</span><meter min="0" max={maxSales} value={Number(row.total)} aria-label={`Licences bought in ${licenseDate(row.month)}`} /><strong>{number(row.total)}</strong>
-      </div>)}</div>
-      <div className="lw-scroll"><table aria-label="Monthly licence purchases"><thead><tr><th>Purchase month</th>{categories.map(([key, label]) => <th key={key}>{label}</th>)}<th>Total paid</th><th>Refunded</th></tr></thead>
-        <tbody>{periods.map(row => <tr key={row.month}><td>{licenseDate(row.month)}</td>{[...categories, ['total'], ['refunded']].map(([key]) => <td key={key}>{number(row[key])}</td>)}</tr>)}</tbody>
-      </table></div>
-      {!periods.length && <p>No monthly purchases found.</p>}
+    <section className="lw-months ap-section">
+      <header className="lw-actions">
+        <h3>Monthly purchases</h3>
+        <button type="button" className="ap-secondary" onClick={exportMonthly} disabled={!periods.length}>
+          <Download size={16} aria-hidden="true" />Export monthly sales
+        </button>
+      </header>
+      {periods.length ? <>
+        <MonthlyLicenceTable label="Monthly licence purchases" series={periods} metric="total"
+          metricTitle="Total paid" detailColumns={[...categories, ['refunded', 'Refunded']]} />
+        <footer>Refunded licences count towards total paid and appear in the month of purchase.</footer>
+      </> : <p className="lw-empty" role="status">No monthly purchases found.</p>}
     </section>
     <section className="lw-editor">
       <header className="lw-actions"><h3>Purchase year and licence year</h3><button className="ap-secondary" onClick={() => register('paid_full')}>View paid Full licences</button></header>
