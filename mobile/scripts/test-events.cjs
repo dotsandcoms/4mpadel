@@ -4,16 +4,69 @@ const ts = require('typescript');
 const fs = require('node:fs');
 const vm = require('node:vm');
 require('./test-native-organisation-navigation.cjs');
-function load(path) {
-  const code = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+function load(path, modules) {
+  const code = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };
-  vm.runInNewContext(code, { module, exports: module.exports, require, Date, Intl, Number, Set, Error });
+  vm.runInNewContext(code, { module, exports: module.exports, require: modules ? name => modules[name] ?? {} : require, Date, Intl, Number, Set, Error });
   return module.exports;
 }
 const { entryFee, isEarlyBirdActive, registrationState, registrationPaymentClosed, filterEvents, plainText } = load('src/lib/event-rules.ts');
 const { joinedOne } = load('src/lib/query-result.ts');
+const { quickEventSapaPoints } = load('src/lib/quick-event-points.ts');
 const now = new Date('2026-09-07T10:00:00+02:00');
 const base = { id: 1, event_name: 'Cape Town Open', city: 'Cape Town', venue: 'City courts', start_date: '2026-09-09', end_date: '2026-09-11', entry_fee: 300 };
+test('quick event cards display saved SAPA points without using unranked defaults', () => {
+  const event = { is_quick_event: true, sapa_status: 'Bronze', points: 300 };
+  assert.equal(quickEventSapaPoints(event), 300);
+  assert.equal(quickEventSapaPoints({ ...event, sapa_status: ' Silver ', points: '450' }), 450);
+  assert.equal(quickEventSapaPoints({ ...event, sapa_status: 'None', points: 1000 }), null);
+  assert.equal(quickEventSapaPoints({ ...event, sapa_status: null }), null);
+  assert.equal(quickEventSapaPoints({ ...event, is_quick_event: false }), null);
+  for (const points of [null, 0, -1, '', 'invalid']) {
+    assert.equal(quickEventSapaPoints({ ...event, points }), null);
+  }
+});
+
+test('Invitational points are visible and announced on native Calendar and Home cards', () => {
+  const jsx = (type, props) => ({ type, props });
+  const modules = {
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react-native': { StyleSheet: { create: styles => styles }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    '@/theme/tokens': { lightBrand: {} },
+    '@/hooks/use-reduced-motion': { useReducedMotion: () => true },
+    '@/theme/sapa': { lightSapaTone: () => ({}), sapaLabel: tier => tier },
+    '@/lib/event-rules': load('src/lib/event-rules.ts'),
+    '@/lib/quick-event-points': { quickEventSapaPoints },
+    '@/lib/home': {
+      eventCardTags: () => [],
+      eventDayParts: () => ({ day: '19', month: 'Dec' }),
+      eventLocation: () => 'City courts',
+      formatEventRange: () => '19 December',
+      resolveFeaturedCta: () => ({ label: 'Details' }),
+      resolveScheduleEntryCta: () => ({ action: 'manage' }),
+    },
+  };
+  const { CalendarEventCard } = load('src/components/events/calendar-event-card.tsx', modules);
+  const { SpotlightRail, UpcomingEntries } = load('src/components/home-feed.tsx', modules);
+  const event = { ...base, event_name: 'The Invitational', is_quick_event: true, sapa_status: 'Bronze', points: 300 };
+  const actions = { onPress() {}, onSave() {}, onOpen() {}, onAction() {} };
+  function pressables(node) {
+    if (Array.isArray(node)) return node.flatMap(pressables);
+    if (!node?.props) return [];
+    return [...(node.type === 'Pressable' ? [node.props.accessibilityLabel] : []), ...pressables(node.props.children)];
+  }
+  for (const render of [
+    row => CalendarEventCard({ event: row, ...actions, saved: false }),
+    row => UpcomingEntries({ events: [row], ...actions }),
+    row => SpotlightRail({ events: [row], ...actions, active: false }).props.renderCard(row),
+  ]) {
+    const rendered = render(event);
+    assert.match(JSON.stringify(rendered), /"children":"300 points"/);
+    assert.match(pressables(rendered).join(' '), /The Invitational.*300 points/);
+    assert.doesNotMatch(JSON.stringify(render({ ...event, sapa_status: 'None', points: 1000 })), /1000 points/);
+  }
+});
+
 test('early bird boundary matches website and preserves zero fees', () => {
   const event = { ...base, early_bird_fee: 0, early_bird_ends_at: now.toISOString() };
   assert.equal(isEarlyBirdActive(event, now), false);

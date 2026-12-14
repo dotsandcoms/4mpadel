@@ -12,7 +12,6 @@ export type EventDetail = CalendarEvent & {
   federation_id?: string | null;
   federation_sanction_status?: string | null;
   sponsor_logos?: string[] | null;
-  is_quick_event?: boolean | null;
   indoor_outdoor?: string | null;
   courts?: string | null;
   address?: string | null;
