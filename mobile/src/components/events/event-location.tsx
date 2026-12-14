@@ -1,4 +1,4 @@
-import { loadingBlue } from '@/theme/tokens';
+import { lightBrand as brand, loadingBlue } from '@/theme/tokens';
 import { requireOptionalNativeModule } from 'expo';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
@@ -66,7 +66,7 @@ export function EventLocation({ event, selectedVenue, onSelectVenue, onDirection
   return <View style={{ margin: -20 }}>
     <View style={{ paddingHorizontal: 24, paddingVertical: 12, backgroundColor: '#f9fafb', borderBottomWidth: 1, borderColor: '#f3f4f6', gap: 6 }}>
       {venues.length > 1 ? <>
-        {venues.map(value => <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: venue === value }} onPress={() => onSelectVenue(value)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 9, backgroundColor: venue === value ? `${accent}20` : 'transparent' }}><Text style={{ color: venue === value ? '#16251f' : '#334155', fontSize: 14, fontWeight: venue === value ? '700' : '400' }}>{value}</Text></Pressable>)}
+        {venues.map(value => <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: venue === value }} onPress={() => onSelectVenue(value)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 9, backgroundColor: venue === value ? `${accent}20` : 'transparent' }}><Text style={{ color: venue === value ? brand.premium : '#334155', fontSize: 14, fontWeight: venue === value ? '700' : '400' }}>{value}</Text></Pressable>)}
         <Text style={{ color: '#64748b', fontSize: 12 }}>{event.city}</Text>
       </> : <Text style={{ color: '#334155', fontSize: 14, lineHeight: 20 }}>{[venue, address, event.city].filter(Boolean).join(' · ')}</Text>}
     </View>

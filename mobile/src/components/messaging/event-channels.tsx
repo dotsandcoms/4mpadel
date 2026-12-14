@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ChatKind, Conversation, MessagingEvent } from '@/lib/messaging';
 import { lightBrand as b } from '@/theme/tokens';
 
-const announcement = { title: 'Announcements', icon: 'megaphone-outline' as const, ink: '#27517B', tint: '#E5EFFB', surface: '#EEF4FC', edge: '#CBDBEC', description: 'Only organisers post updates', action: 'Read announcements' };
+const announcement = { title: 'Announcements', icon: 'megaphone-outline' as const, ink: b.messagingAction, tint: '#E5EFFB', surface: '#EEF4FC', edge: '#CBDBEC', description: 'Only organisers post updates', action: 'Read announcements' };
 const discussion = { title: 'Discussion', icon: 'chatbubbles-outline' as const, ink: '#3D602C', tint: '#E4EED6', surface: '#F0F6E9', edge: '#C7D8B1', description: 'Players and organisers can reply', action: 'Open discussion' };
 export const eventChannelStyle = (kind: ChatKind) => kind === 'event_announcements' ? announcement : discussion;
 
@@ -46,7 +46,7 @@ export function EventChatHeading({ title, onDetails }: { title: string; onDetail
 export function EventDirectoryItem({ event, unread, onPress }: { event: MessagingEvent; unread: number; onPress: () => void }) {
   const date = new Date(`${event.date?.slice(0, 10)}T12:00:00`), validDate = Number.isFinite(date.getTime());
   const dateLabel = validDate ? date.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date to be confirmed';
-  return <Pressable accessibilityRole="button" accessibilityLabel={`${event.title}. ${dateLabel}. ${event.manager ? 'Event team access. ' : ''}${unread ? `${unread} unread messages. ` : ''}Open announcements and discussion.`} onPress={onPress} android_ripple={{ color: '#16251F0D' }} style={[styles.directoryItem, { borderColor: unread ? '#A8C1D8' : b.edge }]}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${event.title}. ${dateLabel}. ${event.manager ? 'Event team access. ' : ''}${unread ? `${unread} unread messages. ` : ''}Open announcements and discussion.`} onPress={onPress} android_ripple={{ color: `${b.premium}0D` }} style={[styles.directoryItem, { borderColor: unread ? '#A8C1D8' : b.edge }]}>
     <View style={styles.directoryHeading}>
       <View style={styles.dateTile}>{validDate ? <><Text style={styles.month}>{date.toLocaleDateString('en-ZA', { month: 'short' })}</Text><Text style={styles.day}>{date.getDate()}</Text></> : <Ionicons name="calendar-outline" size={20} color={b.muted} />}</View>
       <View style={styles.optionCopy}><Text numberOfLines={2} style={styles.directoryTitle}>{event.title}</Text><Text style={styles.directoryDate}>{dateLabel}{event.manager ? ' · Event team' : ''}</Text></View>

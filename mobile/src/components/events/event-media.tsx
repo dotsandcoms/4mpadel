@@ -63,7 +63,7 @@ export function EventMedia({ event, onAction }: { event: EventDetail; onAction: 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' }}>
           <EventIcon name="photo" color="#0a0a0a" size={18} />
           <Text accessibilityRole="header" style={{ color: '#0f172a', fontSize: 14, fontWeight: '500', flex: 1 }}>Event Photos</Text>
-          <Text style={{ color: '#65726B', fontSize: 12 }}>{images.length} {images.length === 1 ? 'photo' : 'photos'}</Text>
+          <Text style={{ color: b.faint, fontSize: 12 }}>{images.length} {images.length === 1 ? 'photo' : 'photos'}</Text>
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12 }}>
           {images.map((url, index) => <Pressable key={url} accessibilityRole="button" accessibilityLabel={`View photo ${index + 1} of ${images.length} from ${event.event_name}`} onPress={() => setSelectedIndex(index)} style={{ width: '48%', flexGrow: 1, maxWidth: '50%', aspectRatio: 3 / 4, borderRadius: 8, backgroundColor: '#f3f4f6', overflow: 'hidden' }}>
@@ -73,7 +73,7 @@ export function EventMedia({ event, onAction }: { event: EventDetail; onAction: 
       </View> : !event.youtube_playlist_url && <View style={{ backgroundColor: '#fff', padding: 24, paddingVertical: 64, borderRadius: 16, alignItems: 'center', gap: 10 }}>
         <EventIcon name="camera" color="#e5e7eb" size={48} />
         <Text style={{ color: '#0f172a', fontSize: 16, fontWeight: '500' }}>No Media Yet</Text>
-        <Text style={{ color: '#65726B', fontSize: 14 }}>Media will be added after the event.</Text>
+        <Text style={{ color: b.faint, fontSize: 14 }}>Media will be added after the event.</Text>
       </View>}
     {!!event.youtube_playlist_url && <View style={{ backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#f3f4f6', padding: 20, gap: 12 }}>
       <Text accessibilityRole="header" style={{ color: '#0f172a', fontSize: 14, fontWeight: '500' }}>Event Highlights</Text>

@@ -1,18 +1,13 @@
-import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withDelay, withTiming, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-  EventsPreview,
-  TournamentFollowPreview,
-  WorldPadelPreview,
-  PartnerPreview,
-  RankingPreview,
-} from '@/components/onboarding-previews';
+import { Court, Mascot, type Pose, sheet, Wordmark } from '@/components/mascot';
+import { TournamentFollowPreview } from '@/components/onboarding-previews';
 import { PressableScale } from '@/components/pressable-scale';
 import { ObserveReady } from '@/components/observe-ready';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
@@ -20,49 +15,44 @@ import { hapticLight, hapticMedium } from '@/lib/haptics';
 import { markOnboardingSeen } from '@/lib/onboarding';
 import { lightBrand as brand, motion } from '@/theme/tokens';
 
-type Slide = {
-  eyebrow: string;
-  title: string;
-  body: string;
-  preview: ReactNode;
-};
-
-const SLIDES: Slide[] = [
+const SLIDES = [
   {
-    eyebrow: 'Ready to compete',
-    title: 'Find your event.\nBring your game.',
-    body: 'Explore South African tournaments and leagues, choose your competition and secure your place.',
-    preview: <EventsPreview />,
+    pose: 'play',
+    title: 'Your next match',
+    emphasis: 'starts here.',
+    body: 'Find padel tournaments and leagues across South Africa and book your spot.',
   },
   {
-    eyebrow: 'Your players. One community.',
-    title: 'Local heroes.\nGlobal stars.',
-    body: 'Follow local 4M players and international pros. Discover tournaments, rankings and results in one place.',
-    preview: <WorldPadelPreview />,
+    pose: 'world',
+    title: 'Local players,',
+    emphasis: 'global stars.',
+    body: 'Follow your favourite players, from your home club to the pro tour.',
   },
   {
-    eyebrow: 'Never miss a moment',
-    title: 'Follow the action.\nStay in the know.',
-    body: 'Follow a tournament for live push alerts when registration opens, draws are published and match or event details change.',
-    preview: <TournamentFollowPreview />,
+    pose: 'alerts',
+    title: 'Stay in',
+    emphasis: 'the loop.',
+    body: 'Follow a tournament to get alerts when entries open, draws go live or match times change.',
   },
   {
-    eyebrow: 'Play together',
-    title: 'Enter with\nyour partner.',
-    body: 'Add your partner and lock in the team on one entry.',
-    preview: <PartnerPreview />,
+    pose: 'team',
+    title: 'Bring your',
+    emphasis: 'partner.',
+    body: 'Choose a partner and enter a tournament together in one go.',
   },
   {
-    eyebrow: 'Your padel journey',
-    title: 'Every match is part\nof your story.',
-    body: 'Keep your results, match history and national ranking together in one place.',
-    preview: <RankingPreview />,
+    pose: 'win',
+    title: 'See how you',
+    emphasis: 'stack up.',
+    body: 'Look back at your results and track your progress in the national rankings.',
   },
-];
+] satisfies { pose: Pose; title: string; emphasis: string; body: string }[];
 
 export default function OnboardingScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { replay } = useLocalSearchParams<{ replay?: string }>();
+  const reviewing = replay === '1' && router.canGoBack();
   const reduced = useReducedMotion();
   const [index, setIndex] = useState(0);
   const indexRef = useRef(0);
@@ -98,13 +88,17 @@ export default function OnboardingScreen() {
       if (leaving.current) return;
       leaving.current = true;
       hapticMedium();
+      if (reviewing) {
+        router.back();
+        return;
+      }
       // Remember the introduction in the background. Storage must never block navigation.
       void markOnboardingSeen();
       router.replace(
         intent === 'signup' ? '/(auth)/sign-in?intent=signup' : '/(auth)/sign-in'
       );
     },
-    [router]
+    [reviewing, router]
   );
 
   const advance = useCallback(() => {
@@ -115,113 +109,123 @@ export default function OnboardingScreen() {
   const isLast = index === SLIDES.length - 1;
   const slide = SLIDES[index];
 
-  return (
-    <GestureHandlerRootView
-      className="flex-1 bg-court-page"
-      style={{ flex: 1, backgroundColor: brand.page, paddingTop: insets.top }}>
-      <ObserveReady />
-      <View className="h-20 flex-row items-center justify-between px-7">
-        <View className="items-start self-start py-2" style={{ flex: 1 }}>
-          <Image
-            source={require('@/assets/images/4m-logo.png')}
-            style={{ width: 68, height: 51 }}
-            tintColor={brand.premium}
-            contentFit="contain"
-            accessibilityLabel="4M Padel"
-          />
-        </View>
-        <Pressable
-          onPress={() => leave('signin')}
-          hitSlop={14}
-          accessibilityRole="button"
-          accessibilityLabel="Skip onboarding"
-          className="min-h-11 justify-center">
-          <Text className="text-[15px] font-semibold text-court-muted">Skip</Text>
-        </Pressable>
-      </View>
+  const { width, height, fontScale } = useWindowDimensions();
+  const compact = height < 750 || width < 375;
+  const heading = compact ? 33 : Math.min(42, width * 0.1);
+  const titleStyle = {
+    fontSize: heading, fontWeight: '800', lineHeight: Math.round(heading * 1.09),
+    textAlign: 'center', letterSpacing: -1.3, color: brand.premium,
+  } as const;
+  const gutter = Math.max(22, (width - 440) / 2);
+  const label = isLast ? (reviewing ? 'Done' : 'Build my player profile') : 'Next';
 
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: brand.page }}>
+      <ObserveReady />
       <GestureDetector gesture={pan}>
-        <View
-          className="flex-1"
-          style={{ overflow: 'hidden' }}
-          accessibilityRole="adjustable"
-          accessibilityLabel={`Onboarding, slide ${index + 1} of ${SLIDES.length}`}
-          accessibilityValue={{ min: 1, max: SLIDES.length, now: index + 1 }}
-          accessibilityActions={[
-            { name: 'increment', label: 'Next slide' },
-            { name: 'decrement', label: 'Previous slide' },
-          ]}
-          onAccessibilityAction={(e) => {
-            if (e.nativeEvent.actionName === 'increment') step(1);
-            if (e.nativeEvent.actionName === 'decrement') step(-1);
-          }}>
+        <View style={{ flex: 1 }}>
           <ScrollView
             ref={scrollRef}
             style={{ flex: 1 }}
             contentContainerStyle={{ flexGrow: 1 }}
             showsVerticalScrollIndicator={false}
             bounces={false}>
-            <View className="justify-center px-7" style={{ flexGrow: 1, paddingVertical: 16 }}>
-              <OnboardingMotion key={`preview-${index}`} direction={direction} reduced={reduced} illustration>{slide.preview}</OnboardingMotion>
-            </View>
-            <View className="px-7 pb-2" style={{ minHeight: 222 }}>
-              <OnboardingMotion key={`eyebrow-${index}`} direction={direction} reduced={reduced} delay={80}>
-                <Text className="mb-3 text-xs font-bold uppercase text-court-action" style={{ letterSpacing: 2 }}>{slide.eyebrow}</Text>
-              </OnboardingMotion>
-              <OnboardingMotion key={`title-${index}`} direction={direction} reduced={reduced} delay={130}>
-                <Text accessibilityRole="header" className="mb-4 font-extrabold text-court-ink" style={{ fontSize: 34, lineHeight: 39 }}>{slide.title}</Text>
-              </OnboardingMotion>
-              <OnboardingMotion key={`body-${index}`} direction={direction} reduced={reduced} delay={180}>
-                <Text className="text-court-muted" style={{ fontSize: 17, lineHeight: 26, maxWidth: 340 }}>{slide.body}</Text>
+            <Court>
+              <View style={{
+                paddingTop: insets.top + 8, paddingHorizontal: 26,
+                flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+              }}>
+                <Wordmark />
+                <Pressable
+                  onPress={() => leave('signin')}
+                  accessibilityRole="button"
+                  accessibilityLabel={reviewing ? 'Close introduction' : 'Skip onboarding'}
+                  style={{ minHeight: 44, minWidth: 48, justifyContent: 'center', alignItems: 'flex-end' }}>
+                  <Text style={{ fontSize: 16, fontWeight: '600', color: brand.premium }}>{reviewing ? 'Close' : 'Skip'}</Text>
+                </Pressable>
+              </View>
+              <View style={{
+                flexGrow: 1, minHeight: compact ? 182 : 235, marginHorizontal: 20,
+                marginTop: compact ? 4 : 12, marginBottom: compact ? 48 : 60,
+              }}>
+                <View style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}>
+                  <View style={{ height: '100%', width: '100%', maxHeight: 450, maxWidth: 480 }}>
+                    <OnboardingMotion key={slide.pose} direction={direction} reduced={reduced} illustration>
+                      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', marginBottom: slide.pose === 'alerts' ? 8 : 0 }}>
+                        <View style={{ width: '85%', height: '85%' }}>
+                          <Mascot pose={slide.pose} />
+                        </View>
+                      </View>
+                      {slide.pose === 'alerts' && <TournamentFollowPreview />}
+                    </OnboardingMotion>
+                  </View>
+                </View>
+              </View>
+            </Court>
+            <View style={{ ...sheet, alignItems: 'center', paddingHorizontal: gutter, paddingTop: compact ? 4 : 10 }}>
+              <View
+                accessible
+                accessibilityRole="adjustable"
+                accessibilityLabel={`Onboarding, slide ${index + 1} of ${SLIDES.length}`}
+                accessibilityValue={{ text: `Slide ${index + 1} of ${SLIDES.length}` }}
+                accessibilityActions={[
+                  { name: 'increment', label: 'Next slide' },
+                  { name: 'decrement', label: 'Previous slide' },
+                ]}
+                onAccessibilityAction={(e) => {
+                  if (e.nativeEvent.actionName === 'increment') step(1);
+                  if (e.nativeEvent.actionName === 'decrement') step(-1);
+                }}
+                style={{ flexDirection: 'row', alignItems: 'center' }}>
+                {SLIDES.map((s, i) => (
+                  <Dot key={s.pose} active={i === index} reduced={reduced}
+                    onPress={() => goTo(i)} label={`Go to slide ${i + 1} of ${SLIDES.length}`} />
+                ))}
+              </View>
+              <OnboardingMotion key={`copy-${index}`} direction={direction} reduced={reduced} delay={60}>
+                <View accessible accessibilityRole="header" accessibilityLiveRegion="polite"
+                  accessibilityLabel={`${slide.title} ${slide.emphasis}`}>
+                  <Text style={titleStyle}>{slide.title}</Text>
+                  <View style={{ alignSelf: 'center' }}>
+                    <View style={{
+                      position: 'absolute', left: -4, right: -4, bottom: '7%', height: '35%',
+                      backgroundColor: brand.ice, borderRadius: 5, transform: [{ rotate: '-2deg' }],
+                    }} />
+                    <Text style={titleStyle}>{slide.emphasis}</Text>
+                  </View>
+                </View>
+                <Text style={{
+                  textAlign: 'center', color: brand.muted, marginTop: compact ? 10 : 15,
+                  fontSize: compact ? 16 : 17, lineHeight: compact ? 22 : 25, maxWidth: 346,
+                  minHeight: (compact ? 66 : 75) * fontScale,
+                }}>{slide.body}</Text>
               </OnboardingMotion>
             </View>
           </ScrollView>
         </View>
       </GestureDetector>
 
-      <View className="px-7" style={{ paddingBottom: insets.bottom + 20 }}>
-        <View
-          accessible
-          accessibilityLabel={`Slide ${index + 1} of ${SLIDES.length}`}
-          accessibilityLiveRegion="polite"
-          className="mb-6 mt-6 flex-row items-center"
-          style={{ gap: 8 }}>
-          {SLIDES.map((s, i) => (
-            <Dot
-              key={s.eyebrow}
-              active={i === index}
-              reduced={reduced}
-              onPress={() => goTo(i)}
-              label={`Go to slide ${i + 1} of ${SLIDES.length}`}
-            />
-          ))}
-        </View>
-
+      <View style={{ paddingHorizontal: gutter, paddingBottom: insets.bottom + 6, paddingTop: compact ? 10 : 20 }}>
         <PressableScale
           onPress={advance}
           accessibilityRole="button"
-          accessibilityLabel={isLast ? 'Build my player profile' : 'Next'}
-          className="h-14 items-center justify-center rounded-2xl bg-court-action">
-          <Text className="text-base font-bold text-white">
-            {isLast ? 'Build my player profile' : 'Next'}
-          </Text>
+          accessibilityLabel={label}
+          style={{
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
+            backgroundColor: brand.ice, borderRadius: 18, minHeight: 58, padding: 14,
+          }}>
+          <Text style={{ fontSize: 18, fontWeight: '700', color: brand.premium, flexShrink: 1 }}>{label}</Text>
+          <Ionicons name="arrow-forward" size={22} color={brand.premium} accessible={false} />
         </PressableScale>
-
-        {isLast ? (
-          <Pressable
-            onPress={() => leave('signin')}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Sign in"
-            className="mt-4 min-h-11 items-center justify-center">
-            <Text className="text-[14px] text-court-muted">
-              Already have an account?{' '}
-              <Text className="font-semibold text-court-action">Sign in</Text>
-            </Text>
-          </Pressable>
-        ) : (
-          <View className="mt-4 h-11" />
-        )}
+        {reviewing ? <View style={{ height: compact ? 48 : 54 }} /> : <Pressable
+          onPress={() => leave('signin')}
+          accessibilityRole="button"
+          accessibilityLabel="Sign in"
+          style={{ marginTop: compact ? 4 : 10, minHeight: 44, justifyContent: 'center' }}>
+          <Text style={{ fontSize: 15, color: brand.muted, textAlign: 'center' }}>
+            Already have an account? <Text style={{ fontWeight: '700', color: brand.premium }}>Sign in</Text>
+          </Text>
+        </Pressable>}
       </View>
     </GestureHandlerRootView>
   );
@@ -254,11 +258,10 @@ function Dot({
   return (
     <Pressable
       onPress={onPress}
-      hitSlop={{ top: 16, bottom: 16, left: 8, right: 8 }}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}
-      className="justify-center py-2">
+      style={{ height: 44, minWidth: active ? 36 : 24, alignItems: 'center', justifyContent: 'center' }}>
       <Animated.View style={[style, { height: 8, borderRadius: 4, backgroundColor: brand.messagingAction }]} />
     </Pressable>
   );
@@ -290,5 +293,5 @@ function OnboardingMotion({ children, direction, reduced, delay = 0, illustratio
       },
     };
   }, [width, illustration, direction, reduced]);
-  return <Animated.View entering={entering} exiting={exiting}>{children}</Animated.View>;
+  return <Animated.View style={illustration ? { flex: 1 } : undefined} entering={entering} exiting={exiting}>{children}</Animated.View>;
 }

@@ -50,12 +50,8 @@ Observe.configure({
 /**
  * Root layout, session gate, and splash handoff.
  *
- * App chrome uses the dark 4M identity. Event overview content follows the
- * website’s white tabs and light accordion surfaces.
- *
- * Launch runs as a static native splash, then a matching light overlay with the
- * 4M wordmark and one short court/ball animation. The overlay never delays data
- * loading; it hands off once the startup and routing gates below are ready.
+ * Launch starts with a static native mascot. The matching animated overlay
+ * reveals the wordmark while the app restores its startup state.
  *
  * The overlay stays up until three things are true:
  *   - the animation has run its course (so it never truncates mid-motion),
@@ -225,7 +221,7 @@ function RootLayout() {
         ...navigationTheme,
         colors: {
           ...navigationTheme.colors,
-          primary: brand.padel,
+          primary: brand.messagingAction,
           background: brand.page,
           card: brand.elevated,
           text: brand.premium,

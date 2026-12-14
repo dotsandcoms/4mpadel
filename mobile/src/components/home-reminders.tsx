@@ -27,7 +27,7 @@ export function ProfileCompletionPrompt({ onEdit }: { onEdit: () => void }) {
 export function ProfileCompletionBanner({ missing, onEdit }: { missing: string[]; onEdit: () => void }) {
   if (!missing.length) return null;
   return <Pressable accessibilityRole="button" accessibilityLabel={`Your profile is incomplete. Missing ${missing.join(', ')}. Edit profile`} onPress={onEdit} style={[s.banner, s.profile]}>
-    <Ionicons name="person-circle-outline" size={25} color="#27517B" />
+    <Ionicons name="person-circle-outline" size={25} color={brand.messagingAction} />
     <View style={s.copy}><Text style={s.profileTitle}>Your profile is incomplete</Text><Text style={s.profileDetail}>Add {missing.slice(0, 3).join(', ').toLowerCase()}{missing.length > 3 ? ` and ${missing.length - 3} more details` : ''}.</Text><Text style={s.profileTitle}>Edit profile →</Text></View>
   </Pressable>;
 }

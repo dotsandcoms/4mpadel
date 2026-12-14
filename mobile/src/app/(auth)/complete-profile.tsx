@@ -5,6 +5,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FieldColors, profileColors as brand } from '@/components/field-colors';
+import { Mascot } from '@/components/mascot';
 import { LiquidField } from '@/components/liquid-field';
 import { ObserveReady } from '@/components/observe-ready';
 import { PressableScale } from '@/components/pressable-scale';
@@ -140,11 +141,12 @@ export default function CompleteProfileScreen() {
     <FieldColors.Provider value={brand}>
       <ObserveReady ready={!loading} />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: brand.page, paddingTop: insets.top }}>
-        <View className="px-7">
+        <View className="flex-row items-center justify-between px-7">
           <Pressable onPress={() => void exit()} disabled={saving || loading} accessibilityRole="button" accessibilityLabel="Save and exit" className="min-h-11 flex-row items-center self-start">
             <SymbolView name="chevron.left" size={18} tintColor={brand.muted} accessibilityElementsHidden />
             <Text className="ml-1 text-[15px] font-semibold text-court-muted">Save and exit</Text>
           </Pressable>
+          <Mascot pose={formError || Object.values(errors).some(Boolean) ? 'oops' : 'wave'} size={64} />
         </View>
         {loading ? <ActivityIndicator color={brand.accent} accessibilityLabel="Loading your details" style={{ marginTop: 28 }} /> : <>
           <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ paddingHorizontal: 28, paddingTop: 16, paddingBottom: 20 }}>
@@ -186,8 +188,8 @@ export default function CompleteProfileScreen() {
             {conflict && accountId && Platform.OS === 'ios' ? <Pressable accessibilityRole="button" disabled={saving} onPress={() => router.push({ pathname: '/delete-account', params: { accountId } })} className="min-h-11 justify-center"><Text className="text-court-muted">Remove this unfinished Apple sign-in so you can link Apple to an existing profile</Text></Pressable> : null}
           </ScrollView>
           {details.email ? <View className="px-7 pt-2" style={{ paddingBottom: insets.bottom + 16 }}>
-            <PressableScale onPress={save} disabled={saving} accessibilityRole="button" accessibilityLabel="Continue" accessibilityState={{ busy: saving, disabled: saving }} className="min-h-[52px] items-center justify-center rounded-[14px] bg-court-action">
-              <Text className="text-base font-bold text-white">{saving ? 'Saving details…' : 'Continue'}</Text>
+            <PressableScale onPress={save} disabled={saving} accessibilityRole="button" accessibilityLabel="Continue" accessibilityState={{ busy: saving, disabled: saving }} className="min-h-[52px] items-center justify-center rounded-[14px]" style={{ backgroundColor: brand.ice }}>
+              <Text className="text-base font-bold text-court-ink">{saving ? 'Saving details…' : 'Continue'}</Text>
             </PressableScale>
           </View> : null}
         </>}

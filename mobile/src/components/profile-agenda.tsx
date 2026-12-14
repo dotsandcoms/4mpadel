@@ -392,7 +392,7 @@ function PaymentCard({ item }: { item: AgendaRowModel }) {
   const success = /success|paid|completed|processed/.test(status);
   const color = failed ? '#F87171' : abandoned ? '#9CA3AF' : refund ? '#FB923C' : pending ? '#FBBF24' : success ? '#60A5FA' : '#9CA3AF';
   return <View style={{ paddingHorizontal: 20, paddingBottom: 7 }}>
-    <View style={{ flexDirection: 'row', gap: 9, padding: 10, borderRadius: 12, borderWidth: 1, borderColor: refund ? '#FB923C33' : '#16251f14', backgroundColor: '#FFFFFF' }}>
+    <View style={{ flexDirection: 'row', gap: 9, padding: 10, borderRadius: 12, borderWidth: 1, borderColor: refund ? '#FB923C33' : `${brand.premium}14`, backgroundColor: '#FFFFFF' }}>
       <View style={{ width: 26, alignItems: 'center', gap: 5, paddingTop: 3 }}>
         <Text style={{ fontSize: 16, color, fontWeight: '400' }}>{item.day}</Text>
         <Text style={{ fontSize: 8, color: '#828b9a', letterSpacing: 0.5 }}>{item.weekday}</Text>
@@ -405,8 +405,8 @@ function PaymentCard({ item }: { item: AgendaRowModel }) {
           {payment.kind === 'refund' && !status.includes('refund') && <Text style={{ fontSize: 9, color: '#FB923C' }}>REFUND</Text>}
           <Text style={{ marginLeft: 'auto', fontSize: 13, fontWeight: '400', color, fontVariant: ['tabular-nums'] }}>{payment.amount}</Text>
         </View>
-        <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '400', color: '#16251F' }}>{payment.event_name || item.title}</Text>
-        <Text style={{ fontSize: 10, lineHeight: 13, color: '#65726B' }}>{payment.kind === 'refund' ? payment.reason || 'Refund' : item.subtitle}</Text>
+        <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '400', color: brand.premium }}>{payment.event_name || item.title}</Text>
+        <Text style={{ fontSize: 10, lineHeight: 13, color: brand.faint }}>{payment.kind === 'refund' ? payment.reason || 'Refund' : item.subtitle}</Text>
         {!!payment.refundedTotal && status !== 'refunded' && <Text style={{ fontSize: 10, color: '#FB923C' }}>Refunded: {payment.refundedTotal.toLocaleString('en-ZA', { style: 'currency', currency: 'ZAR' })}</Text>}
       </View>
     </View>
@@ -930,10 +930,10 @@ export function ProfileSectionPager({
                     <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, marginBottom: 18 }}>
                       {[
                         { label: 'STANDING', value: selectedRanking.rank != null ? `#${selectedRanking.rank}` : '—', color: brand.premium },
-                        { label: 'POINTS', value: String(selectedRanking.points ?? '—'), color: '#16251F' },
-                        { label: 'TYPE', value: (selectedRanking.match_type || 'Open').toUpperCase(), color: '#52625A' },
+                        { label: 'POINTS', value: String(selectedRanking.points ?? '—'), color: brand.premium },
+                        { label: 'TYPE', value: (selectedRanking.match_type || 'Open').toUpperCase(), color: brand.muted },
                       ].map(({ label, value, color }) => (
-                        <View key={label} style={{ flex: 1, minHeight: 66, paddingHorizontal: 8, paddingVertical: 10, borderRadius: 16, borderWidth: 1, borderColor: '#16251f18', backgroundColor: '#16251f05', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                        <View key={label} style={{ flex: 1, minHeight: 66, paddingHorizontal: 8, paddingVertical: 10, borderRadius: 16, borderWidth: 1, borderColor: `${brand.premium}18`, backgroundColor: `${brand.premium}05`, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                           <Text style={{ fontSize: 8, letterSpacing: 1, color: '#828b9a', fontWeight: '400' }}>{label}</Text>
                           <Text style={{ fontSize: label === 'TYPE' ? 9 : 20, color, textAlign: 'center', fontWeight: '400' }}>{value}</Text>
                         </View>

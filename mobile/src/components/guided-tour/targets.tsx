@@ -1,3 +1,4 @@
+import { lightBrand as brand } from '@/theme/tokens';
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Pressable, ScrollView, Text, View, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
 import { useFocusEffect, usePathname } from 'expo-router';
@@ -59,8 +60,8 @@ export function ContextualTip({ chapter, ready = true, style, matchPath = true, 
   return <View style={[{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#EAF1F8', borderWidth: 1, borderColor: '#D4E1ED', borderRadius: 14, minHeight: 44 }, style]}>
     <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${GUIDES[chapter].title}`} onPress={() => guide.start(chapter)}
       style={{ flex: 1, minHeight: 44, flexDirection: 'row', gap: 8, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 8 }}>
-      <Ionicons name="sparkles-outline" size={17} color="#27517B" accessible={false} />
-      <Text style={{ color: '#27517B', fontSize: 13, lineHeight: 19, fontWeight: '600', flexShrink: 1 }}>{label}</Text>
+      <Ionicons name="sparkles-outline" size={17} color={brand.messagingAction} accessible={false} />
+      <Text style={{ color: brand.messagingAction, fontSize: 13, lineHeight: 19, fontWeight: '600', flexShrink: 1 }}>{label}</Text>
     </Pressable>
     <Pressable accessibilityRole="button" accessibilityLabel={`Dismiss tips: ${GUIDES[chapter].title}`} onPress={() => guide.dismissTip(chapter)}
       style={{ width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close" size={17} color="#526A80" accessible={false} /></Pressable>

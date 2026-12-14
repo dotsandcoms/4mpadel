@@ -1,16 +1,17 @@
 /** @type {import('tailwindcss').Config} */
-// Brand tokens mirror src/index.css on the web app. Keep the two in sync —
-// the web is on Tailwind v4 (@theme block), mobile is on v3 (NativeWind 4
-// requirement), so the values transfer but the config format does not.
+// NativeWind 4 mirrors the native palette in src/theme/tokens.ts.
 module.exports = {
   content: ['./src/**/*.{js,jsx,ts,tsx}'],
   presets: [require('nativewind/preset')],
   theme: {
     extend: {
       colors: {
-        court: { page: '#F5F6F3', elevated: '#FFFFFF', surface: '#EDF0EB', panel: '#E5EAE2', ink: '#16251F', muted: '#52625A', faint: '#65726B', edge: '#DCE2DA', accent: '#386018', action: '#27517B', danger: '#B7352D', glass: '#EAF0E5' },
-        // Blue brand fill; keep aligned with brand.padel in theme/tokens.ts.
-        padel: '#8DB9E0',
+        court: {
+          page: '#F2F6FA', elevated: '#FFFFFF', surface: '#ECF2FC', panel: '#DDE9FF',
+          ink: '#122F4A', muted: '#455977', faint: '#576B87', edge: '#D5E0F0',
+          accent: '#1C5576', action: '#225A78', danger: '#B7352D', glass: '#E7F0FF',
+        },
+        padel: '#C9F442',
         // Near-black surface ramp, darkest to lightest.
         page: '#0a0a0a',
         elevated: '#141414',

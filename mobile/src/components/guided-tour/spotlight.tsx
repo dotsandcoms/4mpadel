@@ -1,3 +1,4 @@
+import { lightBrand as brand } from '@/theme/tokens';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -7,7 +8,7 @@ import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { tourCardPosition, visibleTourRect, type TourRect } from '@/lib/guided-tour';
 import { useGuidedTour } from './context';
 
-const BLUE = '#27517B', INK = '#16251F', SCRIM = 'rgba(7,18,28,0.68)';
+const BLUE = brand.messagingAction, INK = brand.premium, SCRIM = 'rgba(7,18,28,0.68)';
 const sameRect = (a: TourRect | null, b: TourRect | null) => a === b || !!a && !!b && ['x','y','width','height'].every(key => Math.abs(a[key as keyof TourRect] - b[key as keyof TourRect]) < 0.75);
 
 export function GuidedTourOverlay() {

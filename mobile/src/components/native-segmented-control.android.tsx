@@ -10,9 +10,9 @@ export function NativeSegmentedControl({ label, value, options, onChange, disabl
       {options.map(option => {
         const selected = value === option.value;
         return <Pressable key={option.value} accessibilityRole={tabs ? 'tab' : 'radio'} accessibilityLabel={option.label} accessibilityState={tabs ? { selected, disabled } : { checked: selected, disabled }} disabled={disabled}
-          onPress={() => { if (!selected) onChange(option.value); }} android_ripple={{ color: '#27517B20' }}
+          onPress={() => { if (!selected) onChange(option.value); }} android_ripple={{ color: `${b.messagingAction}20` }}
           style={{ flexGrow: 1, flexBasis: 0, minWidth: Math.ceil(option.label.length * 8 * fontScale + (tabs ? 32 : 48)), minHeight: 48, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', borderBottomWidth: tabs ? 3 : 0, borderBottomColor: selected ? b.messagingAction : 'transparent', opacity: disabled ? 0.4 : 1 }}>
-          <View pointerEvents="none" style={{ paddingHorizontal: tabs ? 0 : 8, paddingVertical: 8, borderRadius: 8, backgroundColor: !tabs && selected ? '#E3EDF7' : 'transparent' }}>
+          <View pointerEvents="none" style={{ paddingHorizontal: tabs ? 0 : 8, paddingVertical: 8, borderRadius: 8, backgroundColor: !tabs && selected ? b.panel : 'transparent' }}>
             <Text numberOfLines={1} style={{ color: selected ? b.messagingAction : b.muted, fontSize: 13, lineHeight: 20, fontWeight: selected ? '600' : '400', textAlign: 'center' }}>{option.label}</Text>
           </View>
         </Pressable>;
