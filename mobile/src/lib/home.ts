@@ -11,7 +11,7 @@ import { formatMoney } from '@/lib/event-rules';
 import { resultHighlights, resultPortraits, type ResultHighlight } from './home-results';
 
 const CALENDAR_FIELDS =
-  'id, event_name, start_date, end_date, city, venue, sapa_status, slug, registered_players, featured_event, is_spotlight, is_manual, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
+  'id, event_name, start_date, end_date, city, venue, sapa_status, slug, registered_players, featured_event, is_spotlight, is_manual, is_quick_event, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
 
 const SPOTLIGHT_FIELDS = `${CALENDAR_FIELDS},tournament_tag,tournament_divisions(age_category,is_active)` as const;
 
@@ -31,6 +31,7 @@ export type CalendarEvent = {
   featured_event: boolean | null;
   is_spotlight: boolean | null;
   is_manual: boolean | null;
+  is_quick_event?: boolean | null;
   featured_live: boolean | null;
   live_youtube_url: string | null;
   registration_opens_at: string | null;

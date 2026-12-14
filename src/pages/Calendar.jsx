@@ -1,4 +1,5 @@
 import { eventPromotionCutoff, isEventPromotionCurrent, subscribeToEventPromotionCutoff } from '../../mobile/src/lib/event-publication.ts';
+import { quickEventSapaPoints } from '../../mobile/src/lib/quick-event-points.ts';
 import React, { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar as CalendarIcon, MapPin, Filter, Search, ChevronRight, X, ChevronDown, Award, ArrowRight, Users, ChevronLeft, LayoutGrid, List, Loader, AlertCircle, Trophy, Layers, User, PlayCircle, Video, Shield, Check, Star, Globe, Plus, Bookmark, LockKeyhole } from 'lucide-react';
@@ -357,6 +358,7 @@ const FeaturedCarousel = ({ events }) => {
 };
 
 const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBusy }) => {
+    const quickPoints = quickEventSapaPoints(event);
     const isCancelled = event.event_status === 'cancelled';
     let tierColor = 'border-white/10';
     let bgGradient = 'bg-white/5';
@@ -456,10 +458,11 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
                     {/* Info block (Middle) */}
                     <div className="flex-1 min-w-0 flex flex-col justify-center gap-1 sm:gap-1.5 py-1 pr-6">
                         {/* Status Row */}
-                        <div className="flex items-center gap-2 mb-0.5">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-0.5">
                             <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border ${statusColors.border} ${statusColors.text} bg-transparent`}>
                                 {event.sapa_status}
                             </span>
+                            {quickPoints != null && <span className="whitespace-nowrap text-[10px] font-semibold text-gray-300">{quickPoints.toLocaleString('en-ZA')} points</span>}
                             {event.is_league && (
                                 <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border border-blue-500/40 text-blue-500 bg-transparent">
                                     League

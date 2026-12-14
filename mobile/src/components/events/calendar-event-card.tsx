@@ -5,6 +5,7 @@ import { HomeAction } from '@/components/home-action';
 import { TourTarget, ContextualTip } from '@/components/guided-tour';
 import { type EventDetail } from '@/lib/events';
 import { localDay } from '@/lib/event-rules';
+import { quickEventSapaPoints } from '@/lib/quick-event-points';
 import { formatEventRange } from '@/lib/home';
 import { lightSapaTone, sapaLabel } from '@/theme/sapa';
 import { lightBrand as b } from '@/theme/tokens';
@@ -16,16 +17,19 @@ export function CalendarEventCard({ event, saved, saving = false, onPress, onSav
 }) {
   const tone = lightSapaTone(event.sapa_status);
   const tier = sapaLabel(event.sapa_status);
+  const points = quickEventSapaPoints(event);
+  const pointsLabel = points == null ? null : `${points.toLocaleString('en-ZA')} points`;
   const date = event.event_dates || formatEventRange(event.start_date, event.end_date);
   const today = localDay(new Date());
   const onNow = event.event_status !== 'cancelled' && !!event.start_date && event.start_date.slice(0, 10) <= today && (event.end_date || event.start_date).slice(0, 10) >= today;
   return <View style={s.card}>
-    <TourTarget id="eventCard.details" enabled={tour} onActivate={onPress} onReveal={onTourReveal}><Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${event.event_name}, ${date}. View event and entry options.`}
+    <TourTarget id="eventCard.details" enabled={tour} onActivate={onPress} onReveal={onTourReveal}><Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={[`${event.event_name}, ${date}`, pointsLabel && `SAPA ${tier}, ${pointsLabel}`, 'View event and entry options.'].filter(Boolean).join('. ')}
       android_ripple={{ color: b.surface }} style={s.main}>
       <EventArtwork uri={event.image || event.custom_image_url || event.poster_image_url || event.image_url} event={event} style={s.poster} />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <View style={s.metadata}>
           {!!tier && <><Text style={[s.tier, { color: tone.text, backgroundColor: tone.bg }]}>{tier === 'FIP event' ? 'FIP' : tier}</Text><Text style={s.meta}>SAPA</Text></>}
+          {!!pointsLabel && <Text style={s.meta}>{pointsLabel}</Text>}
           {onNow && <Text style={s.live}>On now</Text>}
           {event.event_status === 'cancelled' && <Text style={[s.meta, { color: b.danger }]}>Cancelled</Text>}
           {event.registration_access === 'code' && <Text style={[s.meta, { color: '#87520B' }]}>Code required</Text>}
