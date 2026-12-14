@@ -15,6 +15,39 @@
 .ap-root { min-height: 100dvh; display: grid; grid-template-columns: var(--ap-nav-width) minmax(0,1fr); background: var(--ap-bg); }
 .ap-app { min-width: 0; grid-column: 2; }.ap-main { width: min(100%,1600px); margin: 0 auto; padding: 34px clamp(22px,3vw,48px) 64px; }.ap-screen { min-width: 0; }
 
+/* A single route back to an authorised workspace. */
+.ap-recovery {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  max-width: 560px;
+  margin: clamp(12px, 6vh, 72px) auto 0;
+  padding: clamp(20px, 3vw, 32px);
+  color: var(--ap-ink);
+  background: var(--ap-surface);
+  border: 1px solid var(--ap-line);
+  border-radius: 12px;
+}
+.ap-recovery-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--ap-payment);
+  background: var(--ap-payment-bg);
+}
+.ap-recovery-content { min-width: 0; overflow-wrap: anywhere; }
+.ap-recovery h1 { margin: 0; font-size: clamp(21px, 2vw, 26px); font-weight: 740; line-height: 1.2; letter-spacing: -.025em; }
+.ap-recovery p { margin: 9px 0 20px; font-size: 14px; color: var(--ap-muted); line-height: 1.55; }
+.ap-recovery .ap-primary { min-height: 44px; max-width: 100%; padding: 10px 16px; color: #1d2603; white-space: normal; text-decoration: none; text-align: center; }
+.ap-recovery .ap-primary svg { flex: none; }
+@media (max-width: 540px) {
+  .ap-recovery { flex-direction: column; gap: 14px; margin-top: 0; }
+  .ap-recovery .ap-primary { width: 100%; }
+}
+
 /* Navigation */
 .ap-sidebar { position: fixed; inset: 0 auto 0 0; z-index: var(--ap-z-nav); width: var(--ap-nav-width); display: flex; flex-direction: column; padding: 14px 10px 12px; overflow: hidden; background: var(--ap-rail); color: #e9ede8; border-right: 1px solid #303630; }
 .ap-sidebar-scrim { display: none; }.ap-brand { min-height: 48px; display: flex; align-items: baseline; gap: 6px; padding: 5px 10px 20px; letter-spacing: -.03em; }.ap-brand strong { color: var(--ap-accent); font-size: 25px; font-weight: 900; }.ap-brand span { color: #f1f4ef; font-size: 13px; font-weight: 800; letter-spacing: .08em; }.ap-brand small { margin-left: auto; color: #838b83; font-size: 10px; font-weight: 650; }

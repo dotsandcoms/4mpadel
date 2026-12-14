@@ -255,6 +255,7 @@ const EVENT_INDEX_FIELDS = [
   EVENT_RELATIONS,
 ].join(',');
 
+const unavailableEvent = 'This event is not available in your admin scope.';
 const EMPTY_PREVIEW_DATA = { events: [], registrations: [], players: [], ...EMPTY_RELATED, loading: true, error: null };
 
 function usePreviewData(session, permissions, forceFixture, focusEventId, scope, mode, eventManagerCache) {
@@ -305,7 +306,7 @@ function usePreviewData(session, permissions, forceFixture, focusEventId, scope,
         publish({ ...EMPTY_PREVIEW_DATA, events, loading: false, source: 'live' });
         return;
       }
-      if (focusEventId && !events?.length) throw new Error('This event is not available in your admin scope.');
+      if (focusEventId && !events?.length) throw new Error(unavailableEvent);
       const eventIds = (events || []).map((event) => event.id);
       // Imported and host-draw workspaces load their own exact-event records.
       const readCommandCentre = mode === 'event' && Boolean(focusEventId) && Boolean(events[0]?.is_manual);
@@ -1375,6 +1376,40 @@ function PaymentException({ registration, event, payments, registrations, refund
   </>;
 }
 
+// A shared tournament link can belong to an organiser who manages events through
+// their organisation. Re-enter the scoped event loader without carrying any actions.
+function organiserTournamentPath(query, permissions, selectedScopeId) {
+  const scopes = previewScopes(permissions, 'events');
+  const scope = scopes.find(item => item.id === selectedScopeId) || scopes[0];
+  const event = query.get('event');
+  const workspace = query.get('workspace') ?? 'overview';
+  const division = query.get('division');
+  if (scope?.kind !== 'org' || !canReadPreviewEvents(permissions, scope)
+    || !/^[1-9]\d*$/.test(event) || !Number.isSafeInteger(Number(event))
+    || !['overview', 'details', 'players', 'divisions', 'draws', 'schedule', 'results', 'access'].includes(workspace)
+    || ['event', 'workspace', 'division'].some(key => query.getAll(key).length > 1)
+    || (division && !/^[\w-]{1,64}$/.test(division))) return '/admin-preview/events';
+  const target = new URLSearchParams({ event, action: 'host-draw', tab: 'draws', workspace });
+  if (division) target.set('division', division);
+  return '/admin-preview/event?' + target;
+}
+
+const eventManagerDestination = { page: 'events', label: 'Event Manager' };
+
+function WorkspaceRecovery({ title, destination = eventManagerDestination, children }) {
+  const heading = useId();
+  return <section className="ap-recovery" aria-labelledby={heading}>
+    <div className="ap-recovery-mark"><LockKeyhole size={21} aria-hidden="true" /></div>
+    <div className="ap-recovery-content">
+      <h1 id={heading}>{title}</h1>
+      <p>{children}</p>
+      <Link replace className="ap-primary" to={'/admin-preview/' + destination.page}>
+        Open {destination.label} <ArrowRight size={16} aria-hidden="true" />
+      </Link>
+    </div>
+  </section>;
+}
+
 export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/admin', session: verifiedSession, permissions: verifiedPermissions, onRefreshPermissions }) {
   const location = useLocation(); const navigate = useNavigate(); const reduceMotion = useReducedMotion();
   const requestedPage = location.pathname.split('/').filter(Boolean)[1];
@@ -1501,6 +1536,10 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const firstPage = workspaces[0]?.items[0]?.page;
   if (!firstPage) return <main className="ap-denied"><ShieldCheck size={36} /><h1>Admin access is required</h1><p>Your account has no assigned Admin workspaces.</p><a className="ap-primary" href={currentAdminUrl}>Return to current admin</a></main>;
   if (!requestedPage) return <Navigate replace to={`/admin-preview/${canOpen('events') ? 'events' : firstPage}`} />;
+  if (page === 'tournaments' && !canOpen('tournaments') && canOpen('events')
+    && permissions?.orgs?.some(org => ['owner', 'admin'].includes(org.member_role))) {
+    return <Navigate replace to={organiserTournamentPath(queryParams, permissions, selectedScopeId)} />;
+  }
   const canSeeWorkspace = canOpen(page) && Boolean(scope);
   const displayedScope = scope || { id: 'all', label: 'My authorised access' };
   const eventListKey = JSON.stringify([session?.user?.id, displayedScope.id]);
@@ -1517,7 +1556,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const isScopedHostEvent = Boolean(session && !localFixture && focusEventId
     && String(activeEvent?.id) === String(focusEventId) && activeEvent.is_manual
     && activeEvent.organisation_id && scope?.id === `org:${activeEvent.organisation_id}` && scopedHost);
-  const canPrepareHostDraw = isScopedHostEvent && activeEvent.event_status !== 'cancelled';
+  const canPrepareHostDraw = isScopedHostEvent && !activeEvent.cancelled_at && activeEvent.event_status !== 'cancelled';
   const onOpenEventMessages = !localFixture && canOpen('messaging')
     ? event => go('messaging', { event }) : undefined;
   const onOpenEventHelp = !localFixture && canOpen('help')
@@ -1525,11 +1564,20 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const hostDrawReturn = focusEventId ? `/admin-preview/event?event=${encodeURIComponent(focusEventId)}&tab=draws` : '/admin-preview/events';
   const userName = effectiveSession.user.email?.split('@')[0]?.split(/[._-]/)[0]?.replace(/^./, (letter) => letter.toUpperCase()) || 'there';
   let content;
-  if (!canSeeWorkspace) content = <section className="ap-section"><ShieldCheck size={28}/><h1>Workspace unavailable</h1><p>This account has no access to this workspace.</p><button className="ap-primary" onClick={() => go(firstPage)}>Open my workspace</button></section>;
+  if (!canSeeWorkspace) {
+    const requested = WORKSPACES.flatMap(group => group.items).find(item => item.page === page);
+    const destination = canOpen('events') ? eventManagerDestination : workspaces[0].items[0];
+    content = <WorkspaceRecovery title="Workspace unavailable" destination={destination}>
+      {requested ? 'Your account does not have access to ' + requested.label + '.' : 'This link does not match an available workspace.'}
+      {' '}Ask your 4M administrator if you need access.
+    </WorkspaceRecovery>;
+  }
   else if (page === 'player') content = <Navigate replace to={{ pathname: '/admin-preview/players', search: location.search }} />;
   else if (scope.id !== 'all' && page === 'players') content = <section className="ap-section"><ShieldCheck size={28} /><h2>This workspace is not yet available in {scope.label}</h2><p>Organisation and club access for this module is still being connected.</p><button className="ap-secondary" onClick={() => setScope(scopes[0])}>Return to my authorised access</button></section>;
   else if (permissions?.role === 'private_rehearsal' && page === 'events') content = <EventRehearsalWorkspace client={supabase} session={session} />;
   else if (!localFixture && ['events', 'event', 'registrations', 'payment'].includes(page) && !canReadPreviewEvents(permissions, scope)) content = <section className="ap-section"><ShieldCheck size={28} /><h2>Event Manager access is required</h2><p>Your account has no Event Manager permission. Choose one of your authorised modules.</p></section>;
+  else if (dataMode === 'host-draw' && data.error === unavailableEvent) content =
+    <WorkspaceRecovery title="Host tournament access is required">{unavailableEvent} Choose an event in Event Manager or switch organisations.</WorkspaceRecovery>;
   else if (['event', 'payment'].includes(page) && (data.loading || !activeEvent)) content = <EventRecordState loading={data.loading} error={data.error}/>;
   else if (page === 'messaging') content = <MessagingWorkspace session={session}
     canOpenPushBroadcasts={!localFixture && scope.id === 'all' && canOpen('push')}
@@ -1579,8 +1627,9 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     ? <TournamentAdminWorkspace client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} returnHref={hostDrawReturn}
       hostEvent={{ id: activeEvent.id, organisationId: activeEvent.organisation_id, registrationClosesAt: activeEvent.registration_closes_at }}
       onOpenEventMessages={onOpenEventMessages} />
-    : <section className="ap-section"><ShieldCheck size={28} /><h2>Host tournament access is required</h2>
-      <p>Open a 4M event owned by your selected organisation.</p><Link className="ap-secondary" to={hostDrawReturn}>Back to Event Manager</Link></section>;
+    : <WorkspaceRecovery title="Host tournament access is required">
+      Choose an active 4M event owned by your selected organisation, then open Draws.
+    </WorkspaceRecovery>;
   else if (page === 'event' && focusEventId && !activeEvent.is_manual) content = <EventParticipantsWorkspace
     key={`${activeEvent.id}-${session?.user?.id}-${scope.id}`} event={activeEvent} go={go} session={session} scopeId={scope.id}
     initialView={queryParams.get('tab') === 'statement' ? 'dashboard' : 'table'} onRefresh={data.reload}

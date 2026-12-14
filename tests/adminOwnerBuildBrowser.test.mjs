@@ -194,7 +194,7 @@ async function withPage(role, route, run, schedule = null, eventList = null) {
           }
           case '/rest/v1/organisation_members':
             data = isOwner || (isPlatform && workspaceFixture)
-              ? organisations().map(organisation => ({ role:'owner',user_email:workspaceFixture?.session?.user.email ?? user.email,organisations:organisation }))
+              ? organisations().map(organisation => ({ role:eventList?.organisationRole ?? 'owner',user_email:workspaceFixture?.session?.user.email ?? user.email,organisations:organisation }))
               : [];
             break;
           case '/rest/v1/rpc/tm_list_events':
@@ -660,6 +660,29 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
       },null,listing);
     }
   });
+  await t.test('organiser tournament links use Event Manager without granting platform access', async () => {
+    await withPage('owner','/admin-preview/tournaments', async (page,calls) => {
+      for (const query of ['', '?event=77&workspace=finances', '?event=77&event=88', '?event=not-an-id']) {
+        if (query) await page.goto(fixture + '/admin-preview/tournaments' + query);
+        await contains(page,event.event_name);
+        assert.equal(page.url(),fixture + '/admin-preview/events');
+        assert(!await page.$('.ap-recovery'));
+      }
+      assert(!calls.some(call => /\/(tm_snapshot|tm_host_schedule)$/.test(call.pathname)));
+      const reads = calls.filter(call => call.pathname.endsWith('/calendar'));
+      assert(reads.length && reads.every(call => call.query.organisation_id === 'eq.' + organisationId && !call.query.id));
+    });
+    await withPage('owner','/admin-preview/tournaments?event=77&workspace=draws&division=one&action=delete&organisation=foreign', async (page,calls) => {
+      await page.waitForSelector('.tm-tabs [aria-current="page"][href*="workspace=draws"][href*="division=one"]');
+      const route = new URL(page.url());
+      assert.equal(route.pathname,'/admin-preview/event');
+      assert.deepEqual(Object.fromEntries(route.searchParams),{event:'77', action:'host-draw', tab:'draws', workspace:'draws', division:'one'});
+      const reads = calls.filter(call => call.pathname.endsWith('/calendar'));
+      assert(reads.length && reads.every(call => call.query.organisation_id === 'eq.' + organisationId && call.query.id === 'eq.77'));
+      assert(calls.some(call => call.pathname.endsWith('/tm_host_schedule') && call.args.p_action === 'snapshot'));
+      assert(!calls.some(call => call.pathname.endsWith('/tm_snapshot')));
+    },null,{events:[event],organisationRole:'admin'});
+  });
   await withPage('owner','/admin-preview/event?event=77&action=host-draw&workspace=draws&division=one',async (page,calls) => {
     await contains(page,'Fictional Organiser Open');
     await page.waitForSelector('.tm-tabs [aria-current="page"][href*="workspace=draws"]');
@@ -931,6 +954,34 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
     assert(!calls.some(call => call.pathname.endsWith('/tm_host_schedule')));
   });
   console.log('A foreign event cannot trigger a tournament snapshot.');
+  await t.test('inaccessible links show a usable, scoped way back on mobile and desktop', async () => {
+    for (const [role,link,heading,buttonPath] of [
+      ['owner','tournaments?event=999&workspace=schedule','Host tournament access is required','events'],
+      ['owner','team-access','Workspace unavailable','events'],
+      ['scorer','settings','Workspace unavailable','tournaments'],
+    ]) {
+      await withPage(role, '/admin-preview/' + link, async (page,calls) => {
+        await contains(page,heading);
+        const selector = '.ap-recovery .ap-primary';
+        assert.equal(await page.$eval(selector,button => button.pathname),'/admin-preview/' + buttonPath);
+        assert(!calls.some(call => /\/(tm_snapshot|tm_host_schedule)$/.test(call.pathname)));
+        for (const width of [360, 1280]) {
+          await page.setViewport({width,height:840});
+          assert(await page.$eval('.ap-recovery', card => {
+            const link = card.querySelector('.ap-primary').getBoundingClientRect();
+            const frame = card.getBoundingClientRect();
+            return frame.left >= 0 && frame.right <= window.innerWidth && card.scrollWidth <= card.clientWidth + 1
+              && link.height >= 44 && link.left >= frame.left && link.right <= frame.right;
+          }), 'Recovery panel fits at ' + width);
+        }
+        if (role === 'owner') {
+          await clickSelector(page,selector);
+          await contains(page,event.event_name);
+          assert.equal(page.url(),fixture + '/admin-preview/events');
+        }
+      });
+    }
+  });
   await t.test('Event Manager reviews and saves an exact player name match for its organiser', async () => {
     const player = { id:501,name:'Fictional Padel Player',email:'player@fixture.invalid' };
     const registration = { id:'f1234567-1111-4111-8111-111111111111',event_id:event.id,division:'Open doubles',division_id:'one',
