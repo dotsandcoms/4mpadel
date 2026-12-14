@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { supabase } from '../supabaseClient';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, MapPin, Users } from 'lucide-react';
+import { rankedInPublicEventsEnabled } from '../utils/publicEventArchive.js';
 
 // Same status → color mapping used across the Featured Tournaments cards, kept local
 // here so this widget's cards line up visually with "Upcoming Featured Tournaments"
@@ -195,7 +196,7 @@ const HappeningNowWidget = () => {
                                                     onClick={() => {
                                                         if (event.slug || event.id) {
                                                             navigate(`/calendar/${event.slug || event.id}`);
-                                                        } else if (event.rankedin_url) {
+                                                        } else if (rankedInPublicEventsEnabled && event.rankedin_url) {
                                                             window.open(event.rankedin_url, '_blank');
                                                         }
                                                     }}

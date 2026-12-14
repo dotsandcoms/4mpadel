@@ -10,7 +10,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchPublicPlayer, playerTeamNames, publicRank, playerPoints, pointsGain, instagramUrl, sapaMainRanking, type PublicPlayer, type PublicRanking } from '@/lib/players';
 import { fetchPlayerRankingSnapshot, trophySeason } from '@/lib/player-results';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
-import { fetchPlayerMatches, matchKey, type MatchLists } from '@/lib/matches';
+import { fetchPublicPlayerMatchLists, matchKey, type MatchLists, type PlayerMatch } from '@/lib/matches';
+import { publicEventAsset, rankedInPublicEventsEnabled } from '@/lib/public-event-source';
 import { siteUrl } from '@/lib/site';
 import { LocalFollowButton } from '@/components/players/local-follow-button';
 import { PlayerFollowerCount } from '@/components/players/player-follower-count';
@@ -24,11 +25,28 @@ import { lookupOfficialFipProfile, searchProPlayers, localPlayerCountryFlag, typ
 import type { ProPlayer } from '@/lib/pro-padel';
 
 const card = { padding: 16, gap: 10, backgroundColor: b.elevated, borderRadius: 16, borderWidth: 1, borderColor: b.edge } as const;
+const matchDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeZone: 'Africa/Johannesburg' });
+
+function displayMatch(match: PlayerMatch): PlayerMatch {
+  const info = match.Info;
+  if (!info?.NativeResultId) return match;
+  return {
+    ...match,
+    Info: {
+      ...info,
+      Date: info.Date ? matchDate.format(new Date(info.Date)) : null,
+      EventName: [info.EventName, info.NativeDivisionName, info.NativeRoundLabel].filter(Boolean).join(' · '),
+    },
+  };
+}
+
 export default function PlayerProfile() {
   const { id } = useLocalSearchParams<{ id: string }>(); const safe = useSafeAreaInsets(); const router = useRouter();
   const [player, setPlayer] = useState<PublicPlayer | null>(null); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [shareError, setShareError] = useState('');
   const [tab, setTab] = useState('Overview'); const [ranking, setRanking] = useState<number | null>(null); const [photo, setPhoto] = useState<string | null>(null);
   const [matches, setMatches] = useState<MatchLists | null>(null); const [matchError, setMatchError] = useState(''); const request = useRef(0);
+  const matchRequest = useRef<AbortController | null>(null);
+  const [matchesLoading, setMatchesLoading] = useState(true);
   const [fipLink, setFipLink] = useState<PlayerFipLink | null>(null);
   const [fipLive, setFipLive] = useState<ProPlayer | null>(null);
   const [officialFip, setOfficialFip] = useState<OfficialFipProfile | null>(null);
@@ -37,7 +55,12 @@ export default function PlayerProfile() {
   const [rankingRefreshError, setRankingRefreshError] = useState(false);
   const refreshKey = useForegroundClock(5 * 60 * 1000);
   const trophies = usePlayerTrophies(player, refreshKey);
-  const load = useCallback(async () => { const current = ++request.current; setLoading(true); setError(''); setPlayer(null); setMatches(null); setMatchError('');
+  const load = useCallback(async () => {
+    const current = ++request.current;
+    matchRequest.current?.abort();
+    const controller = new AbortController();
+    matchRequest.current = controller;
+    setLoading(true); setError(''); setPlayer(null); setMatches(null); setMatchError(''); setMatchesLoading(true);
     setFipLink(null); setFipLive(null); setOfficialFip(null); setLiveRanking(null); setRankingRefreshError(false);
     try { const next = await fetchPublicPlayer(id); if (current !== request.current) return; setPlayer(next);
       void fetchMyFipLink(Number(id)).then(link => {
@@ -50,12 +73,25 @@ export default function PlayerProfile() {
           .then(profile => { if (current === request.current) setOfficialFip(profile); })
           .catch(() => {});
       }).catch(() => {});
-      if (next.rankedin_id) void fetchPlayerMatches(next.rankedin_id).then(rows => { if (current === request.current) setMatches(rows); }).catch(() => { if (current === request.current) setMatchError('Published matches could not be loaded. Pull down to retry.'); });
+      const showMatches = (rows: MatchLists) => {
+        if (current === request.current && !controller.signal.aborted) setMatches(rows);
+      };
+      const playerId = id.replace(/^0+(?=\d)/, '');
+      void fetchPublicPlayerMatchLists(playerId, next.rankedin_id, {
+        signal: controller.signal, onSavedMatches: showMatches,
+      }).then(showMatches).catch(() => {
+        if (current === request.current && !controller.signal.aborted) {
+          setMatchError('Published matches could not be loaded. Pull down to retry.');
+        }
+      }).finally(() => {
+        if (current === request.current && !controller.signal.aborted) setMatchesLoading(false);
+      });
     } catch (e) { if (current === request.current) setError(e instanceof Error ? e.message : 'Player could not be loaded.'); }
     finally { if (current === request.current) setLoading(false); }
   }, [id]);
-  useEffect(() => { setTab('Overview'); setRanking(null); void load(); return () => { request.current++; }; }, [load]);
-  const gallery = [...new Set([player?.image_url, ...(player?.additional_images || [])].filter((url): url is string => !!url))];
+  useEffect(() => { setTab('Overview'); setRanking(null); void load(); return () => { request.current++; matchRequest.current?.abort(); }; }, [load]);
+  const profilePhoto = publicEventAsset(player?.image_url);
+  const gallery = [...new Set([profilePhoto, ...(player?.additional_images || []).map(url => publicEventAsset(url))].filter((url): url is string => !!url))];
   const savedSapaRanking = player ? sapaMainRanking(player) : null;
   useEffect(() => {
     let active = true;
@@ -78,8 +114,8 @@ export default function PlayerProfile() {
       {player && <>
         <View style={{ ...card, gap: 12 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`View ${player.name}'s photo`} disabled={!player.image_url} onPress={() => setPhoto(player.image_url)} style={{ width: 72, height: 72, borderRadius: 36, overflow: 'hidden', backgroundColor: b.surface, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#0000001A' }}>
-              {player.image_url ? <Image source={{ uri: player.image_url }} style={{ width: 72, height: 72 }} contentFit="cover" /> : <Text style={{ fontSize: 28, fontWeight: '600', color: b.accent }}>{player.name.split(/\s+/).map(part => part[0]).slice(0, 2).join('')}</Text>}
+            <Pressable accessibilityRole="button" accessibilityLabel={`View ${player.name}'s photo`} disabled={!profilePhoto} onPress={() => setPhoto(profilePhoto)} style={{ width: 72, height: 72, borderRadius: 36, overflow: 'hidden', backgroundColor: b.surface, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#0000001A' }}>
+              {profilePhoto ? <Image source={{ uri: profilePhoto }} style={{ width: 72, height: 72 }} contentFit="cover" /> : <Text style={{ fontSize: 28, fontWeight: '600', color: b.accent }}>{player.name.split(/\s+/).map(part => part[0]).slice(0, 2).join('')}</Text>}
             </Pressable>
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
               <Text accessibilityRole="header" style={{ fontSize: 22, lineHeight: 26, fontWeight: '600', color: b.premium }}>{player.name}</Text>
@@ -121,7 +157,20 @@ export default function PlayerProfile() {
         {tab === 'Form' && <PlayerForm player={player} />}
         {tab === 'Results' && displayedPlayer && <PlayerTournamentResults key={player.id} player={displayedPlayer} trophies={trophies} />}
         {tab === 'Rankings' && <>{!player.rankings.length && <Empty>No published rankings for this player yet.</Empty>}{(displayedPlayer || player).rankings.map((r, index) => <View key={index} style={card}><Pressable accessibilityRole="button" accessibilityState={{ expanded: ranking === index }} onPress={() => setRanking(ranking === index ? null : index)} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center' }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.accent, fontWeight: '700' }}>{r.org || 'Ranking'}</Text><Text style={{ color: b.premium }}>{[r.age_group || r.division, r.match_type].filter(Boolean).join(' · ')}</Text></View><View style={{ alignItems: 'flex-end', gap: 5 }}><Text style={{ color: b.premium, fontWeight: '700' }}>{publicRank(r.rank)}</Text><Text style={{ color: b.muted }}>{playerPoints(r.points)} pts</Text></View><Ionicons name={ranking === index ? 'chevron-up' : 'chevron-down'} size={18} color={b.muted} /></Pressable>{ranking === index && <><Text style={{ color: b.muted, fontSize: 12 }}>TOURNAMENT RESULTS</Text>{r.details?.length ? r.details.map((result, i) => <View key={i} style={{ paddingVertical: 12, borderTopWidth: 1, borderColor: b.edge, flexDirection: 'row', gap: 12 }}><View style={{ flex: 1, gap: 5 }}><Text style={{ color: b.premium, fontWeight: '600' }}>{result.name || 'Tournament'}</Text><Text style={{ color: b.muted, fontSize: 12 }}>{[result.date, result.class, result.place ? `Place ${result.place}` : ''].filter(Boolean).join(' · ')}</Text></View><Text style={{ color: b.accent }}>{pointsGain(result.points)}</Text></View>) : <Text style={{ color: b.muted }}>No points breakdown published.</Text>}</>}</View>)}</>}
-        {tab === 'Matches' && <>{!player.rankedin_id ? <Empty>No linked match history is available.</Empty> : matchError ? <Empty>{matchError}</Empty> : !matches ? <ActivityIndicator color={loadingBlue} /> : <>{[['Upcoming', matches.upcoming], ['Recent results', matches.past]].map(([label, rows]) => <View key={String(label)} style={{ gap: 12 }}><Heading>{String(label)}</Heading>{typeof rows !== 'string' && (rows.length ? rows.map((match, index) => <PlayerMatchCard key={matchKey(match, index)} match={match} upcoming={label === 'Upcoming'} />) : <Text style={{ color: b.muted }}>No published matches.</Text>)}</View>)}</>}</>}
+        {tab === 'Matches' && (matchError ? <Empty>{matchError}</Empty> : !matches ? <ActivityIndicator color={loadingBlue} />
+          : ([['Upcoming', matches.upcoming], ['Recent results', matches.past]] as const).map(([label, rows]) => (
+            <View key={label} style={{ gap: 12 }}>
+              <Heading>{label}</Heading>
+              {rows.length ? rows.map((match, index) => (
+                <PlayerMatchCard key={matchKey(match, index)} match={displayMatch(match)} upcoming={label === 'Upcoming'} />
+              )) : matchesLoading ? <ActivityIndicator color={loadingBlue} /> : <Text style={{ color: b.muted }}>{
+                label === 'Upcoming' && matches.upcomingUnavailable ? 'The 4M match schedule could not be loaded. Pull down to retry.'
+                  : rankedInPublicEventsEnabled === false
+                    ? label === 'Upcoming' ? 'No upcoming 4M matches have been published for this player.' : 'No saved match results are available in 4M.'
+                    : 'No published matches.'
+              }</Text>}
+            </View>
+          )))}
         {tab === 'Gallery' && <>{!gallery.length ? <Empty>No photos added yet.</Empty> : <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>{gallery.map((uri, index) => <Pressable key={uri} accessibilityRole="button" accessibilityLabel={`Open photo ${index + 1}`} onPress={() => setPhoto(uri)} style={{ width: '47%', aspectRatio: 1, borderRadius: 16, overflow: 'hidden', backgroundColor: b.surface }}><Image source={{ uri }} style={{ width: '100%', height: '100%' }} contentFit="cover" /></Pressable>)}</View>}</>}
       </>}
     </ScrollView>

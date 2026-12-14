@@ -44,7 +44,7 @@ export function TournamentDrawMatch({ match, roundLabel, highlighted = false }: 
   const winnerLabel = match.status === 'Walkover' ? 'ADVANCED BY WALKOVER' : match.status === 'Bye' ? 'ADVANCED' : 'WINNERS';
   return <View style={[s.match, highlighted && s.highlighted]}>
     {!!roundLabel && <Text accessibilityRole="header" style={s.matchRound}>{roundLabel}</Text>}
-    <View style={s.matchHeader}><Text style={[s.status, match.completed && s.final, match.status === 'Live' && { color: '#BB342A' }]}>{match.status.toUpperCase()}</Text>{match.summary && <Text style={s.summary}>MATCH TOTAL</Text>}</View>
+    <View style={s.matchHeader}><Text style={[s.status, match.completed && s.final, match.status === 'Live' && { color: '#BB342A' }]}>{match.status.toUpperCase()}</Text>{match.summary && <Text style={s.summary}>{match.scoreUnit === 'points' ? 'POINT TOTAL' : 'MATCH TOTAL'}</Text>}</View>
     {order.map((side, index) => <View key={side}>
       {index > 0 && <View style={s.divider} />}
       <Team team={side === 1 ? match.one : match.two} scores={match.scores.map(score => score[side - 1])} winner={winner === side} winnerLabel={winnerLabel} completed={match.completed && winner !== null} summary={match.summary} />

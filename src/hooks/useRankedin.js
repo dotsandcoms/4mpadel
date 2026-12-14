@@ -4,6 +4,13 @@ import { normalizeRankedinMatchScore } from '../utils/rankedinMatchScore';
 import { areRankedinResultsPublished, rankedinWinnersFromStandings } from '../utils/rankedinTournamentResults';
 import { publicRankedinClasses, publicRankedinMatches, requiresRankedinPublication } from '../utils/rankedinDrawPublication';
 import { SAPA_FALLBACK_RANKEDIN, fetchDefaultFederationRankedinConfig } from '../utils/federation';
+import { rankedInPublicRankingsEnabled } from '../utils/publicRankingSource.js';
+import { excludeProviderTournaments, keepCurrentProviderFixtures, providerParticipationTournamentId, readTournamentHandovers } from '../../mobile/src/lib/tournament-handovers.ts';
+
+import {
+    nativeCircuitRankingCategory, readNativeCircuitRankingEdition, readPreferredSapaMainRankingEdition,
+    sapaMainRankingCategory, toSapaMainRankedinRows,
+} from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 
 // Rankedin API Base URL
 const API_BASE = 'https://api.rankedin.com/v1';
@@ -419,10 +426,48 @@ export const useRankedin = () => {
      * @param {number} take Number of players to fetch
      * @returns {Promise<Array>} Array of ranked players
      */
+    const getOrganisationRankingSnapshot = useCallback(async (rankingType, ageGroup, take = 10, rankingId = null, { signal } = {}) => {
+        const resolvedId = rankingId
+            ?? (await resolveRankedinOrgIds()).rankingsOrgId
+            ?? SAPA_FALLBACK_RANKEDIN.rankingsOrgId;
+        signal?.throwIfAborted();
+        const category = sapaMainRankingCategory(resolvedId, rankingType, ageGroup);
+        const circuit = nativeCircuitRankingCategory(resolvedId, rankingType, ageGroup);
+        const preferred = category ? await readPreferredSapaMainRankingEdition(supabase, category, take, signal) : null;
+        const authored = circuit ? await readNativeCircuitRankingEdition(supabase, circuit, take, signal)
+            : preferred?.source === 'native' ? preferred.edition : null;
+        signal?.throwIfAborted();
+        if (authored) return {
+            source: 'native',
+            edition: authored.edition,
+            ...(authored.revision === undefined ? {} : { category: authored.category, revision: authored.revision }),
+            rows: authored.rows.map(({ playerId, name, rank, points, change }) => ({
+                FourMPlayerId: playerId, Name: name, Standing: rank, StandingDiff: change,
+                ParticipantPoints: { Points: points },
+            })),
+        };
+        if (preferred?.source === 'saved') {
+            return { source: 'saved', edition: preferred.edition.edition, rows: toSapaMainRankedinRows(preferred.edition) };
+        }
+        if (!rankedInPublicRankingsEnabled) return { source: 'unpublished', edition: null, rows: [] };
+
+        signal?.throwIfAborted();
+        const providerTake = category || circuit ? Math.min(take, 1000) : take;
+        const data = await fetchWithCache(
+            `${API_BASE}/Ranking/GetRankingsAsync?rankingId=${resolvedId}&rankingType=${rankingType}&ageGroup=${ageGroup}&weekFromNow=0&language=en&skip=0&take=${providerTake}`,
+            { signal },
+        );
+        signal?.throwIfAborted();
+        return { source: 'provider', edition: null, rows: data.Payload || [] };
+    }, []);
+
     const getOrganisationRankings = useCallback(async (rankingType, ageGroup, take = 10, rankingId = null) => {
         setLoading(true);
         setError(null);
         try {
+            if (!rankedInPublicRankingsEnabled) {
+                return (await getOrganisationRankingSnapshot(rankingType, ageGroup, take, rankingId)).rows;
+            }
             const resolvedId = rankingId
                 ?? (await resolveRankedinOrgIds()).rankingsOrgId
                 ?? SAPA_FALLBACK_RANKEDIN.rankingsOrgId;
@@ -437,7 +482,7 @@ export const useRankedin = () => {
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [getOrganisationRankingSnapshot]);
 
     /**
      * Fetches player profile info including statistics.
@@ -485,7 +530,12 @@ export const useRankedin = () => {
 
             const rawEvents = data.Payload || data.payload || [];
 
-            return rawEvents.map(e => {
+            const tournamentId = event => providerParticipationTournamentId({
+                id: event.Id, providerUrl: event.Link, providerType: event.Type,
+            });
+            const handovers = await readTournamentHandovers(supabase, rawEvents.flatMap(event => tournamentId(event) ?? []), signal);
+            if (signal?.aborted) return [];
+            return excludeProviderTournaments(rawEvents, handovers, tournamentId).map(e => {
                 const n = (e.Name || '').toLowerCase();
                 let status = 'None';
                 if (n.includes('fip')) status = 'FIP event';
@@ -503,6 +553,7 @@ export const useRankedin = () => {
                     end_date: e.EndDate || e.StartDate,
                     slug: e.Link ? e.Link.split('/').pop() : null,
                     eventId: e.Id, // For EventCard external link logic
+                    providerTournamentId: tournamentId(e),
                     state: e.State
                 };
             });
@@ -625,7 +676,8 @@ export const useRankedin = () => {
                             // transient API blanks) poisoned upcoming_matches to [] and hid live draws.
                             const isEmptyCache = Array.isArray(cachedPayload) && cachedPayload.length === 0;
                             if (cachedPayload !== null && cachedPayload !== undefined && !isEmptyCache) {
-                                return finalizeMatchesPayload(cachedPayload, takeHistory);
+                                const payload = finalizeMatchesPayload(cachedPayload, takeHistory);
+                                return takeHistory ? payload : keepCurrentProviderFixtures(supabase, payload, signal);
                             }
                         }
                     }
@@ -764,7 +816,7 @@ export const useRankedin = () => {
             // The trusted syncPlayerMatches worker owns shared cache writes.
             // Browser-fetched match data is returned only to this caller.
 
-            return payload;
+            return takeHistory ? payload : keepCurrentProviderFixtures(supabase, payload, signal);
         } catch (err) {
             console.error('Error fetching player matches:', err);
             setError(err.message);
@@ -950,6 +1002,7 @@ export const useRankedin = () => {
         getTournamentInfo,
         getTournamentStandings,
         getOrganisationRankings,
+        getOrganisationRankingSnapshot,
         getPlayerProfile,
         getPlayerEventsAsync,
         getTournamentWinners,

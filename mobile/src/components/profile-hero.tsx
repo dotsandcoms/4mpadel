@@ -159,7 +159,7 @@ export function ProfileHero({ player, stats, playId = 0, fipLinked = false, stat
           <View className="w-px self-stretch bg-court-edge" />
           <Stat value={player.points == null ? '—' : formatPoints(pointsCount.shown)} label="Points" color={brand.accent} />
           <View className="w-px self-stretch bg-court-edge" />
-          <Stat value={statsReady ? String(matchesCount.shown) : '—'} label="Matches" color={brand.premium} />
+          <Stat value={statsReady ? String(matchesCount.shown) : '—'} label={stats.savedCoverage ? 'Saved matches' : 'Matches'} color={brand.premium} />
         </View>
       </View>
     </View>
@@ -203,7 +203,7 @@ export function ProfileStatsCard({
       {expanded ? (
         <View style={{ paddingHorizontal: 14, paddingBottom: 16 }}>
           <View className="flex-row" style={{ gap: 8 }}>
-            <MiniStat label="Matches" value={String(played.shown)} />
+            <MiniStat label={stats.savedCoverage ? 'Saved matches' : 'Matches'} value={String(played.shown)} />
             <MiniStat label="Won" value={String(wins.shown)} labelColor={brand.accent} />
             <MiniStat label="Lost" value={String(losses.shown)} labelColor={brand.danger} />
             {skillRating != null && Number.isFinite(Number(skillRating)) ? (

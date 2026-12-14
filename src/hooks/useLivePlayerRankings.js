@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { refreshResultRanking } from '../utils/rankedinResults';
+import { rankedInPublicRankingsEnabled } from '../utils/publicRankingSource.js';
 import useVisibleRefresh from './useVisibleRefresh';
 
 export default function useLivePlayerRankings(player, enabled) {
   const key = JSON.stringify({ rankedinId: player?.rankedin_id, rankings: Array.isArray(player?.rankings) ? player.rankings : [] });
-  const [refresh] = useVisibleRefresh(enabled);
+  const canRefresh = enabled && rankedInPublicRankingsEnabled;
+  const [refresh] = useVisibleRefresh(canRefresh);
   const [state, setState] = useState({ key: '', rankings: [], error: false });
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!canRefresh) return undefined;
     let cancelled = false;
     const input = JSON.parse(key);
     Promise.allSettled(input.rankings.map(row => {
@@ -17,6 +19,6 @@ export default function useLivePlayerRankings(player, enabled) {
       if (!cancelled) setState({ key, rankings: results.map((result, index) => result.status === 'fulfilled' ? result.value : input.rankings[index]), error: results.some(result => result.status === 'rejected') });
     });
     return () => { cancelled = true; };
-  }, [key, enabled, refresh]);
+  }, [key, canRefresh, refresh]);
   return state.key === key ? state : { rankings: Array.isArray(player?.rankings) ? player.rankings : [], error: false };
 }

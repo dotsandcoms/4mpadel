@@ -50,6 +50,10 @@ test('admin pending alerts come from active organisation events and link to thei
     assert.equal(alert.title, 'Event pending approval');
     assert.equal(alert.subtitle, 'Social doubles · 4M Padel');
     assert.equal(alert.link, '/admin?tab=organisations&reviewEvent=43');
+    assert.equal(alert.eventId, '43');
+    assert.equal(organisationReviewNotification({
+        id: 9007199254740992, event_id_text: '9007199254740993',
+    }).eventId, '9007199254740993');
 });
 
 test('Calendar and activity alerts can link to the same platform review queue', () => {

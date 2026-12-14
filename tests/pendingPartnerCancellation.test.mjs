@@ -44,7 +44,7 @@ const scenario = window.__scenario || {};
 const viewerEmail = scenario.invitee ? '${partnerEmail}' : '${ownerEmail}';
 const event = { id: 101, is_manual: true, event_name: 'Test tournament', start_date: '2099-11-01',
     registration_closes_at: scenario.closed ? '2020-01-01' : '2099-10-31' };
-const registrations = ${JSON.stringify(rows)};
+const registrations = scenario.newEntry ? [] : ${JSON.stringify(rows)};
 if (scenario.paid) for (const row of registrations) row.payment_status = 'paid';
 if (scenario.organiserAdded) for (const row of registrations) row.registered_by = 'organiser@example.com';
 if (scenario.paymentsClosed) {
@@ -53,6 +53,11 @@ if (scenario.paymentsClosed) {
 }
 const tables = { event_registrations: registrations, payments: [], tournament_divisions: ${JSON.stringify(divisions)},
     players: [{ id: 1, email: viewerEmail, name: scenario.invitee ? 'Finlay Ferguson' : 'Zeke Roulstone' }] };
+if (scenario.expiryFixture) {
+    const staleAttempt = { event_id: event.id, status: 'processing', created_at: '2020-01-01T00:00:00Z' };
+    tables.payments.push({ ...staleAttempt, reference: 'ordinary-old', metadata: {} },
+        { ...staleAttempt, reference: 'protected-old', metadata: { host_move_balance: true } });
+}
 window.__tables = tables;
 window.__calls = [];
 export const fixtureEvent = event;
@@ -74,6 +79,13 @@ export const supabase = {
             eq(key, value) { filters.push(row => row[key] === value); return this; },
             neq(key, value) { filters.push(row => row[key] !== value); return this; },
             lt(key, value) { filters.push(row => row[key] < value); return this; },
+            or(clause) {
+                if (table !== 'payments' || clause !== 'metadata->>host_move_balance.is.null,metadata->>host_move_balance.neq.true') {
+                    throw new Error('Unexpected payment expiry filter');
+                }
+                filters.push(row => String(row.metadata?.host_move_balance) !== 'true');
+                return this;
+            },
             ilike(key, value) { filters.push(row => String(row[key] || '').toLowerCase() === String(value).toLowerCase()); return this; },
             in(key, values) { filters.push(row => values.includes(row[key])); return this; },
             update(values) { updates = values; return this; },
@@ -144,13 +156,43 @@ const loadRegistration = async (page, scenario = {}) => {
     await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
     await page.evaluate(value => { window.__scenario = value; }, scenario);
     const css = fs.readdirSync(path.join(root, 'dist/assets')).find(name => /^index-.*\.css$/.test(name));
-    if (css) await page.addStyleTag({ path: path.join(root, 'dist/assets', css) });
+    if (css && !scenario.newEntry) await page.addStyleTag({ path: path.join(root, 'dist/assets', css) });
     await page.addScriptTag({ path: output });
-    await page.waitForFunction(() => window.__status?.entries?.length === 2);
-    await page.evaluate(() => window.__actions.current.openManageEntry());
+    await page.waitForFunction(newEntry => newEntry
+        ? window.__status?.canStartRegistration && window.__status.entries.length === 0
+        : window.__status?.entries?.length === 2, {}, !!scenario.newEntry);
+    await page.evaluate(newEntry => {
+        if (newEntry) window.__actions.current.openRegistration();
+        else window.__actions.current.openManageEntry();
+    }, !!scenario.newEntry);
 };
 
 after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+
+test('a signed-in 4M player reaches division selection without a linked RankedIn account', async () => {
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    try {
+        const page = await browser.newPage();
+        const providerRequests = [];
+        await page.setRequestInterception(true);
+        page.on('request', request => {
+            const url = new URL(request.url());
+            if (!['https:', 'http:'].includes(url.protocol)) return request.continue();
+            if (url.hostname === 'rankedin.com' || url.hostname.endsWith('.rankedin.com')) providerRequests.push(url.hostname);
+            return request.abort();
+        });
+        await loadRegistration(page, { newEntry: true });
+        await page.waitForFunction(() => [...document.querySelectorAll('button')]
+            .some(button => button.textContent.trim() === 'Continue to Division' && !button.disabled));
+        assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /rankedin account/i);
+        await clickText(page, 'Continue to Division');
+        await page.waitForFunction(() => document.body.innerText.includes('Choose your division(s)'));
+        assert.deepEqual(providerRequests, []);
+        assert.deepEqual(await page.evaluate(() => window.__calls), []);
+    } finally {
+        await browser.close();
+    }
+});
 
 test('pending partner cancellation keeps the paid entry and enables adding another partner', async () => {
     const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
@@ -160,7 +202,9 @@ test('pending partner cancellation keeps the paid entry and enables adding anoth
         page.on('pageerror', error => errors.push(error.message));
         page.setDefaultTimeout(10000);
         await page.setViewport({ width: 1280, height: 960 });
-        await loadRegistration(page);
+        await loadRegistration(page, { expiryFixture: true });
+        await page.waitForFunction(() => window.__tables.payments.some(payment => payment.reference === 'ordinary-old' && payment.status === 'abandoned'));
+        assert.equal(await page.evaluate(() => window.__tables.payments.find(payment => payment.reference === 'protected-old').status), 'processing');
         await page.waitForFunction(() => [...document.querySelectorAll('button')].filter(b => b.textContent.trim() === 'Cancel pending entry').length === 2);
         await page.waitForFunction(() => [...document.querySelectorAll('.overflow-hidden')].every(el => !el.style.opacity || el.style.opacity === '1'));
         await page.screenshot({ path: '/tmp/4m-partner-entries-desktop.png' });

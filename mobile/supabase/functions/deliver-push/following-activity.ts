@@ -156,14 +156,32 @@ async function proSource(source:Source,token:string,fetcher:typeof fetch) {
   return {snapshot:{profile:trackedProfile,matches:Object.fromEntries(presented.map(match=>[match.id,match]))},items};
 }
 
+function isProFollowingSource(source: Source): boolean {
+  if (source?.source !== 'pro_player' && source?.source !== 'pro_match') return false;
+  return typeof source.target_id === 'string' && /^[1-9][0-9]*$/.test(source.target_id)
+    && Number.isSafeInteger(Number(source.target_id))
+    && source.source_key === `${source.source}:${source.target_id}`
+    && typeof source.lease_id === 'string'
+    && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(source.lease_id);
+}
+
 /** Scheduled work keeps the feed populated while users' apps are closed. */
-export async function refreshFollowingActivity(client:Database,token:string|undefined,fetcher:typeof fetch=fetch) {
+export async function refreshFollowingActivity(
+  client: Database, token: string | undefined, fetcher: typeof fetch = fetch,
+  { includeRankedin = true }: { includeRankedin?: boolean } = {},
+) {
   await checked(client.rpc('refresh_following_activity'));
-  const sources=await checked(client.rpc('claim_following_sources',{p_limit:6})) as Source[];
+  const claim = includeRankedin ? 'claim_following_sources' : 'claim_pro_following_sources';
+  const sources = await checked(client.rpc(claim, { p_limit: 6 })) as Source[];
+  if (!Array.isArray(sources)) throw new Error('Following source claims unavailable');
   let processed=0,failed=0;
   // Providers are bounded separately from notification delivery.
-  for(let start=0;start<(sources?.length||0);start+=3) {
+  for(let start=0;start<sources.length;start+=3) {
     await Promise.all(sources.slice(start,start+3).map(async source=>{
+      if (!includeRankedin && !isProFollowingSource(source)) {
+        failed++;
+        return;
+      }
       try {
         if(source.source!=='local'&&!token)throw new Error('Provider not configured');
         const result=source.source==='local'?await rankedIn(source,client,fetcher):await proSource(source,token!,fetcher);

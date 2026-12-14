@@ -23,7 +23,27 @@ test('app-only changes skip web; shared API clients always validate all consumer
 
 test('shared frontend helpers are included and trigger web and app checks', () => {
   const included = readFileSync(path.join(root, '.vercelignore'), 'utf8').split(/\r?\n/);
-  for (const file of ['mobile/src/lib/telemetry-privacy.js', 'mobile/src/lib/entry-analytics.js', 'mobile/src/lib/federation-branding.ts', 'mobile/src/lib/event-publication.ts']) {
+  const sharedFiles = [
+    'mobile/src/lib/telemetry-privacy.js',
+    'mobile/src/lib/entry-analytics.js',
+    'mobile/src/lib/entry-balance-contract.ts',
+    'mobile/src/lib/federation-branding.ts',
+    'mobile/src/lib/tournament-handovers.ts',
+    'mobile/src/lib/native-player-ranking-results.ts',
+    'mobile/src/lib/sapa-main-ranking-edition.ts',
+    'mobile/src/lib/event-publication.ts',
+    'mobile/src/lib/rankedin-event-archive.ts',
+    'mobile/src/lib/kit-kat-league-archive.ts',
+    'mobile/src/lib/event-draws.ts',
+    'mobile/src/lib/public-event-source.ts',
+    'mobile/src/lib/player-upcoming-fixtures.ts',
+    'mobile/src/lib/home-competition-results.ts',
+    'mobile/src/lib/home-results.ts',
+    'mobile/src/lib/player-completed-matches.ts',
+    'mobile/src/lib/player-match-archive.ts',
+    'mobile/src/lib/player-participation-archive.ts',
+  ];
+  for (const file of sharedFiles) {
     assert.deepEqual(classifyPaths([file]), { web: true, mobile: true, backend: false, workflow: true });
     assert.equal(skipWebBuild([file]), false);
     assert.ok(included.includes(`!${file}`));

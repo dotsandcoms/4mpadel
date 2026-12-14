@@ -9,6 +9,8 @@ A new player-initiated pay-now checkout is not registration. Existing entries, s
 - Temporary licences are purchased only as part of registration for a division requiring a licence, for that event. Annual licences remain available separately. Licence activation occurs in the same transaction as paid registration.
 - Registration, partner-paid and payment confirmation emails check the actual confirmed entry before delivery. A paid first division cannot authorise confirmation of an unpaid second division. Partner invitations are sent only after the inviter is confirmed and ask the partner to register and pay.
 
+Test receipts still finalise the paid entry and ledger, while their automatic confirmation and partner emails stay suppressed. The protected Staging project's `send-email` function accepts authorized rehearsal requests and reports delivery skipped before loading any provider key or writing to the email queue.
+
 The rule applies only going forward. Historical unpaid entries remain saved and payable. Authorised event staff can add unpaid players and teams regardless of the player checkout policy. Event setup exposes the existing `weekly_payment_policy` values for both weekly and tournament events: `pay_now` or `allow_reserve`. The separate `allow_payments_after_close` setting controls whether existing entries can start payment after their entry deadline; new registration stays closed. No historical migrations are replayed.
 
 ## Access and verification
@@ -33,6 +35,14 @@ npm run test:data-api
 npm run test:data-api:db
 npm run build
 ```
+
+## Protected paid staging rehearsal
+
+The paid rehearsal uses a separate, access-code-only tournament on the 4M Staging project. Give it a slug in the form `paid-rehearsal-<namespace>` and use fictional contacts in the form `rehearsal-<namespace>-001@example.test` through `196@example.test`. Bind the confirmed Auth user and event using `FOURM_PAID_STAGING_PAYER_ID` and `FOURM_PAID_STAGING_EVENT_ID`. Use Paystack's test secret in `PAYSTACK_SECRET_KEY_TEST` and a native development build targeting Staging. The existing fee-free rehearsal uses its own fixture.
+
+Native checkout requires a valid access grant and a positive entry-only cart that covers every included player. It uses a named test reference mapped to the installed app's return token. The receipt and its capacity holds are created together. Checkout retries reuse the receipt.
+
+Before exercising an actual test transaction, Staging also needs the corresponding receipt verification handlers and notification isolation. The local checkout tests use a stub gateway and fictional entries.
 
 ## 17 November rollout
 

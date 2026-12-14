@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { americanoPredecessors, readFunction } from './fixtures/americano-release-predecessors.mjs';
+
+const licenceReview = process.argv[2] === '--licence-review';
+const liveOrder = process.argv[2] === '--live-order';
+const composed = process.argv[2] === '--composed' || licenceReview || liveOrder;
+const root = new URL('../', import.meta.url);
+const host = process.env.PGHOST || '127.0.0.1';
+const loopback = ['localhost', '127.0.0.1', '::1'];
+assert((loopback.includes(host) || (host.startsWith('/') && !host.includes(',')))
+  && (!process.env.PGHOSTADDR || loopback.includes(process.env.PGHOSTADDR))
+  && !process.env.PGSERVICE, 'Use the disposable local PostgreSQL database for this fixture.');
+
+const setup = readFileSync(new URL('tests/fixtures/americano-roster-predecessors.sql', root), 'utf8');
+const reviewedAdmin = readFunction('supabase/migrations/20260809_payments_own_insert_rls.sql', 'public', 'is_super_admin');
+const temporary = mkdtempSync(join(tmpdir(), 'fourm-fixed-pair-migrations-'));
+const predecessorFixture = join(temporary, 'predecessors.sql');
+const checkoutIntegrityFixture = join(temporary, 'checkout-integrity.sql');
+const liveOrderFixture = join(temporary, 'live-order.sql');
+
+try {
+  if (composed) {
+    const integrity = readFileSync(new URL(
+      'mobile/supabase/migrations/20261111043810_verified_payment_and_registration_integrity.sql', root,
+    ), 'utf8');
+    // Keep the authored migration inside the tournament fixture's rollback.
+    assert.equal(integrity.match(/^begin;$/gmi)?.length, 1);
+    assert.equal(integrity.match(/^commit;$/gmi)?.length, 1);
+    writeFileSync(checkoutIntegrityFixture, integrity.replace(/^(?:begin|commit);$/gmi, ''));
+  }
+  writeFileSync(predecessorFixture, `
+drop function public.is_super_admin(text);
+${reviewedAdmin}
+alter function public.is_super_admin(text) set search_path=pg_catalog,public,pg_temp;
+alter table public.calendar add column city text,add column image_url text;
+alter table public.players add column image_url text,add column account_type text not null default 'player';
+create view public.players_public as select id,name,approved,account_type from public.players where approved;
+${setup.replace('-- Install the reviewed Live function definitions here.',
+    () => americanoPredecessors({ includeMatchPlayers: false }))}
+`);
+  if (liveOrder) {
+    const catalog = readFileSync(new URL('scripts/tournament-rehearsal/live-tournament-release-preflight.sql', root), 'utf8');
+    const manifest = [...catalog.matchAll(/^\s*\('(20\d{12})','/gm)].map(match => match[1]);
+    assert.deepEqual(manifest, [...new Set(manifest)].sort(), 'The release versions must be unique and in timestamp order');
+    // Roster privacy modifies existing draw JSON. Paid-name alignment ships with its finance readers.
+    const deferred = ['20261208152547', '20261210111926'];
+    assert.ok(deferred.every(version => manifest.includes(version)));
+    const directory = new URL('supabase/migrations/', root);
+    const filenames = readdirSync(directory);
+    const wave = manifest.filter(version => !deferred.includes(version));
+    assert.ok(wave.includes('20261208115254') && wave.includes('20261210105229'));
+    writeFileSync(liveOrderFixture, wave.map(version => {
+      const matches = filenames.filter(name => name.startsWith(version + '_'));
+      assert.equal(matches.length, 1, 'Expected one tracked migration for ' + version);
+      const source = readFileSync(new URL(matches[0], directory), 'utf8');
+      assert.doesNotMatch(source, /^[ \t]*(?:begin|start transaction|commit|rollback)[ \t]*;/im,
+        'The fixed-pair replay must own the migration transaction for ' + version);
+      const path = fileURLToPath(new URL(matches[0], directory)).replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+      return ['\\echo Installing ' + version, "\\i '" + path + "'", ''].join('\n');
+    }).join(''));
+  }
+  const releaseOrders = composed ? [[false, liveOrder ? 'Pending Live fixed-pair migrations in timestamp order' : 'Full reviewed backend release in migration order']] : [
+    [true, 'Roster privacy before scoring and awards'], [false, 'Scoring and awards before roster privacy'],
+  ];
+  for (const [privacyFirst, order] of releaseOrders) {
+    process.stdout.write(`\n${order}\n`);
+    const result = spawnSync('psql', ['-X', '-q', '--host', host, '--dbname', 'fourm_prod_finish_fixture',
+      '-v', 'ON_ERROR_STOP=1', '-v', 'fixed_pair_release_compatibility=1',
+      '-v', `privacy_first=${privacyFirst ? 'on' : 'off'}`, '-v', `fixed_pair_predecessors=${predecessorFixture}`,
+      ...(composed ? ['-v', 'composed_tournament_release=1', '-v', 'checkout_integrity=' + checkoutIntegrityFixture] : []),
+      ...(licenceReview ? ['-v', 'licence_review_only=1'] : []),
+      ...(liveOrder ? ['-v', 'tournament_live_release_order=' + liveOrderFixture] : []),
+      '-f', 'tests/tournament/reviewed-tournament-finish.sql'], {
+      cwd: fileURLToPath(root), stdio: 'inherit',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, order);
+  }
+} finally {
+  rmSync(temporary, { recursive: true, force: true });
+}

@@ -4,6 +4,8 @@ import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
 import { fetchAllRows } from '../utils/fetchAllRows';
 import { useRankedin } from '../hooks/useRankedin';
+import { rankedInPublicEventsEnabled } from '../utils/publicEventArchive.js';
+import { northVsSouth2026ChallengeId, readNorthVsSouth2026Scores } from '../utils/northVsSouthScores.js';
 import { MapPin, Calendar, Trophy, Users, ChevronRight, ChevronDown, ExternalLink, Shield, ArrowRight, Quote, X, Instagram, User, Music, Camera, Star, Activity, CheckCircle2, Clock, LayoutGrid, List, Edit3, Save } from 'lucide-react';
 import { useAdminPermissions } from '../hooks/useAdminPermissions';
 import InstagramFeed from '../components/InstagramFeed';
@@ -441,7 +443,7 @@ const PlayerGridCard = ({ name, imageUrl, accent, onClick }) => {
 
 // ── Results Data ─────────────────────────────────────────────────────────────
 const TOURNAMENT_DATA = {
-  id: '6404918',
+  id: northVsSouth2026ChallengeId,
   name: "Guardrisk North vs South 2026",
   lastUpdated: 'Live Updates',
   scores: {
@@ -468,10 +470,9 @@ const TOURNAMENT_DATA = {
   ]
 };
 
-const ResultsSection = () => {
-  const [activeTab, setActiveTab] = useState('standings');
+const LegacyResultsSection = () => {
   const [liveData, setLiveData] = useState(TOURNAMENT_DATA);
-  const { getTeamTournamentResults, loading } = useRankedin();
+  const { getTeamTournamentResults } = useRankedin();
 
   const [user, setUser] = useState(null);
   useEffect(() => {
@@ -483,7 +484,6 @@ const ResultsSection = () => {
 
   const [isEditing, setIsEditing] = useState(false);
   const [manualScores, setManualScores] = useState(TOURNAMENT_DATA.scores);
-  const [isTrophyModalOpen, setIsTrophyModalOpen] = useState(false);
 
   // Load scores from Supabase or localStorage on mount
   useEffect(() => {
@@ -585,14 +585,55 @@ const ResultsSection = () => {
     scores: manualScores || liveData.scores
   };
 
-  const northWins = displayData.scores.overall.north;
-  const southWins = displayData.scores.overall.south;
-  const totalWins = northWins + southWins;
-  const winPercentage = totalWins > 0 ? Math.round((northWins / totalWins) * 100) : 50;
-  const leaderText = northWins > southWins
-    ? `North +${northWins - southWins}`
-    : (southWins > northWins ? `South +${southWins - northWins}` : 'Teams Level');
+  return <ResultsSection legacy={{ displayData, isAdmin, isEditing, setIsEditing, manualScores, setManualScores, handleSaveScores }} />;
+};
 
+function SavedResultsSection() {
+  const [savedScores, setSavedScores] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const updateScores = scores => {
+      if (!controller.signal.aborted) setSavedScores(scores);
+    };
+    readNorthVsSouth2026Scores(supabase, controller.signal).then(updateScores).catch(() => updateScores([]));
+    return () => controller.abort();
+  }, []);
+
+  return <ResultsSection savedScores={savedScores} />;
+}
+
+function SavedChallengeScores({ scores }) {
+  return (
+    <div className="lg:col-span-2 self-start rounded-3xl border border-gray-100 bg-gray-50 p-6 md:p-8">
+      <h3 className="text-xl font-black tracking-tight italic" style={{ color: MAGENTA }}>2026 Team Scores</h3>
+      <p role="status" className="mt-3 text-sm text-gray-600">
+        {scores === null ? 'Checking for scores saved in 4M…' : !scores.length && 'No team scores are available in 4M for this edition.'}
+        {scores?.length > 0 && 'These team totals are saved in 4M.'}
+      </p>
+      {scores?.length > 0 && (
+        <dl className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {scores.map(({ period, north, south }) => (
+            <div key={period} className="rounded-2xl border border-gray-100 bg-white p-4">
+              <dt className="font-bold capitalize">{period}</dt>
+              <dd className="mt-2 flex flex-wrap gap-x-4 text-sm text-gray-700">
+                <span>North <strong>{north}</strong></span>
+                <span>South <strong>{south}</strong></span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <p className="mt-4 text-sm text-gray-600">Full match and category results are unavailable in 4M for the 2026 edition.</p>
+    </div>
+  );
+}
+
+const ResultsSection = ({ legacy, savedScores }) => {
+  const [activeTab, setActiveTab] = useState('standings');
+  const [isTrophyModalOpen, setIsTrophyModalOpen] = useState(false);
+  const { displayData, isAdmin, isEditing, setIsEditing, manualScores, setManualScores, handleSaveScores } = legacy ?? {};
+  const northWins = displayData?.scores.overall.north;
+  const southWins = displayData?.scores.overall.south;
   const isNorthWinner = northWins > southWins;
   const winnerColor = isNorthWinner ? MAGENTA : (southWins > northWins ? GOLD : '#FFFFFF');
   const winnerText = isNorthWinner 
@@ -664,7 +705,7 @@ const ResultsSection = () => {
           </div>
 
           {/* Score display area */}
-          <div className="relative z-10 flex items-center gap-6 md:gap-8 shrink-0 bg-white/5 backdrop-blur-md px-8 py-6 md:px-10 md:py-6 rounded-[20px] md:rounded-[28px] border border-white/10 shadow-2xl">
+          {legacy && <div className="relative z-10 flex items-center gap-6 md:gap-8 shrink-0 bg-white/5 backdrop-blur-md px-8 py-6 md:px-10 md:py-6 rounded-[20px] md:rounded-[28px] border border-white/10 shadow-2xl">
             <div className="text-center">
               <span className="block text-[9px] font-black tracking-widest text-gray-400 uppercase mb-1">NORTH</span>
               <span className="text-4xl md:text-5xl font-black italic tracking-tighter text-white" style={{ color: MAGENTA }}>34</span>
@@ -674,21 +715,21 @@ const ResultsSection = () => {
               <span className="block text-[9px] font-black tracking-widest text-gray-400 uppercase mb-1">SOUTH</span>
               <span className="text-4xl md:text-5xl font-black italic tracking-tighter text-gray-300">22</span>
             </div>
-          </div>
+          </div>}
         </motion.div>
 
         <div className="flex flex-col md:flex-row justify-between items-center mb-12 md:mb-20 gap-8">
           <div>
-            <div className="flex items-center gap-3 mb-4">
+            {legacy && <div className="flex items-center gap-3 mb-4">
               <span className="flex h-2 w-2 rounded-full bg-red-500 animate-pulse" />
               <p className="text-[10px] font-black uppercase tracking-[0.4em] text-gray-400">Live Tournament Results</p>
-            </div>
+            </div>}
             <h2 className="text-3xl md:text-6xl font-black uppercase tracking-tighter italic leading-none" style={{ color: MAGENTA }}>
               Battle for Supremacy 2026 Results
             </h2>
           </div>
 
-          <div className="flex items-center gap-4">
+          {legacy && <div className="flex items-center gap-4">
             {isAdmin && (
               <button
                 onClick={() => setIsEditing(!isEditing)}
@@ -714,7 +755,7 @@ const ResultsSection = () => {
               <List className="w-4 h-4" />
               Matches
             </button>
-          </div>
+          </div>}
         </div>
 
         {isEditing && (
@@ -769,7 +810,7 @@ const ResultsSection = () => {
               className="grid grid-cols-1 lg:grid-cols-3 gap-8"
             >
               {/* Main Scoreboard */}
-              <div className="lg:col-span-2 flex flex-col gap-6">
+              {legacy ? <div className="lg:col-span-2 flex flex-col gap-6">
                 <div 
                   onClick={() => setActiveTab('matches')}
                   className="bg-[#0a0a0a] rounded-[32px] md:rounded-[40px] p-6 md:p-12 relative overflow-hidden shadow-2xl border border-white/5 cursor-pointer hover:border-white/20 hover:scale-[1.01] transition-all duration-300 group/scoreboard"
@@ -855,16 +896,16 @@ const ResultsSection = () => {
                     </div>
                   ))}
                 </div>
-              </div>
+              </div> : <SavedChallengeScores scores={savedScores} />}
 
               {/* Stats Card */}
               <div className="bg-gray-50 rounded-[40px] p-8 md:p-10 border border-gray-100 flex flex-col justify-between">
                 <div>
-                  <h3 className="text-xl font-black uppercase tracking-tighter italic mb-8" style={{ color: MAGENTA }}>Tournament Stats</h3>
+                  {legacy && <h3 className="text-xl font-black uppercase tracking-tighter italic mb-8" style={{ color: MAGENTA }}>Tournament Stats</h3>}
                   <div className="space-y-6">
                     {/* Winning Percentage removed as event is finished */}
 
-                    <div className="p-6 bg-white rounded-3xl shadow-sm border border-gray-100">
+                    {legacy && <div className="p-6 bg-white rounded-3xl shadow-sm border border-gray-100">
                       <div className="flex items-center gap-4">
                         <div className="w-12 h-12 rounded-2xl bg-gold/10 flex items-center justify-center" style={{ background: `${GOLD}1A` }}>
                           <Users className="w-6 h-6 text-gold" style={{ color: GOLD }} />
@@ -875,7 +916,7 @@ const ResultsSection = () => {
                           <p className="text-[8px] text-gray-400 font-black uppercase tracking-wider mt-1">Fri: 14 · Sat: 28 · Sun: 14</p>
                         </div>
                       </div>
-                    </div>
+                    </div>}
 
                     {/* 🏆 Perpetual Cup / Roll of Honour Plaque */}
                     <div className="relative p-6 bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden flex flex-col items-center justify-center text-center group">
@@ -1238,7 +1279,7 @@ const NorthVsSouth = () => {
       </section>
 
       {/* ═══════════════ TOURNAMENT RESULTS ══════════════════════════════════════ */}
-      <ResultsSection />
+      {rankedInPublicEventsEnabled ? <LegacyResultsSection /> : <SavedResultsSection />}
 
       {/* ═══════════════ THE EVENT ═══════════════════════════════════════════════ */}
       <section id="the-event" className="py-12 md:py-40 px-6 bg-white relative">

@@ -11,7 +11,7 @@ export const useAdminFeedNotifications = (adminAccountId) => {
         if (!adminAccountId) return;
         const controller = new AbortController();
         async function refreshReviews() {
-            const { data, count, error } = await pendingOrganisationEvents(supabase, 'id,event_name,created_at,organisations(name)')
+            const { data, count, error } = await pendingOrganisationEvents(supabase, 'id,event_id_text:id::text,event_name,created_at,organisations(name)')
                 .limit(20).abortSignal(controller.signal);
             if (!controller.signal.aborted && !error) {
                 setReviews({ account: adminAccountId, items: (data ?? []).map(organisationReviewNotification), count: count ?? 0 });

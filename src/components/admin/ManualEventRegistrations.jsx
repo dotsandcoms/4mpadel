@@ -464,6 +464,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
             .update({ status: 'abandoned' })
             .eq('event_id', event.id)
             .eq('status', 'processing')
+            .or('metadata->>host_move_balance.is.null,metadata->>host_move_balance.neq.true')
             .lt('created_at', abandonCutoff);
 
         const [regRes, payRes, divRes, eventRes] = await Promise.all([

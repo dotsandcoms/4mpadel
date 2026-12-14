@@ -1,0 +1,66 @@
+/* Court Control. Set tokens on the document while Admin is mounted so that
+   portalled dialogs and popovers also inherit them. The public draw uses
+   fourm-workspace-theme independently. */
+:root:has(.ap-root, .admin-login--preview, .ap-loading, .ap-auth-shell, .ap-denied, .hosted-review-notice) {
+  --ap-bg: #f2f6fa;
+  --ap-surface: #fff;
+  --ap-surface-2: #f6f9fc;
+  --ap-ink: #122f4a;
+  --ap-muted: #546a80;
+  --ap-faint: #60748b;
+  --ap-line: #d6e1ec;
+  --ap-line-strong: #b6cadf;
+  --ap-rail: #143f71;
+  --ap-rail-2: #164f91;
+  --ap-accent: #164f91;
+  --ap-accent-hover: #103e74;
+  --ap-on-accent: #fff;
+  --ap-accent-soft: #e6f1ff;
+  --ap-focus: #2674bf;
+  --ap-danger: #ac3438;
+  --ap-danger-bg: #fceced;
+  --ap-warning: #8a5107;
+  --ap-warning-bg: #fff3df;
+  --ap-positive: #00746e;
+  --ap-positive-bg: #e0f5f0;
+  --ap-info: #164f91;
+  --ap-info-bg: #e6f1ff;
+  --ap-violet: #5944ad;
+  --ap-violet-bg: #f0edff;
+  --ap-amber: #955207;
+  --ap-amber-bg: #fff0d9;
+  --ap-payment: #006762;
+  --ap-payment-bg: #e0f5f0;
+  --ap-processed: #145b94;
+  --ap-processed-bg: #e3f3ff;
+  --ap-radius: 9px;
+  --ap-panel-radius: 14px;
+  --fourm-workspace-font: "4M Court Manrope", ui-sans-serif, system-ui, sans-serif;
+  color-scheme: light;
+  background: var(--ap-bg);
+  color: var(--ap-ink);
+  accent-color: var(--ap-accent);
+}
+.ap-root, .ap-root :is(h1,h2,h3,h4,h5,h6), .ap-root dialog,
+.ap-loading, .ap-denied, .hosted-review-gate h1 {
+  font-family: var(--fourm-workspace-font);
+}
+.ap-root, .ap-root dialog { font-weight: 530; }
+.ap-root dialog { color: var(--ap-ink); }
+.ap-root :where(h2,h3,h4) { font-weight: 760; letter-spacing: -.03em; }
+.ap-root :where(a:not([class])), .ap-denied a:not([class]) {
+  color: var(--ap-accent);
+  font-weight: 700;
+  text-underline-offset: 3px;
+  text-decoration: underline;
+}
+.ap-root :where(a:not([class])):hover, .ap-denied a:not([class]):hover { color: var(--ap-accent-hover); }
+.ap-root a.ap-primary, .ap-denied a.ap-primary { color: var(--ap-on-accent); }
+.ap-root :where(button,input,textarea,select) { font-family: inherit; }
+.ap-root :where(input, textarea)::placeholder { color: var(--ap-faint); opacity: 1; }
+.ap-root :where(input,textarea,button,select,a,summary,[tabindex]):focus-visible {
+  outline: 2px solid var(--ap-focus);
+  outline-offset: 2px;
+}
+.ap-root :where(button:disabled) { cursor: not-allowed; }
+.ap-root ::selection { color: var(--ap-ink); background: #c6e2ff; }

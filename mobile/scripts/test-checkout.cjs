@@ -4,6 +4,7 @@ const ts = require('typescript');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const references = require('../supabase/functions/native-event-checkout/references.mjs');
+const stagingCheckout = require('../supabase/functions/native-event-checkout/staging-checkout.mjs');
 const source = ts.transpileModule(fs.readFileSync('supabase/functions/native-event-checkout/index.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -36,8 +37,21 @@ function server(overrides = {}) {
       return query;
     },
   };
-  vm.runInNewContext(source, { exports: {}, require: name => name === './references.mjs' ? references : { createClient: () => client },
-    Deno: { env: { get: name => name === 'PUSH_TEST_RECIPIENTS' ? overrides.testRecipients : 'test' }, serve: fn => { handler = fn; } },
+  const env = {
+    SUPABASE_URL: 'test',
+    SUPABASE_ANON_KEY: 'test',
+    SUPABASE_SERVICE_ROLE_KEY: 'test',
+    PAYSTACK_SECRET_KEY: 'test',
+    PAYSTACK_SECRET_KEY_TEST: 'test',
+    PUSH_TEST_RECIPIENTS: overrides.testRecipients,
+  };
+  const imports = {
+    './references.mjs': references,
+    './staging-checkout.mjs': stagingCheckout,
+    'https://esm.sh/@supabase/supabase-js@2': { createClient: () => client },
+  };
+  vm.runInNewContext(source, { exports: {}, require: name => imports[name],
+    Deno: { env: { get: name => env[name] }, serve: fn => { handler = fn; } },
     Response, Request, URL, Date: overrides.now ? class extends Date { constructor(...args) { super(...(args.length ? args : [overrides.now])); } static now() { return new Date(overrides.now).getTime(); } } : Date, Intl, Number, Set, Error, JSON, AbortSignal,
     fetch: async (url, options) => {
       if (url === 'https://api.paystack.co/transaction/initialize' && overrides.gateway) {
@@ -493,4 +507,94 @@ test('linking two already-paid entries uses the team RPC without starting checko
   assert.equal(link.args.p_other_registration_id, 'partner-entry');
   assert.equal(app.writes.length, 0);
   assert.equal(app.gatewayCalls.length, 0);
+});
+
+// Run the app's actual checkout transport with compiled-like public values.
+const checkoutBinding = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/paid-staging-checkout-config.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: checkoutBinding });
+const checkoutTransport = ts.transpileModule(fs.readFileSync('src/lib/event-checkout.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const stagingCheckoutUrl = 'https://cefmzkwabdqqoagxhekc.supabase.co';
+const liveCheckoutUrl = 'https://production.example.test';
+const stagingEventId = 912345678;
+function nativeCheckout({ backend = liveCheckoutUrl, boundEvent, dev = false } = {}) {
+  const calls = [], exports = {};
+  const client = {
+    functions: { invoke: async (name, { body }) => {
+      calls.push({ name, body: { ...body } });
+      return { data: name === 'native-event-checkout' ? { quote: { isTest: body.isTest } } : { processed: true } };
+    } },
+    rpc: async (name, args) => {
+      calls.push({ name, body: { ...args } });
+      return { data: { state: 'paid' } };
+    },
+  };
+  vm.runInNewContext(checkoutTransport, {
+    exports, require: name => {
+      if (name === './paid-staging-checkout-config') return checkoutBinding;
+      assert.equal(name, './supabase');
+      return { supabase: client };
+    },
+    __DEV__: dev, AbortController, setTimeout, clearTimeout,
+    process: { env: { EXPO_PUBLIC_SUPABASE_URL: backend, EXPO_PUBLIC_PAID_STAGING_EVENT_ID: boundEvent } },
+  });
+  return { ...exports, calls };
+}
+const checkoutInput = eventId => ({
+  eventId, divisionIds: ['open'], partnerEmail: 'partner@example.test',
+  tshirtSize: '', partnerTshirtSize: '', accessGrantId: 'fictional-code-grant',
+});
+const acceptedQuote = { attemptId: 'fixture-attempt', acceptedTotal: 200, agreed: true };
+
+test('an internal release build sends test checkout only for the exact bound Staging tournament', async () => {
+  const app = nativeCheckout({ backend: stagingCheckoutUrl, boundEvent: String(stagingEventId) });
+  const input = { ...checkoutInput(stagingEventId), isTest: false };
+  assert.equal(app.isPaidStagingCheckoutEvent(stagingEventId), true);
+  assert.equal((await app.invokeCheckout(input)).quote.isTest, true);
+  assert.equal((await app.invokeCheckout(input, { ...acceptedQuote, eventId: stagingEventId + 1, isTest: false })).quote.isTest, true);
+  await app.confirmCheckout(stagingEventId, 'stage-reference');
+  await app.eventCheckoutState(stagingEventId, 'stage-reference');
+  await app.cancelEventCheckout(stagingEventId, 'stage-reference');
+  assert.deepEqual(app.calls.map(({ name, body }) => [name, body.action ?? body.reference ?? body.p_reference, body.isTest]), [
+    ['native-event-checkout', 'quote', true], ['native-event-checkout', 'checkout', true],
+    ['confirm-manual-payment', 'stage-reference', undefined], ['event_checkout_state', 'stage-reference', undefined],
+    ['cancel_event_checkout', 'stage-reference', undefined],
+  ]);
+  assert.equal(app.calls[1].body.eventId, stagingEventId);
+  assert.equal(app.calls[1].body.attemptId, acceptedQuote.attemptId);
+  assert.equal(app.calls[1].body.accessGrantId, 'fictional-code-grant');
+});
+
+test('wrong event, missing binding and noncanonical or live backends fail before a Staging request', async () => {
+  for (const [config, eventId] of [
+    [{ backend: stagingCheckoutUrl }, stagingEventId],
+    [{ backend: stagingCheckoutUrl, boundEvent: String(stagingEventId) }, stagingEventId + 1],
+    [{ backend: stagingCheckoutUrl, boundEvent: String(stagingEventId).padStart(10, '0') }, stagingEventId],
+    [{ backend: stagingCheckoutUrl, boundEvent: '101', dev: true }, 101],
+    [{ backend: stagingCheckoutUrl + '/', boundEvent: String(stagingEventId) }, stagingEventId],
+    [{ backend: stagingCheckoutUrl + '.' }, stagingEventId],
+    [{ backend: 'http://' + stagingCheckoutUrl.slice('https://'.length), dev: true }, stagingEventId],
+    [{ backend: liveCheckoutUrl, boundEvent: String(stagingEventId) }, stagingEventId],
+  ]) {
+    const app = nativeCheckout(config);
+    assert.equal(app.isPaidStagingCheckoutEvent(eventId), false);
+    await assert.rejects(app.invokeCheckout(checkoutInput(eventId)), /not configured for this 4M Staging tournament/);
+    await assert.rejects(app.invokeCheckout(checkoutInput(eventId), acceptedQuote), /not configured for this 4M Staging tournament/);
+    await assert.rejects(app.confirmCheckout(eventId, 'stage-reference'), /not configured for this 4M Staging tournament/);
+    await assert.rejects(app.eventCheckoutState(eventId, 'stage-reference'), /not configured for this 4M Staging tournament/);
+    await assert.rejects(app.cancelEventCheckout(eventId, 'stage-reference'), /not configured for this 4M Staging tournament/);
+    assert.equal(app.calls.length, 0);
+  }
+});
+
+test('ordinary internal and production builds send real checkout mode even if a caller supplies a test flag', async () => {
+  const input = { ...checkoutInput(stagingEventId), isTest: true };
+  const release = nativeCheckout();
+  assert.equal(release.isPaidStagingCheckoutEvent(stagingEventId), false);
+  assert.equal((await release.invokeCheckout(input, acceptedQuote)).quote.isTest, false);
+  const development = nativeCheckout({ dev: true });
+  assert.equal((await development.invokeCheckout(input)).quote.isTest, true);
 });

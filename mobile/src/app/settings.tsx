@@ -10,6 +10,7 @@ import { ContextualTip } from '@/components/guided-tour';
 import { AuthCancelled, isAppleAvailable, linkAppleToAccount, signOut, sendPasswordReset } from '@/lib/auth';
 import { openLegal } from '@/lib/legal';
 import { supabase } from '@/lib/supabase';
+import { exactStagingPushUser, installedStagingDevicePushScope } from '@/lib/staging-device-push-scope';
 import { lightBrand as brand } from '@/theme/tokens';
 type Account = { name: string | null; region: string | null; racket_brand: string | null; home_club: string | null; image_url: string | null; license_type: string | null };
 export default function SettingsScreen() {
@@ -18,6 +19,7 @@ export default function SettingsScreen() {
   const build = Application.nativeBuildVersion;
   const [account, setAccount] = useState<Account | null>(null);
   const [email, setEmail] = useState('');
+  const [stagingPushAvailable, setStagingPushAvailable] = useState(false);
   const [appleAccountId, setAppleAccountId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -27,11 +29,14 @@ export default function SettingsScreen() {
     let active = true;
     setLoading(true); setError('');
     setAppleAccountId(null);
+    setStagingPushAvailable(false);
     (async () => {
       const { data: { user }, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
       if (!active) return;
       setEmail(user?.email ?? '');
+      const stage = installedStagingDevicePushScope();
+      setStagingPushAvailable(Boolean(stage && exactStagingPushUser(stage, user)));
       if (!user?.email) { setAccount(null); return; }
       const { data, error } = await supabase.from('players').select('name,region,racket_brand,home_club,image_url,license_type').eq('email', user.email.toLowerCase()).maybeSingle();
       if (error) throw error;
@@ -85,6 +90,7 @@ export default function SettingsScreen() {
     </SettingsGroup>
     {email && <SettingsGroup title="Preferences & security">
       <SettingsRow tourId="settings.notifications" title="Notifications" detail="Player updates, events and reminders" icon="notifications-outline" onPress={() => router.push('/notification-settings')} />
+      {stagingPushAvailable && <SettingsRow title="Staging push rehearsal" icon="phone-portrait-outline" onPress={() => router.push('/staging-device-push')} />}
       <SettingsRow tourId="settings.messaging" title="Messaging" detail="Message requests, blocked players and privacy" icon="chatbubbles-outline" onPress={() => router.push('/settings/messaging')} />
       {appleAccountId && <SettingsRow title="Link Apple sign-in" detail="Use Apple to sign in to this profile" icon="logo-apple" disabled={busy} onPress={() => void linkApple()} />}
       <SettingsRow title="Reset password" detail="Send a secure reset link to your account email" icon="lock-closed-outline" disabled={busy} onPress={() => Alert.alert('Reset password?', `Send a reset link to ${email}?`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Send link', onPress: () => void reset() }])} />

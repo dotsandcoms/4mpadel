@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Search, Trophy } from 'lucide-react';
+import React, { useId, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Maximize, Minimize, Search, Trophy } from 'lucide-react';
 import { bracketRounds, finishedMatch, matchStatusLabel, playDayLabel, sastTime, scheduleCourts, scoreColumns } from '../../utils/publicTournament';
 import { deriveKnockoutPlacementProposals } from '../../utils/nativeDrawPlacements';
 import { americanoStandings } from '../../utils/americano';
@@ -13,8 +13,10 @@ export function EmptyView({ title, children }) {
 export function MatchCard({ match, sets, sideName, entryById, onOpen, division, showDivision = false, compact = false }) {
     const scores = scoreColumns(match, sets);
     const status = matchStatusLabel(match);
+    const outcome = finishedMatch(match) && status !== 'Bye';
+    const showScores = status !== 'Walkover' && status !== 'Withdrawal';
     return <button type="button" className={`pt-match ${compact ? 'pt-match-compact' : ''}`} style={{ '--division-color': division?.color || '#b9d930' }} onClick={() => onOpen(match)} aria-label={`${match.round_label}, Match ${match.bracket_position || '–'}, ${sideName(match, 1)} versus ${sideName(match, 2)}, ${status}. ${status === 'Bye' ? 'Automatic advance' : match.score_unit === 'points' ? `${match.result_summary?.join('–') || ''} points` : matchScoreText(match, sets)}. View match`}>
-        <span className="pt-match-meta"><span className={showDivision ? 'pt-division-text' : ''}>{showDivision ? division?.name : compact ? `Match ${match.bracket_position || '–'}` : match.round_label}</span><span className={match.status === 'in_progress' ? 'pt-live' : ''}>{status}<ArrowUpRight size={13} aria-hidden="true" /></span></span>
+        <span className="pt-match-meta"><span className={showDivision ? 'pt-division-text' : ''}>{showDivision ? division?.name : compact ? `Match ${match.bracket_position || '–'}` : match.round_label}</span><span className={match.status === 'in_progress' ? 'pt-live' : ''}><span className={showDivision && outcome ? `pt-schedule-outcome ${showScores ? '' : 'pt-schedule-no-play'}` : undefined}>{status}</span><ArrowUpRight size={13} aria-hidden="true" /></span></span>
         <span className="pt-scoreboard">
             {[1, 2].map((slot, index) => {
                 const entryId = match[slot === 1 ? 'entry_one_id' : 'entry_two_id'];
@@ -23,7 +25,7 @@ export function MatchCard({ match, sets, sideName, entryById, onOpen, division, 
                 const names = entry ? [entry.player_one_name, entry.player_two_name].filter(Boolean) : [];
                 return <span key={slot} className={`pt-score-row ${winner ? 'pt-winner' : ''}`}>
                     <span className="pt-team"><span className="pt-seed">{entry?.seed_number ? `[${entry.seed_number}]` : ''}</span><span>{names.length ? names.map((name, i) => <span className="pt-player-name" key={i}>{name}</span>) : sideName(match, slot)}</span>{winner && <Check size={14} className="pt-winner-check" aria-label="Winner" />}</span>
-                    <span className="pt-score-numbers">{scores[index].sets.map((set, i) => <span key={i} className={set.matchTiebreak ? 'pt-tiebreak-set' : ''}>{set.games ?? '–'}{set.tiebreak != null && <sup>{set.tiebreak}</sup>}</span>)}<strong title={match.score_unit === 'points' ? 'Points' : 'Sets won'}>{scores[index].total ?? '–'}</strong></span>
+                    {(showScores || !showDivision) && <span className="pt-score-numbers">{scores[index].sets.map((set, i) => <span key={i} className={set.matchTiebreak ? 'pt-tiebreak-set' : ''}>{set.games ?? '–'}{set.tiebreak != null && <sup>{set.tiebreak}</sup>}</span>)}<strong title={match.score_unit === 'points' ? 'Points' : 'Sets won'}>{scores[index].total ?? '–'}</strong></span>}
                 </span>;
             })}
         </span>
@@ -31,19 +33,88 @@ export function MatchCard({ match, sets, sideName, entryById, onOpen, division, 
     </button>;
 }
 
-export function OrderOfPlay({ scheduled, divisions, day, setDay, division, setDivision, card }) {
+const foldName = name => String(name || '').normalize('NFD').replace(/\p{Mark}/gu, '').toLowerCase().trim().replace(/\s+/g, ' ');
+
+function nameMatches(match, entryById, query) {
+    return [match.entry_one_id, match.entry_two_id].some(id => {
+        const entry = entryById.get(id);
+        return [entry?.player_one_name, entry?.player_two_name, entry?.team_name].some(name => foldName(name).includes(query));
+    });
+}
+
+function VenueTimetable({ courts, day, card }) {
+    const times = new Map();
+    for (const court of courts) {
+        for (const match of court.matches) {
+            const time = sastTime(match.scheduled_start);
+            if (!times.has(time)) times.set(time, new Map());
+            const bookings = times.get(time);
+            if (!bookings.has(court.name)) bookings.set(court.name, []);
+            bookings.get(court.name).push(match);
+        }
+    }
+
+    return <div className="pt-venue-grid" role="region" aria-label="Court timetable. Scroll to see more courts and times." tabIndex={0}>
+        <table>
+            <caption className="sr-only">Matches by start time and court for {playDayLabel(day, true)}</caption>
+            <thead><tr><th scope="col">SAST</th>{courts.map(court => <th key={court.name} scope="col">{court.name}</th>)}</tr></thead>
+            <tbody>{[...times.keys()].sort().map(time => <tr key={time}>
+                <th scope="row"><time>{time}</time></th>
+                {courts.map(court => <td key={court.name}>{times.get(time).get(court.name)?.map(match => card(match, true))}</td>)}
+            </tr>)}</tbody>
+        </table>
+    </div>;
+}
+
+export function OrderOfPlay({ scheduled, divisions, day, setDay, division, setDivision, title, entryById, card }) {
+    const [search, setSearch] = useState('');
+    const [venueOpen, setVenueOpen] = useState(false);
+    const dialog = useRef(null);
+    const venueTitleId = useId();
     const days = [...new Set(scheduled.map(match => match.play_day))];
-    const courts = scheduleCourts(scheduled, day, division);
+    const query = foldName(search);
+    const matching = query ? scheduled.filter(match => nameMatches(match, entryById, query)) : scheduled;
+    const courts = scheduleCourts(matching, day, division);
     const count = courts.reduce((sum, court) => sum + court.matches.length, 0);
-    return <>
+    const filters = <>
+        <div className="pt-day-list" role="group" aria-label="Play day">{days.map(value => <button key={value} type="button" aria-pressed={day === value} onClick={() => setDay(value)}>{playDayLabel(value)}</button>)}</div>
+        <div className="pt-schedule-filters">
+            <label className="pt-search"><Search size={17} aria-hidden="true" /><input aria-label="Find a player in the timetable" type="search" placeholder="Search player name" value={search} autoComplete="off" spellCheck={false} onChange={event => setSearch(event.target.value)} /></label>
+            <label className="pt-filter-label">Division<select value={division} onChange={event => setDivision(event.target.value)}><option value="all">All divisions</option>{divisions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        </div>
+    </>;
+    const scheduleHeading = <div className="pt-section-line"><h3>{days.length ? playDayLabel(day, true) : 'Order of play'}</h3><span role="status">{count} {count === 1 ? 'match' : 'matches'} · {courts.length} {courts.length === 1 ? 'court' : 'courts'} · SAST</span></div>;
+    const emptyMessage = query
+        ? <EmptyView title="No matches found for that player.">Try another name or choose a different play day or division.</EmptyView>
+        : <EmptyView title="No matches for this division on this day.">Choose another division or play day.</EmptyView>;
+    const openVenue = () => {
+        dialog.current.showModal();
+        setVenueOpen(true);
+    };
+
+    return <div className="pt-schedule">
         <h2 className="sr-only">Order of Play</h2>
         {!days.length ? <EmptyView title="The order of play will be announced soon.">Published court times will appear here.</EmptyView> : <>
-            <div className="pt-schedule-toolbar"><div className="pt-day-list" aria-label="Play day">{days.map(value => <button key={value} type="button" aria-pressed={day === value} onClick={() => setDay(value)}>{playDayLabel(value)}</button>)}</div><label className="pt-filter-label">Division<select value={division} onChange={e => setDivision(e.target.value)}><option value="all">All divisions</option>{divisions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
-            <div className="pt-section-line"><h3>{playDayLabel(day, true)}</h3><span>{count} {count === 1 ? 'match' : 'matches'} · {courts.length} {courts.length === 1 ? 'court' : 'courts'} · SAST</span></div>
+            <div className="pt-schedule-toolbar">
+                {filters}
+                <button className="pt-venue-toggle" type="button" aria-haspopup="dialog" onClick={openVenue}><Maximize size={17} aria-hidden="true" />Full-screen timetable</button>
+            </div>
+            {scheduleHeading}
             <div className="pt-division-key" aria-label="Division colours">{divisions.filter(item => division === 'all' || division === item.id).map(item => <span key={item.id}><i style={{ background: item.color }} />{item.name}</span>)}</div>
-            {courts.length ? <div className="pt-courts">{courts.map(court => <section key={court.name} className="pt-court"><h4>{court.name}<span>{court.matches.length} {court.matches.length === 1 ? 'match' : 'matches'}</span></h4><div>{court.matches.map(match => <div key={match.id} className="pt-court-fixture"><time dateTime={match.scheduled_start}>{sastTime(match.scheduled_start)}</time>{card(match, true)}</div>)}</div></section>)}</div> : <EmptyView title="No matches for this division on this day.">Choose another division or play day.</EmptyView>}
+            {courts.length ? <div className="pt-courts">{courts.map(court => <section key={court.name} className="pt-court"><h4>{court.name}<span>{court.matches.length} {court.matches.length === 1 ? 'match' : 'matches'}</span></h4><div>{court.matches.map(match => <div key={match.id} className="pt-court-fixture"><time dateTime={match.scheduled_start}>{sastTime(match.scheduled_start)}</time>{card(match, true)}</div>)}</div></section>)}</div> : emptyMessage}
         </>}
-    </>;
+        <dialog ref={dialog} className="pt-venue-dialog" aria-labelledby={venueTitleId} onClose={() => setVenueOpen(false)}>
+            <header className="pt-venue-header">
+                <h2 id={venueTitleId}>{title}</h2>
+                <button className="pt-venue-toggle" type="button" autoFocus onClick={() => dialog.current.close()}><Minimize size={17} aria-hidden="true" />Exit full screen</button>
+            </header>
+            {venueOpen && <>
+                <div className="pt-schedule-toolbar">{filters}</div>
+                {scheduleHeading}
+                {courts.length ? <VenueTimetable courts={courts} day={day} card={card} /> : emptyMessage}
+            </>}
+        </dialog>
+    </div>;
 }
 
 export function PublicBracket({ branch, activeRoundIndex, setActiveRoundIndex, card }) {
@@ -68,7 +139,7 @@ export function PublicBracket({ branch, activeRoundIndex, setActiveRoundIndex, c
                 {rounds.map((round, column) => <section key={round.number} className="pt-bracket-round" style={{ left: column * (width + gap), width }}><h3>{round.label}</h3>{round.matches.map((match, row) => <div key={match.id} className="pt-bracket-match" style={{ top: top(column, row) + 42 }}>{card(match, false, true)}</div>)}</section>)}
             </div>
         </div>
-        <p className="pt-bracket-hint">Select any match to view the full score and player profiles.</p>
+        <p className="pt-bracket-hint">Select a match to view the full score.</p>
     </>;
 }
 

@@ -4,7 +4,7 @@ import { Helmet } from 'react-helmet-async';
 import AuthModal from '../components/AuthModal';
 import { supabase } from '../supabaseClient';
 import { safeUrl } from '../utils/sanitizeHtml';
-import { getEventImage } from '../utils/imageUtils';
+import { getPublicEventImage } from '../utils/publicEventImage.js';
 import {
     fetchClubBySlug,
     fetchClubOrganisations,
@@ -912,7 +912,7 @@ const ClubPage = () => {
                             <div className="relative">
                                 <div ref={eventsRailRef} className="flex gap-3 overflow-x-auto scrollbar-hide no-scrollbar snap-x snap-mandatory pb-1">
                                     {clubEvents.slice(0, 8).map((event) => {
-                                        const poster = getEventImage(event);
+                                        const poster = getPublicEventImage(event);
                                         const dateLabel = event.start_date
                                             ? new Date(event.start_date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase()
                                             : '';

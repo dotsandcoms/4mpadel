@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   sync-events:
+    # Skip both scheduled and manually dispatched imports once 4M owns Calendar.
+    if: ${{ vars.FOURM_ONLY_CALENDAR != 'true' }}
     runs-on: ubuntu-latest
     
     steps:
@@ -28,6 +30,7 @@ jobs:
 
       - name: Run RankedIn Sync Script
         env:
+          FOURM_ONLY_CALENDAR: ${{ vars.FOURM_ONLY_CALENDAR }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.VITE_SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/sync-rankedin.js

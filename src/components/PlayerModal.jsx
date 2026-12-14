@@ -1,95 +1,126 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { useRankedin } from '../hooks/useRankedin';
+import { supabase } from '../supabaseClient';
+import { readPublicProfileHistory } from '../utils/publicProfileHistory';
+import { archivedTournamentDateLabel } from '../../mobile/src/lib/player-match-archive.ts';
+import { mergePlayerUpcomingFixtures, readPlayerUpcomingFixtures } from '../../mobile/src/lib/player-upcoming-fixtures.ts';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trophy, MapPin, Instagram, Download, Share2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import * as htmlToImage from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { PlayerPreferenceDetails } from './PlayerPreferences';
+import { isRankedinHostedImage, rankedInPublicEventsEnabled } from '../utils/publicEventArchive.js';
+import { rankedInPublicRankingsEnabled } from '../utils/publicRankingSource.js';
 
-const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) => {
+const PlayerModal = ({
+    player, onClose, userEmail, hideSapaRankings = false, allowRankedin = true,
+    allowRankedinEvents = rankedInPublicEventsEnabled, allowRankedinRankings = rankedInPublicRankingsEnabled,
+}) => {
+    const legacyEvents = allowRankedin && allowRankedinEvents && rankedInPublicEventsEnabled;
+    const legacyRankings = allowRankedin && allowRankedinRankings && rankedInPublicRankingsEnabled;
+    const allowProviderImages = legacyEvents && legacyRankings;
+    const playerId = player?.player_id_text ?? player?.id;
     const cardRef = useRef(null);
     const printRef = useRef(null);
     const [expandedRankingIdx, setExpandedRankingIdx] = useState(null);
     const [isLightboxOpen, setIsLightboxOpen] = useState(false);
     const [lightboxImageIdx, setLightboxImageIdx] = useState(0);
     const [activeTab, setActiveTab] = useState('info');
-    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings(player, activeTab === 'rankings');
+    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings(player, legacyRankings && activeTab === 'rankings');
 
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);
-    const [matchViewTab, setMatchViewTab] = useState('upcoming');
+    const [matchViewTab, setMatchViewTab] = useState(() => legacyEvents && player?.rankedin_id ? 'upcoming' : 'past');
     const { getPlayerMatches, getPlayerEventsAsync } = useRankedin();
 
     useEffect(() => {
-        if (player?.rankedin_id && activeTab === 'matches' && matchHistory.upcoming.length === 0 && matchHistory.history.length === 0 && !loadingMatches) {
-            const fetchMatches = async () => {
-                setLoadingMatches(true);
-                try {
-                    const parseDate = (dateStr) => {
-                        if (!dateStr) return new Date(0);
-                        if (dateStr.includes('T') || dateStr.includes('-')) return new Date(dateStr);
-                        const [datePart, timePart] = dateStr.split(' ');
-                        const [day, month, year] = datePart.split('/');
-                        return new Date(`${year}-${month}-${day}T${timePart || '00:00'}:00`);
-                    };
+        if (activeTab !== 'matches') return;
+        const rankedinId = player?.rankedin_id;
+        setMatchHistory({ upcoming: [], history: [] });
+        if (!playerId && !rankedinId) {
+            setLoadingMatches(false);
+            return;
+        }
+        const controller = new AbortController();
+        const { signal } = controller;
+        const fetchMatches = async () => {
+            setLoadingMatches(true);
+            try {
+                const parseDate = (dateStr) => {
+                    if (!dateStr) return new Date(0);
+                    if (dateStr.includes('T') || dateStr.includes('-')) return new Date(dateStr);
+                    const [datePart, timePart] = dateStr.split(' ');
+                    const [day, month, year] = datePart.split('/');
+                    return new Date(`${year}-${month}-${day}T${timePart || '00:00'}:00`);
+                };
 
-                    const [upcoming, history, events] = await Promise.all([
-                        getPlayerMatches(player.rankedin_id, false),
-                        getPlayerMatches(player.rankedin_id, true),
-                        getPlayerEventsAsync ? getPlayerEventsAsync(player.rankedin_id) : Promise.resolve([])
-                    ]);
+                const [upcoming, history, events, fixtures] = await Promise.all([
+                    legacyEvents && rankedinId ? getPlayerMatches(rankedinId, false, 20, signal).catch(() => []) : [],
+                    readPublicProfileHistory({ client: supabase, playerId, rankedinId, signal,
+                        loadLegacy: legacyEvents ? () => getPlayerMatches(rankedinId, true, 20, signal) : undefined,
+                        onSavedMatches: history => {
+                            setMatchHistory(current => ({ ...current, history }));
+                            setLoadingMatches(false);
+                        },
+                    }),
+                    legacyEvents && rankedinId && getPlayerEventsAsync ? getPlayerEventsAsync(rankedinId, signal).catch(() => []) : [],
+                    readPlayerUpcomingFixtures(supabase, playerId, signal).catch(() => null),
+                ]);
+                if (signal.aborted) return;
 
-                    const filterValid = (matches) => (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
-                    
-                    const startOfToday = new Date();
-                    startOfToday.setHours(0, 0, 0, 0);
+                const filterValid = (matches) => (matches || []).filter(m => m.Info?.EventName && m.Info.EventName !== 'EventName');
 
-                    const upcomingEvents = (events || []).filter(e => {
-                        const eventEnd = e.end_date ? new Date(e.end_date) : new Date(e.start_date);
-                        eventEnd.setHours(23, 59, 59, 999);
-                        return eventEnd >= startOfToday && e.state !== 2;
+                const startOfToday = new Date();
+                startOfToday.setHours(0, 0, 0, 0);
+
+                const upcomingEvents = (events || []).filter(e => {
+                    const eventEnd = e.end_date ? new Date(e.end_date) : new Date(e.start_date);
+                    eventEnd.setHours(23, 59, 59, 999);
+                    return eventEnd >= startOfToday && e.state !== 2;
+                });
+
+                const actualUpcomingMatches = mergePlayerUpcomingFixtures(fixtures, filterValid(upcoming));
+                const matchEventNames = new Set(actualUpcomingMatches.map(m => m.Info?.EventName?.trim().toLowerCase()).filter(Boolean));
+
+                const formattedEvents = upcomingEvents
+                    .filter(e => {
+                        const evName = e.event_name || e.name || "";
+                        return !matchEventNames.has(evName.trim().toLowerCase());
+                    })
+                    .map(e => {
+                        const startDate = new Date(e.start_date);
+                        const dateStr = `${startDate.getDate().toString().padStart(2, '0')}/${(startDate.getMonth() + 1).toString().padStart(2, '0')}/${startDate.getFullYear()}`;
+                        return {
+                            isEventPlaceholder: true,
+                            Info: {
+                                Date: dateStr,
+                                EventName: e.event_name || e.name || "Tournament",
+                            }
+                        };
                     });
 
-                    const actualUpcomingMatches = filterValid(upcoming);
-                    const matchEventNames = new Set(actualUpcomingMatches.map(m => m.Info?.EventName?.trim().toLowerCase()).filter(Boolean));
+                const validUpcoming = [...actualUpcomingMatches, ...formattedEvents];
+                const validHistory = filterValid(history);
 
-                    const formattedEvents = upcomingEvents
-                        .filter(e => {
-                            const evName = e.event_name || e.name || "";
-                            return !matchEventNames.has(evName.trim().toLowerCase());
-                        })
-                        .map(e => {
-                            const startDate = new Date(e.start_date);
-                            const dateStr = `${startDate.getDate().toString().padStart(2, '0')}/${(startDate.getMonth() + 1).toString().padStart(2, '0')}/${startDate.getFullYear()}`;
-                            return {
-                                isEventPlaceholder: true,
-                                Info: {
-                                    Date: dateStr,
-                                    EventName: e.event_name || e.name || "Tournament",
-                                }
-                            };
-                        });
+                const sorterAsc = (a, b) => parseDate(a.Info?.Date) - parseDate(b.Info?.Date);
+                const pastDate = match => parseDate(match.Info?.Date
+                    || (match.Info?.ArchivedTournamentResult ? match.Info.EventStartDate : null));
+                const sorterDesc = (a, b) => pastDate(b) - pastDate(a);
 
-                    const validUpcoming = [...actualUpcomingMatches, ...formattedEvents];
-                    const validHistory = filterValid(history);
+                validUpcoming.sort(sorterAsc);
+                validHistory.sort(sorterDesc);
 
-                    const sorterAsc = (a, b) => parseDate(a.Info?.Date) - parseDate(b.Info?.Date);
-                    const sorterDesc = (a, b) => parseDate(b.Info?.Date) - parseDate(a.Info?.Date);
-                    
-                    validUpcoming.sort(sorterAsc);
-                    validHistory.sort(sorterDesc);
-
-                    setMatchHistory({ upcoming: validUpcoming, history: validHistory });
-                } catch (err) {
-                    console.error("Match fetch error:", err);
-                } finally {
-                    setLoadingMatches(false);
-                }
-            };
-            fetchMatches();
-        }
-    }, [player?.rankedin_id, activeTab, getPlayerMatches]);
+                setMatchHistory({ upcoming: validUpcoming, history: validHistory });
+            } catch (err) {
+                if (!signal.aborted) console.error('Match fetch error:', err);
+            } finally {
+                if (!signal.aborted) setLoadingMatches(false);
+            }
+        };
+        fetchMatches();
+        return () => controller.abort();
+    }, [playerId, player?.rankedin_id, activeTab, legacyEvents, getPlayerMatches, getPlayerEventsAsync]);
 
     const tabs = [
         { id: 'info', label: 'Info' },
@@ -117,7 +148,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
     }
 
     // Combined unique gallery URLs (main photo + up to 5 additional gallery photos)
-    const gallery = [player.image_url, ...safeAdditionalImages].filter(Boolean).filter((val, idx, self) => self.indexOf(val) === idx);
+    const imageUrl = player.image_url && (allowProviderImages || !isRankedinHostedImage(player.image_url)) ? player.image_url : null;
+    const gallery = [...new Set([imageUrl, ...safeAdditionalImages].filter(image =>
+        image && (allowProviderImages || !isRankedinHostedImage(image))))];
 
     // Safe data parsing
     let safeSponsors = [];
@@ -226,10 +259,10 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                             
                             {/* Hero Viewport */}
                             <div className="relative h-[30vh] md:h-[48vh] overflow-hidden group shrink-0">
-                                {player.image_url ? (
+                                {imageUrl ? (
                                     <motion.img
                                         layoutId={`image-${player.id}`}
-                                        src={player.image_url}
+                                        src={imageUrl}
                                         alt={player.name}
                                         className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                                     />
@@ -391,9 +424,9 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                     </div>
                                                 </div>
                                                 <div className="flex-1">
-                                                    <h4 className="text-xs font-black text-white uppercase tracking-wider mb-0.5">Rankedin Skill Rating</h4>
+                                                    <h4 className="text-xs font-black text-white uppercase tracking-wider mb-0.5">{legacyRankings ? 'RankedIn Skill Rating' : 'Saved Skill Rating'}</h4>
                                                     <p className="text-[10px] text-gray-400 font-semibold leading-relaxed uppercase opacity-75">
-                                                        Live index based on match intensity and performance.
+                                                        {legacyRankings ? 'Rating based on match intensity and performance.' : 'Last recorded rating.'}
                                                     </p>
                                                 </div>
                                             </div>
@@ -534,19 +567,19 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                 </div>
 
                                 <div className={`${activeTab === 'matches' ? 'block animate-in fade-in duration-300' : 'hidden'} space-y-6 md:space-y-8`}>
-                                    {!player.rankedin_id ? (
+                                    {!playerId && (!legacyEvents || !player.rankedin_id) ? (
                                         <div className="text-center py-8 text-gray-500 text-sm font-bold bg-white/5 border border-white/10 rounded-2xl">
-                                            No Rankedin profile linked to view matches.
+                                            No matches are available for this profile.
                                         </div>
                                     ) : (
                                         <>
                                             <div className="flex gap-2 sm:gap-3 md:gap-4 mb-4 border-b border-white/10 pb-4">
-                                                <button
+                                                {(legacyEvents || matchHistory.upcoming.length > 0) && <button
                                                     onClick={() => setMatchViewTab('upcoming')}
                                                     className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${matchViewTab === 'upcoming' ? 'bg-padel-green text-black' : 'bg-white/5 text-gray-400 hover:text-white'}`}
                                                 >
                                                     Upcoming ({matchHistory.upcoming.length})
-                                                </button>
+                                                </button>}
                                                 <button
                                                     onClick={() => setMatchViewTab('past')}
                                                     className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${matchViewTab === 'past' ? 'bg-padel-green text-black' : 'bg-white/5 text-gray-400 hover:text-white'}`}
@@ -567,7 +600,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                             return (
                                                                 <div key={idx} className="bg-white/5 border border-white/10 rounded-2xl p-4">
                                                                     <div className="flex justify-between items-start mb-2">
-                                                                        <div className="text-[10px] text-gray-400 font-bold uppercase">{info.Date}</div>
+                                                                        <div className="text-[10px] text-gray-400 font-bold uppercase">{archivedTournamentDateLabel(info)}</div>
                                                                         <div className="text-[10px] font-black text-padel-green uppercase tracking-widest text-right truncate max-w-[120px] sm:max-w-[150px]">{info.EventName}</div>
                                                                     </div>
                                                                     {match.isEventPlaceholder ? (
@@ -603,7 +636,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                                         })
                                                     ) : (
                                                         <div className="text-center py-8 text-gray-500 text-sm font-bold bg-white/5 border border-white/10 rounded-2xl">
-                                                            No {matchViewTab} matches found.
+                                                            {legacyEvents ? `No ${matchViewTab} matches found.` : `No saved ${matchViewTab} matches found in 4M.`}
                                                         </div>
                                                     )}
                                                 </div>
@@ -646,8 +679,8 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                 >
                     {/* Header Image Area */}
                     <div className="relative h-[450px] w-full">
-                        {player.image_url ? (
-                            <img src={player.image_url} crossOrigin="anonymous" className="w-full h-full object-cover" alt="" />
+                        {imageUrl ? (
+                            <img src={imageUrl} crossOrigin="anonymous" className="w-full h-full object-cover" alt="" />
                         ) : (
                             <div className="w-full h-full bg-gradient-to-br from-gray-800 to-gray-900 flex items-center justify-center">
                                 <Trophy size={140} className="text-white/10" />

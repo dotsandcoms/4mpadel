@@ -22,6 +22,13 @@ const pay=(id,amount,method='paystack',recipient='4m')=>({id,event_id:1,amount,r
 const event={id:1,is_manual:true,event_name:'Reconciliation test',entry_fee:600,start_date:'2026-10-01',end_date:'2026-10-02',organiser_interim_payments:[{id:'request-1',amount:200,paid_at:'2026-10-02'}]};
 const tables={calendar:[event],event_registrations:[reg('a'),reg('b'),reg('c'),reg('d',{payment_status:'pending'}),reg('old',{status:'withdrawn',payment_status:'refunded'})],payments:[pay('a',600),pay('b',600,'eft'),pay('c',600,'eft','organiser'),pay('old',550)],tournament_divisions:[{id:'open',event_id:1,name:'Open',entry_fee:600}],payment_refunds:[{id:'refund-old',event_registration_id:'old',payment_id:'old',amount:550,status:'processed',metadata:{cover_type:'entry'},processed_at:'2026-10-02'}],tournament_participants:[]};
 if(window.__extraDivision)tables.tournament_divisions.push({id:'mixed',event_id:1,name:'Mixed',entry_fee:450});
+if (window.__checkAbandoned) {
+ const expired = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+ tables.payments.push(
+  { ...pay('ordinary-processing', 100), status: 'processing', created_at: expired },
+  { ...pay('protected-processing', 100), status: 'processing', created_at: expired, metadata: { host_move_balance: true } },
+ );
+}
 window.__tables=tables;window.__writes=[];
 export const supabase={async rpc(name,args){
  if(name==='find_registration_partner')return {data:[{id:'new-player',name:'New Player',email:'new@example.com'}]};
@@ -50,7 +57,12 @@ export const supabase={async rpc(name,args){
   if(ordering)rows=[...rows].sort((a,b)=>String(a[ordering]).localeCompare(String(b[ordering])));
   return {data:structuredClone(rows.slice(from,to+1)),error:null};
  };
- const q={select(){return q},eq(k,v){filters.push(r=>typeof r[k]==='object'?JSON.stringify(r[k])===v:r[k]===v);return q},neq(k,v){filters.push(r=>r[k]!==v);return q},is(k,v){filters.push(r=>r[k]===v||r[k]==null&&v===null);return q},in(k,v){filters.push(r=>v.includes(r[k]));return q},lt(k,v){filters.push(r=>r[k]<v);return q},order(k){ordering=k;return q},update(v){operation='update';values=v;return q},insert(v){operation='insert';values=v;return q},async range(f,t){return execute(f,t)},async maybeSingle(){const r=execute();return {...r,data:r.data?.[0]||null}},async single(){return q.maybeSingle()},then(resolve,reject){return Promise.resolve(execute()).then(resolve,reject)}};return q;
+ const q={select(){return q},eq(k,v){filters.push(r=>typeof r[k]==='object'?JSON.stringify(r[k])===v:r[k]===v);return q},neq(k,v){filters.push(r=>r[k]!==v);return q},is(k,v){filters.push(r=>r[k]===v||r[k]==null&&v===null);return q},in(k,v){filters.push(r=>v.includes(r[k]));return q},lt(k,v){filters.push(r=>r[k]<v);return q},order(k){ordering=k;return q},update(v){operation='update';values=v;return q},insert(v){operation='insert';values=v;return q},async range(f,t){return execute(f,t)},async maybeSingle(){const r=execute();return {...r,data:r.data?.[0]||null}},async single(){return q.maybeSingle()},then(resolve,reject){return Promise.resolve(execute()).then(resolve,reject)},
+ or(filter) {
+  if (table !== 'payments' || filter !== 'metadata->>host_move_balance.is.null,metadata->>host_move_balance.neq.true') throw new Error('Unexpected filter ' + filter);
+  filters.push(row => String(row.metadata?.host_move_balance) !== 'true');
+  return q;
+ }};return q;
 }};`;
 
 before(async () => {
@@ -72,7 +84,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); fs.rmSync(temporary, { recursive: true, force: true }); });
 
-async function open({ extraDivision = false } = {}) {
+async function open({ extraDivision = false, checkAbandoned = false } = {}) {
     const page = await browser.newPage();
     await page.setViewport({ width: 1600, height: 1100 });
     await page.setContent('<!doctype html><html><body style="background:#0a0a0a"><div id="root"></div></body></html>');
@@ -80,10 +92,22 @@ async function open({ extraDivision = false } = {}) {
     const css = fs.existsSync(assets) ? fs.readdirSync(assets).find(name => /^index-.*\.css$/.test(name)) : null;
     if (css) await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'dist/assets', css), 'utf8') });
     page.on('pageerror', error => { throw error; });
-    await page.evaluate(extraDivision => { window.__extraDivision = extraDivision; }, extraDivision);
-    await page.addScriptTag({ path: output });
-    await page.waitForFunction(() => document.body.textContent.includes('R 940,00'));
-    return page;
+    await page.evaluate(flags => Object.assign(window, flags), { __extraDivision: extraDivision, __checkAbandoned: checkAbandoned });
+    try {
+        await page.addScriptTag({ path: output });
+        const ready = await page.waitForFunction(() => {
+            const text = document.body.innerText;
+            if (text.includes('Finance records could not be verified')) return { error: text };
+            return text.includes('R 940,00') && {};
+        });
+        const { error } = await ready.jsonValue();
+        await ready.dispose();
+        assert.equal(error, undefined, error);
+        return page;
+    } catch (error) {
+        await page.close();
+        throw error;
+    }
 }
 const clickText = (page, label) => page.evaluate(label => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === label)?.click(), label);
 const metric = (page, label) => page.evaluate(label => [...document.querySelectorAll('p,h3')].find(p => p.textContent.trim() === label)?.nextElementSibling?.textContent.replace(/\s/g, ''), label);
@@ -93,8 +117,11 @@ const financeRowAmount = (page, label) => page.evaluate(label => {
 }, label);
 
 test('Add Player defaults to the sole division and submits the entry in that division', async () => {
-    const page = await open();
+    const page = await open({ checkAbandoned: true });
     try {
+        const cleanup = await page.evaluate(() => Object.fromEntries(window.__tables.payments
+            .filter(payment => payment.id.endsWith('-processing')).map(payment => [payment.id, payment.status])));
+        assert.deepEqual(cleanup, { 'ordinary-processing': 'abandoned', 'protected-processing': 'processing' });
         await clickText(page, 'Add Player / Team');
         await page.waitForSelector('#add-player-division');
         assert.equal(await page.$eval('#add-player-division', select => select.value), 'Open');

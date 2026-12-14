@@ -39,6 +39,7 @@ export function prepareMatchResult({ kind = 'played', winner, totals = [], sets 
     if (kind === 'played' && (!summary || Math.max(...summary) !== setsToWin || Math.min(...summary) >= setsToWin)) throw new Error(`The winner must win ${setsToWin} sets.`);
     if (kind === 'played' && summary && winner && Number(winner) !== (summary[0] > summary[1] ? 1 : 2)) throw new Error('The selected winner does not agree with the score.');
     if (kind === 'live' && summary?.some(n => n >= setsToWin)) throw new Error('The match has been won. Save the final result.');
+    if (kind === 'retirement' && summary?.some(n => n >= setsToWin)) throw new Error('These scores already decide the match. Choose Played to save the result.');
     if (!['played', 'live'].includes(kind) && !winner) throw new Error('Choose the winning team.');
     return { kind, winner: kind === 'live' ? null : kind === 'played' ? (summary[0] > summary[1] ? 1 : 2) : Number(winner), summary, sets: payload };
 }

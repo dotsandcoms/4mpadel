@@ -15,7 +15,7 @@ function load(file, requireFn = () => ({}), globals = {}) {
 }
 const events = load('src/lib/analytics-events.ts');
 const plain = value => JSON.parse(JSON.stringify(value));
-function harness({ storage = new Map(), fail = false } = {}) {
+function harness({ storage = new Map(), fail = false, stagingPush = false } = {}) {
   const calls = [];
   const sdk = {
     configureAnalytics: async () => { calls.push(['configure']); if (fail) throw new Error('Unavailable SDK'); },
@@ -39,7 +39,7 @@ function harness({ storage = new Map(), fail = false } = {}) {
       removeItem: async key => storage.delete(key),
     } };
     throw new Error('Unexpected dependency: ' + name);
-  });
+  }, { process: { env: { EXPO_PUBLIC_STAGING_PUSH_REHEARSAL: stagingPush ? '1' : undefined } } });
   return { app, calls, storage };
 }
 
@@ -56,9 +56,9 @@ test('navigation emits readable screen names and never route IDs, query strings 
   assert.equal(events.analyticsScreen('constructor'), 'other');
 });
 
-test('every app screen resolves to a distinct, fixed reporting name', () => {
+test('every screen outside the isolated push rehearsal has a distinct, fixed reporting name', () => {
   const routeFiles = fs.readdirSync('src/app', { recursive: true })
-    .filter(file => file.endsWith('.tsx') && !/^[+_]/.test(path.basename(file)))
+    .filter(file => file.endsWith('.tsx') && !/^[+_]/.test(path.basename(file)) && file !== 'staging-device-push.tsx')
     .sort();
   const screens = new Map();
   const unmapped = [];
@@ -132,6 +132,16 @@ test('result refreshes do not double-count a query and clearing permits a new se
   h.render('padel', 4, 'events'); h.settle(); assert.equal(h.calls.length, 1);
   h.render('', 0, 'events'); h.render('padel', 4, 'events'); h.settle(); assert.equal(h.calls.length, 2);
 });
+test('the Staging device push rehearsal starts no production analytics and reports no account activity', async () => {
+  const h = harness({ stagingPush: true });
+  await h.app.initializeAnalytics();
+  await h.app.setAnalyticsUser('fictional-user');
+  await h.app.trackScreen('staging-device-push');
+  await h.app.trackEvent('notification_open');
+  await h.app.clearAccountAnalytics();
+  assert.deepEqual(h.calls, []);
+});
+
 test('initialization happens once, and identity is hashed and cleared on logout', async () => {
   const h = harness(), id = 'b04b51ee-e6c2-4f9c-afb1-fecce623a713';
   await h.app.setAnalyticsUser(id); await h.app.trackScreen('(tabs)/profile'); await h.app.setAnalyticsUser(null);

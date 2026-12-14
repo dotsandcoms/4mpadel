@@ -1,7 +1,9 @@
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
-function load(fetchPlayerMatches) {
+function load(fetchPlayerMatches, fetchUpcomingNativePlayerMatches, rankedInPublicEventsEnabled = true) {
  const module={exports:{}};
- vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/followed-local-matches.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports,require:()=>({fetchPlayerMatches,parseMatchDate:s=>new Date(s)})});
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/followed-local-matches.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
+  {module,exports:module.exports,require:id=>id==='./public-event-source' ? {rankedInPublicEventsEnabled}
+   : {fetchPlayerMatches,fetchUpcomingNativePlayerMatches,parseMatchDate:s=>new Date(s)}});
  return module.exports;
 }
 const player=id=>({id:String(id),key:`4m:${id}`,source:'4m',rankedinId:`rk${id}`});
@@ -15,6 +17,19 @@ test('loads stable RankedIn IDs, bounds concurrency, retains successes and repor
  const api=load(async(id,options)=>{calls.push(id);assert.equal(options.requireUpcoming,true);active++;max=Math.max(max,active);await new Promise(resolve=>setTimeout(resolve,2));active--;if(id==='rk2')throw Error('offline');return {upcoming:[match()]};});
  const result=await api.fetchFollowedLocalFixtures([...Array.from({length:5},(_,i)=>player(i+1)),{...player(6),rankedinId:undefined}]);
  assert.equal(calls.length,5);assert.ok(max<=3);assert.equal(result.failed,1);assert.equal(result.unlinked,1);assert.equal(result.fixtures.length,1);assert.equal(result.fixtures[0].players.length,4);
+});
+
+test('saved-only followed schedules use exact public 4M IDs even without a RankedIn link', async () => {
+ const calls = [];
+ const api = load(() => assert.fail('RankedIn requested while disabled'), async id => {
+  calls.push(id);
+  return [{ Info: { ...match(undefined, id === '2').Info, NativeEventId: '8', NativeFixtureId: 'published-1', NativeFixtureKind: 'tournament' } }];
+ }, false);
+ const result = await api.fetchFollowedLocalFixtures([{ ...player(1), rankedinId: null }, player(2)]);
+ assert.deepEqual(calls, ['1', '2']);
+ assert.equal(result.unlinked, 0);
+ assert.equal(result.fixtures.length, 1);
+ assert.equal(result.fixtures[0].players.length, 2);
 });
 
 const presentationModule = {exports:{}};

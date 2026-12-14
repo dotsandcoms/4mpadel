@@ -1,5 +1,7 @@
 import { ageFromBirthDate, playtomicPrivateFields } from './profileDetails.js';
 
+export const ADMIN_PLAYER_TEAMS = Object.freeze({ nox: 'NOX', varlion: 'Varlion', babolat: 'Babolat' });
+
 const list = value => {
     if (Array.isArray(value)) return value;
     if (!value) return [];

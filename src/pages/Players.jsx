@@ -6,6 +6,11 @@ import { Search, Filter, Trophy, ChevronRight, Zap, X } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import playersHero from '../assets/players-hero.png';
 import PlayerModal from '../components/PlayerModal';
+import { isRankedinHostedImage, rankedInPublicEventsEnabled } from '../utils/publicEventArchive.js';
+import { rankedInPublicRankingsEnabled } from '../utils/publicRankingSource.js';
+
+const allowProviderImages = rankedInPublicEventsEnabled && rankedInPublicRankingsEnabled;
+const publicPlayerImage = url => url && (allowProviderImages || !isRankedinHostedImage(url));
 
 const formatPoints = (pts) => {
   const n = Number(pts);
@@ -97,10 +102,10 @@ const Players = () => {
 
           return {
             ...player,
-            image_url: player.image_url || '',
+            image_url: publicPlayerImage(player.image_url) ? player.image_url : '',
             sponsors: sponsorsList,
-            additional_images: safeAdditionalImages,
-            hasGallery: safeAdditionalImages.length > 0,
+            additional_images: safeAdditionalImages.filter(publicPlayerImage),
+            hasGallery: safeAdditionalImages.some(publicPlayerImage),
             isTop10: top10ByCategory.has(player.id),
           };
         });
@@ -470,6 +475,8 @@ const Players = () => {
               player={selectedPlayer}
               onClose={() => handleSetSelectedPlayer(null)}
               userEmail={userEmail}
+              allowRankedinEvents={rankedInPublicEventsEnabled}
+              allowRankedinRankings={rankedInPublicRankingsEnabled}
             />
           )}
         </AnimatePresence>

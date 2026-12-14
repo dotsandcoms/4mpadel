@@ -154,6 +154,21 @@ test('denied actor, malformed review and sandbox sender stop before queue or del
   }
 });
 
+test('branded division changes keep payment review separate from confirmed entry', async () => {
+  const edge = endpoint();
+  const base = { template: 'division_changed', to: 'reader@example.test',
+    variables: { eventName: 'Fictional <Open>', fromDivision: 'Bronze', toDivision: 'Silver', paid: true } };
+  for (const paymentReviewRequired of [false, true]) {
+    const response = await edge.post({ ...base, variables: { ...base.variables, paymentReviewRequired } });
+    assert.equal(response.status, 200);
+    const { html } = edge.deliveries.at(-1).body;
+    assert.match(html, /class="email-title".*Division Changed<\/h1>/);
+    assert.match(html, /Fictional &lt;Open&gt;/);
+    assert.equal(html.includes('Your registration remains confirmed.'), !paymentReviewRequired);
+    assert.equal(html.includes('You can check your updated payment status in the event.'), paymentReviewRequired);
+  }
+});
+
 test('reviewed email requests accept a bounded, canonical BCC batch only', () => {
   const input = { id: '10000000-0000-4000-8000-000000000001', subject: 'Fictional subject', message: '<p>Example</p>', bcc: ['person@example.test'] };
   assert.equal(reviewedBroadcastBatch(input), true);

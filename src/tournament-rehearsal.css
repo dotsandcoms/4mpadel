@@ -1,0 +1,13 @@
+@import "tailwindcss" source(none);
+@source "./pages/NativeTournamentDraw.jsx";
+@source "./components/admin/DrawActionDialog.jsx";
+@source "./components/tournament/PublicTournamentViews.jsx";
+@source "./components/tournament/PublicNativeEventResults.jsx";
+
+body {
+  background: var(--ap-bg);
+}
+
+.pt-rehearsal-page {
+  padding-top: clamp(14px, 3vw, 36px);
+}

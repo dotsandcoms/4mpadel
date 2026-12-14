@@ -104,6 +104,21 @@ test('cash verification consumes all batches and fails visibly if a batch is una
     assert.equal(bad.complete, false); assert.equal(bad.unresolved.length, 1);
 });
 
+test('handover receipt review opts into legacy entry evidence for every page', async () => {
+    const submissions = [];
+    const client = { functions: { invoke: async (_name, { body }) => {
+        submissions.push(body);
+        return { data: { receipts: [proof('batch-' + body.offset)], next_offset: body.offset === 0 ? 40 : null } };
+    } } };
+    const reviewed = await loadEventCashVerification(client, 25, { includeLegacyEntries: true });
+    assert.equal(reviewed.complete, true);
+    assert.deepEqual(submissions.map(row => [row.event_id, row.offset, row.include_legacy_entries]),
+        [[25, 0, true], [25, 40, true]]);
+    submissions.length = 0;
+    await loadEventCashVerification(client, 25);
+    assert.equal(submissions.every(row => !Object.hasOwn(row, 'include_legacy_entries')), true);
+});
+
 test('subaccount payout receipts are excluded from 4M commission and manual payouts even after gateway verification', () => {
     const entry = pay('split', { amount: 610, metadata: {
         covers: [{ type: 'entry', email: 'split@example.com', division: 'Open' }],

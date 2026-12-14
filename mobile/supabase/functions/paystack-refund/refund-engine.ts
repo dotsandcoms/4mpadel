@@ -21,12 +21,16 @@ export type Cover = {
     email: string;
     division?: string;
     division_id?: string | null;
+    event_id?: string | number;
     license?: string;        // 'full' | 'temporary' (for type === 'license')
 };
 
 export type PaymentRow = {
     id: string;
+    payment_type?: string | null;
+    payment_method?: string | null;
     reference: string;
+    event_id?: string | number | null;
     amount: number;          // RANDS
     status: string;
     is_test?: boolean | null;
@@ -76,6 +80,10 @@ export type EligibilityResult = {
 // ----------------------------------------------------------------------------
 
 const normEmail = (v: unknown): string => String(v ?? '').trim().toLowerCase();
+const eventKey = (value: unknown): string | null => {
+    const id = typeof value === 'string' || Number.isSafeInteger(value) ? String(value) : '';
+    return /^[1-9]\d{0,18}$/.test(id) && (id.length < 19 || id <= '9223372036854775807') ? id : null;
+};
 
 /** Round to 2 decimals to avoid floating-point drift on Rand sums. */
 export function roundRands(n: number): number {
@@ -114,18 +122,58 @@ type VerifiedEntryTransfer = {
     division_id: string | null;
 };
 
-function refundEntryCover(payment: PaymentRow, registration: RegistrationRow): { cover: Cover; transferred: boolean } | undefined {
-    const aliases = parseMeta(payment.metadata).verified_entry_transfers;
+type ReviewedEntryTransfer = {
+    version: number;
+    cover_position: number;
+    event_id: string | number;
+    registration_id: string;
+    division: string;
+    division_id: string;
+    original_division: string;
+    original_division_id: string | null;
+    original_entry_fee: number;
+};
+
+function refundEntryCover(payment: PaymentRow, registration: RegistrationRow): { cover: Cover; transferred: boolean; reviewedFee?: number } | undefined {
+    const metadata = parseMeta(payment.metadata);
+    const aliases = metadata.verified_entry_transfers;
     const byPosition = new Map<number, VerifiedEntryTransfer>(Array.isArray(aliases)
-        ? aliases.map(alias => [(alias as VerifiedEntryTransfer).cover_position, alias as VerifiedEntryTransfer]) : []);
+        ? aliases.filter(Boolean).map(alias => [(alias as VerifiedEntryTransfer).cover_position, alias as VerifiedEntryTransfer]) : []);
+    const reviewedTransfers: ReviewedEntryTransfer[] = Array.isArray(metadata.reviewed_division_transfers) ? metadata.reviewed_division_transfers : [];
+    if (Object.hasOwn(metadata, 'reviewed_division_transfers') && (!Array.isArray(metadata.reviewed_division_transfers)
+        || reviewedTransfers.some(row => !Number.isSafeInteger(row?.cover_position) || row.cover_position < 1))) return;
+    const claimCount = reviewedTransfers.filter(row => row.registration_id === registration.id).length;
+    if (claimCount > 1) return;
+    const registrationEvent = eventKey(registration.event_id);
     let position = 0;
     for (const cover of coversOf(payment)) {
-        if (cover.type !== 'entry') continue;
-        const alias = byPosition.get(++position);
+        if (cover?.type !== 'entry') continue;
+        ++position;
+        // The reviewed slot owns this original cover even when its proof is invalid.
+        const reviewed = reviewedTransfers.filter(row => row.cover_position === position);
+        if (reviewed.length) {
+            const [transfer] = reviewed;
+            if (reviewed.length === 1 && transfer.version === 1
+                && !Object.hasOwn(transfer, 'email') && !!registration.id && transfer.registration_id === registration.id
+                && registrationEvent !== null && eventKey(transfer.event_id) === registrationEvent
+                && eventKey(payment.event_id) === registrationEvent
+                && (cover.event_id == null || eventKey(cover.event_id) === registrationEvent)
+                && typeof transfer.division_id === 'string' && !!transfer.division_id && transfer.division_id === registration.division_id
+                && !!transfer.division && transfer.division === registration.division
+                && !!transfer.original_division && transfer.original_division === cover.division
+                && transfer.original_division_id === (cover.division_id ?? null)
+                && typeof transfer.original_entry_fee === 'number' && Number.isFinite(transfer.original_entry_fee)
+                && transfer.original_entry_fee >= 0) {
+                return { cover, transferred: true, reviewedFee: transfer.original_entry_fee };
+            }
+            continue;
+        }
+        if (claimCount) continue;
+        const alias = byPosition.get(position);
         if (alias) {
             const originalPlayer = normEmail(cover.email) && normEmail(cover.email) === normEmail(alias.email);
             if (String(alias.event_id) === String(registration.event_id) && alias.registration_id === registration.id
-                && normEmail(alias.email) === normEmail(registration.email)
+                && !!normEmail(alias.email) && normEmail(alias.email) === normEmail(registration.email)
                 && (originalPlayer || (cover.division_id ? cover.division_id === alias.division_id : cover.division === alias.division))
                 && (alias.division_id ? alias.division_id === registration.division_id : alias.division === registration.division)) {
                 return { cover, transferred: true };
@@ -144,12 +192,31 @@ export function paymentUsesVerifiedEntryTransfer(payment: PaymentRow, registrati
     return refundEntryCover(payment, registration)?.transferred === true;
 }
 
+export function isProtectedHostMoveBalancePayment(payment: PaymentRow): boolean {
+    const meta = parseMeta(payment.metadata);
+    return meta.source === 'native_entry_balance' && meta.host_move_balance === true;
+}
+
+function coversVerifiedEntryBalance(payment: PaymentRow, registration: RegistrationRow): boolean {
+    const meta = parseMeta(payment.metadata);
+    if (meta.source !== 'native_entry_balance' || meta.verified_balance !== true || meta.registration_id !== registration.id) return false;
+    if (!isProtectedHostMoveBalancePayment(payment)) return true;
+    const archived = !registration.division_id && registration.status === 'withdrawn'
+        && registration.division === `__archived__/${registration.id}`;
+    return payment.payment_type === 'event_entry_fee' && payment.payment_method === 'paystack'
+        && meta.host_move_balance_review_required !== true && Boolean(meta.division_id)
+        && registration.event_id != null && String(meta.event_id) === String(registration.event_id)
+        && String(payment.event_id) === String(registration.event_id)
+        && (meta.division_id === registration.division_id || archived);
+}
+
 /**
  * Paystack only knows about the original checkout reference. License splits
  * create ledger-only rows (`LIC-<parent>` with metadata.parent_reference) that
  * must never be sent to Paystack's refund/verify APIs.
  */
 export function resolvePaystackGatewayReference(payment: PaymentRow): string {
+    if (isProtectedHostMoveBalancePayment(payment)) return String(payment.reference || '');
     const meta = parseMeta(payment.metadata);
     const parent = String(meta.parent_reference || '').trim();
     if (parent) return parent;
@@ -160,6 +227,7 @@ export function resolvePaystackGatewayReference(payment: PaymentRow): string {
 
 /** True when this payments row is a bookkeeping split, not a gateway charge. */
 export function isLedgerSplitPayment(payment: PaymentRow): boolean {
+    if (isProtectedHostMoveBalancePayment(payment)) return false;
     const meta = parseMeta(payment.metadata);
     if (String(meta.parent_reference || '').trim()) return true;
     return String(payment.reference || '').startsWith('LIC-');
@@ -259,8 +327,8 @@ export function resolveRefundableItems(
         .sort(byRoomThenRecent);
 
     for (const p of entryPayments) {
-        const cover = refundEntryCover(p, registration)?.cover;
-        const entryFee = roundRands(Number(divisionFeesOf(p)[cover?.division || registration.division] || 0));
+        const entry = refundEntryCover(p, registration);
+        const entryFee = roundRands(entry?.reviewedFee ?? Number(divisionFeesOf(p)[entry?.cover.division || registration.division] || 0));
         const remaining = remainingOf(p);
         if (entryFee <= 0 || remaining <= 0) continue;
         const amount = Math.min(entryFee, remaining);
@@ -280,8 +348,7 @@ export function resolveRefundableItems(
     // Verified balance adjustments are additional entry payments, not duplicate
     // original checkouts. Refund each once to its own original payment reference.
     for (const payment of successPayments) {
-        const meta = parseMeta(payment.metadata);
-        if (meta.source !== 'native_entry_balance' || meta.verified_balance !== true || meta.registration_id !== registration.id) continue;
+        if (!coversVerifiedEntryBalance(payment, registration)) continue;
         const amount = remainingOf(payment);
         if (amount <= 0) continue;
         items.push({ payment_id: payment.id, reference: resolvePaystackGatewayReference(payment), refund_amount_rands: amount, cover_type: 'entry', already_refunded_rands: drawnByPayment.get(payment.id) || 0, is_test: paymentTestMode(payment) });

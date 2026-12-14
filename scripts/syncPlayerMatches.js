@@ -1,12 +1,9 @@
-import { createClient } from '@supabase/supabase-js';
 import { createHistoryRepair, isRealHistory, preserveHistoryScores } from './lib/matchCacheRepair.js';
 import { loadUniqueRankedinPlayers, normalizeRankedinPlayerId } from './lib/rankedin-player-links.mjs';
-import * as dotenv from 'dotenv';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import { prepareLegacyRankedinFeed } from './lib/legacy-rankedin-feed.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
+await prepareLegacyRankedinFeed();
+const { createClient } = await import('@supabase/supabase-js');
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL;
 const supabaseKey = process.env.VITE_SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;

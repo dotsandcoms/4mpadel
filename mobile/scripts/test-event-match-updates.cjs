@@ -6,13 +6,39 @@ const choice=(id,source='rankedin')=>({id,classId:id,name:`Division ${id}`,stage
 const catalog=choices=>({eventId:event.id,choices,warning:null});
 const match=(id,patch={})=>({id,round:1,order:1,one:{players:[{name:'A'}],placeholder:null},two:{players:[{name:'B'}],placeholder:null},start:null,court:null,status:'Final score',completed:true,scores:[[6,4],[6,3]],summary:false,winner:1,...patch});
 const sections=matches=>[{id:'draw',name:'Main draw',rounds:[{id:'final',name:'Final',matches}]}];
-function setup({choices={},draw=async()=>({sections:[],stale:false}),rejectSources=[]}={}){const calls=[];const model=load('src/lib/event-match-updates.ts',{'./event-draws':{rankedinEventId:e=>e.rankedin_id||null},'./tournament-draw-data':{fetchTournamentDrawChoices:async(e,source)=>{calls.push(['choices',e.id,source]);if(rejectSources.includes(source))throw Error('offline');return choices[source]||[];},fetchTournamentDraw:async(e,source,c,people)=>{calls.push(['draw',e.id,source,c.id]);return draw(e,source,c,people);}}});return {model,calls};}
+function setup({ choices = {}, draw = async () => ({ sections: [], stale: false }), rejectSources = [], rankedInPublicEventsEnabled = true } = {}) {
+ const calls = [];
+ const model = load('src/lib/event-match-updates.ts', {
+  './event-draws': { rankedinEventId: e => e.rankedin_id || null },
+  './public-event-source': { rankedInPublicEventsEnabled },
+  './tournament-draw-data': {
+   fetchArchivedDrawChoices: async e => { calls.push(['archive', e.id]); return choices.archived ?? null; },
+   fetchTournamentDrawChoices: async (e, source) => {
+    calls.push(['choices', e.id, source]);
+    if (rejectSources.includes(source)) throw Error('offline');
+    return choices[source] || [];
+   },
+   fetchTournamentDraw: async (e, source, c, people) => { calls.push(['draw', e.id, source, c.id]); return draw(e, source, c, people); },
+  },
+ });
+ return { model, calls };
+}
 test('a hybrid event discovers only published choices for this event and includes both sources in the first batch',async()=>{
  const s=setup({choices:{native:[choice('n1','native'),choice('n2','native')],rankedin:[choice('r1'),choice('r2')]}});
  const c=await s.model.fetchMatchUpdateCatalog(event);assert.equal(c.eventId,521);assert.deepEqual(Array.from(c.choices,x=>x.key),['native:n1','rankedin:r1','native:n2','rankedin:r2']);
  assert.deepEqual(s.calls,[['choices',521,'native'],['choices',521,'rankedin']]);
 });
 test('an event without a RankedIn identity never makes a RankedIn request',async()=>{const s=setup();await s.model.fetchMatchUpdateCatalog({...event,rankedin_id:null});assert.equal(s.calls.length,1);assert.equal(s.calls[0][2],'native');});
+test('saved-only activity prefers native draws and otherwise reads only the verified archive', async () => {
+ const archived = { ...choice('r1'), archived: true };
+ const native = setup({ rankedInPublicEventsEnabled: false, choices: { native: [choice('n1', 'native')], archived: [archived] } });
+ assert.deepEqual(Array.from((await native.model.fetchMatchUpdateCatalog(event)).choices, item => item.key), ['native:n1']);
+ assert.deepEqual(native.calls, [['choices', event.id, 'native']]);
+ const legacy = setup({ rankedInPublicEventsEnabled: false, choices: { archived: [archived] }, rejectSources: ['rankedin'] });
+ const choices = (await legacy.model.fetchMatchUpdateCatalog(event)).choices;
+ assert.equal(choices[0].archived, true);
+ assert.deepEqual(legacy.calls, [['choices', event.id, 'native'], ['archive', event.id]]);
+});
 test('hidden, code-protected, unapproved and unknown visibility events are rejected before any reader runs',async()=>{
  const s=setup();for(const patch of [{id:-1},{is_visible:false},{is_visible:undefined},{registration_access:'code'},{registration_access:'private'},{sanction_status:'pending'}])await assert.rejects(s.model.fetchMatchUpdateCatalog({...event,...patch}),/unavailable/);assert.equal(s.calls.length,0);
 });

@@ -6,6 +6,7 @@ import { ActivityIndicator, Linking, Modal, Pressable, Text, View } from 'react-
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { supabase } from '@/lib/supabase';
+import { publicEventAsset } from '@/lib/public-event-source';
 import type { EventDetail } from '@/lib/events';
 import { Notice } from './event-ui';
 import { EventIcon } from './website-ui';
@@ -23,9 +24,10 @@ export function EventMedia({ event, onAction }: { event: EventDetail; onAction: 
   const [coverFailed, setCoverFailed] = useState(false);
   useEffect(() => setCoverFailed(false), [event.id, albumState?.album?.cover_image_url]);
   const images = useMemo(() => Array.isArray(event.media_gallery_urls)
-    ? [...new Set(event.media_gallery_urls.filter(url => typeof url === 'string' && url.trim()).map(url => url.trim()))]
+    ? [...new Set(event.media_gallery_urls.filter(url => typeof url === 'string' && publicEventAsset(url.trim())).map(url => url.trim()))]
     : [], [event.media_gallery_urls]);
   const media = albumState?.eventId === event.id ? albumState : null;
+  const albumCover = publicEventAsset(media?.album?.cover_image_url);
   const selectedImage = selectedIndex === null ? null : images[selectedIndex];
 
   useEffect(() => {
@@ -49,7 +51,7 @@ export function EventMedia({ event, onAction }: { event: EventDetail; onAction: 
     {!media ? <ActivityIndicator accessibilityLabel="Loading event photos" color={loadingBlue} style={{ padding: 24 }} /> : media.error ?
       <Notice title="Event photos could not load" onRetry={() => { setAlbumState(null); setRefresh(value => value + 1); }}>Please try again to view the event photos.</Notice> :
       media.album ? <View style={{ backgroundColor: b.elevated, borderRadius: 16, borderWidth: 1, borderColor: b.edge, overflow: 'hidden' }}>
-        {media.album.cover_image_url && !coverFailed ? <Image source={media.album.cover_image_url} accessibilityLabel={`${media.album.title} album cover`} contentFit="cover" contentPosition="top" onError={() => setCoverFailed(true)} style={{ width: '100%', aspectRatio: 1.8, backgroundColor: b.surface }} />
+        {albumCover && !coverFailed ? <Image source={albumCover} accessibilityLabel={`${media.album.title} album cover`} contentFit="cover" contentPosition="top" onError={() => setCoverFailed(true)} style={{ width: '100%', aspectRatio: 1.8, backgroundColor: b.surface }} />
           : <View style={{ height: 88, backgroundColor: b.surface, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="images-outline" size={28} color={b.muted} accessible={false} /></View>}
         <View style={{ padding: 16, gap: 12 }}>
           <View style={{ gap: 4 }}>

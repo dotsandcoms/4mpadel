@@ -1,6 +1,7 @@
 import {
     findPaymentForRegistration, getRegistrationEntryFeePaid, isLicensePaymentRow,
     isCompedEntryPayment, isEntryFeeRefund, normalizePaymentMetadata, paymentMatchesRegistration, paymentStrictlyCoversRegistration,
+    guardedEntryReceiptMatches, isHostMoveBalancePayment, verifiedHostMoveBalanceAmount,
 } from './paymentRegistrationMatch.js';
 import { fetchAllRows } from './fetchAllRows.js';
 
@@ -17,13 +18,13 @@ export function findFinancePayment(payments, reg, refunds = [], registrations = 
     if (reg.status === 'withdrawn') {
         const refund = refunds.find((r) => r.event_registration_id === reg.id && r.status !== 'failed'
             && normalizePaymentMetadata(r.metadata).cover_type !== 'license');
-        const original = refund && payments.find((p) => p.id === refund.payment_id && p.status === 'success' && !isLicensePaymentRow(p));
+        const original = refund && payments.find((p) => p.id === refund.payment_id && p.status === 'success' && !isLicensePaymentRow(p) && !isHostMoveBalancePayment(p));
         if (original) return original;
     }
     const candidates = (payments || []).filter((p) => {
         const meta = normalizePaymentMetadata(p.metadata);
-        return p.status === 'success' && !isLicensePaymentRow(p)
-            && (!meta.registration_id || meta.registration_id === reg.id)
+        return p.status === 'success' && !isLicensePaymentRow(p) && !isHostMoveBalancePayment(p)
+            && (!meta.registration_id || meta.registration_id === reg.id || guardedEntryReceiptMatches(p, reg))
             && !(Number(meta.unallocated_credit_amount) > 0 && Number(meta.unallocated_credit_amount) >= Number(p.amount))
             // Email + division also match a later re-entry. A fully refunded
             // receipt stays with its original entry, even if the re-entry is pending.
@@ -64,6 +65,12 @@ export function buildFinanceAllocations(registrations, payments, refunds = []) {
         const list = byPayment.get(payment.id) || [];
         list.push({ registration: reg, payment, amount });
         byPayment.set(payment.id, list);
+    }
+    for (const payment of payments.filter(isHostMoveBalancePayment)) {
+        const meta = normalizePaymentMetadata(payment.metadata);
+        const registration = registrations.find(row => row.id === meta.registration_id);
+        const amount = verifiedHostMoveBalanceAmount(payment, registration);
+        if (amount > 0) byPayment.set(payment.id, [{ registration, payment, amount }]);
     }
     const allocations = [];
     for (const payment of payments) {

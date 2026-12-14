@@ -212,6 +212,19 @@ test('featured local ranks use national category and stable identity, not profil
  assert.ok(hub.rankedLocalPlayers(duplicate,[{name:'Same name',rank:1,points:1}],[]).every(p=>p.rank===null));
 });
 
+test('published 4M rows match the exact local player without a RankedIn profile', () => {
+ const directory = [
+  { id: '9007199254740993', name: 'Saved name', category: 'Men' },
+  { id: '9007199254740992', name: 'Listed name', category: 'Men' },
+ ];
+ const [exact, sameName] = hub.rankedLocalPlayers(directory, [
+  { localPlayerId: '9007199254740993', edition: '2026-12-07', name: 'Listed name', rank: 4, points: 900, change: 0 },
+ ], []);
+ assert.equal(exact.rank, 4);
+ assert.equal(exact.points, 900);
+ assert.equal(sameName.rank, null);
+});
+
 test('a player listed in both national tables keeps the rank from their profile category',()=>{
  const directory=[
   {id:'403',name:'Debbie van Aswegen',rankedin_id:'R000337233',category:'Ladies Open (Pro/Elite)'},

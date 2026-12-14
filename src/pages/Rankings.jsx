@@ -1,9 +1,14 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { Link, useNavigate } from 'react-router-dom';
 import { Trophy, Target, TrendingUp, Star, ChevronDown, CheckCircle2, Users, Search, ChevronLeft, ChevronRight, X, MapPin, Download, Share2, Instagram, User } from 'lucide-react';
 import { useRankedin } from '../hooks/useRankedin';
+import { unpublishedRankingMessage } from '../utils/publicRankingSource.js';
 import { supabase } from '../supabaseClient';
 import RankingDetailsModal from '../components/RankingDetailsModal';
+import NativeRankingResultsDialog from '../components/NativeRankingResultsDialog';
+import { createRankingProfileIndex, formatSapaRankingEdition, indexRankingProfile, rankingEditionProfile, rankingEditionProfilePath } from '../utils/sapaRankingEditionDisplay.js';
+import { nativeCircuitRankingCategory, SAPA_MAIN_RANKING_LIMIT, SAPA_MAIN_RANKINGS, sapaMainRankingCategory } from '../../mobile/src/lib/sapa-main-ranking-edition.ts';
 import sapaLogo from '../assets/sapa-logo.svg';
 import brollLogo from '../assets/BrollLogo.png';
 import rankingsHero from '../assets/rankings-hero.png';
@@ -36,6 +41,7 @@ const ORG_LOGOS = {
   15809: sapaLogo,
   16317: brollLogo
 };
+const EMPTY_RANKINGS = {};
 
 const getInitials = (name) => {
   if (!name) return '';
@@ -82,7 +88,7 @@ const RankingExplanation = () => (
   </div>
 );
 
-const RankingSlider = ({ title, playersData, onPlayerClick }) => {
+const RankingSlider = ({ title, playersData, onPlayerClick, snapshot }) => {
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
@@ -104,7 +110,7 @@ const RankingSlider = ({ title, playersData, onPlayerClick }) => {
   const handleCardClick = (player) => {
     // Pass the full rankings-list player (with nested playerRecord), not the DB
     // record alone — RankingDetailsModal expects selectedPlayer.playerRecord.
-    if (player.hasLocalProfile && player.playerRecord) {
+    if (player.profilePath || player.playerRecord) {
       onPlayerClick(player);
     }
   };
@@ -114,7 +120,9 @@ const RankingSlider = ({ title, playersData, onPlayerClick }) => {
     <div className="mb-16 last:mb-0">
       <div className="flex items-center gap-3 mb-6 px-6 md:px-12">
         <Trophy className="w-5 h-5 text-padel-green" />
-        <h3 className="text-xl md:text-2xl font-bold text-white uppercase tracking-wider">{title}</h3>
+        <div><h3 className="text-xl md:text-2xl font-bold text-white uppercase tracking-wider">{title}</h3>
+          {snapshot?.edition && <time className="text-sm text-gray-400" dateTime={snapshot.edition}>{formatSapaRankingEdition(snapshot)}</time>}
+        </div>
       </div>
       <div className="relative">
         {/* Left Arrow */}
@@ -148,9 +156,10 @@ const RankingSlider = ({ title, playersData, onPlayerClick }) => {
               whileInView={{ opacity: 1, x: 0 }}
               viewport={{ once: true }}
               transition={{ delay: Math.min(index * 0.05, 0.4) }}
-              className={`w-[170px] md:w-[200px] relative group rounded-2xl overflow-hidden snap-center shadow-xl border border-white/5 bg-black/40 flex-shrink-0 ${player.hasLocalProfile ? 'cursor-pointer hover:border-padel-green/50' : ''}`}
-              onClick={() => handleCardClick(player)}
+              className={`w-[170px] md:w-[200px] relative group rounded-2xl overflow-hidden snap-center shadow-xl border border-white/5 bg-black/40 flex-shrink-0 ${player.profilePath || player.hasLocalProfile ? 'cursor-pointer hover:border-padel-green/50' : ''}`}
+              onClick={player.profilePath ? undefined : () => handleCardClick(player)}
             >
+              {player.profilePath && <Link to={player.profilePath} className="absolute inset-0 z-20" aria-label={`View ${player.name}'s profile`} />}
               <div className="slider-card-media h-[200px] md:h-[230px] w-full relative bg-gradient-to-br from-[#1a1a1a] to-[#0a0a0a] flex items-center justify-center">
                 {player.image && !player._imgError ? (
                   <img
@@ -331,11 +340,22 @@ const FullRankingsTable = ({
   imageErrors,
   setImageErrors,
   setSelectedPlayer,
+  setNativeResults,
   getInitials,
   setSelectedOrgId,
-  categories
+  categories,
+  rankingSnapshot,
+  rankingsLoading,
 }) => {
   const [podiumIndex, setPodiumIndex] = useState(0);
+  const emptyMessage = rankingsLoading ? 'Loading rankings…'
+    : rankingSnapshot?.source === 'saved' && !rankingSnapshot.edition ? 'No verified SAPA ranking edition is available.'
+      : rankingSnapshot?.source === 'unpublished' ? unpublishedRankingMessage
+        : rankingSnapshot?.source === 'error' ? 'Rankings unavailable right now.'
+        : searchTerm ? `No players found matching "${searchTerm}"` : 'No ranked players found.';
+  const resultsButton = player => player.nativeResults && <button type="button"
+    aria-label={`View ranking results for ${player.name}`} onClick={() => setNativeResults(player.nativeResults)}
+    className="min-h-11 rounded-lg px-2 text-xs font-semibold text-padel-green hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-padel-green">View results</button>;
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 xl:px-8 relative z-10 pb-4 md:pb-24">
@@ -372,6 +392,9 @@ const FullRankingsTable = ({
             );
           })}
         </motion.div>
+        {rankingSnapshot?.edition && <time className="mt-3 text-sm text-gray-400" dateTime={rankingSnapshot.edition}>
+          {formatSapaRankingEdition(rankingSnapshot)}
+        </time>}
       </div>
 
       {/* Table / List Area */}
@@ -403,17 +426,16 @@ const FullRankingsTable = ({
             <tbody>
               {paginatedData.length > 0 ? (
                 paginatedData.map((player, index) => {
-                  const displayRank = (currentPage - 1) * itemsPerPage + index + 1;
+                  const displayRank = player.verifiedEdition ? player.rawRank : (currentPage - 1) * itemsPerPage + index + 1;
+                  const PlayerLink = player.profilePath ? Link : 'div';
                   return (
                   <tr key={player.id} className="border-b border-white/5 hover:bg-white/[0.03] transition-colors group">
                     <td className="py-4 px-6 text-xl font-black text-gray-500 group-hover:text-padel-green transition-colors">
                       #{displayRank}
                     </td>
                     <td className="py-4 px-6">
-                      <div
-                        onClick={() => {
-                          setSelectedPlayer(player);
-                        }}
+                      <PlayerLink
+                        {...(player.profilePath ? { to: player.profilePath } : { onClick: () => setSelectedPlayer(player) })}
                         className="flex items-center gap-3.5 group/link cursor-pointer"
                       >
                         <div className="w-10 h-10 rounded-full overflow-hidden bg-white/10 border border-white/5 flex-shrink-0 flex items-center justify-center">
@@ -434,18 +456,20 @@ const FullRankingsTable = ({
                           </span>
                           {/* 4M tag removed as requested */}
                         </div>
-                      </div>
+                      </PlayerLink>
                     </td>
                     <td className="py-4 px-6 text-right">
                       <span className="inline-block bg-white/10 border border-white/5 px-4 py-2 rounded-xl text-base font-black text-padel-green group-hover:bg-padel-green/10 group-hover:border-padel-green/30 transition-all duration-300">
                         {player.points.toLocaleString()}
                       </span>
+                      {player.nativeResults && <div>{resultsButton(player)}</div>}
                     </td>
                     <td className="py-4 px-6 text-center">
                       <span className={`inline-flex items-center gap-1 text-sm font-black ${player.change > 0 ? 'text-padel-green' : player.change < 0 ? 'text-red-500' : 'text-gray-500'}`}>
                         {player.change > 0 && <span>▲ {player.change}</span>}
                         {player.change < 0 && <span>▼ {Math.abs(player.change)}</span>}
                         {player.change === 0 && <span>-</span>}
+                        {player.change == null && <span aria-label="Movement unavailable">—</span>}
                       </span>
                     </td>
                   </tr>
@@ -454,7 +478,7 @@ const FullRankingsTable = ({
               ) : (
                 <tr>
                   <td colSpan="3" className="py-16 text-center text-gray-500 font-medium">
-                    No players found matching "{searchTerm}"
+                    {emptyMessage}
                   </td>
                 </tr>
               )}
@@ -476,12 +500,13 @@ const FullRankingsTable = ({
           <div className="flex flex-col">
             {paginatedData.length > 0 ? (
               paginatedData.map((player, index) => {
-                const displayRank = (currentPage - 1) * itemsPerPage + index + 1;
+                const displayRank = player.verifiedEdition ? player.rawRank : (currentPage - 1) * itemsPerPage + index + 1;
+                const PlayerLink = player.profilePath ? Link : 'div';
                 return (
-                <div
-                  key={player.id}
-                  onClick={() => setSelectedPlayer(player)}
-                  className="grid grid-cols-[10%_45%_25%_20%] gap-2 px-4 py-3 items-center border-b border-white/5 hover:bg-white/[0.03] transition-colors cursor-pointer"
+                <div key={player.id} className="border-b border-white/5">
+                <PlayerLink
+                  {...(player.profilePath ? { to: player.profilePath } : { onClick: () => setSelectedPlayer(player) })}
+                  className="grid grid-cols-[10%_45%_25%_20%] gap-2 px-4 py-3 items-center hover:bg-white/[0.03] transition-colors cursor-pointer"
                 >
                   <div className="text-sm font-black text-gray-300 text-center">{displayRank}</div>
                   <div className="flex items-center gap-2 min-w-0">
@@ -501,14 +526,17 @@ const FullRankingsTable = ({
                       {player.change > 0 && `▲ ${player.change}`}
                       {player.change < 0 && `▼ ${Math.abs(player.change)}`}
                       {player.change === 0 && `-`}
+                      {player.change == null && <span aria-label="Movement unavailable">—</span>}
                     </span>
                   </div>
+                </PlayerLink>
+                {player.nativeResults && <div className="flex justify-end px-4">{resultsButton(player)}</div>}
                 </div>
               );
             })
             ) : (
               <div className="py-12 text-center text-gray-500 font-medium text-xs">
-                No players found matching "{searchTerm}"
+                {emptyMessage}
               </div>
             )}
           </div>
@@ -703,13 +731,15 @@ const PodiumCoverflow = ({ data, onPlayerClick, imageErrors, setImageErrors, get
 
 
 const Rankings = () => {
-  const { getOrganisationRankings } = useRankedin();
-  const [rankingsDataRaw, setRankingsDataRaw] = useState({});
-  const [rankingsLoading, setRankingsLoading] = useState(true);
+  const { getOrganisationRankingSnapshot } = useRankedin();
+  const navigate = useNavigate();
+  const [rankingsBatch, setRankingsBatch] = useState(null);
   const [imageErrors, setImageErrors] = useState({});
-  const [localProfileMap, setLocalProfileMap] = useState({});
+  const [localProfileMap, setLocalProfileMap] = useState(createRankingProfileIndex);
 
-  const [selectedOrgId, setSelectedOrgId] = useState(15809); // 15809 = SAPA, 16317 = Broll Pro Tour, 11706 = SA Grand Tour
+  const [selectedOrgId, setSelectedOrgId] = useState(15809);
+  const rankingsLoading = rankingsBatch?.orgId !== selectedOrgId;
+  const rankings = rankingsLoading ? EMPTY_RANKINGS : rankingsBatch.categories;
 
   useEffect(() => {
     let cancelled = false;
@@ -736,6 +766,11 @@ const Rankings = () => {
   const itemsPerPage = 20;
 
   const [selectedPlayer, setSelectedPlayer] = useState(null);
+  const [nativeResults, setNativeResults] = useState(null);
+  const openRankingPlayer = player => {
+    if (player.profilePath) navigate(player.profilePath);
+    else setSelectedPlayer(player);
+  };
   const [userEmail, setUserEmail] = useState(null);
 
   const filterRef = useRef(null);
@@ -751,45 +786,41 @@ const Rankings = () => {
   }, []);
 
   useEffect(() => {
-    let disposed = false;
+    const controller = new AbortController();
     let inFlight = false;
-    const fetchRankings = async (initial = false) => {
-      if (disposed || inFlight) return;
+    const fetchRankings = async () => {
+      if (controller.signal.aborted || inFlight) return;
       inFlight = true;
-      if (initial) setRankingsLoading(true);
       try {
         const categories = ORG_CATEGORIES[selectedOrgId] || ORG_CATEGORIES[15809];
-
-        const promises = categories.map(cat => getOrganisationRankings(cat.rankingType, cat.ageGroup, 1000, selectedOrgId));
-        promises.push(supabase.auth.getSession());
-
-        const results = await Promise.all(promises);
+        const results = await Promise.allSettled([
+          ...categories.map(({ rankingType, ageGroup }) => {
+            const authored = sapaMainRankingCategory(selectedOrgId, rankingType, ageGroup)
+              || nativeCircuitRankingCategory(selectedOrgId, rankingType, ageGroup);
+            return getOrganisationRankingSnapshot(rankingType, ageGroup, authored ? SAPA_MAIN_RANKING_LIMIT : 1000,
+              selectedOrgId, { signal: controller.signal });
+          }),
+          supabase.auth.getSession(),
+        ]);
         const sessionResult = results.pop();
-        if (disposed) return;
+        if (controller.signal.aborted) return;
 
-        const newData = {};
-        categories.forEach((cat, index) => {
-          newData[cat.id] = results[index] || [];
-        });
+        setRankingsBatch(previous => ({ orgId: selectedOrgId, categories: Object.fromEntries(categories.map((cat, index) => {
+          const result = results[index];
+          const prior = previous?.orgId === selectedOrgId ? previous.categories[cat.id] : null;
+          return [cat.id, result.status === 'fulfilled' ? result.value : prior || { source: 'error', edition: null, rows: [] }];
+        })) }));
 
-        // A temporary outage must not clear a list already visible on screen.
-        setRankingsDataRaw(previous => Object.fromEntries(
-          categories.map(cat => [cat.id,
-            newData[cat.id].length || initial ? newData[cat.id] : (previous[cat.id] || [])
-          ])
-        ));
-
-        if (sessionResult.data?.session?.user?.email) {
-          setUserEmail(sessionResult.data.session.user.email);
+        if (sessionResult.value?.data?.session?.user?.email) {
+          setUserEmail(sessionResult.value.data.session.user.email);
         }
       } catch (err) {
         console.error('Error fetching rankings:', err);
       } finally {
         inFlight = false;
-        if (!disposed && initial) setRankingsLoading(false);
       }
     };
-    fetchRankings(true);
+    fetchRankings();
     const refreshVisible = () => {
       if (document.visibilityState === 'visible') fetchRankings();
     };
@@ -797,12 +828,12 @@ const Rankings = () => {
     document.addEventListener('visibilitychange', refreshVisible);
     window.addEventListener('focus', refreshVisible);
     return () => {
-      disposed = true;
+      controller.abort();
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', refreshVisible);
       window.removeEventListener('focus', refreshVisible);
     };
-  }, [getOrganisationRankings, selectedOrgId]);
+  }, [getOrganisationRankingSnapshot, selectedOrgId]);
 
   // Update active internal tab when org changes
   useEffect(() => {
@@ -823,7 +854,7 @@ const Rankings = () => {
       while (hasMore) {
         const { data, error } = await supabase
           .from('players_public')
-          .select('*')
+          .select('*,player_id_text:id::text')
           .range(page * pageSize, (page + 1) * pageSize - 1);
         
         if (error) {
@@ -844,7 +875,7 @@ const Rankings = () => {
       }
 
       if (allData.length > 0) {
-        const map = {};
+        const map = createRankingProfileIndex();
         allData.forEach(p => {
           if (p.name) {
             // Process sponsors
@@ -858,10 +889,10 @@ const Rankings = () => {
               }
             }
 
-            map[p.name.trim().toLowerCase()] = {
+            indexRankingProfile(map, {
               ...p,
               sponsors: sponsorsList
-            };
+            });
           }
         });
         setLocalProfileMap(map);
@@ -871,25 +902,35 @@ const Rankings = () => {
   }, [rankingsLoading]);
 
   // Format rankings using useMemo to ensure latest localProfileMap is used
-  const formatRankings = (data, profileMap, ageGroup) => {
-    if (!data) return [];
-    return data.map(item => {
-      const playerRecord = profileMap[item.Name?.trim().toLowerCase()];
+  const formatRankings = (snapshot, profileMap, { ageGroup, rankingType, label }) => {
+    if (!snapshot) return [];
+    return snapshot.rows.map(item => {
+      const verified = snapshot.source === 'saved' || snapshot.source === 'native';
+      const profilePath = rankingEditionProfilePath(item, snapshot.source);
+      const playerRecord = rankingEditionProfile(profileMap, item, snapshot.source);
       const localImage = playerRecord?.image_url;
 
       return {
-        id: item.Participant?.Id || item.RankedinId,
+        id: profilePath ? `4m-${item.FourMPlayerId}` : item.Participant?.Id || item.RankedinId,
+        profilePath,
+        nativeResults: snapshot.source === 'native' && Object.hasOwn(SAPA_MAIN_RANKINGS, snapshot.category) && snapshot.revision ? {
+          scope: { category: snapshot.category, revision: snapshot.revision, playerId: item.FourMPlayerId },
+          edition: snapshot.edition, name: item.Name, categoryLabel: `${ORG_LABELS[selectedOrgId]} · ${label}`,
+        } : null,
         rankingParticipantId: item.Participant?.Id || item.ParticipantPoints?.RankingParticipantId || null,
+        rankedinId: item.RankedinId,
+        rankingType,
         ageGroup: ageGroup || null,
         name: item.Name,
+        verifiedEdition: verified,
         rawRank: item.Standing,
         rank: `Rank #${item.Standing}`,
-        change: item.StandingDiff || 0,
+        change: verified ? item.StandingDiff ?? null : item.StandingDiff || 0,
         image: localImage || null,
         hasLocalProfile: !!playerRecord,
         playerRecord: playerRecord || null,
         points: item.ParticipantPoints?.Points || 0,
-        rankedinProfile: `https://www.rankedin.com${item.ParticipantUrl}`,
+        rankedinProfile: item.ParticipantUrl ? `https://www.rankedin.com${item.ParticipantUrl}` : null,
       };
     });
   };
@@ -898,15 +939,15 @@ const Rankings = () => {
     const categories = ORG_CATEGORIES[selectedOrgId] || ORG_CATEGORIES[15809];
     const formatted = {};
     categories.forEach(cat => {
-      formatted[cat.id] = formatRankings(rankingsDataRaw[cat.id], localProfileMap, cat.ageGroup);
+      formatted[cat.id] = formatRankings(rankings[cat.id], localProfileMap, cat);
     });
     return formatted;
-  }, [rankingsDataRaw, localProfileMap, selectedOrgId]);
+  }, [rankings, localProfileMap, selectedOrgId]);
 
   // Reset page when searching or switching tabs
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, activeTab]);
+  }, [searchTerm, activeTab, selectedOrgId]);
 
   const rankingData = [
     {
@@ -998,12 +1039,13 @@ const Rankings = () => {
   }, [formattedRankings, activeTab, searchTerm]);
 
   const totalPages = Math.max(1, Math.ceil(filteredData.length / itemsPerPage));
+  const visiblePage = Math.min(currentPage, totalPages);
   const paginatedData = useMemo(() => {
     return filteredData.slice(
-      (currentPage - 1) * itemsPerPage,
-      currentPage * itemsPerPage
+      (visiblePage - 1) * itemsPerPage,
+      visiblePage * itemsPerPage
     );
-  }, [filteredData, currentPage]);
+  }, [filteredData, visiblePage]);
 
   return (
     <div className="relative bg-[#0a0a0a] min-h-screen text-white font-sans selection:bg-padel-green selection:text-black pt-[53px] md:pt-0">
@@ -1099,13 +1141,14 @@ const Rankings = () => {
                 )}
               </div>
               <select
+                aria-label="Ranking organisation"
                 value={selectedOrgId}
                 onChange={(e) => setSelectedOrgId(Number(e.target.value))}
                 className="w-[150px] sm:w-auto md:w-full h-11 md:h-12 bg-white/5 border border-white/10 hover:bg-white/10 rounded-lg md:rounded-2xl py-0 pl-8 md:pl-12 pr-6 md:pr-10 text-xs md:text-base text-white appearance-none cursor-pointer focus:outline-none focus:border-padel-green focus:ring-1 focus:ring-padel-green transition-all font-semibold"
               >
                 <option value={15809} className="bg-[#141414]">Official SAPA Rankings</option>
                 <option value={16317} className="bg-[#141414]">Official Broll Pro Tour Rankings</option>
-                <option value={11706} className="bg-[#141414]">Official SA Grand Tour Rankings</option>
+                <option value={16482} className="bg-[#141414]">Official SA Grand Tour Rankings</option>
               </select>
               <div className="absolute inset-y-0 right-1.5 md:right-4 flex items-center pointer-events-none">
                 <ChevronDown className="w-3.5 h-3.5 md:w-4 md:h-4 text-gray-400" />
@@ -1194,7 +1237,7 @@ const Rankings = () => {
                       </span>{" "}
                       Top Players
                     </h2>
-                    <p className="text-gray-400 text-sm">Live rankings of the current top performers across {selectedOrgId === 15809 ? "South Africa" : (ORG_LABELS[selectedOrgId] || "South Africa")}.</p>
+                    <p className="text-gray-400 text-sm">Top-ranked players across {selectedOrgId === 15809 ? "South Africa" : (ORG_LABELS[selectedOrgId] || "South Africa")}.</p>
                   </div>
                 </div>
                 <div className="hidden md:block">
@@ -1203,8 +1246,9 @@ const Rankings = () => {
                       <RankingSlider
                         key={cat.id}
                         title={`${cat.label} Top 10`}
+                        snapshot={rankings[cat.id]}
                         playersData={formattedRankings[cat.id]?.slice(0, 10) || []}
-                        onPlayerClick={setSelectedPlayer}
+                        onPlayerClick={openRankingPlayer}
                       />
                     ) : null
                   ))}
@@ -1219,17 +1263,19 @@ const Rankings = () => {
                     setSearchTerm={setSearchTerm}
                     paginatedData={paginatedData}
                     totalPages={totalPages}
-                    currentPage={currentPage}
+                    currentPage={visiblePage}
                     setCurrentPage={setCurrentPage}
                     itemsPerPage={itemsPerPage}
                     filteredData={filteredData}
                     imageErrors={imageErrors}
                     setImageErrors={setImageErrors}
-                    setSelectedPlayer={setSelectedPlayer}
+                    setSelectedPlayer={openRankingPlayer}
                     getInitials={getInitials}
                     selectedOrgId={selectedOrgId}
                     setSelectedOrgId={setSelectedOrgId}
                     categories={ORG_CATEGORIES[selectedOrgId] || ORG_CATEGORIES[15809]}
+                    rankingSnapshot={rankings[activeTab]}
+                    rankingsLoading={rankingsLoading}
                   />
                 </div>
               </div>
@@ -1253,23 +1299,27 @@ const Rankings = () => {
               setSearchTerm={setSearchTerm}
               paginatedData={paginatedData}
               totalPages={totalPages}
-              currentPage={currentPage}
+              currentPage={visiblePage}
               setCurrentPage={setCurrentPage}
               itemsPerPage={itemsPerPage}
               filteredData={filteredData}
               imageErrors={imageErrors}
               setImageErrors={setImageErrors}
-              setSelectedPlayer={setSelectedPlayer}
+              setSelectedPlayer={openRankingPlayer}
+              setNativeResults={setNativeResults}
               getInitials={getInitials}
               selectedOrgId={selectedOrgId}
               setSelectedOrgId={setSelectedOrgId}
               categories={ORG_CATEGORIES[selectedOrgId] || ORG_CATEGORIES[15809]}
+              rankingSnapshot={rankings[activeTab]}
+              rankingsLoading={rankingsLoading}
             />
           </motion.div>
         )}
       </AnimatePresence>
 
       {/* Player Modal */}
+      {nativeResults && <NativeRankingResultsDialog {...nativeResults} onClose={() => setNativeResults(null)} />}
       <AnimatePresence>
         {selectedPlayer && (
           <RankingDetailsModal

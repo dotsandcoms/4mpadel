@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { fetchArchivePage, pilotTargets, previewArchive, syncArchive } from '../scripts/lib/rankedin-history-worker.mjs';
 import { createRankedinSource, job, SourceIssue } from '../scripts/lib/rankedin-history-source.mjs';
 
@@ -7,8 +8,10 @@ const player = 'R000000123';
 const event = { event_key: 'tournament:825', event_id: '825' };
 
 test('SAPA catalogue and player history continue using the provider totals', async () => {
-    const source = { get: async (_, query) => {
-        const row = { Id: query.skip + 825, Name: 'Open', Link: '/en/tournament/' + (query.skip + 825) + '/open' };
+    const source = { get: async (route, query) => {
+        if (route === 'player/playerprofileinfoasync') return { Id: 123, Header: { RankedinId: player } };
+        const row = { Id: query.skip + 825, Type: 4, Name: 'Open', StartDate: '2025-01-01',
+            Link: '/en/tournament/' + (query.skip + 825) + '/open' };
         return { Payload: [row], TotalCount: 2 };
     } };
     const task = job('participation', player, { player_id: player, internal_id: '123' });
@@ -110,6 +113,118 @@ test('dry runs access only the status method and never enqueue or save', async (
     assert.equal(result.archive.pending_initial, 0);
     assert.throws(() => pilotTargets('bad-id'));
     assert.equal(pilotTargets(player + ',' + player).length, 1);
+});
+
+test('reviewed Past Events preview checks the exact archive scope without visiting the provider', async () => {
+    const selection = { reviewed: 1, pending: 1, running: 0 };
+    const database = { async playerParticipationStatus(ids) { assert.deepEqual(ids, [player]); return selection; } };
+    const options = { playerParticipationOnly: true, source: { get: () => assert.fail('Preview accessed provider') } };
+    const targets = pilotTargets(player);
+    assert.deepEqual(await previewArchive(database, targets, options), {
+        dry_run: true, scope: 'player_participation', selected_players: 1, selection, pages: 0,
+    });
+    await assert.rejects(previewArchive(database, [], options), /one to 25 distinct exact player IDs/);
+    await assert.rejects(previewArchive(database, pilotTargets('tournament:825'), options), /Admin Past Events review/);
+    await assert.rejects(previewArchive({}, targets, options), /reviewed participation status routine/);
+});
+
+test('reviewed Past Events saves only the exact profile and complete participation edition', async () => {
+    const targets = pilotTargets(player);
+    const profile = { ...targets[0], lease_id: 'fixture-profile' };
+    const saved = [];
+    const calls = [];
+    const database = {
+        async playerParticipationStatus(ids) {
+            assert.deepEqual(ids, [player]);
+            return { reviewed: 1, pending: saved.length < 3 ? 1 : 0, running: 0 };
+        },
+        async claimPlayerParticipation(ids) {
+            assert.deepEqual(ids, [player]);
+            if (!saved.length) return profile;
+            if (saved.length < 3) return { ...saved[0].jobs[0], cursor: saved.at(-1).cursor, lease_id: 'fixture-participation' };
+            return null;
+        },
+        async finish(task, page) { saved.push(page); return true; },
+    };
+    const source = { async get(route, query) {
+        calls.push(route);
+        if (route === 'player/playerprofileinfoasync') {
+            assert.equal(query.rankedinId, player);
+            return { Id: 123, Header: { PlayerId: 123, RankedinId: player } };
+        }
+        assert.equal(route, 'player/ParticipatedEventsAsync');
+        assert.equal(query.playerId, '123');
+        return { TotalCount: 2, Payload: [{ Id: 825 + query.skip, Type: 4, Name: 'Past Open', StartDate: '2025-02-01', State: 4 }] };
+    } };
+    const report = await syncArchive(database, { targets, playerParticipationOnly: true, source });
+    assert.deepEqual(calls, ['player/playerprofileinfoasync', 'player/ParticipatedEventsAsync',
+        'player/ParticipatedEventsAsync', 'player/playerprofileinfoasync']);
+    assert.deepEqual(saved.map(page => [page.state, page.records.map(item => item.key), page.jobs.map(item => item.key)]), [
+        ['done', [player], [`participation:${player}:123`]], ['page', [], []],
+        ['done', [`published-player-participation:${player}:123`], []],
+    ]);
+    assert.deepEqual(saved[2].records[0].data.publication.events.map(event => event.providerId), ['825', '826']);
+    assert.equal(report.verified_player_participations, 1);
+    assert.equal(report.selection.pending, 0);
+});
+
+test('reviewed participation capability, target, and retry failures stay inside the explicit scope', async () => {
+    const task = job('participation', `${player}:123`, { player_id: player, internal_id: '123' });
+    const selection = { reviewed: 1, pending: 1, running: 0 };
+    const options = { targets: pilotTargets(player), playerParticipationOnly: true, source: { get: () => assert.fail('Unexpected provider call') } };
+    const database = {
+        playerParticipationStatus: async () => selection,
+        claimPlayerParticipation: async () => job('tournament', '825', { event_id: '825' }),
+    };
+    await assert.rejects(syncArchive(database, options), /outside the reviewed participation scope/);
+    await assert.rejects(syncArchive({ ...database, playerParticipationStatus: async () => ({ ...selection, reviewed: 0 }),
+        claimPlayerParticipation: async () => assert.fail('Unreviewed selection reached claim') }, options), /could not be verified/);
+    const cursor = { skip: 2, fingerprint: 'fixture' };
+    const report = await syncArchive({ ...database,
+        claimPlayerParticipation: async () => ({ ...task, cursor }),
+        finish: async (_, page) => {
+            assert.deepEqual(page, { state: 'retry', issue: 'rate_limited', cursor, nextSeconds: 250, records: [], jobs: [] });
+            return true;
+        },
+    }, { ...options, source: { get: () => { throw new SourceIssue('rate_limited', { retryAfter: 250 }); } } });
+    assert.equal(report.pages, 1);
+    assert.equal(report.verified_player_participations, 0);
+});
+
+test('a reviewed player profile with contradictory IDs cannot write a profile or queue a feed', async () => {
+    const targets = pilotTargets(player);
+    let page;
+    const report = await syncArchive({
+        playerParticipationStatus: async () => ({ reviewed: 1, pending: page ? 0 : 1, running: 0 }),
+        claimPlayerParticipation: async () => page ? null : targets[0],
+        finish: async (_, result) => { page = result; return true; },
+    }, { targets, playerParticipationOnly: true, source: { get: async () => ({ Id: 123, Header: { PlayerId: 124, RankedinId: player } }) } });
+    assert.equal(page.state, 'gap');
+    assert.equal(page.issue, 'profile_identity_unverified');
+    assert.deepEqual(page.records, []);
+    assert.deepEqual(page.jobs, []);
+    assert.equal(report.verified_player_participations, 0);
+});
+
+test('the existing CLI checks reviewed scope on the selected project and stops if unavailable', () => {
+    const modules = 'data:text/javascript,' + encodeURIComponent(`
+        globalThis.fetch = async (url, request) => {
+            if (url.origin !== new URL(process.env.RANKEDIN_HISTORY_SUPABASE_URL).origin ||
+                url.pathname !== '/rest/v1/rpc/rankedin_history_player_participation_status' ||
+                request.body !== JSON.stringify({ p_player_ids: ['${player}'] })) throw new Error('Unexpected network request');
+            return Response.json({ code: 'PGRST202' }, { status: 404 });
+        };
+    `);
+    const projects = { staging: 'cefmzkwabdqqoagxhekc', production: 'uzglrpbixubfijvjbtgz' };
+    for (const [target, project] of Object.entries(projects)) {
+        const result = spawnSync(process.execPath, ['--import', modules, 'scripts/syncRankedinHistory.mjs'], { encoding: 'utf8', env: {
+            PATH: process.env.PATH, RANKEDIN_HISTORY_TARGET: target, RANKEDIN_HISTORY_SCOPE: 'player_participation',
+            RANKEDIN_HISTORY_SUPABASE_URL: `https://${project}.supabase.co`, RANKEDIN_HISTORY_SUPABASE_KEY: 'fixture',
+            RANKEDIN_HISTORY_PILOT_TARGETS: player, RANKEDIN_HISTORY_DRY_RUN: 'false',
+        } });
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /player_participation_status returned HTTP 404/);
+    }
 });
 
 test('public fetch uses retry-after without exposing a response body', async () => {

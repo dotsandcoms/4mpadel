@@ -1,7 +1,8 @@
 import type { EventDetail } from './events';
 import type { RankedPlayer } from './event-teams';
 import { rankedinEventId } from './event-draws';
-import { fetchTournamentDraw, fetchTournamentDrawChoices } from './tournament-draw-data';
+import { rankedInPublicEventsEnabled } from './public-event-source';
+import { fetchArchivedDrawChoices, fetchTournamentDraw, fetchTournamentDrawChoices } from './tournament-draw-data';
 import type { DrawChoice, DrawMatch } from './tournament-draw';
 
 export type MatchUpdateChoice = DrawChoice & { source: 'native' | 'rankedin'; key: string };
@@ -18,6 +19,12 @@ const sourceLabel = (source: MatchUpdateChoice['source']) => source === 'native'
 /** Read the same published choices as Draws/Results. Never infer a class from another event. */
 export async function fetchMatchUpdateCatalog(event: EventDetail): Promise<MatchUpdateCatalog> {
   requirePublicEvent(event);
+  if (rankedInPublicEventsEnabled === false) {
+    const native = await fetchTournamentDrawChoices(event, 'native');
+    const source = native.length ? 'native' : 'rankedin';
+    const saved = native.length ? native : await fetchArchivedDrawChoices(event) ?? [];
+    return { eventId: event.id, choices: saved.map(choice => ({ ...choice, source, key: `${source}:${choice.id}` })), warning: null };
+  }
   const sources: MatchUpdateChoice['source'][] = ['native', ...(rankedinEventId(event) ? ['rankedin' as const] : [])];
   const results = await Promise.allSettled(sources.map(source => fetchTournamentDrawChoices(event, source)));
   const choices: MatchUpdateChoice[] = [], failed: string[] = [];

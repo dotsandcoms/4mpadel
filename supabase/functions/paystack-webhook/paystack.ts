@@ -163,9 +163,13 @@ async function hmacSha512Hex(key: string, message: string): Promise<string> {
 export async function verifyPaystackWebhookSignature(
     rawBody: string,
     signature: string,
+    secrets?: string[],
 ): Promise<boolean> {
-    const { live, test } = getPaystackSecretKeys();
-    for (const secret of [live, test].filter(Boolean)) {
+    if (!secrets) {
+        const { live, test } = getPaystackSecretKeys();
+        secrets = [live, test].filter(Boolean);
+    }
+    for (const secret of secrets) {
         const expected = await hmacSha512Hex(secret, rawBody);
         if (signature === expected) return true;
     }

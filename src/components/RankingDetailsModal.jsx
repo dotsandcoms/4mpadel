@@ -4,6 +4,7 @@ import { ArrowLeft, Share2, Trophy } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { fetchRankedinPointSnapshot, fetchTrophyHistories, countTournamentWins } from '../utils/rankedinResults';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
+import { rankedInPublicRankingsEnabled } from '../utils/publicRankingSource.js';
 
 const AGE_GROUP_FROM_LABEL = (label) => {
   const text = String(label || '').toUpperCase();
@@ -75,7 +76,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   const resolvedAgeGroup = ageGroup || player?.ageGroup || AGE_GROUP_FROM_LABEL(categoryLabel);
 
   useEffect(() => {
-    if (!rankingParticipantId || !resolvedAgeGroup) return undefined;
+    if (!rankedInPublicRankingsEnabled || !rankingParticipantId || !resolvedAgeGroup) return undefined;
     let cancelled = false;
     const load = async () => {
       setDetailsLoading(true); setDetailsError(''); setCountedDetails(null); setAllDetails(null); setDetailsSnapshot(null);
@@ -101,6 +102,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   }, [rankingParticipantId, resolvedAgeGroup, refresh]);
 
   useEffect(() => {
+    if (!rankedInPublicRankingsEnabled) return undefined;
     let cancelled = false;
     setTrophyError(false); setTrophyHistories(null);
     fetchTrophyHistories(playerRecord?.rankings, playerRecord?.rankedin_id)
@@ -109,8 +111,11 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
     return () => { cancelled = true; };
   }, [playerRecord?.rankings, playerRecord?.rankedin_id, refresh]);
 
-  const uniqueWins = useMemo(() => calendarEvents && trophyHistories
-    ? countTournamentWins(trophyHistories, calendarEvents) : {}, [trophyHistories, calendarEvents]);
+  const savedRankings = playerRecord?.rankings;
+  const uniqueWins = useMemo(() => {
+    const histories = rankedInPublicRankingsEnabled ? trophyHistories : savedRankings;
+    return calendarEvents && Array.isArray(histories) ? countTournamentWins(histories, calendarEvents) : {};
+  }, [trophyHistories, savedRankings, calendarEvents]);
 
   if (!playerRecord) return null;
 
@@ -163,12 +168,16 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
     const gendered = orgCandidates.filter((r) => (wantWomen ? isWomenRow(r) : isMenRow(r)));
     const pool = gendered.length > 0 ? gendered : orgCandidates;
 
-    rankingData =
-      pool.find((r) => matchesCategoryAge(r) && isMainAgeGroup(r)) ||
-      pool.find((r) => matchesCategoryAge(r)) ||
-      pool.find((r) => isMainAgeGroup(r)) ||
-      [...pool].sort((a, b) => (b.details?.length || 0) - (a.details?.length || 0))[0] ||
-      null;
+    if (rankedInPublicRankingsEnabled) {
+      rankingData = pool.find((r) => matchesCategoryAge(r) && isMainAgeGroup(r)) ||
+        pool.find((r) => matchesCategoryAge(r)) ||
+        pool.find((r) => isMainAgeGroup(r)) ||
+        [...pool].sort((a, b) => (b.details?.length || 0) - (a.details?.length || 0))[0] || null;
+    } else {
+      const exact = orgCandidates.filter(row => Number(row.age_group_id) === Number(resolvedAgeGroup)
+        && (!row.ranking_participant_id || String(row.ranking_participant_id) === rankingParticipantId));
+      if (exact.length === 1) rankingData = exact[0];
+    }
   }
 
   // Fallback to live Rankings-list values when local rankings JSON is missing/corrupt
@@ -177,7 +186,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   const storedDetails = rankingData?.details || [];
   const countedList = countedDetails !== null ? countedDetails : storedDetails;
   const waitingForAll = !showBest8 && detailsLoading && allDetails === null;
-  const allList = allDetails ?? [];
+  const allList = allDetails ?? (rankedInPublicRankingsEnabled ? [] : storedDetails);
   const details = showBest8 ? countedList : allList;
 
   const displayDetails = details;
@@ -302,6 +311,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
           </div>
 
           {detailsError && <div role="alert" className="px-6 pt-4 text-xs text-amber-300">{detailsError} <button type="button" onClick={retry} className="underline">Retry results</button></div>}
+          {!rankedInPublicRankingsEnabled && <p className="px-6 pt-4 text-xs text-gray-400">Showing results saved in 4M.</p>}
 
           {/* Tab Content */}
           <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6 nice-scrollbar">
@@ -311,7 +321,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
                 {(trophyError || calendarError) && <button type="button" onClick={retry} className="text-xs text-amber-300">Could not refresh trophies. Retry</button>}
                 {Object.keys(uniqueWins).length > 0 && (
                   <div className="flex flex-col items-center justify-center gap-2 pt-2">
-                    <span className="text-[10px] font-black uppercase text-gray-500 tracking-widest">Tournament Wins</span>
+                    <span className="text-[10px] font-black uppercase text-gray-500 tracking-widest">{rankedInPublicRankingsEnabled ? 'Tournament Wins' : 'Saved tournament wins'}</span>
                     <div className="flex flex-wrap justify-center items-center gap-2">
                       {Object.entries(uniqueWins).map(([tier, count]) => (
                         <div key={tier} className="flex items-center gap-1.5 bg-[#151b29] border border-white/5 px-3 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider whitespace-nowrap">
@@ -335,15 +345,15 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
                     <span className="text-xl font-bold text-white">{displayPoints?.toLocaleString()}</span>
                   </div>
                   <div className="bg-[#151b29] rounded-2xl p-4 flex flex-col items-center justify-center text-center border border-white/5">
-                    <span className="text-[10px] font-black uppercase text-gray-500 tracking-widest mb-1">Tournaments</span>
-                    <span className="text-xl font-bold text-white">{allDetails === null ? '…' : allDetails.length}</span>
+                    <span className="text-[10px] font-black uppercase text-gray-500 tracking-widest mb-1">{rankedInPublicRankingsEnabled ? 'Tournaments' : 'Saved results'}</span>
+                    <span className="text-xl font-bold text-white">{rankedInPublicRankingsEnabled ? allDetails?.length ?? '…' : storedDetails.length}</span>
                   </div>
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-4">
                     <h3 className="text-xs font-black uppercase text-padel-green tracking-widest m-0">Points Breakdown</h3>
-                    <div className="flex bg-white/5 rounded-lg p-0.5 border border-white/10">
+                    {rankedInPublicRankingsEnabled && <div className="flex bg-white/5 rounded-lg p-0.5 border border-white/10">
                       <button
                         onClick={() => setShowBest8(true)}
                         className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-md transition-all ${showBest8 ? 'bg-padel-green text-black shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/5'}`}
@@ -356,7 +366,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
                       >
                         All
                       </button>
-                    </div>
+                    </div>}
                   </div>
                   {waitingForAll || (detailsLoading && !displayDetails.length) ? (
                     <div className="text-center py-6 text-gray-500 text-xs">Loading points breakdown…</div>

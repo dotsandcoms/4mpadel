@@ -1,0 +1,59 @@
+/* Only the new admin requests the #root fragment. Keep the regular admin's
+   rehearsal untouched. This sandbox must work offline, including its fonts. */
+:root:has(#root:target) {
+  --court-ink: #122f4a;
+  --court-muted: #546a80;
+  --court-line: #d6e1ec;
+  --court-accent: #164f91;
+  --court-tint: #e6f1ff;
+  --court-bg: #f2f6fa;
+  color-scheme: light;
+  color: var(--court-ink);
+  accent-color: var(--court-accent);
+  background-color: var(--court-bg);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  scrollbar-color: #b6cadf var(--court-bg);
+
+  & :is(h1, h2, h3, h4, h5, h6) { font-family: inherit; }
+  & main > p:first-child { margin-bottom: 1.5rem; }
+  & :is(dialog, [class*="bg-[#"], .bg-black, .bg-sky-950,
+          [aria-label="Tournament progress"] > .border, .draw-overview-row) {
+    background-color: white;
+    color: var(--court-ink);
+  }
+  & :is([class*=" bg-white/"], [class^="bg-white/"], [class~="bg-black/15"], [class~="bg-black/20"], [class~="bg-black/30"]) {
+    background-color: #f6f9fc;
+  }
+  & :is([class*="border-white/"], [class*="divide-white/"] > *) { border-color: var(--court-line); }
+  & :is(.text-white, .text-gray-200, .text-gray-300, .text-black) { color: var(--court-ink); }
+  & :is(.text-gray-400, .text-gray-500, .text-gray-600) { color: var(--court-muted); }
+  & :is(.text-padel-green, [class*="text-sky-"], a) { color: var(--court-accent); }
+  & :is([class*="bg-padel-green/"], [class*="bg-sky-3"], [class*="bg-sky-4"], .draw-division-button[aria-current="true"]) {
+    background-color: var(--court-tint);
+  }
+  & :is([class*="border-padel-green"], [class*="border-sky-"]) { border-color: #8bb1da; }
+  & [class*="text-emerald-"], & .draw-overview-check .text-padel-green { color: #00746e; }
+  & .draw-overview-check [class*="bg-padel-green/"] { background-color: #e0f5f0; }
+  & :is([class*="text-amber-"], [class*="text-orange-"]) { color: #8a5107; }
+  & :is([class*="bg-amber-"], [class*="bg-orange-"]) { background-color: #fff3df; }
+  & [class*="text-red-"] { color: #ac3438; }
+  & [class*="bg-red-"] { background-color: #fceced; }
+  & [class*="text-pink-"] { color: #92285c; }
+  & [class*="bg-pink-"] { background-color: #ffedf4; }
+  & :is(input, select, textarea) {
+    color: var(--court-ink);
+    background-color: white;
+    border-color: #b6cadf;
+  }
+  & :is(input, textarea)::placeholder { color: var(--court-muted); }
+  & :is(button, input, textarea, select, a, [tabindex]):focus-visible {
+    outline: 2px solid #2674bf;
+    outline-offset: 2px;
+  }
+  & :is(.draw-overview-row, [class*="hover:bg-white/"]):hover { background-color: var(--court-tint); }
+  & :is(.bg-padel-green, .bg-sky-200, .bg-sky-300) { background-color: var(--court-accent); color: white; }
+  & button:is(.bg-padel-green, .bg-sky-200, .bg-sky-300):enabled:hover { background-color: #103e74; }
+  /* Keep division markers in their original colours and darken the labels. */
+  & :is(.draw-overview-next, .draw-division-button > span[style]) { color: var(--court-accent) !important; }
+}

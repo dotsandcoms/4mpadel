@@ -74,3 +74,9 @@ enabled = true
 # Authenticates the server scheduler in the handler. Requests carry no recipients.
 verify_jwt = false
 entrypoint = "./functions/deliver-annual-license-emails/index.ts"
+
+[functions.event-competition-handover]
+enabled = true
+# The handler verifies the operator through Auth, then uses the caller's SQL permissions.
+verify_jwt = false
+entrypoint = "./functions/event-competition-handover/index.ts"

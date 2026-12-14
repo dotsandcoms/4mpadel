@@ -1,7 +1,10 @@
 import { supabase } from './supabase';
 import { fetchDivisions, fetchEvent, fetchEventPlayerRankings, fetchPublicEntries, type EventDetail } from './events';
 import { buildEventTeams, type RankedPlayer } from './event-teams';
-import { rankedinEventId } from './event-draws';
+import { readRankedinEventArchive } from './rankedin-event-archive';
+import { isPublicDrawEvent, loadPublishedNativeDraws, rankedinEventId } from './event-draws';
+import { rankedInPublicEventsEnabled } from './public-event-source';
+import { rankedInPublicRankingsEnabled } from './rankings';
 import { resolveSapaMainRanking } from './sapa-main-ranking';
 
 export type SheetPlayer = { name: string; country: string | null; rank: number | null; points: number | null };
@@ -20,6 +23,19 @@ export function canDownloadPlayerList(event: EventDetail, now = new Date()) {
 export function canCheckEventPoints(event: EventDetail, now = new Date()) {
   return isSapaEvent(event) && (!!event.start_date && event.start_date.slice(0, 10) <= day(now)
     || !!event.rankings_updated_at && Date.parse(event.rankings_updated_at) <= now.getTime());
+}
+
+export async function readSavedEventRoster(event: EventDetail) {
+  const id = rankedinEventId(event);
+  return id && isPublicDrawEvent(event) ? readRankedinEventArchive(supabase, event, id, 'roster') : null;
+}
+
+async function readArchivedEntryDivisions(event: EventDetail, profiles: RankedPlayer[]) {
+  const archive = await readSavedEventRoster(event);
+  return archive?.payload.map(division => ({ name: division.name, teams: division.teams.map(team => {
+    const players = team.players.map(player => sheetPlayer(player.name, player.rankedinId ? profiles : [], player));
+    return { position: team.position, players, total: total(players) };
+  }) })) ?? null;
 }
 
 /** A provider ID takes precedence; ambiguous names never borrow another player's ranking. */
@@ -68,15 +84,25 @@ export async function fetchEventEntrySheet(eventId: number, now = new Date()): P
     const [classes, entries] = await Promise.all([fetchDivisions(event.id), fetchPublicEntries(event.id)]);
     divisions = buildEventTeams(classes, entries, profiles).map(group => ({ name: group.division.name,
       teams: group.teams.map((team, index) => { const players = team.players.map(player => sheetPlayer(player.name, profiles, player.id ? { localId: player.id } : undefined)); return { position: index + 1, players, total: total(players) }; }) }));
+    if (rankedInPublicEventsEnabled === false && !divisions.some(division => division.teams.length)) {
+      divisions = await readArchivedEntryDivisions(event, profiles) ?? [];
+    }
   } else {
     const id = rankedinEventId(event);
     if (!id) throw new Error('The player list has not been published for this event.');
-    const classes = await publishedRankedin(`GetPlayersTabAsync?id=${id}&language=en`);
-    if (!Array.isArray(classes)) throw new Error('The published divisions could not load.');
-    divisions = [];
-    for (const division of classes) {
-      if (!positiveId(division.Id) || !text(division.Name)) continue;
-      divisions.push({ name: text(division.Name), teams: rankedinEntryTeams(await publishedRankedin(`GetPlayersForClassAsync?tournamentId=${id}&tournamentClassId=${division.Id}&language=en`), profiles) });
+    const saved = await readArchivedEntryDivisions(event, profiles);
+    if (saved) {
+      divisions = saved;
+    } else if (rankedInPublicEventsEnabled === false) {
+      throw new Error('No verified player list is available in 4M for this event.');
+    } else {
+      const classes = await publishedRankedin(`GetPlayersTabAsync?id=${id}&language=en`);
+      if (!Array.isArray(classes)) throw new Error('The published divisions could not load.');
+      divisions = [];
+      for (const division of classes) {
+        if (!positiveId(division.Id) || !text(division.Name)) continue;
+        divisions.push({ name: text(division.Name), teams: rankedinEntryTeams(await publishedRankedin(`GetPlayersForClassAsync?tournamentId=${id}&tournamentClassId=${division.Id}&language=en`), profiles) });
+      }
     }
   }
   divisions = divisions.filter(division => division.teams.length > 0);
@@ -97,14 +123,21 @@ export function rankedinPointsRows(payload: unknown, rankingId: number) {
   });
 }
 
-const pointSheets = new Map<number, { expires: number; request: Promise<PointsSheet | null> }>();
-export function fetchEventPointsSheet(event: EventDetail, fresh = false): Promise<PointsSheet | null> {
-  if (!isSapaEvent(event)) return Promise.resolve(null);
-  const saved = pointSheets.get(event.id);
+const pointSheets = new Map<string, { expires: number; request: Promise<PointsSheet | null> }>();
+export async function fetchEventPointsSheet(event: EventDetail, fresh = false): Promise<PointsSheet | null> {
+  if (!isSapaEvent(event)) return null;
+  const id = rankedinEventId(event);
+  const useNative = !id || (event.is_manual && (await loadPublishedNativeDraws(supabase, event.id)).length > 0);
+  const key = `${event.id}:${useNative ? 'native' : `rankedin:${id}`}`;
+  const saved = pointSheets.get(key);
   if (!fresh && saved && saved.expires > Date.now()) return saved.request;
   const request = (async (): Promise<PointsSheet | null> => {
-    const id = rankedinEventId(event);
-    if (id) {
+    if (!useNative) {
+      const archive = await readRankedinEventArchive(supabase, event, id, 'points');
+      if (archive) return archive.payload?.divisions.length
+        ? { eventName: event.event_name || 'SAPA event', updatedAt: archive.updatedAt, divisions: archive.payload.divisions }
+        : null;
+      if (rankedInPublicEventsEnabled === false || !rankedInPublicRankingsEnabled) return null;
       const publication = record(await publishedRankedin(`GetStandingsAsync?id=${id}`));
       if (publication.IsFinished !== true || !Array.isArray(publication.Classes) || !Array.isArray(publication.Rankings)
         || !publication.Rankings.some((ranking: Record<string, any>) => Number(ranking.Id) === 15809)) return null;
@@ -120,7 +153,7 @@ export function fetchEventPointsSheet(event: EventDetail, fresh = false): Promis
     if (error) throw new Error('Published ranking points could not load. Please retry.');
     if (!data || !Array.isArray(data.divisions) || !data.divisions.length) return null;
     return { eventName: event.event_name || 'SAPA event', updatedAt: data.updatedAt, divisions: data.divisions };
-  })().catch(error => { pointSheets.delete(event.id); throw error; });
-  pointSheets.set(event.id, { request, expires: Date.now() + 2 * 60_000 });
+  })().catch(error => { if (pointSheets.get(key)?.request === request) pointSheets.delete(key); throw error; });
+  pointSheets.set(key, { request, expires: Date.now() + 2 * 60_000 });
   return request;
 }

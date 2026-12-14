@@ -6,7 +6,7 @@ const ts = require('typescript');
 function load(file, modules = {}) {
   const mod = { exports: {} };
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: name => name.includes('sapa-main-ranking') ? main : modules[name] || {}, Date, Intl, setTimeout, clearTimeout, AbortController });
+  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: name => name.includes('sapa-main-ranking') ? main : name === './public-event-source' ? load('src/lib/public-event-source.ts') : modules[name] || {}, Date, Intl, URL, setTimeout, clearTimeout, AbortController });
   return mod.exports;
 }
 const main = load('src/lib/sapa-main-ranking.ts');
