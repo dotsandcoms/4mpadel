@@ -4,6 +4,7 @@ import { FOURM_PUBLIC_ORIGIN } from '../../constants/site';
 import { profileEventDestination } from '../../utils/profileTournamentSources';
 import { Avatar, Dialog, Facts } from './PlayersWorkspace';
 import { dateLabel, directoryLicense, moneyLabel } from './playersData';
+import { OpenPlayerAdmin } from './PlayerAdminControls';
 import PlayerProfileEditDialog from './PlayerProfileEditDialog';
 import PlayerActionDialog from './PlayerActionDialog';
 import { rankingKey, rankingTitle } from './playerDelegation';
@@ -129,7 +130,7 @@ function Section({ tab, profile, content, chooseRanking }) {
   </>;
 }
 
-export default function PlayerTestingMode({ client, player, scopeId, userId, canManageLicences, onPlayerSaved, onClose }) {
+export default function PlayerTestingMode({ client, player, scopeId, userId, canManageLicences, onOpenAdmin, onPlayerSaved, onClose }) {
   const [tab, setTab] = useState('My Events');
   const [retry, setRetry] = useState(0);
   const [state, setState] = useState(null);
@@ -173,6 +174,7 @@ export default function PlayerTestingMode({ client, player, scopeId, userId, can
         <button className="ap-secondary" type="button" onClick={() => setAction({ type:'profile' })}>
           <SquarePen size={16} aria-hidden="true" />Edit profile
         </button>
+        {onOpenAdmin && <OpenPlayerAdmin player={profile} userId={userId} scopeId={scopeId} client={client} onOpen={onOpenAdmin} />}
         {canManageLicences && <a className="ap-secondary" href={'/admin-preview/licenses?license_player=' + encodeURIComponent(profile.id)}
           target="_blank" rel="noreferrer">Manage licences <ExternalLink size={14} aria-label="Opens in a new tab" /></a>}
         {!profile.email?.trim() && <p>Add an email in the player directory before registering for an event.</p>}

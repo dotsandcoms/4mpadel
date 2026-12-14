@@ -146,8 +146,9 @@ export function PlayerDrawer({ player, userId, scopeId, season, quick, registerL
   </Dialog>;
 }
 
-export default function PlayersWorkspace({ session, client = supabase, scopeId, permissions, canManageLicences }) {
-  const { canManageAccounts, canEditProfile } = playerAccess(permissions, scopeId);
+export default function PlayersWorkspace({ session, client = supabase, scopeId, permissions, canManageLicences, playerWorkspace }) {
+  const { canManageAccounts: accountAccess, canEditProfile } = playerAccess(permissions, scopeId);
+  const canManageAccounts = accountAccess && !playerWorkspace?.current;
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -185,8 +186,10 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
   const stats = useMemo(() => playerStats(players), [players]);
   const selected = players.find(p => String(p.id) === params.get('player'));
   // Back exits testing mode. Keep the selected record and authority in memory only.
+  const resume = playerWorkspace?.resume;
+  const returning = resume && selected && String(resume.id) === String(selected.id) && resume.email === selected.email;
   const testingActive = Boolean(location.state?.playerTesting && canManageAccounts && sessionId && selected
-    && testing?.player === selected && testing.userId === sessionId && testing.client === client);
+    && (returning || (testing?.player === selected && testing.userId === sessionId && testing.client === client)));
   useEffect(() => {
     if (!testingActive) setTesting(null);
   }, [testingActive]);
@@ -287,15 +290,15 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
       {view === 'directory' && <nav className="ap-pagination" aria-label="Player pages"><span>{filtered.length ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)}` : '0'} of {filtered.length.toLocaleString()} {filtered.length === 1 ? 'player' : 'players'} · 50 per page</span><div><button className="ap-secondary" disabled={page === 1} onClick={() => update({ p: page - 1 })}><ChevronLeft size={16} />Previous</button><span>Page {page} of {pageCount}</span><button className="ap-secondary" disabled={page >= pageCount} onClick={() => update({ p: page + 1 })}>Next<ChevronRight size={16} /></button></div></nav>}
       </div>}
       {params.has('player') && !selected && <div className="pp-notice">This player is not available to the current account.<button className="ap-text-button" onClick={() => update({ player: '' })}>Dismiss</button></div>}
-      {selected && <PlayerDrawer userId={sessionId} scopeId={scopeId} canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={openAction} />}
+      {selected && <PlayerDrawer userId={sessionId} scopeId={scopeId} canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={location.state?.managePlayer && canManageAccounts ? 'Manage' : canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={openAction} />}
     </>}
-    {testingActive && <PlayerTestingMode player={selected} client={client} userId={sessionId} scopeId={scopeId}
+    {testingActive && <PlayerTestingMode onOpenAdmin={playerWorkspace?.open} player={selected} client={client} userId={sessionId} scopeId={scopeId}
       canManageLicences={canManageLicences} onPlayerSaved={changes => {
         const updated = { ...selected, ...changes };
         setData(current => current && ({ ...current, players: current.players.map(row => row === selected ? updated : row) }));
         setTesting({ player: updated, userId: sessionId, client });
       }}
-      onClose={() => navigate(-1)} />}
+      onClose={() => returning ? playerWorkspace.leave() : navigate(-1)} />}
 {sessionId && (canManageAccounts || (canEditProfile && action?.name === 'Edit profile')) && (['Edit profile', 'Add player'].includes(action?.name) ? <PlayerProfileEditDialog key={`${sessionId}:${scopeId}:${action.player?.id || "new"}`} client={client} creating={action.name === "Add player"} canManageLicences={canManageLicences} canManageIdentity={canManageAccounts} canAssignPlayerTeams={canManageAccounts} playerTeamsAvailable={data?.playerTeamsAvailable} userId={sessionId} scopeId={scopeId} player={action.player} onClose={() => setAction(null)} onSaved={saved => { setData(current => current ? ({ ...current, players: action.name === "Add player" ? [saved, ...current.players] : current.players.map(player => String(player.id) === String(saved.id) ? { ...player, ...saved } : player) }) : current); setAction(null); setNotice('Player profile changes saved. No payment was collected or sign-in account migrated.'); }}/> : action && <PlayerAccountDialog client={client} userId={sessionId} scopeId={scopeId} key={`${sessionId}:${scopeId}:${action.name}:${action.player?.id}`} action={action.name} player={action.player} onClose={() => setAction(null)} onDeleted={id => {
   setAction(null);
   update({ player: '', detail: '' });

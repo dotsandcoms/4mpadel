@@ -43,6 +43,46 @@ async function organisationClubs(client, organisationIds, excludedIds, signal) {
   return [...clubs.values()];
 }
 
+// Resolve directory records for the workspace picker. Authentication stays with the caller.
+export async function workspaceDirectory(client, {
+  user, superAdmin, permissionRow, orgRows, clubRows, federationRows, ownPlayer,
+  tournamentAssignments, signal, check, organisationFields = '*',
+}) {
+  const orgs = ownMemberships(orgRows, 'organisations', user.email, record => record.status === 'approved');
+  const managedOrgIds = orgs.filter(org => canManageClubRole(org.member_role)).map(org => org.id);
+  const directClubs = ownMemberships(clubRows, 'clubs', user.email);
+  const clubs = directClubs.filter(club => publicClubStatuses.includes(club.status));
+  const additionalDirectClubs = directClubs
+    .filter(club => !publicClubStatuses.includes(club.status) && isClubDirectoryStatus(club.status) && canManageClubRole(club.member_role))
+    .map(club => ({ ...club, directory_authority: 'direct' }));
+  const federations = ownMemberships(federationRows, 'federations', user.email);
+  if (ownPlayer?.id && ownPlayer.email?.toLowerCase() === user.email.toLowerCase()) {
+    const created = read(await client.from('organisations').select(organisationFields).eq('created_by', ownPlayer.id).eq('status', 'approved').order('name'));
+    const membershipIds = new Set(orgs.map(org => org.id));
+    for (const org of created || []) {
+      if (org.id && String(org.created_by) === String(ownPlayer.id) && !membershipIds.has(org.id)) orgs.push({ ...org, member_role: 'owner' });
+    }
+  }
+  check();
+  const direct = permissionRow?.email === user.email && permissionRow.role === 'custom' ? permissionRow : null;
+  const allowedTabs = Array.isArray(direct?.allowed_tabs) ? direct.allowed_tabs : [];
+  const canDiscoverLinkedClubs = superAdmin || clubs.length > 0 || additionalDirectClubs.length > 0 || allowedTabs.includes('clubs');
+  const knownClubIds = new Set([...clubs.filter(club => superAdmin || canManageClubRole(club.member_role)), ...additionalDirectClubs].map(club => club.id));
+  const linkedClubs = canDiscoverLinkedClubs
+    ? await organisationClubs(client, managedOrgIds, knownClubIds, signal).catch(() => [])
+    : [];
+  check();
+  return {
+    role: superAdmin ? 'super_admin' : direct ? 'custom' : orgs.length ? 'org_owner' : clubs.length || additionalDirectClubs.length ? 'club_admin' : federations.length ? 'federation_admin' : 'custom',
+    allowed_tabs: allowedTabs,
+    module_permissions: direct?.module_permissions || {},
+    orgs, org: orgs[0], orgRole: orgs[0]?.member_role,
+    clubs, clubRole: clubs[0]?.member_role, hasDirectClubMembership: directClubs.length > 0,
+    clubDirectoryClubs: [...additionalDirectClubs, ...linkedClubs],
+    tournamentAssignments, federations, federation: federations[0], federationRole: federations[0]?.member_role,
+  };
+}
+
 function isMessagingEvent(row) {
   return /^[1-9]\d*$/.test(String(row?.id)) && Number.isSafeInteger(Number(row.id));
 }
@@ -80,39 +120,10 @@ export async function verifyHostedReviewAccess(client, expectedUser, signal, { d
       superAdmin ? [] : readTournamentAssignments(client, user.email).catch(() => null),
     ]);
     check();
-    const orgs = ownMemberships(orgRows, 'organisations', user.email, record => record.status === 'approved');
-    const managedOrgIds = orgs.filter(org => canManageClubRole(org.member_role)).map(org => org.id);
-    const directClubs = ownMemberships(clubRows, 'clubs', user.email);
-    const clubs = directClubs.filter(club => publicClubStatuses.includes(club.status));
-    const additionalDirectClubs = directClubs
-      .filter(club => !publicClubStatuses.includes(club.status) && isClubDirectoryStatus(club.status) && canManageClubRole(club.member_role))
-      .map(club => ({ ...club, directory_authority: 'direct' }));
-    const federations = ownMemberships(federationRows, 'federations', user.email);
-    if (ownPlayer?.id && ownPlayer.email?.toLowerCase() === user.email.toLowerCase()) {
-      const created = read(await client.from('organisations').select('*').eq('created_by', ownPlayer.id).eq('status', 'approved').order('name'));
-      const membershipIds = new Set(orgs.map(org => org.id));
-      for (const org of created || []) {
-        if (org.id && String(org.created_by) === String(ownPlayer.id) && !membershipIds.has(org.id)) orgs.push({ ...org, member_role: 'owner' });
-      }
-    }
-    check();
-    const direct = permissionRow?.email === user.email && permissionRow.role === 'custom' ? permissionRow : null;
-    const allowedTabs = Array.isArray(direct?.allowed_tabs) ? direct.allowed_tabs : [];
-    const canDiscoverLinkedClubs = superAdmin || clubs.length > 0 || additionalDirectClubs.length > 0 || allowedTabs.includes('clubs');
-    const knownClubIds = new Set([...clubs.filter(club => superAdmin || canManageClubRole(club.member_role)), ...additionalDirectClubs].map(club => club.id));
-    const linkedClubs = canDiscoverLinkedClubs
-      ? await organisationClubs(client, managedOrgIds, knownClubIds, signal).catch(() => [])
-      : [];
-    check();
-    permissions = {
-      role: superAdmin ? 'super_admin' : direct ? 'custom' : orgs.length ? 'org_owner' : clubs.length || additionalDirectClubs.length ? 'club_admin' : federations.length ? 'federation_admin' : 'custom',
-      allowed_tabs: allowedTabs,
-      module_permissions: direct?.module_permissions || {},
-      orgs, org: orgs[0], orgRole: orgs[0]?.member_role,
-      clubs, clubRole: clubs[0]?.member_role, hasDirectClubMembership: directClubs.length > 0,
-      clubDirectoryClubs: [...additionalDirectClubs, ...linkedClubs],
-      tournamentAssignments, federations, federation: federations[0], federationRole: federations[0]?.member_role,
-    };
+    permissions = await workspaceDirectory(client, {
+      user, superAdmin, permissionRow, orgRows, clubRows, federationRows, ownPlayer,
+      tournamentAssignments, signal, check,
+    });
     const hasWorkspace = reviewPages.some(page => page !== 'security' && canOpenReviewPage(permissions, page));
     if (discoverMessagingAccess && !canOpenReviewPage(permissions, 'messaging')) {
       // The staff directory is filtered by the same exact assignment rule as sending.

@@ -1,3 +1,5 @@
+import { usePlayerWorkspace } from './admin-preview/playerWorkspaces';
+import { PlayerWorkspaceBanner } from './admin-preview/PlayerAdminControls';
 import SearchableDropdown from "../components/SearchableDropdown";
 import EventDetailsDialog from "./admin-preview/EventEditingDialog.jsx";
 import EventCancellationDialog from "./admin-preview/EventCancellationDialog.jsx";
@@ -1453,18 +1455,35 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   }, [verifiedSession]);
   const effectiveSession = useMemo(() => session || (previewBypass ? { user: { email: 'preview@4mpadel.local' } } : null), [session, previewBypass]);
   const { permissions: localPermissions, loading: localPermissionsLoading } = useAdminPermissions(verifiedPermissions || previewBypass ? null : effectiveSession?.user?.email);
-  const permissions = verifiedPermissions || localPermissions;
+  const operator = verifiedPermissions || localPermissions;
+  const playerWorkspace = usePlayerWorkspace(supabase, session?.user?.id, operator);
+  const acting = playerWorkspace.current;
+  // The selected directory can only narrow a verified super admin's navigation.
+  // Requests and operation checks always run with the signed-in operator.
+  const permissions = acting?.menu.directory || operator;
   const permissionsLoading = !verifiedPermissions && localPermissionsLoading;
   const fixturePermissions = useMemo(() => previewBypass ? { role: 'super_admin', orgs: [], clubs: [] } : permissions, [previewBypass, permissions]);
-  const canOpen = useCallback(target => canOpenReviewPage(fixturePermissions, target), [fixturePermissions]);
+  const canOpen = useCallback(target => canOpenReviewPage(fixturePermissions, target)
+    && (!acting || (!acting.expired && target !== 'security' && canOpenReviewPage(operator, target))),
+  [fixturePermissions, operator, acting]);
   const workspaces = useMemo(() => WORKSPACES.map(group => ({
     ...group, items: group.items.filter(item => canOpen(item.page)),
   })).filter(group => group.items.length), [canOpen]);
+  const [playerScope, setPlayerScope] = useState(null);
+  const resetWorkspace = () => {
+    setPlayerScope(null);
+    setContext({ event:null, registration:null });
+    setCommandOpen(false);
+    setShellDialog(null);
+    setSidebarOpen(false);
+  };
+  const leavePlayerWorkspace = resume => { resetWorkspace(); playerWorkspace.leave(resume); };
   const [scopeSelection, setScopeSelection] = useState(null);
   const scopes = useMemo(() => previewScopes(fixturePermissions, page), [fixturePermissions, page]);
   const userId = session?.user?.id;
   const storedScopeId = useMemo(() => readWorkspacePreference(userId), [userId]);
-  const selectedScopeId = scopeSelection?.identity === userId ? scopeSelection?.id : storedScopeId;
+  const selectedScopeId = acting ? (playerScope?.view === acting ? playerScope.id : null)
+    : scopeSelection?.identity === userId ? scopeSelection?.id : storedScopeId;
   // A stored preference must still match a currently permitted workspace for this page.
   const scope = scopes.find(item => item.id === selectedScopeId) || scopes[0];
   const tournamentAssignmentReceipt = useMemo(() => {
@@ -1475,10 +1494,13 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const setScope = item => {
     setContext({ event: null, registration: null });
     setCommandOpen(false);
-    setScopeSelection({ id: item.id, identity: userId });
-    try {
-      if (userId) sessionStorage.setItem(workspacePreferenceKey(userId), item.id);
-    } catch { /* Switching still works when the browser blocks storage. */ }
+    if (acting) setPlayerScope({ id: item.id, view: acting });
+    else {
+      setScopeSelection({ id: item.id, identity: userId });
+      try {
+        if (userId) sessionStorage.setItem(workspacePreferenceKey(userId), item.id);
+      } catch { /* Switching still works when the browser blocks storage. */ }
+    }
     const query = new URLSearchParams(location.search);
     for (const key of ['event', 'calendarEvent', 'create', 'action', 'registration', 'detail', 'player', 'ticket', 'division', 'organisation']) query.delete(key);
     navigate({ pathname: location.pathname, search: query.toString() }, { replace: true });
@@ -1546,6 +1568,9 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
 
   if ((!verifiedSession && !previewBypass && authLoading) || (effectiveSession && permissionsLoading && !previewBypass)) return <main className="ap-loading"><LoaderCircle className="ap-spin" /><p>Preparing your operations brief…</p></main>;
   if (!effectiveSession) return <LoginGate onSession={setSession} />;
+  if (acting?.expired) return <main className="ap-denied" role="alert"><h1>Workspace access changed</h1>
+    <p>Reopen the player to check their current assignments.</p>
+    <button className="ap-primary" onClick={() => playerWorkspace.leave()}>Exit impersonation</button></main>;
   const firstPage = workspaces[0]?.items[0]?.page;
   if (!firstPage) return <main className="ap-denied"><ShieldCheck size={36} /><h1>Admin access is required</h1><p>Your account has no assigned Admin workspaces.</p><a className="ap-primary" href={currentAdminUrl}>Return to current admin</a></main>;
   if (!requestedPage) return <Navigate replace to={`/admin-preview/${canOpen('events') ? 'events' : firstPage}`} />;
@@ -1575,7 +1600,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   const onOpenEventHelp = !localFixture && canOpen('help')
     ? event => go('help', { event }) : undefined;
   const hostDrawReturn = focusEventId ? `/admin-preview/event?event=${encodeURIComponent(focusEventId)}&tab=draws` : '/admin-preview/events';
-  const userName = effectiveSession.user.email?.split('@')[0]?.split(/[._-]/)[0]?.replace(/^./, (letter) => letter.toUpperCase()) || 'there';
+  const userName = acting?.player.name || effectiveSession.user.email?.split('@')[0]?.split(/[._-]/)[0]?.replace(/^./, (letter) => letter.toUpperCase()) || 'there';
   let content;
   if (!canSeeWorkspace) {
     const requested = WORKSPACES.flatMap(group => group.items).find(item => item.page === page);
@@ -1606,7 +1631,10 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'team-access') content = scope.id !== 'all' ? <section className="ap-section ax-block"><ShieldCheck size={28} /><h2>Account access management</h2><p>Return to your account workspace to review permissions. Delegated organisation and club access management is still being connected.</p><button className="ap-secondary" onClick={() => setScope(scopes[0])}>Return to account workspace</button></section> : <AccessWorkspace key={`${session?.user?.id || 'signed-out'}-${playerRefresh}`} session={session} permissions={permissions} onRefreshPermissions={onRefreshPermissions} />;
   else if (page === 'players' && session && (permissionsLoading || !permissions)) content = <section className="ap-section ap-live-loading" role="status">Checking Players access…</section>;
   else if (page === 'players' && session && permissions?.role !== 'super_admin' && !permissions?.allowed_tabs?.includes('players')) content = <section className="ap-section ap-live-loading"><ShieldCheck size={28} /><h2>Players access is required</h2><p>This account does not have access to the existing Players admin module.</p></section>;
-  else if (page === 'players') content = <PlayersWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} scopeId={scope.id} permissions={permissions} canManageLicences={canOpen('licenses')} />;
+  else if (page === 'players') content = <PlayersWorkspace playerWorkspace={{ ...playerWorkspace, leave:leavePlayerWorkspace, open:(player, menu) => {
+      resetWorkspace();
+      playerWorkspace.open(player, menu);
+    } }} key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} scopeId={scope.id} permissions={permissions} canManageLicences={canOpen('licenses')} />;
   else if (page === 'reports') content = <FinanceOverview key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
   else if (page === 'payments') content = <PaymentsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
   else if (page === 'payouts') content = <PayoutsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} initialEventId={queryParams.get('event')} initialOrganisationId={queryParams.get('organisation')} />;
@@ -1698,7 +1726,9 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     <Sidebar activeWorkspace={activeWorkspace} setActiveWorkspace={setActiveWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} workspaces={workspaces} currentAdminUrl={currentAdminUrl}
       canCountPlatformReviews={!localFixture && Boolean(userId) && permissions?.role === 'super_admin' && scope?.id === 'all'} reviewRevision={playerRefresh}
       canCountCoachApplications={!localFixture && canOpen('coaches') && canReadCoaches(session, permissions, scope?.id)} coachCountRevision={coachCountRevision} />
-    <div className="ap-app">{reviewNotice}<Topbar collapsed={navCollapsed} onCollapse={() => setNavCollapsed(value => !value)} onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
+    <div className="ap-app">{reviewNotice}
+      {acting && <PlayerWorkspaceBanner workspace={acting} onLeave={leavePlayerWorkspace} />}
+      <Topbar collapsed={navCollapsed} onCollapse={() => setNavCollapsed(value => !value)} onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
       onRefreshPermissions?.();
       refreshCoachCount();
       if (page === 'home' || REFRESH_WORKSPACE_PAGES.includes(page)) setPlayerRefresh(n => n + 1);

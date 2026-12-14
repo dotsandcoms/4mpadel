@@ -126,3 +126,30 @@
   .pp-test-group li.pp-ranking-row > div:last-child { display:flex; width:100%; max-width:none; align-items:center; justify-content:space-between; }
   .pp-test-group .pp-prefer { margin:0; }
 }
+
+.ap-root .pp-workspace-banner {
+  position:sticky;
+  top:0;
+  z-index:21;
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  align-items:center;
+  background:var(--ap-rail);
+  color:white;
+  padding:10px clamp(14px, 3vw, 40px);
+}
+.pp-workspace-banner > div { flex:1 1 190px; display:grid; overflow-wrap:anywhere; }
+.pp-workspace-banner small { color:#c5e0ff; font-size:12px; }
+.pp-workspace-banner button {
+  background:transparent;
+  color:inherit;
+  border:1px solid #bddfff80;
+  border-radius:8px;
+  padding:8px 12px;
+  min-height:40px;
+  font-weight:600;
+  font-size:13px;
+}
+.pp-workspace-banner button:hover { background:#ffffff20; }
+.pp-workspace-banner + .ap-topbar { position:relative; }
