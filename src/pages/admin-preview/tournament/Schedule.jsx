@@ -661,7 +661,7 @@ export default function Schedule({ data, client, act, busy, error, go, href, sel
             </>}
         </section>}
         </div>
-        <div ref={calendar} className="tm-calendar-scroll" role="region" aria-label="Court timetable" tabIndex={0}><div style={{ display: 'grid', gridTemplateColumns: '70px repeat(' + day.courts_count + ', minmax(185px, 1fr))', minWidth: 70 + day.courts_count * 190 }}>
+        <div ref={calendar} className="tm-calendar-scroll" role="region" aria-label="Court timetable" tabIndex={0}><div style={{ display: 'grid', gridTemplateColumns: '70px repeat(' + day.courts_count + ', minmax(var(--tm-court-width, 190px), 1fr))', minWidth: 70 + day.courts_count * 190 }}>
             <div className="tm-court-head">SAST</div>{Array.from({ length: day.courts_count }, (_, i) => <div className="tm-court-head" key={i}>Court {i + 1}{settings.centreCourt === 'Court ' + (i + 1) && <small> · Centre</small>}</div>)}
             <div className="tm-schedule-hours" style={{ height }}>{slots.map(time => <div key={time} style={{ height: 40, fontSize: 11, color: 'var(--tm-muted)', padding: '5px 10px', borderBottom: '1px solid var(--tm-border)' }}>{time}</div>)}</div>
             {courtNames(day).map(court => <div key={court} style={{ position: 'relative', height }}>
@@ -673,7 +673,20 @@ export default function Schedule({ data, client, act, busy, error, go, href, sel
                 {fixtures.filter(f => assignments[f.id]?.court_name === court && localDay(assignments[f.id].scheduled_start) === day.play_date && inSelectedDivision(f)).map(f => {
                     const booking = assignments[f.id]; const top = (Date.parse(booking.scheduled_start) - localStamp(day.play_date, day.start_time)) / 60000 * 4 / 3;
                     const duration = (Date.parse(booking.scheduled_end) - Date.parse(booking.scheduled_start)) / 60000 * 4 / 3;
-                    return <button key={f.id} className={'tm-match-card ' + (selected === f.id ? 'selected' : '')} draggable={canMove(f)} onDragStart={e => { e.dataTransfer.setData('text/plain', f.id); selectBooking(f.id); }} onClick={() => selectBooking(f.id)} style={{ top: top + 2, height: Math.max(24, duration - 4), '--division-color': colours.get(f.division_id)?.color, '--division-ink': divisionTextColor(colours.get(f.division_id)?.color) }} aria-pressed={selected === f.id} aria-label={f.label + ' at ' + localTime(booking.scheduled_start)}><strong>{data.divisions.find(d => d.id === f.division_id)?.name} · {f.round_label}</strong><span>{f.label}</span><br /><small>{localTime(booking.scheduled_start)}–{localTime(booking.scheduled_end)} {booking.pinned ? '· Pinned' : ''}</small></button>;
+                    const cardHeight = Math.max(24, duration - 4);
+                    const lines = Math.floor((cardHeight - 8) / 14); // Allow for the card padding and border.
+                    const round = [data.divisions.find(d => d.id === f.division_id)?.name, f.round_label].filter(Boolean).join(' · ');
+                    const time = localTime(booking.scheduled_start) + '–' + localTime(booking.scheduled_end) + (booking.pinned ? ' · Pinned' : '');
+                    const description = [round, f.label, time].filter(Boolean).join(' · ');
+                    return <button key={f.id} className={'tm-match-card ' + (selected === f.id ? 'selected' : '')}
+                        draggable={canMove(f)} onDragStart={e => { e.dataTransfer.setData('text/plain', f.id); selectBooking(f.id); }}
+                        onClick={() => selectBooking(f.id)} aria-pressed={selected === f.id} aria-label={description} title={description}
+                        style={{ top: top + 2, height: cardHeight, '--tm-name-lines': Math.max(1, lines - 2),
+                            '--division-color': colours.get(f.division_id)?.color, '--division-ink': divisionTextColor(colours.get(f.division_id)?.color) }}>
+                        {lines >= 2 && <strong>{round}</strong>}
+                        {lines >= 3 && <span>{f.label}</span>}
+                        <small>{time}</small>
+                    </button>;
                 })}
             </div>)}
         </div></div>

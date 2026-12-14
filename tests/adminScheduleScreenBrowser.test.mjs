@@ -41,6 +41,11 @@ window.showHistory = (status, finishedAt, stale = true) => {
     };
     root.render(<App key={status + finishedAt + stale} snapshot={snapshot} />);
 };
+window.showLongNames = () => {
+    const entries = data.entries.map((entry, i) => ({...entry, team_name: 'Fictional Review Player ' + i + ' / Fictional Review Player ' + (i+2)}));
+    root.render(<App key="long" snapshot={{ ...data, entries, tournamentFinish: { finishedAt: '2034-10-04T18:42:00Z' },
+        schedule: { ...data.schedule, status: 'published' } }} />);
+};
 window.leave = () => root.unmount();
 `;
 
@@ -116,6 +121,35 @@ test('schedule fills the viewport without losing draft moves, scroll or nested d
     await page.click(toggle);
     await page.evaluate(() => window.leave());
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflow), 'visible');
+});
+
+test('phone timetables keep results, exit and match times visible with long names', async t => {
+    const page = await openSchedule(t);
+    await page.evaluate(() => window.showLongNames());
+    await page.waitForFunction(() => document.body.innerText.includes('Tournament finished'));
+    await page.click('.tm-screen-toggle');
+    await page.waitForSelector('dialog.tm-schedule-screen[open]');
+    for (const width of [320, 360, 390]) {
+        await page.setViewport({ width, height: 680 });
+        const metrics = await page.$eval('.tm-schedule-screen', screen => {
+            const buttons = [...screen.querySelectorAll('.tm-schedule-heading button')];
+            const time = screen.querySelector('.tm-match-card small');
+            const bounds = time.closest('button').getBoundingClientRect();
+            const stamp = time.getBoundingClientRect();
+            return {
+                actions: buttons.filter(button => {
+                    const rect = button.getBoundingClientRect();
+                    return rect.width && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight;
+                }).map(button => button.textContent.trim()),
+                time: stamp.top >= bounds.top && stamp.bottom <= bounds.bottom && stamp.right <= bounds.right && time.textContent,
+            };
+        });
+        assert(metrics.actions.includes('Exit full screen') && metrics.actions.includes('Open results'), width + 'px toolbar');
+        assert.equal(metrics.time, '10:00–11:00');
+    }
+    await page.click('.tm-match-card');
+    await page.waitForSelector('.tm-schedule-booking h3');
+    assert.match(await page.$eval('.tm-schedule-booking h3', n => n.textContent), /Player 0 .* vs .*Player 3/);
 });
 
 test('only a verified tournament finish locks the timetable and removes draft instructions', async t => {

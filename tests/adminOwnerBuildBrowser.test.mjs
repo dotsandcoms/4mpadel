@@ -965,13 +965,15 @@ test('isolated owner Admin preserves scoped event and finance operations in the 
         const selector = '.ap-recovery .ap-primary';
         assert.equal(await page.$eval(selector,button => button.pathname),'/admin-preview/' + buttonPath);
         assert(!calls.some(call => /\/(tm_snapshot|tm_host_schedule)$/.test(call.pathname)));
-        for (const width of [360, 1280]) {
+        for (const width of [320, 360, 1280]) {
           await page.setViewport({width,height:840});
           assert(await page.$eval('.ap-recovery', card => {
-            const link = card.querySelector('.ap-primary').getBoundingClientRect();
+            const button = card.querySelector('.ap-primary');
+            const link = button.getBoundingClientRect();
             const frame = card.getBoundingClientRect();
             return frame.left >= 0 && frame.right <= window.innerWidth && card.scrollWidth <= card.clientWidth + 1
-              && link.height >= 44 && link.left >= frame.left && link.right <= frame.right;
+              // The page slides in vertically. Its transformed height can read 43.99997 for a 44px link.
+              && button.offsetHeight >= 44 && link.left >= frame.left && link.right <= frame.right;
           }), 'Recovery panel fits at ' + width);
         }
         if (role === 'owner') {

@@ -32,18 +32,16 @@ body:has(dialog.tm-schedule-screen[open]) {
     position: sticky;
     top: 0;
     z-index: 4;
-    flex-wrap: nowrap;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px;
     background: var(--tm-bg);
     padding: 6px 0;
     border-bottom: 1px solid var(--tm-border);
 }
 .ap-tournament .tm-schedule-screen .tm-schedule-heading .tm-actions {
-    flex-wrap: nowrap;
-    min-width: 0;
-    overflow-x: auto;
-    padding: 4px;
+    display: contents;
 }
+.ap-tournament .tm-schedule-screen .tm-screen-toggle { margin-right: auto; }
 .ap-tournament .tm-schedule-screen .tm-schedule-controls {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -80,8 +78,36 @@ body:has(dialog.tm-schedule-screen[open]) {
 @media (max-width: 600px) {
     .ap-tournament .tm-schedule-screen .tm-schedule-controls { grid-template-columns: minmax(0, 1fr); }
     .ap-tournament .tm-schedule-screen .tm-button { white-space: normal; }
-    .ap-tournament .tm-schedule-screen .tm-schedule-heading .tm-button { white-space: nowrap; }
+    .ap-tournament .tm-schedule-screen .tm-schedule-heading .tm-button { padding-inline: 8px; }
+    .ap-tournament .tm-schedule-screen .tm-schedule-heading .tm-actions .tm-button { flex: 1 0 auto; }
+    .ap-tournament .tm-calendar-scroll { --tm-court-width: 230px; }
 }
 .ap-tournament .tm-calendar-scroll div.tm-slot,
 .ap-tournament .tm-calendar-scroll div.tm-slot:hover { cursor: default; background: transparent; }
+/* Keep the time visible even when a short booking or a long pair name limits the space. */
+.ap-tournament .tm-calendar-scroll .tm-match-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 3px 6px;
+    line-height: 14px;
+}
+.ap-tournament .tm-calendar-scroll .tm-match-card strong {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    flex: none;
+}
+.ap-tournament .tm-calendar-scroll .tm-match-card span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--tm-name-lines);
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.ap-tournament .tm-calendar-scroll .tm-match-card small {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
 .ap-tournament .tm-calendar-scroll .tm-match-card[draggable="false"] { cursor: pointer; }
