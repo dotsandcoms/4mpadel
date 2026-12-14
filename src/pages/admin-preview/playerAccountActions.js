@@ -33,7 +33,7 @@ export async function requestProfileSetupLink(client, email) {
   return { accepted: true };
 }
 
-async function verifySelectedPlayer(client, player, context, fields = 'id,name,email') {
+export async function verifySelectedPlayer(client, player, context, fields = 'id,name,email') {
   await verifyPlayerAccountAccess(client, context);
   const { data, error } = await client.from('players').select(fields).eq('id', player.id).single();
   if (error || !data || String(data.id) !== String(player.id) || data.name !== player.name || data.email !== player.email) {

@@ -1,9 +1,9 @@
 import SearchableDropdown from "../../components/SearchableDropdown";
 import RecordLoading from './RecordLoading.jsx';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { createElement, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams, useLocation, useNavigate, Link } from 'react-router-dom';
 import { animate, motion as Motion, useReducedMotion } from 'framer-motion';
-import { Activity, ArrowRight, BadgeCheck, BookOpen, ChevronLeft, ChevronRight, Download, ExternalLink, LockKeyhole, RefreshCw, Search, SquarePen, Timer, UserRound, UsersRound, IdCard, Plus, X } from 'lucide-react';
+import { Activity, ArrowRight, BadgeCheck, BookOpen, ChevronLeft, ChevronRight, Download, ExternalLink, LockKeyhole, RefreshCw, Search, ShieldAlert, SquarePen, Timer, UserRound, UsersRound, IdCard, Plus, X } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import { ADMIN_PLAYER_TEAMS } from '../../utils/adminPlayerProfile.js';
 import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
@@ -14,6 +14,7 @@ import PlayerLicenceCoverage from './PlayerLicenceCoverage';
 import './PlayersWorkspace.css';
 import PlayerProfileEditDialog from './PlayerProfileEditDialog';
 import PlayerAccountDialog from './PlayerAccountDialog';
+import PlayerTestingMode from './PlayerTestingMode';
 
 const Badge = ({ tone = 'neutral', children }) => <span className={`ap-status ap-status--${tone}`}>{children}</span>;
 const paymentTone = status => ({ paid: 'positive', success: 'positive', pending: 'warning', unpaid: 'warning', failed: 'danger', refunded: 'info', withdrawn: 'withdrawn', comped: 'violet' }[String(status).toLowerCase()] || 'neutral');
@@ -22,7 +23,7 @@ const eventUrl = id => `/admin-preview/event?event=${encodeURIComponent(id)}`;
 const normalEmail = email => String(email || '').trim().toLowerCase();
 const emptyPlayers = [];
 
-function Avatar({ player, large = false }) {
+export function Avatar({ player, large = false }) {
   const [failed, setFailed] = useState(false);
   const parts = String(player.name || '').trim().split(/\s+/);
   const initials = [parts[0], ...(parts.length > 1 ? [parts.at(-1)] : [])]
@@ -33,7 +34,7 @@ function Avatar({ player, large = false }) {
   </span>;
 }
 
-export function Dialog({ title, children, onClose, drawer = false, kicker = '4M Padel · Player records', busy = false, className = '' }) {
+export function Dialog({ title, children, onClose, closeLabel, drawer = false, kicker = '4M Padel · Player records', busy = false, className = '' }) {
   const ref = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -44,7 +45,7 @@ export function Dialog({ title, children, onClose, drawer = false, kicker = '4M 
     return () => { dialog.close(); document.body.style.overflow = overflow; active?.focus?.(); };
   }, []);
   return <dialog ref={ref} className={`pp-dialog ${drawer ? 'pp-dialog--drawer' : ''} ${className}`} aria-label={title} onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-    <div className="pp-dialog-inner"><header className="pp-dialog-header"><div><p className="ap-kicker">{kicker}</p><h2>{title}</h2></div><button className="ap-icon-button" autoFocus disabled={busy} aria-label={`Close ${title}`} onClick={onClose}><X size={20} /></button></header>{children}</div>
+    <div className="pp-dialog-inner"><header className="pp-dialog-header"><div><p className="ap-kicker">{kicker}</p><h2>{title}</h2></div><button type="button" className={closeLabel ? "ap-secondary" : "ap-icon-button"} autoFocus disabled={busy} aria-label={closeLabel || `Close ${title}`} onClick={onClose}><X size={20} aria-hidden="true" />{closeLabel}</button></header>{children}</div>
   </dialog>;
 }
 
@@ -104,7 +105,7 @@ export function PlayerDrawer({ player, userId, scopeId, season, quick, registerL
       .catch(err => publish({ error: err.message || 'Unable to read linked records' }));
     return () => controller.abort();
   }, [loadConnections, player, retry, client]);
-  const accountActions = [...(canEditProfile ? ['Edit profile'] : []), ...(canManageAccounts ? ['Send login invite', 'Reset password', 'Preview player account', 'Delete player'] : [])];
+  const accountActions = [...(canEditProfile ? ['Edit profile'] : []), ...(canManageAccounts ? ['Send login invite', 'Reset password', 'Impersonate', 'Preview player account', 'Delete player'] : [])];
   const licence = directoryLicense(player);
   const selectedPayments = connections ? [...new Map([...connections.ownPayments, ...connections.registrations.map(r => findPaymentForRegistration(connections.payments, r)).filter(Boolean)].map(p => [p.id, p])).values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))) : [];
   const ledgerPayments = selectedPayments.map(p => ({ ...p, metadata: normalizePaymentMetadata(p.metadata) }));
@@ -138,7 +139,7 @@ export function PlayerDrawer({ player, userId, scopeId, season, quick, registerL
       {tab === 'Manage' && <>
         {canManageLicences && <Link className="ap-secondary" to={`/admin-preview/licenses?license_player=${encodeURIComponent(player.id)}`}>Open player licences</Link>}
         {accountActions.length ? <div className="pp-manage-grid">{accountActions.map(action =>
-          <button key={action} className={`ap-secondary ${action === 'Delete player' ? 'pp-danger' : ''}`} onClick={() => onAction(action, player)}>{action}<ChevronRight size={16}/></button>
+          <button key={action} className={`ap-secondary ${action === 'Delete player' ? 'pp-danger' : ''}`} onClick={() => onAction(action, player)}>{action}{action === 'Impersonate' ? <ShieldAlert size={17} aria-hidden="true" /> : <ChevronRight size={16}/>}</button>
         )}</div> : <p>Platform admin access is required for account actions.</p>}
       </>}
     </div><footer className="pp-drawer-footer">{quick ? <button type="button" className="ap-secondary" onClick={onClose}>Close</button> : <a href={`${FOURM_PUBLIC_ORIGIN}/players?id=${encodeURIComponent(player.id)}`} className="ap-secondary" target="_blank" rel="noreferrer">Public profile <ExternalLink size={15} /></a>}{canEditProfile && <button className="ap-primary" onClick={() => onAction('Edit profile', player)}><SquarePen size={16} aria-hidden="true" />Edit profile</button>}</footer>
@@ -153,6 +154,9 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
   const [action, setAction] = useState(null);
+  const [testing, setTesting] = useState(null);
+  const location = useLocation();
+  const navigate = useNavigate();
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState('');
   const [membership, setMembership] = useState(null);
@@ -180,6 +184,18 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
     : view === 'directory' ? filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : [];
   const stats = useMemo(() => playerStats(players), [players]);
   const selected = players.find(p => String(p.id) === params.get('player'));
+  // Back exits testing mode. Keep the selected record and authority in memory only.
+  const testingActive = Boolean(location.state?.playerTesting && canManageAccounts && sessionId && selected
+    && testing?.player === selected && testing.userId === sessionId && testing.client === client);
+  useEffect(() => {
+    if (!testingActive) setTesting(null);
+  }, [testingActive]);
+  const openAction = (name, player) => {
+    if (name !== 'Impersonate') return setAction({ name, player });
+    if (!canManageAccounts || !sessionId || player !== selected) return;
+    setTesting({ player, userId: sessionId, client });
+    navigate({ search: location.search }, { state: { ...location.state, playerTesting: true } });
+  };
   const visiblePlayersKey = JSON.stringify(currentRows.map(player => String(player.id)).sort());
   const membershipResult = membership?.key === visiblePlayersKey && membership.directory === data
     && membership.request === directoryRequest.current && !membership.request.signal.aborted ? membership : null;
@@ -252,7 +268,7 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
           <button type="button" key={label} className="pp-stat" data-licence={licence}
             aria-pressed={(view === 'directory' ? filters.licence : '') === licence}
             onClick={() => filter({ licence, visibility: '', q: '', region: '', category: '' })}>
-            <span><Icon size={16} aria-hidden="true" />{label}</span>
+            <span>{createElement(Icon, {size:16, 'aria-hidden':true})}{label}</span>
             <strong><AnimatedCount value={value} />
               <i aria-hidden="true" style={{ '--share': `${stats.total ? value * 100 / stats.total : 0}%` }} />
             </strong>
@@ -271,8 +287,10 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
       {view === 'directory' && <nav className="ap-pagination" aria-label="Player pages"><span>{filtered.length ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)}` : '0'} of {filtered.length.toLocaleString()} {filtered.length === 1 ? 'player' : 'players'} · 50 per page</span><div><button className="ap-secondary" disabled={page === 1} onClick={() => update({ p: page - 1 })}><ChevronLeft size={16} />Previous</button><span>Page {page} of {pageCount}</span><button className="ap-secondary" disabled={page >= pageCount} onClick={() => update({ p: page + 1 })}>Next<ChevronRight size={16} /></button></div></nav>}
       </div>}
       {params.has('player') && !selected && <div className="pp-notice">This player is not available to the current account.<button className="ap-text-button" onClick={() => update({ player: '' })}>Dismiss</button></div>}
-      {selected && <PlayerDrawer userId={sessionId} scopeId={scopeId} canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={(name, player) => setAction({ name, player })} />}
+      {selected && <PlayerDrawer userId={sessionId} scopeId={scopeId} canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={openAction} />}
     </>}
+    {testingActive && <PlayerTestingMode player={selected} client={client} userId={sessionId} scopeId={scopeId}
+      onClose={() => navigate(-1)} />}
 {sessionId && (canManageAccounts || (canEditProfile && action?.name === 'Edit profile')) && (['Edit profile', 'Add player'].includes(action?.name) ? <PlayerProfileEditDialog key={`${sessionId}:${scopeId}:${action.player?.id || "new"}`} client={client} creating={action.name === "Add player"} canManageLicences={canManageLicences} canManageIdentity={canManageAccounts} canAssignPlayerTeams={canManageAccounts} playerTeamsAvailable={data?.playerTeamsAvailable} userId={sessionId} scopeId={scopeId} player={action.player} onClose={() => setAction(null)} onSaved={saved => { setData(current => current ? ({ ...current, players: action.name === "Add player" ? [saved, ...current.players] : current.players.map(player => String(player.id) === String(saved.id) ? { ...player, ...saved } : player) }) : current); setAction(null); setNotice('Player profile changes saved. No payment was collected or sign-in account migrated.'); }}/> : action && <PlayerAccountDialog client={client} userId={sessionId} scopeId={scopeId} key={`${sessionId}:${scopeId}:${action.name}:${action.player?.id}`} action={action.name} player={action.player} onClose={() => setAction(null)} onDeleted={id => {
   setAction(null);
   update({ player: '', detail: '' });
