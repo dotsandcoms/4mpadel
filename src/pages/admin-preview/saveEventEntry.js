@@ -6,7 +6,7 @@ import { readAll } from './playersData';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
 import { searchRegistrationPlayers } from '../../utils/adminEventRegistration.js';
 
-export async function saveEventEntry(event, draft, { session, scopeId = 'all', client = supabase } = {}) {
+export async function saveEventEntry(event, draft, { session, scopeId = 'all', client = supabase, beforeSave } = {}) {
   const access = await verifyEventOperationAccess({ client, eventId: event.id, expectedUserId: session?.user?.id, scopeId });
   if (!access.user?.email || !access.event.is_manual || access.event.event_status === 'cancelled') throw new Error('This event no longer accepts staff registrations.');
   const { data: division, error } = await client.from('tournament_divisions').select('id,name,entry_fee,is_active').eq('id',draft.division.id).eq('event_id',event.id).single();
@@ -22,5 +22,6 @@ export async function saveEventEntry(event, draft, { session, scopeId = 'all', c
   const registrations = await readAll(()=>client.from('event_registrations').select('id,email,division,division_id,status').eq('event_id',event.id).order('id'));
   const current = await verifyEventOperationAccess({ client, eventId: event.id, expectedUserId: session?.user?.id, scopeId });
   if (current.user.email !== access.user.email || current.event.event_status === 'cancelled') throw new Error('The event workspace changed. Reopen before saving.');
+  if (beforeSave) await beforeSave();
   return addProvisionalEntries({client,event,division,players,registrations,adminEmail:access.user.email,note:draft.note,sendEmail,logEventActivity});
 }

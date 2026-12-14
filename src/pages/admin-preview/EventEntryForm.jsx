@@ -21,11 +21,12 @@ export function EventEntryPaymentLinks({ links = [] }) {
   </section>;
 }
 
-export default function EventEntryForm({ event, divisions, onReview, search, save, onBusy = () => {} }) {
+export default function EventEntryForm({ event, divisions, fixedPlayer, onReview, search, save, onBusy = () => {} }) {
   const [draft, setDraft] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const saving = useRef(false);
-  const [team, setTeam] = useState(false), [player, setPlayer] = useState(null), [partner, setPartner] = useState(null);
+  const [team, setTeam] = useState(false), [selected, setPlayer] = useState(null), [partner, setPartner] = useState(null);
   const [divisionId, setDivisionId] = useState(''), [note, setNote] = useState('');
+  const player = fixedPlayer || selected;
   const openDivisions = divisions.filter(row => row.is_active !== false);
   const division = openDivisions.find(row => String(row.id) === divisionId)
     || (openDivisions.length === 1 ? openDivisions[0] : null);
@@ -57,7 +58,9 @@ export default function EventEntryForm({ event, divisions, onReview, search, sav
   return <form className="ap-demo-form" onSubmit={event => { event.preventDefault(); if (valid) { const next = { players: team ? [player, partner] : [player], division, note: note.trim(), payment_status: 'pending', amountDue: fee * (team ? 2 : 1) }; if (save) setDraft(next); else onReview(next); } }}>
     <div className="ap-player-payment-actions" role="group" aria-label="Entry type"><button type="button" className={team ? 'ap-secondary' : 'ap-primary'} aria-pressed={!team} onClick={() => setTeam(false)}>Single player</button><button type="button" className={team ? 'ap-primary' : 'ap-secondary'} aria-pressed={team} onClick={() => setTeam(true)}>Full team</button></div>
     <p>Add provisionally with payment pending. Mark paid or complimentary afterwards.</p>
-    <div role="group" aria-label="First player"><EventPlayerSearch selected={player} onSelect={setPlayer} search={search}/></div>
+    <div role="group" aria-label="First player">{fixedPlayer
+      ? <div className="pp-fixed-player"><strong>{player.name || 'Player #' + player.id}</strong><small>{player.email}</small></div>
+      : <EventPlayerSearch selected={player} onSelect={setPlayer} search={search}/>}</div>
     {team && <div role="group" aria-label="Second player"><h3>Partner</h3><EventPlayerSearch selected={partner} onSelect={setPartner} search={search}/></div>}
     {duplicate && <p role="alert">Choose two different players for the team.</p>}
     <label>Division<SearchableDropdown required value={division ? String(division.id) : ''} onChange={event => setDivisionId(event.target.value)}>{openDivisions.length !== 1 && <option value="">Select a division</option>}{openDivisions.map(row => <option key={row.id} value={row.id}>{row.name || row.division_name} · {row.entry_fee == null ? 'Fee unavailable' : money(Number(row.entry_fee))}</option>)}</SearchableDropdown></label>

@@ -290,6 +290,11 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
       {selected && <PlayerDrawer userId={sessionId} scopeId={scopeId} canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={openAction} />}
     </>}
     {testingActive && <PlayerTestingMode player={selected} client={client} userId={sessionId} scopeId={scopeId}
+      canManageLicences={canManageLicences} onPlayerSaved={changes => {
+        const updated = { ...selected, ...changes };
+        setData(current => current && ({ ...current, players: current.players.map(row => row === selected ? updated : row) }));
+        setTesting({ player: updated, userId: sessionId, client });
+      }}
       onClose={() => navigate(-1)} />}
 {sessionId && (canManageAccounts || (canEditProfile && action?.name === 'Edit profile')) && (['Edit profile', 'Add player'].includes(action?.name) ? <PlayerProfileEditDialog key={`${sessionId}:${scopeId}:${action.player?.id || "new"}`} client={client} creating={action.name === "Add player"} canManageLicences={canManageLicences} canManageIdentity={canManageAccounts} canAssignPlayerTeams={canManageAccounts} playerTeamsAvailable={data?.playerTeamsAvailable} userId={sessionId} scopeId={scopeId} player={action.player} onClose={() => setAction(null)} onSaved={saved => { setData(current => current ? ({ ...current, players: action.name === "Add player" ? [saved, ...current.players] : current.players.map(player => String(player.id) === String(saved.id) ? { ...player, ...saved } : player) }) : current); setAction(null); setNotice('Player profile changes saved. No payment was collected or sign-in account migrated.'); }}/> : action && <PlayerAccountDialog client={client} userId={sessionId} scopeId={scopeId} key={`${sessionId}:${scopeId}:${action.name}:${action.player?.id}`} action={action.name} player={action.player} onClose={() => setAction(null)} onDeleted={id => {
   setAction(null);

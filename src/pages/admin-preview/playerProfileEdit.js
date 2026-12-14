@@ -85,6 +85,9 @@ export async function loadEditablePlayer(client, id, context) {
   const withTeam = await read(`${editableSelection},player_team`);
   const { data, error } = withTeam.error?.code === '42703' ? await read(editableSelection) : withTeam;
   if (error || !data || String(data.id) !== String(id)) throw new Error('The player profile could not be loaded.');
+  if (context?.actingFor && (data.name !== context.actingFor.name || data.email !== context.actingFor.email)) {
+    throw new Error('The player record changed. Close and reopen the player view.');
+  }
   return data;
 }
 
@@ -108,6 +111,9 @@ export async function savePlayerProfile(client, original, draft, clubs = [], con
   const gallery = planPlayerGallery(original.additional_images, galleryChanges);
   const fresh = await loadEditablePlayer(client, original.id, context);
   const keys = Object.keys(patch);
+  if (context?.actingFor && keys.some(key => ['email', 'approved', 'rank_label', 'points', 'win_rate', 'player_team'].includes(key))) {
+    throw new Error('Use the player directory to manage account settings.');
+  }
   const canSaveTeam = Object.hasOwn(original, 'player_team') && Object.hasOwn(fresh, 'player_team');
   const editingTeam = Object.hasOwn(patch, 'player_team');
   if (editingTeam && !canSaveTeam) {
@@ -115,7 +121,7 @@ export async function savePlayerProfile(client, original, draft, clubs = [], con
   }
   if (gallery.changed) keys.push('additional_images');
   const coupledFields = [['club_id', 'home_club']];
-  const guardKeys = [...new Set([...keys, ...coupledFields.filter(pair => pair.some(key => keys.includes(key))).flat()])];
+  const guardKeys = [...new Set([...keys, ...(context?.actingFor ? ['email', 'name'] : []), ...coupledFields.filter(pair => pair.some(key => keys.includes(key))).flat()])];
   const checkFresh = row => {
     if (guardKeys.some(key => !sameProfileValue(key, row[key], original[key]))) {
       throw new Error('This profile changed since opening. Close and reopen before saving.');

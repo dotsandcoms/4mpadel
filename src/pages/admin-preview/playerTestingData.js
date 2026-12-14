@@ -4,7 +4,7 @@ import { readPublicProfileHistory } from '../../utils/publicProfileHistory';
 import { verifyPlayerAccountAccess, verifySelectedPlayer } from './playerAccountActions';
 import { readAll } from './playersData';
 
-const fields = 'id,name,email,image_url,home_club,category,region,bio,rank_label,points,license_type,paid_registration,rankedin_id,rankings,playing_hand,court_side';
+const fields = 'id,name,email,image_url,home_club,category,region,bio,rank_label,points,license_type,paid_registration,rankedin_id,rankings,preferred_ranking,playing_hand,court_side';
 const calendar = 'calendar(id,slug,event_name,start_date,end_date,venue,is_league,is_quick_event,rankedin_id,rankedin_url)';
 const normalise = value => String(value || '').trim().toLowerCase();
 
@@ -12,7 +12,7 @@ async function eventsFor(client, profile, signal) {
   const email = normalise(profile.email);
   const literal = email.replace(/[\\%_]/g, '\\$&');
   const registrations = field => readAll(() => client.from('event_registrations')
-    .select('id,event_id,email,partner_email,payment_status,partner_payment_status,status,' + calendar)
+    .select('id,event_id,division,email,partner_email,payment_status,partner_payment_status,status,' + calendar)
     .ilike(field, literal).neq('status', 'withdrawn').order('id'), signal);
   const [own, partner, archived] = await Promise.all([
     email ? registrations('email') : [],
@@ -23,7 +23,22 @@ async function eventsFor(client, profile, signal) {
   const localRegs = [...own, ...partner].filter(row => linked(row) && row.status !== 'withdrawn'
     && [normalise(row.email), normalise(row.partner_email)].includes(email));
   // Saved schedules are private to the player. Include only registrations and published participation.
-  return buildProfileTournaments(client, { ...profile, email }, { localRegs, scheduleRows: [], participants: [] }, [], signal, archived);
+  const events = await buildProfileTournaments(client, { ...profile, email }, { localRegs, scheduleRows: [], participants: [] }, [], signal, archived);
+  // A pair may have separate rows. Point at the selected player's own entry first.
+  const entries = new Map();
+  for (const row of localRegs) {
+    if (row.id == null || entries.has(String(row.id))) continue;
+    const own = normalise(row.email) === email;
+    entries.set(String(row.id), {
+      eventId: String(row.event_id), id: row.id, division: row.division, own,
+      canResolve: own && row.status === 'registered' && ['pending', 'unpaid', 'failed'].includes(row.payment_status),
+    });
+  }
+  for (const event of [...events.upcoming, ...events.past]) {
+    const rows = [...entries.values()].filter(row => row.eventId === String(event.db_id));
+    event.entries = rows.filter(row => row.own || !rows.some(own => own.own && own.division === row.division));
+  }
+  return events;
 }
 
 async function matchesFor(client, profile, signal) {
@@ -36,7 +51,7 @@ async function matchesFor(client, profile, signal) {
 
 async function paymentsFor(client, profile, signal) {
   const { data, error } = await client.from('payments')
-    .select('id,player_id,payment_type,status,amount,created_at,calendar(event_name)')
+    .select('id,event_id,player_id,payment_type,status,amount,created_at,calendar(event_name)')
     .eq('player_id', profile.id).order('created_at', { ascending: false }).limit(50).abortSignal(signal);
   if (error) throw error;
   return data.filter(row => String(row.player_id) === String(profile.id));

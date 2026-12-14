@@ -5,6 +5,9 @@ export async function verifyPlayerEditAccess(client, context) {
     }
   };
   current();
+  if (context?.actingFor) {
+    await verifyPlayerAccountAccess(client, { ...context, isCurrent: () => context.isCurrent() });
+  }
   const { data, error } = await client.auth.getUser();
   current();
   if (error || !data?.user?.email) throw new Error('Sign in before editing a player.');

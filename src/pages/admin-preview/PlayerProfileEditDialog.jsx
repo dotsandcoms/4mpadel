@@ -42,7 +42,7 @@ function PlayerGalleryReview({ photos, removed, files }) {
   </section>;
 }
 
-export default function PlayerProfileEditDialog({ player, client, onClose, onSaved, creating = false, userId, scopeId, canManageLicences, canManageIdentity = false, canAssignPlayerTeams = false, playerTeamsAvailable = false }) {
+export default function PlayerProfileEditDialog({ player, client, onClose, onSaved, creating = false, userId, scopeId, actingForPlayer = false, canManageLicences, canManageIdentity = false, canAssignPlayerTeams = false, playerTeamsAvailable = false }) {
   const [original, setOriginal] = useState(null), [draft, setDraft] = useState(null), [error, setError] = useState(''), [review, setReview] = useState(false), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false);
   const [clubs, setClubs] = useState([]), [clubError, setClubError] = useState(''), [uploading, setUploading] = useState(false), [photoNotice, setPhotoNotice] = useState('');
   const [removedGallery, setRemovedGallery] = useState([]);
@@ -54,8 +54,9 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
   const privateLock = useRef(false), privateAction = useRef(null), identityAction = useRef(null), restorePrivateAction = useRef('');
   const operationContext = useMemo(() => ({
     active: true, client, playerId: player?.id, userId, scopeId,
+    actingFor: actingForPlayer ? { name: player.name, email: player.email } : null,
     isCurrent() { return this.active; },
-  }), [client, userId, scopeId, player?.id]);
+  }), [client, userId, scopeId, player?.id, actingForPlayer, player?.name, player?.email]);
   useLayoutEffect(() => { operationContext.active = true; return () => { operationContext.active = false; }; }, [operationContext]);
   useLayoutEffect(() => {
     if (!privateView && restorePrivateAction.current) {
@@ -142,7 +143,7 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
     } catch (err) { if (mounted.current) { setError(err.message); if (lock.current) setBlocked(true); } }
     finally { lock.current = false; if (mounted.current) setBusy(false); }
   };
-  const input = (key, type = 'text') => <label key={key}>{labels[key]}<input name={key} required={key === 'name'} type={type} value={draft[key] ?? ''} onChange={e => change(key, e.target.value)}/></label>;
+  const input = (key, type = 'text') => <label key={key}>{labels[key]}<input name={key} readOnly={actingForPlayer && key === 'email'} required={key === 'name'} type={type} value={draft[key] ?? ''} onChange={e => change(key, e.target.value)}/></label>;
   const select = (key, values, placeholder = 'Select') => <label>{labels[key]}<SearchableDropdown name={key} value={draft[key] || ''} onChange={e => change(key, e.target.value)}><option value="">{placeholder}</option>{draft[key] && !values.includes(draft[key]) && <option value={draft[key]}>{draft[key]}</option>}{values.map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label>;
   const patch = review ? (creating ? playerCreationPayload(draft, clubs) : profilePatch(original, draft, clubs)) : {};
   if (privateView === 'details' || (privateView === 'identity' && canManageIdentity && scopeId === 'all')) {
@@ -173,7 +174,7 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
       <section><h3>Playing profile</h3><div className="pp-form-grid">
         <label>Category<SearchableDropdown name="category" value={draft.category || ''} onChange={e => change('category', e.target.value)}><option value="">Select Category</option>{draft.category && !Object.values(CATEGORIES).flat().includes(draft.category) && <option>{draft.category}</option>}{Object.entries(CATEGORIES).map(([group, values]) => <optgroup label={group} key={group}>{values.map(value => <option key={value}>{value}</option>)}</optgroup>)}</SearchableDropdown></label>
         {select('region', REGIONS, 'Select Region')}{input('level')}
-        {(creating ? playerTeamsAvailable : Object.hasOwn(original, 'player_team')) && (
+        {!actingForPlayer && (creating ? playerTeamsAvailable : Object.hasOwn(original, 'player_team')) && (
           <label>Player team<SearchableDropdown name="player_team" aria-label="Player team" value={draft.player_team}
             disabled={!canEditTeam} aria-describedby={canEditTeam ? undefined : 'preview-player-team-permission'}
             onChange={event => { if (canEditTeam) change('player_team', event.target.value); }}>
@@ -186,7 +187,7 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
         <div><label>Racket brand<SearchableDropdown name="racket_brand" value={BRANDS.includes(draft.racket_brand) ? draft.racket_brand : draft.racket_brand ? 'Other' : ''} onChange={e => change('racket_brand', e.target.value)}><option value="">Select Brand</option>{[...BRANDS, 'Other'].map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label>{draft.racket_brand && !BRANDS.includes(draft.racket_brand) && <label>Specify brand<input required name="custom_racket_brand" value={draft.racket_brand === 'Other' ? '' : draft.racket_brand} onChange={e => change('racket_brand', e.target.value || 'Other')}/></label>}</div>
         <div className="pp-wide"><label>Home club<SearchableDropdown name="club_id" disabled={!!clubError} value={draft.club_id || (draft.home_club ? 'Other' : '')} onChange={e => { const selected = clubs.find(club => String(club.id) === e.target.value); setDraft(current => ({ ...current, club_id: selected?.id ?? e.target.value, home_club: e.target.value ? current.home_club : '' })); }}><option value="">Select club</option>{draft.club_id && draft.club_id !== 'Other' && !clubs.some(club => String(club.id) === String(draft.club_id)) && <option value={draft.club_id}>{original.home_club || 'Current club'}</option>}{clubs.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}<option value="Other">Other (Type your own)</option></SearchableDropdown></label>{clubError && <p role="status">{clubError}</p>}{(draft.club_id === 'Other' || (!draft.club_id && draft.home_club)) && <label>Specify club name<input required name="home_club" value={draft.home_club || ''} onChange={e => setDraft(current => ({ ...current, club_id: 'Other', home_club: e.target.value }))}/></label>}</div>
       </div></section>
-      <section><h3>Rankings</h3><div className="pp-form-grid">{input('rank_label')}{input('points', 'number')}{input('win_rate')}</div></section>
+      {!actingForPlayer && <section><h3>Rankings</h3><div className="pp-form-grid">{input('rank_label')}{input('points', 'number')}{input('win_rate')}</div></section>}
       <section><h3>Photo & biography</h3><div className="pp-profile-photo">{draft.image_url ? <img src={draft.image_url} width="96" height="96" alt="Player photo preview"/> : <span>No photo</span>}<div><label>{uploading ? 'Uploading photo…' : 'Upload photo'}<input type="file" accept="image/*" disabled={creating} onChange={upload}/></label>{draft.image_url && <button type="button" className="ap-secondary" onClick={() => change('image_url', '')}>Remove photo</button>}</div></div><label>Photo URL<input name="image_url" type="url" value={draft.image_url || ''} onChange={e => change('image_url', e.target.value)}/></label>{photoNotice && <p role="status">{photoNotice}</p>}<label>Sponsors (comma separated)<input name="sponsors" value={draft.sponsors || ''} onChange={e => change('sponsors', e.target.value)}/></label><label>Biography<textarea name="bio" rows={4} value={draft.bio || ''} onChange={e => change('bio', e.target.value)}/></label></section>
       {!creating && <section className="pp-gallery" aria-label="Gallery photos">
         <div className="pp-gallery-heading"><h3>Gallery photos</h3><span aria-live="polite">{galleryCount} of {MAX_PLAYER_GALLERY_PHOTOS} photos</span></div>
@@ -202,7 +203,7 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
         </li>)}</ul>}
         {galleryCount < MAX_PLAYER_GALLERY_PHOTOS && <label>Add gallery photos<input name="gallery_photos" type="file" multiple accept={playerGalleryAccept} onChange={stageGallery} /></label>}
       </section>}
-      <section><h3>Account approval</h3><label className="pp-profile-checkbox"><input type="checkbox" name="approved" checked={draft.approved} onChange={e => change('approved', e.target.checked)}/>Approved</label><p>Manage licence coverage in the licence register.</p>{!creating && canManageLicences && <Link className="pp-profile-licence-link" to={`/admin-preview/licenses?license_player=${encodeURIComponent(player.id)}`}>Open player licences</Link>}</section>
+      {!actingForPlayer && <section><h3>Account approval</h3><label className="pp-profile-checkbox"><input type="checkbox" name="approved" checked={draft.approved} onChange={e => change('approved', e.target.checked)}/>Approved</label><p>Manage licence coverage in the licence register.</p>{!creating && canManageLicences && <Link className="pp-profile-licence-link" to={`/admin-preview/licenses?license_player=${encodeURIComponent(player.id)}`}>Open player licences</Link>}</section>}
     </fieldset>)}
     <footer className="pp-actions"><button type="button" className="ap-secondary" disabled={busy || uploading} onClick={close}>Close</button>{review && !blocked && <button type="button" className="ap-secondary" disabled={busy} onClick={() => setReview(false)}>Back to editing</button>}<button className="ap-primary" disabled={!draft || busy || uploading || blocked}>{busy ? 'Saving…' : review ? (creating ? 'Create player profile' : 'Confirm profile changes') : 'Review changes'}</button></footer>
   </form></Dialog>;
