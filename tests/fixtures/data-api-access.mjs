@@ -4,6 +4,10 @@ export const CRUD = ['delete', 'insert', 'select', 'update'];
 export const contracts = new Map();
 // Help threads are RPC-only for players, organisers and platform staff.
 for (const table of ['help_requests', 'help_replies', 'help_request_reads', 'help_support_alerts', 'authenticator_recovery_audit']) contracts.set(`public.${table}`, { anon: [], authenticated: [], service_role: [] });
+// SAPA transfers are recorded and read through the license-admin RPCs.
+for (const table of ['sapa_license_payments', 'sapa_license_payment_allocations']) {
+  contracts.set(`public.${table}`, { anon: [], authenticated: [], service_role: [] });
+}
 function group(tables, anon = [], authenticated = []) {
     for (const table of tables.split(' ')) contracts.set(`public.${table}`, { anon, authenticated, service_role: CRUD });
 }
