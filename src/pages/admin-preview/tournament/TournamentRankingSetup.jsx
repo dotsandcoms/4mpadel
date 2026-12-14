@@ -47,7 +47,7 @@ export default function TournamentRankingSetup({ rankingAccess, onBack, onEditEv
                 </button>
             </div>
         </div>
-        <p className="muted">Review ranking settings for public 4M tournaments that are still upcoming or in progress. Before a draw is saved, this check uses the division format.</p>
+        <p className="muted">Check the tier, category and points for the winner and runner-up of each upcoming or ongoing public 4M tournament. Review all placements after the draw is complete.</p>
         <p role="status" className={events?.length ? 'tm-sr-only' : 'muted'}>{!result ? 'Checking ranking setup…'
             : events?.length === 0 ? 'No ranking setup issues found in upcoming tournaments.'
                 : events?.length === 1 ? '1 tournament needs ranking setup.'

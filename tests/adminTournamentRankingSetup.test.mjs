@@ -62,7 +62,12 @@ function fixture(tables, hooks = {}) {
                     });
                     // Return small pages to exercise pagination independently of the server's row cap.
                     resolve({ data: rows.slice(range[0], range[0] + 3).map(row =>
-                        Object.fromEntries(fields.split(',').map(field => [field, row[field]]))) });
+                        Object.fromEntries(fields.split(',').map(field => {
+                            if (field === 'placements:scoring_rules->ranking_points->placements') {
+                                return ['placements', row.scoring_rules?.ranking_points?.placements];
+                            }
+                            return [field, row[field]];
+                        }))) });
                 },
             };
             return query;
@@ -106,7 +111,10 @@ test('lists public 4M ranking setup issues in date and division order', async ()
             draw(5, 2, { draw_kind: 'silver' }), draw(5, 3, { draw_kind: 'bronze' }),
             draw(6, 1), draw(9, 1, { format: 'americano' }),
         ],
-        ranking_points_table: [{ tier_id: 'gold', category: 1, round_code: 'winner', points: 100 }],
+        ranking_points_table: [
+            { tier_id: 'gold', category: 1, round_code: 'winner', points: 100 },
+            { tier_id: 'gold', category: 1, round_code: 'finalist', points: 60 },
+        ],
     });
     const result = await load(client);
     assert.deepEqual(result.map(row => [row.event.id, row.issues.map(issue => issue.divisionId)]), [
@@ -124,6 +132,39 @@ test('lists public 4M ranking setup issues in date and division order', async ()
     ]);
     assert.ok(reads.some(({ table, range }) => table === 'calendar' && range[0] > 0));
     assert.ok(reads.every(({ fields }) => fields && fields !== '*'));
+});
+
+test('checks both final placements within the exact tier and category, including saved draw rules', async () => {
+    const placements = (number, values, changes) => draw(1, number, {
+        scoring_rules: { ranking_points: { placements: values } }, ...changes,
+    });
+    const { client, reads } = fixture({
+        calendar: [event(1)],
+        tournament_divisions: Array.from({ length: 11 }, (_, index) => division(1, index + 1, {
+            ranking_tier_id: index === 2 ? 'silver' : 'gold',
+            ranking_category: index === 1 ? 2 : index === 9 ? 3 : 1,
+        })),
+        draws: [
+            placements(4, { '2nd': 0 }), placements(5, { '2nd': 30 }),
+            placements(6, { '2nd': '30' }), placements(7, { '2nd': -1 }),
+            placements(8, { '2nd': 0.5 }), placements(9, { '2nd': 2147483648 }),
+            placements(10, { '1st': 100, '2nd': 80 }),
+            placements(11, { '2nd': 50 }, { status: 'archived' }),
+        ],
+        ranking_points_table: [
+            { tier_id: 'gold', category: 1, round_code: 'winner', points: 0 },
+            { tier_id: 'gold', category: 2, round_code: 'finalist', points: 50 },
+            { tier_id: 'silver', category: 1, round_code: 'semifinal', points: 20 },
+        ],
+    });
+    const [{ issues }] = await load(client);
+    assert.deepEqual(issues.map(issue => issue.divisionId), ['1-1', '1-2', '1-3', '1-6', '1-7', '1-8', '1-9', '1-10', '1-11']);
+    assert.equal(issues[0].message, 'Missing points for the runner-up.');
+    assert.equal(issues[1].message, 'Missing points for the winner.');
+    assert.equal(issues[2].message, 'Missing points for the winner and runner-up.');
+    assert.match(issues[7].message, /No points rules/);
+    assert.ok(reads.filter(read => read.table === 'draws').every(({ fields }) =>
+        fields.includes('placements:scoring_rules->ranking_points->placements') && !fields.split(',').includes('scoring_rules')));
 });
 
 test('limits the calendar to eligible dated competitions', async () => {

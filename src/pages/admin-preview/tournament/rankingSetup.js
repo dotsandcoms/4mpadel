@@ -30,16 +30,25 @@ function isEligibleEvent(event, today) {
         && Boolean(start && end && end >= start && end >= today);
 }
 
-function divisionIssue(division, availableRules) {
+// Match the numeric placement overrides accepted by plan_admin_native_ranking_awards.
+function validPlacementPoints(value) {
+    return Number.isInteger(value) && value >= 0 && value <= 2147483647;
+}
+
+function divisionIssue(division, availableRules, draw) {
     const missing = [
         !division.ranking_tier_id && 'ranking tier',
         division.ranking_category == null && 'ranking category',
     ].filter(Boolean);
     if (missing.length) return `Missing ${missing.join(' and ')}.`;
-    if (!availableRules.has(rulesKey(division.ranking_tier_id, division.ranking_category))) {
-        return 'No points rules are configured for this ranking tier and category.';
-    }
-    return null;
+    const rounds = availableRules.get(rulesKey(division.ranking_tier_id, division.ranking_category));
+    if (!rounds) return 'No points rules are configured for this ranking tier and category.';
+
+    const uncovered = [
+        !rounds.has('winner') && !validPlacementPoints(draw?.placements?.['1st']) && 'winner',
+        !rounds.has('finalist') && !validPlacementPoints(draw?.placements?.['2nd']) && 'runner-up',
+    ].filter(Boolean);
+    return uncovered.length ? `Missing points for the ${uncovered.join(' and ')}.` : null;
 }
 
 async function readByIds(ids, makeQuery, signal) {
@@ -77,7 +86,7 @@ export async function loadUpcomingRankingSetup({ client, session, scopeId, signa
     const [divisions, draws] = await Promise.all([
         readByIds(eventIds, ids => client.from('tournament_divisions').select(divisionFields)
             .in('event_id', ids).order('event_id').order('sort_order').order('id'), signal),
-        readByIds(eventIds, ids => client.from('draws').select('id,event_id,division_id,draw_kind,status,format')
+        readByIds(eventIds, ids => client.from('draws').select('id,event_id,division_id,draw_kind,status,format,placements:scoring_rules->ranking_points->placements')
             .in('event_id', ids).eq('draw_kind', 'main').neq('status', 'archived').order('id'), signal),
     ]);
 
@@ -108,16 +117,21 @@ export async function loadUpcomingRankingSetup({ client, session, scopeId, signa
     const tierIds = [...new Set(candidates.flatMap(({ eligibleDivisions }) => eligibleDivisions
         .filter(division => division.ranking_tier_id && division.ranking_category != null)
         .map(division => division.ranking_tier_id)))];
-    const rules = await readByIds(tierIds, ids => client.from('ranking_points_table').select('tier_id,category')
+    const rules = await readByIds(tierIds, ids => client.from('ranking_points_table').select('tier_id,category,round_code')
         .in('tier_id', ids).order('tier_id').order('category').order('round_code'), signal);
-    const availableRules = new Set(rules.map(rule => rulesKey(rule.tier_id, rule.category)));
+    const availableRules = new Map();
+    for (const rule of rules) {
+        const key = rulesKey(rule.tier_id, rule.category);
+        if (!availableRules.has(key)) availableRules.set(key, new Set());
+        availableRules.get(key).add(rule.round_code);
+    }
     await verifyAccess();
 
     return candidates.flatMap(({ event, eligibleDivisions, needsDivisions }) => {
         const issues = needsDivisions
             ? [{ divisionId: null, divisionName: null, message: 'Add at least one division to configure ranking points.' }]
             : eligibleDivisions.flatMap(division => {
-                const message = divisionIssue(division, availableRules);
+                const message = divisionIssue(division, availableRules, mainDraws.get(drawKey(event.id, division.id)));
                 return message ? [{ divisionId: String(division.id), divisionName: division.name, message }] : [];
             });
         const { id, event_name, venue, start_date, end_date, sapa_status } = event;
