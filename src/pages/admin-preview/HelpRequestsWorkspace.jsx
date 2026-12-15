@@ -1,3 +1,7 @@
+import { useEffect, useMemo, useState } from 'react';
+import { supabase } from '../../supabaseClient';
+import { helpRequestApi } from './reviewHelpRequests.js';
+import { eventHelpApi, readHelpEvents } from './eventHelp.js';
 import PendingTabCount from './PendingTabCount.jsx';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useHelpUnread } from '../../components/admin/useHelpUnread';
@@ -98,10 +102,10 @@ function HelpThread({ controller }) {
   </div>;
 }
 
-function HelpWorkspace({ eventId, pendingCount }) {
+function HelpWorkspace({ eventId, pendingCount, request, picker }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { unread, revision, refresh } = useHelpUnread();
+  const { unread, revision, refresh } = useHelpUnread(!request);
   const closeTicket = () => {
     const params = new URLSearchParams(location.search);
     if (!params.has('ticket')) return;
@@ -114,14 +118,14 @@ function HelpWorkspace({ eventId, pendingCount }) {
     params.delete('ticket');
     navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state });
   };
-  const controller = useStaffHelpRequests({ revision, eventId, initialTicket: helpTicketFromSearch(location.search), onChange: refresh, onCloseTicket: closeTicket });
+  const controller = useStaffHelpRequests({ request, revision, eventId, initialTicket: helpTicketFromSearch(location.search), onChange: refresh, onCloseTicket: closeTicket });
   const { signedIn, thread, loading, busy, error, threadError, back } = controller;
   return (
     <section className="ap-communications" aria-label="Help requests">
       <CommunicationHeading eyebrow="Operate" title="Help requests"
-        description={`Player enquiries for your events and the 4M team${unread > 0 ? ` · ${unread} unread` : ''}`}
+        description={request ? 'Player enquiries for this event.' : `Player enquiries for your events and the 4M team${unread > 0 ? ` · ${unread} unread` : ''}`}
         onRefresh={controller.refresh} refreshing={loading || busy} onBack={thread ? back : undefined} backLabel="All requests" />
-      {eventId && <div className="ap-comms-inline-row ap-comms-notice"><span>Event #{eventId}</span><button className="ap-secondary" type="button" onClick={showAllEvents}>All events</button></div>}
+      {picker || (eventId && <div className="ap-comms-inline-row ap-comms-notice"><span>Event #{eventId}</span><button className="ap-secondary" type="button" onClick={showAllEvents}>All events</button></div>)}
       {signedIn && !eventId && !thread && pendingCount != null && (
         <nav className="ap-review-tabs" aria-label="Help request views">
           <button type="button" aria-pressed={!controller.status} onClick={() => controller.changeStatus('')}>All requests</button>
@@ -137,9 +141,64 @@ function HelpWorkspace({ eventId, pendingCount }) {
   );
 }
 
-export default function HelpRequestsWorkspace({ session, pendingCount }) {
+function ScopedHelp({ permissions, scope, checkPlayerAccess }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [directory, setDirectory] = useState(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    readHelpEvents(supabase, permissions, scope, signal).then(events => {
+      if (!signal.aborted) setDirectory({ events, signal, permissions, scope });
+    }).catch(() => {
+      if (!signal.aborted) setDirectory({ error: true, signal, permissions, scope });
+    });
+    return () => controller.abort();
+  }, [permissions, scope, retry]);
+
+  const ready = directory && !directory.signal.aborted && directory.permissions === permissions && directory.scope === scope;
+  const events = ready ? directory.events || [] : [];
+  const params = new URLSearchParams(location.search);
+  const requested = params.has('event');
+  const selected = requested ? eventContext(location.search) : events.length === 1 ? String(events[0].id) : '';
+  const eventId = events.some(event => String(event.id) === selected) ? selected : '';
+  const request = useMemo(() => eventId && eventHelpApi({
+    client: supabase, permissions, scope, eventId, request: helpRequestApi, checkPlayerAccess, signal: directory.signal,
+  }), [eventId, permissions, scope, checkPlayerAccess, directory]);
+  const choose = value => {
+    params.set('event', value);
+    params.delete('ticket');
+    navigate({ pathname: location.pathname, search: params.toString() });
+  };
+  const picker = events.length > 0 && <label className="ap-comms-field">
+    <span>Event</span>
+    <SearchableDropdown value={eventId} onChange={e => choose(e.target.value)}>
+      <option value="" disabled>Choose an event</option>
+      {events.map(event => <option key={event.id} value={String(event.id)}>
+        {event.event_name || 'Event #' + event.id}{event.start_date ? ' · ' + event.start_date : ''}
+      </option>)}
+    </SearchableDropdown>
+  </label>;
+  if (eventId) return <HelpWorkspace key={eventId} eventId={eventId} request={request} picker={picker} />;
+  return <section className="ap-communications" aria-label="Help requests">
+    <CommunicationHeading eyebrow="Operate" title="Help requests" onRefresh={() => setRetry(n => n + 1)}
+      description="Player enquiries for events you manage." />
+    {picker}
+    <p className="ap-comms-notice" role="status">{!ready ? 'Checking your events…'
+      : directory.error ? 'Your events could not be loaded. Refresh to try again.'
+      : requested ? 'That event is unavailable in this workspace.'
+      : events.length ? 'Choose an event to see its help requests.' : 'No events are available in this workspace.'}</p>
+  </section>;
+}
+
+export default function HelpRequestsWorkspace({ session, pendingCount, permissions, scope, platformAdmin, checkPlayerAccess }) {
   const { search } = useLocation();
-  const eventId = eventContext(search);
   const actor = session?.user;
-  return actor?.id ? <HelpWorkspace pendingCount={pendingCount} key={`${actor.id}:${actor.email}:${eventId}`} eventId={eventId} /> : null;
+  if (!actor?.id) return null;
+  if (!platformAdmin || checkPlayerAccess || permissions?.role !== 'super_admin' || scope?.id !== 'all') {
+    return <ScopedHelp permissions={permissions} scope={scope} checkPlayerAccess={checkPlayerAccess} />;
+  }
+  const eventId = eventContext(search);
+  return <HelpWorkspace pendingCount={pendingCount} key={actor.id + ':' + eventId} eventId={eventId} />;
 }

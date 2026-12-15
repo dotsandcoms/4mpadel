@@ -1,4 +1,5 @@
 import { reviewQueue } from './admin-preview/adminReviewData.js';
+import { calendarCreationHost } from './admin-preview/calendarEditing.js';
 import { usePlayerWorkspace } from './admin-preview/playerWorkspaces';
 import { PlayerWorkspaceBanner } from './admin-preview/PlayerAdminControls';
 import SearchableDropdown from "../components/SearchableDropdown";
@@ -1645,7 +1646,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
   const canSeeWorkspace = canOpen(page) && Boolean(scope);
   const displayedScope = scope || { id: 'all', label: 'My authorised access' };
   const eventListKey = JSON.stringify([session?.user?.id, displayedScope.id]);
-  const canCreateEvents = canOpen('calendar') && permissions?.role === 'super_admin' && displayedScope.id === 'all';
+  const canCreateEvents = canOpen('calendar') && (platformAdmin || Boolean(calendarCreationHost(permissions, displayedScope.id)));
   const requestedRegistrationId = queryParams.get('registration') || context.registration?.id;
   const selectedRegistration = requestedRegistrationId == null ? null
     : data.registrations.find(item => String(item.id) === String(requestedRegistrationId));
@@ -1685,7 +1686,10 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     canOpenPushBroadcasts={!localFixture && scope.id === 'all' && canOpen('push')}
     canOpenEmailBroadcast={!localFixture && scope.id === 'all' && canOpen('email')}
     canPreviewOrganiserAccess={!localFixture && permissions?.role === 'super_admin' && scope.id === 'all'} />;
-  else if (page === 'help') content = <HelpRequestsWorkspace pendingCount={pageQueue?.total} session={session} />;
+  else if (page === 'help') content = <HelpRequestsWorkspace
+    key={JSON.stringify([userId, acting?.player.id, scope.id, playerRefresh])}
+    permissions={permissions} scope={scope} platformAdmin={platformAdmin} session={session}
+    checkPlayerAccess={acting ? playerWorkspace.checkPlayerAccess : undefined} pendingCount={pageQueue?.total} />;
   else if (page === 'security') content = <AccountSecurityWorkspace session={session} permissions={permissions} client={supabase} targetEmail={session?.user?.email} />;
   else if (page === 'audit-log') content = <ReviewAuditWorkspace key={scope.id} client={supabase} permissions={permissions} scope={scope} refreshRevision={playerRefresh} />;
   else if (page === 'integrations') content = <ReviewIntegrationsWorkspace canOpen={canOpen} />;
@@ -1730,7 +1734,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
   else if (page === 'events') content = <EventManagerDashboard key={eventListKey} events={data.events} registrations={data.registrations} go={go} session={session} scopeId={scope.id} canOpenCalendar={canOpen('calendar')} canReadSnapshots={Boolean(session) && !localFixture}
     cache={eventManagerCache} refreshingEvents={data.refreshingEvents}
     showBronzeEvents={bronzePreference?.key === eventListKey && bronzePreference.value} onShowBronzeEvents={value => setBronzePreference({ key: eventListKey, value })}
-    canBulkSyncRankedin={platformAdmin} canRemoveEvents={Boolean(session) && !localFixture && canCreateEvents} onRefresh={data.reload} />;
+    canBulkSyncRankedin={platformAdmin} canRemoveEvents={platformAdmin} onRefresh={data.reload} />;
   else if (page === 'event' && focusEventId && data.loading) content = <section className="ap-section ap-live-loading"><LoaderCircle className="ap-spin" /><h2>Loading the live event</h2><p>Reading the event, registrations, payments, divisions and activity available to your admin account.</p></section>;
   else if (page === 'event' && focusEventId && data.error) content = <section className="ap-section ap-live-loading"><AlertCircle size={24} /><h2>The live event could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'event' && queryParams.get('action') === 'host-draw') content = canPrepareHostDraw
@@ -1778,7 +1782,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
   else if (page === 'event') content = <EventCommandCentre event={activeEvent} registrations={data.registrations} go={go} />;
   else if (page === 'calendar' && session && (permissionsLoading || !permissions)) content = <section className="ap-section" role="status">Checking Calendar access…</section>;
   else if (page === 'calendar' && session && !canOpen('calendar')) content = <section className="ap-section"><h2>Calendar access is required</h2><p>Your account does not have Calendar admin permission.</p></section>;
-  else if (page === 'calendar') content = <CalendarWorkspace pendingApprovals={reviewCounts ? reviewCounts.calendar ?? 0 : null} key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} permissions={permissions} scope={scope} scopeId={scope.id} canManageEvents={platformAdmin} />;
+  else if (page === 'calendar') content = <CalendarWorkspace checkPlayerAccess={acting ? playerWorkspace.checkPlayerAccess : undefined} pendingApprovals={reviewCounts ? reviewCounts.calendar ?? 0 : null} key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} permissions={permissions} scope={scope} scopeId={scope.id} canManageEvents={platformAdmin} />;
   else if (page === 'registrations' && data.loading) content = <section className="ap-section"><RecordLoading label="Loading available events…" detail="Reading events for the selected workspace." /></section>;
   else if (page === 'registrations' && data.error) content = <section className="ap-section ap-live-loading" role="alert"><h2>Registrations could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'registrations') content = <RegistrationsWorkspace client={supabase} session={session} scopeId={scope.id}

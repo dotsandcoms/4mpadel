@@ -12,7 +12,7 @@ export const reviewPages = [
 
 const moduleTabs = { home: 'dashboard', email: 'email-broadcast', push: 'email-broadcast' };
 const managed = row => row.member_role === 'owner' || row.member_role === 'admin';
-const scopedPages = ['home', 'events', 'registrations', 'calendar', 'reports', 'payouts', 'organisations', 'clubs', 'audit-log'];
+const scopedPages = ['home', 'events', 'registrations', 'calendar', 'help', 'reports', 'payouts', 'organisations', 'clubs', 'audit-log'];
 const routeAliases = { event: 'events', payment: 'registrations', player: 'players', integrations: 'settings' };
 const reviewPage = page => routeAliases[page] || page;
 
