@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { ClipboardCheck } from 'lucide-react';
+import { ProfileSummary } from './EntityProfileOverview.jsx';
 import EntityProfileReviewValue from './EntityProfileReviewValue';
 import { loadEntityDecision, loadEntityDecisionTargets, saveEntityDecision } from './entityDecisions';
 
@@ -150,8 +152,9 @@ export default function EntityDecisionPanel({
       </div>
     </section>;
   if (sanctionTarget) return <>{feedback}{decision}</>;
+  const pendingCount = data ? data.applications.length + data.sanctions.length + data.amendments.length : null;
   return <details className="of-related" open={review ? true : undefined}>
-    <summary>Pending decisions ({data ? data.applications.length + data.sanctions.length + data.amendments.length : '…'})</summary>
+    <ProfileSummary icon={ClipboardCheck} count={pendingCount} pending={pendingCount > 0}>Pending decisions</ProfileSummary>
     {feedback}
     {decision || (data && options.map(([list,type,label,button])=><section className="of-decision-list" key={list}><h3>{label} ({data[list].length})</h3>
       {data[list].length ? <ul>{data[list].map(row=><li key={row.id}><span>{row.name || row.event_name}</span>

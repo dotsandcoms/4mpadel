@@ -1,4 +1,5 @@
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
+import { CalendarDays, ExternalLink, Landmark, Settings2, SquarePen, Users } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import RecordLoading from './RecordLoading';
 import {ENTITY_FIELDS,loadEntities,saveEntityProfile,entityPatch,entityEqual,loadEntityRelated,loadOrganisationRejectionFeedback,createFederation,federationSlug} from './organisationFederationData';
@@ -6,7 +7,7 @@ import {useEventOperation} from './useEventOperation';
 import FederationProfileFields from './FederationProfileFields';
 import FederationMembersDialog from './FederationMembersDialog.jsx';
 import FederationOrganisationLinks from './FederationOrganisationLinks.jsx';
-import EntityProfileOverview, { EntityProfileHeader } from './EntityProfileOverview.jsx';
+import EntityProfileOverview, { EntityProfileHeader, LinkedRecords, ProfileSummary } from './EntityProfileOverview.jsx';
 import OrganisationProfileFields, { ProfileImageUpload } from './OrganisationProfileFields.jsx';
 import OrganisationRecordDialog from './OrganisationRecordDialog.jsx';
 import OrganisationRelationships from './OrganisationRelationships.jsx';
@@ -219,18 +220,15 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
   const displayed = result || row;
   const organisation = kind === 'organisations';
   const publicProfile = displayed.slug && displayed.status === (organisation ? 'approved' : 'published');
-  const actions = <div className="of-profile-actions">
-    {!readOnly && !result && !decisionDone && <button type="button" ref={editTrigger} className="ap-primary" disabled={decisionBusy}
-      onClick={() => setEditing(true)}>Edit profile</button>}
-    {onOpenHost && <button className="ap-secondary" type="button" disabled={decisionBusy} onClick={onOpenHost}>Open host events</button>}
-    {organisation && displayed.status === 'approved' && onOpenPayouts && <button className="ap-secondary" type="button" disabled={decisionBusy}
-      onClick={() => onOpenPayouts(displayed)}>Banking and payouts</button>}
-    {organisation && onRecordAction && !decisionDone && <button className="ap-secondary" type="button" disabled={decisionBusy}
-      onClick={() => onRecordAction('team')}>Manage members</button>}
-    {canManageFederationMembers && <button ref={memberTrigger} type="button" className="ap-secondary" disabled={decisionBusy}
-      onClick={() => setFederationMembersOpen(true)}>Manage members</button>}
-    {publicProfile && <a className="ap-secondary" target="_blank" rel="noopener noreferrer"
-      href={`https://4mpadel.co.za/${kind}/${encodeURIComponent(displayed.slug)}`}>View public page</a>}
+  const actions = <div className="of-profile-shortcuts">
+    {onOpenHost && <button type="button" disabled={decisionBusy} onClick={onOpenHost}>
+      <CalendarDays size={18} aria-hidden="true" />Open host events</button>}
+    {organisation && displayed.status === 'approved' && onOpenPayouts && <button type="button" disabled={decisionBusy}
+      onClick={() => onOpenPayouts(displayed)}><Landmark size={18} aria-hidden="true" />Banking and payouts</button>}
+    {organisation && onRecordAction && !decisionDone && <button type="button" disabled={decisionBusy}
+      onClick={() => onRecordAction('team')}><Users size={18} aria-hidden="true" />Manage members</button>}
+    {canManageFederationMembers && <button ref={memberTrigger} type="button" disabled={decisionBusy}
+      onClick={() => setFederationMembersOpen(true)}><Users size={18} aria-hidden="true" />Manage members</button>}
   </div>;
   return <><dialog ref={bindDialog} className="ap-payment-dialog of-dialog of-profile-dialog" aria-labelledby="of-profile-title"
     onCancel={event => { event.preventDefault(); requestLeave('close'); }}>
@@ -242,16 +240,15 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
           <EntityProfileOverview kind={kind} row={displayed} media={safeMedia} actions={actions} readOnly={readOnly} />
           {organisation && canManageLinks && row.status === 'rejected' && <OrganisationRejectionFeedback
             client={client} userId={session?.user?.id} scopeId={scopeId} organisationId={row.id} />}
-          <details className="of-related" onToggle={event => { if (event.currentTarget.open) setLinkedRecordsOpened(true); }}>
-            <summary>Linked records{related ? ` · ${related.events.length} ${related.events.length === 1 ? 'event' : 'events'}` : ''}</summary>
+          <details className="of-related of-linked-records" open={organisation || undefined}
+            onToggle={event => { if (event.currentTarget.open) setLinkedRecordsOpened(true); }}>
+            <ProfileSummary icon={CalendarDays} count={related && `${related.events.length} ${related.events.length === 1 ? 'event' : 'events'}`}>
+              Linked records
+            </ProfileSummary>
             {canManageFederationLinks && linkedRecordsOpened && <FederationOrganisationLinks {...{ client, session, scopeId }}
               federation={displayed} onBusyChange={changeDecisionBusy} onChanged={() => setRelationshipRevision(value => value + 1)} />}
-            {relatedError ? <p role="alert">{relatedError}</p> : !related ? <p>Loading linked records…</p> : <>
-              {!organisation && !canManageFederationLinks && <><h3>Organisations ({related.organisations.length})</h3>
-                {related.organisations.map(item => <p key={item.id}>{item.name} · {item.status}</p>)}</>}
-              <h3>Events ({related.events.length})</h3>
-              {related.events.map(item => <p key={item.id}>{item.event_name} · {item.start_date || 'Date not recorded'} · {item.federation_sanction_status || item.sanction_status || 'Status not recorded'}{item.pending_changes_status === 'pending' ? ' · Amendment pending' : ''}</p>)}
-            </>}
+            {relatedError ? <p role="alert">{relatedError}</p> : !related ? <p role="status">Loading linked records…</p> :
+              <LinkedRecords events={related.events} organisations={!organisation && !canManageFederationLinks ? related.organisations : null} />}
           </details>
           {!result && !decisionDone && <EntityDecisionPanel key={relationshipRevision} kind={kind} client={client} session={session} scopeId={scopeId} entity={row}
             profileBusy={busy} onBusyChange={changeDecisionBusy} onSaved={outcome => {
@@ -260,7 +257,8 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
           {organisation && canManageLinks && !result && !decisionDone && <OrganisationRelationships client={client} organisation={row} session={session}
             scopeId={scopeId} onBusyChange={changeDecisionBusy} />}
           {organisation && onRecordAction && !decisionDone && <details className="of-related">
-            <summary>Administrative actions</summary><button className="ap-danger" type="button" disabled={decisionBusy}
+            <ProfileSummary icon={Settings2}>Administrative actions</ProfileSummary>
+            <button className="ap-danger" type="button" disabled={decisionBusy}
               onClick={() => onRecordAction('delete')}>Delete organisation</button>
           </details>}
           {decisionDone && <p role="status" className="of-profile-notice">Application decision saved. Close to return to the updated register.</p>}
@@ -296,7 +294,11 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
         </div>}
       </div>
       <footer className="of-profile-footer">
+        {overview && publicProfile && <a className="of-profile-public" target="_blank" rel="noopener noreferrer"
+          href={`https://4mpadel.co.za/${kind}/${encodeURIComponent(displayed.slug)}`}>View public page <ExternalLink size={15} aria-hidden="true" /></a>}
         <button className="ap-secondary" type="button" disabled={busy || decisionBusy} onClick={() => requestLeave('close')}>{result ? 'Done' : 'Close'}</button>
+        {overview && !readOnly && !result && !decisionDone && <button type="button" ref={editTrigger} className="ap-primary" disabled={decisionBusy}
+          onClick={() => setEditing(true)}><SquarePen size={16} aria-hidden="true" />Edit profile</button>}
         {!creating && !overview && <button type="button" className="ap-secondary" disabled={busy || decisionBusy}
           onClick={() => requestLeave('overview')}>Back to overview</button>}
         {creating && result && <button className="ap-primary" type="button" onClick={() => onOpenCreated(result)}>Open federation profile</button>}

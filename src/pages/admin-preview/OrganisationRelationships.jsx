@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { Images } from 'lucide-react';
+import { ProfileSummary } from './EntityProfileOverview.jsx';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { loadOrganisationRelationships, reviewOrganisationRelationship, saveOrganisationRelationship } from './organisationRelationships.js';
 
@@ -40,7 +42,7 @@ export default function OrganisationRelationships({ client, organisation, sessio
     </SearchableDropdown></label><button type="button" className="ap-secondary" disabled={!choice[kind]||busy} onClick={()=>inspect(kind,choice[kind],'link')}>Review {kind} link</button>
   </div>;
   return <details className="of-related" onToggle={event=>{if(event.currentTarget.open)setOpened(true);}}>
-    <summary>Gallery and federation relationships</summary>
+    <ProfileSummary icon={Images}>Gallery and federation relationships</ProfileSummary>
     {feedback?.message&&<p role="status">{feedback.message}</p>}
     {feedback?.error&&<p role="alert">{feedback.error}</p>}
     {opened&&!current?<p role="status">Loading relationships…</p>:current?.error?<p role="alert">{current.error}</p>:current?.value&&<div className="of-decision-list">
