@@ -102,17 +102,21 @@ test('saved Playtomic level is loaded from private profile details, including ze
     assert.equal(app.find('Field', p => p.label === 'Playtomic level').props.editable, false);
   }
 });
-test('RankedIn No and an optional missing or unavailable rating do not block Continue', async () => {
+test('an unlinked 4M player can continue directly to divisions without a rating', async () => {
   for (const detail of [{}, { levelError: true }, { playtomic_no_profile: true, playtomic_level: 3.25 }]) {
     const app = await screen(undefined, {}, null, null, { ...detail, rankedin_id: null });
-    app.find('Choices').props.onChange('no');
-    assert.equal(app.find('ActionButton', p => p.label === 'Continue to Division').props.disabled, false);
+    const continueButton = app.find('ActionButton', p => p.label === 'Continue to Division');
+    assert.equal(continueButton.props.disabled, false);
+    assert.equal(app.find('Choices'), undefined);
     assert.equal(app.find('Field', p => p.label === 'Playtomic level').props.value, '');
+    continueButton.props.onPress();
+    assert.ok(app.find('DivisionOptions'));
+    assert.deepEqual(app.browserVisits, []);
+    assert.deepEqual(app.requests, []);
   }
 });
 test('missing phone is explained and saving the profile enables Continue on return', async () => {
   const app = await screen(undefined, {}, null, null, { contact_number: ' ', rankedin_id: null });
-  app.find('Choices').props.onChange('no');
   assert.equal(app.find('ActionButton', p => p.label === 'Continue to Division').props.disabled, true);
   assert.ok(app.find('Text', p => p.accessibilityRole === 'alert' && p.children.join('').includes('mobile number')));
   app.find('ActionButton', p => p.label === 'Edit my profile').props.onPress();
@@ -204,8 +208,9 @@ test('paying only a partner selects only their fee for review', async () => {
 });
 test('new registration preserves each division partner when returning from review', async () => {
   const app = await screen();
-  assert.ok(app.find('Choices'));
-  app.find('ActionButton', p => p.label === 'Continue to Division').props.onPress();
+  const continueButton = app.find('ActionButton', p => p.label === 'Continue to Division');
+  assert.equal(continueButton.props.disabled, false);
+  continueButton.props.onPress();
   app.find('DivisionOptions').props.onToggle('men40');
   app.find('DivisionOptions').props.onChange('men40', { partnerEmail: 'brad@example.com', partnerName: 'Brad', payForPartner: true });
   app.find('ActionButton', p => p.label === 'Continue to Review & Pay').props.onPress();

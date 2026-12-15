@@ -485,7 +485,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
 
     const [licenseInfo, setLicenseInfo] = useState({ active: false, label: 'No active license' });
 
-    const [hasRankedinAccount, setHasRankedinAccount] = useState(null);
     const [selfPlaytomicLevel, setSelfPlaytomicLevel] = useState('');
 
     const [agreeRules, setAgreeRules] = useState(false);
@@ -722,7 +721,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         }
         const { data, error } = await supabase
             .from('players')
-            .select('id, name, contact_number, email, license_type, paid_registration, image_url, points, level, approved, rankedin_id, temporary_licenses(event_id, event_date)')
+            .select('id, name, contact_number, email, license_type, paid_registration, image_url, points, level, approved, temporary_licenses(event_id, event_date)')
             .ilike('email', userEmail)
             .maybeSingle();
         if (error) {
@@ -753,12 +752,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     useEffect(() => {
         loadRegisteredWeekIds();
     }, [loadRegisteredWeekIds]);
-
-    useEffect(() => {
-        if (profile?.rankedin_id) {
-            setHasRankedinAccount((prev) => (prev === null ? true : prev));
-        }
-    }, [profile?.rankedin_id]);
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
@@ -1363,7 +1356,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         paymentRetryRef.current = false;
         setConfirmedPaidTotal(null);
         setWizardStep(1);
-        setHasRankedinAccount(isWeeklyEvent ? false : null);
         setSelfPlaytomicLevel('');
         setAgreeRules(false);
         setAgreeComplete(false);
@@ -3612,10 +3604,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         }
         if (wizardStep === 1) {
             if (!userEmail) { toast.error('Please log in to continue'); return; }
-            if (!isWeeklyEvent && hasRankedinAccount === null) {
-                toast.error('Please confirm whether you have a Rankedin account');
-                return;
-            }
             setWizardStep(2);
             return;
         }
@@ -4019,51 +4007,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                         </div>
                                     </CardBody>
                                 </Card>
-
-                                {!isWeeklyEvent && (
-                                <Card>
-                                    <CardHeader title="Rankedin Account" soft />
-                                    <CardBody className="space-y-3">
-                                        <p className="text-xs text-slate-600 font-normal">Do you have a Rankedin account?</p>
-                                        <div className="flex rounded-full border border-gray-200 overflow-hidden p-0.5 bg-white">
-                                            {[
-                                                [true, 'Yes'],
-                                                [false, 'No'],
-                                            ].map(([val, label]) => {
-                                                const isSelected = hasRankedinAccount === val;
-                                                return (
-                                                    <button
-                                                        key={String(val)}
-                                                        type="button"
-                                                        onClick={() => setHasRankedinAccount(val)}
-                                                        className={`flex-1 px-4 py-2 rounded-full text-xs font-semibold transition-colors ${isSelected ? '' : 'bg-white text-slate-600'}`}
-                                                        style={isSelected ? { backgroundColor: accent, color: btnTextColor } : undefined}
-                                                    >
-                                                        {label}
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-
-                                        {hasRankedinAccount === false && (
-                                            <div className="flex items-start gap-2.5 text-blue-800 bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs font-normal leading-snug">
-                                                <Info size={16} className="shrink-0 mt-0.5 text-blue-600" />
-                                                <p>If you do not have a Rankedin account, please create one if you want ranking points.</p>
-                                            </div>
-                                        )}
-
-                                        {hasRankedinAccount === true && displayProfile?.rankedin_id && (
-                                            <div className="flex items-start gap-2.5 text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs font-normal leading-snug">
-                                                <Check size={16} className="shrink-0 mt-0.5 text-emerald-600" />
-                                                <p>
-                                                    Rankedin ID linked to your 4M profile:{' '}
-                                                    <span className="font-mono font-medium">{displayProfile.rankedin_id}</span>
-                                                </p>
-                                            </div>
-                                        )}
-                                    </CardBody>
-                                </Card>
-                                )}
                             </>
                         )}
                     </WizardStepWrap>
@@ -5784,7 +5727,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                         <PrimaryBtn
                                             onClick={wizardStep === 4 || wizardStep === 5 ? handleWizardPrimaryAction : (wizardMode === 'addPartner' && wizardStep === 2 ? goNext : goNext)}
                                             disabled={processing || checkoutPreparing
-                                                || (wizardStep === 1 && (!userEmail || (!isWeeklyEvent && hasRankedinAccount === null)))
+                                                || (wizardStep === 1 && !userEmail)
                                                 || (wizardStep === 4 && (!agreeRules || !agreeComplete || (requiresSapaAgreement && !agreeSapa)
                                                     || (isPartnerPayment && (commerceLoading || !partnerPaymentEntry?.partnerRegistrationId))))}
                                         >
