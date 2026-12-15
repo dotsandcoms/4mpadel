@@ -1,0 +1,120 @@
+/* Live and compatibility builders share this preview-only class. The cancel
+   confirmation and Places results are mounted outside .ap-root. The layer
+   outranks the earlier unlayered !important colours regardless of chunk order. */
+@layer court-builders {
+  .ap-live-event-editor {
+    background: rgb(10 33 60 / 50%) !important;
+  }
+  .ap-live-event-editor :is([class*="bg-black"], [class*="bg-white/"], [class*="bg-[#"]) {
+    background-color: var(--ap-bg) !important;
+  }
+  .ap-live-event-editor :is([class*="border-white"], [class*="border-padel-green/"]) {
+    border-color: var(--ap-line) !important;
+  }
+  .ap-live-event-editor :is([class*="text-white"], .text-gray-200, .text-gray-300) {
+    color: var(--ap-ink) !important;
+  }
+  .ap-live-event-editor :is(.text-gray-400, .text-gray-500, .text-gray-600) {
+    color: var(--ap-muted) !important;
+  }
+  .ap-live-event-editor :is([class*="text-padel-green"], [class*="text-blue-"], [class*="text-sky-"]) {
+    color: var(--ap-accent) !important;
+  }
+  .ap-live-event-editor :is([class*="text-emerald-"], [class*="text-green-"]) { color: var(--ap-positive) !important; }
+  .ap-live-event-editor :is([class*="text-amber-"], [class*="text-yellow-"], [class*="text-orange-"]) { color: var(--ap-warning) !important; }
+  .ap-live-event-editor [class*="text-red-"] { color: var(--ap-danger) !important; }
+  .ap-live-event-editor :is([class*="bg-padel-green/"], [class*="bg-sky-"], [class*="bg-blue-"]) {
+    background-color: var(--ap-info-bg) !important;
+    border-color: color-mix(in srgb, var(--ap-accent) 45%, white) !important;
+  }
+  .ap-live-event-editor :is([class*="bg-amber-"], [class*="bg-yellow-"], [class*="bg-orange-"]) { background-color: var(--ap-warning-bg) !important; }
+  .ap-live-event-editor [class*="bg-red-"] { background-color: var(--ap-danger-bg) !important; }
+  .ap-live-event-editor :is([class*="bg-green-"], [class*="bg-emerald-"]) { background-color: var(--ap-positive-bg) !important; }
+  .ap-live-event-editor :is([class~="hover:bg-padel-green"], [class~="hover:bg-white/5"]):not([class*="bg-padel-green/"]):not(.bg-padel-green) {
+    background-color: transparent !important;
+  }
+  .ap-live-event-editor :is([class~="hover:bg-padel-green"], [class*="hover:bg-white/"]):hover,
+  .ap-live-event-editor [role="option"][aria-selected="true"] {
+    background-color: var(--ap-info-bg) !important;
+    color: var(--ap-accent) !important;
+  }
+  .ap-live-event-editor .h-5.w-9.rounded-full:not(.bg-padel-green) { background-color: var(--ap-muted) !important; }
+  .ap-live-event-editor :is(.bg-padel-green, button[aria-current="step"]) {
+    background-color: var(--ap-accent) !important;
+    color: var(--ap-on-accent) !important;
+  }
+  .ap-live-event-editor button.bg-red-500 {
+    background-color: var(--ap-danger) !important;
+    color: white !important;
+  }
+  .ap-live-event-editor > .fixed { background-color: rgb(10 33 60 / 50%) !important; }
+  .ap-live-event-editor > div:first-child,
+  .ap-live-event-editor > .fixed > div,
+  .ap-live-event-editor [role="listbox"] {
+    background: var(--ap-surface) !important;
+    border-color: var(--ap-line) !important;
+  }
+  .ap-live-event-editor :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select, .ap-select-trigger, textarea, [contenteditable="true"]) {
+    background: var(--ap-surface) !important;
+    border-color: var(--ap-line-strong) !important;
+    color: var(--ap-ink) !important;
+  }
+  .ap-live-event-editor :is(input, textarea)::placeholder { color: var(--ap-muted) !important; }
+  .ap-live-event-editor :is(input, textarea, select, .ap-select-trigger)[aria-invalid="true"] { border-color: var(--ap-danger) !important; }
+  .ap-live-event-editor :focus-visible { outline: 2px solid var(--ap-accent) !important; outline-offset: 2px; }
+  .ap-live-event-editor :is(input, textarea, select):focus-visible { border-color: var(--ap-accent) !important; }
+
+  body:has(.ap-live-event-editor) .pac-container {
+    background: var(--ap-surface) !important;
+    border-color: var(--ap-line) !important;
+    box-shadow: 0 8px 30px rgb(12 38 68 / 16%) !important;
+  }
+  body:has(.ap-live-event-editor) :is(.pac-item, .pac-item-query, .pac-matched) {
+    color: var(--ap-ink) !important;
+    border-color: var(--ap-line) !important;
+  }
+  body:has(.ap-live-event-editor) :is(.pac-item:hover, .pac-item-selected) { background: var(--ap-info-bg) !important; }
+}
+.ap-live-event-editor:is([role="dialog"], body > div) {
+  color-scheme: light;
+  color: var(--ap-ink);
+  font-family: var(--fourm-workspace-font);
+  font-variant-numeric: tabular-nums;
+}
+.ap-live-event-editor > div:first-child[role="dialog"],
+.ap-live-event-editor[role="dialog"] > div:first-child,
+.ap-live-event-editor > .fixed > div,
+.ap-live-event-editor [role="listbox"] { box-shadow: 0 20px 65px rgb(12 38 68 / 18%); }
+body:has(.ap-live-event-editor) .pac-logo::after { filter: none; }
+.ap-live-event-editor input:is([type="checkbox"], [type="radio"]) { accent-color: var(--ap-accent); }
+.ap-live-event-editor .custom-scrollbar { scrollbar-color: var(--ap-line-strong) var(--ap-surface); }
+.ap-live-event-editor [aria-current="step"] { font-weight: 700; }
+.ap-live-event-editor :is(nav, .overflow-x-auto):has(> [aria-current="step"]) { flex-shrink: 0; scrollbar-width: thin; }
+.ap-live-event-editor :is(button.rounded-xl, [role="listbox"]) { border-radius: 8px; }
+.ap-live-event-editor > div[aria-labelledby="cancel-event-title"] {
+  max-width: min(540px, 100%);
+  max-height: 92dvh;
+  overflow-y: auto;
+}
+.ap-live-event-editor > div[aria-labelledby="cancel-event-title"] > .justify-end { flex-wrap: wrap; }
+
+.ap-root .ap-rich-editor { border-color: var(--ap-line-strong); color: var(--ap-ink); }
+.ap-root .ap-rich-editor:focus-within { border-color: var(--ap-accent); outline-color: var(--ap-accent); }
+.ap-root .ap-rich-toolbar { border-color: var(--ap-line); }
+.ap-root .ap-rich-toolbar button:hover { background: var(--ap-info-bg); color: var(--ap-accent); }
+.ap-root .ap-rich-content:empty::before, .ap-live-event-editor .rte-content:empty::before { color: var(--ap-muted); }
+.ap-root .ap-rich-content a, .ap-live-event-editor .rte-content a { color: var(--ap-accent); text-decoration: underline; }
+.ap-payment-dialog.ap-rehearsal-dialog iframe { background: var(--ap-bg); }
+.ap-rehearsal-dialog .ap-player-payment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ap-rehearsal-dialog .ap-player-payment-actions .ap-secondary { margin: 0; }
+@media (max-width: 600px) {
+  .ap-payment-dialog.ap-rehearsal-dialog { width: calc(100vw - 12px); max-height: 96dvh; }
+  .ap-payment-dialog.ap-rehearsal-dialog header { padding: 12px; gap: 10px; }
+  .ap-payment-dialog.ap-rehearsal-dialog header h2 { font-size: 20px; }
+  .ap-payment-dialog.ap-rehearsal-dialog header p { margin: 2px 0; font-size: 12px; }
+  .ap-payment-dialog.ap-rehearsal-dialog iframe { height: 72dvh; }
+
+  .ap-live-event-editor[role="dialog"] > div:first-child > .border-t > .flex { flex-wrap: wrap; justify-content: space-between; width: 100%; }
+  .ap-live-event-editor :is(footer, .border-t) button { padding-inline: 12px; }
+  .ap-live-event-editor > div[aria-labelledby="cancel-event-title"] > .justify-end button { width: 100%; justify-content: center; }
+}

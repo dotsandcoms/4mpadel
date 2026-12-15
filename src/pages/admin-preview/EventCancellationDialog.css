@@ -1,0 +1,7 @@
+.ap-payment-dialog label.ap-cancellation-confirm { display:flex; align-items:flex-start; gap:12px; padding:14px; border:1px solid var(--ap-line); border-radius:8px; }
+.ap-payment-dialog .ap-cancellation-confirm input[type="checkbox"] { width:18px; height:18px; flex:0 0 18px; margin:2px 0 0; accent-color:var(--ap-danger); }
+.ap-payment-dialog .ap-cancellation-confirm span { line-height:1.5; }
+.ap-export-options > button.ap-event-cancel-option { background:var(--ap-danger-bg); border-color:#ddb1aa; color:var(--ap-danger); border-left:4px solid var(--ap-danger); }
+.ap-export-options > button.ap-event-cancel-option small { color:#78514b; }
+.ap-export-options > button.ap-event-cancel-option:hover { background:#f4d9d4; border-color:var(--ap-danger); }
+.ap-export-options > button.ap-event-cancel-option:focus-visible { outline:3px solid var(--ap-danger); outline-offset:3px; }

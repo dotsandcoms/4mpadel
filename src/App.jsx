@@ -4,6 +4,16 @@ import { Toaster } from 'sonner';
 import Navbar from './components/Navbar';
 const AppLanding = React.lazy(() => import('./features/app-landing/AppLanding.jsx'));
 import Reports from './pages/Reports';
+// The new Admin is a separate HTML entry. Hand client-side links to the
+// server as well so public site styles, analytics and navigation stay behind.
+function AdminEntry() {
+  useEffect(() => {
+    const { pathname, search, hash } = window.location;
+    window.location.replace(pathname + search + hash);
+  }, []);
+  return <p role="status">Opening Admin…</p>;
+}
+
 const Admin = React.lazy(() => import('./pages/Admin'));
 const QuickAmericanoShare = React.lazy(() => import('./pages/QuickAmericanoShare'));
 import Players from './pages/Players';
@@ -143,7 +153,8 @@ function AppContent() {
             </React.Suspense>
           )} />
           <Route path="/reports" element={<Reports />} />
-          <Route path="/admin" element={<React.Suspense fallback={<div role="status" className="min-h-screen p-8 text-gray-400">Loading admin…</div>}><Admin /></React.Suspense>} />
+          <Route path="/admin/*" element={<AdminEntry />} />
+          <Route path="/admin-legacy" element={<React.Suspense fallback={<div role="status" className="min-h-screen p-8 text-gray-400">Loading admin…</div>}><Admin /></React.Suspense>} />
           {import.meta.env.DEV && <Route path="/admin/draw-lab" element={<React.Suspense fallback={<div className="min-h-screen bg-black p-8 text-white">Loading Draw Lab…</div>}><DrawLab /></React.Suspense>} />}
           <Route path="/players" element={<Players />} /> {/* Added route for Players */}
           <Route path="/calendar" element={<Calendar />} />

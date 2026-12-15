@@ -1,3 +1,5 @@
+import type { NativeFixtureFields } from './player-upcoming-fixtures';
+import type { LeagueResultKind } from './player-completed-matches';
 import { supabase } from '@/lib/supabase';
 import { LIVE_AFTER_MS } from '@/lib/when';
 
@@ -17,7 +19,11 @@ export type MatchSide = {
 export type PlayerMatch = {
   ChallengeId?: number | string;
   MatchId?: number | string;
-  Info?: {
+  EventUrl?: string;
+  Info?: NativeFixtureFields & {
+    EventUrl?: string;
+    TournamentId?: number | string;
+    TeamLeagueId?: number | string;
     EventName?: string | null;
     Date?: string | null;
     EventStartDate?: string | null;
@@ -29,6 +35,12 @@ export type PlayerMatch = {
     Location?: string | null;
     Venue?: string | null;
     IsWinner?: boolean;
+    ArchivedTournamentResult?: true;
+    ArchivedCalendarEventId?: string;
+    NativeResultId?: string;
+    NativeRetired?: boolean;
+    NativeResultKind?: LeagueResultKind;
+    NativeResultFixtureId?: string;
   };
   Score?: {
     Score?: { Score1: number; Score2: number }[];

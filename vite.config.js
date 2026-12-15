@@ -7,10 +7,26 @@ import { fileURLToPath } from 'node:url'
 const projectDirectory = path.dirname(fileURLToPath(import.meta.url))
 const uploadSentrySourceMaps = Boolean(process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_ORG && process.env.SENTRY_PROJECT)
 
+// Vercel routes direct Admin requests to a dedicated entry. Mirror that
+// behaviour for local development and production build previews.
+function adminEntry(server) {
+  server.middlewares.use((req, res, next) => {
+    const url = new URL(req.url, 'http://localhost')
+    if (url.pathname === '/admin/draw-lab' && server.config.command === 'serve' && !server.config.isPreview) return next()
+    if (/^\/admin\/?$/.test(url.pathname) && url.searchParams.has('tab')) {
+      res.writeHead(307, { Location: '/admin-legacy' + url.search })
+      return res.end()
+    }
+    if (/^\/admin(?:\/|$)/.test(url.pathname)) req.url = '/admin.html' + url.search
+    next()
+  })
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
     react(),
+    { name: 'admin-entry', configureServer: adminEntry, configurePreviewServer: adminEntry },
     uploadSentrySourceMaps && sentryVitePlugin({
       authToken: process.env.SENTRY_AUTH_TOKEN,
       org: process.env.SENTRY_ORG,
@@ -25,6 +41,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: path.resolve(projectDirectory, 'index.html'),
+        admin: path.resolve(projectDirectory, 'admin.html'),
         app: path.resolve(projectDirectory, 'src/features/app-landing/app.html'),
         notFound: path.resolve(projectDirectory, 'src/features/app-landing/404.html'),
       },

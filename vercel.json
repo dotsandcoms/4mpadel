@@ -25,6 +25,17 @@
       "permanent": true
     },
     {
+      "source": "/admin",
+      "has": [{ "type": "query", "key": "tab" }],
+      "destination": "/admin-legacy",
+      "permanent": false
+    },
+    {
+      "source": "/admin-preview/:path*",
+      "destination": "/admin/:path*",
+      "permanent": false
+    },
+    {
       "source": "/:page(app|rankings|calendar).html",
       "destination": "/:page",
       "permanent": true
@@ -59,6 +70,20 @@
           "value": "public, max-age=0, must-revalidate"
         }
       ]
+    },
+    {
+      "source": "/admin/:path*",
+      "headers": [
+        { "key": "Cache-Control", "value": "private, no-store" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }
+      ]
+    },
+    {
+      "source": "/admin-legacy",
+      "headers": [
+        { "key": "Cache-Control", "value": "private, no-store" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }
+      ]
     }
   ],
   "rewrites": [
@@ -69,6 +94,10 @@
     {
       "source": "/.well-known/assetlinks.json",
       "destination": "/.well-known/assetlinks.json"
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "/admin.html"
     },
     {
       "source": "/private-draw-rehearsal/index.html",
@@ -139,7 +168,7 @@
       "destination": "/api/seo-preview?path=:path"
     },
     {
-      "source": "/:page(reports|admin|players|pro|organisations|federations|clubs|groups|blog|gallery|contact|profile|reset-password|claim-club)",
+      "source": "/:page(reports|admin-legacy|players|pro|organisations|federations|clubs|groups|blog|gallery|contact|profile|reset-password|claim-club)",
       "destination": "/index.html"
     },
     {

@@ -6,6 +6,11 @@ const sharedFrontendFiles = new Set([
   'mobile/src/lib/federation-branding.ts',
   'mobile/src/lib/event-publication.ts',
   'mobile/src/lib/quick-event-points.ts',
+  'mobile/src/lib/player-completed-matches.ts',
+  'mobile/src/lib/player-match-archive.ts',
+  'mobile/src/lib/player-participation-archive.ts',
+  'mobile/src/lib/player-upcoming-fixtures.ts',
+  'mobile/src/lib/tournament-handovers.ts',
 ]);
 
 export function isWorkflowPath(path) {
@@ -29,7 +34,7 @@ export function isWebProduct(path) {
   return /^(src|api|public|reactmath-package)\//.test(path)
     || sharedFrontendFiles.has(path)
     || path.startsWith('sandbox/private-draw-rehearsal/')
-    || /^(package(?:-lock)?\.json|vite\.config\.[cm]?js|index\.html|vercel\.json|\.vercelignore|postcss\.config\.[cm]?js|tailwind\.config\.[cm]?js)$/.test(path);
+    || /^(package(?:-lock)?\.json|vite\.config\.[cm]?js|(?:index|admin)\.html|vercel\.json|\.vercelignore|postcss\.config\.[cm]?js|tailwind\.config\.[cm]?js)$/.test(path);
 }
 
 export function classifyPaths(paths) {

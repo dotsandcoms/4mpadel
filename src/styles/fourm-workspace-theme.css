@@ -1,0 +1,12 @@
+:root {
+  --ap-bg: #f4f5f2; --ap-surface: #fbfcf9; --ap-surface-2: #eef0eb;
+  --ap-ink: #171a17; --ap-muted: #626861; --ap-faint: #8b918a;
+  --ap-line: #d8dcd5; --ap-line-strong: #b8beb6; --ap-rail: #171b18; --ap-rail-2: #222722;
+  --ap-accent: #b9e43b; --ap-danger: #a33a30; --ap-danger-bg: #f8e9e6;
+  --ap-warning: #765a00; --ap-warning-bg: #f7f0d8; --ap-positive: #27643f; --ap-positive-bg: #e6f1e9;
+  --ap-info: #126b88; --ap-info-bg: #e3f2f7; --ap-violet: #7041a0; --ap-violet-bg: #f0e8f8;
+  --ap-amber: #8a5900; --ap-amber-bg: #fff0d1; --ap-payment: #557300; --ap-payment-bg: #edf5d4;
+  --ap-processed: #135f94; --ap-processed-bg: #e4f0f8;
+  --ap-radius: 6px;
+  --fourm-workspace-font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}

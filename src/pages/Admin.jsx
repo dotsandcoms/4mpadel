@@ -242,7 +242,8 @@ const Admin = () => {
                     className="max-w-md w-full bg-[#0a0a0a]/80 backdrop-blur-xl p-8 rounded-3xl border border-white/10 relative z-10 shadow-2xl shadow-padel-green/10"
                 >
                     <div className="text-center mb-8">
-                        <h2 className="text-4xl font-bold text-white mb-2">Admin Access</h2>
+                        <h2 className="text-4xl font-bold text-white mb-2">Legacy Admin Access</h2>
+                        <a href="/admin" className="inline-block mb-4 text-sm text-padel-green underline">Open new Admin</a>
                         <p className="text-gray-400">Enter your credentials to continue</p>
                     </div>
 
@@ -302,7 +303,7 @@ const Admin = () => {
             {/* Mobile Header */}
             <header className="lg:hidden bg-black border-b border-white/10 p-4 sticky top-0 z-[50] flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                    <span className="text-xl font-bold bg-gradient-to-r from-white to-gray-500 bg-clip-text text-transparent">4M Admin</span>
+                    <span className="text-xl font-bold bg-gradient-to-r from-white to-gray-500 bg-clip-text text-transparent">Legacy Admin</span>
                 </div>
                 <div className="flex items-center gap-2">
                     {/* Mobile Notifications Bell */}
