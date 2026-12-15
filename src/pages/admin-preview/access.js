@@ -68,6 +68,29 @@ export function canOpenReviewPage(permissions, page) {
   return !tenant && tabs.includes(moduleTabs[page] || page);
 }
 
+// A custom player's sidebar is an allowlist. Membership can scope a grant,
+// but must not add unrelated workspaces while acting for that player.
+const playerModules = { home: 'dashboard', events: 'event-mgmt', email: 'email-broadcast', payments: 'finance', reports: 'finance' };
+
+export function canOpenPlayerPage(directory, page) {
+  const target = reviewPage(page);
+  if (!directory || target === 'security') return false;
+  const tabs = directory.allowed_tabs;
+  if (directory.role === 'custom' && !Array.isArray(tabs)) return false;
+  if (!canOpenReviewPage(directory, target)) return false;
+  if (directory.role !== 'custom') return true;
+  const granted = tabs.includes(playerModules[target] || target);
+  if (target === 'events') {
+    const assigned = directory.module_permissions?.['event-mgmt']?.allowedEvents;
+    if (assigned != null && !Array.isArray(assigned)) return false;
+    if (!granted && !assigned?.length) return false;
+    return previewScopes(directory, target).some(scope => canReadPreviewEvents(directory, scope));
+  }
+  if (target === 'gallery' && verifiedGalleryAlbumIds(directory).length) return true;
+  if (target === 'tournaments') return Boolean(directory.tournamentAssignments?.length);
+  return granted;
+}
+
 export function previewScopes(permissions, page) {
   page = reviewPage(page);
   const platform = permissions?.role === 'super_admin';
