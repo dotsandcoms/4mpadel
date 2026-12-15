@@ -269,11 +269,11 @@ test('Home requires missing player details across feed tabs and return visits', 
   assert.deepEqual(Array.from(picker.props.options, option => option.label), ['For You', 'Following', 'Premier Padel']);
   assert.deepEqual(Array.from(top, child => child.type === 'View' ? child.props.children?.type : child.type), [
     'ContextualTip', 'HomeActionBanner', 'HomeIdentity', 'ProfileCompletionBanner',
-    'HomeAction', 'HomeShortcuts', 'TourTarget',
+    'HomeAction', 'TourTarget',
   ]);
   assert.equal(top[1].props.actions[0], payment);
   assert.equal(list.props.data.includes('account'), false);
-  assert.equal(list.props.data.includes('shortcuts'), false);
+  assert.deepEqual(Array.from(list.props.data.slice(0, 3)), ['first-updates', 'shortcuts', 'spotlight']);
   assert.ok(screen.props.children.some(child => child?.type === 'HomeUpdateBanner'));
   assert.equal(screen.props.children.some(child => child?.type === 'HomeSky'), false);
   const americano = top.find(child => child?.props?.children?.props?.label === 'Quick Americano').props.children;
@@ -305,8 +305,7 @@ test('Premier filter retains local shortcuts, results and media alongside intern
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-shortcuts.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
     { module: shortcuts, exports: shortcuts.exports, require: id => id === 'react/jsx-runtime' ? runtime : shortcutModules[id] });
   const list = screen.props.children.find(child => child?.type === 'FlatList');
-  const shortcutProps = list.props.ListHeaderComponent.props.children
-    .find(child => child?.props?.children?.type === 'HomeShortcuts').props.children.props;
+  const shortcutProps = list.props.renderItem({ item: 'shortcuts' }).props.children.props;
   assert.equal(shortcutProps.source, '4m');
   assert.equal(list.props.data.at(-1), 'media');
   assert.equal(list.props.renderItem({ item: 'results' }).props.title, 'Latest results');

@@ -35,7 +35,7 @@ import { openSitePath } from '@/lib/site';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
 
 type Section = 'spotlight' | 'now' | 'upcoming' | 'results' | 'tour-results' | 'media' | 'fip' | 'news'
-  | 'first-updates' | 'more-updates' | 'recent' | 'tour-events';
+  | 'first-updates' | 'shortcuts' | 'more-updates' | 'recent' | 'tour-events';
 
 const homeFilters = [
   { value: 'for-you', label: 'For You' },
@@ -103,7 +103,7 @@ export default function HomeScreen() {
     && (feed.notices.error || incoming.some(item => item.id === update.id)));
   const nextMatch = nextHomeFixture(feed.fixturesOwn.data ?? [], now.getTime(), feed.matches.data?.upcoming, feed.profile.data);
   const quiet = activity.ready && groups.fresh.length === 0;
-  const sections: Section[] = ['first-updates', 'spotlight', ...(quiet ? ['results' as const] : []),
+  const sections: Section[] = ['first-updates', 'shortcuts', 'spotlight', ...(quiet ? ['results' as const] : []),
     'more-updates', ...(!quiet ? ['results' as const] : []), 'recent', 'now',
     'upcoming', ...(local ? [] : ['tour-results' as const, 'tour-events' as const, 'news' as const, 'fip' as const]), 'media'];
 
@@ -196,6 +196,8 @@ export default function HomeScreen() {
           {recent.length ? <HomeActivityCards cards={recent.slice(0, 6)} now={now.getTime()} onOpen={openUpdate} />
             : <Text style={s.quiet}>Follow players, tournaments or clubs to see their updates here.</Text>}
         </FeedSection>;
+      case 'shortcuts':
+        return <View style={s.shortcuts}><HomeShortcuts source="4m" onOpen={open} /></View>;
       case 'spotlight':
         return <FeedSection title="Spotlight" onMore={() => open('/calendar')}>
           {spotlight.length ? <SpotlightRail events={spotlight} now={now.getTime()} active={feed.screenActive} onOpen={openEvent} onAction={event => openAction(event)} />
@@ -264,7 +266,6 @@ export default function HomeScreen() {
     <View style={{ marginBottom: 16 }}>
       <HomeAction label="Quick Americano" kind="outline" fullWidth icon="people" onPress={() => open('/americano')} />
     </View>
-    <View style={s.shortcuts}><HomeShortcuts source="4m" onOpen={open} /></View>
     {!latestChange && matchPin}
     <View onLayout={event => { feedOffset.current = event.nativeEvent.layout.y; }}>
       <TourTarget id="home.feed" onReveal={() => revealFeed(false)} style={{ marginBottom: 14 }}>
