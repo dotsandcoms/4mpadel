@@ -1,7 +1,7 @@
 import { deliverMessagingPush } from './messaging.ts';
 import { cachedAppBadge, appBadgeForToken } from '../_shared/app-badge.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { deliveryDecision, retryDelay } from './policy.ts';
+import { deliveryDecision, expoDeliveryOptions, retryDelay } from './policy.ts';
 import { getLiveMatchIds, refreshProMatchAlerts } from './pro-match-alerts.ts';
 import { refreshAutoScorePins } from './pro-live-score-auto.ts';
 import { refreshPinnedScores } from './pro-live-scores.ts';
@@ -76,6 +76,7 @@ Deno.serve(async request => {
         const ticket = await expo('send', {
           to: token!.token, title: outbox.title, body: outbox.body, sound: 'default', channelId: 'default',
           ...(badge !== undefined ? { badge } : {}),
+          ...expoDeliveryOptions(outbox),
           data: { type: outbox.type, path: outbox.path || '/calendar', notificationId: outbox.id },
         });
         if (ticket.status === 'ok' && ticket.id) {

@@ -22,6 +22,21 @@ test('delivery checks current preferences, account ownership and expiry', () => 
   assert.match(policy.deliveryDecision(outbox, null, {}, now), /belongs/);
   assert.match(policy.deliveryDecision(outbox, token, {}, now + 86400001), /expired/);
 });
+test('urgent match alerts give Expo the queue deadline and never send without it', () => {
+  const expiry = new Date(now + 5 * 60000).toISOString();
+  for (const type of ['schedule_published', 'schedule_changed', 'tournament_live']) {
+    const alert = { ...outbox, type, expires_at: expiry, data: { urgent_match_alert: true } };
+    const options = policy.expoDeliveryOptions(alert);
+    assert.equal(options.expiration, Math.floor(Date.parse(expiry) / 1000));
+    assert.equal(options.priority, 'high');
+    assert.equal(policy.deliveryDecision(alert, token, {}, now), null);
+    assert.match(policy.deliveryDecision(alert, token, {}, Date.parse(expiry)), /expired/);
+    assert.match(policy.deliveryDecision({ ...alert, expires_at: null }, token, {}, now), /expired/);
+    assert.match(policy.deliveryDecision(alert, token, { [type]: false }, now), /Disabled/);
+  }
+  assert.equal(policy.expoDeliveryOptions({ ...outbox, expires_at: expiry, data: { urgent_match_alert: true } }).expiration, undefined);
+  assert.equal(policy.expoDeliveryOptions({ ...outbox, type: 'schedule_changed', expires_at: expiry }).expiration, undefined);
+});
 test('retry delay is exponential and bounded', () => {
   assert.equal(policy.retryDelay(1), 30000);
   assert.equal(policy.retryDelay(2), 60000);
