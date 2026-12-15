@@ -16,6 +16,10 @@ const registration = load('src/lib/registration.ts');
 const profileCompletion = load('src/lib/profile-completion.ts');
 const preferences = load('src/lib/player-preferences.ts');
 const sponsors = load('src/lib/sponsors.ts');
+const saId = load('src/lib/south-african-id.ts');
+const idLabel = 'ID or passport number (optional)';
+const leapDayId = '0002290000088';
+const previousCenturyId = '9912310000085';
 // Exercise the screen's actual controls and profile payload without creating live accounts.
 async function screen({ os = 'ios', saved = null, edit = false, playerOverrides = {}, birthDate = '2000-02-29', email = 'player@example.com', profileSaveError = null, params = {}, metadata = {} } = {}) {
   const hooks = [], effects = [], paths = [], requests = [], updates = [], drafts = [], authActions = [], cleared = [];
@@ -80,6 +84,7 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
     '@/lib/auth': { signOut: async () => authActions.push('signed out') },
     '@/lib/analytics': { trackEvent: async () => {} },
     '@/lib/profile-details': profileDetails,
+    '@/lib/south-african-id': saId,
     '@/lib/home-feed-cache': { homeFeedCache: { invalidate() {} } },
     '@/lib/players': { isPlayerTeam: () => false, playerTeamNames: {} },
     '@/lib/profile': {
@@ -145,7 +150,7 @@ for (const os of ['ios', 'android']) {
     for (const label of ['ID / passport', 'Gender', 'Nationality', 'Region', 'Category', 'Home club', 'Playtomic Level (required)']) {
       assert.equal(h.find(h.render(), props => props.label?.startsWith(label)), null, label);
     }
-    assert.equal(h.find(h.render(), props => typeof props.label === 'string' && props.label.includes('(optional)')), null);
+    assert.equal(h.field(idLabel).value, '');
     h.change('First name', 'éloïse');
     h.change('Surname', "d'Arcy");
     h.change('Date of birth', '20000229');
@@ -165,6 +170,45 @@ for (const os of ['ios', 'android']) {
     });
   });
 }
+
+test('South African ID decoding checks the full number, checksum, date and century', () => {
+  const today = '2026-12-11';
+  assert.equal(saId.birthDateFromSouthAfricanId('000229 0000-088', today), '2000-02-29');
+  assert.equal(saId.birthDateFromSouthAfricanId(previousCenturyId, today), '1999-12-31');
+  assert.equal(saId.birthDateFromSouthAfricanId('2612110000080', today), '2026-12-11');
+  assert.equal(saId.birthDateFromSouthAfricanId('2612120000088', today), '1926-12-12');
+  for (const value of ['', 'AB12345678', '000229', '0002290000089', '0102290000086']) {
+    assert.equal(saId.birthDateFromSouthAfricanId(value, today), null);
+  }
+});
+
+test('signup saves the birthdate and ID together and updates the suggestion when the ID changes', async () => {
+  const saved = {
+    firstName: 'Test', lastName: 'Player', contactNumber: '+27 82 000 0000', accepted: true,
+    idNumber: leapDayId,
+  };
+  const h = await screen({ saved });
+  assert.equal(h.field('Date of birth').value, '2000-02-29');
+  h.change(idLabel, 'AB12345678');
+  assert.equal(h.field('Date of birth').value, '');
+  h.change(idLabel, previousCenturyId);
+  assert.equal(h.field('Date of birth').value, '1999-12-31');
+  await h.press('Continue');
+  assert.equal(h.requests[0][1].p_profile.p_id_number, previousCenturyId);
+  assert.equal(h.requests[0][1].p_date_of_birth, '1999-12-31');
+  assert.deepEqual(h.cleared, ['player@example.com']);
+});
+
+test('a manually entered birthdate takes precedence and survives saving a draft', async () => {
+  const h = await screen({ saved: { idNumber: leapDayId } });
+  h.change('Date of birth', '20000228');
+  h.change(idLabel, previousCenturyId);
+  assert.equal(h.field('Date of birth').value, '2000-02-28');
+  await h.press('Save and exit');
+  const resumed = await screen({ saved: h.drafts[0] });
+  assert.equal(resumed.field('Date of birth').value, '2000-02-28');
+  assert.equal(resumed.field(idLabel).value, previousCenturyId);
+});
 
 test('birth date formats during entry, backspace and draft restore', async () => {
   const label = 'Date of birth';
@@ -237,7 +281,8 @@ test('registering from an older draft leaves deferred details for Edit profile',
   const h = await screen({ saved });
   await h.press('Continue');
   assert.deepEqual(h.cleared, []);
-  assert.deepEqual(Object.keys(h.requests[0][1].p_profile).sort(), ['p_contact', 'p_email', 'p_name']);
+  assert.deepEqual(Object.keys(h.requests[0][1].p_profile).sort(), ['p_contact', 'p_email', 'p_id_number', 'p_name']);
+  assert.equal(h.requests[0][1].p_profile.p_id_number, 'ID123');
   const edit = await screen({ edit: true, saved });
   assert.equal(edit.field('ID / passport number').value, 'ID123');
   assert.equal(edit.field('Gender').value, 'Female');
