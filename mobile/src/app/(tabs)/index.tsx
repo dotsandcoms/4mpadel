@@ -34,8 +34,8 @@ import { markPushPromptSeen, requestPushPermission, shouldPromptForPush } from '
 import { openSitePath } from '@/lib/site';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
 
-type Section = 'spotlight' | 'shortcuts' | 'now' | 'upcoming' | 'results' | 'tour-results' | 'media' | 'fip' | 'news'
-  | 'first-updates' | 'more-updates' | 'recent' | 'account' | 'tour-events';
+type Section = 'spotlight' | 'now' | 'upcoming' | 'results' | 'tour-results' | 'media' | 'fip' | 'news'
+  | 'first-updates' | 'more-updates' | 'recent' | 'tour-events';
 
 const homeFilters = [
   { value: 'for-you', label: 'For You' },
@@ -59,7 +59,7 @@ export default function HomeScreen() {
   useForegroundClock(60_000);
   const now = new Date();
   const playerId = feed.profile.data?.id;
-  const list = useRef<FlatList<Section>>(null), mounted = useRef(true);
+  const list = useRef<FlatList<Section>>(null), mounted = useRef(true), feedOffset = useRef(0);
   const pending = useMemo(() => [...(feed.payments.data ?? []), ...profileGaps(feed.profile.data ?? null)], [feed.payments.data, feed.profile.data]);
   const profileMissing = missingProfileFields(feed.profile.data, feed.completion.data);
   const needsBasics = feed.signedIn && feed.profile.data === null && !feed.profile.error;
@@ -104,13 +104,10 @@ export default function HomeScreen() {
   const nextMatch = nextHomeFixture(feed.fixturesOwn.data ?? [], now.getTime(), feed.matches.data?.upcoming, feed.profile.data);
   const quiet = activity.ready && groups.fresh.length === 0;
   const sections: Section[] = ['first-updates', 'spotlight', ...(quiet ? ['results' as const] : []),
-    'account', 'shortcuts', 'more-updates', ...(!quiet ? ['results' as const] : []), 'recent', 'now',
+    'more-updates', ...(!quiet ? ['results' as const] : []), 'recent', 'now',
     'upcoming', ...(local ? [] : ['tour-results' as const, 'tour-events' as const, 'news' as const, 'fip' as const]), 'media'];
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => {
-    list.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [tab]);
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -209,10 +206,6 @@ export default function HomeScreen() {
         return <FeedSection title="Coming up" onMore={() => open('/calendar?circuit=pro')}>
           <TourSpotlight events={comingUpEvents} onOpen={openTour} />
         </FeedSection>;
-      case 'account':
-        return account;
-      case 'shortcuts':
-        return <View style={s.shortcuts}><HomeShortcuts source="4m" onOpen={open} /></View>;
       case 'now':
         if (local && feed.happening.data?.length === 0 && !feed.happening.loading && !feed.happening.error) return null;
         if (!local && feed.live.data?.length === 0 && !feed.live.loading && !feed.live.error) return null;
@@ -249,7 +242,16 @@ export default function HomeScreen() {
     }
   }
 
-  const account = <View>
+  const sameMatch = nextMatch && latestChange
+    && new URLSearchParams(nextMatch.path.split('?')[1]).get('match') === new URLSearchParams(latestChange.path.split('?')[1]).get('match');
+  const matchPin = latestChange ? <HomeMatchCard changed label={latestChange.title}
+    title={sameMatch ? nextMatch.title : latestChange.reason} detail={latestChange.detail} onOpen={() => openUpdate(latestChange)} />
+    : nextMatch ? <HomeMatchCard label="Your next match" title={nextMatch.title} detail={nextMatch.detail}
+      onOpen={() => nextMatch.match ? router.push({ pathname: '/match-result', params: { match: nextMatch.match, context: 'home-schedule' } })
+        : open(nextMatch.path)} /> : null;
+  const revealFeed = (animated: boolean) => list.current?.scrollToOffset({ offset: feedOffset.current, animated });
+  const listHeader = <View style={{ flexShrink: 0 }}>
+    {latestChange && matchPin}
     <ContextualTip chapter="home" style={{ marginBottom: 12 }} />
     {banner.ready && !banner.hidden && <HomeActionBanner actions={actionReminders} onReview={() => actionReminders.length > 1
       ? open('/notifications') : openPending(actionReminders[0])} onDismiss={banner.dismiss} />}
@@ -262,22 +264,15 @@ export default function HomeScreen() {
     <View style={{ marginBottom: 16 }}>
       <HomeAction label="Quick Americano" kind="outline" fullWidth icon="people" onPress={() => open('/americano')} />
     </View>
-  </View>;
-
-  const sameMatch = nextMatch && latestChange
-    && new URLSearchParams(nextMatch.path.split('?')[1]).get('match') === new URLSearchParams(latestChange.path.split('?')[1]).get('match');
-  const matchPin = latestChange ? <HomeMatchCard changed label={latestChange.title}
-    title={sameMatch ? nextMatch.title : latestChange.reason} detail={latestChange.detail} onOpen={() => openUpdate(latestChange)} />
-    : nextMatch ? <HomeMatchCard label="Your next match" title={nextMatch.title} detail={nextMatch.detail}
-      onOpen={() => nextMatch.match ? router.push({ pathname: '/match-result', params: { match: nextMatch.match, context: 'home-schedule' } })
-        : open(nextMatch.path)} /> : null;
-  const listHeader = <View style={{ flexShrink: 0 }}>
-    {matchPin}
-    <TourTarget id="home.feed" onReveal={() => list.current?.scrollToOffset({ offset: 0, animated: false })} style={{ marginBottom: 14 }}>
-      <NativeSegmentedControl label="Home feed" variant="tabs" value={tab} options={homeFilters} onChange={next => {
-        if (next === 'for-you' || next === 'following' || next === 'premier') { activity.applyRead(); setTab(next); }
-      }} />
-    </TourTarget>
+    <View style={s.shortcuts}><HomeShortcuts source="4m" onOpen={open} /></View>
+    {!latestChange && matchPin}
+    <View onLayout={event => { feedOffset.current = event.nativeEvent.layout.y; }}>
+      <TourTarget id="home.feed" onReveal={() => revealFeed(false)} style={{ marginBottom: 14 }}>
+        <NativeSegmentedControl label="Home feed" variant="tabs" value={tab} options={homeFilters} onChange={next => {
+          if (next === 'for-you' || next === 'following' || next === 'premier') { activity.applyRead(); setTab(next); }
+        }} />
+      </TourTarget>
+    </View>
   </View>;
 
   return <View style={s.page}>
@@ -291,7 +286,7 @@ export default function HomeScreen() {
       refreshControl={<RefreshControl colors={[loadingBlue]} refreshing={refreshing} onRefresh={() => void refresh()} tintColor={loadingBlue} />}
       ListHeaderComponent={listHeader} />
     {activity.pendingCount > 0 && <Pressable accessibilityRole="button" accessibilityLiveRegion="polite"
-      style={[s.newUpdates, { top: insets.top + 58 }]} onPress={() => { activity.applyUpdates(); list.current?.scrollToOffset({ offset: 0, animated: true }); }}>
+      style={[s.newUpdates, { top: insets.top + 58 }]} onPress={() => { activity.applyUpdates(); revealFeed(true); }}>
       <Text style={s.newUpdatesText}>{activity.pendingCount} new {activity.pendingCount === 1 ? 'update' : 'updates'}</Text>
     </Pressable>}
     <ErrorBanner message={errors ? 'Some Home updates couldn’t load. Pull to refresh or retry a section.' : null} top={insets.top + 56} bottom={tabPadding} />

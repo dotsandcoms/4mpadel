@@ -218,7 +218,7 @@ for (const [source, expected] of [
   assert.deepEqual(opened, expected);
 });
 
-function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false, notices = [], nextMatch = null } = {}) {
+function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false, notices = [], payments = [], nextMatch = null } = {}) {
   const mod = { exports: {} }, navigated = [], pushed = [];
   const empty = { data: null, loading: false, error: false };
   const feed = Object.fromEntries(['profile', 'following', 'payments', 'schedule', 'matches', 'spotlight', 'happening', 'results', 'media', 'tour', 'fixtures', 'live', 'fip', 'notices', 'fixturesOwn', 'clubs', 'tournamentUpdates'].map(name => [name, empty]));
@@ -226,6 +226,7 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false, n
   feed.profile = { ...empty, data: player };
   feed.news = { ...empty, data: [article] };
   feed.notices = { ...empty, data: notices };
+  feed.payments = { ...empty, data: payments };
   let stateIndex = 0;
   const modules = {
     react: { useState: value => [stateIndex++ === 0 ? tab ?? value : value, () => {}], useMemo: fn => fn(), useRef: current => ({ current }), useEffect() {} },
@@ -256,18 +257,28 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false, n
 
 test('Home requires missing player details across feed tabs and return visits', () => {
   const player = { id: 73, name: 'Example Player', region: null, nationality: null, gender: null, category: 'Open', home_club: 'Club', racket_brand: 'Brand', contact_number: '0123456789', court_side: 'either', playing_hand: 'right', bio: 'Player' };
-  const { screen, pushed } = homeScreenFixture(undefined, player);
+  const payment = { kind: 'payment', title: 'Complete payment', subtitle: 'Jhb North Masters' };
+  const { screen, pushed } = homeScreenFixture(undefined, player, { payments: [payment] });
   const list = screen.props.children.find(child => child?.type === 'FlatList');
   const header = list.props.ListHeaderComponent;
-  const picker = header.props.children.find(child => child?.props?.id === 'home.feed').props.children;
+  const top = header.props.children.filter(Boolean);
+  const feedTarget = top.at(-1).props.children;
+  assert.equal(feedTarget.props.id, 'home.feed');
+  const picker = feedTarget.props.children;
   assert.equal(picker.props.value, 'for-you');
   assert.deepEqual(Array.from(picker.props.options, option => option.label), ['For You', 'Following', 'Premier Padel']);
-  const account = list.props.renderItem({ item: 'account' });
+  assert.deepEqual(Array.from(top, child => child.type === 'View' ? child.props.children?.type : child.type), [
+    'ContextualTip', 'HomeActionBanner', 'HomeIdentity', 'ProfileCompletionBanner',
+    'HomeAction', 'HomeShortcuts', 'TourTarget',
+  ]);
+  assert.equal(top[1].props.actions[0], payment);
+  assert.equal(list.props.data.includes('account'), false);
+  assert.equal(list.props.data.includes('shortcuts'), false);
   assert.ok(screen.props.children.some(child => child?.type === 'HomeUpdateBanner'));
   assert.equal(screen.props.children.some(child => child?.type === 'HomeSky'), false);
-  const americano = account.props.children.find(child => child?.props?.children?.props?.label === 'Quick Americano').props.children;
+  const americano = top.find(child => child?.props?.children?.props?.label === 'Quick Americano').props.children;
   assert.equal(typeof americano.props.onPress, 'function');
-  const reminder = account.props.children.find(child => child?.type === 'ProfileCompletionBanner');
+  const reminder = top.find(child => child?.type === 'ProfileCompletionBanner');
   assert.deepEqual(Array.from(reminder.props.missing), ['Region', 'Nationality', 'Gender']);
   const modal = screen.props.children.find(child => child?.type === 'ProfileCompletionPrompt');
   assert.equal(modal.props.onDismiss, undefined);
@@ -294,7 +305,8 @@ test('Premier filter retains local shortcuts, results and media alongside intern
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-shortcuts.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
     { module: shortcuts, exports: shortcuts.exports, require: id => id === 'react/jsx-runtime' ? runtime : shortcutModules[id] });
   const list = screen.props.children.find(child => child?.type === 'FlatList');
-  const shortcutProps = list.props.renderItem({ item: 'shortcuts' }).props.children.props;
+  const shortcutProps = list.props.ListHeaderComponent.props.children
+    .find(child => child?.props?.children?.type === 'HomeShortcuts').props.children.props;
   assert.equal(shortcutProps.source, '4m');
   assert.equal(list.props.data.at(-1), 'media');
   assert.equal(list.props.renderItem({ item: 'results' }).props.title, 'Latest results');
@@ -989,6 +1001,7 @@ test('A change replaces the next-match pin and opens that exact match in one tap
   const header = screen.props.children.find(child => child?.type === 'FlatList').props.ListHeaderComponent;
   const cards = header.props.children.filter(child => child?.type === 'HomeMatchCard');
   assert.equal(cards.length, 1);
+  assert.equal(header.props.children[0], cards[0]);
   assert.equal(cards[0].props.changed, true);
   assert.equal(cards[0].props.title, 'Invitational');
   assert.equal(cards[0].props.detail, 'Court 2 → Court 4');
