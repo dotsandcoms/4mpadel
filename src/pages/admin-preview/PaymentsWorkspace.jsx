@@ -90,10 +90,8 @@ function RecordedPayments({session,permissions,scopeId,client=supabase,refreshRe
   };
   const statuses=[...new Set((state.rows || []).map(row=>financeStatusKey(row.status)))].sort();
   return <section className="fo-root">
-    <header className="fo-heading"><div><p className="ap-kicker">Money / Payments</p><h1>Payments / Paystack</h1><p>Review payment records stored in 4M.</p></div><div className="fo-report-actions"><button className="ap-secondary" disabled={state.loading || Boolean(state.error) || Boolean(invalid) || !rows.length || exporting} onClick={exportPayments}>{exporting ? 'Preparing Excel…':'Export Excel'}</button><button className="ap-secondary" disabled={state.loading} onClick={()=>setReload(n=>n+1)}>Refresh records</button></div></header>
+    <header className="fo-heading"><div><p className="ap-kicker">Money / Payments</p><h1>Payments / Paystack</h1></div><div className="fo-report-actions"><button className="ap-secondary" disabled={state.loading || Boolean(state.error) || Boolean(invalid) || !rows.length || exporting} onClick={exportPayments}>{exporting ? 'Preparing Excel…':'Export Excel'}</button><button className="ap-secondary" disabled={state.loading} onClick={()=>setReload(n=>n+1)}>Refresh records</button></div></header>
     {exportStatus && <p role="status" className="fo-note">{exportStatus}</p>}
-    <p className="fo-scope">Read-only · Recorded Paystack payments, not a live gateway balance or complete gateway history. Only records explicitly marked with payment method “paystack” are included.</p>
-    <p className="fo-note">Use Paystack gateway to verify matched live event checkouts. Refunds remain in Event Manager. Legacy records with no test/live flag are available under “Unspecified”.</p>
     <div className="fo-ledger-filters">
       <label className="fo-search"><input aria-label="Search recorded payments" placeholder="Search player, event, reference, payment type or ID…" value={filters.query} onChange={e=>update('query',e.target.value)}/></label>
       <label className="fo-status-filter">Status<SearchableDropdown value={filters.status} onChange={e=>update('status',e.target.value)}><option value="">All statuses</option>{statuses.map(status=><option key={status} value={status}>{status}</option>)}</SearchableDropdown></label>
