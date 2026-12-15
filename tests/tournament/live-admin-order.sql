@@ -306,5 +306,10 @@ do $$ begin
   assert to_regprocedure('public.tm_review_unstarted_draw_reopening(bigint,uuid,uuid)') is not null;
 end $$;
 \echo Pending Live tournament migrations installed in order and preserved existing tournament and finance records.
+\ir ../../supabase/migrations/20261208152547_native_americano_roster_privacy.sql
+\ir ../../supabase/migrations/20261210111926_reviewed_registration_profile_name_alignment.sql
+\ir ../../supabase/migrations/20261215083000_organiser_americano_rotations.sql
+\ir live-organiser-rotations.sql
+\ir live-inbox.sql
 \endif
 rollback;

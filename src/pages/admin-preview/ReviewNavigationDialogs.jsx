@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarDays, X, Zap } from 'lucide-react';
-import { useAdminFeedNotifications } from '../../hooks/useAdminFeedNotifications.admin.js';
+import { CalendarDays, X, Zap, Banknote, Users, CheckCheck, ClipboardCheck, ChevronRight, MessageSquare } from 'lucide-react';
+import './ReviewNavigationDialogs.css';
 import { calendarApprovalPath } from './calendarApprovalNavigation.js';
 
 export function ReviewDialog({ title, onClose, children }) {
@@ -25,7 +25,7 @@ export function ReviewDialog({ title, onClose, children }) {
 
 export function CreateEventMenu({ onClose, onSelect }) {
   return <ReviewDialog title="Create an event" onClose={onClose}>
-    <div className="ap-export-options">
+    <div className="ap-export-options ap-create-choices">
       <button type="button" onClick={() => onSelect('full')}>
         <CalendarDays size={21} /><span><b>Full event</b><small>Set up divisions, registration and payments</small></span>
       </button>
@@ -36,29 +36,76 @@ export function CreateEventMenu({ onClose, onSelect }) {
   </ReviewDialog>;
 }
 
-const notificationDestinations = { payment: 'payments', player: 'players', event: 'calendar', event_approval: 'calendar' };
+const actions = {
+  payment: ['Payment received', 'Open payments', Banknote],
+  player: ['New player', 'View profile', Users],
+  event: ['New event', 'Open calendar', CalendarDays],
+  calendar_event: ['New event', 'View event', CalendarDays],
+  event_approval: ['Event pending approval', 'Review event approval', CalendarDays],
+  federation_approval: ['Federation sanction requested', 'Review federation', ClipboardCheck],
+  amendment: ['Event changes requested', 'Review changes', ClipboardCheck],
+  organisation: ['Organisation application', 'Review organisation', Users],
+  club: ['Club application', 'Review club', ClipboardCheck],
+  claim: ['Club claim', 'Review claim', ClipboardCheck],
+  coach: ['Coach application', 'Review coach', Users],
+  payout: ['Payout requested', 'Review payouts', Banknote],
+  help: ['Help request', 'Open help requests', MessageSquare],
+};
 
-export function ReviewNotifications({ adminAccountId, onClose, canOpen, go }) {
-  const { notifications, loading } = useAdminFeedNotifications(adminAccountId);
-  const visible = notifications.filter(item => {
-    const destination = notificationDestinations[item.type];
-    return typeof destination === 'string' && canOpen(destination);
-  });
+function relativeTime(date) {
+  if (!date) return '';
+  const age = Math.max(0, Math.round((Date.now() - Date.parse(date)) / 60000));
+  if (age < 1) return 'Just now';
+  if (age < 60) return age + ' min ago';
+  if (age < 1440) return Math.floor(age / 60) + ' hr ago';
+  return new Date(date).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export function ReviewNotifications({ inbox, onClose, go }) {
+  const { items, loading, error, markRead, retry, unread } = inbox;
   return <ReviewDialog title="Notifications" onClose={onClose}>
-    {loading ? <p role="status">Loading notifications…</p> : !visible.length ? <p>No recent notifications.</p> :
-      <div className="ap-export-options">
-        {visible.map(item => {
-          const destination = notificationDestinations[item.type];
-          return <div key={item.id}>
-            <p><strong>{item.title}</strong><br />{item.subtitle} · {item.timeAgo}</p>
-            {item.type === 'event_approval'
-              ? <Link className="ap-secondary" to={calendarApprovalPath(item.eventId)} onClick={onClose}>Review event approval</Link>
-              : <button className="ap-secondary" type="button" onClick={() => {
-                go(destination);
-                onClose();
-              }}>Open {destination}</button>}
-          </div>;
-        })}
-      </div>}
+    <div className="ap-inbox">
+      <div className="ap-inbox-tools">
+        <strong role="status">{loading ? 'Loading notifications…' : unread + ' unread'}</strong>
+        <button type="button" className="ap-text-button" disabled={!unread}
+          onClick={() => markRead(items.filter(item => !item.read).map(item => item.id))}>
+          <CheckCheck size={16} />Mark all as read
+        </button>
+      </div>
+      {error && <p role="alert">Couldn’t sync notifications. <button className="ap-text-button" onClick={retry}>Try again</button></p>}
+      {!loading && !error && !items.length && <p>No recent notifications.</p>}
+      {[true, false].map(pending => {
+        const group = items.filter(item => item.pending === pending);
+        if (!group.length) return null;
+        return <section key={String(pending)}>
+          <h3>{pending ? 'Needs attention' : 'Recent activity'}</h3>
+          {group.map(item => {
+            const [title, label, Icon] = actions[item.kind] || ['Update', 'View', ClipboardCheck];
+            const visit = () => {
+              if (!item.read) markRead([item.id]);
+              if (item.kind === 'player') go('player', { registration: { player_id: item.source } });
+              else if (item.kind === 'calendar_event') go('calendar', { event: { id: item.source } });
+              else if (item.kind !== 'event_approval') go(item.page);
+              onClose();
+            };
+            const content = <><span className="ap-inbox-icon"><Icon size={18} /></span>
+              <span className="ap-inbox-copy"><strong>{title}</strong>
+                {item.detail && <span>{item.detail}</span>}
+                <span className="ap-inbox-link">{label}<ChevronRight size={13} /></span>
+              </span></>;
+            return <div key={item.id} className="ap-inbox-row" data-unread={!item.read}>
+              {item.kind === 'event_approval'
+                ? <Link to={calendarApprovalPath(item.source)} onClick={visit}>{content}</Link>
+                : <button type="button" onClick={visit}>{content}</button>}
+              <div className="ap-inbox-meta">
+                <time dateTime={item.happened}>{relativeTime(item.happened)}</time>
+                {!item.read && <button type="button" className="ap-text-button"
+                  aria-label={'Mark as read · ' + title + ' · ' + item.detail} onClick={() => markRead([item.id])}>Mark read</button>}
+              </div>
+            </div>;
+          })}
+        </section>;
+      })}
+    </div>
   </ReviewDialog>;
 }

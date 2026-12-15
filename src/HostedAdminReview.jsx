@@ -13,10 +13,11 @@ const rehearsal = import.meta.env.VITE_ADMIN_REHEARSAL === true;
 const loadAdminPreview = () => import('./pages/AdminPreview.jsx');
 const AdminPreview = lazy(loadAdminPreview);
 
-function ReviewNotice() {
+function ReviewNotice({ superAdmin = false }) {
   if (rehearsal) return <aside className="hosted-review-notice" aria-label="Isolated rehearsal">
     <p><strong>4M Admin rehearsal · Test database</strong><span>Use test accounts and fictional event data.</span></p>
   </aside>;
+  if (!superAdmin) return null;
   return <aside className="hosted-review-notice" aria-label="Live Admin">
     <p><strong>4M Padel Admin · Live</strong><span>Both Admin versions share live records.</span></p>
     <a href={CURRENT_ADMIN} target="_blank" rel="noopener noreferrer">Legacy Admin · RankedIn ↗</a>
@@ -138,14 +139,14 @@ export default function HostedAdminReview() {
   if (access.state === 'signed-out') return <><ReviewNotice /><AdminLogin preview rehearsal={rehearsal} siteUrl={rehearsal ? '/admin' : FOURM_PUBLIC_ORIGIN} email={email} password={password} onEmail={event => setEmail(event.target.value)} onPassword={event => setPassword(event.target.value)} onSubmit={signIn} busy={busy} error={loginError} /></>;
   if (access.state === 'retry') return <><ReviewNotice /><main className="ap-denied hosted-review-gate"><h1>Admin access check interrupted</h1><p role="alert">{access.message}</p>
     <button className="ap-primary" disabled={busy} onClick={() => { setAccess({ state: 'checking' }); setAuthRevision(value => value + 1); }}>Retry access check</button>
-    <button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out'}</button>{!rehearsal && <a href={CURRENT_ADMIN}>Open legacy Admin</a>}</main></>;
+    <button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out'}</button></main></>;
   if (access.state === 'denied') return <><ReviewNotice /><main className="ap-denied hosted-review-gate"><h1>Admin access is required</h1><p role="alert">{access.message}</p>
     {!rehearsal && !messagingRoute && access.code === 'NO_ADMIN_WORKSPACES'
       && <Link className="ap-primary" to="/admin/messaging">Open Messaging</Link>}
-    <button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out and use another account'}</button>{!rehearsal && <a href={CURRENT_ADMIN}>Open legacy Admin</a>}</main></>;
+    <button className="ap-secondary" onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out and use another account'}</button></main></>;
   if (access.state !== 'ready' || access.user?.id !== candidate?.user?.id || access.user?.email !== candidate?.user?.email) return <><ReviewNotice /><main className="ap-loading hosted-review-loading"><p role="status">{rehearsal ? 'Checking your rehearsal access…' : 'Checking your live admin access…'}</p></main></>;
   return <><Suspense fallback={<main className="ap-loading hosted-review-loading"><p role="status">Loading your Admin workspace…</p></main>}><Routes>
-    <Route path="/admin/*" element={<AdminPreview key={`${access.user.id}:${access.user.email}:${access.version}`} session={candidate} permissions={access.permissions} onRefreshPermissions={() => setAuthRevision(value => value + 1)} reviewNotice={<ReviewNotice />} currentAdminUrl={rehearsal ? '/admin' : CURRENT_ADMIN} />} />
+    <Route path="/admin/*" element={<AdminPreview key={`${access.user.id}:${access.user.email}:${access.version}`} session={candidate} permissions={access.permissions} onRefreshPermissions={() => setAuthRevision(value => value + 1)} ReviewNotice={ReviewNotice} currentAdminUrl={rehearsal ? '/admin' : CURRENT_ADMIN} />} />
     <Route path="*" element={<StartReview />} />
   </Routes></Suspense><Toaster position="top-right" /></>;
 }

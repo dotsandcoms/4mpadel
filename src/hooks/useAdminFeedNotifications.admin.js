@@ -1,161 +1,65 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../supabaseClient';
-import { organisationReviewNotification, pendingOrganisationEvents } from '../utils/organisationPortal.admin.js';
 
-export const useAdminFeedNotifications = (adminAccountId) => {
-    const [notifications, setNotifications] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [reviews, setReviews] = useState({ account: null, items: [], count: 0 });
+const empty = { items: [], counts: {}, loading: true, error: false, ring: 0 };
+export const inboxInterval = 10000;
 
-    useEffect(() => {
-        if (!adminAccountId) return;
-        const controller = new AbortController();
-        async function refreshReviews() {
-            const { data, count, error } = await pendingOrganisationEvents(supabase, 'id,event_id_text:id::text,event_name,created_at,organisations(name)')
-                .limit(20).abortSignal(controller.signal);
-            if (!controller.signal.aborted && !error) {
-                setReviews({ account: adminAccountId, items: (data ?? []).map(organisationReviewNotification), count: count ?? 0 });
-            }
-        }
-        void refreshReviews();
-        const timer = setInterval(refreshReviews, 30000);
-        window.addEventListener('focus', refreshReviews);
-        window.addEventListener('organisation-event-reviewed', refreshReviews);
-        return () => {
-            controller.abort();
-            clearInterval(timer);
-            window.removeEventListener('focus', refreshReviews);
-            window.removeEventListener('organisation-event-reviewed', refreshReviews);
-        };
-    }, [adminAccountId]);
-
-    useEffect(() => {
-        if (!adminAccountId) {
-            setNotifications([]);
-            setLoading(false);
-            return;
-        }
-        let disposed = false;
-        const fetchFeed = async () => {
-            setLoading(true);
-            try {
-                // Fetch recent payments
-                const { data: payments } = await supabase
-                    .from('payments')
-                    .select('id, amount, created_at, player_id, event_id, status')
-                    .eq('status', 'success')
-                    .order('created_at', { ascending: false })
-                    .limit(20);
-
-                // Fetch recent players
-                const { data: players } = await supabase
-                    .from('players')
-                    .select('id, name, email, created_at')
-                    .order('created_at', { ascending: false })
-                    .limit(20);
-
-                // Fetch recent events
-                const { data: events } = await supabase
-                    .from('events')
-                    .select('id, title, created_at')
-                    .order('created_at', { ascending: false })
-                    .limit(20);
-
-                // Get player names and event titles for payments
-                const playerIds = payments?.map(p => p.player_id).filter(Boolean) || [];
-                const eventIds = payments?.map(p => p.event_id).filter(Boolean) || [];
-
-                let playersMap = {};
-                if (playerIds.length > 0) {
-                    const { data: pData } = await supabase.from('players').select('id, name').in('id', playerIds);
-                    playersMap = pData?.reduce((acc, curr) => ({ ...acc, [curr.id]: curr.name }), {}) || {};
-                }
-
-                let eventsMap = {};
-                if (eventIds.length > 0) {
-                    const { data: eData } = await supabase.from('events').select('id, title').in('id', eventIds);
-                    eventsMap = eData?.reduce((acc, curr) => ({ ...acc, [curr.id]: curr.title }), {}) || {};
-                }
-
-                // Format Feed Items
-                let feed = [];
-
-                if (payments) {
-                    feed = feed.concat(payments.map(p => ({
-                        id: `payment_${p.id}`,
-                        type: 'payment',
-                        title: 'New Payment Received',
-                        subtitle: `${playersMap[p.player_id] || 'A user'} paid R${p.amount}${p.event_id && eventsMap[p.event_id] ? ` for ${eventsMap[p.event_id]}` : ''}`,
-                        timestamp: new Date(p.created_at).getTime(),
-                        dateObj: new Date(p.created_at),
-                        link: '/admin'
-                    })));
-                }
-
-                if (players) {
-                    feed = feed.concat(players.map(p => ({
-                        id: `player_${p.id}`,
-                        type: 'player',
-                        title: 'New User Registered',
-                        subtitle: `${p.name || p.email} has joined the platform`,
-                        timestamp: new Date(p.created_at).getTime(),
-                        dateObj: new Date(p.created_at),
-                        link: '/admin'
-                    })));
-                }
-
-                if (events) {
-                    feed = feed.concat(events.map(e => ({
-                        id: `event_${e.id}`,
-                        type: 'event',
-                        title: 'New Event Created',
-                        subtitle: `${e.title}`,
-                        timestamp: new Date(e.created_at).getTime(),
-                        dateObj: new Date(e.created_at),
-                        link: '/admin'
-                    })));
-                }
-
-                // Sort by timestamp desc and limit to 20
-                feed.sort((a, b) => b.timestamp - a.timestamp);
-
-                // Helper to format relatively
-                const formatTimeAgo = (date) => {
-                    const seconds = Math.floor((new Date() - date) / 1000);
-                    let interval = seconds / 31536000;
-                    if (interval > 1) return Math.floor(interval) + " years ago";
-                    interval = seconds / 2592000;
-                    if (interval > 1) return Math.floor(interval) + " months ago";
-                    interval = seconds / 86400;
-                    if (interval > 1) return Math.floor(interval) + " days ago";
-                    interval = seconds / 3600;
-                    if (interval > 1) return Math.floor(interval) + " hours ago";
-                    interval = seconds / 60;
-                    if (interval > 1) return Math.floor(interval) + " minutes ago";
-                    return Math.floor(seconds) + " seconds ago";
-                };
-
-                const finalFeed = feed.slice(0, 20).map(item => ({
-                    ...item,
-                    timeAgo: formatTimeAgo(item.dateObj)
-                }));
-
-                if (!disposed) setNotifications(finalFeed);
-            } catch (err) {
-                console.error("Error fetching admin notifications:", err);
-            } finally {
-                if (!disposed) setLoading(false);
-            }
-        };
-
-        fetchFeed();
-        return () => { disposed = true; };
-    }, [adminAccountId]);
-
-    const currentReviews = reviews.account === adminAccountId ? reviews : { items: [], count: 0 };
-    return {
-        notifications: adminAccountId ? [...currentReviews.items, ...notifications] : [],
-        pendingEventCount: currentReviews.count,
-        loading,
+// The underlying finance and membership tables aren't published to Realtime.
+// Refresh one small, account-checked projection while the admin is active.
+export function useAdminFeedNotifications(account, revision) {
+  const [feed, setFeed] = useState(empty);
+  const refresh = useRef(null);
+  useEffect(() => {
+    if (!account) return;
+    const controller = new AbortController();
+    let previous = null;
+    let pending = false;
+    let again = false;
+    const reads = new Set();
+    const load = async (ids = []) => {
+      ids.forEach(id => reads.add(id));
+      if (pending) { again = true; return; }
+      if (document.hidden && !reads.size) return;
+      pending = true;
+      const batch = [...reads];
+      try {
+        const { data, error } = await supabase.rpc('admin_live_inbox', { p_read: batch }).abortSignal(controller.signal);
+        if (controller.signal.aborted) return;
+        if (error || !Array.isArray(data?.items) || !data?.counts) throw new Error('Inbox unavailable');
+        batch.forEach(id => reads.delete(id));
+        const incoming = previous && data.items.some(item => !item.read && !previous.has(item.id));
+        previous = new Set(data.items.map(item => item.id));
+        setFeed(old => ({ account, ...data, error: false, loading: false,
+          ring: (old.account === account ? old.ring : 0) + (incoming ? 1 : 0) }));
+      } catch {
+        if (!controller.signal.aborted) setFeed(old => ({
+          ...(old.account === account ? old : empty), account, loading: false, error: true,
+        }));
+      } finally {
+        pending = false;
+        if (again && !controller.signal.aborted) { again = false; void load(); }
+      }
     };
-};
+    const sync = () => void load();
+    refresh.current = load;
+    const timer = setInterval(sync, inboxInterval);
+    const events = ['online', 'focus', 'organisation-event-reviewed'];
+    events.forEach(event => window.addEventListener(event, sync));
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      refresh.current = null;
+      controller.abort();
+      clearInterval(timer);
+      events.forEach(event => window.removeEventListener(event, sync));
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [account]);
+  useEffect(() => { refresh.current?.(); }, [account, revision]);
+  const active = account && feed.account === account ? feed : empty;
+  return {
+    ...active,
+    unread: active.items.filter(item => !item.read).length,
+    markRead: ids => refresh.current?.(ids),
+    retry: () => refresh.current?.(),
+  };
+}

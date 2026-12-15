@@ -1,3 +1,5 @@
+import { exactCheckoutEntryPrice } from './checkoutEntryPrice.js';
+
 const norm = (value) => String(value || '').toLowerCase().trim();
 
 /** Parse payment.metadata when it arrives as a JSON string (exports / edge cases). */
@@ -254,6 +256,13 @@ export function getRegistrationEntryFeePaid(payment, reg, fallbackFee = 0) {
         const entryItems = meta.line_items.filter((item) => !isLicenseLineItem(item));
         const transferredItem = transfer && entryItems[transfer.cover_position - 1];
         if (transferredItem?.amount != null) return Number(transferredItem.amount) || 0;
+        if (!transfer) {
+            const exactPrice = exactCheckoutEntryPrice({
+                payment, metadata: meta, registration: reg, covers: entryCovers.filter(cover => !cover[transferredEntry]),
+                entryItems, registrationRows: paymentRegistrationRows(meta),
+            });
+            if (exactPrice !== undefined) return exactPrice;
+        }
         const nameMatch = entryItems.find((item) => {
             const label = String(item.label || '');
             const namePart = label.split('—')[0].split(' - ')[0].trim().toLowerCase();

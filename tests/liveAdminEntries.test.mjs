@@ -31,7 +31,7 @@ test('built Admin sign-in, deep links and legacy return path work without an acc
     await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.admin-login input[type=password]', { visible: true, timeout: 8000 });
     assert.equal(page.url(), origin + path);
-    assert.equal(await page.$eval('.hosted-review-notice a', el => el.pathname), '/admin-legacy');
+    assert.equal(await page.$('.hosted-review-notice, a[href="/admin-legacy"]'), null);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   }
   for (const path of ['/admin-legacy', '/admin?tab=event-mgmt&event=42']) {
