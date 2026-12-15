@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const ts = require('typescript');
 const vm = require('node:vm');
-function moduleAt(path, mocks = {}) {
+function moduleAt(path, mocks = {}, globals = {}) {
   const exports = {};
-  const context = { exports, URLSearchParams, require: name => mocks[name] ?? {}, console, process: { env: {} } };
+  const context = { exports, URLSearchParams, require: name => mocks[name] ?? {}, console, process: { env: {} }, ...globals };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context);
   return exports;
 }
@@ -84,4 +84,99 @@ test('messaging categories and discussion mode use the own-account messaging API
   await prefs.saveDiscussionNotifications('replies'); assert.equal(calls[1].data.p_data.chat_discussion, 'replies');
   await assert.rejects(prefs.saveDiscussionNotifications('unknown')); assert.equal(calls.length, 2);
   await prefs.saveNotificationPreference('event_cancelled', false); assert.equal(calls[2].name, 'set_notification_pref');
+});
+
+const stagingProject = 'cefmzkwabdqqoagxhekc';
+function pushWorkerFixture(environment) {
+  const requests = [], reads = [], operations = [];
+  const env = { PUSH_WORKER_SECRET: 'test-scheduler', SUPABASE_SERVICE_ROLE_KEY: 'test-service',
+    EXPO_ACCESS_TOKEN: 'fictional-expo-token', PADEL_API_TOKEN: 'fictional-padel-token', ...environment };
+  const job = { id: 'delivery', outbox_id: 'outbox', token_id: 'token', lease_id: 'lease' };
+  const resolve = data => ({ data, error: null });
+  const device = { ...token, id: 'token', token: 'fictional-device' };
+  const client = {
+    rpc: async name => {
+      operations.push(name);
+      if (name === 'claim_push_deliveries') return resolve([job]);
+      if (name === 'push_delivery_context') return resolve({ preferences: {} });
+      return resolve(null);
+    },
+    from: table => {
+      const row = {
+        select() { return row; }, eq() { return row; },
+        single: async () => resolve({ ...outbox, title: 'Fictional draw ready', body: 'Your match is available' }),
+        maybeSingle: async () => resolve(device),
+        update(patch) { operations.push({ table, patch }); return row; },
+        then(accept) { accept(resolve(null)); },
+      };
+      return row;
+    },
+  };
+  let handler;
+  moduleAt('supabase/functions/deliver-push/index.ts', {
+    'npm:@supabase/supabase-js@2': { createClient: () => { operations.push('client'); return client; } },
+    './messaging.ts': { deliverMessagingPush: async () => { operations.push('messages'); } },
+    '../_shared/app-badge.ts': { cachedAppBadge: async () => 1 },
+    './policy.ts': policy,
+    './pro-match-alerts.ts': { refreshProMatchAlerts: async () => {} },
+    './pro-live-score-auto.ts': { refreshAutoScorePins: async () => {} },
+    './pro-live-scores.ts': { refreshPinnedScores: async () => {} },
+    './following-activity.ts': { refreshFollowingActivity: async () => {} },
+    '../_shared/padel-api.ts': { createPadelFetch: () => { operations.push('padel-provider'); } },
+  }, {
+    Deno: { env: { get: key => { reads.push(key); return env[key]; } }, serve: fn => { handler = fn; } },
+    Response, AbortSignal,
+    fetch: async (url, options) => {
+      requests.push({ url, authorization: options.headers.Authorization, body: JSON.parse(options.body) });
+      return Response.json({ data: { status: 'ok', id: 'fictional-ticket' } });
+    },
+  });
+  return {
+    requests, reads, operations,
+    invoke: (method = 'POST', authorization = 'Bearer test-scheduler') => handler(new Request('https://worker.example.test', {
+      method, headers: { Authorization: authorization },
+    })),
+  };
+}
+
+test('authenticated Staging push workers stop before clients, jobs, credentials and all provider calls', async () => {
+  for (const environment of [
+    { SUPABASE_URL: `https://${stagingProject}.supabase.co/` },
+    { SUPABASE_URL: 'https://custom-worker.example.test', DENO_DEPLOYMENT_ID: `${stagingProject}_worker_1` },
+    { SUPABASE_URL: `https://${stagingProject}.supabase.co`, DENO_DEPLOYMENT_ID: 'another-project_worker_1' },
+  ]) {
+    const { invoke, operations, requests, reads } = pushWorkerFixture(environment);
+    const response = await invoke();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { processed: 0, skipped: true, reason: 'staging_delivery_disabled' });
+    assert.deepEqual(operations, []);
+    assert.deepEqual(requests, []);
+    assert.ok(!reads.includes('SUPABASE_SERVICE_ROLE_KEY'));
+    assert.ok(!reads.includes('EXPO_ACCESS_TOKEN'));
+    assert.ok(!reads.includes('PADEL_API_TOKEN'));
+  }
+});
+
+test('the Staging push response is available only to authenticated POST scheduler requests', async () => {
+  const { invoke, operations, requests } = pushWorkerFixture({ SUPABASE_URL: `https://${stagingProject}.supabase.co` });
+  assert.equal((await invoke('POST', 'Bearer other')).status, 401);
+  assert.equal((await invoke('GET')).status, 405);
+  assert.deepEqual(operations, []);
+  assert.deepEqual(requests, []);
+});
+
+test('a normal worker still processes its authorized push and saves the provider ticket', async () => {
+  const { invoke, operations, requests } = pushWorkerFixture({
+    SUPABASE_URL: 'https://other-project.supabase.co', DENO_DEPLOYMENT_ID: 'other_project_worker_1',
+  });
+  assert.deepEqual(await (await invoke()).json(), { processed: 1 });
+  assert.deepEqual(operations.slice(0, 6), ['client', 'messages', 'padel-provider',
+    'refresh_tournament_notifications', 'claim_push_deliveries', 'push_delivery_context']);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://exp.host/--/api/v2/push/send');
+  assert.equal(requests[0].authorization, 'Bearer fictional-expo-token');
+  assert.equal(requests[0].body.to, 'fictional-device');
+  assert.equal(operations.at(-1).table, 'push_deliveries');
+  assert.equal(operations.at(-1).patch.status, 'accepted');
+  assert.equal(operations.at(-1).patch.ticket_id, 'fictional-ticket');
 });
