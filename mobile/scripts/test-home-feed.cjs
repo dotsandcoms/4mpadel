@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
-function load(file) {
+function load(file, dependencies = {}) {
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: () => ({}) });
+    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, URL, URLSearchParams, require: name => dependencies[name] || {} });
   return mod.exports;
 }
 
@@ -218,13 +218,14 @@ for (const [source, expected] of [
   assert.deepEqual(opened, expected);
 });
 
-function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } = {}) {
+function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false, notices = [], nextMatch = null } = {}) {
   const mod = { exports: {} }, navigated = [], pushed = [];
   const empty = { data: null, loading: false, error: false };
-  const feed = Object.fromEntries(['profile', 'following', 'payments', 'schedule', 'matches', 'spotlight', 'happening', 'results', 'media', 'tour', 'fixtures', 'live', 'fip'].map(name => [name, empty]));
+  const feed = Object.fromEntries(['profile', 'following', 'payments', 'schedule', 'matches', 'spotlight', 'happening', 'results', 'media', 'tour', 'fixtures', 'live', 'fip', 'notices', 'fixturesOwn', 'clubs', 'tournamentUpdates'].map(name => [name, empty]));
   const article = { slug: 'tour-final', title: 'The tour final' };
   feed.profile = { ...empty, data: player };
   feed.news = { ...empty, data: [article] };
+  feed.notices = { ...empty, data: notices };
   let stateIndex = 0;
   const modules = {
     react: { useState: value => [stateIndex++ === 0 ? tab ?? value : value, () => {}], useMemo: fn => fn(), useRef: current => ({ current }), useEffect() {} },
@@ -234,6 +235,8 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } 
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0 }) },
     '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
     '@/hooks/use-home-feed': { useHomeFeed: (_source, enabled) => ({ ...feed, signedIn, active: enabled, screenActive: true, completion: empty, clubArea: empty }) },
+    '@/hooks/use-home-activity': { useHomeActivity: () => ({ updates: notices, seen: new Set(), read: new Set(), ready: true, pendingCount: 0, markRead() {} }) },
+    '@/lib/home-activity': { followingHomeUpdate() {}, ownMatchUpdate: update => update, clubHomeUpdate() {}, mergeHomeUpdates: personal => personal, groupHomeUpdates: () => ({ fresh: [], recent: [] }), nextHomeFixture: () => nextMatch },
     '@/hooks/use-home-conditions': { useHomeConditions: () => ({ location: null, weather: null }) },
     '@/hooks/use-foreground-clock': { useForegroundClock: () => Date.now() },
     '@/hooks/use-home-banner-dismissal': { useHomeBannerDismissal: () => ({ ready: true, hidden, dismiss() {} }) },
@@ -257,8 +260,14 @@ test('Home requires missing player details across feed tabs and return visits', 
   const list = screen.props.children.find(child => child?.type === 'FlatList');
   const header = list.props.ListHeaderComponent;
   const picker = header.props.children.find(child => child?.props?.id === 'home.feed').props.children;
-  assert.equal(picker.props.value, '4m');
-  const reminder = header.props.children.find(child => child?.type === 'ProfileCompletionBanner');
+  assert.equal(picker.props.value, 'for-you');
+  assert.deepEqual(Array.from(picker.props.options, option => option.label), ['For You', 'Following', 'Premier Padel']);
+  const account = list.props.renderItem({ item: 'account' });
+  assert.ok(screen.props.children.some(child => child?.type === 'HomeUpdateBanner'));
+  assert.equal(screen.props.children.some(child => child?.type === 'HomeSky'), false);
+  const americano = account.props.children.find(child => child?.props?.children?.props?.label === 'Quick Americano').props.children;
+  assert.equal(typeof americano.props.onPress, 'function');
+  const reminder = account.props.children.find(child => child?.type === 'ProfileCompletionBanner');
   assert.deepEqual(Array.from(reminder.props.missing), ['Region', 'Nationality', 'Gender']);
   const modal = screen.props.children.find(child => child?.type === 'ProfileCompletionPrompt');
   assert.equal(modal.props.onDismiss, undefined);
@@ -279,22 +288,24 @@ test('the Home prompt sends a signed-in account without a player to Your details
   assert.equal(pushed[0].params.after, 'profile');
 });
 
-test('FIP Home shortcuts and news open their destinations inside the app', () => {
-  const { screen, runtime, navigated, pushed } = homeScreenFixture('international', { id: 73 });
+test('Premier filter retains local shortcuts, results and media alongside international news', () => {
+  const { screen, runtime, navigated, pushed } = homeScreenFixture('premier', { id: 73 });
   const shortcuts = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-shortcuts.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
     { module: shortcuts, exports: shortcuts.exports, require: id => id === 'react/jsx-runtime' ? runtime : shortcutModules[id] });
   const list = screen.props.children.find(child => child?.type === 'FlatList');
   const shortcutProps = list.props.renderItem({ item: 'shortcuts' }).props.children.props;
-  assert.equal(shortcutProps.source, 'international');
+  assert.equal(shortcutProps.source, '4m');
+  assert.equal(list.props.data.at(-1), 'media');
+  assert.equal(list.props.renderItem({ item: 'results' }).props.title, 'Latest results');
+  assert.equal(list.props.renderItem({ item: 'media' }).props.title, 'Around the Court');
   const actions = shortcuts.exports.HomeShortcuts(shortcutProps).props.children;
   actions[0].props.onPress();
-  actions[3].props.onPress();
+  actions[2].props.onPress();
   assert.deepEqual(JSON.parse(JSON.stringify(navigated)), [
-    { name: '(calendar)', params: { screen: 'calendar', params: { circuit: 'pro', timing: 'upcoming' } } },
-    { name: 'rankings', params: { view: 'Discover', source: 'pro', query: '', gender: 'all' } },
+    { name: 'rankings', params: { view: 'Rankings', source: '4m', query: '', gender: 'all' } },
   ]);
-  assert.equal(pushed.length, 0);
+  assert.deepEqual(pushed, ['/search?category=events']);
   const header = screen.props.children.find(child => child?.props?.children?.type === 'HomeHeader').props.children;
   assert.equal(header.props.followers.playerId, '73');
   header.props.followers.onPress();
@@ -303,6 +314,7 @@ test('FIP Home shortcuts and news open their destinations inside the app', () =>
   news.props.children.props.onOpen('tour-final');
   news.props.onMore();
   assert.deepEqual(JSON.parse(JSON.stringify(pushed)), [
+    '/search?category=events',
     { pathname: '/followers', params: { playerId: '73' } },
     { pathname: '/pro/news', params: { slug: 'tour-final' } },
     { pathname: '/pro/news', params: {} },
@@ -849,4 +861,137 @@ test('Final details opens that division and match rather than defaulting to Men�
   assert.equal(routes[0].params.match, '7038000');
   assert.equal(routes[0].params.drawSource, 'rankedin');
   assert.equal(routes[0].params.tab, 'Results');
+});
+
+const routing = load('src/lib/notification-routing.ts', {
+  './notification-events': load('src/lib/notification-events.ts'),
+});
+const activity = load('src/lib/home-activity.ts', {
+  './following-feed': load('src/lib/following-feed.ts', { './notification-routing': routing }),
+  './notification-routing': routing, './home-feed': load('src/lib/home-feed.ts'),
+  './pro-padel': load('src/lib/pro-padel.ts'), './matches': load('src/lib/matches.ts'),
+});
+const opening = Date.parse('2026-12-15T06:00:00Z');
+const testMatch = '2ddd1892-4473-4c43-8f35-b207db82fe1a';
+const testDivision = '56001ecc-44c9-4197-b87f-c315ec659d35';
+const follow = (id, kind, path, payload = {}, timestamp = opening) => ({
+  id, kind, path, payload, title: 'A published update', body: '', occurredAt: new Date(timestamp).toISOString(),
+});
+
+test('Home routes draws, registrations, match results and schedule changes directly to their context', () => {
+  const draw = activity.followingHomeUpdate(follow('draw', 'tournament', `/events/8?division=${testDivision}&tab=Draws`,
+    { update_type: 'draw', event_name: 'Invitational' }));
+  assert.equal(draw.path, `/events/8?division=${testDivision}&tab=Draws`);
+  const entry = activity.followingHomeUpdate(follow('opening', 'tournament', '/events/8', { update_type: 'registration_open' }));
+  assert.equal(entry.path, '/events/register?id=8');
+  const club = activity.clubHomeUpdate({ id: 8, event_name: 'Invitational', registration_opens_at: new Date(opening).toISOString() });
+  assert.equal(activity.mergeHomeUpdates([entry], [], [club]).length, 1);
+  assert.equal(entry.version, club.version);
+  const result = activity.followingHomeUpdate(follow('result', 'result', `/events/8?division=${testDivision}&match=${testMatch}`,
+    { event_name: 'Invitational', teams: ['A / B', 'C / D'], scores: [[6, 2]], winner: 0 }));
+  assert.match(result.path, /tab=Results/);
+  assert.equal(new URLSearchParams(result.path.split('?')[1]).get('match'), testMatch);
+  const alert = { id: 'alert', type: 'schedule_changed', title: 'Match schedule changed',
+    created_at: new Date(opening).toISOString(), body: 'Final: 15 Dec 09:30 on Court 1 → 15 Dec 10:00 on Court 2.',
+    path: `/events/8?match=${testMatch}` };
+  const own = activity.ownMatchUpdate(alert);
+  assert.equal(own.detail, alert.body);
+  assert.equal(own.path, `/events/8?match=${testMatch}&tab=Draws`);
+  assert.equal(activity.ownMatchUpdate({ ...alert, read_at: alert.created_at }), null);
+  assert.equal(activity.ownMatchUpdate({ ...alert, path: '/events/8' }), null);
+});
+
+test('A sixth event result shows one new result and retains the previous five in the group', () => {
+  const updates = Array.from({ length: 6 }, (_, i) => activity.followingHomeUpdate(follow(`result-${i}`, 'result', '/events/8', {
+    event_name: 'Invitational',
+  }, opening + i)));
+  const seen = new Set(updates.slice(0, 5).map(update => update.version));
+  const groups = activity.groupHomeUpdates(updates, 'for-you', seen, opening - 1, opening + 7);
+  assert.equal(groups.fresh.length, 1);
+  assert.equal(groups.fresh[0].newCount, 1);
+  assert.deepEqual(Array.from(groups.fresh[0].updates, item => item.id), ['result-5', 'result-4', 'result-3', 'result-2', 'result-1', 'result-0']);
+  seen.add(updates[5].version);
+  assert.equal(activity.groupHomeUpdates(updates, 'for-you', seen, opening - 1, opening + 7).recent.length, 1);
+});
+
+test('For You mixes followed updates and a recent Premier final, with honest highlights on quiet visits', () => {
+  const finals = activity.premierHomeUpdate({ id: 2, tournamentId: 3, tournamentName: 'Finals', status: 'finished',
+    teams: [[{ name: 'Galán' }, { name: 'Chingotto' }], []], winner: 'team_1', score: [[6, 2]], round: 1, playedAt: new Date(opening).toISOString() });
+  const followed = Array.from({ length: 4 }, (_, i) => activity.followingHomeUpdate(follow(`draw-${i}`, 'tournament', `/events/${8 + i}`,
+    { update_type: 'draw' }, opening + i)));
+  const updates = activity.mergeHomeUpdates(followed, [finals], []);
+  const first = activity.groupHomeUpdates(updates, 'for-you', new Set(), opening - 1, opening + 10);
+  assert.equal(first.fresh[2].updates[0].path, '/pro/match/2');
+  assert.equal(activity.groupHomeUpdates(updates, 'following', new Set(), opening - 1, opening + 10).fresh.length, 4);
+  assert.equal(activity.groupHomeUpdates(updates, 'premier', new Set(), opening - 1, opening + 10).fresh.length, 1);
+  const quiet = activity.groupHomeUpdates(updates, 'for-you', new Set(), opening + 9, opening + 10);
+  assert.equal(quiet.fresh.length, 0);
+  assert.ok(quiet.recent.some(card => card.updates[0].final));
+});
+
+test('Next match skips past and live fixtures and shows the scheduled court and opponent', () => {
+  const next = { id: testMatch, eventId: '8', kind: 'tournament', eventName: 'Invitational', court: 'Court 2',
+    startsAt: '2026-12-15T07:30:00Z', status: 'scheduled', playerTeam: 2, teamOne: ['A', 'B'], teamTwo: ['C', 'D'] };
+  const card = activity.nextHomeFixture([{ ...next, status: 'live' }, next], opening);
+  assert.match(card.detail, /09:30.*Court 2.*vs A & B/);
+  assert.equal(card.path, `/events/8?tab=Draws&match=${testMatch}`);
+  assert.equal(activity.nextHomeFixture([next], Date.parse(next.startsAt) + 1), null);
+});
+
+test('New Home activity waits for the player to apply it and preserves read state per account', async () => {
+  const React = require('react');
+  const { act, create } = require('react-test-renderer');
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  const storage = new Map();
+  const { useHomeActivity } = load('src/hooks/use-home-activity.ts', {
+    react: React,
+    '@react-native-async-storage/async-storage': {
+      async getItem(key) { return storage.get(key); },
+      async setItem(key, value) { storage.set(key, value); },
+    },
+    '@/lib/home-activity': activity,
+  });
+  const at = Date.now() - 500;
+  const venue = id => activity.followingHomeUpdate(follow(id, 'result', '/events/8', { event_name: 'Invitational' }, at));
+  const first = venue('five'), sixth = venue('six');
+  let state, tree;
+  function Preview({ owner, updates }) {
+    state = useHomeActivity(owner, true, true, updates, 'for-you');
+    return null;
+  }
+  try {
+    await act(async () => { tree = create(React.createElement(Preview, { owner: 'a', updates: [first] })); });
+    assert.equal(state.updates.length, 1);
+    await act(async () => { state.markRead(first.version); });
+    await act(async () => { tree.update(React.createElement(Preview, { owner: 'a', updates: [first, sixth] })); });
+    assert.deepEqual(Array.from(state.updates, item => item.id), ['five']);
+    assert.equal(state.pendingCount, 1);
+    await act(async () => { state.applyUpdates(); });
+    assert.deepEqual(Array.from(state.updates, item => item.id), ['five', 'six']);
+    assert.equal(state.pendingCount, 0);
+    assert.equal(state.seen.has(first.version), true);
+    assert.equal(state.seen.has(sixth.version), false);
+    await act(async () => { tree.update(React.createElement(Preview, { owner: 'b', updates: [] })); });
+    assert.equal(state.updates.length, 0);
+    assert.equal(state.seen.size, 0);
+    assert.match(storage.get('home-activity:v1:a'), /five/);
+  } finally {
+    if (tree) await act(async () => tree.unmount());
+  }
+});
+
+test('A change replaces the next-match pin and opens that exact match in one tap', () => {
+  const path = `/events/8?match=${testMatch}&tab=Draws`;
+  const change = { id: 'change', kind: 'match-change', version: 'change', at: Date.now() - 100,
+    title: 'Match schedule changed', reason: 'Your match', detail: 'Court 2 → Court 4', path };
+  const nextMatch = { title: 'Invitational', detail: 'Court 4 · 09:30 · vs A & B', path };
+  const { screen, pushed } = homeScreenFixture('for-you', { id: 73 }, { notices: [change], nextMatch });
+  const header = screen.props.children.find(child => child?.type === 'FlatList').props.ListHeaderComponent;
+  const cards = header.props.children.filter(child => child?.type === 'HomeMatchCard');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].props.changed, true);
+  assert.equal(cards[0].props.title, 'Invitational');
+  assert.equal(cards[0].props.detail, 'Court 2 → Court 4');
+  cards[0].props.onOpen();
+  assert.deepEqual(pushed, [path]);
 });

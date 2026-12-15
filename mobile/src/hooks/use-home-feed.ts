@@ -4,6 +4,11 @@ import { supabase } from '@/lib/supabase';
 import { fetchProfileDetails } from '@/lib/profile-details';
 import { homeFeedCache } from '@/lib/home-feed-cache';
 import { fetchFeatured, fetchHappeningNow, fetchPendingPayments, fetchPlayer, fetchRecentResults, fetchSchedule } from '@/lib/home';
+import { fetchClubFavourites } from '@/lib/club-favourites';
+import { fetchNotificationSnapshot } from '@/lib/notification-read-state';
+import { fetchHomeFixtures } from '@/lib/home-fixtures';
+import { fetchHomeClubEntries } from '@/lib/home-club-entries';
+import { fetchFollowedTournamentMatches, recentFollowedTournamentIds } from '@/lib/event-activity';
 import { fetchFollowingFeed } from '@/lib/following-feed';
 import { fetchPublicClubArea } from '@/lib/clubs';
 import { fetchMediaAlbums } from '@/lib/media';
@@ -44,7 +49,7 @@ function useHomeResource<T>(owner: Owner | undefined, active: boolean, key: stri
   return { data: current ? state.data : undefined, loading: enabled && (!current || state.loading), error: current ? state.error : false, refresh };
 }
 
-export function useHomeFeed(source: HomeSource, enabled = true) {
+export function useHomeFeed(source: HomeSource, enabled = true, unified = false) {
   const screenActive = useScreenActive();
   const active = screenActive && enabled;
   const [owner, setOwner] = useState<Owner>();
@@ -64,7 +69,8 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
     return () => { mounted = false; data.subscription.unsubscribe(); };
   }, []);
   const email = owner?.email ?? '';
-  const signedIn = owner?.id != null && email !== '';
+  const userId = owner?.id;
+  const signedIn = userId != null && email !== '';
   const profile = useHomeResource(owner, screenActive, 'profile:sapa-main-v2', 60000, async () => {
     const player = await fetchPlayer(email, true);
     return player ? { ...player, winLoss: null } : null;
@@ -88,17 +94,27 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
   }, signedIn && !!completionPlayerId);
   const schedule = useHomeResource(owner, active, 'schedule', 60000, () => fetchSchedule(email, true), signedIn);
   const payments = useHomeResource(owner, active, 'payments', 60000, () => fetchPendingPayments(email, true), signedIn);
-  const following = useHomeResource(owner, active, 'following', 45000, () => fetchFollowingFeed('all', 12), signedIn);
+  const following = useHomeResource(owner, active, unified ? 'home-activity' : 'following', 45000,
+    () => fetchFollowingFeed('all', unified ? 40 : 12), signedIn);
+  const tournamentIds = unified ? recentFollowedTournamentIds(following.data?.items ?? []) : [];
+  const tournamentUpdates = useHomeResource(owner, active, `home-tournament-matches:${tournamentIds.join(',')}`, 90000,
+    () => fetchFollowedTournamentMatches(tournamentIds), unified && signedIn && tournamentIds.length > 0);
+  const notices = useHomeResource(owner, active, 'home-match-alerts', 60000,
+    async () => (await fetchNotificationSnapshot()).items.filter(item => item.type === 'schedule_changed'), unified && signedIn);
+  const fixturesOwn = useHomeResource(owner, active, `home-fixtures:${completionPlayerId ?? ''}`, 60000,
+    () => fetchHomeFixtures(completionPlayerId), unified && signedIn && !!completionPlayerId);
+  const clubs = useHomeResource(owner, active, 'home-club-entries', 120000,
+    async () => userId ? fetchHomeClubEntries(await fetchClubFavourites(userId)) : [], unified && signedIn);
   const matches = useHomeResource(owner, active, `matches:${profile.data?.rankedin_id ?? ''}`, 300000,
     () => fetchPlayerMatches(profile.data?.rankedin_id, { includeHistory: false, requireUpcoming: true }), !!profile.data?.rankedin_id);
   const local = source === '4m';
   const promotionCutoff = useSyncExternalStore(subscribeToEventPromotionCutoff, eventPromotionCutoff);
-  const spotlight = useHomeResource(owner, active, `spotlight:${promotionCutoff}`, 90000, () => fetchFeatured(true), local);
+  const spotlight = useHomeResource(owner, active, `spotlight:${promotionCutoff}`, 90000, () => fetchFeatured(true), local || unified);
   const happening = useHomeResource(owner, active, 'happening', 60000, () => fetchHappeningNow(true), local);
-  const results = useHomeResource(owner, active, 'results:all-divisions', 180000, () => fetchRecentResults(true), local);
-  const media = useHomeResource(owner, active, 'media', 300000, () => fetchMediaAlbums(undefined, 6), local);
+  const results = useHomeResource(owner, active, 'results:all-divisions', 180000, () => fetchRecentResults(true), local || unified);
+  const media = useHomeResource(owner, active, 'media', 300000, () => fetchMediaAlbums(undefined, 6), local || unified);
   const news = useHomeResource(owner, active, 'premier-news', 900000, () => fetchPremierNews().then(page => page.articles), !local);
-  const tour = useHomeResource(owner, active, 'tour', 120000, () => fetchProSnapshot('tour'), !local);
+  const tour = useHomeResource(owner, active, 'tour', 120000, () => fetchProSnapshot('tour'), !local || unified);
   const fixtures = useHomeResource(owner, active, 'fixtures', 60000, () => fetchProSnapshot('fixtures'), !local);
   const live = useHomeResource(owner, active, 'live', 60000, fetchLiveTournaments, !local);
   const fip = useHomeResource(owner, active, 'fip', 3600000, () => fetchProSnapshot('fip-calendar'), !local);
@@ -107,13 +123,25 @@ export function useHomeFeed(source: HomeSource, enabled = true) {
   const tourPresentation = useHomeResource(owner, active, `tour-presentation:${presentationIds.join(',')}`, 900000, () => fetchHomeTourPresentation(presented), !local && signedIn && presentationIds.length > 0);
   useEffect(() => {
     if (!active || !owner) return;
-    const refreshRail = local ? spotlight.refresh : live.refresh;
-    const timer = setInterval(() => { void refreshRail(true); }, local ? 90000 : 60000);
+    const timer = setInterval(() => {
+      if (!local) void live.refresh(true);
+      else if (!unified) void spotlight.refresh(true);
+      if (unified) {
+        void following.refresh(true);
+        void notices.refresh(true);
+        void tournamentUpdates.refresh();
+        void fixturesOwn.refresh(true);
+        void clubs.refresh();
+        void tour.refresh();
+        void spotlight.refresh();
+      }
+    }, !unified && local ? 90000 : 60000);
     return () => clearInterval(timer);
-  }, [active, local, owner?.key, live.refresh, spotlight.refresh]);
+  }, [active, local, unified, owner?.key, live.refresh, following.refresh, tournamentUpdates.refresh, notices.refresh, fixturesOwn.refresh, clubs.refresh, tour.refresh, spotlight.refresh]);
   const refresh = async () => {
     await Promise.allSettled([profile, clubArea, completion, schedule, payments, following, matches,
-      ...(local ? [spotlight, happening, results, media] : [tour, fixtures, live, fip, news])].map(resource => resource.refresh(true)));
+      ...(unified ? [notices, fixturesOwn, clubs, tournamentUpdates, spotlight, happening, results, media, tour, fixtures, live, fip, news]
+        : local ? [spotlight, happening, results, media] : [tour, fixtures, live, fip, news])].map(resource => resource.refresh(true)));
   };
-  return { completion, owner, active, screenActive, signedIn, profile, clubArea, schedule, payments, following, matches, spotlight, happening, results, media, news, tour, fixtures, live, fip, tourPresentation, refresh };
+  return { completion, owner, active, screenActive, signedIn, profile, clubArea, schedule, payments, following, matches, notices, fixturesOwn, clubs, tournamentUpdates, spotlight, happening, results, media, news, tour, fixtures, live, fip, tourPresentation, refresh };
 }

@@ -11,8 +11,7 @@ function load(file, dependencies = {}, globals = {}) {
 }
 const publication = load('src/lib/event-publication.ts');
 const home = load('src/lib/home.ts', {
-  './event-publication': publication,
-  './home-feed': load('src/lib/home-feed.ts'),
+  './event-publication': publication, './home-feed': load('src/lib/home-feed.ts'),
   '@/lib/event-rules': load('src/lib/event-rules.ts'),
 });
 const { registrationStates, resolveFeaturedCta, selectSpotlightEvents, eventCardTags } = home;
@@ -90,18 +89,15 @@ test('Spotlight includes the next three active SAPA Pro Tour events plus all man
   assert.deepEqual(Array.from(selectSpotlightEvents([rows[4], rows[4]], now), row => row.id), [10]);
   assert.equal(selectSpotlightEvents([], now).length, 0);
 });
-test('both promotion flags expire at the end of the second South African day after the event', () => {
-  const featured = { id: 11, start_date: '2026-12-03', end_date: '2026-12-05', featured_event: true };
-  const spotlight = { id: 12, start_date: '2026-12-05', is_spotlight: true };
-  const older = { id: 13, start_date: '2026-12-04', featured_event: true, is_spotlight: true };
+test('Spotlight keeps events for exactly 24 hours after their scheduled finish', () => {
+  const featured = { id: 11, start_date: '2026-12-03', end_date: '2026-12-05', end_time: '17:00', featured_event: true };
+  const last = { id: 12, start_date: '2026-12-05' };
   const next = { id: 14, start_date: '2026-12-11', featured_event: true };
-  const undated = { id: 15, featured_event: true };
-  const before = publication.eventPromotionCutoff(Date.parse('2026-12-07T21:59:59.999Z'));
-  const after = publication.eventPromotionCutoff(Date.parse('2026-12-07T22:00:00.000Z'));
-  assert.equal(before, '2026-12-05');
-  assert.equal(after, '2026-12-06');
-  assert.deepEqual(Array.from(selectSpotlightEvents([featured, older, spotlight, next, undated], Date.parse('2026-12-07T21:59:59.999Z')), event => event.id).sort(), [11, 12, 14]);
-  assert.deepEqual(Array.from(selectSpotlightEvents([featured, spotlight, older, next, undated], Date.parse('2026-12-07T22:00:00.000Z')), event => event.id), [14]);
+  const canceled = { ...next, id: 16, event_status: 'cancelled' };
+  const events = [featured, last, next, canceled, featured];
+  assert.deepEqual(Array.from(selectSpotlightEvents(events, Date.parse('2026-12-06T14:59:59Z')), event => event.id), [14, 12, 11]);
+  assert.deepEqual(Array.from(selectSpotlightEvents(events, Date.parse('2026-12-06T15:00:00Z')), event => event.id), [14, 12]);
+  assert.deepEqual(Array.from(selectSpotlightEvents(events, Date.parse('2026-12-06T22:00:00Z')), event => event.id), [14]);
 });
 
 test('an open promotion list updates at South African midnight and cancels its timer on close', () => {

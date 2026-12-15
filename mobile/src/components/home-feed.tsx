@@ -92,7 +92,7 @@ function SourceTag({ label, live = false }: { label: string; live?: boolean }) {
   return <View style={[s.sourceTag, live && s.liveTag]}><Text style={[s.sourceText, live && { color: '#A52923' }]}>{label}</Text></View>;
 }
 
-const artwork = (event: CalendarEvent) => event.custom_image_url || event.poster_image_url || event.image_url;
+const artwork = (event: CalendarEvent) => event.poster_image_url || event.custom_image_url || event.image_url;
 
 type ScorePlayer = { name: string; photo?: string | null; country?: string | null };
 function ScoreTeam({ players, scores, winner, final = false, overlap = false }: {

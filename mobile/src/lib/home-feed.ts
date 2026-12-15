@@ -62,6 +62,11 @@ export function spotlightEventPhase(event: SpotlightDates, now = Date.now()) {
   return 'upcoming';
 }
 
+export function isRecentlyFinishedSpotlight(event: SpotlightDates, now: number) {
+  const { ends } = spotlightWindow(event);
+  return ends <= now && now - ends < 86400000;
+}
+
 export function spotlightCountdown(event: SpotlightDates & Pick<CalendarEvent, 'registration_opens_at' | 'registration_closes_at'>, now: number) {
   const phase = spotlightEventPhase(event, now);
   if (phase === 'finished') return { label: 'Event finished', target: null };

@@ -8,17 +8,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorBanner } from '@/components/error-banner';
-import { HomeAction } from '@/components/home-action';
 import { HomeHeader } from '@/components/home-header';
 import { HomeUpdateBanner } from '@/components/home-update-banner';
+import { HomeAction } from '@/components/home-action';
 import { PremierNewsRail } from '@/components/home-premier-news';
 import { TourTarget, ContextualTip, useGuidedTour } from '@/components/guided-tour';
-import { HomeSourcePicker, type HomeFeedTab } from '@/components/home-source-picker';
-import { FollowingFeedList } from '@/components/following-feed-list';
-import { FeedSection, FollowingRail, HomeIdentity, LocalNowRail, LocalResults, MediaRail, OfficialFipRail, SectionState, SpotlightRail, TourLiveRail, TourResults, TourSpotlight, UpcomingEntries } from '@/components/home-feed';
+import { NativeSegmentedControl } from '@/components/native-segmented-control';
+import { HomeActivityCards, HomeMatchCard } from '@/components/home-activity';
+import { FeedSection, HomeIdentity, LocalNowRail, LocalResults, MediaRail, OfficialFipRail, SectionState, SpotlightRail, TourLiveRail, TourResults, TourSpotlight, UpcomingEntries } from '@/components/home-feed';
 import { ObserveReady } from '@/components/observe-ready';
 import { useForegroundClock } from '@/hooks/use-foreground-clock';
-import { useHomeFeed, type HomeSource } from '@/hooks/use-home-feed';
+import { useHomeActivity } from '@/hooks/use-home-activity';
+import { clubHomeUpdate, followingHomeUpdate, groupHomeUpdates, mergeHomeUpdates, nextHomeFixture, ownMatchUpdate,
+  premierHomeUpdate, type HomeFilter, type HomeUpdate } from '@/lib/home-activity';
+import { useHomeFeed } from '@/hooks/use-home-feed';
 import { useHomeConditions } from '@/hooks/use-home-conditions';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
 import { EMPTY_HOME, profileGaps, resolveFeaturedCta, resolveScheduleEntryCta, type CalendarEvent, type PendingAction } from '@/lib/home';
@@ -31,7 +34,14 @@ import { markPushPromptSeen, requestPushPermission, shouldPromptForPush } from '
 import { openSitePath } from '@/lib/site';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
 
-type Section = 'spotlight' | 'shortcuts' | 'now' | 'following' | 'upcoming' | 'results' | 'media' | 'fip' | 'news';
+type Section = 'spotlight' | 'shortcuts' | 'now' | 'upcoming' | 'results' | 'tour-results' | 'media' | 'fip' | 'news'
+  | 'first-updates' | 'more-updates' | 'recent' | 'account' | 'tour-events';
+
+const homeFilters = [
+  { value: 'for-you', label: 'For You' },
+  { value: 'following', label: 'Following' },
+  { value: 'premier', label: 'Premier Padel' },
+];
 
 export default function HomeScreen() {
   const router = useRouter(), insets = useSafeAreaInsets(), tabPadding = useTabScenePadding();
@@ -39,18 +49,17 @@ export default function HomeScreen() {
     '(calendar)': { screen: 'calendar'; params: { circuit: string; timing: string } };
     rankings: { view: string; source: string; query: string; gender: string };
   }>>();
-  const [tab, setTab] = useState<HomeFeedTab>('4m'), [refreshing, setRefreshing] = useState(false);
+  const [tab, setTab] = useState<HomeFilter>('for-you'), [refreshing, setRefreshing] = useState(false);
   const banner = useHomeBannerDismissal();
-  const tour = useGuidedTour(), revealFollowing = useRef<() => void>(() => {});
-  const source: HomeSource = tab === 'international' ? 'international' : '4m';
-  const following = tab === 'following';
-  const feed = useHomeFeed(source, !following);
+  const tour = useGuidedTour();
+  const local = tab !== 'premier';
+  const source = local ? '4m' : 'international';
+  const feed = useHomeFeed(source, true, true);
   const conditions = useHomeConditions(feed.signedIn, feed.profile.data?.region, feed.clubArea.data);
-  const now = new Date(useForegroundClock(60_000));
+  useForegroundClock(60_000);
+  const now = new Date();
   const playerId = feed.profile.data?.id;
   const list = useRef<FlatList<Section>>(null), mounted = useRef(true);
-  const local = source === '4m';
-  const followedPlayers = (feed.following.data?.followedPlayers ?? []).filter(player => player.source === (local ? 'local' : 'pro'));
   const pending = useMemo(() => [...(feed.payments.data ?? []), ...profileGaps(feed.profile.data ?? null)], [feed.payments.data, feed.profile.data]);
   const profileMissing = missingProfileFields(feed.profile.data, feed.completion.data);
   const needsBasics = feed.signedIn && feed.profile.data === null && !feed.profile.error;
@@ -73,7 +82,30 @@ export default function HomeScreen() {
   const comingUpEvents = upcomingTourEvents(internationalEvents, liveEvents).map(presentTour);
   const officialEvents = homeOfficialFipEvents(feed.fip.data?.tournaments ?? []);
   const internationalResults = selectProMatches(feed.tour.data?.matches ?? [], null).filter(match => match.status === 'finished' && match.score.length > 0);
-  const sections: Section[] = local ? ['spotlight', 'shortcuts', 'now', 'following', 'upcoming', 'results', 'media'] : ['now', 'news', 'shortcuts', 'spotlight', 'following', 'results', 'fip'];
+  const incoming = useMemo(() => {
+    const tournamentById = new Map(feed.tour.data?.tournaments.map(event => [event.id, event]));
+    return mergeHomeUpdates(
+      [...(feed.tournamentUpdates.data ?? []).map(item => {
+        const update = followingHomeUpdate(item);
+        return update ? { ...update, reason: 'Tournament you follow' } : null;
+      }), ...(feed.following.data?.items ?? []).map(followingHomeUpdate),
+        ...(feed.notices.data ?? []).map(ownMatchUpdate)].filter((update): update is HomeUpdate => !!update),
+      selectProMatches(feed.tour.data?.matches ?? [], null).slice(0, 28)
+        .map(match => premierHomeUpdate(match, tournamentById.get(match.tournamentId))).filter((update): update is HomeUpdate => !!update),
+      (feed.clubs.data ?? []).map(clubHomeUpdate),
+    );
+  }, [feed.following.data, feed.tour.data, feed.notices.data, feed.clubs.data, feed.tournamentUpdates.data]);
+  const activity = useHomeActivity(feed.owner ? feed.owner.id || 'guest' : undefined, feed.active,
+    !feed.following.loading && !feed.notices.loading && !feed.tour.loading, incoming, tab);
+  const groups = groupHomeUpdates(activity.updates, tab, activity.seen, activity.cutoff, activity.asOf);
+  const latestChange = activity.updates.find(update => update.kind === 'match-change'
+    && now.getTime() - update.at < 86400000 && !activity.read.has(update.version)
+    && (feed.notices.error || incoming.some(item => item.id === update.id)));
+  const nextMatch = nextHomeFixture(feed.fixturesOwn.data ?? [], now.getTime(), feed.matches.data?.upcoming, feed.profile.data);
+  const quiet = activity.ready && groups.fresh.length === 0;
+  const sections: Section[] = ['first-updates', 'spotlight', ...(quiet ? ['results' as const] : []),
+    'account', 'shortcuts', 'more-updates', ...(!quiet ? ['results' as const] : []), 'recent', 'now',
+    'upcoming', ...(local ? [] : ['tour-results' as const, 'tour-events' as const, 'news' as const, 'fip' as const]), 'media'];
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -109,7 +141,7 @@ export default function HomeScreen() {
   };
   const openEvent = (event: CalendarEvent, targetTab?: 'Matches' | 'Results') => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id), ...(targetTab ? { tab: targetTab } : {}) } });
   const openAction = (event: CalendarEvent, schedule = false) => {
-    const cta = schedule ? resolveScheduleEntryCta(event) : resolveFeaturedCta(event);
+    const cta = schedule ? resolveScheduleEntryCta(event) : resolveFeaturedCta(event, now.getTime());
     if (cta.action === 'matches' || cta.action === 'results') {
       openEvent(event, cta.action === 'matches' ? 'Matches' : 'Results');
       return;
@@ -120,6 +152,11 @@ export default function HomeScreen() {
       router.push({ pathname: '/events/register', params: { id: String(event.id), ...(cta.action === 'pay' ? { mode: 'pay' } : {}) } });
     } else openEvent(event);
   };
+  const openUpdate = (item: HomeUpdate) => {
+    activity.markRead(item.version);
+    if (item.result) router.push({ pathname: '/match-result', params: { match: item.result, context: 'following' } });
+    else open(item.path);
+  };
   const openPending = (action: PendingAction) => action.kind === 'profile' ? router.push('/edit-profile') : void openSitePath(action.path);
   const openTour = (event: ProTournament) => open(tourPath(event));
   const openPremierNews = (slug?: string) => router.push({ pathname: '/pro/news', params: slug ? { slug } : {} });
@@ -128,21 +165,54 @@ export default function HomeScreen() {
     setRefreshing(true);
     try { await feed.refresh(); } finally { if (mounted.current) setRefreshing(false); }
   };
-  const errors = [feed.profile, feed.completion, feed.schedule, feed.payments, feed.following, ...(local ? [feed.spotlight, feed.happening, feed.results, feed.media] : [feed.tour, feed.fixtures, feed.live, feed.fip])].some(resource => resource.error);
+  const errors = [feed.profile, feed.completion, feed.schedule, feed.payments, feed.following, feed.clubs, feed.tournamentUpdates, feed.tour, feed.notices, feed.fixturesOwn, ...(local ? [feed.spotlight, feed.happening, feed.results, feed.media] : [feed.tour, feed.fixtures, feed.live, feed.fip])].some(resource => resource.error);
+  const clubHighlights = tab === 'for-you' && quiet
+    ? groups.recent.filter(card => card.updates[0].reason === 'Club you follow').slice(0, 1) : [];
+  const premierHighlights = tab !== 'following' && quiet
+    ? groups.recent.filter(card => card.updates[0].premier && card.updates[0].kind === 'result').slice(0, 2 - clubHighlights.length) : [];
+  const highlights = [...clubHighlights, ...premierHighlights];
+  const recent = groups.recent.filter(card => !highlights.some(shown => shown.key === card.key));
+  const showRecent = recent.length > 0 || tab === 'following';
   const state = (resource: { loading: boolean; error: boolean; refresh: (force?: boolean) => Promise<void> }, empty: string) => <SectionState loading={resource.loading} error={resource.error} empty={empty} onRetry={() => void resource.refresh(true)} />;
 
   function renderSection(section: Section) {
     switch (section) {
+      case 'first-updates':
+        if (!activity.ready) return <FeedSection title="Updates">{state({ ...feed.tour, loading: true }, '')}</FeedSection>;
+        if (groups.fresh.length) return <FeedSection title={activity.returning ? "New since your last visit" : "Recent updates"}>
+          <HomeActivityCards cards={groups.fresh.slice(0, 3)} now={now.getTime()} onOpen={openUpdate} />
+        </FeedSection>;
+        if (tab === 'following') return <FeedSection title="Following">
+          <Text style={s.quiet}>{feed.signedIn ? 'You’re caught up.' : 'Sign in to follow players and tournaments.'}</Text>
+        </FeedSection>;
+        if (!highlights.length) return null;
+        return <FeedSection title={clubHighlights.length ? 'Recent highlights' : 'Premier Padel highlights'}
+          onMore={clubHighlights.length ? undefined : () => open('/calendar?circuit=pro&timing=past')}>
+          <HomeActivityCards cards={highlights} now={now.getTime()} onOpen={openUpdate} />
+        </FeedSection>;
+      case 'more-updates':
+        if (groups.fresh.length <= 3) return null;
+        return <View style={{ marginBottom: 20 }}><HomeActivityCards cards={groups.fresh.slice(3)} now={now.getTime()} onOpen={openUpdate} /></View>;
+      case 'recent':
+        if (!showRecent) return null;
+        return <FeedSection title="Recent & seen" onMore={feed.signedIn && tab !== 'premier' ? () => open('/following') : undefined}>
+          {recent.length ? <HomeActivityCards cards={recent.slice(0, 6)} now={now.getTime()} onOpen={openUpdate} />
+            : <Text style={s.quiet}>Follow players, tournaments or clubs to see their updates here.</Text>}
+        </FeedSection>;
       case 'spotlight':
-        if (local) return <View style={{ marginBottom: 24 }}>
-          {spotlight.length ? <SpotlightRail events={spotlight} now={now.getTime()} active={feed.screenActive} onOpen={openEvent} onAction={event => openAction(event)} /> : state(feed.spotlight, 'New spotlight events will appear here.')}
-        </View>;
+        return <FeedSection title="Spotlight" onMore={() => open('/calendar')}>
+          {spotlight.length ? <SpotlightRail events={spotlight} now={now.getTime()} active={feed.screenActive} onOpen={openEvent} onAction={event => openAction(event)} />
+            : state(feed.spotlight, 'New Spotlight events will appear here.')}
+        </FeedSection>;
+      case 'tour-events':
         if (!comingUpEvents.length) return null;
         return <FeedSection title="Coming up" onMore={() => open('/calendar?circuit=pro')}>
           <TourSpotlight events={comingUpEvents} onOpen={openTour} />
         </FeedSection>;
+      case 'account':
+        return account;
       case 'shortcuts':
-        return <View style={s.shortcuts}><HomeShortcuts source={source} onOpen={open} /></View>;
+        return <View style={s.shortcuts}><HomeShortcuts source="4m" onOpen={open} /></View>;
       case 'now':
         if (local && feed.happening.data?.length === 0 && !feed.happening.loading && !feed.happening.error) return null;
         if (!local && feed.live.data?.length === 0 && !feed.live.loading && !feed.live.error) return null;
@@ -150,10 +220,6 @@ export default function HomeScreen() {
           {feed.happening.data?.length ? <LocalNowRail events={feed.happening.data} onOpen={openEvent} /> : state(feed.happening, 'No 4M events are on court right now.')}
         </FeedSection> : <FeedSection title="Live now" onMore={() => open('/pro/live')}>
           {liveEvents.length ? <TourLiveRail events={liveEvents} matches={[...(feed.fixtures.data?.matches || []), ...(feed.tour.data?.matches || [])]} onOpen={event => router.push({ pathname: '/pro/tournament/[id]', params: { id: String(event.id), tab: 'matches' } })} /> : state(feed.live, 'No live tournaments at the latest update.')}
-        </FeedSection>;
-      case 'following':
-        return <FeedSection title="Following" onMore={() => open(`/rankings?view=Following&source=${local ? '4m' : 'pro'}`)}>
-          {followedPlayers.length ? <FollowingRail players={followedPlayers} onPlayer={player => open(`${player.source === 'pro' ? '/pro/player' : '/players'}/${player.id}`)} /> : state(feed.following, feed.signedIn ? 'Follow players to see their current rankings here.' : 'Sign in to follow players.')}
         </FeedSection>;
       case 'news':
         return <FeedSection title="Premier Padel news" onMore={() => openPremierNews()}>
@@ -165,13 +231,15 @@ export default function HomeScreen() {
           {upcoming.length ? <UpcomingEntries events={upcoming} onOpen={openEvent} onAction={event => openAction(event, true)} /> : state(feed.schedule, 'Your upcoming entries and saved events will appear here.')}
         </FeedSection>;
       case 'results':
-        return local ? <FeedSection title="Latest results" onMore={() => open('/calendar')}>
+        return <FeedSection title="Latest results" onMore={() => open('/calendar')}>
           {feed.results.data?.length ? <LocalResults events={feed.results.data} onOpen={event => openEvent(event, 'Results')} onWinners={event => router.push({ pathname: '/event-winners', params: { id: String(event.id) } })} /> : state(feed.results, 'Results will appear after events finish.')}
-        </FeedSection> : <FeedSection title="Latest results" onMore={() => open('/calendar?circuit=pro&timing=past')}>
+        </FeedSection>;
+      case 'tour-results':
+        return <FeedSection title="Premier Padel results" onMore={() => open('/calendar?circuit=pro&timing=past')}>
           {internationalResults.length ? <TourResults matches={internationalResults} onOpen={match => open(`/pro/match/${match.id}`)} /> : state(feed.tour, 'Published tour results will appear here.')}
         </FeedSection>;
       case 'media':
-        return <FeedSection title="Around the courts" onMore={() => open('/media')}>
+        return <FeedSection title="Around the Court" onMore={() => open('/media')}>
           {feed.media.data?.some(album => !!album.cover_image_url) ? <MediaRail albums={feed.media.data} onOpen={album => open(`/media/${album.id}`)} /> : state(feed.media, 'Event photos and highlights will appear here.')}
         </FeedSection>;
       case 'fip':
@@ -181,41 +249,60 @@ export default function HomeScreen() {
     }
   }
 
+  const account = <View>
+    <ContextualTip chapter="home" style={{ marginBottom: 12 }} />
+    {banner.ready && !banner.hidden && <HomeActionBanner actions={actionReminders} onReview={() => actionReminders.length > 1
+      ? open('/notifications') : openPending(actionReminders[0])} onDismiss={banner.dismiss} />}
+    <HomeIdentity player={feed.profile.data} loading={feed.profile.loading} {...conditions} now={now}
+      onProfile={() => open('/(tabs)/profile')} onRankings={() => open('/rankings?view=Rankings&source=4m')} />
+    {feed.signedIn && <ProfileCompletionBanner
+      missing={needsBasics ? ['First name', 'Surname', 'Date of birth', 'Mobile number'] : profileMissing}
+      onEdit={openProfileCompletion}
+    />}
+    <View style={{ marginBottom: 16 }}>
+      <HomeAction label="Quick Americano" kind="outline" fullWidth icon="people" onPress={() => open('/americano')} />
+    </View>
+  </View>;
+
+  const sameMatch = nextMatch && latestChange
+    && new URLSearchParams(nextMatch.path.split('?')[1]).get('match') === new URLSearchParams(latestChange.path.split('?')[1]).get('match');
+  const matchPin = latestChange ? <HomeMatchCard changed label={latestChange.title}
+    title={sameMatch ? nextMatch.title : latestChange.reason} detail={latestChange.detail} onOpen={() => openUpdate(latestChange)} />
+    : nextMatch ? <HomeMatchCard label="Your next match" title={nextMatch.title} detail={nextMatch.detail}
+      onOpen={() => nextMatch.match ? router.push({ pathname: '/match-result', params: { match: nextMatch.match, context: 'home-schedule' } })
+        : open(nextMatch.path)} /> : null;
   const listHeader = <View style={{ flexShrink: 0 }}>
-        <HomeIdentity player={feed.profile.data} loading={feed.profile.loading} {...conditions} now={now} onProfile={() => open('/(tabs)/profile')} onRankings={() => open('/rankings?view=Rankings&source=4m')} />
-        {feed.signedIn && <ProfileCompletionBanner
-          missing={needsBasics ? ['First name', 'Surname', 'Date of birth', 'Mobile number'] : profileMissing}
-          onEdit={openProfileCompletion}
-        />}
-        <View style={{ marginBottom: 16 }}>
-          <HomeAction label="Quick Americano" kind="outline" fullWidth icon="people" onPress={() => open('/americano')} />
-        </View>
-        <TourTarget id="home.feed" onReveal={() => { if (following) revealFollowing.current(); else list.current?.scrollToOffset({ offset: 0, animated: false }); }} style={{ marginBottom: 16, flexShrink: 0 }}><HomeSourcePicker following value={tab} onChange={setTab} /></TourTarget>
-        <ContextualTip chapter="home" style={{ marginBottom: 12 }} />
-        {!following && banner.ready && !banner.hidden && <HomeActionBanner actions={actionReminders} onReview={() => actionReminders.length > 1 ? open('/notifications') : openPending(actionReminders[0])} onDismiss={banner.dismiss} />}
-      </View>;
+    {matchPin}
+    <TourTarget id="home.feed" onReveal={() => list.current?.scrollToOffset({ offset: 0, animated: false })} style={{ marginBottom: 14 }}>
+      <NativeSegmentedControl label="Home feed" variant="tabs" value={tab} options={homeFilters} onChange={next => {
+        if (next === 'for-you' || next === 'following' || next === 'premier') { activity.applyRead(); setTab(next); }
+      }} />
+    </TourTarget>
+  </View>;
 
   return <View style={s.page}>
     <HomeUpdateBanner visible={!showProfilePrompt} top={insets.top + 8} />
     {showProfilePrompt && <ProfileCompletionPrompt onEdit={openProfileCompletion} />}
-    <ObserveReady ready={following ? !feed.profile.loading : local ? !feed.spotlight.loading : !feed.tour.loading} />
+    <ObserveReady ready={activity.ready || !feed.spotlight.loading} />
     <View style={{ paddingTop: insets.top }}><HomeHeader transparent onSearch={() => open(local ? '/search' : '/search?source=international')} onNotifications={() => open('/notifications')} followers={playerId != null ? { playerId: String(playerId), onPress: () => router.push({ pathname: '/followers', params: { playerId: String(playerId) } }) } : undefined} /></View>
-    {following ? <FollowingFeedList onTourScrollReady={reveal => { revealFollowing.current = reveal; }} header={listHeader} horizontalPadding={20} bottomPadding={tabPadding} /> : <FlatList ref={list} data={sections} extraData={feed} keyExtractor={section => `${source}:${section}`} renderItem={({ item }) => renderSection(item)}
-      initialNumToRender={3} maxToRenderPerBatch={2} windowSize={5} showsVerticalScrollIndicator={false}
+    <FlatList ref={list} data={sections} extraData={feed} keyExtractor={section => section} renderItem={({ item }) => renderSection(item)}
+      initialNumToRender={4} maxToRenderPerBatch={3} windowSize={5} showsVerticalScrollIndicator={false}
       contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: Platform.OS === 'ios' ? 32 : tabPadding }}
       refreshControl={<RefreshControl colors={[loadingBlue]} refreshing={refreshing} onRefresh={() => void refresh()} tintColor={loadingBlue} />}
-      ListHeaderComponent={listHeader} />}
-    <ErrorBanner message={!following && errors ? 'Some Home updates couldn’t load. Pull to refresh or retry a section.' : null} top={insets.top + 56} bottom={tabPadding} />
+      ListHeaderComponent={listHeader} />
+    {activity.pendingCount > 0 && <Pressable accessibilityRole="button" accessibilityLiveRegion="polite"
+      style={[s.newUpdates, { top: insets.top + 58 }]} onPress={() => { activity.applyUpdates(); list.current?.scrollToOffset({ offset: 0, animated: true }); }}>
+      <Text style={s.newUpdatesText}>{activity.pendingCount} new {activity.pendingCount === 1 ? 'update' : 'updates'}</Text>
+    </Pressable>}
+    <ErrorBanner message={errors ? 'Some Home updates couldn’t load. Pull to refresh or retry a section.' : null} top={insets.top + 56} bottom={tabPadding} />
   </View>;
 }
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: b.page },
   shortcuts: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: b.elevated, borderRadius: 16, paddingHorizontal: 4, marginBottom: 20 },
-  pending: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, marginBottom: 16, backgroundColor: '#FFF5DD', borderRadius: 12 },
-  pendingHeading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  pendingBadge: { alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: '#78521A' },
-  pendingBadgeText: { fontSize: 11, lineHeight: 16, fontWeight: '600', color: '#FFFFFF' },
-  pendingTitle: { fontSize: 12, lineHeight: 18, fontWeight: '600', color: '#78521A' },
-  pendingText: { fontSize: 11, lineHeight: 16, color: '#78521A' },
+  quiet: { color: b.muted, fontSize: 13, lineHeight: 18 },
+  newUpdates: { position: 'absolute', alignSelf: 'center', backgroundColor: b.premium, zIndex: 4,
+    borderRadius: 24, paddingHorizontal: 16, paddingVertical: 10, minHeight: 44, justifyContent: 'center' },
+  newUpdatesText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
 });
