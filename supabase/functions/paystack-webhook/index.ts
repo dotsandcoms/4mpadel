@@ -296,11 +296,31 @@ const REFUND_STATUS_BY_EVENT: Record<string, string> = {
     'refund.needs-attention': 'needs_attention',
 };
 
+const DIVISION_SWITCH_REFUND_PREFIX = '4MDSREF-';
+const DIVISION_SWITCH_REFUND_REFERENCE = /^4MDSREF-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+function hasDivisionSwitchRefundReference(row: Record<string, unknown>) {
+    return Boolean(parseMetadata(row.metadata).division_switch_refund_reference);
+}
+
+async function applyDivisionSwitchRefund(
+    client: SupabaseClient,
+    refundId: unknown,
+    data: Record<string, unknown>,
+    status: string,
+) {
+    const { data: updated, error } = await client.rpc('apply_paid_division_switch_refund', {
+        p_refund_id: refundId, p_gateway: data, p_status: status,
+    });
+    if (error) throw error;
+    return { updated: !!updated };
+}
+
 /**
  * Handle refund.* events. Idempotent: matches an existing payment_refunds row
  * (by paystack_refund_id, else by reference + amount among non-final rows) and
- * advances its status. On 'processed' it finalizes the registration's
- * payment_status — guarded so a replay or the client poll cannot double-apply.
+ * advances its status. Exact refund references use their own evidence checks.
+ * A processed withdrawal can also finalize the registration's payment status.
  */
 async function handleRefundEvent(
     supabaseAdmin: SupabaseClient,
@@ -310,14 +330,21 @@ async function handleRefundEvent(
     const newStatus = REFUND_STATUS_BY_EVENT[event];
     if (!newStatus) return { updated: false, reason: 'unknown_refund_event' };
 
-    const organisationReference = [data.refund_reference, data.reference].find(value =>
-        typeof value === 'string' && /^ORGREF-[0-9a-f-]{36}$/i.test(value)) as string | undefined;
+    const refundReferences = [data.refund_reference, data.reference].filter((value): value is string => typeof value === 'string');
+    const organisationReference = refundReferences.find(value => /^ORGREF-[0-9a-f-]{36}$/i.test(value));
     if (organisationReference) {
         const { data: updated, error } = await supabaseAdmin.rpc('apply_paystack_split_refund', {
             p_refund_id: organisationReference.slice(7), p_gateway: data, p_status: newStatus,
         });
         if (error) throw error;
         return { updated: !!updated };
+    }
+
+    const divisionSwitchReference = refundReferences.find(value => value.toUpperCase().startsWith(DIVISION_SWITCH_REFUND_PREFIX));
+    if (divisionSwitchReference) {
+        const refundRowId = DIVISION_SWITCH_REFUND_REFERENCE.exec(divisionSwitchReference)?.[1];
+        if (!refundRowId) return { updated: false, reason: 'invalid_division_switch_refund_reference' };
+        return applyDivisionSwitchRefund(supabaseAdmin, refundRowId, data, newStatus);
     }
 
     const refundId = data.id != null ? String(data.id) : null;
@@ -331,7 +358,7 @@ async function handleRefundEvent(
     const amountRands = data.amount != null ? Number(data.amount) / 100 : null;
 
     let row: Record<string, unknown> | null = null;
-    const reviewedReference = [data.refund_reference, data.reference].find(value => typeof value === 'string' && value.startsWith(REVIEWED_REFUND_PREFIX)) as string | undefined;
+    const reviewedReference = refundReferences.find(value => value.startsWith(REVIEWED_REFUND_PREFIX));
 
     if (reviewedReference) {
         const { data: byReference, error } = await supabaseAdmin.from('payment_refunds').select('*')
@@ -341,16 +368,20 @@ async function handleRefundEvent(
         row = byReference;
     }
     if (!row && refundId) {
-        const { data: byId } = await supabaseAdmin
+        const { data: byId, error } = await supabaseAdmin
             .from('payment_refunds')
             .select('*')
             .eq('paystack_refund_id', refundId)
             .maybeSingle();
+        if (error) throw error;
         row = byId || null;
     }
 
     if (row && parseMetadata(row.metadata).organisation_paystack_refund === true) {
         return { updated: false, reason: 'organisation_refund_requires_exact_reference' };
+    }
+    if (row && hasDivisionSwitchRefundReference(row)) {
+        return applyDivisionSwitchRefund(supabaseAdmin, row.id, data, newStatus);
     }
     if (row && reviewedRefundClaim(row.metadata).reference) {
         const claim = reviewedRefundClaim(row.metadata);
@@ -378,25 +409,29 @@ async function handleRefundEvent(
     if (newStatus === 'needs_attention') return { updated: false, reason: 'unreviewed_needs_attention' };
 
     if (!row && reference) {
-        const { data: candidates } = await supabaseAdmin
+        const { data: candidates, error } = await supabaseAdmin
             .from('payment_refunds')
             .select('*')
             .eq('paystack_reference', reference)
             .in('status', ['pending', 'processing', 'needs_attention', 'processed', 'failed']);
+        if (error) throw error;
         const matchingAmount = (candidate: { amount: number }) => amountRands == null || Math.abs(Number(candidate.amount) - amountRands) < 0.01;
         const related = candidates || [];
         if (related.some(candidate => parseMetadata(candidate.metadata).organisation_paystack_refund === true)) {
             return { updated: false, reason: 'organisation_refund_requires_exact_reference' };
+        }
+        const divisionSwitchRefunds = related.filter(hasDivisionSwitchRefundReference);
+        if (divisionSwitchRefunds.some(matchingAmount)) {
+            return { updated: false, reason: 'division_switch_refund_requires_exact_reference' };
         }
         // A callback without an exact refund reference or ID might be for the
         // reviewed attempt. It must never be applied to a neighbouring refund.
         if (related.some(candidate => reviewedRefundClaim(candidate.metadata).reference && matchingAmount(candidate))) {
             return { updated: false, reason: 'reviewed_refund_requires_exact_reference' };
         }
-        const list = related.filter(candidate => ['pending', 'processing'].includes(candidate.status) && !reviewedRefundClaim(candidate.metadata).reference);
-        row = (amountRands != null
-            ? list.find((r) => Math.abs(Number(r.amount) - amountRands) < 0.01)
-            : undefined) || list[0] || null;
+        const list = related.filter(candidate => ['pending', 'processing'].includes(candidate.status)
+            && !hasDivisionSwitchRefundReference(candidate) && !reviewedRefundClaim(candidate.metadata).reference);
+        row = list.find(matchingAmount) || (!divisionSwitchRefunds.length && list[0]) || null;
     }
 
     if (!row) return { updated: false, reason: 'refund_row_not_found' };
@@ -416,7 +451,8 @@ async function handleRefundEvent(
     }
     await supabaseAdmin.from('payment_refunds').update(update).eq('id', row.id);
 
-    if (newStatus === 'processed' && row.event_registration_id) {
+    const isDivisionSwitch = row.reason === 'division_switch' || parseMetadata(row.metadata).kind === 'division_switch_delta';
+    if (newStatus === 'processed' && row.event_registration_id && !isDivisionSwitch) {
         const { data: reg } = await supabaseAdmin
             .from('event_registrations')
             .select('id, payment_status')

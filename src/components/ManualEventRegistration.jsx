@@ -3556,7 +3556,9 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                 toast.success(switchWholeTeam
                     ? `Team switched to ${targetDiv.name}`
                     : refunded > 0
-                    ? `Switched to ${targetDiv.name} — R ${refunded.toLocaleString('en-ZA')} difference refunded`
+                    ? `Switched to ${targetDiv.name}. Refund of R ${refunded.toLocaleString('en-ZA')} recorded.`
+                    : res?.refund_needs_review
+                    ? `Switched to ${targetDiv.name}. Finance will review the fee difference.`
                     : `Switched to ${targetDiv.name}`);
                 finishSwitch();
             }

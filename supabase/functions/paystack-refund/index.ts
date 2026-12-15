@@ -1,5 +1,5 @@
 import { refundOrganisationPayment } from './organisation-refund.ts';
-import { canReviewEventRefund, handleReviewedRefundRetry } from './reviewed-refund-retry.ts';
+import { canReviewEventRefund, handleReviewedRefundRetry, submitPaidDivisionRefund } from './reviewed-refund-retry.ts';
 import { belongsToDivision, cancellationRefundStatus } from './division-cancellation.js';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -724,58 +724,39 @@ async function handleSwitchDivision(
         if (!successPayments.some((p) => p.id === topPay.id)) successPayments.push({ ...topPay, status: 'success' } as PaymentRow);
     }
 
-    // ---- Lower fee: refund the difference from the original covering payment ----
+    let refundNeedsReview = false;
     if (delta < 0 && reg.payment_status === 'paid') {
-        const refundAmount = roundRands(Math.abs(delta));
-        const regEmail = normEmail(reg.email);
-        const oldName = String(reg.division || '');
-        const coveringPayment = successPayments.find((p) => {
-            const covers = parseMeta(p.metadata).covers;
-            return Array.isArray(covers) && covers.some((c: Record<string, unknown>) =>
-                c.type === 'entry' && normEmail(c.email) === regEmail && String(c.division || '') === oldName);
+        const coveringPayment = successPayments.find(payment => paymentCoversRefundEntry(payment, reg));
+        if (!coveringPayment) return json(409, { error: 'Finance must verify the original entry payment before switching.' });
+
+        // The database rechecks the exact source entry, fee difference and
+        // covering payment. A rejected move creates no refund record.
+        const { data: saved, error } = await supabaseAdmin.rpc('move_paid_division_with_refund', {
+            p_event_id: eventId, p_registration_id: reg.id, p_expected_email: normEmail(reg.email),
+            p_source_division_id: reg.division_id ?? null, p_source_division: reg.division,
+            p_target_division_id: targetDiv.id, p_payment_id: coveringPayment.id,
+            p_refund_amount: roundRands(-delta), p_actor: isAdmin ? `admin:${callerEmail}` : callerEmail,
         });
-        if (coveringPayment) {
-            const method = String((coveringPayment as unknown as Record<string, unknown>).payment_method || 'paystack');
-            const isCash = method === 'cash' || method === 'manual';
-            const gatewayRef = resolvePaystackGatewayReference(coveringPayment);
-            const { data: refundRow } = await supabaseAdmin.from('payment_refunds').insert([{
-                payment_id: coveringPayment.id,
-                event_registration_id: reg.id,
-                paystack_reference: gatewayRef,
-                amount: refundAmount,
-                currency: 'ZAR',
-                status: isCash ? 'processed' : 'pending',
-                reason: 'division_switch',
-                initiated_by: isAdmin ? `admin:${callerEmail}` : callerEmail,
-                metadata: { cover_type: 'entry', kind: 'division_switch_delta', method },
-                processed_at: isCash ? new Date().toISOString() : null,
-            }]).select('id').maybeSingle();
-
-            if (!isCash) {
-                const secret = getPaystackSecretForPayment(coveringPayment as unknown as Record<string, unknown>);
-                const subaccount = requiresOrganisationPaystack(coveringPayment.metadata);
-                const amountCents = toPaystackCents(refundAmount);
-                const r = subaccount
-                    ? await refundOrganisationPayment(secret, gatewayRef, amountCents, supabaseAdmin, refundRow?.id)
-                    : await paystackRefund(secret, gatewayRef, amountCents);
-                const saveRefund = supabaseAdmin.from('payment_refunds')
-                    .update({ paystack_refund_id: r.refundId, status: subaccount ? r.status : r.ok ? 'processing' : 'failed' })
-                    .eq('id', refundRow?.id);
-                await (subaccount ? saveRefund.neq('status', 'processed') : saveRefund);
-                if (r.ok) refundedRands = refundAmount;
-            } else {
-                refundedRands = refundAmount;
-            }
+        if (error) return json(409, { error: error.message || 'The move could not be confirmed.' });
+        if (!saved?.refund?.id || saved.payment?.id !== coveringPayment.id) {
+            return json(409, { error: 'The move could not be confirmed. Refresh the entry before trying again.' });
         }
+        try {
+            if (await submitPaidDivisionRefund(supabaseAdmin, saved.refund, saved.payment)) refundedRands = Number(saved.refund.amount);
+            else refundNeedsReview = true;
+        } catch {
+            // The move and refund record are already saved. A failed network
+            // response cannot safely be retried as a second Paystack refund.
+            refundNeedsReview = true;
+        }
+    } else {
+        await switchRegistrationDivision(
+            supabaseAdmin,
+            reg as RegistrationRow,
+            { id: targetDiv.id, name: targetDiv.name, fee: newFee },
+            successPayments,
+        );
     }
-
-    // ---- Perform the move ----
-    await switchRegistrationDivision(
-        supabaseAdmin,
-        reg as RegistrationRow,
-        { id: targetDiv.id, name: targetDiv.name, fee: newFee },
-        successPayments,
-    );
 
     // ---- Division-changed email ----
     // A dedicated template (not a fresh "Registration Confirmed") so the player
@@ -787,6 +768,8 @@ async function handleSwitchDivision(
         feeNote = `An additional <strong style="color:#FFFFFF;">${fmtR(chargedRands)}</strong> was charged for the higher entry fee of your new division.`;
     } else if (refundedRands > 0) {
         feeNote = `The <strong style="color:#FFFFFF;">${fmtR(refundedRands)}</strong> entry-fee difference is being refunded to you.`;
+    } else if (refundNeedsReview) {
+        feeNote = 'Your entry has moved. The fee difference is recorded for Finance to review.';
     } else if (reg.payment_status !== 'paid' && delta !== 0) {
         feeNote = `Your registration remains payment pending at the new division fee of <strong style="color:#FFFFFF;">${fmtR(newFee)}</strong>.`;
     }
@@ -820,6 +803,7 @@ async function handleSwitchDivision(
         delta,
         charged_rands: chargedRands,
         refunded_rands: refundedRands,
+        ...(refundNeedsReview ? { refund_needs_review: true } : {}),
     });
 }
 

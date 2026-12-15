@@ -355,3 +355,190 @@ test('a subaccount refund without funding approval never reaches Paystack', asyn
   assert.equal(result.status, 409);
   assert.match((await result.json()).error, /funding review/);
 });
+
+const oldDivision = 'Men Open';
+const cheaperDivision = 'Men Intermediate';
+const switchEntry = { id: 'switch-entry', event_id: event.id, division_id: 'old-division', division: oldDivision,
+  email: user.email, status: 'registered', payment_status: 'paid' };
+const switchPayment = { id: 'switch-payment', event_id: event.id, reference: namedReference, status: 'success',
+  amount: 300, currency: 'ZAR', is_test: false, payment_method: 'paystack',
+  metadata: { covers: [{ type: 'entry', email: user.email, division: oldDivision }] } };
+const differenceRefundId = '11111111-1111-4111-8111-111111111112';
+const differenceRefundReference = '4MDSREF-' + differenceRefundId;
+
+function paidDivisionFixture({ rejectMove = false, loseGatewayEvidence = false } = {}) {
+  const effects = [];
+  let moved = false;
+  let refund;
+  const service = {
+    rpc: async (name, args) => {
+      if (name === 'move_paid_division_with_refund') {
+        assert.deepEqual(args, {
+          p_event_id: event.id, p_registration_id: switchEntry.id, p_expected_email: user.email,
+          p_source_division_id: switchEntry.division_id, p_source_division: switchEntry.division,
+          p_target_division_id: 'cheaper-division', p_payment_id: switchPayment.id, p_refund_amount: 100, p_actor: user.email,
+        });
+        if (rejectMove) return { error: { message: 'The player is not eligible for this division.' } };
+        assert.equal(moved, false, 'test must never repeat the committed move');
+        moved = true;
+        effects.push('commit move and refund');
+        refund = { id: differenceRefundId, status: 'pending', amount: 100, paystack_reference: namedReference,
+          metadata: { division_switch_refund_reference: differenceRefundReference } };
+        return ok({ refund: structuredClone(refund), payment: switchPayment });
+      }
+      assert.equal(name, 'apply_paid_division_switch_refund');
+      assert.equal(args.p_refund_id, differenceRefundId);
+      assert.equal(args.p_gateway.reference, differenceRefundReference);
+      assert.equal(args.p_status, 'processing');
+      effects.push('reconcile gateway evidence');
+      return ok(true);
+    },
+    from(table) {
+      if (table !== 'payment_refunds') return query(filters => {
+        if (table === 'event_registrations') {
+          const entry = moved ? { ...switchEntry, division_id: 'cheaper-division', division: cheaperDivision } : switchEntry;
+          return filters.id ? entry : moved ? [entry] : [];
+        }
+        if (table === 'calendar') return event;
+        if (table === 'tournament_divisions') return [{ id: switchEntry.division_id, name: oldDivision, entry_fee: 300 },
+          { id: 'cheaper-division', name: cheaperDivision, entry_fee: 200 }];
+        if (table === 'payments') return [switchPayment];
+        throw new Error('Unexpected table ' + table);
+      });
+      let changes;
+      const builder = {
+        update(value) { changes = value; return builder; },
+        eq(column, value) {
+          if (column === 'status') assert.equal(refund.status, value);
+          if (column === 'id') assert.equal(refund.id, value);
+          return builder;
+        },
+        in(column, values) { assert.ok(values.includes(refund[column])); return builder; },
+        is(column, value) { assert.equal(refund[column] ?? null, value); return builder; },
+        select() { return builder; }, maybeSingle() { return builder; },
+        then(resolve, reject) {
+          return Promise.resolve().then(() => {
+            assert.equal(moved, true);
+            if (changes?.status === 'processing') {
+              assert.equal(changes.metadata.division_switch_transaction_id, '1234');
+              assert.equal(changes.metadata.division_switch_domain, 'live');
+              effects.push('claim refund');
+            }
+            if (changes?.status === 'needs_attention') effects.push('hold for Finance');
+            Object.assign(refund, changes);
+            return ok({ id: refund.id });
+          }).then(resolve, reject);
+        },
+      };
+      return builder;
+    },
+  };
+  const caller = { auth: { getUser: async () => ok({ user }) }, rpc: async name => {
+    assert.ok(['account_is_active', 'can_manage_event', 'is_super_admin'].includes(name), name);
+    return ok(name === 'account_is_active');
+  } };
+  const handler = refundHandler((_url, key) => key === 'service' ? service : caller, async (url, options) => {
+    assert.equal(moved, true, 'the gateway and notification are downstream of the DB transaction');
+    if (url === 'https://api.paystack.co/transaction/verify/' + namedReference) {
+      effects.push('verify original charge');
+      return Response.json({ status: true, data: { id: 1234, reference: namedReference,
+        domain: 'live', currency: 'ZAR', amount: 30000, status: 'success' } });
+    }
+    if (url === 'https://api.paystack.co/refund') {
+      effects.push('submit one refund');
+      assert.deepEqual(JSON.parse(options.body), { transaction: namedReference,
+        amount: 10000, currency: 'ZAR', reference: differenceRefundReference });
+      if (loseGatewayEvidence) throw new Error('Synthetic provider timeout');
+      return Response.json({ status: true, data: { id: 7654, reference: differenceRefundReference,
+        transaction: { reference: namedReference, id: 1234 }, domain: 'live', currency: 'ZAR', amount: 10000, status: 'pending' } });
+    }
+    if (url === 'https://api.paystack.co/refund?reference=' + differenceRefundReference) {
+      effects.push('look up exact refund');
+      return Response.json({ status: true, data: [] });
+    }
+    if (url === endpoint + '/send-email') return Response.json({});
+    throw new Error('Unexpected outbound request ' + url);
+  }, { PAYSTACK_SECRET_KEY: 'sk_live_fixture_key' });
+  return {
+    effects,
+    request: () => handler(post('paystack-refund', { action: 'switch_division', registration_id: switchEntry.id,
+      target_division_id: 'cheaper-division' })),
+  };
+}
+
+test('a rejected paid move never writes a refund or contacts Paystack', async () => {
+  const fixture = paidDivisionFixture({ rejectMove: true });
+  const response = await fixture.request();
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /not eligible/);
+  assert.deepEqual(fixture.effects, []);
+});
+
+test('a paid lower-fee move records the refund before one Paystack submission', async () => {
+  const fixture = paidDivisionFixture();
+  const body = await (await fixture.request()).json();
+  assert.equal(body.switched, true);
+  assert.equal(body.refunded_rands, 100);
+  assert.equal((await fixture.request()).status, 400);
+  assert.deepEqual(fixture.effects, ['commit move and refund', 'verify original charge', 'claim refund',
+    'submit one refund', 'reconcile gateway evidence']);
+});
+
+test('an ambiguous refund response preserves the move and sends no second refund', async () => {
+  const fixture = paidDivisionFixture({ loseGatewayEvidence: true });
+  const body = await (await fixture.request()).json();
+  assert.equal(body.switched, true);
+  assert.equal(body.refunded_rands, 0);
+  assert.equal(body.refund_needs_review, true);
+  assert.equal((await fixture.request()).status, 400);
+  assert.deepEqual(fixture.effects, ['commit move and refund', 'verify original charge', 'claim refund',
+    'submit one refund', 'look up exact refund', 'hold for Finance']);
+});
+
+test('Finance reconciles a division fee refund without starting a withdrawal retry', async () => {
+  const refund = {
+    id: differenceRefundId, reason: 'division_switch', payment_id: switchPayment.id,
+    event_registration_id: switchEntry.id, amount: 100, currency: 'ZAR', status: 'failed',
+    paystack_reference: namedReference, paystack_refund_id: null,
+    metadata: { division_switch_refund_reference: differenceRefundReference,
+      division_switch_transaction_id: '1234', division_switch_domain: 'live' },
+  };
+  const gatewayRefund = {
+    id: 7654, reference: differenceRefundReference, transaction: { reference: namedReference, id: 1234 },
+    domain: 'live', currency: 'ZAR', amount: 10000, status: 'processed',
+  };
+  const service = {
+    from: table => query(filters => {
+      const row = { payments: switchPayment, payment_refunds: refund, event_registrations: switchEntry }[table];
+      assert.equal(filters.id, row.id);
+      return row;
+    }),
+    rpc: async (name, args) => {
+      assert.equal(name, 'apply_paid_division_switch_refund');
+      assert.deepEqual(args, { p_refund_id: refund.id, p_gateway: gatewayRefund, p_status: 'processed' });
+      refund.status = 'processed';
+      return ok(true);
+    },
+  };
+  let providerCalls = 0;
+  const handler = refundHandler(() => service, async (url, options) => {
+    providerCalls++;
+    assert.equal(url, 'https://api.paystack.co/refund?reference=' + differenceRefundReference);
+    assert.equal(options.method, undefined);
+    return Response.json({ status: true, data: [gatewayRefund] });
+  }, { PAYSTACK_SECRET_KEY: 'sk_live_fixture_key' });
+  const request = action => handler(new Request(endpoint + '/paystack-refund', {
+    method: 'POST', headers: { Authorization: 'Bearer service' },
+    body: JSON.stringify({ action, payment_refund_id: refund.id, reviewed_registration_id: switchEntry.id, event_id: event.id }),
+  }));
+
+  const retry = await request('reviewed_retry_failed');
+  assert.equal(retry.status, 409);
+  assert.equal(providerCalls, 0);
+  const reconciliation = await request('reconcile_retry');
+  assert.equal(reconciliation.status, 200);
+  assert.deepEqual(await reconciliation.json(), {
+    status: 'processed', reconciled: true, paystack_reference: namedReference, paystack_refund_id: '7654', amount_rands: 100,
+  });
+  assert.equal(providerCalls, 1);
+});

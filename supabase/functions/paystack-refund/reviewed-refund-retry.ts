@@ -1,7 +1,8 @@
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { getPaystackSecretForPayment, requiresOrganisationPaystack } from './paystack.ts';
+import {
+    getPaystackSecretForPayment, requiresOrganisationPaystack, getPaystackSecretKeys, parseMetadata, resolvePaystackVerifySecrets,
+} from './paystack.ts';
 import { refundOrganisationPayment } from './organisation-refund.ts';
-import { getPaystackSecretKeys, parseMetadata, resolvePaystackVerifySecrets } from './paystack.ts';
 import { resolvePaystackGatewayReference, toPaystackCents, type PaymentRow } from './refund-engine.ts';
 
 export const REVIEWED_REFUND_PREFIX = '4m-refund-';
@@ -92,6 +93,76 @@ async function findByReference(ref: string, transaction: { reference: string; id
     });
 }
 
+export type PaidDivisionRefund = {
+    id: string;
+    status: string;
+    amount: number;
+    paystack_reference: string;
+    metadata: Record<string, unknown>;
+};
+
+export async function submitPaidDivisionRefund(service: SupabaseClient, refund: PaidDivisionRefund, payment: Record<string, unknown>) {
+    const amountCents = toPaystackCents(refund.amount);
+    const held = async () => {
+        await service.from('payment_refunds').update({ status: 'needs_attention' })
+            .eq('id', refund.id).in('status', ['pending', 'processing']).is('paystack_refund_id', null);
+        return false;
+    };
+    if (refund.status === 'processed') return true;
+    if (refund.status !== 'pending' || amountCents <= 0) return false;
+
+    if (requiresOrganisationPaystack(payment.metadata)) {
+        const { data: claimed, error } = await service.from('payment_refunds').update({ status: 'processing' })
+            .eq('id', refund.id).eq('status', 'pending').select('id').maybeSingle();
+        if (error || !claimed) return false;
+        const result = await refundOrganisationPayment(getPaystackSecretForPayment(payment),
+            refund.paystack_reference, amountCents, service, refund.id);
+        if (!result.refundId) return await held();
+        const update = await service.from('payment_refunds').update({
+            paystack_refund_id: result.refundId, status: result.status,
+        }).eq('id', refund.id).eq('status', 'processing').is('paystack_refund_id', null);
+        return !update.error && result.ok;
+    }
+
+    const reference = String(refund.metadata.division_switch_refund_reference || '');
+    const original = reference === `4MDSREF-${refund.id}` ? await verifyOriginalTransaction(payment, amountCents) : null;
+    if (!original || original.reference !== refund.paystack_reference) return await held();
+
+    const { data: claimed, error } = await service.from('payment_refunds').update({
+        status: 'processing',
+        metadata: {
+            ...refund.metadata,
+            division_switch_transaction_id: original.id,
+            division_switch_domain: original.domain,
+        },
+    }).eq('id', refund.id).eq('status', 'pending').select('id').maybeSingle();
+    if (error || !claimed) return false;
+
+    const exact = {
+        reference, transactionReference: original.reference, transactionId: original.id, domain: original.domain, amountCents,
+    };
+    const response = await paystack('/refund', original.secret, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transaction: original.reference, amount: amountCents, currency: 'ZAR', reference }),
+    });
+    let record = response.ok && response.body.status === true ? response.body.data : null;
+    let evidence = matchReviewedRefund(record, exact);
+    if (!evidence) {
+        // A timed-out POST may already have created the refund. Look up its
+        // exact reference and leave the ledger held if it cannot be verified.
+        const lookup = await paystack(`/refund?reference=${encodeURIComponent(reference)}`, original.secret);
+        record = lookup.ok && lookup.body.status === true && Array.isArray(lookup.body.data) && lookup.body.data.length === 1
+            ? lookup.body.data[0] : null;
+        evidence = matchReviewedRefund(record, exact);
+    }
+    if (!evidence) return await held();
+    const saved = await service.rpc('apply_paid_division_switch_refund', {
+        p_refund_id: refund.id, p_gateway: record, p_status: evidence.status,
+    });
+    if (saved.error || saved.data !== true) return await held();
+    return ['processing', 'processed'].includes(evidence.status);
+}
+
 export async function handleReviewedRefundRetry(service: SupabaseClient, opts: {
     refundId?: string; registrationId?: string; eventId?: string | number; email: string; review: boolean; reconcile: boolean;
     json: (status: number, body: unknown) => Response;
@@ -120,6 +191,46 @@ export async function handleReviewedRefundRetry(service: SupabaseClient, opts: {
     const amountCents = toPaystackCents(Number(refund.amount));
     if (!Number.isSafeInteger(amountCents) || amountCents <= 0 || refund.currency !== 'ZAR') {
         return json(400, { error: 'Refund requires a positive recorded ZAR amount.' });
+    }
+    const refundMetadata = readObject(refund.metadata);
+    const divisionReference = refundMetadata.division_switch_refund_reference;
+    if (refund.reason === 'division_switch' && divisionReference === `4MDSREF-${refund.id}`) {
+        if (!reconcile) {
+            return json(409, { error: 'Use Reconcile to check this division fee refund with Paystack.', status: refund.status });
+        }
+        const domain = String(refundMetadata.division_switch_domain || '');
+        const transactionId = String(refundMetadata.division_switch_transaction_id || '');
+        const transactionReference = String(refund.paystack_reference || '');
+        const keys = getPaystackSecretKeys();
+        const secret = domain === 'live' ? keys.live : domain === 'test' ? keys.test : '';
+        if (!secret || !transactionId || !transactionReference) {
+            return json(409, { error: 'No verified Paystack transaction is available for this division fee refund.', status: refund.status });
+        }
+        const providerId = String(refund.paystack_refund_id || '');
+        const match = { transactionReference, transactionId, domain, amountCents };
+        const lookup = await paystack(`/refund?reference=${encodeURIComponent(divisionReference)}`, secret);
+        let record = lookup.ok && lookup.body.status === true && Array.isArray(lookup.body.data) && lookup.body.data.length === 1
+            ? lookup.body.data[0] : null;
+        let evidence = matchReviewedRefund(record, { ...match, reference: divisionReference, providerId });
+        if (!evidence && providerId) {
+            const response = await paystack(`/refund/${encodeURIComponent(providerId)}`, secret);
+            record = response.ok && response.body.status === true ? response.body.data : null;
+            evidence = matchReviewedRefund(record, { ...match, providerId });
+        }
+        if (!evidence) {
+            return json(409, { error: 'Paystack has not confirmed this division fee refund.', status: refund.status, retry_held: true });
+        }
+        const saved = await service.rpc('apply_paid_division_switch_refund', {
+            p_refund_id: refund.id, p_gateway: record, p_status: evidence.status,
+        });
+        if (saved.error) throw saved.error;
+        if (saved.data !== true) return json(409, { error: 'The Paystack refund differs from the saved division fee refund.' });
+        const result = await service.from('payment_refunds').select('status').eq('id', refund.id).maybeSingle();
+        if (result.error) throw result.error;
+        return json(200, {
+            status: result.data?.status, reconciled: true, paystack_reference: transactionReference,
+            paystack_refund_id: evidence.id, amount_rands: amountCents / 100,
+        });
     }
     if (requiresOrganisationPaystack(payment.metadata)) {
         if (reconcile && readObject(refund.metadata).organisation_paystack_refund !== true) {
