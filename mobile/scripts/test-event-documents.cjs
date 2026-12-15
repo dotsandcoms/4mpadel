@@ -9,14 +9,21 @@ const sapa = load('src/lib/sapa-main-ranking.ts');
 const now = new Date('2026-11-16T08:00:00Z');
 const event = { id: 1, event_name: 'SAPA Cup', is_manual: true, sapa_status: 'Gold', start_date: '2026-11-13', end_date: '2026-11-15', registration_closes_at: '2026-11-16T07:00:00Z' };
 const ranking = (rank, points) => [{ ranking_id: 15809, age_group_id: 82, age_group: 'Men-Main', ranking_type: 3, match_type: 'Men-Doubles', rank, points }];
-function setup({ row = event, profiles = [], divisions = [], entries = [], provider = {}, rpcData = null, rpcError = null } = {}) {
+function setup({ row = event, profiles = [], divisions = [], entries = [], provider = {}, rpcData = null, rpcError = null, archivePayloads = {} } = {}) {
   const calls = [];
-  const draws = load('src/lib/event-draws.ts');
+  const archive = load('src/lib/rankedin-event-archive.ts');
+  const draws = load('src/lib/event-draws.ts', { './rankedin-event-archive': archive });
   const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {} });
   const api = load('src/lib/event-documents.ts', {
-    './supabase': { supabase: { rpc: async (name, args) => { calls.push([name, args]); return { data: rpcData, error: rpcError }; } } },
+    './supabase': { supabase: { rpc: async (name, args) => { calls.push([name, args]);
+      if (name === 'get_event_points_sheet') return { data: rpcData, error: rpcError };
+      const section = name === 'get_rankedin_event_roster' ? 'roster' : args.p_section;
+      return { data: Object.hasOwn(archivePayloads, section) ? {
+        source: 'archive', eventId: args.p_event, providerId: args.p_rankedin_id, section,
+        updatedAt: '2026-11-15T14:00:00Z', payload: archivePayloads[section],
+      } : null }; } } },
     './events': { fetchEvent: async () => row, fetchEventPlayerRankings: async () => { calls.push('profiles'); return profiles; }, fetchDivisions: async () => divisions, fetchPublicEntries: async () => entries },
-    './event-teams': teams, './event-draws': draws, './sapa-main-ranking': sapa,
+    './event-teams': teams, './event-draws': draws, './rankedin-event-archive': archive, './sapa-main-ranking': sapa,
   }, { fetch: async url => { calls.push(url); const match = Object.entries(provider).find(([key]) => url.includes(key)); if (!match) throw Error('Unexpected URL: ' + url); return { ok: true, json: async () => match[1] }; } });
   return { ...api, calls };
 }
@@ -59,13 +66,14 @@ test('external points must be explicitly published, active SAPA awards, and reta
 test('unfinished RankedIn tournaments never expose a points-updated sheet', async () => {
   const api = setup({ provider: { GetStandingsAsync: { IsFinished: false, Classes: [{ Id: 4, Name: 'Open' }], Rankings: [{ Id: 15809 }] } } });
   assert.equal(await api.fetchEventPointsSheet({ ...event, rankedin_id: '76235' }), null);
-  assert.equal(api.calls.length, 1);
+  assert.equal(api.calls.length, 2);
+  assert.equal(api.calls[0][0], 'get_rankedin_event_publication');
 });
 test('completed RankedIn tournaments use the SAPA ranking ID and report points per player', async () => {
   const api = setup({ provider: { GetStandingsAsync: { IsFinished: true, Classes: [{ Id: 4, Name: 'Open' }], Rankings: [{ Id: 16482 }, { Id: 15809 }] }, GetResultsAsync: { Data: [{ Player1Name: 'One', Player2Name: 'Two', Standing: 1, RankingPoint: { RankingId: 15809, IsActive: true, Points: 2600 } }] } } });
   const sheet = await api.fetchEventPointsSheet({ ...event, rankedin_id: '76235' });
   assert.equal(sheet.divisions[0].rows[0].points, 2600); assert.equal(sheet.divisions[0].rows[0].players.length, 2);
-  assert.ok(api.calls[1].includes('rankingId=15809'));
+  assert.ok(api.calls[2].includes('rankingId=15809'));
 });
 test('native points use the public final-awards projection and reject failed loads', async () => {
   const api = setup({ rpcData: { updatedAt: now.toISOString(), divisions: [{ name: 'Open', rows: [{ position: 'Winner', players: ['One'], points: 1000 }] }] } });
@@ -80,4 +88,28 @@ test('Player-list PDF escapes names and uses repeated table headers', () => {
   assert.ok(html.includes('<thead>')); assert.ok(html.includes('page-break-inside:avoid')); assert.ok(html.includes('0 points'));
   assert.match(html, /Registration closes: 16 Nov 2026, 09:00 SAST/);
   assert.match(html, /Generated 16 Nov 2026, 10:00 SAST/);
+});
+
+
+test('verified historical mobile PDFs use projected roster and points with no provider request', async () => {
+  const row = { ...event, is_manual: false, rankedin_id: '76235', event_status: 'completed' };
+  const archivePayloads = {
+    roster: [{ classId: '8', name: 'Saved Open', teams: [{ entryId: '20', position: 1,
+      players: [{ name: 'Saved Player', rankedinId: 'R000000303' }, { name: 'Unlinked Partner', country: 'ZA' }] }] }],
+    points: { rankingId: 15809, divisions: [{ name: 'Saved Open', rows: [{ position: '1', players: ['Saved Player'], points: 0 }] }] },
+  };
+  const api = setup({ row, archivePayloads, profiles: [
+    { id: 11, name: 'Saved Player', rankedin_id: 'R000000303', rankings: ranking(5, 35) },
+    { id: 13, name: 'Unlinked Partner', rankedin_id: 'R000000809', rankings: ranking(1, 800) },
+  ] });
+  const entry = await api.fetchEventEntrySheet(row.id, now);
+  assert.equal(entry.divisions[0].name, 'Saved Open');
+  assert.equal(entry.divisions[0].teams[0].players[0].points, 35);
+  assert.equal(entry.divisions[0].teams[0].players[1].points, null);
+  assert.equal((await api.fetchEventPointsSheet(row, true)).divisions[0].rows[0].points, 0);
+  assert.deepEqual(api.calls.map(call => typeof call === 'string' ? call : call[0]),
+    ['profiles', 'get_rankedin_event_roster', 'get_rankedin_event_publication']);
+  const withoutAwards = setup({ row, archivePayloads: { points: null } });
+  assert.equal(await withoutAwards.fetchEventPointsSheet(row, true), null);
+  assert.equal(withoutAwards.calls.length, 1);
 });

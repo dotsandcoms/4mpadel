@@ -132,10 +132,26 @@ jobs:
           createdb fourm_paystack_routing_test
           psql -X -q -d fourm_paystack_routing_test -f tests/paystackSubaccounts.sql
 
+      - name: Verify archived event visibility and public projections
+        run: |
+          createdb fourm_historical_event_archive_test
+          psql -X -q -d fourm_historical_event_archive_test -f tests/historicalEventArchiveRead.sql
+
       - name: Verify annual licence confirmations
         run: |
           createdb fourm_license_dashboard_test
           psql -X -q -v ON_ERROR_STOP=1 -d fourm_license_dashboard_test -f tests/licenses/dashboard.sql -f tests/licenses/confirmation-email.sql
+
+      - name: Verify archived player tournament results
+        run: |
+          createdb fourm_archived_player_tournament_results_test
+          psql -X -q -d fourm_archived_player_tournament_results_test -f tests/archivedPlayerTournamentResults.sql
+      - name: Verify reviewed historical archive import eligibility
+        env:
+          FOURM_ARCHIVE_IMPORT_TEST_DATABASE: fourm_reviewed_archive_import_test
+        run: |
+          createdb "$FOURM_ARCHIVE_IMPORT_TEST_DATABASE"
+          node --test tests/reviewedTournamentArchiveBatch.test.mjs
 
   gate:
     name: Repository checks
