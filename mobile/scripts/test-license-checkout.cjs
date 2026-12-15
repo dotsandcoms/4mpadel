@@ -135,6 +135,7 @@ test('Benefits shows the assigned licence number and copies only that number', a
     await act(async () => { screen = create(React.createElement(Benefit, { bundle: benefitBundle('SAPA00017') })); });
     assert.equal(screen.root.findByProps({ accessibilityLabel: 'Court Sport logo' }).props.source, 1);
     assert.equal(screen.root.findByType('RouterLink').props.href, 'https://www.courtsport.co.za/');
+    assert.notEqual(screen.root.findByProps({ children: 'Visit courtsport.co.za' }).props.style.textDecorationLine, 'underline');
     assert.equal(screen.root.findByProps({ selectable: true }).props.children, 'SAPA00017');
     const copy = screen.root.findByType('HomeAction');
     assert.equal(copy.props.label, 'Copy number');
@@ -204,8 +205,14 @@ test('SAPA Benefits can collapse and reopen with each sponsor logo and contact a
     assert.equal(screen.root.findAllByProps({ accessibilityRole: 'link' }).length, 0);
     await act(async () => disclosure.props.onPress());
     assert.deepEqual(screen.root.findAllByType('Image').map(node => node.props.source), [1, 2, 3]);
+    for (const [source, name] of [[2, 'Samir Salie Sports Performance'], [3, 'Little Tuscany Boutique Hotel']]) {
+      const heading = screen.root.findByProps({ source }).parent;
+      assert.equal(heading.props.style.flexDirection, 'row');
+      assert.equal(heading.findByProps({ children: name }).props.accessibilityRole, 'header');
+    }
     const links = screen.root.findAllByType('Pressable').filter(node => node.props.accessibilityRole === 'link');
     assert.equal(links.length, 4);
+    assert.ok(links.every(link => link.findByType('Text').props.style.textDecorationLine !== 'underline'));
     assert.deepEqual(links.map(link => link.findAllByType('Ionicons').map(icon => icon.props.name)), [[], ['logo-instagram'], [], ['mail-outline']]);
     assert.equal(links[1].props.accessibilityLabel, 'Samir on Instagram');
     assert.equal(links[3].props.accessibilityLabel, 'marketing@littletuscany.co.za');

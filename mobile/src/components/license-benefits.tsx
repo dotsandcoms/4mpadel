@@ -108,8 +108,11 @@ export function LicenseBenefits({ bundle }: { bundle: Pick<LicenseBundle, 'licen
           )}
         </View>
         <View style={styles.card}>
-          <Image source={require('@/assets/images/samir-salie-sports-performance.jpeg')} resizeMode="contain" accessible={false} style={[styles.sponsorLogo, styles.samirLogo]} />
-          <Text accessibilityRole="header" style={styles.sponsorName}>Samir Salie Sports Performance</Text>
+          <View style={styles.sponsorHeading}>
+            <Image source={require('@/assets/images/samir-salie-sports-performance.jpeg')} resizeMode="contain" accessible={false} style={[styles.sponsorLogo, styles.samirLogo]} />
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.sponsorDivider} />
+            <Text accessibilityRole="header" style={styles.sponsorName}>Samir Salie Sports Performance</Text>
+          </View>
           <Text style={styles.body}><Text style={styles.discount}>Special discounted pricing</Text> for SAPA licence holders. Contact Samir Salie.</Text>
           <View>
             <SponsorContact label="Call Samir · 067 994 3823" url="tel:+27679943823" />
@@ -117,8 +120,11 @@ export function LicenseBenefits({ bundle }: { bundle: Pick<LicenseBundle, 'licen
           </View>
         </View>
         <View style={styles.card}>
-          <Image source={require('@/assets/images/little-tuscany-boutique-hotel.jpeg')} resizeMode="contain" accessible={false} style={[styles.sponsorLogo, styles.littleTuscanyLogo]} />
-          <Text accessibilityRole="header" style={styles.sponsorName}>Little Tuscany Boutique Hotel</Text>
+          <View style={styles.sponsorHeading}>
+            <Image source={require('@/assets/images/little-tuscany-boutique-hotel.jpeg')} resizeMode="contain" accessible={false} style={[styles.sponsorLogo, styles.littleTuscanyLogo]} />
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.sponsorDivider} />
+            <Text accessibilityRole="header" style={styles.sponsorName}>Little Tuscany Boutique Hotel</Text>
+          </View>
           <Text style={styles.body}><Text style={styles.discount}>30% off</Text> for all SAPA licence holders. Contact Brandon Weir-Smith.</Text>
           <View>
             <SponsorContact label="Call Brandon · 084 444 9111" url="tel:+27844449111" />
@@ -136,10 +142,12 @@ const styles = StyleSheet.create({
   cards: { gap: 12 },
   heading: { color: brand.premium, fontSize: 20, fontWeight: '600' },
   card: { backgroundColor: brand.elevated, borderRadius: 16, padding: 16, gap: 12 },
-  sponsorName: { color: brand.premium, fontSize: 16, lineHeight: 22, fontWeight: '700' },
+  sponsorHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  sponsorDivider: { width: 1, height: 48, backgroundColor: brand.edge },
+  sponsorName: { flex: 1, color: brand.premium, fontSize: 16, lineHeight: 22, fontWeight: '700' },
   logoFrame: { width: 216, maxWidth: '100%', aspectRatio: 3.25, overflow: 'hidden' },
   logo: { width: '100%', height: '100%' },
-  sponsorLogo: { maxWidth: '100%', height: 88, borderRadius: 8 },
+  sponsorLogo: { maxWidth: '45%', height: 88, borderRadius: 8 },
   samirLogo: { width: 88 },
   littleTuscanyLogo: { width: 158 },
   body: { color: brand.muted, fontSize: 14, lineHeight: 21 },
@@ -150,5 +158,5 @@ const styles = StyleSheet.create({
   number: { color: brand.premium, fontSize: 16, lineHeight: 22, fontWeight: '700', fontVariant: ['tabular-nums'] },
   error: { color: brand.danger, fontSize: 13, lineHeight: 19 },
   link: { minHeight: 44, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 8 },
-  linkText: { flexShrink: 1, color: brand.accent, fontSize: 14, fontWeight: '600', textDecorationLine: 'underline' },
+  linkText: { flexShrink: 1, color: brand.accent, fontSize: 14, fontWeight: '600' },
 });
