@@ -8,7 +8,7 @@ export type DrawMatch = { id: string; round: number; order: number; one: DrawTea
 export type DrawRound = { id: string; name: string; matches: DrawMatch[] };
 export type DrawStanding = { id: string; position: number; team: DrawTeam; played: number; won: number; lost: number; points: number };
 export type DrawSection = { id: string; name: string; kind: 'knockout' | 'group'; rounds: DrawRound[]; standings: DrawStanding[] };
-export type DrawChoice = { id: string; classId: string; name: string; stage: number; strength: number };
+export type DrawChoice = { id: string; classId: string; name: string; stage: number; strength: number; archived?: true };
 
 /** Results run from the final backwards. Draw/bracket source order is untouched. */
 export function orderedResultRounds(rounds: DrawRound[]): DrawRound[] {

@@ -2,7 +2,9 @@ import React, { useRef, useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronRight, ChevronLeft, MoveHorizontal } from 'lucide-react';
 
-const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
+import { rankedinBracketOutcome, rankedinEliminationCells } from '../utils/rankedinBracket.js';
+
+const KnockoutBracket = ({ matches, forcedViewMode, allMatches, historical = false }) => {
     const scrollContainerRef = useRef(null);
     const [activeRoundIndex, setActiveRoundIndex] = useState(0);
     const [showSwipeHint, setShowSwipeHint] = useState(true);
@@ -97,6 +99,7 @@ const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
     };
 
     let eliminationCount = 0;
+    const archivedMatches = historical ? new Map((allMatches || []).map(match => [String(match.Id), match])) : null;
 
     return (
         <div className="flex flex-col gap-8 md:gap-12">
@@ -177,23 +180,20 @@ const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
                     eliminationCount++;
                     if (eliminationCount > 1) return null;
 
-                    const drawData = bracket.Elimination?.DrawData || [];
-                    if (drawData.length === 0) return null;
+                    const cells = historical ? rankedinEliminationCells(bracket.Elimination) : bracket.Elimination?.DrawData?.flat() ?? [];
+                    if (!cells.length) return null;
 
                     const roundsMap = {};
-                    drawData.forEach(row => {
-                        row.forEach(cell => {
-                            if (!cell || (!cell.MatchCell && !cell.MatchViewModel)) return;
-                            const m = cell.MatchCell || cell;
-                            const round = m.Round;
-                            if (typeof round === 'undefined') return;
-                            if (!roundsMap[round]) roundsMap[round] = [];
-                            const matchId = m.MatchId;
-                            if (!roundsMap[round].some(existing => (existing.MatchCell || existing).MatchId === matchId)) {
-                                roundsMap[round].push(cell);
-                            }
-                        });
-                    });
+                    for (const cell of cells) {
+                        if (!cell || !(cell.MatchCell || cell.MatchViewModel || (historical && cell.MatchId))) continue;
+                        const match = cell.MatchCell || cell;
+                        const round = match.Round;
+                        if (round === undefined) continue;
+                        roundsMap[round] ??= [];
+                        if (!roundsMap[round].some(existing => (existing.MatchCell || existing).MatchId === match.MatchId)) {
+                            roundsMap[round].push(cell);
+                        }
+                    }
 
                     const sortedRounds = Object.keys(roundsMap).map(Number).sort((a, b) => a - b).map(roundKey => {
                         return roundsMap[roundKey].sort((a, b) => {
@@ -298,7 +298,7 @@ const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
                                                     const team2Players = getTeamPlayers(cell.ChallengedParticipant || m.ChallengedParticipant);
 
                                                     // Merge missing scores from allMatches if available
-                                                    if (!hasScore && typeof allMatches !== 'undefined' && allMatches && allMatches.length > 0) {
+                                                    if (!historical && !hasScore && allMatches?.length) {
                                                         const t1Names = team1Players.map(p => p.name).filter(n => n && n !== 'Bye' && n !== 'TBD');
                                                         const t2Names = team2Players.map(p => p.name).filter(n => n && n !== 'Bye' && n !== 'TBD');
                                                         
@@ -334,7 +334,12 @@ const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
                                                     let isFirstWinner = false;
                                                     let isSecondWinner = false;
 
-                                                    if (hasScore) {
+                                                    if (historical) {
+                                                        const outcome = rankedinBracketOutcome(cell, archivedMatches);
+                                                        hasScore = outcome.played;
+                                                        isFirstWinner = outcome.firstWon === true;
+                                                        isSecondWinner = outcome.firstWon === false;
+                                                    } else if (hasScore) {
                                                         if (winnerId) {
                                                             isFirstWinner = (cell.ChallengerParticipant?.Id == winnerId || cell.ChallengerParticipant?.EventParticipantId == winnerId || m.ChallengerParticipant?.Id == winnerId || m.ChallengerParticipant?.EventParticipantId == winnerId);
                                                             isSecondWinner = (cell.ChallengedParticipant?.Id == winnerId || cell.ChallengedParticipant?.EventParticipantId == winnerId || m.ChallengedParticipant?.Id == winnerId || m.ChallengedParticipant?.EventParticipantId == winnerId);
@@ -415,7 +420,7 @@ const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
                                         const fTeam1Players = getTeamPlayers(finalMatchCell.ChallengerParticipant || fm.ChallengerParticipant);
                                         const fTeam2Players = getTeamPlayers(finalMatchCell.ChallengedParticipant || fm.ChallengedParticipant);
 
-                                        if (!hasScore && typeof allMatches !== 'undefined' && allMatches && allMatches.length > 0) {
+                                        if (!historical && !hasScore && allMatches?.length) {
                                             const t1Names = fTeam1Players.map(p => p.name).filter(n => n && n !== 'Bye' && n !== 'TBD');
                                             const t2Names = fTeam2Players.map(p => p.name).filter(n => n && n !== 'Bye' && n !== 'TBD');
                                             
@@ -448,7 +453,11 @@ const KnockoutBracket = ({ matches, forcedViewMode, allMatches }) => {
                                             }
                                         }
 
-                                        if (hasScore) {
+                                        if (historical) {
+                                            const outcome = rankedinBracketOutcome(finalMatchCell, archivedMatches);
+                                            if (outcome.firstWon === true) finalWinnerPlayers = fTeam1Players;
+                                            if (outcome.firstWon === false) finalWinnerPlayers = fTeam2Players;
+                                        } else if (hasScore) {
                                             let isFirstWinner = false;
                                             let isSecondWinner = false;
 

@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
-function load(file) {
+function load(file, modules = {}) {
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: () => ({}) });
+    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: id => modules[id] || {} });
   return mod.exports;
 }
 
@@ -647,7 +647,7 @@ function winnerDetailsModule(overrides = {}) {
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/event-winner-details.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, require: id => id === './supabase' ? { supabase: overrides.api }
       : id === './sapa-main-ranking' ? load('src/lib/sapa-main-ranking.ts')
-      : id === './event-draws' ? load('src/lib/event-draws.ts')
+      : id === './event-draws' ? load('src/lib/event-draws.ts', { './rankedin-event-archive': load('src/lib/rankedin-event-archive.ts') })
       : overrides.draws ?? {} });
   return mod.exports;
 }
