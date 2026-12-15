@@ -1,0 +1,39 @@
+.ap-payment-dialog .ap-create-choices { padding: clamp(16px, 4vw, 24px); gap: 12px; }
+.ap-payment-dialog .ap-create-choices > button { padding: 16px; }
+.ap-notification-count {
+  position: absolute; top: -3px; right: -4px; min-width: 18px; padding: 0 4px; line-height: 18px;
+  font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; color: #fff;
+  background: var(--ap-danger); border-radius: 12px; box-shadow: 0 0 0 2px var(--ap-surface);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ap-bell-new { animation: ap-bell-ring .9s ease-in-out; transform-origin: 50% 12%; }
+}
+@keyframes ap-bell-ring {
+  0%, 100% { transform: rotate(0deg); }
+  14%, 42% { transform: rotate(21deg); }
+  28%, 56% { transform: rotate(-19deg); }
+  70% { transform: rotate(10deg); }
+  84% { transform: rotate(-7deg); }
+}
+.ap-inbox { --gutter:clamp(16px,4vw,24px); padding-bottom: 12px; }
+.ap-inbox > p { padding: 14px var(--gutter); }
+.ap-inbox-tools {
+  position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 12px var(--gutter); background: var(--ap-surface); font-size: 13px; z-index: 1;
+}
+.ap-inbox-tools button { display: inline-flex; gap: 6px; align-items: center; }
+.ap-inbox h3 { margin: 0; padding: 10px var(--gutter); background: var(--ap-surface-2); color: var(--ap-muted); font-size: 12px; font-weight: 750; }
+.ap-inbox-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 16px var(--gutter); border-top: 1px solid var(--ap-line); }
+.ap-inbox-row[data-unread=true] { background: #f5f9ff; box-shadow: inset 3px 0 var(--ap-accent); }
+.ap-inbox-row > :is(a,button) { display: flex; gap: 12px; text-align: left; padding: 0; color: var(--ap-ink); border: 0; background: transparent; text-decoration: none; cursor: pointer; }
+.ap-inbox-icon { display: grid; place-items: center; flex: 0 0 34px; height: 34px; color: var(--ap-accent); background: #e3efff; border-radius: 10px; }
+.ap-inbox-copy { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; color: var(--ap-muted); }
+.ap-inbox-copy strong { color: var(--ap-ink); font-size: 14px; }
+.ap-inbox-link { display: flex; align-items: center; gap: 3px; font-size: 12px; color: var(--ap-accent); font-weight: 750; }
+.ap-inbox-row > :is(a,button):hover .ap-inbox-link { text-decoration: underline; }
+.ap-inbox-meta { display: flex; flex-direction: column; gap: 9px; align-items: flex-end; color: var(--ap-muted); font-size: 11px; }
+.ap-inbox-meta .ap-text-button { font-size: 11px; }
+@media (max-width:480px) {
+  .ap-inbox-row { grid-template-columns: minmax(0,1fr); }
+  .ap-inbox-meta { flex-direction: row; align-items: center; justify-content: space-between; padding-left: 46px; }
+}

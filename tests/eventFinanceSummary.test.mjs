@@ -1,3 +1,5 @@
+import { getRegistrationEntryFeePaid, paymentStrictlyCoversRegistration } from '../src/utils/paymentRegistrationMatch.js';
+import { buildFinanceOverviewSummaries as buildPackagedFinanceSummaries } from '../supabase/functions/event-finance-summary/summary.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -129,4 +131,80 @@ test('memory cache expires, separates account/permission/filter scopes and inval
     assert.equal(readOverviewCache('actor-a:events-101:gold', Date.now() + 120_001), null);
     clearOverviewCache();
     assert.equal(readOverviewCache('actor-a:events-101:bronze'), null);
+});
+
+const paidNameRepairRows = [
+    { id: 'entry-a', email: 'first@example.test', full_name: 'Alex Senior', event_id: 104,
+        division: 'Open', division_id: 'open', status: 'registered', payment_status: 'paid' },
+    { id: 'entry-b', email: 'partner@example.test', full_name: 'Alex Brown Jr.', event_id: 104,
+        division: 'Open', division_id: 'open', status: 'registered', payment_status: 'paid' },
+];
+
+function nameRepairReceipt(rows, line_items, covers = rows.map(row => ({ type: 'entry', email: row.email, division: row.division }))) {
+    return { id: 'paid-fixture', reference: 'REGEV-FIXTURE-NAME', event_id: 104, payment_type: 'event_entry_fee',
+        payment_method: 'paystack', status: 'success', amount: line_items.reduce((sum, item) => sum + item.amount, 0),
+        metadata: { source: 'manual_event', registration_rows: rows, covers, line_items } };
+}
+
+const nameRepairSettlement = (registrations, payments) => ({
+    events: [{ id: 104, is_manual: true, entry_fee: 600 }],
+    divisions: [{ id: 'open', event_id: 104, name: 'Open', entry_fee: 600 }],
+    registrations,
+    payments,
+});
+
+test('a corrected profile name leaves exact checkout allocations unchanged in reports and the protected preview', async () => {
+    const [entry, partner] = paidNameRepairRows;
+    const checkout = nameRepairReceipt([partner, entry], [
+        { label: 'Alex Brown Jr. — Open', amount: 550 },
+        { label: 'Alex Senior — Open', amount: 450 },
+    ]);
+    const corrected = { ...entry, full_name: 'Alex Brown' };
+    const after = nameRepairSettlement([corrected, partner], [checkout]);
+    const before = nameRepairSettlement([entry, partner], [checkout]);
+    const originalMetadata = JSON.stringify(checkout.metadata);
+
+    const [{ settlement }] = buildEventSettlements(after);
+    assert.deepEqual(settlement.allocations.map(({ registration, amount, outstanding }) =>
+        [registration.id, amount, outstanding]), [[entry.id, 450, 0], [partner.id, 550, 0]]);
+    assert.deepEqual(buildFinanceOverviewSummaries(after), buildFinanceOverviewSummaries(before));
+    assert.deepEqual(buildPackagedFinanceSummaries(after), buildFinanceOverviewSummaries(before));
+    assert.equal(JSON.stringify(checkout.metadata), originalMetadata);
+
+    const protectedReader = await import('../src/utils/paymentRegistrationMatch.admin.js');
+    assert.equal(protectedReader.getRegistrationEntryFeePaid(checkout, corrected), 450);
+    assert.equal(protectedReader.getRegistrationEntryFeePaid(checkout, partner), 550);
+});
+
+test('exact receipt prices use saved full label identity independently of checkout cover order', () => {
+    const [entry, partner] = paidNameRepairRows;
+    const mixedEntry = { ...entry, id: 'mixed-a', division: 'Mixed', division_id: 'mixed' };
+    const checkout = nameRepairReceipt([entry, partner, mixedEntry], [
+        { label: 'Open — Alex Senior', amount: 450 },
+        { label: 'Mixed — Alex Senior', amount: 700 },
+        { label: 'Open — Alex Brown Jr.', amount: 550 },
+        { label: 'SAPA licence', amount: 100 },
+    ]);
+    const renamed = { ...partner, full_name: 'Alex Brown' };
+    assert.equal(getRegistrationEntryFeePaid(checkout, renamed), 550);
+    assert.equal(getRegistrationEntryFeePaid(checkout, { ...mixedEntry, full_name: 'Alex Brown' }), 700);
+
+    const savedFees = {
+        ...checkout,
+        metadata: { ...checkout.metadata, registration_rows: [], division_entry_fees: { Open: 550, Mixed: 700 } },
+    };
+    assert.equal(getRegistrationEntryFeePaid(savedFees, renamed), 550);
+});
+
+test('historical receipts matched only by a stale contact and mutable name need reconciliation before correction', () => {
+    const [entry] = paidNameRepairRows;
+    const historical = { ...entry, email: 'historical@example.test' };
+    const checkout = nameRepairReceipt([historical], [{ label: 'Alex Senior — Open', amount: 450 }]);
+    const corrected = { ...entry, full_name: 'Alex Brown' };
+    assert.equal(paymentStrictlyCoversRegistration(checkout, entry), true);
+    assert.equal(paymentStrictlyCoversRegistration(checkout, corrected), false);
+    assert.equal(buildFinanceOverviewSummaries(nameRepairSettlement([entry], [checkout]))[0].stats.outstanding, 0);
+    const after = nameRepairSettlement([corrected], [checkout]);
+    assert.equal(buildFinanceOverviewSummaries(after)[0].stats.outstanding, 600);
+    assert.deepEqual(buildPackagedFinanceSummaries(after), buildFinanceOverviewSummaries(after));
 });

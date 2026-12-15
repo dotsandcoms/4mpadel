@@ -48,6 +48,7 @@ import EventPaymentDialog from './admin-preview/EventPaymentDialog.jsx';
 import HostEntryPaymentDialog from './admin-preview/HostEntryPaymentDialog.jsx';
 import { canRecordHostEntryPayment, hostEntryDivision, hostPaymentChangeFor, hostWithdrawalDivision } from './admin-preview/hostEntryPayments.js';
 import RecordLoading from './admin-preview/RecordLoading.jsx';
+import { useAdminFeedNotifications } from '../hooks/useAdminFeedNotifications.admin.js';
 import { CreateEventMenu, ReviewNotifications } from './admin-preview/ReviewNavigationDialogs.jsx';
 import EventActivityLog from './admin-preview/EventActivityLog.jsx';
 import { loadEventActivity } from './admin-preview/reviewAuditData.js';
@@ -90,6 +91,7 @@ import EventManagerDashboard from './admin-preview/EventManagerDashboard';
 import { normaliseDashboardPayment as normalizePayment, readDashboardEvents } from './admin-preview/operationsDashboard.js';
 import { clearEventManagerCache, createEventManagerCache, readRecent, remember } from './admin-preview/eventManagerCache.js';
 import { readAll } from './admin-preview/playersData';
+import { findDirectoryPlayers } from './admin-preview/commandSearch.js';
 import { activeEventEntries, loadRegistrationShortcuts } from './admin-preview/eventManagerData';
 import AdminLogin from '../components/admin/AdminLogin';
 import { payoutScope } from './admin-preview/payoutOperations.js';
@@ -422,17 +424,17 @@ const reviewQueues = {
   coaches: () => [pendingCount('coach_applications').eq('status', 'pending')],
 };
 
-function PendingReviewBadge({ queue, descriptionId, refreshRevision, visibleRefresh }) {
+function PendingReviewBadge({ queue, descriptionId, refreshRevision, visibleRefresh, total }) {
   const [count, setCount] = useState(null);
   const [reviewed, setReviewed] = useState(0);
   useEffect(() => {
-    if (queue !== 'calendar') return;
+    if (total != null || queue !== 'calendar') return;
     const refresh = () => setReviewed(current => current + 1);
     window.addEventListener('organisation-event-reviewed', refresh);
     return () => window.removeEventListener('organisation-event-reviewed', refresh);
-  }, [queue]);
+  }, [queue, total]);
   useEffect(() => {
-    if (document.hidden) return;
+    if (total != null || document.hidden || !Object.hasOwn(reviewQueues, queue)) return;
     const controller = new AbortController();
     // Coalesce focus and visibility changes and let the active page load first.
     const timer = setTimeout(async () => {
@@ -449,19 +451,24 @@ function PendingReviewBadge({ queue, descriptionId, refreshRevision, visibleRefr
       }
     }, 150);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [queue, refreshRevision, visibleRefresh, reviewed]);
-  const noun = queue === 'calendar' ? 'event approval' : 'application';
+  }, [queue, refreshRevision, visibleRefresh, reviewed, total]);
+  return <ReviewCount queue={queue} descriptionId={descriptionId} count={total ?? count} />;
+}
+
+function ReviewCount({ queue, count, descriptionId }) {
+  const noun = ({ calendar: 'event approval', federations: 'sanction request', help: 'help request',
+    organisations: 'organisation review', payouts: 'payout request' })[queue] || 'application';
   const detail = queue === 'clubs' ? (count === 1 ? 'club application or claim' : 'club applications and claims')
     : count === 1 ? noun : noun + 's';
   const label = count ? count.toLocaleString('en-ZA') + ' pending ' + detail : '';
   return <>
     <span id={descriptionId} className="ap-visually-hidden">{label}</span>
-    {count && <span className="ap-nav-badge ap-status ap-status--warning" aria-hidden="true" title={label}>{count.toLocaleString('en-ZA')}</span>}
+    {count > 0 && <span className="ap-nav-badge ap-status ap-status--warning" aria-hidden="true" title={label}>{count.toLocaleString('en-ZA')}</span>}
   </>;
 }
 
 function Sidebar({ activeWorkspace, workspaces, setActiveWorkspace, page, go, open, setOpen, session, currentAdminUrl,
-  canCountCoachApplications, canCountPlatformReviews, coachCountRevision, reviewRevision }) {
+  canCountCoachApplications, canCountPlatformReviews, coachCountRevision, reviewRevision, counts }) {
   const navigate = useNavigate();
   const badgeId = useId();
   const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 821px)').matches);
@@ -472,8 +479,8 @@ function Sidebar({ activeWorkspace, workspaces, setActiveWorkspace, page, go, op
     return () => media.removeEventListener('change', update);
   }, []);
   const visible = desktop || open;
-  const [reviewRefresh] = useVisibleRefresh(visible && canCountPlatformReviews);
-  const [coachRefresh] = useVisibleRefresh(visible && canCountCoachApplications, 30_000);
+  const [reviewRefresh] = useVisibleRefresh(visible && canCountPlatformReviews && !counts);
+  const [coachRefresh] = useVisibleRefresh(visible && canCountCoachApplications && !counts, 30_000);
   const accountId = session?.user?.id;
   const accountEmail = session?.user?.email || '';
   const [accountProfile, setAccountProfile] = useState(null);
@@ -532,14 +539,14 @@ function Sidebar({ activeWorkspace, workspaces, setActiveWorkspace, page, go, op
                 const activePages = item.activePages || [item.page];
                 const isActive = activeWorkspace === id && activePages.includes(page);
                 const isCoaches = item.page === 'coaches';
-                const hasQueue = isCoaches ? canCountCoachApplications : canCountPlatformReviews && Object.hasOwn(reviewQueues, item.page);
+                const hasQueue = isCoaches ? canCountCoachApplications : canCountPlatformReviews && (Object.hasOwn(reviewQueues, item.page) || counts?.[item.page] > 0);
                 const descriptionId = visible && hasQueue ? badgeId + '-' + item.page : undefined;
                 return <button key={item.label} className={`ap-nav-destination ${isActive ? 'is-active' : ''}`}
                   aria-current={isActive ? 'page' : undefined} aria-label={item.label} title={item.label}
                   aria-describedby={descriptionId} onClick={() => openDestination(id, item)}>
                   {isActive && <Motion.span className="ap-workspace-active" layoutId="workspace-active" transition={{ type: 'spring', duration: .28, bounce: 0 }} />}
                   <ItemIcon size={17} aria-hidden="true" /><span>{item.label}</span>
-                  {descriptionId && <PendingReviewBadge key={accountId + ':' + accountEmail} queue={item.page} descriptionId={descriptionId}
+                  {descriptionId && <PendingReviewBadge key={accountId + ':' + accountEmail} queue={item.page} descriptionId={descriptionId} total={counts ? counts[item.page] || 0 : null}
                     visibleRefresh={isCoaches ? coachRefresh : reviewRefresh} refreshRevision={isCoaches ? coachCountRevision : reviewRevision} />}
                 </button>;
               })}</div>
@@ -549,7 +556,7 @@ function Sidebar({ activeWorkspace, workspaces, setActiveWorkspace, page, go, op
         <div className="ap-sidebar-account">
           <div className="ap-avatar">{photo && failedPhoto !== photo ? <img src={photo} alt="" width={32} height={32} onError={() => setFailedPhoto(photo)} /> : accountName.slice(0, 1).toUpperCase()}</div>
           <span><b title={accountName}>{accountName}</b><small>Operations team</small></span>
-          <a href={currentAdminUrl} aria-label="Open legacy Admin"><ExternalLink size={16} /></a>
+          {currentAdminUrl && <a href={currentAdminUrl} aria-label="Open legacy Admin"><ExternalLink size={16} /></a>}
         </div>
         <button className="ap-logout" onClick={logout} disabled={loggingOut} aria-label={loggingOut ? 'Logging out' : 'Log out'} title="Log out of this browser">
           {loggingOut ? <LoaderCircle size={16} className="ap-spin" aria-hidden="true" /> : <LogOut size={16} aria-hidden="true" />}<span>{loggingOut ? 'Logging out…' : 'Log out'}</span>
@@ -575,7 +582,7 @@ function ScopeSwitcher({ scopes, scope, setScope }) {
   </div>;
 }
 
-function CommandPalette({ open, onClose, events, registrations, workspaces, go, loadEventShortcuts = false }) {
+function CommandPalette({ searchPlayers, open, onClose, events, registrations, workspaces, go, loadEventShortcuts = false }) {
   const [query, setQuery] = useState('');
   const [shortcuts, setShortcuts] = useState(null);
   const inputRef = useRef(null);
@@ -594,30 +601,57 @@ function CommandPalette({ open, onClose, events, registrations, workspaces, go, 
     });
     return () => controller.abort();
   }, [open, loadEventShortcuts, events]);
+  const term = query.trim().replace(/\s+/g, ' ').toLowerCase();
+  const [matches, setMatches] = useState(null);
+  const searchDirectory = open && searchPlayers && term.length >= 2;
+  const current = searchDirectory && matches?.term === term ? matches : null;
+  const searching = searchDirectory && !current;
+  useEffect(() => {
+    if (!searchDirectory) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await findDirectoryPlayers(supabase, term, controller.signal);
+        if (!controller.signal.aborted) setMatches({ term, rows });
+      } catch {
+        if (!controller.signal.aborted) setMatches({ term, error: true, rows: [] });
+      }
+    }, 220);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [term, searchDirectory]);
   const registrationRows = loadEventShortcuts && shortcuts?.events === events ? shortcuts.rows : registrations;
   const commands = useMemo(() => [
     ...workspaces.flatMap(workspace => workspace.items.map(item => ({
       id: item.page, label: item.label, type: workspace.label, icon: item.icon, run: () => go(item.page),
     }))),
-    ...events.slice(0, 8).map((item) => ({ id: `event-${item.id}`, label: item.event_name || item.title || 'Untitled event', type: 'Event', icon: CalendarDays, run: () => go('event', { event: item }) })),
-    ...registrationRows.slice(0, 8).map((item) => ({ id: `reg-${item.id}`, label: `${personName(item)}, ${item.id}`, type: 'Registration', icon: Users, run: () => go('registrations', { registration: item }) })),
+    ...events.map((item) => ({ id: `event-${item.id}`, label: item.event_name || item.title || 'Untitled event', type: 'Event', icon: CalendarDays, run: () => go('event', { event: item }) })),
+    ...registrationRows.map((item) => ({ id: `reg-${item.id}`, label: `${personName(item)}, ${item.id}`, type: 'Registration', icon: Users, run: () => go('registrations', { registration: item, event: { id: item.event_id } }) })),
   ], [events, registrationRows, workspaces, go]);
-  const results = commands.filter((item) => `${item.label} ${item.type}`.toLowerCase().includes(query.toLowerCase())).slice(0, 10);
+  const results = [
+    ...(current?.rows || []).map(player => ({
+      id: 'player-' + player.id, label: player.name || 'Player #' + player.id,
+      type: 'Player · #' + player.id + (player.email ? ' · ' + player.email : ''), icon: Users,
+      run: () => go('player', { registration: { player_id: player.id } }),
+    })),
+    ...commands.filter(item => (item.label + ' ' + item.type).replace(/\s+/g, ' ').toLowerCase().includes(term)),
+  ].slice(0, 12);
   return <AnimatePresence>{open && <Motion.div className="ap-command-layer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
     <button className="ap-command-dismiss" aria-label="Close command palette" onClick={onClose} />
     <Motion.div className="ap-command" role="dialog" aria-modal="true" aria-label="Search and commands" initial={{ opacity: 0, y: -12, scale: .985 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8, scale: .99 }} transition={{ type: 'spring', duration: .28, bounce: 0 }}>
       <div className="ap-command-input"><Search size={20} /><label className="ap-visually-hidden" htmlFor="admin-command-search">Search records and actions</label><input ref={inputRef} id="admin-command-search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={event => {
-        if (event.key === 'Enter' && results[0]) { event.preventDefault(); results[0].run(); onClose(); }
-      }} placeholder="Search workspaces and loaded records…" /><kbd>ESC</kbd></div>
+        if (event.key === 'Enter' && !searching && results[0]) { event.preventDefault(); results[0].run(); onClose(); }
+      }} placeholder={searchPlayers ? "Search players, events and workspaces…" : "Search events and workspaces…"} maxLength={100} /><kbd>ESC</kbd></div>
       <div className="ap-command-results">
-        {results.length ? results.map(({ id, label, type, icon: Icon, run }) => <button key={id} onClick={() => { run(); onClose(); }}>{React.createElement(Icon, { size: 17 })}<span><b>{label}</b><small>{type}</small></span><ArrowRight size={15} /></button>) : <div className="ap-empty-compact"><Search size={22} /><b>No matching records</b><span>Try a player, event or registration name.</span></div>}
+        {searching && <p role="status" className="ap-empty-inline">Searching players…</p>}
+        {current?.error && <p role="alert" className="ap-empty-inline">Player search is unavailable. Try again.</p>}
+        {results.length ? results.map(({ id, label, type, icon: Icon, run }) => <button key={id} onClick={() => { run(); onClose(); }}>{React.createElement(Icon, { size: 17 })}<span><b>{label}</b><small>{type}</small></span><ArrowRight size={15} /></button>) : searching || current?.error ? null : <div className="ap-empty-compact"><Search size={22} /><b>No matching records</b><span>{searchPlayers ? 'Try a player name, email or ID.' : 'Try an event or workspace name.'}</span></div>}
       </div>
-      <div className="ap-command-foot"><span><kbd>↵</kbd> Open</span><span><kbd>Tab</kbd> Navigate</span><span>Preview search includes loaded records</span></div>
+      <div className="ap-command-foot"><span><kbd>↵</kbd> Open</span><span><kbd>Tab</kbd> Navigate</span><span>{searchPlayers ? 'Player directory and loaded records' : 'Workspaces and loaded records'}</span></div>
     </Motion.div>
   </Motion.div>}</AnimatePresence>;
 }
 
-function Topbar({ collapsed, onCollapse, onMenu, scopes, scope, setScope, onCommand, onReload, onNotifications, onCreate }) {
+function Topbar({ collapsed, onCollapse, onMenu, scopes, scope, setScope, onCommand, onReload, onNotifications, inbox, onCreate }) {
   return <header className="ap-topbar">
     <button className="ap-icon-button ap-mobile-menu" onClick={onMenu} aria-label="Open navigation"><Menu size={20} /></button>
     <button type="button" className="ap-icon-button ap-nav-toggle" aria-controls="ap-navigation"
@@ -629,7 +663,10 @@ function Topbar({ collapsed, onCollapse, onMenu, scopes, scope, setScope, onComm
     <div className="ap-top-actions">
       <PreviewTag />
       <button className="ap-icon-button" onClick={onReload} aria-label="Reload live data"><RefreshCw size={17} /></button>
-      {onNotifications && <button className="ap-icon-button" aria-label="Open notifications" onClick={onNotifications}><Bell size={18} /></button>}
+      {onNotifications && <button className="ap-icon-button" aria-label={inbox.unread ? 'Open notifications, ' + inbox.unread + ' unread' : 'Open notifications'} onClick={onNotifications}>
+        <Bell key={inbox.ring} size={19} className={inbox.ring ? 'ap-bell-new' : undefined} />
+        {inbox.unread > 0 && <span className="ap-notification-count" aria-hidden="true">{inbox.unread}</span>}
+      </button>}
       {onCreate && <button className="ap-primary ap-create" onClick={onCreate}><Plus size={18} /> Create</button>}
     </div>
   </header>;
@@ -1424,7 +1461,7 @@ function WorkspaceRecovery({ title, destination = eventManagerDestination, child
   </section>;
 }
 
-export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/admin-legacy', session: verifiedSession, permissions: verifiedPermissions, onRefreshPermissions }) {
+export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-legacy', session: verifiedSession, permissions: verifiedPermissions, onRefreshPermissions }) {
   const location = useLocation(); const navigate = useNavigate(); const reduceMotion = useReducedMotion();
   const requestedPage = location.pathname.split('/').filter(Boolean)[1];
   const page = requestedPage || 'home';
@@ -1486,6 +1523,10 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     : scopeSelection?.identity === userId ? scopeSelection?.id : storedScopeId;
   // A stored preference must still match a currently permitted workspace for this page.
   const scope = scopes.find(item => item.id === selectedScopeId) || scopes[0];
+  const superAdmin = Boolean(userId) && !localFixture && !acting && operator?.role === 'super_admin';
+  const platformAdmin = superAdmin && scope?.id === 'all';
+  const inbox = useAdminFeedNotifications(superAdmin ? userId : null,
+    [playerRefresh, coachCountRevision, page, shellDialog === 'notifications'].join(':'));
   const tournamentAssignmentReceipt = useMemo(() => {
     if (!userId || scope?.id !== 'all' || !verifiedPermissions || verifiedPermissions.role === 'super_admin'
       || !Array.isArray(verifiedPermissions.tournamentAssignments)) return undefined;
@@ -1572,7 +1613,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
     <p>Reopen the player to check their current assignments.</p>
     <button className="ap-primary" onClick={() => playerWorkspace.leave()}>Exit impersonation</button></main>;
   const firstPage = workspaces[0]?.items[0]?.page;
-  if (!firstPage) return <main className="ap-denied"><ShieldCheck size={36} /><h1>Admin access is required</h1><p>Your account has no assigned Admin workspaces.</p><a className="ap-primary" href={currentAdminUrl}>Open legacy Admin</a></main>;
+  if (!firstPage) return <main className="ap-denied"><ShieldCheck size={36} /><h1>Admin access is required</h1><p>Your account has no assigned Admin workspaces.</p>{superAdmin && <a className="ap-primary" href={currentAdminUrl}>Open legacy Admin</a>}</main>;
   if (!requestedPage) return <Navigate replace to={`/admin/${canOpen('events') ? 'events' : firstPage}`} />;
   if (page === 'tournaments' && !canOpen('tournaments') && canOpen('events')
     && permissions?.orgs?.some(org => ['owner', 'admin'].includes(org.member_role))) {
@@ -1662,7 +1703,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'events') content = <EventManagerDashboard key={eventListKey} events={data.events} registrations={data.registrations} go={go} session={session} scopeId={scope.id} canOpenCalendar={canOpen('calendar')} canReadSnapshots={Boolean(session) && !localFixture}
     cache={eventManagerCache} refreshingEvents={data.refreshingEvents}
     showBronzeEvents={bronzePreference?.key === eventListKey && bronzePreference.value} onShowBronzeEvents={value => setBronzePreference({ key: eventListKey, value })}
-    canBulkSyncRankedin={Boolean(session) && !localFixture && permissions?.role === 'super_admin'} canRemoveEvents={Boolean(session) && !localFixture && canCreateEvents} onRefresh={data.reload} />;
+    canBulkSyncRankedin={platformAdmin} canRemoveEvents={Boolean(session) && !localFixture && canCreateEvents} onRefresh={data.reload} />;
   else if (page === 'event' && focusEventId && data.loading) content = <section className="ap-section ap-live-loading"><LoaderCircle className="ap-spin" /><h2>Loading the live event</h2><p>Reading the event, registrations, payments, divisions and activity available to your admin account.</p></section>;
   else if (page === 'event' && focusEventId && data.error) content = <section className="ap-section ap-live-loading"><AlertCircle size={24} /><h2>The live event could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'event' && queryParams.get('action') === 'host-draw') content = canPrepareHostDraw
@@ -1709,7 +1750,7 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
   else if (page === 'event') content = <EventCommandCentre event={activeEvent} registrations={data.registrations} go={go} />;
   else if (page === 'calendar' && session && (permissionsLoading || !permissions)) content = <section className="ap-section" role="status">Checking Calendar access…</section>;
   else if (page === 'calendar' && session && !canOpen('calendar')) content = <section className="ap-section"><h2>Calendar access is required</h2><p>Your account does not have Calendar admin permission.</p></section>;
-  else if (page === 'calendar') content = <CalendarWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} permissions={permissions} scope={scope} scopeId={scope.id} canManageEvents={Boolean(session) && !localFixture && permissions?.role === 'super_admin' && scope.id === 'all'} />;
+  else if (page === 'calendar') content = <CalendarWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} permissions={permissions} scope={scope} scopeId={scope.id} canManageEvents={platformAdmin} />;
   else if (page === 'registrations' && data.loading) content = <section className="ap-section"><RecordLoading label="Loading available events…" detail="Reading events for the selected workspace." /></section>;
   else if (page === 'registrations' && data.error) content = <section className="ap-section ap-live-loading" role="alert"><h2>Registrations could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'registrations') content = <RegistrationsWorkspace client={supabase} session={session} scopeId={scope.id}
@@ -1723,17 +1764,17 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
 
   return <div className="ap-root" data-collapsed={navCollapsed || undefined}>
     <a className="ap-skip" href="#admin-preview-content">Skip to content</a>
-    <Sidebar activeWorkspace={activeWorkspace} setActiveWorkspace={setActiveWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} workspaces={workspaces} currentAdminUrl={currentAdminUrl}
-      canCountPlatformReviews={!localFixture && Boolean(userId) && permissions?.role === 'super_admin' && scope?.id === 'all'} reviewRevision={playerRefresh}
+    <Sidebar activeWorkspace={activeWorkspace} setActiveWorkspace={setActiveWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} workspaces={workspaces} currentAdminUrl={superAdmin ? currentAdminUrl : null}
+      canCountPlatformReviews={platformAdmin} counts={platformAdmin && !inbox.loading && !inbox.error ? inbox.counts : null} reviewRevision={playerRefresh}
       canCountCoachApplications={!localFixture && canOpen('coaches') && canReadCoaches(session, permissions, scope?.id)} coachCountRevision={coachCountRevision} />
-    <div className="ap-app">{reviewNotice}
+    <div className="ap-app">{ReviewNotice && <ReviewNotice superAdmin={superAdmin} />}
       {acting && <PlayerWorkspaceBanner workspace={acting} onLeave={leavePlayerWorkspace} />}
       <Topbar collapsed={navCollapsed} onCollapse={() => setNavCollapsed(value => !value)} onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
       onRefreshPermissions?.();
       refreshCoachCount();
       if (page === 'home' || REFRESH_WORKSPACE_PAGES.includes(page)) setPlayerRefresh(n => n + 1);
       if (!REFRESH_WORKSPACE_PAGES.includes(page)) data.reload();
-    }} onNotifications={permissions?.role === 'super_admin' ? () => setShellDialog('notifications') : canOpen('help') ? () => go('help') : null}
+    }} inbox={inbox} onNotifications={superAdmin ? () => setShellDialog('notifications') : canOpen('help') ? () => go('help') : null}
       onCreate={canCreateEvents ? () => setShellDialog('create') : null} />
       <main id="admin-preview-content" className="ap-main" tabIndex="-1">
         <ScreenReaderStatus>{page === 'home' || RECORD_WORKSPACE_PAGES.includes(page) ? `${page === 'home' ? 'Dashboard' : page === 'email' ? 'Email broadcast' : page} workspace` : data.loading ? 'Loading records' : `${data.events.length} events and ${data.registrations.length} registrations loaded`}</ScreenReaderStatus>
@@ -1746,9 +1787,9 @@ export default function AdminPreview({ reviewNotice = null, currentAdminUrl = '/
         </Motion.div>
       </main>
     </div>
-    {shellDialog === 'notifications' && permissions?.role === 'super_admin' && session?.user?.id && <ReviewNotifications
-      key={session.user.id} adminAccountId={session.user.id} canOpen={canOpen} go={go} onClose={() => setShellDialog(null)} />}
+    {shellDialog === 'notifications' && superAdmin && <ReviewNotifications
+      key={session.user.id} inbox={inbox} go={go} onClose={() => setShellDialog(null)} />}
     {shellDialog === 'create' && canCreateEvents && <CreateEventMenu onClose={() => setShellDialog(null)} onSelect={create => { setShellDialog(null); go('calendar', { create }); }} />}
-    <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} events={data.events} registrations={data.registrations} workspaces={workspaces} go={go} loadEventShortcuts={['home', 'events'].includes(page) && !localFixture} />
+    <CommandPalette key={[userId,scope?.id,acting?.id,commandOpen].join(':')} searchPlayers={Boolean(userId) && !localFixture && !acting && scope?.id === 'all' && canOpen('players')} open={commandOpen} onClose={() => setCommandOpen(false)} events={data.events} registrations={data.registrations} workspaces={workspaces} go={go} loadEventShortcuts={['home', 'events'].includes(page) && !localFixture} />
   </div>;
 }
