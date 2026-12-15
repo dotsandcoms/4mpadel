@@ -32,7 +32,6 @@ export function HomeSky({ night, top, scrollY }: { night: boolean; top: number; 
     style={[styles.sky, { top, opacity: fadeOnScroll }, driftOnScroll]}>
     <Animated.View style={[StyleSheet.absoluteFill, { opacity: dayOpacity }]}>
       <View style={[StyleSheet.absoluteFill, styles.dayGlow]} />
-      <Ionicons name="sunny-outline" size={88} color="#B4873B" style={styles.sun} />
     </Animated.View>
     <Animated.View style={[StyleSheet.absoluteFill, { opacity: nightOpacity }]}>
       <View style={[StyleSheet.absoluteFill, styles.nightGlow]} />
@@ -49,7 +48,6 @@ const styles = StyleSheet.create({
   dayGlow: {
     experimental_backgroundImage: 'radial-gradient(164px 80px at 46% 54%, rgba(242, 207, 125, 0.52) 0%, rgba(242, 207, 125, 0.19) 53%, rgba(242, 207, 125, 0) 100%)',
   },
-  sun: { position: 'absolute', top: 56, start: 106, opacity: 0.36 },
   nightGlow: {
     experimental_backgroundImage: 'radial-gradient(168px 82px at 47% 54%, rgba(143, 165, 193, 0.41) 0%, rgba(143, 165, 193, 0.15) 53%, rgba(143, 165, 193, 0) 100%)',
   },
