@@ -4,8 +4,8 @@ import { helpRequestApi } from '../../pages/admin-preview/reviewHelpRequests.js'
 
 const noChange = () => {};
 
-async function readStaffThread(data, eventId) {
-    const page = await helpRequestApi('read', data);
+async function readStaffThread(request, data, eventId) {
+    const page = await request('read', data);
     // The shared endpoint can also return the actor's own player requests.
     if (page?.request?.canManage !== true || (eventId && String(page.request.eventId) !== eventId)) {
         const error = new Error('This help request is unavailable for your staff access.');
@@ -15,7 +15,7 @@ async function readStaffThread(data, eventId) {
     return page;
 }
 
-export function useStaffHelpRequests({ revision = 0, initialTicket = null, onChange = noChange, onCloseTicket, eventId } = {}) {
+export function useStaffHelpRequests({ revision = 0, initialTicket = null, onChange = noChange, onCloseTicket, eventId, request = helpRequestApi } = {}) {
     const [signedIn, setSignedIn] = useState(false);
     const [rows, setRows] = useState([]), [next, setNext] = useState(null), [status, setStatus] = useState(''), [team, setTeam] = useState(''), [query, setQuery] = useState('');
     const [thread, setThread] = useState(null), [body, setBody] = useState(''), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(''), [threadError, setThreadError] = useState('');
@@ -56,12 +56,17 @@ export function useStaffHelpRequests({ revision = 0, initialTicket = null, onCha
         if (!signedIn || document.hidden || fetching.current) return;
         fetching.current = true; setLoading(true); const version = generation.current;
         try {
-            const page = await helpRequestApi('list', { staff: true, status, team, query, ...(eventId ? { eventId } : {}), ...(cursor || {}) });
+            const page = await request('list', { staff: true, status, team, query, ...(eventId ? { eventId } : {}), ...(cursor || {}) });
             if (!alive.current || version !== generation.current) return;
             setRows(page.rows); setNext(page.next); setError('');
-        } catch (e) { if (alive.current && version === generation.current) setError(e.message); }
+        } catch (e) {
+            if (alive.current && version === generation.current) {
+                setRows([]); setNext(null); setError(e.message);
+                if (e.code === '42501') handleThreadError(e);
+            }
+        }
         finally { if (alive.current && version === generation.current) { fetching.current = false; setLoading(false); } }
-    }, [signedIn, status, team, query, cursor, eventId]);
+    }, [signedIn, status, team, query, cursor, eventId, request, handleThreadError]);
     useEffect(() => {
         generation.current++; fetching.current = false; setRows([]); setNext(null);
         if (!signedIn) return;
@@ -72,9 +77,9 @@ export function useStaffHelpRequests({ revision = 0, initialTicket = null, onCha
     const open = useCallback(async id => {
         if (!signedIn || document.hidden) return;
         const version = ++readGeneration.current; sending.current = false; setBusy(false); setThread(null); setBody(''); retry.current = null; setError(''); setThreadError('');
-        try { const page = await readStaffThread({ id }, eventId); if (alive.current && version === readGeneration.current) { setThread(page); const latest = page.messages.at(-1); if (latest) { await helpRequestApi('mark_read', { id, messageId: latest.id }); if (alive.current && version === readGeneration.current) { onChange(); void load(); } } } }
+        try { const page = await readStaffThread(request, { id }, eventId); if (alive.current && version === readGeneration.current) { setThread(page); const latest = page.messages.at(-1); if (latest) { await request('mark_read', { id, messageId: latest.id }); if (alive.current && version === readGeneration.current) { onChange(); void load(); } } } }
         catch (e) { if (alive.current && version === readGeneration.current) handleThreadError(e); }
-    }, [eventId, handleThreadError, load, onChange, signedIn]);
+    }, [eventId, handleThreadError, load, onChange, signedIn, request]);
     useEffect(() => { pendingTicket.current = initialTicket; }, [initialTicket]);
     useEffect(() => {
         if (signedIn && pendingTicket.current) {
@@ -86,9 +91,9 @@ export function useStaffHelpRequests({ revision = 0, initialTicket = null, onCha
         if (thread.request.status === 'resolved' && ['reply', 'escalate'].includes(action)) { setThreadError('This request is resolved. Reopen it before sending a message.'); return; }
         const version = readGeneration.current, id = thread.request.id; sending.current = true; setBusy(true); setThreadError('');
         try {
-            await helpRequestApi(action, { id, ...data });
+            await request(action, { id, ...data });
             if (!alive.current || version !== readGeneration.current) return;
-            const page = await readStaffThread({ id }, eventId);
+            const page = await readStaffThread(request, { id }, eventId);
             if (!alive.current || version !== readGeneration.current) return;
             setThread(page); onChange(); if (action === 'reply') { setBody(''); retry.current = null; } void load();
         } catch (e) { if (alive.current && version === readGeneration.current) handleThreadError(e); }
@@ -100,11 +105,11 @@ export function useStaffHelpRequests({ revision = 0, initialTicket = null, onCha
         const version = readGeneration.current;
         const isCurrent = () => alive.current && version === readGeneration.current && !sending.current;
         try {
-            const page = await readStaffThread({ id: ticketId }, eventId);
+            const page = await readStaffThread(request, { id: ticketId }, eventId);
             if (!isCurrent()) return;
             const latest = page.messages.at(-1);
             if (latest) {
-                await helpRequestApi('mark_read', { id: ticketId, messageId: latest.id });
+                await request('mark_read', { id: ticketId, messageId: latest.id });
                 if (!isCurrent()) return;
                 onChange();
             }
@@ -117,7 +122,7 @@ export function useStaffHelpRequests({ revision = 0, initialTicket = null, onCha
         } catch (error) {
             if (isCurrent()) handleThreadError(error);
         }
-    }, [signedIn, eventId, handleThreadError, onChange, ticketId]);
+    }, [signedIn, eventId, handleThreadError, onChange, ticketId, request]);
     useEffect(() => {
         if (!ticketId || !signedIn) return;
         const timer = setInterval(refreshThread, 30000);
@@ -131,7 +136,7 @@ export function useStaffHelpRequests({ revision = 0, initialTicket = null, onCha
     useEffect(() => { refreshOnSignal(); }, [revision]);
     const earlier = async () => {
         if (!thread?.nextMessages || busy) return; setBusy(true); const version = readGeneration.current;
-        try { const page = await readStaffThread({ id: thread.request.id, ...thread.nextMessages }, eventId); if (alive.current && version === readGeneration.current) setThread(previous => ({ ...previous, messages: [...new Map([...page.messages, ...previous.messages].map(message => [message.id, message])).values()], nextMessages: page.nextMessages })); }
+        try { const page = await readStaffThread(request, { id: thread.request.id, ...thread.nextMessages }, eventId); if (alive.current && version === readGeneration.current) setThread(previous => ({ ...previous, messages: [...new Map([...page.messages, ...previous.messages].map(message => [message.id, message])).values()], nextMessages: page.nextMessages })); }
         catch (e) { if (alive.current && version === readGeneration.current) handleThreadError(e); }
         finally { if (alive.current && version === readGeneration.current) setBusy(false); }
     };

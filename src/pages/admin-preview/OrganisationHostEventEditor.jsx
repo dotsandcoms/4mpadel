@@ -8,7 +8,7 @@ import { hasPendingDivisionAmendment } from './eventAdvancedGuard.js';
 import { canOpenHostTournamentEditor, loadOrganisationHostEditor, reloadSavedOrganisationHostEvent, verifyOrganisationHostBuilder, verifyOrganisationHostEdit } from './organisationHostEvents.js';
 
 export default function OrganisationHostEventEditor({
-  client, session, scopeId, organisationId, event, weeklyDraft, quick = false, initialTeamLeague = false, initialSection, fromEventManager = false, onClose,
+  client, session, scopeId, organisationId, event, weeklyDraft, initialDate, checkPlayerAccess, quick = false, initialTeamLeague = false, initialSection, fromEventManager = false, onClose,
   FullBuilder = EventBuilder, QuickBuilder = QuickEventBuilder,
 }) {
   const [opened, setOpened] = useState(null);
@@ -61,6 +61,7 @@ export default function OrganisationHostEventEditor({
     if (!isCurrent()) throw new Error('This editor has changed. Close and reopen it.');
     if (saved.current) throw new Error('This event has been saved. Close and reopen it to make further changes.');
     const access = { client, organisationId, scopeId, actorId, isCurrent };
+    await checkPlayerAccess?.();
     await verifyOrganisationHostEdit({ ...access, snapshot, context, fromEventManager });
     if (!isCurrent()) throw new Error('This editor has changed. Close and reopen it.');
     attempted.current = true;
@@ -75,7 +76,7 @@ export default function OrganisationHostEventEditor({
     return next.event;
   };
 
-  return <Builder isOpen theme="preview" organisation={capability.organisation} organisationClubs={capability.clubs}
+  return <Builder isOpen theme="preview" initialDate={initialDate} organisation={capability.organisation} organisationClubs={capability.clubs}
     editingEvent={editingEvent} reviewedWeeklySeries={snapshot?.siblings} beforeSave={beforeSave}
     {...(!useQuick && { reloadSavedEvent, allowWeeklyDrafts: true, weeklyDraft, initialTeamLeague, initialSection, nativeTournamentOnly: fromEventManager })}
     onSaved={result => {

@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useState } from 'react';
+import { startTransition, useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { SUPER_ADMIN_EMAILS } from '../../hooks/useAdminPermissions';
 import { verifyPlayerAccountAccess, verifySelectedPlayer } from './playerAccountActions.js';
@@ -76,22 +76,25 @@ export function usePlayerWorkspace(client, userId, operator) {
       });
     });
   };
-  useEffect(() => {
-    if (!verified || returning || view.expired) return;
-    const controller = new AbortController();
-    const { signal } = controller;
+  const checkPlayerAccess = useCallback(async (signal = new AbortController().signal) => {
     const context = { userId, scopeId:'all', isCurrent:() => !signal.aborted };
-    const refresh = async () => {
+    if (current && !current.expired) {
       try {
-        const menu = await readPlayerWorkspaces(client, view.player, context, signal);
-        if (JSON.stringify(menu) === JSON.stringify(view.menu)) return;
-      } catch { /* Close stale workspaces on a failed access check. */ }
-      if (!signal.aborted) setView(previous => previous === view ? { ...view, expired:true } : previous);
-    };
+        const menu = await readPlayerWorkspaces(client, current.player, context, signal);
+        if (!signal.aborted && JSON.stringify(menu) === JSON.stringify(current.menu)) return;
+      } catch { /* Expire the view if the grants can no longer be confirmed. */ }
+      if (!signal.aborted) setView(previous => previous === current ? { ...current, expired:true } : previous);
+    }
+    throw new Error('Reopen the player to check their current assignments.');
+  }, [client, current, userId]);
+  useEffect(() => {
+    if (!current || current.expired) return;
+    const controller = new AbortController();
+    const refresh = () => { void checkPlayerAccess(controller.signal).catch(() => {}); };
     // Entry was just checked by Open Admin. Recheck on navigation or return to this tab.
     if (revision || !location.state?.openingPlayerWorkspace) refresh();
     window.addEventListener('focus', refresh);
     return () => { controller.abort(); window.removeEventListener('focus', refresh); };
-  }, [client, userId, verified, view, returning, revision, location.pathname, location.state?.openingPlayerWorkspace]);
-  return { current, resume: returning ? view.player : null, open, leave, recheck: () => setRevision(value => value + 1) };
+  }, [checkPlayerAccess, current, revision, location.pathname, location.state?.openingPlayerWorkspace]);
+  return { current, checkPlayerAccess, resume: returning ? view.player : null, open, leave, recheck: () => setRevision(value => value + 1) };
 }
