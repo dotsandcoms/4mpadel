@@ -1,0 +1,67 @@
+.ap-team-league { display: grid; gap: 14px; min-width: 0; }
+.ap-team-league > .ap-tab-heading { margin-bottom: 0; }
+.ap-league-nav, .ap-league-filters, .ap-league-panel > footer {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 8px;
+}
+.ap-league-stage { display: grid; gap: 14px; min-width: 0; }
+.ap-league-panel { display: grid; gap: 16px; padding: clamp(14px, 2vw, 24px); }
+.ap-league-panel > header { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: end; gap: 12px; }
+.ap-league-panel h3, .ap-league-panel h4, .ap-league-panel p { margin: 0; }
+.ap-league-panel p { color: var(--ap-muted); line-height: 1.45; }
+.ap-league-panel [role=alert] { color: #a3352b; }
+.ap-league-panel > button { justify-self: start; }
+.ap-league-grid, .ap-league-team-editor {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 12px;
+}
+.ap-league-panel label { display: grid; gap: 5px; font-weight: 650; }
+.ap-league-panel :is(input, select), .ap-league-dialog :is(input, select) {
+  box-sizing: border-box; min-height: 38px; width: 100%; min-width: 0;
+  border: 1px solid var(--ap-line-strong); border-radius: 7px; padding: 6px 9px;
+  background: var(--ap-surface); color: var(--ap-ink); font: inherit;
+}
+.ap-league-panel :is(input, select):focus-visible, .ap-league-dialog :is(input, select):focus-visible {
+  outline: 2px solid currentColor; outline-offset: 2px;
+}
+.ap-league-team-picker { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; padding-top: 12px; border-top: 1px solid var(--ap-line); }
+.ap-league-team-picker select { min-width: min(220px, 100%); }
+.ap-league-roster { grid-column: 1 / -1; display: grid; gap: 8px; }
+.ap-league-roster > button { justify-self: start; }
+.ap-league-roster > ul, .ap-league-roster-read { list-style: none; margin: 0; padding: 0; }
+.ap-league-roster > ul > li, .ap-league-roster-read > li {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  min-height: 36px; border-top: 1px solid var(--ap-line); padding-block: 5px;
+}
+.ap-league-roster small, .ap-league-roster-read small { margin-inline: 9px; color: var(--ap-muted); }
+.ap-league-score-reports > li { flex-wrap: wrap; padding-block: 10px; }
+.ap-league-score-reports > li > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.ap-league-table { overflow: auto; }
+.ap-league-table table { border-collapse: collapse; text-align: left; width: 100%; font-variant-numeric: tabular-nums; }
+.ap-league-table :is(th, td) { border-top: 1px solid var(--ap-line); padding: 9px; }
+.ap-league-table thead th { font-size: 12px; vertical-align: bottom; min-width: 64px; }
+.ap-league-table th[scope=row] { min-width: 130px; }
+.ap-league-table :is(input, td > button) { white-space: nowrap; }
+.ap-league-table input[type=datetime-local] { min-width: 182px; }
+.ap-league-table input:not([type]) { min-width: 112px; }
+.ap-league-planner { border: 1px solid var(--ap-line); border-radius: 8px; padding: 12px; }
+.ap-league-planner > summary { cursor: pointer; font-weight: 650; }
+.ap-league-planner > :not(summary) { margin-top: 12px; }
+.ap-league-pools > .ap-league-team-picker { margin-top: 0; padding-top: 0; border: 0; justify-content: space-between; }
+.ap-league-pool-row { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.ap-league-pool-row label { flex: 1 1 160px; }
+.ap-league-pool-row span { padding: 8px 0; color: var(--ap-muted); }
+.ap-league-dialog { width: min(720px, calc(100vw - 32px)); }
+.ap-league-dialog h3 { margin: 0; }
+.ap-league-dialog .ap-league-game {
+  min-width: 0; display: grid; gap: 12px; margin: 0; border: 1px solid var(--ap-line);
+  border-radius: 8px; padding: 12px;
+}
+.ap-league-game legend { font-weight: 700; }
+.ap-league-game > button { justify-self: start; }
+.ap-league-side { display: grid; gap: 7px; min-width: 0; }
+.ap-league-set { display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 4px; }
+.ap-league-review-list { display: grid; gap: 8px; max-height: 290px; overflow: auto; list-style: none; margin: 0; padding: 0; }
+.ap-league-score-report-dialog .ap-league-review-list { max-height: none; overflow: visible; }
+.ap-league-review-list li { display: grid; gap: 2px; padding: 8px; border-bottom: 1px solid var(--ap-line); }
+.ap-league-review-list span { color: var(--ap-muted); }
+.ap-league-participation-pair { display: grid; gap: 4px; min-width: 160px; }
+.ap-league-participation-pair span { color: var(--ap-muted); }

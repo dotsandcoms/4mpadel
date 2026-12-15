@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import puppeteer from 'puppeteer';
+import { build } from 'vite';
+import { adminReviewTarget, rehearsalHostingConfig, verifyReviewArtifacts } from '../scripts/build-admin-review.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const origin = 'http://federations-admin.fixture.invalid';
+const project = 'abcdefghijklmnopqrst';
+const database = 'https://' + project + '.supabase.co';
+const key = 'sb_publishable_fixtureFederationsOnly00000000';
+const identity = { id:'10000000-0000-4000-8000-000000000001', email:'operator@fixture.invalid',
+  aud:'authenticated', role:'authenticated', app_metadata:{provider:'email'}, user_metadata:{} };
+const federation = { id:'20000000-0000-4000-8000-000000000001', name:'Fictional Padel Federation',
+  slug:'fictional-padel-federation', status:'published', verified:true, about:'Fictional national tournament programmes.' };
+const foreignFederation = { ...federation, id:'20000000-0000-4000-8000-000000000002', name:'Other Federation' };
+const membership = { id:'30000000-0000-4000-8000-000000000001', federation_id:federation.id,
+  role:'owner', user_email:identity.email, player_id:'17', players:{name:'Fictional Owner'}, federations:federation };
+const edition = { category:'men', edition:'2034-10-01', revision:3,
+  reference:'Fictional approved rankings', sourceCount:2, publishedAt:'2034-10-01T12:00:00Z' };
+const reviewKey = 'a'.repeat(64);
+const rpc = name => '/rest/v1/rpc/' + name;
+const publicReview = rpc('review_native_sapa_public_edition');
+const publicActivation = rpc('activate_native_sapa_public_edition');
+const reviewScope = { p_category:edition.category, p_revision:edition.revision };
+const types = { '.js':'text/javascript', '.css':'text/css', '.png':'image/png', '.svg':'image/svg+xml' };
+const cors = { 'access-control-allow-origin':'*', 'access-control-allow-methods':'GET, HEAD, POST, OPTIONS' };
+
+function fixtureSession() {
+  const expires_at = Math.floor(Date.now()/1000) + 3600;
+  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const claims = { sub:identity.id, role:'authenticated', session_id:'40000000-0000-4000-8000-000000000001', exp:expires_at };
+  return { user:identity, access_token:[encode({alg:'HS256',typ:'JWT'}),encode(claims),'c2lnbmF0dXJl'].join('.'),
+    refresh_token:'fixture-refresh', token_type:'bearer', expires_at, expires_in:3600 };
+}
+
+async function click(page, label, selector = 'button') {
+  await page.waitForFunction((label, selector) => [...document.querySelectorAll(selector)]
+    .some(item => !item.disabled && item.textContent.trim() === label), {}, label, selector);
+  await page.$$eval(selector, (items, label) => items.find(item => !item.disabled && item.textContent.trim() === label).click(), label);
+}
+const contains = (page, text, selector = 'main') => page.waitForFunction((text, selector) =>
+  [...document.querySelectorAll(selector)].some(item => item.innerText.toLowerCase().includes(text.toLowerCase())), {}, text, selector);
+const callsFor = (calls, endpoint) => calls.filter(call => call.endpoint === endpoint).map(call => call.args);
+
+test('compiled Admin Preview preserves federation and ranking authority', async t => {
+  const output = await mkdtemp(join(tmpdir(), 'fourm-federations-browser-'));
+  t.after(() => rm(output, { recursive:true, force:true }));
+  delete process.env.SENTRY_AUTH_TOKEN;
+  const env = { VITE_SUPABASE_URL:database, VITE_SUPABASE_ANON_KEY:key, VITE_ADMIN_REHEARSAL_PUBLIC_ORIGIN:'https://public.fixture.invalid' };
+  const target = adminReviewTarget(['--rehearsal', project], env);
+  await build({ root, configFile:join(root, 'vite.admin-review.config.js'), envDir:false, logLevel:'error',
+    build:{outDir:output,sourcemap:false}, define:{
+      'import.meta.env.VITE_ADMIN_REHEARSAL':'true',
+      'import.meta.env.VITE_ADMIN_REHEARSAL_PUBLIC_ORIGIN':JSON.stringify(target.publicOrigin),
+      'import.meta.env.VITE_SUPABASE_URL':JSON.stringify(target.url),
+      'import.meta.env.VITE_SUPABASE_ANON_KEY':JSON.stringify(target.key),
+      'import.meta.env.VITE_SUPABASE_KEY':'""',
+    } });
+  assert.equal(await verifyReviewArtifacts(output, target, env), true);
+  const { policy } = rehearsalHostingConfig(target.url);
+  const browser = await puppeteer.launch({ headless:true, args:['--no-sandbox'] });
+  t.after(() => browser.close());
+
+  async function withPage(role, run, route = '/admin-preview/federations') {
+    const page = await browser.newPage();
+    const calls = [], failures = [];
+    let coverageAvailable = false;
+    const platform = role === 'platform' || role === 'older-platform';
+    try {
+      await page.setViewport({width:390,height:844});
+      page.setDefaultTimeout(8_000);
+      await page.evaluateOnNewDocument((storage, session) => localStorage.setItem(storage, JSON.stringify(session)),
+        'sb-' + project + '-auth-token', fixtureSession());
+      page.on('pageerror', error => failures.push(error.message));
+      await page.setRequestInterception(true);
+      page.on('request', async request => {
+        try {
+          const url = new URL(request.url());
+          if (url.origin === origin) {
+            if (url.pathname === '/favicon.ico') return request.respond({status:404});
+            if (url.pathname.startsWith('/assets/')) {
+              return request.respond({ contentType:types[extname(url.pathname)], body:await readFile(join(output, url.pathname)) });
+            }
+            return request.respond({ contentType:'text/html', headers:{'content-security-policy':policy},
+              body:await readFile(join(output,'admin-review.html')) });
+          }
+          if (url.protocol === 'data:') return request.continue();
+          assert.equal(url.origin, database, 'Only the fictional database is reachable');
+          if (request.method() === 'OPTIONS') {
+            return request.respond({status:204, headers:{...cors,
+              'access-control-allow-headers':request.headers()['access-control-request-headers'] ?? ''}});
+          }
+          const args = request.postData() ? JSON.parse(request.postData()) : null;
+          const endpoint = url.pathname;
+          const query = url.searchParams;
+          const method = request.method();
+          calls.push({ endpoint, method, args });
+          if (method === 'HEAD') {
+            assert.equal(endpoint, '/rest/v1/coach_applications');
+            assert(platform);
+            assert.equal(query.get('status'), 'eq.pending');
+            return request.respond({status:200,headers:{...cors,'content-range':'*/0','access-control-expose-headers':'content-range'}});
+          }
+          assert(['GET','POST'].includes(method), 'The fixture supports only reads and reviewed ranking activation');
+          let data = [];
+          switch (endpoint) {
+            case '/auth/v1/user': data = identity; break;
+            case rpc('account_is_active'): data = true; break;
+            case rpc('is_super_admin'): data = platform; break;
+            case '/rest/v1/organisation_members':
+              if (role === 'organiser') data = [{role:'owner',user_email:identity.email,
+                organisations:{id:'50000000-0000-4000-8000-000000000001',name:'Fictional Organiser',status:'approved'}}];
+              break;
+            case '/rest/v1/federation_members':
+              if (role === 'federation-owner') {
+                if (query.has('federation_id')) assert.equal(query.get('federation_id'), 'eq.' + federation.id);
+                data = [membership];
+              }
+              break;
+            case '/rest/v1/federations':
+              if (!platform) assert.equal(query.get('id'), 'in.(' + federation.id + ')');
+              data = platform ? [federation, foreignFederation] : [federation];
+              break;
+            case '/rest/v1/calendar':
+              if (role === 'federation-owner') assert.equal(query.get('federation_id'), 'eq.' + federation.id);
+              break;
+            case rpc('get_admin_native_sapa_main_status'):
+              assert(platform);
+              data = { men:edition, women:null };
+              break;
+            case publicReview:
+              assert(platform);
+              assert.deepEqual(args, reviewScope);
+              if (role === 'older-platform') return request.respond({status:404, contentType:'application/json',headers:cors,
+                body:JSON.stringify({code:'PGRST202',message:'The review function is unavailable in this fixture.'})});
+              data = { category:edition.category, edition:edition.edition, revision:edition.revision, breakdownRevision:2,
+                publicRevision:null, coverage:coverageAvailable
+                  ? {status:'verified',edition:'2034-09-01',playerCount:2,hiddenCount:0,unmatchedCount:0,changedCount:0}
+                  : {status:'missing'},
+                changes:{publicCount:2,added:2,removed:0,pointsChanged:0}, reviewKey };
+              break;
+            case publicActivation:
+              assert(platform && coverageAvailable);
+              assert.deepEqual(args, { ...reviewScope, p_review_key:reviewKey, p_confirm_coverage:true });
+              data = {category:edition.category,revision:edition.revision,breakdownRevision:2};
+              break;
+            case rpc('can_manage_licenses'):
+              data = platform;
+              break;
+            case '/rest/v1/commerce_config':
+              data = {temp_license_price:120,temp_license_enabled:true};
+              break;
+            case rpc('manage_license'):
+              assert(platform);
+              assert.equal(args.p_action,'list');
+              data = {rows:[],total:0,current_counts:{total:0,full:0,temporary:0,renewals:0}};
+              break;
+          }
+          if (query.has('offset') && Array.isArray(data)) data = data.slice(Number(query.get('offset')));
+          await request.respond({contentType:'application/json',headers:cors,body:JSON.stringify(data)});
+        } catch (error) {
+          failures.push(error.message);
+          if (!request.isInterceptResolutionHandled()) await request.abort();
+        }
+      });
+      await page.goto(origin + route);
+      await run(page, calls, () => { coverageAvailable = true; });
+      assert.deepEqual(failures, []);
+    } catch (error) {
+      const current = await page.evaluate(() => document.body.innerText.slice(0,1800));
+      throw new Error([error.message, ...failures, current].join('\n'), { cause:error });
+    } finally { await page.close(); }
+  }
+
+  await t.test('an organisation-only account cannot load federation or licence records', () =>
+    withPage('organiser', async (page,calls) => {
+      await contains(page,'Workspace unavailable');
+      assert.deepEqual(callsFor(calls, '/rest/v1/federations'), []);
+      assert.deepEqual(callsFor(calls, rpc('can_manage_licenses')), []);
+    }));
+
+  await t.test('a federation owner opens their exact profile and members with no platform ranking or licence access', () =>
+    withPage('federation-owner', async (page,calls) => {
+      await contains(page, federation.name);
+      assert.doesNotMatch(await page.$eval('main', main => main.innerText), /Other Federation|Ranking editions|Create federation/);
+      await click(page,'View profile');
+      await contains(page,'Read-only profile','dialog[open]');
+      assert.match(await page.$eval('dialog[open] [aria-label="Profile status"]', badges => badges.textContent), /Verified/);
+      assert.doesNotMatch(await page.$eval('dialog[open]', dialog => dialog.innerText), /Edit profile/);
+      await click(page,'Manage members','dialog[open] button');
+      await contains(page,'Fictional Owner','dialog[open]');
+      await contains(page,'Find an existing player by full email','dialog[open]');
+      assert.deepEqual(callsFor(calls, publicReview), []);
+      assert.deepEqual(callsFor(calls, rpc('can_manage_licenses')), []);
+      await page.goto(origin + '/admin-preview/licenses');
+      await contains(page,'Workspace unavailable');
+      assert.deepEqual(callsFor(calls, rpc('can_manage_licenses')), []);
+    }));
+
+  await t.test('platform profile review keeps edits private until its existing confirmation', () =>
+    withPage('platform', async (page,calls) => {
+      await page.waitForSelector('.of-table');
+      const row = await page.waitForFunction(name => [...document.querySelectorAll('.of-table tbody tr')]
+        .find(row => row.innerText.includes(name)), {}, federation.name);
+      await row.evaluate(element => element.querySelector('button').click());
+      await click(page,'Edit profile','dialog[open] button');
+      await page.$eval('dialog[open] input[name=name]', input => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Fictional Updated Federation');
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+      await click(page,'Review changes','dialog[open] button');
+      await contains(page,'Fictional Updated Federation','.of-profile-review');
+      assert(calls.every(call => ['GET','HEAD','POST'].includes(call.method)));
+      assert.deepEqual(callsFor(calls, publicActivation), []);
+    }));
+
+  await t.test('platform public rankings require verified coverage and an explicit confirmation', () =>
+    withPage('platform', async (page,calls,verifyCoverage) => {
+      await click(page,'Ranking editions');
+      await contains(page,edition.reference);
+      await click(page,'Review public standings');
+      await contains(page,'A verified saved SAPA edition is required');
+      assert.doesNotMatch(await page.$eval('main', main => main.innerText), /Publish public standings/);
+      await click(page,'Back to ranking editions');
+      verifyCoverage();
+      await click(page,'Review public standings');
+      await contains(page,'Historical coverage verified');
+      assert.equal(await page.$eval('.ap-sapa-panel button[type=submit]', button => button.disabled), true);
+      assert.deepEqual(callsFor(calls, publicActivation), []);
+      await page.$eval('.ap-sapa-confirm-edition input', checkbox => checkbox.click());
+      await click(page,'Publish public standings');
+      await contains(page,'This edition and its points breakdown are now public on 4M.');
+      assert.deepEqual(callsFor(calls, publicReview), [reviewScope,reviewScope]);
+      assert.deepEqual(callsFor(calls, publicActivation), [{...reviewScope,p_review_key:reviewKey,p_confirm_coverage:true}]);
+    }));
+
+  await t.test('the existing platform licence register rechecks authority from the same shell', () =>
+    withPage('platform', async (page,calls) => {
+      await page.waitForSelector('.of-table');
+      await click(page,'Licences','a, button');
+      await page.waitForSelector('table[aria-label="Licence register"]');
+      assert(callsFor(calls, rpc('can_manage_licenses')).length > 0);
+      assert(callsFor(calls, rpc('manage_license')).every(request => request.p_action === 'list'));
+    }));
+
+  await t.test('an earlier ranking connection can still display the federation and prepare editions', () =>
+    withPage('older-platform', async (page,calls) => {
+      await click(page,'Ranking editions');
+      await contains(page,edition.reference);
+      await click(page,'Review public standings');
+      await contains(page,'Public standings review is unavailable on this connection.');
+      assert.deepEqual(callsFor(calls, publicActivation), []);
+      await click(page,'Back to ranking editions');
+      await contains(page,'Prepare an edition');
+    }));
+});
