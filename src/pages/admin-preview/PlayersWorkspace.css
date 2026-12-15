@@ -30,7 +30,7 @@
 /* Bars show the share of all accessible profiles in each licence group. */
 .pp-player-stats { gap:14px; margin-bottom:23px; }
 .pp-player-stats .pp-stat {
-  --tint:var(--ap-rail-2);
+  --tint:var(--ap-accent);
   display:flex; flex-direction:column; gap:9px; justify-content:space-between;
   border:1px solid var(--ap-line); border-radius:14px; padding:16px 19px;
   min-width:0; box-shadow:0 2px 5px #214a7205;
@@ -47,7 +47,7 @@
 }
 .pp-player-stats i {
   width:47%; height:13px; margin-top:6px; transform:skewX(-16deg);
-  background:linear-gradient(to right,var(--tint) var(--share),var(--ap-line) var(--share));
+  background:linear-gradient(to right,var(--tint) var(--share),#e7edf4 var(--share));
   mask:repeating-linear-gradient(to right,black 0 4.6%,transparent 4.6% 7.14%);
 }
 .pp-player-stats [aria-pressed="true"] {
@@ -138,15 +138,15 @@
 .pp-points { font-size:14px; font-weight:800; font-variant-numeric:tabular-nums; }
 :is(.pp-directory,.em-directory) .pp-table { min-width:970px; font-size:13px; }
 :is(.pp-directory,.em-directory) .pp-table th {
-  color:var(--ap-muted); background:var(--ap-surface-2); padding:12px 10px;
-  border-block:1px solid var(--ap-line); letter-spacing:.08em; font-weight:800; white-space:normal;
+  color:var(--ap-muted); background:#f6f9fc; padding:12px 10px;
+  border-block:1px solid #e5edf4; letter-spacing:.08em; font-weight:800; white-space:normal;
 }
 :is(.pp-directory,.em-directory) .pp-table td {
-  padding:12px 10px; border-color:var(--ap-line); font-weight:620; overflow-wrap:anywhere;
+  padding:12px 10px; border-color:#e5edf4; font-weight:620; overflow-wrap:anywhere;
 }
 :is(.pp-directory,.em-directory) .pp-table :is(td,th):first-child { padding-left:20px; }
 :is(.pp-directory,.em-directory) .pp-table :is(td,th):last-child { padding-right:16px; width:54px; }
-:is(.pp-directory,.em-directory) .pp-table tbody tr:is(:hover,:focus-within) { background:var(--ap-surface-2); }
+:is(.pp-directory,.em-directory) .pp-table tbody tr:is(:hover,:focus-within) { background:#f4f9ff; }
 :is(.pp-directory,.em-directory) .pp-table small { color:var(--ap-muted); font-size:12px; margin-top:3px; font-weight:550; }
 .pp-directory tr > :first-child { width:25%; }
 .pp-directory .pp-person { gap:12px; }
@@ -198,19 +198,19 @@
   color:var(--ap-muted); margin-bottom:4px;
 }
 .pp-workspace .pp-dialog-header .ap-icon-button { background:var(--ap-bg); border-radius:50%; flex:none; }
-.pp-workspace .pp-dialog-header .ap-icon-button:hover { color:var(--ap-accent); background:var(--ap-accent-soft); }
+.pp-workspace .pp-dialog-header .ap-icon-button:hover { color:var(--ap-accent); background:#e6f1ff; }
 .pp-player-drawer.pp-dialog--drawer { width:min(512px,100vw); border-radius:18px 0 0 18px; }
 .pp-player-drawer .pp-profile-heading {
   position:relative; isolation:isolate; overflow:hidden; gap:16px;
-  padding:26px var(--pp-pad) 20px; background:linear-gradient(120deg,var(--ap-surface-2),var(--ap-subtle));
+  padding:26px var(--pp-pad) 20px; background:linear-gradient(120deg,#f4f9ff,#ebf4ff);
 }
 .pp-player-drawer .pp-profile-heading::after {
   content:""; position:absolute; inset:0 -30px 0 auto; width:144px; transform:skewX(-19deg);
-  background:repeating-linear-gradient(to right,rgb(28 31 36 / .045) 0 10px,transparent 10px 16px); z-index:-1;
+  background:repeating-linear-gradient(to right,#164f910a 0 10px,transparent 10px 16px); z-index:-1;
 }
 .pp-player-drawer .pp-profile-heading h3 { font-size:24px; letter-spacing:-.045em; font-weight:800; overflow-wrap:anywhere; }
 .pp-player-drawer .pp-profile-heading p { font-size:13px; margin:4px 0 10px; color:var(--ap-muted); }
-.pp-player-drawer .pp-profile-heading .ap-status--positive { background:var(--ap-positive-bg); color:var(--ap-positive); }
+.pp-player-drawer .pp-profile-heading .ap-status--positive { background:white; color:var(--ap-accent); }
 .pp-player-drawer .pp-tabs { padding:0 var(--pp-pad); gap:18px; border-color:var(--ap-line); }
 .pp-player-drawer .pp-tabs button { padding:16px 0 13px; font-size:13px; font-weight:700; }
 .pp-player-drawer .pp-drawer-body { padding:22px var(--pp-pad); overflow-wrap:anywhere; }
