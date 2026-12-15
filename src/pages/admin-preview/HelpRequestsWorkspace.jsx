@@ -1,3 +1,4 @@
+import PendingTabCount from './PendingTabCount.jsx';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useHelpUnread } from '../../components/admin/useHelpUnread';
 import { useStaffHelpRequests } from '../../components/admin/useStaffHelpRequests';
@@ -97,7 +98,7 @@ function HelpThread({ controller }) {
   </div>;
 }
 
-function HelpWorkspace({ eventId }) {
+function HelpWorkspace({ eventId, pendingCount }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { unread, revision, refresh } = useHelpUnread();
@@ -121,6 +122,14 @@ function HelpWorkspace({ eventId }) {
         description={`Player enquiries for your events and the 4M team${unread > 0 ? ` · ${unread} unread` : ''}`}
         onRefresh={controller.refresh} refreshing={loading || busy} onBack={thread ? back : undefined} backLabel="All requests" />
       {eventId && <div className="ap-comms-inline-row ap-comms-notice"><span>Event #{eventId}</span><button className="ap-secondary" type="button" onClick={showAllEvents}>All events</button></div>}
+      {signedIn && !eventId && !thread && pendingCount != null && (
+        <nav className="ap-review-tabs" aria-label="Help request views">
+          <button type="button" aria-pressed={!controller.status} onClick={() => controller.changeStatus('')}>All requests</button>
+          <button type="button" aria-pressed={controller.status === 'open'} onClick={() => {
+            controller.changeQuery(''); controller.changeTeam(''); controller.changeStatus('open');
+          }}>Open requests<PendingTabCount count={pendingCount} description="open" /></button>
+        </nav>
+      )}
       <CommunicationFeedback error={threadError || error} />
       {!signedIn ? <p role="status">Checking your sign-in…</p>
         : thread ? <HelpThread controller={controller} /> : <HelpQueue controller={controller} />}
@@ -128,9 +137,9 @@ function HelpWorkspace({ eventId }) {
   );
 }
 
-export default function HelpRequestsWorkspace({ session }) {
+export default function HelpRequestsWorkspace({ session, pendingCount }) {
   const { search } = useLocation();
   const eventId = eventContext(search);
   const actor = session?.user;
-  return actor?.id ? <HelpWorkspace key={`${actor.id}:${actor.email}:${eventId}`} eventId={eventId} /> : null;
+  return actor?.id ? <HelpWorkspace pendingCount={pendingCount} key={`${actor.id}:${actor.email}:${eventId}`} eventId={eventId} /> : null;
 }

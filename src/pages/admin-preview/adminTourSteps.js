@@ -63,7 +63,7 @@ const pageGuide = {
   ],
   registrations: [
     ['.ap-filter-search', 'Find an entry', 'Search within the selected event. Open a result for the registration and partner details.'],
-    ['.ap-filter-tabs', 'Follow up by status', 'Choose a state to work through a smaller group, then clear the filter to return to all entries.'],
+    ['[aria-label="Registration state filter"]', 'Follow up by status', 'Choose a state to work through a smaller group, then clear the filter to return to all entries.'],
   ],
   calendar: [
     ['.pp-heading .cw-actions', 'Event setup and export', 'Choose Quick event for one date or a full event for multiple divisions. Export Excel uses your current filters. Controls labelled Preview leave live records unchanged.'],

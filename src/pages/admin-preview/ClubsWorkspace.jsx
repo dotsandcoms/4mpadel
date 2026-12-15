@@ -1,3 +1,5 @@
+import PendingTabCount from './PendingTabCount.jsx';
+import { clubReviewSplit } from './adminReviewData.js';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import React, { useEffect, useRef, useState } from 'react';
 import { saveAs } from 'file-saver';
@@ -22,7 +24,7 @@ function ClubLogo({ club }) {
 }
 const flagLabel = (value, yes, no) => value === true ? yes : value === false ? no : 'Not recorded';
 
-export default function ClubsWorkspace({ session, permissions, scopeId, client = supabase, refreshRevision = 0 }) {
+export default function ClubsWorkspace({ queue, onReviewed, session, permissions, scopeId, client = supabase, refreshRevision = 0 }) {
   const allowed = canReadClubDirectory(session, permissions, scopeId);
   const platform = permissions?.role === 'super_admin' && scopeId === 'all';
   const [state, setState] = useState({ loading: true });
@@ -75,6 +77,21 @@ export default function ClubsWorkspace({ session, permissions, scopeId, client =
       .finally(() => clearTimeout(timer));
     return () => { controller.abort(); clearTimeout(timer); };
   }, [client, scopeId, session?.user?.id, directory, showClaimStatus, claimRevision]);
+  const split = platform ? clubReviewSplit(queue) : null;
+  const missingSplit = platform && queue?.records === null;
+  const [exact, setExact] = useState(null);
+  const key = queue?.revision;
+  useEffect(() => {
+    if (!missingSplit || !directory) return;
+    const controller = new AbortController();
+    const query = client.from('club_claim_requests').select('id', { count: 'exact', head: true })
+      .eq('status', 'pending').abortSignal(controller.signal);
+    Promise.resolve(query).then(({ count, error }) => {
+      if (!error && !controller.signal.aborted) setExact({ key, count, directory });
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [client, missingSplit, directory, key]);
+  const pendingClaims = split?.claims ?? (missingSplit && exact?.key === key && exact.directory === directory ? exact.count : null);
   if (!allowed) return <section className="ap-section clubs-notice"><h1>Clubs</h1><p>Choose a club you manage or use an account with Clubs access.</p></section>;
   const loading = state.context !== context || state.loading;
   const all = directory || [];
@@ -82,11 +99,13 @@ export default function ClubsWorkspace({ session, permissions, scopeId, client =
   const claimStatuses = claimReadCurrent ? claimRead.statuses : null;
   const claimError = claimReadCurrent ? claimRead.error : null;
   const currentFilters = showClaimStatus ? filters : { ...filters, claim: '' };
-  const rows = filterClubDirectory(all, currentFilters, claimStatuses);
+  const reviewing = platform && view === 'applications';
+  const directoryRows = reviewing ? all.filter(row => ['pending', 'in_review'].includes(row.status)) : all;
+  const rows = filterClubDirectory(directoryRows, currentFilters, claimStatuses);
   const summary = clubDirectorySummary(all);
   const pages = Math.max(1, Math.ceil(rows.length / 10)), current = Math.min(page, pages);
   const update = (key, value) => { setFilters(previous => ({ ...previous, [key]: value })); setPage(1); };
-  const options = key => [...new Set(all.map(row => row[key]).filter(Boolean))].sort();
+  const options = key => [...new Set(directoryRows.map(row => row[key]).filter(Boolean))].sort();
   const exportRows = async () => {
     const token = exportContext.current;
     if (!token?.active || loading || exporting || !rows.length) return;
@@ -108,11 +127,20 @@ export default function ClubsWorkspace({ session, permissions, scopeId, client =
   return <section className="fo-root clubs-root">
     <header className="fo-heading"><div><p className="ap-kicker">Network / Clubs</p><h1>Club directory</h1><p>Find clubs and review their recorded status.</p></div><div className="fo-report-actions">{platform && <button className="ap-primary" disabled={loading} onClick={() => setCreating(context)}>Create club</button>}<button className="ap-secondary" disabled={loading || exporting || !rows.length} onClick={exportRows}>{exporting ? 'Preparing Excel…' : 'Export Excel'}</button><button className="ap-secondary" disabled={loading} onClick={() => setReload(n => n + 1)}>Refresh clubs</button></div></header>
     {exportStatus && <p className="fo-note" role="status">{exportStatus}</p>}
-    {platform && <nav className="fo-view-tabs" aria-label="Club views"><button aria-pressed={view === 'clubs'} onClick={() => setView('clubs')}>Clubs</button><button aria-pressed={view === 'groups'} onClick={() => setView('groups')}>Club groups</button><button aria-pressed={view === 'claims'} onClick={() => setView('claims')}>Pending claims</button><button aria-pressed={view === 'google-sync'} onClick={() => setView('google-sync')}>Google Sync</button></nav>}
+    {platform && <nav className="fo-view-tabs" aria-label="Club views">
+      <button aria-pressed={view === 'clubs'} onClick={() => setView('clubs')}>Clubs</button>
+      <button aria-pressed={reviewing} onClick={() => {
+        setView('applications'); setFilters(emptyFilters); setPage(1);
+        if (split && split.clubs !== summary.inReview) setReload(n => n + 1);
+      }}>Applications<PendingTabCount count={split?.clubs ?? summary.inReview} /></button>
+      <button aria-pressed={view === 'claims'} onClick={() => setView('claims')}>Pending claims<PendingTabCount count={pendingClaims} description="" /></button>
+      <button aria-pressed={view === 'groups'} onClick={() => setView('groups')}>Club groups</button>
+      <button aria-pressed={view === 'google-sync'} onClick={() => setView('google-sync')}>Google Sync</button>
+    </nav>}
     {!platform && <p className="fo-note">Clubs available to this account.</p>}
     {loading ? <section className="ap-section"><RecordLoading label="Loading club records…" count={state.context === context ? state.count : undefined} detail="Reading accessible clubs and their directory details. The directory will appear when loading is complete."/></section> : state.error ? <section className="ap-section clubs-notice" role="alert"><h2>Clubs could not be loaded</h2><p>{state.error}</p><button className="ap-secondary" onClick={() => setReload(n => n + 1)}>Try again</button></section> : <>
       {platform && view === 'groups' ? <ClubGroupsView key={context} client={client} session={session} scopeId={scopeId} onOpenClub={openRelatedClub}/>
-        : platform && view === 'claims' ? <ClubClaimsQueue key={context} client={client} session={session} scopeId={scopeId} onOpenClub={openRelatedClub} onClubUpdated={updateClub}/>
+        : platform && view === 'claims' ? <ClubClaimsQueue onReviewed={onReviewed} key={context} client={client} session={session} scopeId={scopeId} onOpenClub={openRelatedClub} onClubUpdated={updateClub}/>
         : platform && view === 'google-sync' ? <ClubGoogleSyncWorkspace key={context} client={client} session={session} scopeId={scopeId} onOpenClub={openRelatedClub}/>
         : <><div className="fo-cards clubs-cards">{[['Clubs', summary.total], ['Verified', summary.verified], ['Pending / in review', summary.inReview], ['SAPA registered', summary.sapaRegistered]].map(([label, count]) => <article className="fo-card" key={label}><h2>{label}</h2><strong>{count}</strong></article>)}</div>
       <section className="ap-section fo-breakdown">
@@ -146,7 +174,8 @@ export default function ClubsWorkspace({ session, permissions, scopeId, client =
         <QuickClubCityDialog key={cityEdit.club.id} club={cityEdit.club} client={client} scopeId={scopeId} userId={session?.user?.id}
           onClose={() => setCityEdit(null)} onSaved={record => { updateClub(record); setCityEdit(null); }}/>}
       {selected?.context === context && <ClubDetails key={selected.club.id} club={selected.club} client={client} session={session} permissions={permissions} scopeId={scopeId}
-        clubDirectory={all} initialMergeTarget={selected.mergeTarget} onClose={() => { setSelected(null); if (platform) refreshClaims(value => value + 1); }} onUpdated={updateClub} onLifecycleCompleted={() => {
+        clubDirectory={all} initialMergeTarget={selected.mergeTarget} onClose={() => { setSelected(null); if (platform) refreshClaims(value => value + 1); }} onUpdated={row => { updateClub(row); onReviewed?.(); }} onLifecycleCompleted={() => {
+          onReviewed?.();
           setSelected(null); setReload(value => value + 1);
         }}/>}
       {platform && creating === context && <CreateClubDialog key={context} client={client} scopeId={scopeId} session={session} onClose={() => setCreating(null)} onComplete={record => {

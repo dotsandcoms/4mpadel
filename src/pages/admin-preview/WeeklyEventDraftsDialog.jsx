@@ -43,8 +43,9 @@ export default function WeeklyEventDraftsDialog({ client, host, onClose, onOpen 
     }
   };
 
-  return <Dialog title="Weekly drafts" onClose={() => { if (!busy) onClose(); }}>
+  return <Dialog kicker="4M Padel · Calendar" title="Weekly drafts" onClose={() => { if (!busy) onClose(); }}>
     <div className="cw-panel" aria-busy={busy}>
+      <p>Continue or discard a saved series of weekly events. Drafts stay off the calendar until you publish them.</p>
       {error && <p role="alert">{error} <button className="ap-text-button" type="button" onClick={() => { setDiscard(null); reload(value => value + 1); }}>Reload drafts</button></p>}
       {!drafts && !error && <RecordLoading label="Loading weekly drafts…"/>}
       {drafts?.length === 0 && <p>No weekly drafts to continue.</p>}

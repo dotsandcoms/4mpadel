@@ -7,6 +7,9 @@ import { FreshPreviewVerification } from './PreviewAuthenticator';
 import { financeDate } from './financeOverviewData';
 import { checkPayoutRequest, loadPayoutSettlement, loadPayoutWorkspace, payoutScope, PayoutSubmissionUnconfirmed, submitPayoutAction, verifyPayoutIdentity, verifyPayoutRetry } from './payoutOperations';
 import RecordLoading from './RecordLoading';
+import { Banknote, History, Landmark, LockKeyhole, RefreshCw } from 'lucide-react';
+import PendingPayouts from './PendingPayouts.jsx';
+import './PayoutRequestWorkspace.css';
 
 const rand = value => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(value);
 const bankFields = [
@@ -81,25 +84,30 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
       input: { event_id: Number(eventId), amount: requested, request_id: crypto.randomUUID(), expected_version: data.banking.version },
     });
   }
-  return <section className="lw-editor"><h2>Request event payout</h2>
+  return <section className="lw-editor po-settlement"><h2><Banknote size={19} />Request event payout</h2>
     <label className="lw-field"><span>Event</span><SearchableDropdown value={eventId} disabled={locked} onChange={event => { onEventChange(event.target.value); setConfirmed(false); }}>
       <option value="">Select a manual event</option>{data.events.map(event => <option key={event.id} value={String(event.id)}>{event.event_name}</option>)}
     </SearchableDropdown></label>
     {eventId && !reply && <p role="status">Verifying current event receipts…</p>}
     {reply?.error && <div role="alert"><p>{reply.error}</p><button type="button" className="ap-secondary" onClick={() => setRetry(n => n + 1)}>Retry settlement</button></div>}
     {settlement && <form onSubmit={review}>
-      <div className="lw-counts">{[['Current entry payments', 'grossEntryFees'], ['Platform fees', 'commission'], ['Paid out', 'interimPaid'], ['Balance due', 'dueToOrg']].map(([title, field]) => <div key={field}><small>{title}</small><strong>{rand(settlement[field])}</strong></div>)}</div>
-      <p>{pending ? 'This event already has a pending payout request.' : rules.blockedReason || rules.helperText}</p>
+      <dl className="po-totals">
+        {[['Current entry payments', 'grossEntryFees'], ['Platform fees', 'commission'], ['Paid out', 'interimPaid'], ['Balance due', 'dueToOrg']].map(([title, field]) =>
+          <div key={field} data-field={field} data-overpaid={field === 'dueToOrg' && settlement[field] < 0}><dt>{title}</dt><dd>{rand(settlement[field])}</dd></div>)}
+      </dl>
+      <div className="po-guidance" data-blocked={pending || !data.banking.saved || Boolean(rules.blockedReason)}>
+        <p>{pending ? 'This event already has a pending payout request.' : rules.blockedReason || rules.helperText}</p>
+        {!data.banking.saved && !pending && <p>Add banking details before requesting a payout.</p>}
+      </div>
       {canEnterAmount && <>
         <label className="lw-field"><span>Payout amount (R), up to {rand(rules.maxRequestable)}</span><input type="number" required min="0.01" max={rules.maxRequestable} step="0.01" value={amount} disabled={locked} onChange={event => onAmountChange(event.target.value)} /></label>
         <div className="lw-actions"><button type="button" className="ap-secondary" disabled={locked} onClick={() => onAmountChange(String(rules.maxRequestable))}>Use max</button></div>
         <label className="lw-check"><input type="checkbox" checked={confirmed} disabled={locked} onChange={event => setConfirmed(event.target.checked)} />Use {formatBankingDestination(data.banking)}</label>
         <button type="submit" className="ap-primary" disabled={!canSubmit}>Review payout request</button>
       </>}
-      {!data.banking.saved && <p>Add banking details before requesting a payout.</p>}
     </form>}
     {data.canProcess && reply?.result?.event && <details>
-      <summary>Recorded interim payments</summary>
+      <summary>Recorded interim payments ({reply.result.event.organiser_interim_payments?.length ?? 0})</summary>
       {(reply.result.event.organiser_interim_payments || []).map(row => <div className="lw-actions" key={row.id}>
         <p>{row.paid_at} · {rand(row.amount)} {row.note && `· ${row.note}`}</p>
         {row.id && !row.request_id && !String(row.note || '').startsWith('Manual payout request ') && <button type="button" className="ap-secondary" onClick={()=>onReview({
@@ -134,7 +142,7 @@ function ConfidentialBankingDetails({ title, details, description, focusPanel, o
 }
 
 function OrganisationPayouts({ client, session, organisationId, platform, revision, selectedEventId, onEventChange, amount, onAmountChange,
-  uncertain: unconfirmedAttempt, onAttemptChange }) {
+  uncertain: unconfirmedAttempt, onAttemptChange, reviewTarget, onPayoutChange }) {
   const [reply, setReply] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -157,6 +165,15 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
   const requestKey = `${revision}:${refresh}`;
   const answer = reply?.requestKey === requestKey ? reply : null;
   const data = answer?.data;
+  const historyPanel = useRef(null);
+  const lastReview = useRef(null);
+  useEffect(() => {
+    if (!data || !reviewTarget || lastReview.current === reviewTarget) return;
+    lastReview.current = reviewTarget;
+    const target = historyPanel.current.querySelector('[data-highlighted="true"]') || historyPanel.current;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center' });
+  }, [data, reviewTarget]);
   const canRevealSaved = platform && data?.canProcess && data.banking.can_process === true && data.banking.saved && data.banking.version;
   const revealedSaved = canRevealSaved && revealed?.accountVersion === data.banking.version ? revealed.details : null;
   const revealedRequest = data?.requests.find(request => request.id === revealed?.requestId && request.status === 'pending');
@@ -226,6 +243,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
         onAttemptChange(uncertain.input.event_id, null);
         if (sameAttempt) onAmountChange('');
         setNotice('The original payout request was found in payout history.');
+        onPayoutChange?.();
         setRefresh(n => n + 1);
       } else if (retry) {
         setAction({ ...uncertain, retry:true });
@@ -260,6 +278,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
           onAttemptChange(action.input.event_id, null);
           onAmountChange('');
         }
+        if (action.kind === 'resolve' || action.kind === 'request') onPayoutChange?.();
         setNotice(action.kind === 'request'
           ? (result.recovered ? 'The original payout request was found in payout history.'
             : result.notified ? 'Payout request saved and sent to 4M admin.' : 'Payout request saved. 4M can view it in payout requests.')
@@ -282,10 +301,10 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
 
   if (!answer) return <RecordLoading label="Loading secure payout details…" />;
   if (!data) return <section role="alert"><p>{answer.error}</p><button className="ap-secondary" onClick={() => setRefresh(n => n + 1)}>Retry secure payouts</button></section>;
-  return <div className="fo-root">
+  return <div className="po-details">
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">{error}</p>}
-    <section className="lw-editor" data-private="true">
-      <header className="lw-actions"><div><h2>Payout banking details</h2><p>{formatBankingDestination(data.banking)}</p></div>
+    <section className="lw-editor po-banking" data-private="true">
+      <header className="po-section-header"><div><h2><Landmark size={19} />Payout banking details</h2><p>{formatBankingDestination(data.banking)}</p></div>
         {!editing && !action && !busy && <div className="lw-actions">
           {canRevealSaved && !revealedSaved && <button ref={focusSavedRevealTrigger} type="button" className="ap-secondary" onClick={() => review({
             kind: 'reveal_saved_account', purpose: 'view saved banking details', lastFour: data.banking.last_four,
@@ -296,11 +315,10 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
         </div>}
       </header>
       {editing && <BankingEditor summary={data.banking} onReview={review} onCancel={() => setEditing(false)} />}
-      {!editing && !action && <p className="fo-note">Banking details are private. Existing requests retain the destination confirmed when they were submitted.</p>}
+      {!editing && !action && <p className="po-private"><LockKeyhole size={14} />Existing requests keep the bank account confirmed at submission.</p>}
       {revealedSaved && <ConfidentialBankingDetails title="Confidential saved banking details" details={revealedSaved}
         focusPanel={focusSavedPanel} onHide={hideSavedAccount} />}
-      {action && <div className="lw-review" ref={action.kind === 'reveal_saved_account' ? focusSavedPanel : undefined}
-        tabIndex={action.kind === 'reveal_saved_account' ? -1 : undefined}>
+      {action && <div className="lw-review" ref={focusSavedPanel} tabIndex={-1}>
         <h3>{['record_interim','remove_interim'].includes(action.kind) ? 'Review recorded payout' : `Verify to ${action.purpose}`}</h3>
         {action.kind === 'resolve' && action.input.status === 'paid' && <p>Continue once the bank transfer has completed. This records {rand(action.request.amount)} in the payout ledger for {action.request.event_name}. Use this request as the payout record for the transfer.</p>}
         {action.kind === 'request' && <p>Request {rand(action.input.amount)} to {action.destination} for manual processing.</p>}
@@ -328,24 +346,33 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
     {!editing && !action && <EventPayoutForm client={client} organisationId={organisationId} data={data} onReview={review}
       selectedEventId={selectedEventId} amount={amount} onAmountChange={onAmountChange} onEventChange={onEventChange}
       uncertain={uncertain} locked={busy} />}
-    <section className="lw-editor"><header className="lw-actions"><div><h2>Payout requests</h2><p>4M processes bank transfers manually.</p></div>
-      <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => { setRevealed(null); setRefresh(n => n + 1); }}>Refresh requests</button></header>
+    <section className="lw-editor po-history" ref={historyPanel} tabIndex={-1} aria-label="Payout request history">
+      <header className="po-section-header"><div><h2><History size={19} />Request history</h2><p>4M processes bank transfers manually.</p></div>
+      <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => { setRevealed(null); setRefresh(n => n + 1); onPayoutChange?.(); }}><RefreshCw size={15} />Refresh requests</button></header>
+      {reviewTarget && !data.requests.some(row => row.id === reviewTarget.id && row.status === 'pending') && <p role="status">This request is no longer pending. Refresh the pending list to see any changes.</p>}
       {revealedRequest && <ConfidentialBankingDetails title="Confidential payout destination" details={revealed.details}
         description={`${revealedRequest.event_name} · ${rand(revealedRequest.amount)} · Account ending ${revealedRequest.last_four}`}
         onHide={() => setRevealed(null)} />}
-      <div className="fo-table-scroll"><table className="fo-detail-table" aria-label="Organiser payout requests"><thead><tr><th>Event</th><th>Requested</th><th>Amount</th><th>Destination</th><th>Status</th>{data.canProcess && <th>Actions</th>}</tr></thead>
-        <tbody>{data.requests.map(request => <tr key={request.id}><td>{request.event_name}</td><td>{financeDate(request.created_at)}</td><td>{rand(request.amount)}</td><td>Ending {request.last_four}{request.account_changed && request.status === 'pending' && <small>The saved account changed or was removed. This request still uses its original banking details. Confirm the account with the organisation before paying, or cancel the request and ask the organisation to submit it again.</small>}</td><td>{request.status}</td>
+      {data.requests.length > 0 && <div className="po-scroll"><table aria-label="Organiser payout requests">
+        <thead><tr><th>Event / requested</th><th>Amount</th><th>Destination</th><th>Status</th>{data.canProcess && <th>Actions</th>}</tr></thead>
+        <tbody>{data.requests.map(request => <tr key={request.id} tabIndex={-1} data-highlighted={reviewTarget?.id === request.id && request.status === 'pending'}>
+          <td><strong>{request.event_name}</strong><small>{financeDate(request.created_at)}</small></td>
+          <td><strong>{rand(request.amount)}</strong></td>
+          <td>Ending {request.last_four}{request.account_changed && request.status === 'pending' && <small>The saved account changed or was removed. This request still uses its original banking details. Confirm the account with the organisation before paying, or cancel the request and ask the organisation to submit it again.</small>}</td>
+          <td><span className={"ap-status ap-status--" + (request.status === 'pending' ? 'warning' : request.status === 'paid' ? 'positive' : 'neutral')}>{request.status}</span></td>
           {data.canProcess && <td>{request.status === 'pending' && <div className="fo-report-actions">
             <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => review({ kind: 'reveal', purpose: 'view banking details', input: { request_id: request.id } })}>Reveal</button>
             <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => review({ kind: 'resolve', purpose: 'mark this payout paid', request, input: { request_id: request.id, status: 'paid' } })}>Mark paid</button>
             <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => review({ kind: 'resolve', purpose: 'cancel this payout request', input: { request_id: request.id, status: 'cancelled' } })}>Cancel request</button>
-          </div>}</td>}</tr>)}</tbody></table></div>
+          </div>}</td>}</tr>)}</tbody></table></div>}
       {!data.requests.length && <p>No payout requests yet.</p>}
     </section>
   </div>;
 }
 
-export default function PayoutRequestWorkspace({ client, session, permissions, scopeId, refreshRevision = 0, initialEventId, initialOrganisationId }) {
+export default function PayoutRequestWorkspace({ client, session, permissions, scopeId, refreshRevision = 0, initialEventId, initialOrganisationId,
+  pendingCount, pendingRevision, onPayoutChange }) {
+  const [reviewTarget, setReviewTarget] = useState(null);
   const scope = payoutScope(session, permissions, scopeId);
   const [reply, setReply] = useState(null);
   const [organisation, setOrganisation] = useState(() => String(initialOrganisationId || ''));
@@ -367,7 +394,12 @@ export default function PayoutRequestWorkspace({ client, session, permissions, s
   }, [client, platformPicker, requestKey, userId]);
   if (!scope) return <section className="ap-section"><h1>Payouts</h1><p>Select an organisation you own or administer.</p></section>;
   const selected = scope.organisationId || replyForScope?.rows?.find(row => row.id === organisation)?.id;
-  const linkedEvent = !initialOrganisationId || selected === initialOrganisationId ? initialEventId : null;
+  const linkedEvent = reviewTarget?.eventId ?? (!initialOrganisationId || selected === initialOrganisationId ? initialEventId : null);
+  function reviewRequest(row) {
+    setOrganisation(row.organisationId);
+    setEventDraft(null);
+    setReviewTarget({ id: row.id, eventId: row.eventId });
+  }
   const draftKey = JSON.stringify([userId, selected, linkedEvent]);
   const draft = eventDraft?.key === draftKey ? eventDraft : null;
   const eventId = draft ? draft.eventId : linkedEvent;
@@ -380,15 +412,23 @@ export default function PayoutRequestWorkspace({ client, session, permissions, s
       return next;
     });
   }
-  return <section className="fo-root">
+  return <section className="fo-root po-workspace">
     <header className="fo-heading"><div><p className="ap-kicker">Money / Payouts</p><h1>Organiser payouts</h1></div></header>
-    {platformPicker && <label className="lw-field"><span>Organisation</span><SearchableDropdown value={organisation} onChange={event => { setEventDraft(null); setOrganisation(event.target.value); }} disabled={!replyForScope?.rows}>
-      <option value="">Choose an organisation</option>{(replyForScope?.rows || []).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-    </SearchableDropdown></label>}
+    {platformPicker && replyForScope?.rows && <PendingPayouts key={pendingCount ?? 'unavailable'} client={client} userId={userId} organisations={replyForScope.rows}
+      count={pendingCount} requestIds={pendingRevision} onReview={reviewRequest} onRefresh={onPayoutChange} />}
+    {platformPicker && <div className="po-picker">
+      <div><h2>Organisation</h2><p>Manage banking, event balances and payout history.</p></div>
+      <label className="lw-field"><span className="ap-visually-hidden">Organisation</span>
+        <SearchableDropdown value={organisation} onChange={event => { setReviewTarget(null); setEventDraft(null); setOrganisation(event.target.value); }} disabled={!replyForScope?.rows}>
+          <option value="">Choose an organisation</option>{(replyForScope?.rows || []).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        </SearchableDropdown>
+      </label>
+    </div>}
     {platformPicker && !replyForScope && <p role="status">Loading organisations…</p>}
     {platformPicker && replyForScope?.error && <p role="alert">{replyForScope.error} <button className="ap-secondary" onClick={() => setRetry(n => n + 1)}>Retry organisations</button></p>}
-    {selected && <OrganisationPayouts key={`${userId}:${scopeId}:${scope.platform}:${selected}`} client={client} session={session}
+    {selected && <OrganisationPayouts key={`${userId}:${scopeId}:${scope.platform}:${selected}:${reviewTarget?.id || ''}`} client={client} session={session}
       organisationId={selected} platform={scope.platform} revision={refreshRevision}
+      reviewTarget={String(reviewTarget?.eventId) === String(eventId) ? reviewTarget : null} onPayoutChange={onPayoutChange}
       selectedEventId={eventId} amount={draft?.amount || ''} uncertain={attempts.get(attemptKey(eventId))}
       onEventChange={id => setEventDraft({ key:draftKey, eventId:id, amount:'' })}
       onAmountChange={value => setEventDraft({ key:draftKey, eventId, amount:value })} onAttemptChange={updateAttempt} />}

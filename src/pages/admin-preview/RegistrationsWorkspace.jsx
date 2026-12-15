@@ -1,3 +1,4 @@
+import PendingTabCount from './PendingTabCount.jsx';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { AnimatePresence, motion as Motion } from 'framer-motion';
 import { ArrowRight, ChevronRight, Download, Plus, Search, X } from 'lucide-react';
@@ -12,7 +13,7 @@ import { canAlignRegistrationProfile } from './registrationProfileName.js';
 import { registrationRefundAction } from './registrationRefundReview.js';
 import { saveWithdrawnRegistrationReceipt } from './withdrawnRegistrationReceipt.js';
 import { downloadRegistrations } from './registrationExports.js';
-import { filterRegistrationWorkspace, indexRegistrationLedger, loadRegistrationWorkspace, recordedRegistrationPayment, registrationDivisionLabel, registrationIsWithdrawn, registrationName, registrationPaymentState, saveRegistrationWhatsApp } from './registrationWorkspaceData.js';
+import { registrationWorkspaceView, indexRegistrationLedger, loadRegistrationWorkspace, recordedRegistrationPayment, registrationDivisionLabel, registrationIsWithdrawn, registrationName, registrationPaymentState, saveRegistrationWhatsApp } from './registrationWorkspaceData.js';
 import { useEventOperation } from './useEventOperation.js';
 import './EventPaymentDialog.css';
 
@@ -67,7 +68,7 @@ function EventRegistrations({ client, session, scopeId, event, events, initialRe
     : view?.client === client && view.revision === revision ? view : null;
   const { rows = [], divisions = [], ledger, canOperate = false } = current?.record || {};
   const programEvent = current?.record?.event;
-  const visible = ledger ? filterRegistrationWorkspace(rows, filters, divisions, ledger) : [];
+  const { visible, counts } = ledger ? registrationWorkspaceView(rows, filters, divisions, ledger) : { visible: [] };
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const pageRows = visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -81,41 +82,74 @@ function EventRegistrations({ client, session, scopeId, event, events, initialRe
   const changePage = value => { setPage(value); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const closeOperation = result => { setOperation(null); if (result?.refresh) reload(); };
 
+  const imported = programEvent?.is_manual === false;
+  const showFilters = Boolean(programEvent) && !imported;
+  const filtered = filters.query || filters.licence || filters.payment || filters.division || filters.quick !== 'All states';
+  const reset = () => { setFilters(EMPTY_FILTERS); setPage(1); };
   return <>
     <div className="ap-page-heading">
-      <div><p className="ap-eyebrow">{eventName(event)} / Operate</p><h1>Registrations</h1><p className="ap-lede">Review entries, payment state, eligibility and partner completion.</p></div>
-      <div className="ap-heading-actions">
+      <div><p className="ap-eyebrow">Operate / {imported ? 'RankedIn' : 'Events'}</p><h1>Registrations</h1></div>
+      {showFilters && <div className="ap-heading-actions">
         <button className="ap-secondary" disabled={!visible.length} onClick={() => exportRows(visible)}><Download size={16} /> Export view</button>
         {canOperate && <Link className="ap-primary" to={eventHref(event.id, { action: 'add' })}><Plus size={16} /> Add registration</Link>}
-      </div>
+      </div>}
     </div>
-    <div className="ap-filter-bar">
-      <SearchableDropdown value={String(event.id)} onChange={change => { const choice = events.find(item => sameId(item.id, change.target.value)); if (choice) go('registrations', { event: choice }); }} aria-label="Registration event">
-        {events.map(item => <option key={item.id} value={String(item.id)}>{eventName(item)}</option>)}
-      </SearchableDropdown>
-      <label className="ap-filter-search"><Search size={17} /><span className="ap-visually-hidden">Search registrations</span><input value={filters.query} onChange={change => changeFilter('query', change.target.value)} placeholder="Search player, team, email or division" /></label>
-      <div className="ap-filter-tabs" role="group" aria-label="Registration state filter">
-        {['All states', 'Needs review', 'Payment issues', 'Paid'].map(item => <button key={item} aria-pressed={filters.quick === item} onClick={() => changeFilter('quick', item)}>{item}</button>)}
+    <section className="ap-section rg-controls" aria-label="Event and registration filters">
+      <div className="rg-fields rg-event">
+        <label><span>Event</span>
+          <SearchableDropdown value={String(event.id)} onChange={change => { const choice = events.find(item => sameId(item.id, change.target.value)); if (choice) go('registrations', { event: choice }); }} aria-label="Registration event">
+            {events.map(item => <option key={item.id} value={String(item.id)}>{eventName(item)}</option>)}
+          </SearchableDropdown>
+        </label>
+        {showFilters && <label><span>Search registrations</span>
+          <span className="ap-filter-search"><Search size={17} aria-hidden="true" /><input type="search" value={filters.query} onChange={change => changeFilter('query', change.target.value)} placeholder="Player, partner, email or ID" /></span>
+        </label>}
       </div>
-    </div>
+      {showFilters && <>
+        <div className="rg-fields">
+          <label><span>Payment</span>
+            <SearchableDropdown value={filters.payment} onChange={change => changeFilter('payment', change.target.value)} aria-label="Filter by recorded payment">
+              <option value="">All payments</option>{Object.entries(PAYMENT).map(([value, props]) => <option key={value} value={value}>{props[0]}</option>)}<option value="withdrawn">Withdrawn</option>
+            </SearchableDropdown>
+          </label>
+          <label><span>Licence</span>
+            <SearchableDropdown value={filters.licence} onChange={change => changeFilter('licence', change.target.value)} aria-label="Filter by registration licence">
+              <option value="">All licences</option>{Object.entries(LICENCE).map(([value, props]) => <option key={value} value={value}>{props[0]}</option>)}
+            </SearchableDropdown>
+          </label>
+          <label><span>Division</span>
+            <SearchableDropdown value={filters.division} onChange={change => changeFilter('division', change.target.value)} aria-label="Filter registration division">
+              <option value="">All divisions</option>{divisionOptions.map(name => <option key={name} value={name}>{name}</option>)}
+            </SearchableDropdown>
+          </label>
+          <label><span>Sort by</span>
+            <SearchableDropdown value={filters.sort} onChange={change => changeFilter('sort', change.target.value)} aria-label="Sort registrations">
+              <option value="division">Division</option><option value="name">Player name</option><option value="recent">Most recent</option>
+            </SearchableDropdown>
+          </label>
+        </div>
+        <nav className="ap-review-tabs rg-tabs" aria-label="Registration state filter">
+          {['All states', 'Needs review', 'Payment issues', 'Paid'].map(item => {
+            const attention = item === 'Needs review' || item === 'Payment issues';
+            return <button type="button" key={item} aria-pressed={filters.quick === item} onClick={() => changeFilter('quick', item)}>
+              {item === 'All states' ? 'All entries' : item}
+              {attention ? <PendingTabCount count={counts[item]} description="" /> :
+                <span className="ap-tab-count" data-tone={item === 'Paid' ? 'paid' : 'entries'}>{counts[item]}</span>}
+            </button>;
+          })}
+          {filtered && <button type="button" className="rg-reset" onClick={reset}>Clear filters <X size={14} aria-hidden="true" /></button>}
+        </nav>
+      </>}
+    </section>
     {!current ? <section className="ap-section"><RecordLoading label="Loading registrations…" detail="Reading registrations for the selected event." /></section>
       : current.error ? <section className="ap-section ap-live-loading" role="alert"><h2>Registrations could not be loaded</h2><p>{current.error}</p><button className="ap-secondary" onClick={reload}>Try again</button></section>
-      : programEvent?.is_manual === false ? <section className="ap-section ap-live-loading"><h2>Imported participants</h2><Link className="ap-primary" to={eventHref(event.id)}>Open imported participants <ArrowRight size={16} /></Link></section>
+      : imported ? <section className="ap-section rg-imported">
+          <div><p className="ap-kicker">RankedIn roster</p><h2>{eventName(event)}</h2>
+            <p>Players entered through RankedIn. Open the participant list in Event Manager to review entries and recorded payments.</p>
+          </div>
+          <Link className="ap-primary" to={eventHref(event.id)}>Open imported participants <ArrowRight size={16} /></Link>
+        </section>
       : <>
-        <div className="ap-filter-bar">
-          <SearchableDropdown value={filters.payment} onChange={change => changeFilter('payment', change.target.value)} aria-label="Filter by recorded payment">
-            <option value="">All payment states</option>{Object.entries(PAYMENT).map(([value, props]) => <option key={value} value={value}>{props[0]}</option>)}<option value="withdrawn">Withdrawn</option>
-          </SearchableDropdown>
-          <SearchableDropdown value={filters.licence} onChange={change => changeFilter('licence', change.target.value)} aria-label="Filter by registration licence">
-            <option value="">All licences</option>{Object.entries(LICENCE).map(([value, props]) => <option key={value} value={value}>{props[0]}</option>)}
-          </SearchableDropdown>
-          <SearchableDropdown value={filters.division} onChange={change => changeFilter('division', change.target.value)} aria-label="Filter registration division">
-            <option value="">All divisions</option>{divisionOptions.map(name => <option key={name} value={name}>{name}</option>)}
-          </SearchableDropdown>
-          <SearchableDropdown value={filters.sort} onChange={change => changeFilter('sort', change.target.value)} aria-label="Sort registrations">
-            <option value="division">Sort by division</option><option value="name">Sort by player</option><option value="recent">Most recent</option>
-          </SearchableDropdown>
-        </div>
         <AnimatePresence initial={false}>{selectedIds.size > 0 && <Motion.div className="ap-bulk-bar" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}>
           <strong>{selectedIds.size} selected</strong>
           <button onClick={() => exportRows(rows.filter(row => selectedIds.has(String(row.id))))}>Export selected</button>
@@ -125,7 +159,7 @@ function EventRegistrations({ client, session, scopeId, event, events, initialRe
         <section className="ap-section ap-registration-table">
           <div className="ap-registration-row ap-registration-head">
             <span><input type="checkbox" aria-label="Select all registrations on this page" checked={!!pageRows.length && pageRows.every(row => selectedIds.has(String(row.id)))} onChange={change => updateSelected(pageRows.map(row => String(row.id)), change.target.checked)} /></span>
-            <span>Player / team</span><span>Division</span><span>Submitted</span><span>Payment</span><span>Eligibility</span><span>Status</span><span />
+            <span>Player / team</span><span>Division</span><span>Submitted</span><span>Payment</span><span>Licence</span><span>Status</span><span />
           </div>
           {pageRows.map(row => {
             const name = registrationName(row);
@@ -133,14 +167,14 @@ function EventRegistrations({ client, session, scopeId, event, events, initialRe
             const payment = registrationPaymentState(row, ledger.payments.get(String(row.id)), ledger.refunds.get(String(row.id)));
             return <div key={row.id} className={`ap-registration-row ${checked ? 'is-selected' : ''}`}>
               <span><input type="checkbox" aria-label={`Select ${name}`} checked={checked} onChange={change => updateSelected([String(row.id)], change.target.checked)} /></span>
-              <button className="ap-person-cell" onClick={() => setDrawerId(row.id)}><i>{name.slice(0, 1)}</i><span><b>{name}</b><small>{row.partner_name ? `with ${row.partner_name}` : 'Partner needed'}</small></span></button>
-              <span><b>{registrationDivisionLabel(row, divisions)}</b><small>{row.id}</small></span><span><b>{formatDate(row.created_at)}</b></span>
-              <span><Status value={PAYMENT[payment]} /></span><span><Status value={LICENCE[row._licenseCategory] || LICENCE.unknown} /></span>
-              <span><Status value={[String(row.status || 'submitted').replaceAll('_', ' '), 'neutral']} /></span>
+              <button className="ap-person-cell" onClick={() => setDrawerId(row.id)}><i aria-hidden="true">{name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('')}</i><span><b>{name}</b><small>{row.partner_name ? `with ${row.partner_name}` : 'Partner needed'}</small></span></button>
+              <span data-label="Division">{registrationDivisionLabel(row, divisions)}</span><span data-label="Submitted">{formatDate(row.created_at)}</span>
+              <span data-label="Payment"><Status value={PAYMENT[payment]} /></span><span data-label="Licence"><Status value={row._licenseCategory === 'temp' ? ['Temporary', 'info'] : LICENCE[row._licenseCategory] || LICENCE.unknown} /></span>
+              <span data-label="Status"><Status value={[String(row.status || 'submitted').replaceAll('_', ' '), registrationIsWithdrawn(row) ? 'danger' : String(row.status).includes('review') ? 'warning' : 'neutral']} /></span>
               <button className="ap-icon-button" onClick={() => setDrawerId(row.id)} aria-label={`Open ${name} registration`}><ChevronRight size={17} /></button>
             </div>;
           })}
-          {!visible.length && <div className="ap-empty"><Search size={28} /><h3>No registrations match this view</h3><button className="ap-secondary" onClick={() => { setFilters(EMPTY_FILTERS); setPage(1); }}>Clear filters</button></div>}
+          {!visible.length && <div className="ap-empty"><Search size={28} /><h3>No registrations match this view</h3><button className="ap-secondary" onClick={reset}>Clear filters</button></div>}
         </section>
         {visible.length > 0 && <nav className="ap-pagination" aria-label="Registration pages"><span>Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, visible.length)} of {visible.length}</span>
           <div><button className="ap-secondary" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)}>Previous</button><span>Page {currentPage} of {pageCount}</span><button className="ap-secondary" disabled={currentPage === pageCount} onClick={() => changePage(currentPage + 1)}>Next</button></div>
