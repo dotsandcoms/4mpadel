@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   repair:
+    if: ${{ vars.FOURM_ONLY_RANKEDIN_FEEDS != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -27,6 +28,7 @@ jobs:
 
       - name: Run rankings + points repair for all approved players
         env:
+          FOURM_ONLY_RANKEDIN_FEEDS: ${{ vars.FOURM_ONLY_RANKEDIN_FEEDS }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.VITE_SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/repairAllPlayerRankings.js

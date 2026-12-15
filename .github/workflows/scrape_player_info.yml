@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   rankings-sync:
+    if: ${{ vars.FOURM_ONLY_RANKEDIN_FEEDS != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -25,11 +26,13 @@ jobs:
 
       - name: Run Rankings Sync (Phase 1)
         env:
+          FOURM_ONLY_RANKEDIN_FEEDS: ${{ vars.FOURM_ONLY_RANKEDIN_FEEDS }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.VITE_SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/syncRankedinRankings.js
 
   scrape:
+    if: ${{ vars.FOURM_ONLY_RANKEDIN_FEEDS != 'true' }}
     needs: rankings-sync
     runs-on: ubuntu-latest
     timeout-minutes: 330
@@ -82,6 +85,7 @@ jobs:
 
       - name: Run Profile Detail Scraper (Phase 2, shard ${{ matrix.shard }})
         env:
+          FOURM_ONLY_RANKEDIN_FEEDS: ${{ vars.FOURM_ONLY_RANKEDIN_FEEDS }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.VITE_SUPABASE_SERVICE_ROLE_KEY }}
           RANKEDIN_EMAIL: ${{ secrets.RANKEDIN_EMAIL }}
